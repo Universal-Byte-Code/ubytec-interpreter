@@ -72,7 +72,7 @@ internal static class FunctionEmitter
             bool contracted = Instructions(definition!).Any(op => op is BLOCK { InputTypes: not null } ||
                 op is StackOperations.PUSH { Expression: not null } or StackOperations.POP { Expression: not null }
                     or RETURN { Expression: not null } or VAR { Expression: not null }
-                    or FunctionOperations.CALL { ArgumentExpressions: not null } ||
+                    or FunctionOperations.CALL { ArgumentExpressions: not null } or SWITCH { Expression: not null } ||
                 op is IF { Condition: { } ifCondition } && Rich(ifCondition.Syntaxes) ||
                 op is WHILE { Condition: { } whileCondition } && Rich(whileCondition.Syntaxes));
             static bool Rich(IEnumerable<Ubytec.Language.Syntax.Interfaces.IUbytecExpressionFragment> fragments) =>
@@ -221,6 +221,7 @@ internal static class FunctionEmitter
             if (operation is StackOperations.PUSH { Expression: { } pushed }) Check(pushed);
             if (operation is StackOperations.POP { Expression: { } discarded }) Check(discarded);
             if (operation is RETURN { Expression: { } returned }) Check(returned);
+            if (operation is SWITCH { Expression: { } selector }) Check(selector);
             if (operation is FunctionOperations.CALL { ArgumentExpressions: { } arguments })
                 foreach (var argument in arguments) Check(argument);
             if (operation is VAR { Expression: { } initialized } variable)

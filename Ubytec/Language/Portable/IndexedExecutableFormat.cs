@@ -743,6 +743,7 @@ public static class IndexedExecutableFormat
 
             case SWITCH selection:
                 RequireDefaultBlockType(selection.BlockType, operation);
+                if (selection.Expression is { } selector) EncodeScalar(stream, selector, null, callable);
                 stream.WriteByte(SWITCH.OP);
                 return;
 

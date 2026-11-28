@@ -42,6 +42,8 @@ extension family, architecture or module-linking feature.
   expression-bodied functions may use => followed by a result expression.
   CALL accepts either its original stack-based callable name or a named
   callable with parenthesized arguments, evaluated left to right.
+  SWITCH accepts a named or parenthesized selector expression; a bare
+  numeric operand retains its existing control-label meaning.
   A leading local T name literal is equivalent to a one-variable local context.
   ^ is right-associative
   exponentiation by squaring in the 64-bit modular cell domain (unsigned

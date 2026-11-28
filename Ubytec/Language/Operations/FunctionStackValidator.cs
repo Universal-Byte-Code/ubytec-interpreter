@@ -99,8 +99,9 @@ internal static class FunctionStackValidator
                 }
                 if (op is SWITCH selection)
                 {
-                    Need(1);
-                    int baseline = depth - 1;
+                    int consumed = selection.Expression is null ? 1 : 0;
+                    Need(consumed);
+                    int baseline = depth - consumed;
                     var context = new FlowContext("switch", selection.TableIDx, baseline, null);
                     controls.Add(context);
                     var outcomes = new List<int?>();

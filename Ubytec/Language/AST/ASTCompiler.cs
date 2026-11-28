@@ -199,7 +199,8 @@ namespace Ubytec.Language.AST
                 bool conditionLine = (currToken.Source.Equals("if", StringComparison.OrdinalIgnoreCase) ||
                     currToken.Source.Equals("while", StringComparison.OrdinalIgnoreCase)) &&
                     ScalarExpressions.IsCondition(currLine.Skip(1));
-                for (int i = 1; !conditionLine && !dynamicInitializer && i + 1 < currLine.Count; i++)
+                bool selectorLine = statementKeyword == "switch" && SWITCH.HasSelector(tail);
+                for (int i = 1; !conditionLine && !selectorLine && !dynamicInitializer && i + 1 < currLine.Count; i++)
                 {
                     if (currLine[i].Source is not ("-" or "+") || !currLine[i + 1].Scopes.Helper.IsNumericInt) continue;
                     var sign = currLine[i];
@@ -304,7 +305,7 @@ namespace Ubytec.Language.AST
 
                     bool namedInstruction = (byteCode == BLOCK.OP && currLine.Skip(1).Any(t =>
                         t.Source.Contains('(') || t.Source.Equals("checked", StringComparison.OrdinalIgnoreCase))) ||
-                        conditionLine || byteCode == FunctionOperations.CALL.OP || byteCode == FunctionOperations.FNADDR.OP ||
+                        conditionLine || selectorLine || byteCode == FunctionOperations.CALL.OP || byteCode == FunctionOperations.FNADDR.OP ||
                         ((byteCode == MemoryOperations.LOAD.OP || byteCode == MemoryOperations.STORE.OP) &&
                             currLine.Count > 1 && !currLine[1].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase) && !currLine[1].Scopes.DataSource.Any(s => s.StartsWith("constant.")));
 

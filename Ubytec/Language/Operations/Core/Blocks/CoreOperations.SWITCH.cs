@@ -12,10 +12,17 @@ namespace Ubytec.Language.Operations
     {
         public readonly record struct SWITCH(int? TableIDx, UType? BlockType = null, SyntaxExpression? Variables = null) : IBlockOpCode, IOpVariableScope, IOpCodeFactory, IEquatable<SWITCH>
         {
+            /// <summary>Source-only selector expression; bare numeric operands remain table labels.</summary>
+            [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+            public ScalarExpressionFragment? Expression { get; init; }
+            internal static bool HasSelector(IEnumerable<SyntaxToken> tokens) =>
+                tokens.Any(t => t.Source.Contains('@') || t.Source.Contains('(') || t.Source.Contains(')'));
             public const byte OP = 0x0B;
             public readonly byte OpCode => OP;
             public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
             {
+                if (HasSelector(tokens.Skip(1)))
+                    return new SWITCH(null) { Variables = new([.. variables]), Expression = ScalarExpressions.Parse(tokens[1..]) };
                 if (operands.Length == 0) return new SWITCH(null) { Variables = new([.. variables]) };
                 if (operands.Length == 1 && operands[0] is not UType and not PrimitiveType) return new SWITCH(StackCode.Index(nameof(SWITCH), operands, int.MaxValue)) { Variables = new([.. variables]) };
                 if (operands.Length == 2 && operands[0] is int tableIdx2 && operands[1] is UType blockType) return new SWITCH(tableIdx2, blockType) { Variables = new([.. variables]) };
@@ -37,7 +44,8 @@ namespace Ubytec.Language.Operations
                 string start = NextLabel(scopes, "switch"), end = NextLabel(scopes, "end_switch");
                 int offset = frame.SwitchSlots.Dequeue();
                 scopes.Push(new ScopeContext { StartLabel = start, EndLabel = end, DeclaredByKeyword = "switch", LabelIndex = TableIDx, SwitchOffset = offset, ExpectedReturnType = BlockType });
-                return $"{start}:\n  pop rax\n  mov qword [rbp - {-offset}], rax";
+                string value = Expression is { } selector ? ScalarExpressions.CompileNative(selector, null, scopes) : "";
+                return $"{start}:\n" + value + $"  pop rax\n  mov qword [rbp - {-offset}], rax";
             }
         }
     }

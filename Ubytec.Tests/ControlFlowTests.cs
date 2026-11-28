@@ -163,6 +163,10 @@ public class ControlFlowTests
         Assert.Equal(expected, Execute(body));
 
     [Fact]
+    public void SwitchSelectorExpressionDoesNotConsumeExistingStackPrefix() =>
+        Assert.Equal(42, Execute("t_int64 i 3\npush 40\nswitch (@i - 1)\nbranch 2\npush 2\nadd\nend\ndefault\nnop\nend\nreturn"));
+
+    [Fact]
     public void CallArgumentsEvaluateLeftToRightAndUseExistingAbi()
     {
         string source = """
