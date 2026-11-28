@@ -167,6 +167,18 @@ public class ControlFlowTests
         Assert.Equal(42, Execute("t_int64 i 3\npush 40\nswitch (@i - 1)\nbranch 2\npush 2\nadd\nend\ndefault\nnop\nend\nreturn"));
 
     [Fact]
+    public void RepeatedSingleLocalDeclarationsMatchGroupedLocalContext()
+    {
+        Assert.Equal(42, Execute("local t_int64 a 19\nlocal t_int64 b 23\nreturn (@a + @b)"));
+        Assert.Equal(42, Execute("local { t_int64 a 19 t_int64 b 23 }\nreturn (@a + @b)"));
+        Assert.ThrowsAny<Exception>(() => Execute("local t_int64 a 19\nlocal { t_int64 a 23 }\nreturn @a"));
+    }
+
+    [Fact]
+    public void SingleLocalCallableMatchesGroupedCallable() =>
+        Assert.Equal(42, Execute("local func Inner() -> t_int64 => 42;\ncall Inner\nreturn"));
+
+    [Fact]
     public void CallArgumentsEvaluateLeftToRightAndUseExistingAbi()
     {
         string source = """

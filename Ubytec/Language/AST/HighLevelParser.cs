@@ -133,7 +133,7 @@ public static partial class HighLevelParser
 
     private static ContextMembers ParseContext(SyntaxToken[] t, ref int i, string keyword)
     {
-        var introducer = Consume(t, ref i, StorageModifier, keyword);
+        Consume(t, ref i, StorageModifier, keyword);
         bool local = keyword == "local";
         bool grouped = LookAhead(t, i, MetaBlock, "{");
         if (grouped) Consume(t, ref i, MetaBlock, "{");
@@ -181,9 +181,9 @@ public static partial class HighLevelParser
         {
             var members = ParseContext(t, ref i, "local");
             localContext = new LocalContext(
-                [.. localContext?.Variables ?? [], .. members.Variables],
-                [.. localContext?.Functions ?? [], .. members.Functions],
-                [.. localContext?.Actions ?? [], .. members.Actions],
+                [.. (localContext?.Variables ?? []), .. members.Variables],
+                [.. (localContext?.Functions ?? []), .. members.Functions],
+                [.. (localContext?.Actions ?? []), .. members.Actions],
                 localContext?.ID ?? Guid.NewGuid());
             return true;
         }
@@ -191,10 +191,10 @@ public static partial class HighLevelParser
         {
             var members = ParseContext(t, ref i, "global");
             globalContext = new GlobalContext(
-                [.. globalContext?.Fields ?? [], .. members.Fields],
-                [.. globalContext?.Properties ?? [], .. members.Properties],
-                [.. globalContext?.Functions ?? [], .. members.Functions],
-                [.. globalContext?.Actions ?? [], .. members.Actions],
+                [.. (globalContext?.Fields ?? []), .. members.Fields],
+                [.. (globalContext?.Properties ?? []), .. members.Properties],
+                [.. (globalContext?.Functions ?? []), .. members.Functions],
+                [.. (globalContext?.Actions ?? []), .. members.Actions],
                 globalContext?.ID ?? Guid.NewGuid());
             return true;
         }

@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Globalization;
-using System.Reflection;
 using System.Text;
 using Ubytec.Language.HighLevel;
 using Ubytec.Language.Operations;
@@ -24,7 +23,6 @@ public static class IndexedExecutableFormat
     public const uint NoIndex = uint.MaxValue;
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    private static readonly HashSet<byte> OperandFreeCoreOpcodes = DiscoverOperandFreeCoreOpcodes();
 
     private static readonly PortableModuleSectionKind[] SectionKinds =
     [
@@ -1054,39 +1052,7 @@ public static class IndexedExecutableFormat
         new($"Opcode 0x{operation.OpCode:X2} ({operation.GetType().Name}) cannot be lowered: {reason}.");
 
     private static bool IsOperandFreeCore(IOpCode operation) =>
-        operation.OpCode != 0xFF && OperandFreeCoreOpcodes.Contains(operation.OpCode);
-
-    private static HashSet<byte> DiscoverOperandFreeCoreOpcodes()
-    {
-        var result = new HashSet<byte>();
-        foreach (Type type in typeof(IOpCode).Assembly.GetTypes())
-        {
-            if (!type.IsValueType || type.IsAbstract || !typeof(IOpCode).IsAssignableFrom(type) ||
-                typeof(IExtendedOpCode).IsAssignableFrom(type))
-                continue;
-            if (type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length != 0)
-                continue;
-            if (Activator.CreateInstance(type) is not IOpCode operation || operation.OpCode == 0xFF)
-                continue;
-            result.Add(operation.OpCode);
-        }
-
-        // POP has source-only expression metadata, but its lowered binary
-        // instruction is still operand-free. Never infer that from AST fields.
-        result.Add(StackOperations.POP.OP);
-        result.Remove(RETURN.OP);
-        result.Remove(VAR_OPCODE);
-        result.Remove(StackOperations.PUSH.OP);
-        result.Remove(StackOperations.DROP.OP);
-        result.Remove(StackOperations.PICK.OP);
-        result.Remove(StackOperations.ROLL.OP);
-        result.Remove(MemoryOperations.LOAD.OP);
-        result.Remove(MemoryOperations.STORE.OP);
-        result.Remove(FunctionOperations.CALL.OP);
-        result.Remove(FunctionOperations.FNADDR.OP);
-        result.Remove(FunctionOperations.CALLI.OP);
-        return result;
-    }
+        operation.OpCode != 0xFF && PortableCoreWireContract.IsOperandFree(operation.OpCode);
 
     private static byte[] EncodeStringTable(IReadOnlyList<string> strings)
     {
@@ -1737,7 +1703,7 @@ public static class IndexedExecutableFormat
 
                     default:
                         contexts.RequireAllowedOperandFree(opcode);
-                        if (!OperandFreeCoreOpcodes.Contains(opcode))
+                        if (!PortableCoreWireContract.IsOperandFree(opcode))
                             throw new InvalidDataException($"Core opcode 0x{opcode:X2} has no supported indexed executable v0 wire contract.");
                         break;
                 }

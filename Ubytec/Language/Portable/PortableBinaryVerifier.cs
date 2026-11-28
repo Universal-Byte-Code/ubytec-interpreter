@@ -1,11 +1,9 @@
 using System.Buffers.Binary;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Ubytec.Language.Operations;
 using Ubytec.Language.Operations.Extended;
-using Ubytec.Language.Operations.Interfaces;
 using static Ubytec.Language.Operations.CoreOperations;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 
@@ -86,7 +84,6 @@ public static class PortableBinaryVerifier
 
     private static ReadOnlySpan<byte> Magic => "UBCM"u8;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    private static readonly HashSet<byte> OperandFreeCoreOpcodes = DiscoverOperandFreeCoreOpcodes();
 
     private static readonly PortableModuleSectionKind[] IndexedKinds =
     [
@@ -1115,7 +1112,7 @@ public static class PortableBinaryVerifier
 
                     default:
                         contexts.RequireAllowedOperandFree(opcode);
-                        if (!OperandFreeCoreOpcodes.Contains(opcode))
+                        if (!PortableCoreWireContract.IsOperandFree(opcode))
                             throw new InvalidDataException(
                                 $"Core opcode 0x{opcode:X2} has no supported indexed executable v0 wire contract.");
                         ApplyOperandFreeStackEffect(opcode, ref stackDepth, ref reachable, functionIndex, ActiveFloor());
@@ -1331,35 +1328,6 @@ public static class PortableBinaryVerifier
         primitive is PrimitiveType.Bool or PrimitiveType.Char8 or PrimitiveType.Char16 or PrimitiveType.Byte or
             PrimitiveType.SByte or PrimitiveType.Int16 or PrimitiveType.UInt16 or PrimitiveType.Int32 or
             PrimitiveType.UInt32 or PrimitiveType.Int64 or PrimitiveType.UInt64;
-
-    private static HashSet<byte> DiscoverOperandFreeCoreOpcodes()
-    {
-        var result = new HashSet<byte>();
-        foreach (Type type in typeof(IOpCode).Assembly.GetTypes())
-        {
-            if (!type.IsValueType || type.IsAbstract || !typeof(IOpCode).IsAssignableFrom(type) ||
-                typeof(IExtendedOpCode).IsAssignableFrom(type))
-                continue;
-            if (type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length != 0)
-                continue;
-            if (Activator.CreateInstance(type) is not IOpCode operation || operation.OpCode == 0xFF)
-                continue;
-            result.Add(operation.OpCode);
-        }
-
-        result.Remove(RETURN.OP);
-        result.Remove(VarOpcode);
-        result.Remove(StackOperations.PUSH.OP);
-        result.Remove(StackOperations.DROP.OP);
-        result.Remove(StackOperations.PICK.OP);
-        result.Remove(StackOperations.ROLL.OP);
-        result.Remove(MemoryOperations.LOAD.OP);
-        result.Remove(MemoryOperations.STORE.OP);
-        result.Remove(FunctionOperations.CALL.OP);
-        result.Remove(FunctionOperations.FNADDR.OP);
-        result.Remove(FunctionOperations.CALLI.OP);
-        return result;
-    }
 
     private static void VerifyCanonicalJson(
         ReadOnlySpan<byte> payload,
