@@ -4,14 +4,7 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
     // Each 16-byte descriptor owns a disjoint function-local plan.
     func TemporalFunctionRow(t_uint64 bundle,t_uint64 index) -> t_uint64
     {
-        load @bundle
-        push 8
-        add
-        load @index
-        push 16
-        mul
-        add
-        return
+        return @bundle + 8 + @index * 16
     }
 
     func TemporalFunctionPlan(t_uint64 bundle,t_uint64 index) -> t_uint64

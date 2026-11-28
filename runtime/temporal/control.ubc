@@ -375,6 +375,8 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                             push 96
                             eq
                             or
+                            push (@op >= 768 && @op <= 771)
+                            or
                             if
                             else
                                 // Reject unsupported private forms even on unreachable paths.

@@ -257,7 +257,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                 load @plan
                 load @types
                 load @functions
-            load @callableTable
+                load @callableTable
                 call TemporalPrepareFunctionBundle
                 if
                 else

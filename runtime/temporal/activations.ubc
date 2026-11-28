@@ -101,18 +101,12 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
 
     func TemporalActivationEventOrdinal(t_uint64 arena) -> t_uint64
     {
-        load @arena
-        push 2
-        call TemporalCellGet
-        return
+        return TemporalCellGet(@arena, 2)
     }
 
     func TemporalActivationEventFunction(t_uint64 arena) -> t_uint64
     {
-        load @arena
-        push 3
-        call TemporalCellGet
-        return
+        return TemporalCellGet(@arena, 3)
     }
 
     // Context fuel, clock and event sequence remain context-wide. Only

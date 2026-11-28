@@ -119,48 +119,48 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                     end
                     @op = @op + 768
                 else
-                if @n != 16 || @length - @pc < 4
-                    return 0
-                end
-                load @code
-                load @pc
-                add
-                push 1
-                add
-                load t_byte
-                store @op
-                if @op == 17
-                    push 273
-                    store @op
-                else
-                    load @op
-                    push 24
-                    eq
-                    load @op
-                    push 29
-                    eq
-                    or
-                    load @op
-                    push 30
-                    eq
-                    or
-                    if
-                    else
-                        push 0
-                        return
+                    if @n != 16 || @length - @pc < 4
+                        return 0
                     end
-                end
-                load @code
-                load @pc
-                add
-                push 2
-                add
-                load t_uint16
-                store @idx
-                load @pc
-                push 4
-                add
-                store @pc
+                    load @code
+                    load @pc
+                    add
+                    push 1
+                    add
+                    load t_byte
+                    store @op
+                    if @op == 17
+                        push 273
+                        store @op
+                    else
+                        load @op
+                        push 24
+                        eq
+                        load @op
+                        push 29
+                        eq
+                        or
+                        load @op
+                        push 30
+                        eq
+                        or
+                        if
+                        else
+                            push 0
+                            return
+                        end
+                    end
+                    load @code
+                    load @pc
+                    add
+                    push 2
+                    add
+                    load t_uint16
+                    store @idx
+                    load @pc
+                    push 4
+                    add
+                    store @pc
                 end
             else
                 load @op

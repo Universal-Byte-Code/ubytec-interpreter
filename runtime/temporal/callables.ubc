@@ -83,14 +83,7 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
     // The following traversals consume only previously bounded tables.
     func TemporalCallableNextSignature(t_uint64 sig) -> t_uint64
     {
-        call TemporalReadU32(@sig, 4)
-        push 4
-        mul
-        push 8
-        add
-        load @sig
-        add
-        return
+        return @sig + 8 + 4 * TemporalReadU32(@sig, 4)
     }
 
     func TemporalCallableBank(t_uint64 table,t_uint64 index) -> t_uint64

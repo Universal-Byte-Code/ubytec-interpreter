@@ -100,7 +100,7 @@ public static class IndexedExecutableFormat
                 if (importEncoding.AliasIndices.TryGetValue(name, out uint index))
                 {
                     var import = importsByName[name];
-                    return new CallTarget(1, index, import.Arguments.Count, import.ReturnType);
+                    return new CallTarget(1, index, import.Arguments.Count, new UType(import.ReturnType));
                 }
                 throw new NotSupportedException($"CALL target '{name}' is neither a local function nor a portable import.");
             };
