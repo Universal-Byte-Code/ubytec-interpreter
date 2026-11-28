@@ -193,10 +193,10 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                     store @pc
                     if @n != 0
                         if @op == 9
-                            push 0
-                            return
-                        end
-                        if @n == 1
+                            if @n != 1
+                                push 0
+                                return
+                            end
                             load @length
                             load @pc
                             sub
@@ -206,71 +206,93 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                                 push 0
                                 return
                             end
-                            load @pc
-                            push 4
-                            add
-                            store @pc
-                            push 258
-                            store @op
-                        else
-                            if @n != 2
-                                push 0
-                                return
-                            end
-                            load @length
-                            load @pc
-                            sub
-                            push 5
-                            ult
-                            if
-                                push 0
-                                return
-                            end
                             load @code
                             load @pc
-                            add
-                            load t_byte
-                            push 1
-                            ugt
-                            if
-                                push 0
-                                return
-                            end
-                            load @code
-                            load @pc
-                            add
-                            push 1
                             add
                             load t_uint32
-                            store @idx
-                            if @idx > 1024
-                                push 0
-                                return
-                            end
-                            load @pc
-                            push 5
-                            add
-                            store @pc
-                            load @idx
                             inc
+                            store @idx
+                            load @pc
                             push 4
-                            mul
-                            store @n
-                            load @length
-                            load @pc
-                            sub
-                            load @n
-                            ult
-                            if
-                                push 0
-                                return
-                            end
-                            load @pc
-                            load @n
                             add
                             store @pc
-                            push 514
-                            store @op
+                        else
+                            if @n == 1
+                                load @length
+                                load @pc
+                                sub
+                                push 4
+                                ult
+                                if
+                                    push 0
+                                    return
+                                end
+                                load @pc
+                                push 4
+                                add
+                                store @pc
+                                push 258
+                                store @op
+                            else
+                                if @n != 2
+                                    push 0
+                                    return
+                                end
+                                load @length
+                                load @pc
+                                sub
+                                push 5
+                                ult
+                                if
+                                    push 0
+                                    return
+                                end
+                                load @code
+                                load @pc
+                                add
+                                load t_byte
+                                push 1
+                                ugt
+                                if
+                                    push 0
+                                    return
+                                end
+                                load @code
+                                load @pc
+                                add
+                                push 1
+                                add
+                                load t_uint32
+                                store @idx
+                                if @idx > 1024
+                                    push 0
+                                    return
+                                end
+                                load @pc
+                                push 5
+                                add
+                                store @pc
+                                load @idx
+                                inc
+                                push 4
+                                mul
+                                store @n
+                                load @length
+                                load @pc
+                                sub
+                                load @n
+                                ult
+                                if
+                                    push 0
+                                    return
+                                end
+                                load @pc
+                                load @n
+                                add
+                                store @pc
+                                push 514
+                                store @op
+                            end
                         end
                     end
                 end
@@ -345,6 +367,35 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                 if @bindIndex > 2047
                     push 0
                     return
+                end
+                if @op == 96
+                    load @length
+                    load @pc
+                    sub
+                    push 5
+                    ult
+                    if
+                        push 0
+                        return
+                    end
+                    load @code
+                    load @pc
+                    add
+                    load t_byte
+                    if
+                        push 0
+                        return
+                    end
+                    load @code
+                    load @pc
+                    add
+                    inc
+                    load t_uint32
+                    store @idx
+                    load @pc
+                    push 5
+                    add
+                    store @pc
                 end
                 if @op == 10
                     load @length

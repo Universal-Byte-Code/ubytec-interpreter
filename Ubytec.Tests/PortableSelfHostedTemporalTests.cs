@@ -378,7 +378,7 @@ public sealed class PortableSelfHostedTemporalTests
         nint stacks = Marshal.AllocHGlobal(contexts * capacity * 8);
         nint ledger = Marshal.AllocHGlobal(limit * 72);
         nint view = Marshal.AllocHGlobal(16);
-        int planCapacity = checked(8 + 31 * Math.Min(code.Length, 4096));
+        int planCapacity = checked(8 + (module ? 55 : 31) * Math.Min(code.Length, 4096));
         byte[] planSentinel = Enumerable.Repeat((byte)0xA5, planCapacity + 16).ToArray();
         nint plan = Marshal.AllocHGlobal(planSentinel.Length);
         try
@@ -429,7 +429,67 @@ public sealed class PortableSelfHostedTemporalTests
         }
     }
 
-    private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry);
+    [Fact]
+    public void ModuleAdmissionBuildsSeparatePlansAndResolvesForwardAndRecursiveCalls()
+    {
+        var compiled = SourceCompiler.Compile("""
+            module (name:"temporal-calls",version:"0.1",author:"Ubytec")
+            {
+                func Main() -> t_int64 {
+                    push 2
+                    call Recur
+                    return
+                }
+                func Recur(t_int64 n) -> t_int64 {
+                    if @n <= 0
+                        push 42
+                        return
+                    end
+                    load @n
+                    dec
+                    call Recur
+                    return
+                }
+            }
+            """, emitProcessEntryPoint: false);
+        byte[] image = PortableModuleFormat.Encode(compiled.Module, contractManifest: null,
+            includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
+            executionProfile: PortableExecutionProfile.DirectOnly);
+        var runtime = NativeRuntime.Value;
+        int extent = checked(8 + 55 * Math.Min(image.Length, 4096));
+        nint input = Marshal.AllocHGlobal(image.Length);
+        nint plan = Marshal.AllocHGlobal(extent + 16);
+        nint view = Marshal.AllocHGlobal(16);
+        try
+        {
+            Marshal.Copy(image, 0, input, image.Length);
+            var bytes = Enumerable.Repeat((byte)0xA5, extent + 16).ToArray();
+            Marshal.Copy(bytes, 0, plan, bytes.Length);
+            string[] args = [Address(input), image.Length.ToString(), "32", Address(view), Address(plan)];
+            string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AdmissionEntry)}\nadd rsp, {args.Length * 8}\npush rax";
+            Assert.Equal(1L, Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly)));
+            Marshal.Copy(plan, bytes, 0, bytes.Length);
+            Assert.Equal(0U, BinaryPrimitives.ReadUInt32LittleEndian(bytes));
+            Assert.Equal(2U, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4)));
+            int root = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(8)));
+            int callee = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(24)));
+            Assert.Equal(40, root);
+            Assert.True(callee > root);
+            Assert.Equal(1U, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(callee + 4)));
+            Assert.Equal((ushort)96, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(root + 8 + 28)));
+            Assert.Equal((ushort)1, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(root + 8 + 28 + 26)));
+            Assert.All(bytes[extent..], b => Assert.Equal((byte)0xA5, b));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(plan); Marshal.FreeHGlobal(view);
+        }
+        // Admission is not yet execution; fail before publishing any ledger rows.
+        Assert.Empty(RunNative(image, 2, 1, 128, module: true, untouched: true));
+    }
+
+    private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry);
 
     private static readonly Lazy<RuntimeCompilation> NativeRuntime = new(() =>
     {
@@ -450,7 +510,7 @@ public sealed class PortableSelfHostedTemporalTests
         byte[] runtime = PortableModuleFormat.Encode(compiled.Module,
             contractManifest: null, includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
             executionProfile: PortableExecutionProfile.UnsafeCells);
-        return new RuntimeCompilation(PortableX64Backend.Compile(runtime), Entry("TemporalRun"), Entry("TemporalRunModule"));
+        return new RuntimeCompilation(PortableX64Backend.Compile(runtime), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"));
     });
 
     [Theory]

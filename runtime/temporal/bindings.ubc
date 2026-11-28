@@ -9,14 +9,22 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
         {
             t_uint64 localsCount 0 t_uint64 i 0 t_uint64 count 0
             t_uint64 row 0 t_uint64 op 0 t_uint64 bindIndex 0 t_uint64 primitive 0
-            t_uint64 marks 0 t_uint64 markAddr 0
+            t_uint64 marks 0 t_uint64 markAddr 0 t_uint64 args 0 t_uint64 total 0
         }
         if @functions != 0
             load @functions
             push 12
             call TemporalReadU32
             store @localsCount
+            load @functions
+            push 8
+            call TemporalReadU32
+            store @args
             load @localsCount
+            load @args
+            add
+            store @total
+            load @total
             push 2
             mul
             load @capacity
@@ -25,7 +33,7 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
                 push 0
                 return
             end
-            while @i < @localsCount
+            while @i < @total
                 load @types
                 load @functions
                 load @i
@@ -41,7 +49,7 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
             end
         end
         load @plan
-        load @localsCount
+        load @total
         call TemporalPlanSetBindingCount
         load @plan
         call TemporalPlanCount
@@ -99,7 +107,7 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
                 call TemporalPlanInputs
                 store @bindIndex
                 load @bindIndex
-                load @localsCount
+                load @total
                 uge
                 if
                     push 0
@@ -115,8 +123,17 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
                     return
                 end
                 if @op == 16
+                    load @bindIndex
+                    load @args
+                    ult
+                    if
+                        push 0
+                        return
+                    end
                     load @marks
                     load @bindIndex
+                    load @args
+                    sub
                     push 2
                     mul
                     add
