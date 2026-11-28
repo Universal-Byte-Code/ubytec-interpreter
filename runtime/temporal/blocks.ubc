@@ -6,7 +6,7 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
     {
         local
         {
-            t_uint64 record 0 t_uint64 primitive 0 t_uint64 modifiers 0
+            t_uint64 typeRow 0 t_uint64 primitive 0 t_uint64 modifiers 0
         }
         load @index
         load @types
@@ -23,15 +23,15 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
         push 25
         mul
         add
-        store @record
-        load @record
+        store @typeRow
+        load @typeRow
         load t_byte
         store @primitive
         if @primitive > 11
             push 0
             return
         end
-        load @record
+        load @typeRow
         push 1
         add
         load t_uint32
@@ -54,7 +54,7 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
                 return
             end
         end
-        load @record
+        load @typeRow
         push 5
         add
         load t_uint64
@@ -64,7 +64,7 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @record
+        load @typeRow
         push 13
         add
         load t_uint32
@@ -74,7 +74,7 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @record
+        load @typeRow
         push 17
         add
         load t_uint64
