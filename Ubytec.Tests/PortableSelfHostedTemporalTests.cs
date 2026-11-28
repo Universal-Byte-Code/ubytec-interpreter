@@ -576,6 +576,133 @@ public sealed class PortableSelfHostedTemporalTests
         Assert.Empty(RunNative(image, 1, 1, 128, module: true, capacity: 24));
     }
 
+    private static byte[] CallableImage(bool empty, bool recursive)
+    {
+        var source = SourceCompiler.CompileSemantic("""
+            module (name:"temporal-capabilities",version:"0.1",author:"Ubytec")
+            {
+                func Main() -> t_int64 => 0;
+                func First() -> t_int64 => 7;
+                func Second() -> t_int64 => 11;
+                func Recur(t_int64 n) -> t_int64 => 0;
+            }
+            """, processImage: false);
+        var binary = PortableBinaryCodec.Decode(PortableModuleFormat.Encode(source.Module,
+            contractManifest: null, includeIndexedExecutable: true, portableContracts: source.PortableContracts,
+            executionProfile: PortableExecutionProfile.DirectOnly));
+        var executable = binary.Executable!;
+        var functions = executable.Functions.ToArray();
+        var signature = new PortableCallableSignature(functions[1].ReturnTypeIndex, functions[1].ArgumentTypeIndices);
+        PortableInstruction[] root = empty
+            ? [new PortableCallableInstruction(0, 0, 1), new PortableCallableInstruction(2, 0),
+                new PortableCallableInstruction(3, 0), new PortableReturnInstruction(null)]
+            : recursive
+            ? [new PortablePushInstruction([2]), new PortableCallInstruction(PortableCallTargetKind.LocalFunction, 3),
+                new PortableReturnInstruction(null)]
+            : [new PortableCallableInstruction(0, 0, 1), new PortableCallableInstruction(1, 1, 0),
+                new PortableCallableInstruction(2, 0), new PortableCallableInstruction(3, 1),
+                new PortableCallableInstruction(0, 0, 2), new PortableCallableInstruction(3, 0),
+                new PortableOperandFreeInstruction(0x20), new PortableReturnInstruction(null)];
+        functions[0] = functions[0] with { Instructions = root };
+        if (recursive)
+            functions[3] = functions[3] with
+            {
+                Instructions =
+                [
+                    new PortableMemoryInstruction(0x50, PortableMemoryAccessMode.Binding, null, 0),
+                    new PortableOperandFreeInstruction(0x04),
+                    new PortableCallableInstruction(0, 0, 1),
+                    new PortableMemoryInstruction(0x50, PortableMemoryAccessMode.Binding, null, 0),
+                    new PortableOperandFreeInstruction(0x26),
+                    new PortableCallInstruction(PortableCallTargetKind.LocalFunction, 3),
+                    new PortableOperandFreeInstruction(0x12),
+                    new PortableCallableInstruction(3, 0),
+                    new PortableReturnInstruction(null),
+                    new PortableOperandFreeInstruction(0x05),
+                    new PortableCallableInstruction(0, 0, 2),
+                    new PortableCallableInstruction(3, 0),
+                    new PortableReturnInstruction(null),
+                    new PortableOperandFreeInstruction(0x06)
+                ]
+            };
+        return PortableBinaryCodec.Encode(binary with { Executable = executable with
+        {
+            Functions = functions,
+            Contexts = new PortableContextTable(PortableExecutionProfile.CallableLocal,
+                Enumerable.Repeat(uint.MaxValue, functions.Length).ToArray()),
+            CallableSlots = new PortableCallableTable([[signature, signature], [], [], [signature]])
+        } });
+    }
+
+    [Theory]
+    [InlineData(false, false, 18)]
+    [InlineData(true, false, 0)]
+    [InlineData(false, true, 7)]
+    public void NativeCallableLocalMatchesManagedActivationLedger(bool empty, bool recursive, int result)
+    {
+        byte[] image = CallableImage(empty, recursive);
+        foreach (int quantum in new[] { 1, 3, 20 })
+        {
+            var expected = PortableTemporalScalarReference.Run(image, [0, 0], quantum: quantum,
+                profile: PortableExecutionProfile.CallableLocal);
+            Assert.All(expected.Results, value => Assert.Equal(empty ? (ulong?)null : (ulong)result, value));
+            ulong[] rows = RunNative(image, 2, quantum, 256, module: true, capacity: 128);
+            Assert.Equal(2 + expected.Trace.Count, rows.Length / 11);
+            for (int i = 0; i < expected.Trace.Count; i++)
+            {
+                var e = expected.Trace[i];
+                ulong activation = e.Event.Lifecycle?.Activation.Ordinal ?? e.Event.Instruction?.Activation.Ordinal ?? 0;
+                uint function = e.Event.Lifecycle?.FunctionIndex ?? e.Event.Instruction?.Occurrence.FunctionIndex ?? uint.MaxValue;
+                Assert.Equal(new ulong[] { e.Round, e.Event.Id.Context.Ordinal, e.Event.Id.Sequence, e.Event.LogicalTime,
+                    e.Event.CommitSequence, (ulong)e.Kind, e.Fuel, e.Occurrence?.InstructionOffset ?? uint.MaxValue,
+                    e.Kind == PortableScalarBoundaryKind.Return ? e.Result ?? 0 : 0, activation, function },
+                    rows.Skip((2 + i) * 11).Take(11).ToArray());
+            }
+        }
+    }
+
+    private static int SectionOffset(byte[] image, ushort kind)
+    {
+        uint count = BinaryPrimitives.ReadUInt32LittleEndian(image.AsSpan(8));
+        int cursor = 12;
+        for (int i = 0; i < count; i++)
+        {
+            ushort current = BinaryPrimitives.ReadUInt16LittleEndian(image.AsSpan(cursor));
+            int size = checked((int)BinaryPrimitives.ReadUInt64LittleEndian(image.AsSpan(cursor + 4)));
+            if (current == kind) return cursor + 12;
+            cursor += 12 + size;
+        }
+        throw new InvalidDataException("Missing section.");
+    }
+
+    [Fact]
+    public void NativeCallableAdmissionRejectsBadIndicesSignatureAndProfileBeforePublishing()
+    {
+        byte[] valid = CallableImage(false, false);
+        int code = SectionOffset(valid, 0x16);
+        int slots = SectionOffset(valid, 0x19);
+        int contexts = SectionOffset(valid, 0x18);
+        var corrupt = new List<byte[]>();
+        void Add(int offset, uint value)
+        {
+            var image = valid.ToArray();
+            BinaryPrimitives.WriteUInt32LittleEndian(image.AsSpan(offset), value);
+            corrupt.Add(image);
+        }
+        Add(code + 3, 99); // CAP_BIND slot out of bounds.
+        Add(code + 7, 99); // CAP_BIND target out of bounds.
+        Add(code + 7, 3);  // CAP_BIND exact signature mismatch.
+        Add(slots + 8, uint.MaxValue); // malformed bank count.
+        Add(slots + 16, uint.MaxValue); // malformed signature arity.
+        Add(contexts + 4, 1); // downgrade while retaining callable table.
+        foreach (byte[] image in corrupt)
+        {
+            Assert.ThrowsAny<Exception>(() => PortableBinaryVerifier.Verify(image));
+            Assert.Empty(RunNative(image, 1, 1, 128, module: true, untouched: true, capacity: 128));
+        }
+        Assert.Empty(RunNative(valid[code..], 1, 1, 128, untouched: true));
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry);
 
     private static readonly Lazy<RuntimeCompilation> NativeRuntime = new(() =>
