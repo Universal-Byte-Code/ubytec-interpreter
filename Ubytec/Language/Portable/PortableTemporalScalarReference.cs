@@ -13,19 +13,20 @@ public sealed record PortableScalarBoundary(ulong Round, PortableScalarBoundaryK
 public sealed record PortableScalarOutcome(IReadOnlyList<PortableScalarBoundary> Trace, IReadOnlyList<ulong?> Results,
     PortableTemporalSnapshot SemanticState);
 
-/// <summary>Managed DirectOnly reference. Supports a bounded scalar/control/call subset; rejects
-/// unsupported instructions throughout the statically reachable call graph before execution.
-/// Guest capabilities and raw memory are not admitted yet.</summary>
+/// <summary>Managed restricted temporal reference. Supports DirectOnly and explicitly
+/// selected CallableLocal profiles. Admission covers direct calls and all static CAP_BIND targets.
+/// Callable slots are private activation state, never evaluation cells or native addresses.</summary>
 public static class PortableTemporalScalarReference
 {
     private sealed record Plan(uint Function, PortableInstruction[] Code, PortableInstructionOccurrence[] Sites,
         int[] Targets, int[][] Cases, PortableInstruction?[] BlockExit, PrimitiveType ReturnType,
-        PrimitiveType[] Bindings, int Arguments);
+        PrimitiveType[] Bindings, int Arguments, int CallableSlots);
     private sealed class Frame(Plan plan, ulong[] arguments)
     {
         internal readonly Plan Plan = plan;
         internal List<ulong> Stack = new();
         internal ulong?[] Bindings = Init(plan, arguments);
+        internal uint?[] Slots = new uint?[plan.CallableSlots];
         internal PortableActivationId? Activation;
         internal int Pc;
         private static ulong?[] Init(Plan plan, ulong[] args)
@@ -47,7 +48,8 @@ public static class PortableTemporalScalarReference
 
     private sealed record Prepared(PortableScalarBoundaryKind Kind, int Pc, ulong Fuel,
         List<ulong>? Stack, ulong?[]? Bindings, PortableInstructionOccurrence? Occurrence,
-        ulong? Result, uint? Target = null, ulong[]? Arguments = null, string? Fault = null);
+        ulong? Result, uint? Target = null, ulong[]? Arguments = null, string? Fault = null,
+        uint?[]? Slots = null);
 
     private static ulong Canonical(PrimitiveType type, ulong value) => type switch
     {
@@ -187,19 +189,29 @@ public static class PortableTemporalScalarReference
         var plan = frame.Plan;
         var stack = new List<ulong>(frame.Stack);
         var bindings = (ulong?[])frame.Bindings.Clone();
+        var slots = (uint?[])frame.Slots.Clone();
         int pc = frame.Pc;
         ulong fuel = state.Fuel;
         for (int charged = 0; charged < quantum; charged++)
         {
             if (pc == plan.Code.Length && plan.ReturnType == PrimitiveType.Void)
-                return new(PortableScalarBoundaryKind.Return, pc, fuel, stack, bindings, null, null);
+                return new(PortableScalarBoundaryKind.Return, pc, fuel, stack, bindings, null, null, Slots: slots);
             if ((uint)pc >= (uint)plan.Code.Length) throw new InvalidDataException("Missing terminal instruction.");
             int site = pc++;
             var instruction = plan.Code[site];
             var occurrence = plan.Sites[site];
             fuel = checked(fuel + 1);
             Prepared Fault(string reason) => new(PortableScalarBoundaryKind.Trap, pc, fuel, stack,
-                bindings, occurrence, null, Fault: reason);
+                bindings, occurrence, null, Fault: reason, Slots: slots);
+            Prepared Call(uint targetIndex)
+            {
+                if (state.Frames.Count >= maxDepth) throw new InvalidOperationException("Activation depth limit.");
+                var target = plans[targetIndex];
+                var args = new ulong[target.Arguments];
+                for (int i = args.Length - 1; i >= 0; i--) args[i] = Pop(stack);
+                return new(PortableScalarBoundaryKind.Call, pc, fuel, stack, bindings, occurrence,
+                    null, targetIndex, args, Slots: slots);
+            }
             bool ExitBlock(PortableInstruction? block)
             {
                 uint? result = block switch
@@ -276,22 +288,36 @@ public static class PortableTemporalScalarReference
                     if (!ApplyPrivate(stack, op.OpCode, maxStackCells)) return Fault("ArithmeticFault");
                     break;
                 case PortableCallInstruction call:
-                    if (state.Frames.Count >= maxDepth) throw new InvalidOperationException("Activation depth limit.");
-                    var target = plans[call.TargetIndex];
-                    var args = new ulong[target.Arguments];
-                    for (int i = args.Length - 1; i >= 0; i--) args[i] = Pop(stack);
-                    return new(PortableScalarBoundaryKind.Call, pc, fuel, stack, bindings, occurrence,
-                        null, call.TargetIndex, args);
+                    return Call(call.TargetIndex);
+                case PortableCallableInstruction capability:
+                    int slot = checked((int)capability.Slot);
+                    switch (capability.Operation)
+                    {
+                        case 0: // CAP_BIND: static visible target, exact signature verified at admission.
+                            slots[slot] = capability.Second!.Value;
+                            break;
+                        case 1: // CAP_COPY: preserve the empty state as well as the identity.
+                            slots[slot] = slots[checked((int)capability.Second!.Value)];
+                            break;
+                        case 2: // CAP_CLEAR
+                            slots[slot] = null;
+                            break;
+                        case 3: // CAP_CALL: the slot never enters the scalar stack.
+                            if (slots[slot] is not uint targetIndex) return Fault("EmptyCallableSlot");
+                            return Call(targetIndex);
+                        default: throw new InvalidDataException("Unknown admitted capability operation.");
+                    }
+                    break;
                 case PortableReturnInstruction:
                     return new(PortableScalarBoundaryKind.Return, pc, fuel, stack, bindings, occurrence,
-                        plan.ReturnType == PrimitiveType.Void ? null : Canonical(plan.ReturnType, Pop(stack)));
+                        plan.ReturnType == PrimitiveType.Void ? null : Canonical(plan.ReturnType, Pop(stack)), Slots: slots);
                 case PortableOperandFreeInstruction op when op.OpCode == TRAP.OP:
                     return Fault("ExplicitTrap");
                 default:
                     throw new InvalidDataException("Unexpected admitted instruction.");
             }
             if (charged + 1 == quantum)
-                return new(PortableScalarBoundaryKind.Budget, pc, fuel, stack, bindings, occurrence, null);
+                return new(PortableScalarBoundaryKind.Budget, pc, fuel, stack, bindings, occurrence, null, Slots: slots);
         }
         throw new InvalidOperationException("Invalid quantum.");
     }
@@ -314,6 +340,7 @@ public static class PortableTemporalScalarReference
                 PortableMemoryInstruction memory => memory.Mode == PortableMemoryAccessMode.Binding,
                 PortableBlockInstruction or PortableContractBlockInstruction or PortableBranchInstruction => true,
                 PortableCallInstruction call => call.TargetKind == PortableCallTargetKind.LocalFunction,
+                PortableCallableInstruction => module.Contexts.Profile == PortableExecutionProfile.CallableLocal,
                 PortableStackIndexInstruction indexed => indexed.StackOpCode is 0x18 or 0x1D or 0x1E,
                 PortableExtendedStackInstruction extended => extended.Operation is 0x11 or 0x18 or 0x1D or 0x1E,
                 PortableOperandFreeInstruction op => IsPrivate(op.OpCode) || op.OpCode is TRAP.OP or NOP.OP
@@ -395,21 +422,26 @@ public static class PortableTemporalScalarReference
         foreach (var branch in branchEnds) targets[branch.Site] = exits[branch.Scope];
         int[][] dispatch = Enumerable.Range(0, code.Length)
             .Select(i => cases.TryGetValue(i, out var entries) ? entries.ToArray() : Array.Empty<int>()).ToArray();
+        int slots = module.CallableSlots?.Banks[(int)functionIndex].Count ?? 0;
+        if (slots > maxStackCells) throw new InvalidOperationException("Callable slot limit.");
         return new(functionIndex, code, sites, targets, dispatch, blockExit,
-            module.Types[(int)function.ReturnTypeIndex].Primitive, bindingTypes, function.ArgumentTypeIndices.Count);
+            module.Types[(int)function.ReturnTypeIndex].Primitive, bindingTypes, function.ArgumentTypeIndices.Count, slots);
     }
 
     public static PortableScalarOutcome Run(ReadOnlySpan<byte> image, IReadOnlyList<uint> functions,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000, bool parallel = false,
-        int maxStackCells = 4096, int maxDepth = 128)
+        int maxStackCells = 4096, int maxDepth = 128,
+        PortableExecutionProfile profile = PortableExecutionProfile.DirectOnly)
     {
         ArgumentNullException.ThrowIfNull(functions);
+        if (profile is not (PortableExecutionProfile.DirectOnly or PortableExecutionProfile.CallableLocal))
+            throw new NotSupportedException("Temporal execution requires a restricted profile.");
         if (quantum <= 0 || maxEvents <= 0 || maxInstructions <= 0 || maxStackCells <= 0 || maxDepth <= 0 ||
             functions.Count is < 1 or > 128)
             throw new ArgumentOutOfRangeException(nameof(quantum), "Invalid reference limits or context count.");
         uint[] selected = functions.ToArray();
         byte[] bytes = image.ToArray();
-        var verified = PortableBinaryVerifier.IdentifyInstructions(bytes, maxInstructions, PortableExecutionProfile.DirectOnly);
+        var verified = PortableBinaryVerifier.IdentifyInstructions(bytes, maxInstructions, profile);
         var module = PortableBinaryCodec.Decode(bytes).Executable!;
         var byFunction = verified.GroupBy(site => site.FunctionIndex).ToDictionary(g => g.Key, g => g.ToArray());
         var plans = new Dictionary<uint, Plan>();
@@ -426,11 +458,13 @@ public static class PortableTemporalScalarReference
             var plan = BuildPlan(module, index, byFunction.GetValueOrDefault(index) ?? [], maxStackCells);
             plans.Add(index, plan);
             foreach (var call in plan.Code.OfType<PortableCallInstruction>()) pending.Enqueue(call.TargetIndex);
+            foreach (var bind in plan.Code.OfType<PortableCallableInstruction>().Where(cap => cap.Operation == 0))
+                pending.Enqueue(bind.Second!.Value);
         }
 
         var coordinator = new PortableTemporalCoordinator(maxEvents);
         var identity = coordinator.Identity;
-        var loaded = identity.Load(bytes, PortableExecutionProfile.DirectOnly, maxInstructions);
+        var loaded = identity.Load(bytes, profile, maxInstructions);
         var publication = coordinator.Publication;
         var states = selected.Select(index => new State(coordinator.CreateContext(), new Frame(plans[index], []))).ToArray();
         var byContext = states.ToDictionary(state => state.Context);
@@ -457,6 +491,7 @@ public static class PortableTemporalScalarReference
                     frame.Pc = next.Pc;
                     if (next.Stack is not null) frame.Stack = next.Stack;
                     if (next.Bindings is not null) frame.Bindings = next.Bindings;
+                    if (next.Slots is not null) frame.Slots = next.Slots;
                     switch (next.Kind)
                     {
                         case PortableScalarBoundaryKind.Enter:
