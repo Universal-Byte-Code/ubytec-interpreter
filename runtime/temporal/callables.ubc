@@ -38,12 +38,12 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
             end
             call TemporalReadU32(@table, @cursor)
             store @slots
-            @cursor = @cursor + 4
-            @total = @total + @slots
+            cursor = @cursor + 4
+            total = @total + @slots
             if @slots > 4096 || @total > 65536
                 return 0
             end
-            @s = 0
+            s = 0
             while @s < @slots
                 if @size - @cursor < 8
                     return 0
@@ -57,11 +57,11 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
                 end
                 call TemporalReadU32(@table, @cursor + 4)
                 store @args
-                @cursor = @cursor + 8
+                cursor = @cursor + 8
                 if @args > 1024 || @args * 4 > @size - @cursor
                     return 0
                 end
-                @a = 0
+                a = 0
                 while @a < @args
                     call TemporalReadU32(@table, @cursor)
                     store @typeIndex
@@ -70,12 +70,12 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
                     else
                         return 0
                     end
-                    @cursor = @cursor + 4
-                    @a++
+                    cursor = @cursor + 4
+                    a++
                 end
-                @s++
+                s++
             end
-            @i++
+            i++
         end
         return @cursor == @size
     }
@@ -92,19 +92,19 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
         if @table == 0
             return 0
         end
-        @bank = @table + 8
+        bank = @table + 8
         while @i < @index
             load @bank
             load t_uint32
             store @count
-            @bank = @bank + 4
-            @j = 0
+            bank = @bank + 4
+            j = 0
             while @j < @count
                 call TemporalCallableNextSignature(@bank)
                 store @bank
-                @j++
+                j++
             end
-            @i++
+            i++
         end
         return @bank
     }
@@ -123,11 +123,11 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
         if @slot >= @count
             return 0
         end
-        @sig = @bank + 4
+        sig = @bank + 4
         while @i < @slot
             call TemporalCallableNextSignature(@sig)
             store @sig
-            @i++
+            i++
         end
         return @sig
     }
@@ -145,14 +145,14 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
         if @target >= @count
             return 0
         end
-        @rowAddr = @functions + 4
+        rowAddr = @functions + 4
         while @i < @target
             call TemporalReadU32(@rowAddr, 4)
             store @args
             call TemporalReadU32(@rowAddr, 8)
             store @localsCount
-            @rowAddr = @rowAddr + 24 + 4 * (@args + @localsCount)
-            @i++
+            rowAddr = @rowAddr + 24 + 4 * (@args + @localsCount)
+            i++
         end
         return @rowAddr
     }
@@ -187,7 +187,7 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
             if @left != @right
                 return 0
             end
-            @a++
+            a++
         end
         return 1
     }
@@ -224,8 +224,8 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
                 end
                 call TemporalPlanOperand(@rowAddr)
                 store @packed
-                @slot = @packed & 4294967295
-                @second = @packed >>> 32
+                slot = @packed & 4294967295
+                second = @packed >>> 32
                 call TemporalCallableSignature(@bank, @slot)
                 store @sig
                 if @sig == 0
@@ -261,7 +261,7 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
                     call TemporalPlanSetInputs(@rowAddr, @second)
                 end
             end
-            @i++
+            i++
         end
         return 1
     }

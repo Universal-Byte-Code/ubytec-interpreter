@@ -405,13 +405,13 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                 end
                 branch 768
                     // Private slot encoding: 0 empty, target FunctionIndex + 1.
-                    @slot = @operand & 4294967295
-                    @second = (@operand >>> 32) + 1
+                    slot = @operand & 4294967295
+                    second = (@operand >>> 32) + 1
                     call TemporalCellSet(@slotsBase, @slot, @second)
                 end
                 branch 769
-                    @slot = @operand & 4294967295
-                    @second = @operand >>> 32
+                    slot = @operand & 4294967295
+                    second = @operand >>> 32
                     call TemporalCellGet(@slotsBase, @second)
                     store @second
                     call TemporalCellSet(@slotsBase, @slot, @second)

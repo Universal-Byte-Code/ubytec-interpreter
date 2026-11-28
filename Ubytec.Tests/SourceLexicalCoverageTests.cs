@@ -56,11 +56,11 @@ public class SourceLexicalCoverageTests
             ["equality"] = "2 == 2", ["inequality"] = "2 != 3",
             ["less-than-equals"] = "2 <= 3", ["greater-than-equals"] = "3 >= 2",
             ["less-than"] = "2 < 3", ["greater-than"] = "3 > 2",
-            ["negation"] = "!0", ["increment"] = "++@x", ["decrement"] = "@x--",
+            ["negation"] = "!0", ["increment"] = "++x", ["decrement"] = "x--",
             ["logical-and"] = "1 && 1", ["logical-or"] = "0 || 1",
             ["addition"] = "2 + 3", ["subtraction"] = "3 - 2", ["division"] = "6 / 2",
             ["multiplication"] = "2 * 3", ["exponentiation"] = "2 ^ 3", ["modulo"] = "7 % 3",
-            ["bitwise-and"] = "3 & 1", ["assign"] = "@x = 3"
+            ["bitwise-and"] = "3 & 1", ["assign"] = "x = 3"
         };
         var reserved = new HashSet<string>(StringComparer.Ordinal)
         {

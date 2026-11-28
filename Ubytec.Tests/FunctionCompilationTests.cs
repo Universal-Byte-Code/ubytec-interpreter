@@ -104,7 +104,7 @@ public class FunctionCompilationTests
         Assert.Equal(42, Execute(Module("readonly local t_int64 a 42\nreturn @a")));
         Assert.Equal(42, Execute(Module("local readonly t_int64 a 42\nreturn @a")));
         Assert.Throws<SyntaxException>(() => SourceCompiler.CompileSemantic(
-            Module("readonly local t_int64 a 42\n@a = 0\nreturn @a")));
+            Module("readonly local t_int64 a 42\na = 0\nreturn @a")));
     }
 
     [Fact]

@@ -101,7 +101,7 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                     add
                     load t_uint32
                     store @idx
-                    @pc = @pc + 6
+                    pc = @pc + 6
                     if @op <= 1
                         if @length - @pc < 4
                             return 0
@@ -115,9 +115,9 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                         load @idx
                         or
                         store @idx
-                        @pc = @pc + 4
+                        pc = @pc + 4
                     end
-                    @op = @op + 768
+                    op = @op + 768
                 else
                     if @n != 16 || @length - @pc < 4
                         return 0

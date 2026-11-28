@@ -189,12 +189,16 @@ public class ControlFlowTests
     [InlineData("t_int64 a 6\nt_int64 b 7\nt_int64 c (@a * @b)\nreturn @c", 42)]
     [InlineData("t_int64 a 6\nt_int64 b 7\npush (@a * @b)\nreturn", 42)]
     [InlineData("t_int64 a 6\nt_int64 b 7\nreturn (@a * @b)", 42)]
-    [InlineData("t_int64 a 1\n@a = 40\n++@a\n@a++\nreturn @a", 42)]
-    [InlineData("t_int64 a 3\npush @a++\npush ++@a\nadd\nreturn", 8)]
-    [InlineData("t_int16 a 32767\nreturn ++@a", -32768)]
+    [InlineData("t_int64 a 1\na = 40\n++a\na++\nreturn @a", 42)]
+    [InlineData("t_int64 a 3\npush a++\npush ++a\nadd\nreturn", 8)]
+    [InlineData("t_int16 a 32767\nreturn ++a", -32768)]
     [InlineData("t_int64 a 2\nt_int64 b 3\nreturn (@a ^ @b ^ 2)", 512)]
     [InlineData("return (0 ^ 0)", 1)]
-    [InlineData("t_int64 a 0\nif true || ++@a\nnop\nend\nreturn @a", 0)]
+    [InlineData("t_int64 a 0\nif true || ++a\nnop\nend\nreturn @a", 0)]
+    [InlineData("t_int64 a 42\nt_int64 b 42\nreturn a == b", 0)]
+    [InlineData("t_int64 a 42\nt_int64 b 42\nreturn @a == @b", 1)]
+    [InlineData("t_int64 a 42\nreturn a == a", 1)]
+    [InlineData("t_int64 a 42\nt_int64 b 42\nreturn a != b", 1)]
     public void ScalarValueAndMutationExpressions(string body, int expected) =>
         Assert.Equal(expected, Execute(body));
 
@@ -227,7 +231,7 @@ public class ControlFlowTests
                 func Main() -> t_int64
                 {
                     local t_int64 i 3
-                    call Combine(@i++, ++@i)
+                    call Combine(i++, ++i)
                     return
                 }
                 func Combine(t_int64 a, t_int64 b) -> t_int64
@@ -247,12 +251,12 @@ public class ControlFlowTests
 
     [Theory]
     [InlineData("t_int64 result = Combine(4, Twice(1))\nreturn @result", 42)]
-    [InlineData("local t_int64 result 0\n@result = Combine(4, Twice(1))\nreturn @result", 42)]
+    [InlineData("local t_int64 result 0\nresult = Combine(4, Twice(1))\nreturn @result", 42)]
     [InlineData("push 40\npush Twice(1)\nadd\nreturn", 42)]
     [InlineData("return Combine(4, Twice(1))", 42)]
     [InlineData("if Twice(2) == 4 && Constant() == 42\nreturn Constant()\nend\nreturn 0", 42)]
     [InlineData("if 1 || Fault()\nreturn 42\nend\nreturn 0", 42)]
-    [InlineData("local t_int64 i 3\nreturn Combine(@i++, ++@i)", 35)]
+    [InlineData("local t_int64 i 3\nreturn Combine(i++, ++i)", 35)]
     [InlineData("call Combine(4, Twice(1))\nreturn", 42)]
     [InlineData("switch Twice(1)\nbranch 2\nreturn 42\nend\ndefault\nreturn 0\nend", 42)]
     public void CallsComposeAsScalarSubexpressions(string body, int expected)

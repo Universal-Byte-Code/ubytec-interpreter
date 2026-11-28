@@ -45,5 +45,5 @@ internal sealed record EntityDesignation(string RootName, ScalarExpressionFragme
 
     internal static bool StartsPathStatement(IEnumerable<SyntaxToken> tokens) =>
         Regex.IsMatch(string.Join(" ", tokens.Select(token => token.Source)),
-            @"\A[A-Za-z_]\w*\s*(?:[.\[]|=(?!=)|\+\+|--)");
+            @"\A[A-Za-z_]\w*\s*(?:[.\[]|=(?!=)|\+\s*\+|-\s*-)");
 }

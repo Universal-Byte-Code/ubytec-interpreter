@@ -14,7 +14,7 @@ public class ScalarPlaceTests
     [Fact]
     public void SelectorsComposeWithCallsAndExpressions()
     {
-        var expression = Parse("@entity.items[Foo(@i + 1)].value = 42");
+        var expression = Parse("entity.items[Foo(@i + 1)].value = 42");
         Assert.Equal("=", expression.Operator);
         var member = expression.Operands[0];
         Assert.Equal("member", member.Operator);
@@ -29,9 +29,9 @@ public class ScalarPlaceTests
 
     [Theory]
     [InlineData("@entity.field")]
-    [InlineData("@entity.field = 42")]
-    [InlineData("++@entity.field")]
-    [InlineData("@array[2]++")]
+    [InlineData("entity.field = 42")]
+    [InlineData("++entity.field")]
+    [InlineData("array[2]++")]
     public void AggregateAccessFailsClosedUntilLayoutIsAvailable(string source)
     {
         var expression = Parse(source);
@@ -52,7 +52,7 @@ public class ScalarPlaceTests
     public void FrameAssignmentReturnsCanonicalStoredValue()
     {
         var operations = new List<string>();
-        ScalarExpressions.EmitValue(Parse("@x = 42"), null, _ => PrimitiveType.Int64,
+        ScalarExpressions.EmitValue(Parse("x = 42"), null, _ => PrimitiveType.Int64,
             value => operations.Add($"push:{value}"), name => operations.Add($"load:{name}"),
             name => operations.Add($"store:{name}"), _ => throw new InvalidOperationException());
         Assert.Equal(new[] { "push:42", "store:x", "load:x" }, operations);
@@ -60,11 +60,11 @@ public class ScalarPlaceTests
 
     [Theory]
     [InlineData("@array[Next()]", 255, 255)]
-    [InlineData("@array[Next()] = 258", 2, 2)]
-    [InlineData("++@array[Next()]", 0, 0)]
-    [InlineData("@array[Next()]++", 255, 0)]
-    [InlineData("--@array[Next()]", 254, 254)]
-    [InlineData("@array[Next()]--", 255, 254)]
+    [InlineData("array[Next()] = 258", 2, 2)]
+    [InlineData("++array[Next()]", 0, 0)]
+    [InlineData("array[Next()]++", 255, 0)]
+    [InlineData("--array[Next()]", 254, 254)]
+    [InlineData("array[Next()]--", 255, 254)]
     [InlineData("@array[Next()] / 2", 127, 255)]
     public void AddressPlaceEvaluatesIndexOnceAndPreservesCallerStack(string source,
         int expectedResult, int expectedStored)

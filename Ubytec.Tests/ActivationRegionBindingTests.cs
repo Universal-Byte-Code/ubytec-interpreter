@@ -43,8 +43,8 @@ public class ActivationRegionBindingTests
 
         string body = $"region_activation:\n  push rbp\n  mov rbp, rsp\n  sub rsp, {frame.FrameSize}\n" +
             $"  mov qword {scalar.Address}, 999\n" +
-            Compile("@buffer.items[1] = 41", scopes) + "  pop rax\n" +
-            Compile("++@buffer.items[1]", scopes) + "  pop rax\n" +
+            Compile("buffer.items[1] = 41", scopes) + "  pop rax\n" +
+            Compile("++buffer.items[1]", scopes) + "  pop rax\n" +
             Compile("@buffer.items[1] + @sentinel", scopes) +
             "  pop rax\n  mov rsp, rbp\n  pop rbp\n  ret\n";
         Assert.Equal(new long[] { 1041, 1041 },
@@ -65,7 +65,7 @@ public class ActivationRegionBindingTests
         scopes.Push(frame);
 
         Assert.Throws<SyntaxException>(() => Compile("@buffer", scopes));
-        Assert.Throws<SyntaxException>(() => Compile("@buffer = 1", scopes));
+        Assert.Throws<SyntaxException>(() => Compile("buffer = 1", scopes));
         Assert.Throws<SyntaxException>(() => new MemoryOperations.LOAD("buffer").Compile(scopes));
         Assert.Throws<SyntaxException>(() => new MemoryOperations.STORE("buffer").Compile(scopes));
     }

@@ -26,10 +26,10 @@ public class NativeStaticPlaceTests
 
     [Theory]
     [InlineData("@root.items[Next()].value", 65535, 65535)]
-    [InlineData("@root.items[Next()].value = 65538", 2, 2)]
-    [InlineData("++@root.items[Next()].value", 0, 0)]
-    [InlineData("@root.items[Next()].value++", 65535, 0)]
-    [InlineData("@root.items[Next()].value--", 65535, 65534)]
+    [InlineData("root.items[Next()].value = 65538", 2, 2)]
+    [InlineData("++root.items[Next()].value", 0, 0)]
+    [InlineData("root.items[Next()].value++", 65535, 0)]
+    [InlineData("root.items[Next()].value--", 65535, 65534)]
     public void NativeAccessPreservesRegionAndEvaluatesIndexOnce(string source, int result, int stored)
     {
         var layout = Layout();
@@ -76,7 +76,7 @@ public class NativeStaticPlaceTests
     [Fact]
     public void ReadonlyRootCannotBeWritten()
     {
-        const string source = "@root.header = 42";
+        const string source = "root.header = 42";
         var expression = ScalarExpressions.Parse([new SyntaxToken(source, 1, 0, source.Length, [])]);
         Assert.Throws<SyntaxException>(() => ScalarExpressions.CompileNative(expression, null,
             new CompilationScopes(), resolveStorage: _ => new(Layout(), "push 0", true)));

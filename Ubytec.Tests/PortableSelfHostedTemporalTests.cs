@@ -189,10 +189,14 @@ public sealed class PortableSelfHostedTemporalTests
     [Theory]
     [InlineData("t_int64 a 6\nt_int64 b 7\nt_int64 c = @a * @b\nreturn @c", 42)]
     [InlineData("t_int64 a 6\nt_int64 b 7\npush (@a * @b)\nreturn", 42)]
-    [InlineData("t_int64 a 1\n@a = 40\n++@a\n@a++\nreturn @a", 42)]
-    [InlineData("t_int64 a 3\npush @a++\npush ++@a\nadd\nreturn", 8)]
+    [InlineData("t_int64 a 1\na = 40\n++a\na++\nreturn @a", 42)]
+    [InlineData("t_int64 a 3\npush a++\npush ++a\nadd\nreturn", 8)]
     [InlineData("t_int64 a 2\nt_int64 b 3\nreturn (@a ^ @b ^ 2)", 512)]
-    [InlineData("t_int64 a 0\nif true || ++@a\nnop\nend\nreturn @a", 0)]
+    [InlineData("t_int64 a 0\nif true || ++a\nnop\nend\nreturn @a", 0)]
+    [InlineData("t_int64 a 42\nt_int64 b 42\nreturn a == b", 0)]
+    [InlineData("t_int64 a 42\nt_int64 b 42\nreturn @a == @b", 1)]
+    [InlineData("t_int64 a 42\nreturn a == a", 1)]
+    [InlineData("t_int64 a 42\nt_int64 b 42\nreturn a != b", 1)]
     public void ScalarValueExpressionsMatchTemporalLedger(string body, int expected) =>
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
 

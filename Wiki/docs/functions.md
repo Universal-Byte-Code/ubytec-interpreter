@@ -58,15 +58,19 @@ conversion to an address or to an eight-byte integer. The currently executable
 expression subset produces integer cells; a bare designation is not implicitly
 read as an integer and aggregate values are not yet executable as a whole.
 
-Assignment and increment/decrement consume a writable designation, so
-`x = 42`, `x++` and their existing `@x = 42`, `@x++` spellings resolve the
-same target. An assignment produces the stored value; postfix mutation produces
-the preceding value. The optional `@` in named LOAD/STORE remains a legacy
-instruction spelling, not a second evaluation of the operand.
+Assignment and increment/decrement consume an unevaluated writable designation:
+`x = 42`, `x++`, `++x`. Evaluated targets such as `@x = 42` are invalid.
+An assignment produces the stored value; postfix mutation produces the preceding
+value. Named LOAD/STORE still accept their existing instruction operand spelling;
+this is not expression evaluation.
 
-Designations are recognized independently of the scalar backend, but passing,
-returning or comparing designations as first-class identity values still needs
-a representation and lifetime contract. No address escape is implied.
+Equality distinguishes two contracts: `a == b` compares entity identity,
+while `@a == @b` compares evaluated values. Inequality is their respective
+negation. Mixing designations and evaluated values in one comparison is invalid.
+For now identity comparison is executable only for scalar bindings in the same
+activation: distinct owned bindings are distinct entities regardless of their
+stored values. Component and first-class reference identities require a separate
+instance identity and lifetime contract; no address escape is implied.
 
 ## Frame and value model
 

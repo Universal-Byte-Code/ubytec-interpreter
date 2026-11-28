@@ -40,7 +40,7 @@ public class StaticPlaceResolverTests
             return new(layout, () => ops.Add("address"));
         }, Push, Emit, type => ops.Add($"load:{type}"), type => ops.Add($"store:{type}"));
 
-        ScalarExpressions.EmitValue(Parse("@root.items[Next()].value++"), null,
+        ScalarExpressions.EmitValue(Parse("root.items[Next()].value++"), null,
             _ => throw new InvalidOperationException(), Push,
             _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException(), Emit,
             resolveCall: _ => (0, new UType(PrimitiveType.Int64)),

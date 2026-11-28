@@ -42,17 +42,54 @@ public class EntityDesignationTests
         Assert.Contains("designation is not a scalar value", error.Message);
     }
 
-    [Theory]
-    [InlineData("x = 42")]
-    [InlineData("@x = 42")]
-    public void MutationConsumesDesignation(string source)
+    [Fact]
+    public void MutationConsumesDesignation()
     {
         var operations = new List<string>();
-        ScalarExpressions.EmitValue(Parse(source), null, _ => PrimitiveType.Int64,
+        ScalarExpressions.EmitValue(Parse("x = 42"), null, _ => PrimitiveType.Int64,
             v => operations.Add($"push:{v}"), n => operations.Add($"load:{n}"),
             n => operations.Add($"store:{n}"), _ => throw new InvalidOperationException());
         Assert.Equal(new[] { "push:42", "store:x", "load:x" }, operations);
     }
+
+    [Theory]
+    [InlineData("@x = 42")]
+    [InlineData("@x++")]
+    [InlineData("++@x")]
+    [InlineData("@buffer.items[1] = 42")]
+    public void EvaluatedTargetIsRejected(string source)
+    {
+        var error = Assert.Throws<SyntaxException>(() => ScalarExpressions.EmitValue(
+            Parse(source), null, _ => PrimitiveType.Int64, _ => { }, _ => { }, _ => { }, _ => { }));
+        Assert.Contains("unevaluated designation", error.Message);
+    }
+
+    [Theory]
+    [InlineData("a == a", 1)]
+    [InlineData("a != a", 0)]
+    [InlineData("a == b", 0)]
+    [InlineData("a != b", 1)]
+    public void IdentityComparisonNeverReadsStoredValues(string source, int expected)
+    {
+        var stack = new List<ulong>();
+        var resolved = new List<string>();
+        ScalarExpressions.EmitValue(Parse(source), null, name =>
+        {
+            resolved.Add(name);
+            return PrimitiveType.Int64;
+        }, stack.Add, _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException(),
+            _ => throw new InvalidOperationException());
+        Assert.Equal((ulong)expected, Assert.Single(stack));
+        Assert.Equal(2, resolved.Count);
+    }
+
+    [Theory]
+    [InlineData("a == @b")]
+    [InlineData("@a != b")]
+    [InlineData("a == 42")]
+    public void MixedEqualityIsRejected(string source) =>
+        Assert.Throws<SyntaxException>(() => ScalarExpressions.EmitValue(Parse(source), null,
+            _ => PrimitiveType.Int64, _ => { }, _ => { }, _ => { }, _ => { }));
 
     [Fact]
     public void SourceStatementUsesDesignationWithoutAtPrefix()

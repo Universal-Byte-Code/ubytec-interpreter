@@ -233,8 +233,8 @@ internal static class ScalarExpressions
 
     internal static IEnumerable<string> References(ScalarExpressionFragment node)
     {
-        if (EntityDesignation.TryRoot(node, out string name, out _))
-            yield return name;
+        if (EntityDesignation.TryRoot(node, out string rootName, out _))
+            yield return rootName;
         foreach (var child in node.Operands)
             foreach (string name in References(child))
                 yield return name;
@@ -260,6 +260,11 @@ internal static class ScalarExpressions
             if (node.Operator == "call" && node.Value is { } name)
             {
                 yield return Signature(name).Result.Type;
+                yield break;
+            }
+            if (IsIdentityEquality(node, out _, out _))
+            {
+                yield return PrimitiveType.Bool;
                 yield break;
             }
             if (IsMutation(node))
@@ -351,8 +356,29 @@ internal static class ScalarExpressions
             place.Prepare();
             place.Read(false);
         }
+        bool IsIdentityEquality(ScalarExpressionFragment node, out EntityDesignation left, out EntityDesignation right)
+        {
+            left = right = null!;
+            if (node.Operator is not ("==" or "!=") || node.Operands.Length != 2) return false;
+            bool l = EntityDesignation.TryResolve(node.Operands[0], out left) && !left.Evaluated;
+            bool r = EntityDesignation.TryResolve(node.Operands[1], out right) && !right.Evaluated;
+            if (l != r) throw Invalid("Cannot compare a designation with an evaluated value.");
+            return l && r;
+        }
         void Value(ScalarExpressionFragment node)
         {
+            if (IsIdentityEquality(node, out var left, out var right))
+            {
+                // A named scalar binding owns its cell in the current activation.
+                // No first-class aliases or identity-bearing reference values exist yet.
+                if (left.Path.Operator != "symbol" || right.Path.Operator != "symbol")
+                    throw Invalid("Identity comparison of component designations requires an instance identity contract.");
+                _ = bindingType(left.RootName);
+                _ = bindingType(right.RootName);
+                bool same = StringComparer.Ordinal.Equals(left.RootName, right.RootName);
+                push(same == (node.Operator == "==") ? 1UL : 0UL);
+                return;
+            }
             if (EntityDesignation.TryResolve(node, out var designation))
             {
                 if (!designation.Evaluated)
@@ -385,7 +411,9 @@ internal static class ScalarExpressions
             {
                 if (node.Operands.Length != (node.Operator == "=" ? 2 : 1))
                     throw Invalid("Invalid mutation arity.");
-                var place = ResolvePlace(node.Operands[0]);
+                if (!EntityDesignation.TryResolve(node.Operands[0], out var target) || target.Evaluated)
+                    throw Invalid("Mutation requires an unevaluated designation; remove '@' from the target.");
+                var place = ResolvePlace(target.Path);
                 if (node.Operator != "=" && place.Type.Type == PrimitiveType.Bool)
                     throw Invalid("Increment/decrement requires a numeric binding.");
                 place.Prepare();
