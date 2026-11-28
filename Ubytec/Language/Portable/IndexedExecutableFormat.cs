@@ -89,6 +89,23 @@ public static class IndexedExecutableFormat
             stringIndices,
             typeIndices);
 
+        var importsByName = contracts.Imports.ToDictionary(import => import.SourceAlias, StringComparer.Ordinal);
+        foreach (CallableInfo callable in callables)
+        {
+            // Resolve the exact same lexical target for statement and expression CALL.
+            callable.ResolveCall = name =>
+            {
+                if (TryResolveCallable(callable, name, topLevel, out CallableInfo target))
+                    return new CallTarget(0, functionIndices[target], target.Arguments.Length, target.ReturnType);
+                if (importEncoding.AliasIndices.TryGetValue(name, out uint index))
+                {
+                    var import = importsByName[name];
+                    return new CallTarget(1, index, import.Arguments.Count, import.ReturnType);
+                }
+                throw new NotSupportedException($"CALL target '{name}' is neither a local function nor a portable import.");
+            };
+        }
+
         using var codeStream = new MemoryStream();
         var functionEntries = new List<FunctionEncoding>(callables.Count);
         foreach (CallableInfo callable in callables)
@@ -603,24 +620,15 @@ public static class IndexedExecutableFormat
                 return;
 
             case FunctionOperations.CALL call:
+                var resolved = callable.ResolveCall(call.FunctionName);
                 if (call.ArgumentExpressions is { } arguments)
+                {
+                    if (arguments.Length != resolved.Arity)
+                        throw new InvalidDataException($"CALL '{call.FunctionName}' expects {resolved.Arity} arguments.");
                     foreach (var argument in arguments) EncodeScalar(stream, argument, null, callable);
-                stream.WriteByte(FunctionOperations.CALL.OP);
-                if (TryResolveCallable(callable, call.FunctionName, topLevel, out CallableInfo target))
-                {
-                    if (call.ArgumentExpressions is { } supplied && supplied.Length != target.Arguments.Length)
-                        throw new InvalidDataException($"CALL '{call.FunctionName}' expects {target.Arguments.Length} arguments.");
-                    stream.WriteByte(0);
-                    WriteUInt32(stream, functionIndices[target]);
-                    return;
                 }
-                if (importIndices.TryGetValue(call.FunctionName, out uint importIndex))
-                {
-                    stream.WriteByte(1);
-                    WriteUInt32(stream, importIndex);
-                    return;
-                }
-                throw new NotSupportedException($"CALL target '{call.FunctionName}' is neither a local function nor a portable import.");
+                EncodeCall(stream, resolved);
+                return;
 
             case FunctionOperations.FNADDR address:
                 stream.WriteByte(FunctionOperations.FNADDR.OP);
@@ -882,7 +890,20 @@ public static class IndexedExecutableFormat
             {
                 stream.WriteByte(opcode);
                 if (opcode == BREAK.OP) WriteUInt32(stream, 0);
-            }, predicate);
+            }, predicate,
+            name =>
+            {
+                var target = callable.ResolveCall(name);
+                return (target.Arity, target.Result);
+            },
+            name => EncodeCall(stream, callable.ResolveCall(name)));
+
+    private static void EncodeCall(Stream stream, CallTarget target)
+    {
+        stream.WriteByte(FunctionOperations.CALL.OP);
+        stream.WriteByte(target.Mode);
+        WriteUInt32(stream, target.Index);
+    }
 
     private static void EncodeConditionValue(Stream stream, object? rawValue, CallableInfo callable)
     {
@@ -1715,10 +1736,13 @@ public static class IndexedExecutableFormat
         internal LocalContext? Locals { get; } = locals;
         internal SyntaxSentence Definition { get; } = definition;
         internal CallableInfo? Parent { get; } = parent;
+        internal Func<string, CallTarget> ResolveCall { get; set; } = null!;
         internal Dictionary<string, CallableInfo> Nested { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, uint> BindingIndices { get; } = new(StringComparer.Ordinal);
         internal List<BindingInfo> Bindings { get; } = [];
     }
+
+    private sealed record CallTarget(byte Mode, uint Index, int Arity, UType Result);
 
     private sealed record BindingInfo(
         string Name,

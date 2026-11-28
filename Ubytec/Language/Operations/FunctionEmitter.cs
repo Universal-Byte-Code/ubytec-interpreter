@@ -202,7 +202,11 @@ internal static class FunctionEmitter
                         var binding = scopes.ResolveSymbol(name);
                         if (binding.ReadOnly)
                             throw new SyntaxException(0xBAD064, $"Cannot store to readonly symbol '{name}'.");
-                    }, _ => {});
+                    }, _ => {}, resolveCall: name =>
+                    {
+                        var target = scopes.ResolveCallable(name);
+                        return (target.ArgumentCount, target.ReturnType);
+                    }, call: _ => {});
             void CheckFragments(IEnumerable<Ubytec.Language.Syntax.Interfaces.IUbytecExpressionFragment> fragments, UType? type)
             {
                 foreach (var fragment in fragments)

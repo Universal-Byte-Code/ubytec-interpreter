@@ -209,6 +209,68 @@ public class ControlFlowTests
         Assert.Equal(35UL, Assert.Single(reference.Results));
     }
 
+    [Theory]
+    [InlineData("t_int64 result = Combine(4, Twice(1))\nreturn @result", 42)]
+    [InlineData("local t_int64 result 0\n@result = Combine(4, Twice(1))\nreturn @result", 42)]
+    [InlineData("push 40\npush Twice(1)\nadd\nreturn", 42)]
+    [InlineData("return Combine(4, Twice(1))", 42)]
+    [InlineData("if Twice(2) == 4 && Constant() == 42\nreturn Constant()\nend\nreturn 0", 42)]
+    [InlineData("if 1 || Fault()\nreturn 42\nend\nreturn 0", 42)]
+    [InlineData("local t_int64 i 3\nreturn Combine(@i++, ++@i)", 35)]
+    [InlineData("call Combine(4, Twice(1))\nreturn", 42)]
+    [InlineData("switch Twice(1)\nbranch 2\nreturn 42\nend\ndefault\nreturn 0\nend", 42)]
+    public void CallsComposeAsScalarSubexpressions(string body, int expected)
+    {
+        string source = """
+            module (name:"call-expressions", version:"0.1", author:"Ubytec")
+            {
+                func Main() -> t_int64
+                {
+                    BODY
+                }
+                func Combine(t_int64 a, t_int64 b) -> t_int64 => @a * 10 + @b;
+                func Twice(t_int64 n) -> t_int64 => @n * 2;
+                func Constant() -> t_int64 => 42;
+                func Fault() -> t_int64 { 
+                    trap
+                }
+            }
+            """.Replace("BODY", body, StringComparison.Ordinal);
+        var compiled = SourceCompiler.Compile(source);
+        Assert.Equal(expected, Assert.Single(NativeStack.Run($"call {compiled.EntryLabel}\npush rax", 1, compiled.Assembly)));
+        byte[] bytes = Ubytec.Language.Portable.PortableModuleFormat.Encode(compiled.Module,
+            includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
+            executionProfile: Ubytec.Language.Portable.PortableExecutionProfile.DirectOnly);
+        var reference = Ubytec.Language.Portable.PortableTemporalScalarReference.Run(bytes, [0], quantum: 1);
+        Assert.Equal((ulong)expected, Assert.Single(reference.Results));
+        var portable = Ubytec.Language.Portable.PortableX64Backend.Compile(bytes);
+        Assert.Equal(expected, Assert.Single(NativeStack.Run($"call {portable.GetFunctionLabel(0)}\npush rax", 1, portable.Assembly)));
+    }
+
+    [Theory]
+    [InlineData("return Missing()")]
+    [InlineData("return Twice()")]
+    [InlineData("return Twice(1, 2)")]
+    [InlineData("return Twice(1,)")]
+    [InlineData("return Twice(,1)")]
+    [InlineData("return NoValue()")]
+    public void InvalidExpressionCallsAreRejected(string body)
+    {
+        string source = """
+            module (name:"bad-call", version:"0.1", author:"Ubytec")
+            {
+                func Main() -> t_int64 {
+                    BODY
+                }
+                func Twice(t_int64 n) -> t_int64 => @n * 2;
+                func NoValue() -> t_void {
+                    return
+                }
+            }
+            """.Replace("BODY", body, StringComparison.Ordinal);
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.CompileSemantic(source));
+    }
+
     [Fact]
     public void InlineReturnExpressionIntroducesFunctionBody()
     {

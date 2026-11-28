@@ -15,7 +15,7 @@ internal static class ScalarExpressions
 {
     // TextMate may split an operator or @ reference into multiple scopes.
     // Rejoin the original adjacent token text, preserving columns and source provenance.
-    private static readonly Regex Lexeme = new(@"\G\s*(?<value>@\s*[A-Za-z_]\w*|0[xX][0-9a-fA-F]+|0[bB][01]+|\d+|true\b|false\b|<<<|>>>|<<|>>|==|!=|<=|>=|&&|\|\||\+\+|--|[()+*/%&!<>=^-])",
+    private static readonly Regex Lexeme = new(@"\G\s*(?<value>@\s*[A-Za-z_]\w*|0[xX][0-9a-fA-F]+|0[bB][01]+|\d+|[A-Za-z_]\w*|<<<|>>>|<<|>>|==|!=|<=|>=|&&|\|\||\+\+|--|[(),+*/%&!<>=^-])",
         RegexOptions.CultureInvariant);
     private readonly record struct Part(string Text, int Start, int End);
 
@@ -129,6 +129,25 @@ internal static class ScalarExpressions
                 if (!first.StartsWith('@')) _ = FunctionCode.InitialValue(new UType(PrimitiveType.Int64), first);
                 left = Node("value", first, start);
             }
+            else if (char.IsAsciiLetter(first[0]) || first[0] == '_')
+            {
+                string name = FunctionCode.Identifier(first);
+                if (Peek() != "(") throw Invalid($"Expected '(' after callable '{name}'.");
+                cursor++;
+                var arguments = new List<ScalarExpressionFragment>();
+                if (Peek() != ")")
+                {
+                    while (true)
+                    {
+                        arguments.Add(Read(0, depth + 1));
+                        if (Peek() != ",") break;
+                        cursor++;
+                    }
+                }
+                if (Peek() != ")") throw Invalid($"Unclosed argument list for '{name}'.");
+                cursor++;
+                left = Node("call", name, start, [.. arguments]);
+            }
             else throw Invalid($"Unexpected scalar operand '{first}'.");
 
             while (true)
@@ -190,15 +209,32 @@ internal static class ScalarExpressions
 
     internal static void EmitValue(ScalarExpressionFragment root, UType? type,
         Func<string, PrimitiveType> bindingType, Action<ulong> push, Action<string> load,
-        Action<string> store, Action<byte> emit, bool predicate = false)
+        Action<string> store, Action<byte> emit, bool predicate = false,
+        Func<string, (int Arity, UType Result)>? resolveCall = null, Action<string>? call = null)
     {
         if (type?.Type == PrimitiveType.Default) type = null;
         if (type is { } selected && !FunctionCode.IsCellType(selected))
             throw Invalid("Scalar expression requires an integer cell type.");
+        (int Arity, UType Result) Signature(string name) =>
+            resolveCall?.Invoke(name) ?? throw Invalid($"Callable '{name}' has no expression resolution context.");
+        IEnumerable<PrimitiveType> ValueTypes(ScalarExpressionFragment node)
+        {
+            // A call's value type is its result, not the types of its arguments.
+            if (node.Operator == "call" && node.Value is { } name)
+            {
+                yield return Signature(name).Result.Type;
+                yield break;
+            }
+            if (node.Operator == "value" && node.Value is { } v && v.StartsWith('@'))
+                yield return bindingType(FunctionCode.Identifier(v));
+            foreach (var child in node.Operands)
+                foreach (var operandType in ValueTypes(child))
+                    yield return operandType;
+        }
         bool Unsigned(ScalarExpressionFragment node)
         {
             if (type is { } explicitType) return explicitType.Type.IsUnsigned();
-            var types = References(node).Select(bindingType).Where(t => t.IsNumeric()).ToArray();
+            var types = ValueTypes(node).Where(t => t.IsNumeric()).ToArray();
             if (types.Any(t => t.IsUnsigned()) && types.Any(t => t.IsSigned()))
                 throw Invalid("Mixed signed/unsigned operands require an explicit comparison type.");
             return types.Any(t => t.IsUnsigned());
@@ -258,6 +294,19 @@ internal static class ScalarExpressions
                 if (node.Operands.Length != 0 || node.Value is not { } v) throw Invalid("Invalid scalar leaf.");
                 if (v.StartsWith('@')) load(FunctionCode.Identifier(v));
                 else push(unchecked((ulong)FunctionCode.InitialValue(new UType(PrimitiveType.Int64), v)));
+                return;
+            }
+            if (node.Operator == "call")
+            {
+                if (node.Value is not { } rawName) throw Invalid("Missing expression callable name.");
+                string name = FunctionCode.Identifier(rawName);
+                var signature = Signature(name);
+                if (node.Operands.Length != signature.Arity)
+                    throw Invalid($"CALL '{name}' expects {signature.Arity} arguments.");
+                if (!FunctionCode.IsCellType(signature.Result))
+                    throw Invalid($"CALL '{name}' does not return a scalar value.");
+                foreach (var argument in node.Operands) Value(argument);
+                (call ?? throw Invalid("Missing expression call emitter."))(name);
                 return;
             }
             if (IsMutation(node))
@@ -362,7 +411,13 @@ internal static class ScalarExpressions
                     output.AppendLine($"{pair.End}:");
                 }
                 else output.AppendLine(OpcodeFactory.Create(opcode, [], []).Compile(scopes));
-            }, predicate);
+            }, predicate,
+            name =>
+            {
+                var target = scopes.ResolveCallable(name);
+                return (target.ArgumentCount, target.ReturnType);
+            },
+            name => output.AppendLine(new FunctionOperations.CALL(name).Compile(scopes)));
         return output.ToString();
     }
 

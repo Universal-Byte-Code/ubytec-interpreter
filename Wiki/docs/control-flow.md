@@ -105,3 +105,7 @@ arithmetic and schema interoperability remain separate milestones.
 ### Binding ownership and lexical lookup
 
 Frame declarations have a shared semantic layout in argument, context-variable and body-VAR order. Native frame offsets and indexed binding indices are backend projections of that layout. `readonly local` and `local readonly` normalize identically. Lexical callable lookup searches enclosing owners nearest first; local storage belongs only to the current activation and enclosing-frame captures are rejected. These rules do not introduce new cross-module or object-member access permissions.
+
+### Callable expressions
+
+`Name(arg1, arg2, ...)` is a scalar expression node with a callable name and ordered argument subtrees. It evaluates arguments left-to-right and lowers to the existing direct CALL instruction, including when nested inside another call, an initializer, assignment, return, arithmetic expression or condition. A value expression requires a nonvoid scalar result and exact argument count. Short-circuit conditions skip unreachable calls. `call Name` remains the stack ABI form; `call Name(...)` shares the expression argument parser and may call void functions. No wire instruction is added.

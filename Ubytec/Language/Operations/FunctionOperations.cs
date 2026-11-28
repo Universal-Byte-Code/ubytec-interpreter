@@ -26,27 +26,12 @@ public static class FunctionOperations
         public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
         {
             StackCode.Validate(nameof(CALL), variables, operands, 0);
-            tokens = ScalarExpressions.SplitGroupingTokens(tokens);
-            if (tokens.Length == 2) return new CALL(FunctionCode.Identifier(tokens[1].Source));
-            if (tokens.Length < 4 || tokens[2].Source != "(" || tokens[^1].Source != ")")
+            if (tokens.Length == 2 && !tokens[1].Source.Contains('('))
+                return new CALL(FunctionCode.Identifier(tokens[1].Source));
+            var expression = ScalarExpressions.Parse(tokens[1..]);
+            if (expression.Operator != "call" || expression.Value is null)
                 throw new SyntaxException(0xBAD065, "CALL expects a callable name or a parenthesized argument list.");
-            var args = new List<ScalarExpressionFragment>();
-            int begin = 3, depth = 0;
-            for (int i = begin; i < tokens.Length - 1; i++)
-            {
-                if (tokens[i].Source == "(") depth++;
-                else if (tokens[i].Source == ")" && --depth < 0)
-                    throw new SyntaxException(0xBAD065, "Unmatched argument parenthesis.");
-                else if (tokens[i].Source == "," && depth == 0)
-                {
-                    args.Add(ScalarExpressions.Parse(tokens[begin..i]));
-                    begin = i + 1;
-                }
-            }
-            if (depth != 0) throw new SyntaxException(0xBAD065, "Unclosed argument group.");
-            if (begin != tokens.Length - 1 || args.Count != 0)
-                args.Add(ScalarExpressions.Parse(tokens[begin..^1]));
-            return new CALL(FunctionCode.Identifier(tokens[1].Source)) { ArgumentExpressions = [.. args] };
+            return new CALL(expression.Value) { ArgumentExpressions = expression.Operands };
         }
 
         internal string? CompileTail(CompilationScopes scopes)
