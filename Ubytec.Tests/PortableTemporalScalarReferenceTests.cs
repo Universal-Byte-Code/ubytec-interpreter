@@ -80,6 +80,23 @@ public sealed class PortableTemporalScalarReferenceTests
         Assert.Equal(3UL, exact.Trace.Single(e => e.Kind == PortableScalarBoundaryKind.Return).Fuel);
     }
 
+    [Theory]
+    [InlineData("push 2\nswitch\nbranch 1\npush 7\nend\nbranch 2\npush 42\nend\ndefault\npush 9\nend\nreturn", 42, 5)]
+    [InlineData("push 3\nswitch\nbranch 1\npush 7\nend\ndefault\npush 42\nend\nreturn", 42, 5)]
+    [InlineData("push 42\npush 3\nswitch\nbranch 1\nnop\nend\nend\nreturn", 42, 4)]
+    [InlineData("push 42\npush 1\nswitch\nbranch 1\nbreak\nend\nend\nreturn", 42, 5)]
+    [InlineData("default\nreturn", 1, 2)]
+    public void SwitchDispatchChargesOnlyExecutedInstructions(string body, long expected, int fuel)
+    {
+        byte[] image = Image(body);
+        var outcome = PortableTemporalScalarReference.Run(image, [0], quantum: 1);
+        Assert.Equal((ulong)expected, Assert.Single(outcome.Results));
+        Assert.Equal((ulong)fuel, outcome.Trace.Single(e => e.Kind == PortableScalarBoundaryKind.Return).Fuel);
+        var native = PortableX64Backend.Compile(image);
+        Assert.Equal(expected, Assert.Single(NativeStack.Run(
+            $"call {native.GetFunctionLabel(0)}\\npush rax", 1, native.Assembly)));
+    }
+
     [Fact]
     public void PureLoopAndContinueCannotEscapeEventBudget()
     {

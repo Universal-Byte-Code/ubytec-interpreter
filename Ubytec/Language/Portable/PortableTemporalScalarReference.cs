@@ -15,11 +15,11 @@ public sealed record PortableScalarOutcome(IReadOnlyList<PortableScalarBoundary>
 
 /// <summary>Managed DirectOnly reference. Supports a bounded scalar/control/call subset; rejects
 /// unsupported instructions throughout the statically reachable call graph before execution.
-/// Guest capabilities, raw memory and switch are not admitted yet.</summary>
+/// Guest capabilities and raw memory are not admitted yet.</summary>
 public static class PortableTemporalScalarReference
 {
     private sealed record Plan(uint Function, PortableInstruction[] Code, PortableInstructionOccurrence[] Sites,
-        int[] Targets, PortableInstruction?[] BlockExit, PrimitiveType ReturnType,
+        int[] Targets, int[][] Cases, PortableInstruction?[] BlockExit, PrimitiveType ReturnType,
         PrimitiveType[] Bindings, int Arguments);
     private sealed class Frame(Plan plan, ulong[] arguments)
     {
@@ -244,6 +244,20 @@ public static class PortableTemporalScalarReference
                 case PortableOperandFreeInstruction op when op.OpCode is IF.OP or WHILE.OP:
                     if (Pop(stack) == 0) pc = plan.Targets[site];
                     break;
+                case PortableOperandFreeInstruction op when op.OpCode == SWITCH.OP:
+                    ulong selector = Pop(stack);
+                    pc = plan.Targets[site];
+                    foreach (int branch in plan.Cases[site])
+                        if (((PortableBranchInstruction)plan.Code[branch]).CaseCell == selector)
+                        {
+                            pc = branch + 1;
+                            break;
+                        }
+                    break;
+                case PortableOperandFreeInstruction op when op.OpCode == DEFAULT.OP:
+                    Reserve(stack, 1, maxStackCells);
+                    stack.Add(1);
+                    break;
                 case PortableOperandFreeInstruction op when op.OpCode == ELSE.OP:
                     pc = plan.Targets[site];
                     break;
@@ -298,12 +312,12 @@ public static class PortableTemporalScalarReference
                 PortablePushInstruction => true,
                 PortableVariableInstruction => true,
                 PortableMemoryInstruction memory => memory.Mode == PortableMemoryAccessMode.Binding,
-                PortableBlockInstruction or PortableContractBlockInstruction => true,
+                PortableBlockInstruction or PortableContractBlockInstruction or PortableBranchInstruction => true,
                 PortableCallInstruction call => call.TargetKind == PortableCallTargetKind.LocalFunction,
                 PortableStackIndexInstruction indexed => indexed.StackOpCode is 0x18 or 0x1D or 0x1E,
                 PortableExtendedStackInstruction extended => extended.Operation is 0x11 or 0x18 or 0x1D or 0x1E,
                 PortableOperandFreeInstruction op => IsPrivate(op.OpCode) || op.OpCode is TRAP.OP or NOP.OP
-                    or LOOP.OP or END.OP or IF.OP or ELSE.OP or WHILE.OP,
+                    or LOOP.OP or END.OP or IF.OP or ELSE.OP or WHILE.OP or SWITCH.OP or DEFAULT.OP,
                 PortableControlTransferInstruction transfer => transfer.Operation is BREAK.OP or CONTINUE.OP,
                 PortableReturnInstruction => true,
                 _ => false
@@ -317,10 +331,28 @@ public static class PortableTemporalScalarReference
         var elseSites = new Dictionary<int, int>();
         var exits = new Dictionary<int, int>();
         var breaks = new List<(int Site, int Scope)>();
+        var cases = new Dictionary<int, List<int>>();
+        var defaults = new HashSet<int>();
+        var branchEnds = new List<(int Site, int Scope)>();
         for (int i = 0; i < code.Length; i++)
         {
             byte op = code[i].OpCode;
-            if (op is LOOP.OP or WHILE.OP or IF.OP or BLOCK.OP) scopes.Push(i);
+            if (op == SWITCH.OP)
+            {
+                cases.Add(i, new List<int>());
+                scopes.Push(i);
+            }
+            else if (op == BRANCH.OP)
+            {
+                cases[scopes.Peek()].Add(i);
+                scopes.Push(i);
+            }
+            else if (op == DEFAULT.OP && scopes.TryPeek(out int selection) && code[selection].OpCode == SWITCH.OP)
+            {
+                defaults.Add(selection);
+                targets[selection] = i + 1;
+            }
+            else if (op is LOOP.OP or WHILE.OP or IF.OP or BLOCK.OP) scopes.Push(i);
             else if (op == ELSE.OP)
             {
                 int start = scopes.Peek();
@@ -333,6 +365,10 @@ public static class PortableTemporalScalarReference
                 exits.Add(start, i + 1);
                 switch (code[start].OpCode)
                 {
+                    case BRANCH.OP: branchEnds.Add((i, scopes.Peek())); break;
+                    case SWITCH.OP:
+                        if (!defaults.Contains(start)) targets[start] = i + 1;
+                        break;
                     case LOOP.OP: targets[i] = start + 1; break;
                     case WHILE.OP: targets[i] = start; targets[start] = i + 1; break;
                     case IF.OP:
@@ -345,7 +381,7 @@ public static class PortableTemporalScalarReference
             else if (code[i] is PortableControlTransferInstruction transfer)
             {
                 int start = scopes.Where(s => code[s].OpCode is LOOP.OP or WHILE.OP ||
-                    transfer.Operation == BREAK.OP && code[s] is PortableContractBlockInstruction)
+                    transfer.Operation == BREAK.OP && (code[s].OpCode == SWITCH.OP || code[s] is PortableContractBlockInstruction))
                     .ElementAt(checked((int)transfer.TargetOrdinal));
                 if (transfer.Operation == CONTINUE.OP) targets[i] = code[start].OpCode == LOOP.OP ? start + 1 : start;
                 else breaks.Add((i, start));
@@ -356,7 +392,10 @@ public static class PortableTemporalScalarReference
             targets[site.Site] = exits[site.Scope];
             if (code[site.Scope] is PortableContractBlockInstruction block) blockExit[site.Site] = block;
         }
-        return new(functionIndex, code, sites, targets, blockExit,
+        foreach (var branch in branchEnds) targets[branch.Site] = exits[branch.Scope];
+        int[][] dispatch = Enumerable.Range(0, code.Length)
+            .Select(i => cases.TryGetValue(i, out var entries) ? entries.ToArray() : Array.Empty<int>()).ToArray();
+        return new(functionIndex, code, sites, targets, dispatch, blockExit,
             module.Types[(int)function.ReturnTypeIndex].Primitive, bindingTypes, function.ArgumentTypeIndices.Count);
     }
 
