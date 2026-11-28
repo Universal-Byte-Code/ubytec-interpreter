@@ -72,26 +72,55 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
             store @idx
         else
             if @op == 255
-                load @length
-                load @pc
-                sub
-                push 4
-                ult
-                if
-                    push 0
-                    return
+                if @length - @pc < 2
+                    return 0
                 end
                 load @code
                 load @pc
                 add
-                push 0
-                add
                 load t_byte
-                push 16
-                neq
-                if
-                    push 0
-                    return
+                store @n
+                if @n == 19
+                    // FF 13 operation slot[:second]; pack indices in the plan operand.
+                    if @length - @pc < 6
+                        return 0
+                    end
+                    load @code
+                    load @pc
+                    add
+                    inc
+                    load t_byte
+                    store @op
+                    if @op > 3
+                        return 0
+                    end
+                    load @code
+                    load @pc
+                    add
+                    push 2
+                    add
+                    load t_uint32
+                    store @idx
+                    @pc = @pc + 6
+                    if @op <= 1
+                        if @length - @pc < 4
+                            return 0
+                        end
+                        load @code
+                        load @pc
+                        add
+                        load t_uint32
+                        push 32
+                        shl
+                        load @idx
+                        or
+                        store @idx
+                        @pc = @pc + 4
+                    end
+                    @op = @op + 768
+                else
+                if @n != 16 || @length - @pc < 4
+                    return 0
                 end
                 load @code
                 load @pc
@@ -132,6 +161,7 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                 push 4
                 add
                 store @pc
+                end
             else
                 load @op
                 push 24

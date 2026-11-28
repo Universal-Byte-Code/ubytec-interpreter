@@ -12,6 +12,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             t_uint64 header 0 t_uint64 kind 0 t_uint64 flags 0 t_uint64 size 0 t_uint64 payload 0
             t_uint64 seen 0 t_uint64 types 0 t_uint64 typesize 0 t_uint64 functions 0
             t_uint64 code 0 t_uint64 codesize 0 t_uint64 contextTable 0
+            t_uint64 callableTable 0 t_uint64 callableSize 0 t_uint64 profile 0
         }
         if @length < 12
             push 0
@@ -149,6 +150,12 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                     load @payload
                     store @contextTable
                 end
+                branch 25
+                    load @payload
+                    store @callableTable
+                    load @size
+                    store @callableSize
+                end
             end
             load @kind
             call TemporalIndexedSection
@@ -197,10 +204,30 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
+        call TemporalReadU32(@contextTable, 4)
+        store @profile
+        if @profile == 2
+            if @callableTable == 0
+                return 0
+            end
+            call TemporalValidateCallableTable(@callableTable, @callableSize, @types, @functions)
+            if
+            else
+                return 0
+            end
+        else
+            if @callableTable != 0
+                return 0
+            end
+        end
         load @functions
         load t_uint32
         push 1
         eq
+        load @profile
+        push 1
+        eq
+        and
         if
             load @types
             load @functions
@@ -218,6 +245,8 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             load @types
             load @functions
             push 0
+            push 0
+            push 0
             call TemporalPlanPrepare
             if
             else
@@ -228,6 +257,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                 load @plan
                 load @types
                 load @functions
+            load @callableTable
                 call TemporalPrepareFunctionBundle
                 if
                 else
@@ -242,6 +272,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             load @plan
             load @types
             load @functions
+            load @callableTable
             call TemporalPrepareFunctionBundle
             if
             else
@@ -415,8 +446,13 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
         load @payload
         push 4
         call TemporalReadU32
+        dup
         push 1
         neq
+        swap
+        push 2
+        neq
+        and
         if
             push 0
             return
@@ -582,9 +618,8 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                 return
             end
             branch 25
-                // Callable slots require a different execution profile.
-                push 0
-                return
+                // Exact signatures checked after type/function tables are known.
+                return @flags == 1 && @size >= 8
             end
             default
                 // Unknown sections are accepted only when noncritical.

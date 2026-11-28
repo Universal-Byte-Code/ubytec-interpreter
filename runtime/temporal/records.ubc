@@ -350,7 +350,36 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         load @plan
         push 4
         add
-        load t_uint32
+        load t_uint16
+        return
+    }
+
+    func TemporalPlanSlotCount(t_uint64 plan) -> t_uint64
+    {
+        load @plan
+        push 6
+        add
+        load t_uint16
+        return
+    }
+
+    func TemporalPlanSetSlotCount(t_uint64 plan,t_uint64 count) -> t_void
+    {
+        load @plan
+        push 6
+        add
+        load @count
+        store t_uint16
+        return
+    }
+
+    func TemporalPlanReservedCells(t_uint64 plan) -> t_uint64
+    {
+        call TemporalPlanBindingCount(@plan)
+        push 2
+        mul
+        call TemporalPlanSlotCount(@plan)
+        add
         return
     }
 

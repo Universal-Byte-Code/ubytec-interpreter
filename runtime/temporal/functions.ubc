@@ -25,7 +25,7 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
         return
     }
 
-    func TemporalPrepareFunctionBundle(t_uint64 code,t_uint64 length,t_uint64 capacity,t_uint64 bundle,t_uint64 types,t_uint64 functions) -> t_uint64
+    func TemporalPrepareFunctionBundle(t_uint64 code,t_uint64 length,t_uint64 capacity,t_uint64 bundle,t_uint64 types,t_uint64 functions,t_uint64 callableTable) -> t_uint64
     {
         local
         {
@@ -205,6 +205,8 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
             push 4
             sub
             load @bundle
+            call TemporalCallableBank(@callableTable, @i)
+            load @functions
             call TemporalPlanPrepare
             if
             else
@@ -281,9 +283,7 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
             store @i
         end
         load @plan
-        call TemporalPlanBindingCount
-        push 2
-        mul
+        call TemporalPlanReservedCells
         load @peak
         add
         return

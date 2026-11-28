@@ -80,10 +80,7 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
         load @target
         call TemporalFunctionPlan
         store @plan
-        load @plan
-        call TemporalPlanBindingCount
-        push 2
-        mul
+        call TemporalPlanReservedCells(@plan)
         store @reserveCells
         load @frameAddr
         push 5

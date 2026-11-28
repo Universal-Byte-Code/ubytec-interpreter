@@ -11,6 +11,7 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
             t_uint64 row 0 t_uint64 target 0 t_uint64 shape 0 t_uint64 status 0
             t_uint64 selector 0 t_uint64 link 0 t_uint64 caseRow 0
             t_uint64 reserveCells 0 t_uint64 evalCapacity 0 t_uint64 bindingsBase 0 t_uint64 bindIndex 0
+            t_uint64 slotsBase 0 t_uint64 slot 0 t_uint64 second 0
         }
         if @quantum == 0
             push 6
@@ -23,10 +24,7 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
             push 6
             return
         end
-        load @plan
-        call TemporalPlanBindingCount
-        push 2
-        mul
+        call TemporalPlanReservedCells(@plan)
         store @reserveCells
         load @reserveCells
         load @capacity
@@ -39,9 +37,11 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
         load @reserveCells
         sub
         store @evalCapacity
-        load @cells
-        load @evalCapacity
-        call TemporalCellAddress
+        call TemporalCellAddress(@cells, @evalCapacity)
+        store @slotsBase
+        call TemporalPlanSlotCount(@plan)
+        store @second
+        call TemporalCellAddress(@slotsBase, @second)
         store @bindingsBase
         load @state
         call TemporalStatePhase
@@ -50,7 +50,7 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
         switch
             branch 0
                 // Pending entry becomes runnable; entry itself costs no fuel.
-                load @bindingsBase
+                load @slotsBase
                 load @reserveCells
                 call TemporalResetBindings
                 load @state
@@ -402,6 +402,33 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     load @operand
                     call TemporalCanonicalCell
                     call TemporalBindingSet
+                end
+                branch 768
+                    // Private slot encoding: 0 empty, target FunctionIndex + 1.
+                    @slot = @operand & 4294967295
+                    @second = (@operand >>> 32) + 1
+                    call TemporalCellSet(@slotsBase, @slot, @second)
+                end
+                branch 769
+                    @slot = @operand & 4294967295
+                    @second = @operand >>> 32
+                    call TemporalCellGet(@slotsBase, @second)
+                    store @second
+                    call TemporalCellSet(@slotsBase, @slot, @second)
+                end
+                branch 770
+                    call TemporalCellSet(@slotsBase, @operand, 0)
+                end
+                branch 771
+                    call TemporalCellGet(@slotsBase, @operand)
+                    store @second
+                    if @second == 0
+                        call TemporalSaveBoundary(@state, @pc, @depth, @fuel, @site, 3)
+                        return
+                    end
+                    call TemporalStateSetResult(@state, @second - 1)
+                    call TemporalSaveBoundary(@state, @pc, @depth, @fuel, @site, 8)
+                    return
                 end
                 branch 96
                     // CALL: internal boundary 8; the activation layer owns transfer.

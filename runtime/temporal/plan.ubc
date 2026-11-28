@@ -1,7 +1,7 @@
 module (name:"temporal_plan",version:"0.1",author:"Ubytec")
 {
     // Admission pipeline: decode/lexical links, forward edges, dataflow, transfer contracts.
-    func TemporalPlanPrepare(t_uint64 code,t_uint64 length,t_uint64 capacity,t_uint64 plan,t_uint64 types,t_uint64 functions,t_uint64 bundle) -> t_uint64
+    func TemporalPlanPrepare(t_uint64 code,t_uint64 length,t_uint64 capacity,t_uint64 plan,t_uint64 types,t_uint64 functions,t_uint64 bundle,t_uint64 bank,t_uint64 functionTable) -> t_uint64
     {
         local
         {
@@ -72,11 +72,16 @@ module (name:"temporal_plan",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @plan
-        call TemporalPlanBindingCount
-        push 2
-        mul
+        call TemporalPrepareCapabilitySites(@plan, @bank, @functionTable)
+        if
+        else
+            return 0
+        end
+        call TemporalPlanReservedCells(@plan)
         store @reserveCells
+        if @reserveCells >= @capacity
+            return 0
+        end
         load @plan
         call TemporalPlanCount
         store @count
@@ -367,6 +372,8 @@ module (name:"temporal_plan",version:"0.1",author:"Ubytec")
                                 push 514
                                 eq
                                 or
+                                push (@op >= 768 && @op <= 770)
+                                or
                                 if
                                 else
                                     load @op
@@ -388,7 +395,7 @@ module (name:"temporal_plan",version:"0.1",author:"Ubytec")
                                             return
                                         end
                                     else
-                                        if @op == 96
+                                        if @op == 96 || @op == 771
                                             load @depth
                                             load @floorDepth
                                             sub
