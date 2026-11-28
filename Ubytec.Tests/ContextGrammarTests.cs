@@ -18,7 +18,7 @@ public sealed class ContextGrammarTests
     }
 
     [Theory]
-    [InlineData("local t_int64 x 1\nglobal field t_int64 y 2")]
+    [InlineData("local t_int64 x 1\nglobal { field t_int64 y 2 }")]
     [InlineData("global { field t_int64 y 2 }\nlocal { t_int64 x 1 }")]
     public void ModuleContextsHaveIdenticalMemberKinds(string declarations)
     {
@@ -33,7 +33,7 @@ public sealed class ContextGrammarTests
     [InlineData("record")]
     public void AggregateOwnersAdmitBothContextsInEitherOrder(string kind)
     {
-        var module = Parse(kind + " C\n{\nglobal field t_int64 y 2\nlocal t_int64 x 1\nglobal field t_int64 z 3\n}");
+        var module = Parse(kind + " C\n{\nglobal { field t_int64 y 2 }\nlocal t_int64 x 1\nglobal { field t_int64 z 3 }\n}");
         (LocalContext? local, GlobalContext? global) = kind switch
         {
             "class" => (module.Classes[0].Locals, module.Classes[0].Globals),
@@ -45,11 +45,14 @@ public sealed class ContextGrammarTests
     }
 
     [Fact]
-    public void GlobalShorthandAdmitsAccessModifiersAndProperties()
+    public void GlobalModifiersAreOrderIndependentAndDistinctFromContextMembership()
     {
-        var module = Parse("global private field t_int64 x 0\nglobal t_int64 P");
-        Assert.Equal(TypeModifiers.Private, Assert.Single(module.GlobalContext!.Value.Fields).Modifiers);
-        Assert.Equal("P", Assert.Single(module.GlobalContext.Value.Properties).Name);
+        var module = Parse("global private field t_int64 x 0\nprivate global field t_int64 y 0\nglobal t_int64 P\nglobal func A() -> t_int64 => 1;\npublic global func B() -> t_int64 => 2;");
+        Assert.Null(module.GlobalContext);
+        Assert.All(module.Fields, field => Assert.Equal(TypeModifiers.Private | TypeModifiers.Global, field.Modifiers));
+        Assert.Equal(TypeModifiers.Global, Assert.Single(module.Properties).Modifiers);
+        Assert.Equal(TypeModifiers.Global, module.Functions.Single(function => function.Name == "A").Modifiers);
+        Assert.Equal(TypeModifiers.Public | TypeModifiers.Global, module.Functions.Single(function => function.Name == "B").Modifiers);
     }
 
     [Theory]
@@ -61,7 +64,7 @@ public sealed class ContextGrammarTests
     public void TypeShapeIsSharedBetweenHighLevelAndInlineDeclarations(string type, TypeModifiers expected)
     {
         var module = Parse("global field " + type + " y");
-        Assert.Equal(expected, Assert.Single(module.GlobalContext!.Value.Fields).Type.Modifiers);
+        Assert.Equal(expected, Assert.Single(module.Fields).Type.Modifiers);
         var tokens = LexicalAnalyst.Tokenize(type + " x 0");
         var declaration = Assert.IsType<Ubytec.Language.Operations.CoreOperations.VAR>(Assert.Single(ASTCompiler.Parse([.. tokens])));
         Assert.Equal(expected, declaration.Variable.Type.Modifiers);

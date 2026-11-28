@@ -44,13 +44,15 @@ extension family, architecture or module-linking feature.
   callable with parenthesized arguments, evaluated left to right.
   SWITCH accepts a named or parenthesized selector expression; a bare
   numeric operand retains its existing control-label meaning.
-  A leading local/global context introducer takes either one admissible
-  declaration or a braced group. Repeated context declarations in one owner
+  A local/global context introducer takes a braced group; a bare local typed
+  declaration is the compact variable form. Repeated context declarations in one owner
   accumulate into the same context; duplicate member names remain invalid.
   Modules, classes, structs and records use the same grammar, and callable
   frames accept leading local contexts only. A context keyword at the start
-  of an admissible declaration denotes a context; in a declaration modifier
-  sequence (e.g. public global func), it retains its modifier meaning.
+  of a braced group denotes context membership. Explicit declaration kinds
+  (global func, global field, local action, etc.) retain their modifier meaning,
+  independently of modifier order. Bare local typed declarations denote frame
+  variables; a global typed property is a declaration with the global modifier.
   Type spelling and declaration modifier recognition are shared by high-level
   declarations, inline VAR and legacy typed operands. Array and item
   nullability remain distinct; executable support still depends on the backend.

@@ -133,8 +133,17 @@ public static partial class HighLevelParser
 
     private static ContextMembers ParseContext(SyntaxToken[] t, ref int i, string keyword)
     {
-        Consume(t, ref i, StorageModifier, keyword);
         bool local = keyword == "local";
+        if (local && IsLocalCallableDeclaration(t, i))
+        {
+            var nested = new ContextMembers();
+            if (TryConsumeDeclarationPrefix(t, ref i, "func", out var functionFlags))
+                nested.Functions.Add(ParseFunc(t, ref i, functionFlags));
+            else if (TryConsumeDeclarationPrefix(t, ref i, "action", out var actionFlags))
+                nested.Actions.Add(ParseAction(t, ref i, actionFlags));
+            return nested;
+        }
+        Consume(t, ref i, StorageModifier, keyword);
         bool grouped = LookAhead(t, i, MetaBlock, "{");
         if (grouped) Consume(t, ref i, MetaBlock, "{");
         var members = new ContextMembers();
@@ -177,7 +186,8 @@ public static partial class HighLevelParser
     private static bool TryReadContext(SyntaxToken[] t, ref int i,
         ref LocalContext? localContext, ref GlobalContext? globalContext, bool allowGlobal = true)
     {
-        if (IsContextDeclaration(t, i, "local"))
+        if (IsContextDeclaration(t, i, "local") ||
+            !allowGlobal && IsLocalCallableDeclaration(t, i))
         {
             var members = ParseContext(t, ref i, "local");
             localContext = new LocalContext(
@@ -204,29 +214,43 @@ public static partial class HighLevelParser
     /*──────────────────────  SINGLE-LINE DECLS  ───────────────────*/
     /* ─────────── FIELD ───────────────────────────────────────────── */
     // Contract: the caller consumed modifiers + "field"; i points at the field type.
-    private static Field ParseField(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    private static (UType Type, SyntaxToken Name) ReadTypedName(SyntaxToken[] t, ref int i, System.Func<string, bool> nameScope)
     {
-        _ = ConsumeType(t, ref i, out var ut);
-        var nameTok = Consume(t, ref i, EntityNameField);
-        SkipTrivia(t, ref i);
-        var valTok = i < t.Length && t[i].Scopes.DataSource.Any(s => s.StartsWith("constant.")) ? t[i++] : default;
-
-        return new Field(nameTok.Source, ut, Guid.NewGuid(),
-                         valTok?.Source,
-                         mods);
+        ConsumeType(t, ref i, out var type);
+        return (type, Consume(t, ref i, nameScope));
     }
 
-    /* ─────────── VARIABLE (local) ───────────────────────────────── */
-    // Contract: the caller consumed modifiers; i points at the variable type.
+    private static string? ReadLiteralInitializer(SyntaxToken[] t, ref int i, SyntaxToken name)
+    {
+        int cursor = i;
+        SkipTrivia(t, ref cursor);
+        if (cursor >= t.Length || t[cursor].Line != name.Line) return null;
+        string prefix = "";
+        if (t[cursor].Source is "+" or "-")
+        {
+            prefix = t[cursor++].Source;
+            SkipTrivia(t, ref cursor);
+        }
+        if (cursor >= t.Length || t[cursor].Line != name.Line ||
+            !t[cursor].Scopes.DataSource.Any(s => s.StartsWith("constant.")))
+        {
+            if (prefix.Length != 0) throw new FormatException("Expected a signed literal initializer.");
+            return null;
+        }
+        i = cursor + 1;
+        return prefix + t[cursor].Source;
+    }
+
+    private static Field ParseField(SyntaxToken[] t, ref int i, TypeModifiers mods)
+    {
+        var (type, name) = ReadTypedName(t, ref i, scope => scope == EntityNameField);
+        return new Field(name.Source, type, Guid.NewGuid(), ReadLiteralInitializer(t, ref i, name), mods);
+    }
+
     private static Variable ParseVariable(SyntaxToken[] t, ref int i, TypeModifiers mods)
     {
-        _ = ConsumeType(t, ref i, out var ut);
-
-        var nameTok = Consume(t, ref i, EntityNameVarExplicit);
-        SkipTrivia(t, ref i);
-        var valTok = i < t.Length && t[i].Scopes.DataSource.Any(s => s.StartsWith("constant.")) ? t[i++] : default;
-
-        return new Variable(nameTok.Source, ut, Guid.NewGuid(), mods, valTok?.Source);
+        var (type, name) = ReadTypedName(t, ref i, scope => scope == EntityNameVarExplicit);
+        return new Variable(name.Source, type, Guid.NewGuid(), mods, ReadLiteralInitializer(t, ref i, name));
     }
 
     /* ─────────── PROPERTY ─────────────────────────────────────── */
@@ -234,8 +258,7 @@ public static partial class HighLevelParser
     private static Property ParseProperty(SyntaxToken[] t, ref int i, TypeModifiers mods)
     {
         /* 1.  type  +  identifier */
-        _ = ConsumeType(t, ref i, out var ut);
-        var nameTok = Consume(t, ref i, EntityNameVarExplicit);
+        var (ut, nameTok) = ReadTypedName(t, ref i, scope => scope == EntityNameVarExplicit);
 
         /* 2.  check for an accessor body “{ … }”  */
         var accessorFuncs = new List<Func>();
@@ -599,13 +622,13 @@ public static partial class HighLevelParser
             Consume(t, ref i, MetaGrouping, "(");
             while (!LookAhead(t, i, MetaGrouping, ")"))
             {
-                _ = ConsumeType(t, ref i, out var ut);
-                var idTok = Consume(t, ref i, s => s == EntityNameArgument || s == EntityNameVarExplicit);
+                var positionalMods = ParseModifierFlags(t, ref i);
+                var (ut, idTok) = ReadTypedName(t, ref i, s => s == EntityNameArgument || s == EntityNameVarExplicit);
 
                 positionalProps.Add(
                     new Property(idTok.Source, ut,
                                  new AccessorContext([], Guid.NewGuid(), ut),
-                                 Guid.NewGuid(), TypeModifiers.None));
+                                 Guid.NewGuid(), positionalMods));
 
                 if (LookAhead(t, i, PunctuationComma, ",")) Consume(t, ref i, PunctuationComma, ",");
             }
@@ -679,6 +702,16 @@ public static partial class HighLevelParser
     /// A leading context keyword owns either a braced group or one admissible
     /// declaration. Other uses of local/global remain declaration modifiers.
     /// </summary>
+    private static bool IsLocalCallableDeclaration(SyntaxToken[] t, int i)
+    {
+        int cursor = i;
+        if (TryConsumeDeclarationPrefix(t, ref cursor, "func", out var flags))
+            return flags.HasFlag(TypeModifiers.Local);
+        cursor = i;
+        return TryConsumeDeclarationPrefix(t, ref cursor, "action", out flags) &&
+            flags.HasFlag(TypeModifiers.Local);
+    }
+
     private static bool IsContextDeclaration(SyntaxToken[] t, int i, string keyword)
     {
         SkipTrivia(t, ref i);
@@ -688,11 +721,7 @@ public static partial class HighLevelParser
         i++;
         if (LookAhead(t, i, MetaBlock, "{")) return true;
         int cursor = i;
-        if (TryConsumeDeclarationPrefix(t, ref cursor, "func", out _) ||
-            TryConsumeDeclarationPrefix(t, ref cursor, "action", out _) ||
-            keyword == "global" && TryConsumeDeclarationPrefix(t, ref cursor, "field", out _))
-            return true;
-        return TryBeginTypedDeclaration(t, ref cursor, out _);
+        return keyword == "local" && TryBeginTypedDeclaration(t, ref cursor, out _);
     }
 
     /// <summary>
@@ -919,10 +948,9 @@ public static partial class HighLevelParser
         Consume(t, ref i, MetaGrouping, "(");
         while (!LookAhead(t, i, MetaGrouping, ")"))
         {
-            SkipTrivia(t, ref i);
-            _ = ConsumeType(t, ref i, out var ut);
-            var nameTok = Consume(t, ref i, s => s == EntityNameArgument || s == EntityNameVarExplicit);
-            argObjs.Add(new Argument(nameTok.Source, ut, Guid.NewGuid()));
+            var mods = ParseModifierFlags(t, ref i);
+            var (ut, nameTok) = ReadTypedName(t, ref i, s => s == EntityNameArgument || s == EntityNameVarExplicit);
+            argObjs.Add(new Argument(nameTok.Source, ut, Guid.NewGuid(), mods));
             if (LookAhead(t, i, PunctuationComma, ",")) Consume(t, ref i, PunctuationComma, ",");
         }
         Consume(t, ref i, MetaGrouping, ")");

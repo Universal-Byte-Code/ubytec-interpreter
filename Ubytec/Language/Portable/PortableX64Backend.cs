@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using Ubytec.Language.Operations;
@@ -69,8 +68,6 @@ public sealed record PortableX64Provenance(PortableX64Compilation Compilation,
 /// </summary>
 public static class PortableX64Backend
 {
-    private static readonly IReadOnlyDictionary<byte, Type> OperandFreeOperations =
-        DiscoverOperandFreeOperations();
 
     /// <summary>Verifies, decodes, and compiles canonical UBCM bytes to Linux x86-64 NASM.</summary>
     public static PortableX64Compilation Compile(ReadOnlySpan<byte> bytes, bool optimizeTailCalls = false)
@@ -542,9 +539,9 @@ public static class PortableX64Backend
         if (opcode is LOOP.OP or IF.OP or ELSE.OP or END.OP or WHILE.OP or SWITCH.OP)
             return CompileStructuredOperandFree(opcode, scopes);
 
-        if (!OperandFreeOperations.TryGetValue(opcode, out Type? type) ||
-            Activator.CreateInstance(type) is not IOpCode operation)
+        if (!PortableCoreWireContract.IsOperandFree(opcode))
             throw new NotSupportedException($"Opcode 0x{opcode:X2} has no operand-free x64 lowering contract.");
+        IOpCode operation = OpcodeFactory.Create(opcode, [], []);
 
         int depth = scopes.Count;
         string assembly = operation.Compile(scopes);
@@ -582,24 +579,6 @@ public static class PortableX64Backend
             throw new InvalidDataException(
                 $"Opcode 0x{opcode:X2} produced an invalid portable scope transition {depth}->{scopes.Count}; expected {expectedDepth}.");
         return assembly;
-    }
-
-    private static IReadOnlyDictionary<byte, Type> DiscoverOperandFreeOperations()
-    {
-        var result = new Dictionary<byte, Type>();
-        foreach (Type type in typeof(IOpCode).Assembly.GetTypes())
-        {
-            if (!type.IsValueType || type.IsAbstract || !typeof(IOpCode).IsAssignableFrom(type) ||
-                typeof(IExtendedOpCode).IsAssignableFrom(type))
-                continue;
-            if (type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length != 0)
-                continue;
-            if (Activator.CreateInstance(type) is not IOpCode operation || operation.OpCode == 0xFF)
-                continue;
-            if (!result.TryAdd(operation.OpCode, type))
-                throw new InvalidOperationException($"Duplicate core opcode 0x{operation.OpCode:X2}.");
-        }
-        return result;
     }
 
     private static ScopeContext CloneModuleScope(ScopeContext source)
