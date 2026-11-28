@@ -53,7 +53,7 @@ namespace Ubytec.Language.Operations
                 scopes.Push(new() { StartLabel = ifLabel, EndLabel = ifEndLabel, ExpectedReturnType = BlockType?.Type != PrimitiveType.Default ? BlockType : scopes.PeekOrDefault()?.ExpectedReturnType, DeclaredByKeyword = "if" });
                 var output = new StringBuilder().AppendLine($"{ifLabel}: ; IF start");
                 if (Condition is null) output.AppendLine($"pop rax\n  test rax, rax\n  je {ifEndLabel}");
-                else foreach (var condition in Condition.Syntaxes.Cast<ConditionExpressionFragment>()) output.AppendLine(EmitCondition(condition, ifEndLabel, scopes, BlockType));
+                else output.Append(EmitConditionFragments(Condition.Syntaxes, ifEndLabel, scopes, BlockType));
                 return output.ToString();
             }
         }

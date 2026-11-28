@@ -23,7 +23,9 @@ extension family, architecture or module-linking feature.
   Comparisons joined by `&&` form one ordered list of comparison fragments;
   both native and indexed portable execution short-circuit on the first false
   comparison. A leading explicit comparison type applies to all fragments.
-  Disjunction and parenthesized logical groups are not yet executable syntax.
+  `||` introduces a disjunction fragment whose alternatives are conjunctions;
+  `&&` binds more tightly than `||`, parentheses override precedence, and
+  disjunction skips remaining alternatives after the first true alternative.
 - BLOCK without a declared type preserves its body stack effects. A typed BLOCK
   must produce one additional result cell, or no additional cell for t_void.
   Supported scalar results are canonicalized to their declared width.

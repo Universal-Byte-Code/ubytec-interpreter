@@ -102,9 +102,25 @@ public class ControlFlowTests
     [InlineData("@a == 0 &&")]
     [InlineData("&& @a == 0")]
     [InlineData("@a == 0 && && @a != 1")]
-    [InlineData("@a == 0 || @a != 1")]
-    public void MalformedOrUnsupportedConditionsAreRejected(string condition) =>
+    [InlineData("@a == 0 ||")]
+    [InlineData("(@a == 0")]
+    [InlineData("@a == 0)")]
+    [InlineData("() && @a == 0")]
+    public void MalformedLogicalConditionsAreRejected(string condition) =>
         Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source($"t_int64 a 0\nif {condition}\nnop\nend\npush 0\nreturn")));
+
+    [Theory]
+    [InlineData("@a == 0 || @b != 0 && @c == 1", 42)]
+    [InlineData("(@a == 0 || @b != 0) && @c == 1", 7)]
+    [InlineData("@a != 0 || (@b == 0 && @c != 1)", 42)]
+    [InlineData("@a != 0 || @b != 0 || @c == 1", 7)]
+    [InlineData("(@a == 0 && @b == 0) || (@b != 0 && @c == 1)", 42)]
+    public void NamedLogicalConditionsRespectPrecedence(string condition, int expected) =>
+        Assert.Equal(expected, Execute($"t_int64 a 0\nt_int64 b 0\nt_int64 c 0\nif {condition}\npush 42\nelse\npush 7\nend\nreturn"));
+
+    [Fact]
+    public void NamedDisjunctionWhileRechecksAlternatives() =>
+        Assert.Equal(4, Execute("t_uint64 i 0\nwhile @i < 2 || (@i >= 2 && @i < 4)\nload @i\ninc\nstore @i\nend\nload @i\nreturn"));
 
     [Fact]
     public void NamedConditionHandlesFullWidthLiterals() =>

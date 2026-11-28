@@ -2,6 +2,7 @@ using Ubytec.Language.Operations;
 using Ubytec.Language.Operations.Extended;
 using Ubytec.Language.Operations.Interfaces;
 using Ubytec.Language.Syntax.ExpressionFragments;
+using Ubytec.Language.Syntax.Interfaces;
 using Ubytec.Language.Syntax.Model;
 using static Ubytec.Language.Operations.CoreOperations;
 
@@ -107,8 +108,19 @@ internal sealed class FunctionValueIR
         };
     }
 
-    private static string[] ConditionReads(SyntaxExpression expression) => expression.Syntaxes
-        .OfType<ConditionExpressionFragment>()
+    private static IEnumerable<ConditionExpressionFragment> Comparisons(IEnumerable<IUbytecExpressionFragment> fragments)
+    {
+        foreach (var fragment in fragments)
+        {
+            if (fragment is ConditionExpressionFragment condition) yield return condition;
+            else if (fragment is DisjunctionExpressionFragment disjunction)
+                foreach (var alternative in disjunction.Alternatives)
+                    foreach (var nested in Comparisons(alternative))
+                        yield return nested;
+        }
+    }
+
+    private static string[] ConditionReads(SyntaxExpression expression) => Comparisons(expression.Syntaxes)
         .SelectMany(condition => new[] { condition.Left, condition.Right })
         .Select(value => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? "")
         .Where(value => value.StartsWith('@')).Select(FunctionCode.Identifier).ToArray();

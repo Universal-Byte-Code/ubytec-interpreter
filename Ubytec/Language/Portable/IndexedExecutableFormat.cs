@@ -7,6 +7,7 @@ using Ubytec.Language.Operations;
 using Ubytec.Language.Operations.Extended;
 using Ubytec.Language.Operations.Interfaces;
 using Ubytec.Language.Syntax.ExpressionFragments;
+using Ubytec.Language.Syntax.Interfaces;
 using Ubytec.Language.Syntax.Model;
 using static Ubytec.Language.Operations.CoreOperations;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
@@ -816,26 +817,50 @@ public static class IndexedExecutableFormat
         Stream stream,
         SyntaxExpression expression,
         UType? explicitComparisonType,
+        CallableInfo callable) =>
+        EncodeConditionFragments(stream, expression.Syntaxes, explicitComparisonType, callable);
+
+    private static void EncodeConditionFragments(
+        Stream stream,
+        IReadOnlyList<IUbytecExpressionFragment> fragments,
+        UType? explicitComparisonType,
         CallableInfo callable)
     {
-        ConditionExpressionFragment[] conditions = expression.Syntaxes
-            .OfType<ConditionExpressionFragment>()
-            .ToArray();
-        if (conditions.Length == 0 || conditions.Length != expression.Syntaxes.Count)
-            throw new NotSupportedException("Portable structured conditions must contain only comparison fragments.");
+        if (fragments.Count == 0)
+            throw new InvalidDataException("Empty portable condition.");
 
-        for (int index = 0; index < conditions.Length; index++)
+        for (int index = 0; index < fragments.Count; index++)
         {
-            ConditionExpressionFragment condition = conditions[index];
-            EncodeConditionValue(stream, condition.Left, callable);
-            EncodeConditionValue(stream, condition.Right, callable);
-            stream.WriteByte(ComparisonOpcode(condition, explicitComparisonType, callable));
-            if (index + 1 < conditions.Length)
+            switch (fragments[index])
+            {
+                case ConditionExpressionFragment condition:
+                    EncodeConditionValue(stream, condition.Left, callable);
+                    EncodeConditionValue(stream, condition.Right, callable);
+                    stream.WriteByte(ComparisonOpcode(condition, explicitComparisonType, callable));
+                    break;
+                case DisjunctionExpressionFragment disjunction when disjunction.Alternatives.Length >= 2:
+                    // A true alternative yields one and skips all remaining alternatives.
+                    for (int i = 0; i < disjunction.Alternatives.Length; i++)
+                    {
+                        EncodeConditionFragments(stream, disjunction.Alternatives[i], explicitComparisonType, callable);
+                        if (i + 1 < disjunction.Alternatives.Length)
+                        {
+                            stream.WriteByte(IF.OP);
+                            EncodePushCell(stream, 1);
+                            stream.WriteByte(ELSE.OP);
+                        }
+                    }
+                    for (int i = 1; i < disjunction.Alternatives.Length; i++)
+                        stream.WriteByte(END.OP);
+                    break;
+                default:
+                    throw new InvalidDataException("Unsupported portable condition fragment.");
+            }
+            if (index + 1 < fragments.Count)
                 stream.WriteByte(IF.OP);
         }
-        // Each false branch produces zero without evaluating later comparisons.
-        // The true branch either evaluates the next fragment or retains its result.
-        for (int index = 1; index < conditions.Length; index++)
+        // A false conjunct yields zero and skips all remaining conjuncts.
+        for (int index = 1; index < fragments.Count; index++)
         {
             stream.WriteByte(ELSE.OP);
             EncodePushCell(stream, 0);

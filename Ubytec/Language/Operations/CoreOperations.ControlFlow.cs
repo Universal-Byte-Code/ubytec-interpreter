@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using Ubytec.Language.Exceptions;
 using Ubytec.Language.Syntax.ExpressionFragments;
+using Ubytec.Language.Syntax.Interfaces;
 using Ubytec.Language.Syntax.Scopes;
 using Ubytec.Language.Syntax.Scopes.Contexts;
 
@@ -18,28 +19,106 @@ public static partial class CoreOperations
         if (!tokens.Any(x => x.Source is "==" or "!=" or "<" or ">" or "<=" or ">=" or "&&" or "||"))
             return false;
 
-        // SyntaxExpression already represents a conjunction of comparison fragments.
-        // Split only at lexical AND tokens; each comparison retains its own tokens.
-        var fragments = new List<ConditionExpressionFragment>();
         int begin = 1;
-        for (int end = 1; end <= tokens.Length; end++)
+        if (tokens.Length > begin && tokens[begin].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
         {
-            if (end != tokens.Length && tokens[end].Source != "&&") continue;
-            var fragmentTokens = tokens[begin..end];
+            if (!Enum.TryParse<PrimitiveType>(tokens[begin].Source[2..], true, out var primitive))
+                throw new SyntaxException(0xBAD08C, "Invalid comparison type.");
+            type = new(primitive);
+            begin++;
+        }
+
+        // A list of fragments is a conjunction. A disjunction is a single fragment
+        // containing alternatives, each of which is another conjunction.
+        // Splitting OR before AND preserves normal logical precedence.
+        IUbytecExpressionFragment[] Parse(int first, int last, int nesting)
+        {
+            if (first >= last || nesting > 128)
+                throw new SyntaxException(0xBAD08C, "Empty or excessively nested condition.");
+            var alternatives = new List<int>();
+            var conjuncts = new List<int>();
+            int depth = 0;
+            for (int i = first; i < last; i++)
+            {
+                switch (tokens[i].Source)
+                {
+                    case "(": depth++; break;
+                    case ")":
+                        if (--depth < 0)
+                            throw new SyntaxException(0xBAD08C, "Unmatched closing parenthesis in condition.");
+                        break;
+                    case "||" when depth == 0: alternatives.Add(i); break;
+                    case "&&" when depth == 0: conjuncts.Add(i); break;
+                }
+            }
+            if (depth != 0)
+                throw new SyntaxException(0xBAD08C, "Unclosed parenthesis in condition.");
+
+            IUbytecExpressionFragment[][] ParseParts(List<int> separators)
+            {
+                var parts = new List<IUbytecExpressionFragment[]>();
+                int cursor = first;
+                foreach (int separator in separators)
+                {
+                    parts.Add(Parse(cursor, separator, nesting + 1));
+                    cursor = separator + 1;
+                }
+                parts.Add(Parse(cursor, last, nesting + 1));
+                return [.. parts];
+            }
+
+            if (alternatives.Count != 0)
+                return [new DisjunctionExpressionFragment(ParseParts(alternatives)) { Tokens = tokens[first..last] }];
+            if (conjuncts.Count != 0)
+                return [.. ParseParts(conjuncts).SelectMany(part => part)];
+            if (tokens[first].Source == "(" && tokens[last - 1].Source == ")")
+                return Parse(first + 1, last - 1, nesting + 1);
+
+            var fragmentTokens = tokens[first..last];
             string source = string.Join(" ", fragmentTokens.Select(x => x.Source));
             var match = System.Text.RegularExpressions.Regex.Match(source,
-                @"\A\s*(?:(t_\w+)\s+)?(@\s*[A-Za-z_]\w*|-?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|true|false)\s*(==|!=|<=|>=|<|>)\s*(@\s*[A-Za-z_]\w*|-?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|true|false)\s*\z");
-            if (!match.Success || (fragments.Count != 0 && match.Groups[1].Success))
-                throw new SyntaxException(0xBAD08C, "Malformed conditional operands. Expected comparisons joined by && with an optional leading comparison type.");
-            if (match.Groups[1].Success)
-                type = new(Enum.Parse<PrimitiveType>(match.Groups[1].Value[2..], true));
+                @"\A\s*(@\s*[A-Za-z_]\w*|-?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|true|false)\s*(==|!=|<=|>=|<|>)\s*(@\s*[A-Za-z_]\w*|-?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|true|false)\s*\z");
+            if (!match.Success)
+                throw new SyntaxException(0xBAD08C, "Malformed conditional operands.");
             object Side(int index) => match.Groups[index].Value.Replace(" ", "");
-            fragments.Add(new ConditionExpressionFragment(Side(2), match.Groups[3].Value, Side(4))
-                { Tokens = fragmentTokens });
-            begin = end + 1;
+            return [new ConditionExpressionFragment(Side(1), match.Groups[2].Value, Side(3))
+                { Tokens = fragmentTokens }];
         }
-        expression = new([.. fragments]);
+
+        expression = new(Parse(begin, tokens.Length, 0));
         return true;
+    }
+
+    private static string EmitConditionFragments(IReadOnlyList<IUbytecExpressionFragment> fragments,
+        string falseLabel, CompilationScopes scopes, UType? type)
+    {
+        if (fragments.Count == 0)
+            throw new SyntaxException(0xBAD08C, "Empty condition expression.");
+        var output = new StringBuilder();
+        foreach (var fragment in fragments)
+        {
+            if (fragment is ConditionExpressionFragment comparison)
+            {
+                output.AppendLine(EmitCondition(comparison, falseLabel, scopes, type));
+                continue;
+            }
+            if (fragment is not DisjunctionExpressionFragment disjunction || disjunction.Alternatives.Length < 2)
+                throw new SyntaxException(0xBAD08C, "Invalid logical expression fragment.");
+            string success = NextLabel(scopes, "condition_true");
+            for (int i = 0; i < disjunction.Alternatives.Length; i++)
+            {
+                bool last = i + 1 == disjunction.Alternatives.Length;
+                string next = last ? falseLabel : NextLabel(scopes, "condition_next");
+                output.Append(EmitConditionFragments(disjunction.Alternatives[i], next, scopes, type));
+                if (!last)
+                {
+                    output.AppendLine($"  jmp {success}");
+                    output.AppendLine($"{next}:");
+                }
+            }
+            output.AppendLine($"{success}:");
+        }
+        return output.ToString();
     }
 
     private static string EmitCondition(ConditionExpressionFragment condition, string endLabel, CompilationScopes scopes, Ubytec.Language.Syntax.TypeSystem.Types.UType? type = null)
