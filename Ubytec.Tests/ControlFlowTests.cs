@@ -27,6 +27,42 @@ public class ControlFlowTests
         Assert.Equal(expected, Execute($"t_int64 n {count}\nt_int64 sum 0\nload @n\nwhile\nload @sum\ninc\nstore @sum\nload @n\ndec\nstore @n\nload @n\nend\nload @sum\nreturn"));
     }
 
+    [Theory]
+    [InlineData("local t_int64 n 0x1_0000\nreturn @n", 65536L)]
+    [InlineData("t_int64 n 0B1_0000_0000\nreturn @n", 256L)]
+    [InlineData("push 0x1_0000_0000\nreturn", 4294967296L)]
+    [InlineData("push 0b1_0000_0000\nreturn", 256L)]
+    [InlineData("push 42UL\nreturn", 42L)]
+    [InlineData("push -0x2A\nreturn", -42L)]
+    [InlineData("return 1_000 + 0X2A + 0B10", 1044L)]
+    [InlineData("return -9_223_372_036_854_775_808L", long.MinValue)]
+    [InlineData("return 18_446_744_073_709_551_615UL / 3UL", 6148914691236517205L)]
+    [InlineData("if 0xFFFF_FFFF_FFFF_FFFFUL > 0\nreturn 42\nend\nreturn 0", 42L)]
+    [InlineData("local t_char16 c 'A'\nreturn @c + 1", 66L)]
+    [InlineData("return ' ' + '\\n'", 42L)]
+    [InlineData("push '\\n'\nreturn", 10L)]
+    public void ScalarLiteralSyntaxIsSharedAcrossConsumers(string body, long expected)
+    {
+        var compiled = SourceCompiler.Compile(Source(body));
+        Assert.Equal(expected, Assert.Single(NativeStack.Run($"call {compiled.EntryLabel}\npush rax", 1, compiled.Assembly)));
+        byte[] bytes = Ubytec.Language.Portable.PortableModuleFormat.Encode(compiled.Module,
+            includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
+            executionProfile: Ubytec.Language.Portable.PortableExecutionProfile.DirectOnly);
+        var reference = Ubytec.Language.Portable.PortableTemporalScalarReference.Run(bytes, [0], quantum: 1);
+        Assert.Equal(unchecked((ulong)expected), Assert.Single(reference.Results));
+        var portable = Ubytec.Language.Portable.PortableX64Backend.Compile(bytes);
+        Assert.Equal(expected, Assert.Single(NativeStack.Run($"call {portable.GetFunctionLabel(0)}\npush rax", 1, portable.Assembly)));
+    }
+
+    [Theory]
+    [InlineData("return 1__2")]
+    [InlineData("return 0b102")]
+    [InlineData("return 18446744073709551616UL")]
+    [InlineData("return 9223372036854775808L")]
+    [InlineData("return -1U")]
+    public void InvalidIntegerLiteralsAreRejected(string body) =>
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.CompileSemantic(Source(body)));
+
     [Fact]
     public void WhileReadsUpdatedNamedValuesAndContinueRechecksCondition() =>
         Assert.Equal(5, Execute("t_int64 n 0\nwhile @n < 5\nload @n\ninc\nstore @n\ncontinue\nend\nload @n\nreturn"));

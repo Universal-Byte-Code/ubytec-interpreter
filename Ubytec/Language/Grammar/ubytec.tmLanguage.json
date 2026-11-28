@@ -86,11 +86,11 @@
                 },
                 {
                     "name": "constant.numeric.hex.ubytec",
-                    "match": "\\b0x[0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*(?:[Uu][Ll]|[Ll][Uu]|[Uu]|[Ll])?\\b"
+                    "match": "\\b0[xX][0-9A-Fa-f]+(?:_[0-9A-Fa-f]+)*(?:[Uu][Ll]|[Ll][Uu]|[Uu]|[Ll])?\\b"
                 },
                 {
                     "name": "constant.numeric.binary.ubytec",
-                    "match": "\\b0b[01]+(?:_[01]+)*(?:[Uu][Ll]|[Ll][Uu]|[Uu]|[Ll])?\\b"
+                    "match": "\\b0[bB][01]+(?:_[01]+)*(?:[Uu][Ll]|[Ll][Uu]|[Uu]|[Ll])?\\b"
                 }
             ]
         },

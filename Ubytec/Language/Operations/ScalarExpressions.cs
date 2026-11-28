@@ -15,7 +15,7 @@ internal static class ScalarExpressions
 {
     // TextMate may split an operator or @ reference into multiple scopes.
     // Rejoin the original adjacent token text, preserving columns and source provenance.
-    private static readonly Regex Lexeme = new(@"\G\s*(?<value>@\s*[A-Za-z_]\w*|0[xX][0-9a-fA-F]+|0[bB][01]+|\d+|[A-Za-z_]\w*|<<<|>>>|<<|>>|==|!=|<=|>=|&&|\|\||\+\+|--|[(),+*/%&!<>=^-])",
+    private static readonly Regex Lexeme = new(@"\G\s*(?<value>@\s*[A-Za-z_]\w*|" + ScalarLiterals.IntegerPattern + "|" + ScalarLiterals.CharacterPattern + @"|[A-Za-z_]\w*|<<<|>>>|<<|>>|==|!=|<=|>=|&&|\|\||\+\+|--|[(),+*/%&!<>=^-])",
         RegexOptions.CultureInvariant);
     private readonly record struct Part(string Text, int Start, int End);
 
@@ -25,7 +25,7 @@ internal static class ScalarExpressions
     {
         var body = tokens.ToArray();
         if (body.Length == 0) return false;
-        if (body.Any(t => t.Scopes.DataSource.Any(s => s.StartsWith("string.")))) return false;
+        if (body.Any(t => t.Scopes.DataSource.Any(s => s.StartsWith("string.quoted.double.")))) return false;
         if (body.Any(t => t.Source.Any(ch => "@!=<>&|()+*/%^".Contains(ch)) ||
             t.Source.Contains("--") || t.Source.Contains("++") ||
             t.Source.IndexOf('-', 1) >= 0)) return true;
@@ -34,7 +34,8 @@ internal static class ScalarExpressions
             body[1].Source.Length > 0 && char.IsAsciiDigit(body[1].Source[0])) return bareLiteral;
         if (body.Any(t => t.Source is "true" or "false")) return bareLiteral;
         return bareLiteral && body.Length == 1 && body[0].Source.Length > 0 &&
-            (char.IsAsciiDigit(body[0].Source[0]) || body[0].Source.StartsWith('-'));
+            (char.IsAsciiDigit(body[0].Source[0]) || body[0].Source.StartsWith('-') ||
+             ScalarLiterals.IsCharacter(body[0].Source));
     }
 
     internal static bool IsCondition(IEnumerable<SyntaxToken> tokens)
@@ -92,7 +93,8 @@ internal static class ScalarExpressions
             if (!match.Success || match.Index != position)
                 throw Invalid($"Unsupported scalar expression near '{text[position..]}'.");
             var value = match.Groups["value"];
-            parts.Add(new(value.Value.Replace(" ", "").Replace("\t", ""), value.Index, value.Index + value.Length));
+            parts.Add(new(value.Value.StartsWith('@') ? value.Value.Replace(" ", "").Replace("\t", "") : value.Value,
+                value.Index, value.Index + value.Length));
             position += match.Length;
             if (parts.Count > 512) throw Invalid("Scalar expression exceeds 512 lexical parts.");
         }
@@ -120,13 +122,13 @@ internal static class ScalarExpressions
                 var operand = Read(10, depth + 1);
                 // Preserve the legacy representation of signed decimal literals.
                 left = first == "-" && operand.Operator == "value" &&
-                    operand.Value is { } v && v.All(char.IsAsciiDigit)
+                    operand.Value is { } v && ScalarLiterals.IsInteger(v) && !v.StartsWith('-') && !v.StartsWith('+')
                     ? Node("value", "-" + v, start)
                     : Node(first switch { "+" => "positive", "-" => "negative", "++" => "pre++", "--" => "pre--", _ => "!" }, null, start, operand);
             }
-            else if (first.StartsWith('@') || first is "true" or "false" || char.IsAsciiDigit(first[0]))
+            else if (first.StartsWith('@') || ScalarLiterals.IsBoolean(first) ||
+                ScalarLiterals.IsInteger(first) || ScalarLiterals.IsCharacter(first))
             {
-                if (!first.StartsWith('@')) _ = FunctionCode.InitialValue(new UType(PrimitiveType.Int64), first);
                 left = Node("value", first, start);
             }
             else if (char.IsAsciiLetter(first[0]) || first[0] == '_')
@@ -168,6 +170,13 @@ internal static class ScalarExpressions
 
         var root = Read(0, 0);
         if (cursor != parts.Count) throw Invalid($"Unexpected scalar operator '{Peek()}'.");
+        void ValidateLiterals(ScalarExpressionFragment node)
+        {
+            if (node.Operator == "value" && node.Value is { } value && !value.StartsWith('@'))
+                _ = ScalarLiterals.Cell(value);
+            foreach (var child in node.Operands) ValidateLiterals(child);
+        }
+        ValidateLiterals(root);
         return root;
     }
 
@@ -189,7 +198,8 @@ internal static class ScalarExpressions
             return [new DisjunctionExpressionFragment(
                 [ConditionFragments(node.Operands[0]), ConditionFragments(node.Operands[1])]) { Tokens = node.Tokens }];
         if (node.Operator is "==" or "!=" or "<" or "<=" or ">" or ">=" &&
-            node.Operands.All(x => x.Operator == "value"))
+            node.Operands.All(x => x.Operator == "value" && x.Value is { } value &&
+                ScalarLiterals.ExplicitIntegerType(value) is null))
             return [new ConditionExpressionFragment(node.Operands[0].Value, node.Operator, node.Operands[1].Value)
                 { Tokens = node.Tokens }];
         return [node];
@@ -225,8 +235,12 @@ internal static class ScalarExpressions
                 yield return Signature(name).Result.Type;
                 yield break;
             }
-            if (node.Operator == "value" && node.Value is { } v && v.StartsWith('@'))
-                yield return bindingType(FunctionCode.Identifier(v));
+            if (node.Operator == "value" && node.Value is { } v)
+            {
+                if (v.StartsWith('@')) yield return bindingType(FunctionCode.Identifier(v));
+                else if (ScalarLiterals.ExplicitIntegerType(v) is { } explicitLiteralType)
+                    yield return explicitLiteralType;
+            }
             foreach (var child in node.Operands)
                 foreach (var operandType in ValueTypes(child))
                     yield return operandType;

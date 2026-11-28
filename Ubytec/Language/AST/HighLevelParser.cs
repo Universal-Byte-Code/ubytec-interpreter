@@ -244,7 +244,7 @@ public static partial class HighLevelParser
             SkipTrivia(t, ref cursor);
         }
         if (cursor >= t.Length || t[cursor].Line != name.Line ||
-            !t[cursor].Scopes.DataSource.Any(s => s.StartsWith("constant.")))
+            !t[cursor].Scopes.DataSource.Any(s => s.StartsWith("constant.") || s.StartsWith("string.quoted.single.")))
         {
             if (prefix.Length != 0) throw new FormatException("Expected a signed literal initializer.");
             return null;
@@ -466,8 +466,16 @@ public static partial class HighLevelParser
                 SkipTrivia(t, ref i);
                 if (i >= t.Length)
                     throw new FormatException($"Enum member '{idTok.Source}' is missing its assigned value.");
-                var valTok = t[i++];
-                value      = ParseEnumConstant(valTok);
+                string literal = t[i++].Source;
+                if (literal is "+" or "-")
+                {
+                    SkipTrivia(t, ref i);
+                    if (i >= t.Length) throw new FormatException("Missing signed enum literal.");
+                    literal += t[i++].Source;
+                }
+                if (!Ubytec.Language.Operations.ScalarLiterals.IsInteger(literal))
+                    throw new FormatException($"Invalid enum integer '{literal}'.");
+                value = Ubytec.Language.Operations.ScalarLiterals.Cell(literal);
                 autoVal    = value + 1;             // next implicit value
             }
             else
@@ -795,17 +803,6 @@ public static partial class HighLevelParser
     }
 
     /* numeric literal → long   (supports  decimal / 0xHEX / 0bBIN) */
-    private static long ParseEnumConstant(SyntaxToken tok)
-    {
-        if (tok.Scopes.Helper.IsNumericHex)
-            return Convert.ToInt64(tok.Source[2..], 16);
-
-        if (tok.Scopes.Helper.IsNumericBinary)
-            return Convert.ToInt64(tok.Source[2..], 2);
-
-        // decimal int literal
-        return long.Parse(tok.Source, System.Globalization.NumberStyles.Integer);
-    }
     /*──────────────────────  ParseOptionalBody  ──────────────────────*/
     private static SyntaxSentence? ParseOptionalBody(SyntaxToken[] t, ref int i, out LocalContext? extractedLocals)
     {

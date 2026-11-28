@@ -116,7 +116,7 @@ namespace Ubytec.Language.AST
                 bool selectorLine = statementKeyword == "switch" && SWITCH.HasSelector(tail);
                 for (int i = 1; !conditionLine && !selectorLine && !dynamicInitializer && statementKeyword != "call" && i + 1 < currLine.Count; i++)
                 {
-                    if (currLine[i].Source is not ("-" or "+") || !currLine[i + 1].Scopes.Helper.IsNumericInt) continue;
+                    if (currLine[i].Source is not ("-" or "+") || !(currLine[i + 1].Scopes.Helper.IsNumericInt || currLine[i + 1].Scopes.Helper.IsNumericHex || currLine[i + 1].Scopes.Helper.IsNumericBinary)) continue;
                     var sign = currLine[i];
                     var number = currLine[i + 1];
                     currLine[i] = new SyntaxToken(sign.Source + number.Source, sign.Line,
@@ -333,78 +333,19 @@ namespace Ubytec.Language.AST
             }
             else if (token.Scopes.Helper.IsSingleQuotedString)
             {
-                // Comilla simple → un solo carácter.
-                string rawValue = token.Source;
-
-                if (rawValue.StartsWith('\'') && rawValue.EndsWith('\''))
-                    rawValue = rawValue[1..^1];
-
-                if (rawValue.Length != 1)
-                    throw new IlegalTokenException(0xA13C42D9FF10A93D,
-                        $"Single-quoted literal should contain exactly one character, got \"{rawValue}\"");
-
-                // Convertimos el único carácter a byte UTF-8
-                byte charByte = Encoding.UTF8.GetBytes(rawValue)[0];
-                instructionAndOperands.Enqueue(charByte);
-
-                Console.WriteLine($"Single-quoted char processed: '{rawValue}' → 0x{charByte:X2}");
+                char value = ScalarLiterals.CharacterValue(token.Source);
+                if (value <= byte.MaxValue) instructionAndOperands.Enqueue((byte)value);
+                else instructionAndOperands.Enqueue((ushort)value);
             }
             else if (token.Scopes.Helper.IsBooleanConstant)
-            {
-                byte boolByte = 0;
-
-                boolByte |= token.Source.Equals("true", StringComparison.OrdinalIgnoreCase) ? (byte)1 : (byte)0;
-
-                // Boolean literal detected (true/false)
-                instructionAndOperands.Enqueue(boolByte);
-            }
-            // Process numeric, type, comment, and operator tokens using boolean checks
-            else if (token.Scopes.Helper.IsNumericBinary)
-            {
-                // Hexadecimal literal detected (e.g. 0x1A3F)
-                var a = Convert.ToByte(token.Source, 2);
-                instructionAndOperands.Enqueue(a);
-            }
-            else if (token.Scopes.Helper.IsNumericHex)
-            {
-                // Hexadecimal literal detected (e.g. 0x1A3F)
-                var a = Convert.ToInt32(token.Source, 16);
-                instructionAndOperands.Enqueue(a);
-            }
+                instructionAndOperands.Enqueue((byte)ScalarLiterals.Cell(token.Source));
+            else if (token.Scopes.Helper.IsNumericBinary || token.Scopes.Helper.IsNumericHex ||
+                     token.Scopes.Helper.IsNumericInt)
+                instructionAndOperands.Enqueue(ScalarLiterals.Operand(token.Source));
             else if (token.Scopes.Helper.IsNumericFloat)
-            {
-                // Floating-point literal (with a decimal point) detected
-                var a = Convert.ToSingle(token.Source);
-                instructionAndOperands.Enqueue(a);
-            }
+                instructionAndOperands.Enqueue(Convert.ToSingle(token.Source, System.Globalization.CultureInfo.InvariantCulture));
             else if (token.Scopes.Helper.IsNumericDouble)
-            {
-                var a = Convert.ToDouble(token.Source);
-                instructionAndOperands.Enqueue(a);
-            }
-            else if (token.Scopes.Helper.IsNumericInt)
-            {
-                if (short.TryParse(token.Source, out short shortValue))
-                {
-                    instructionAndOperands.Enqueue(shortValue);
-                }
-                else if (int.TryParse(token.Source, out int intValue))
-                {
-                    instructionAndOperands.Enqueue(intValue);
-                }
-                else if (long.TryParse(token.Source, out long longValue))
-                {
-                    instructionAndOperands.Enqueue(longValue);
-                }
-                else if (BigInteger.TryParse(token.Source, out BigInteger bigIntValue))
-                {
-                    instructionAndOperands.Enqueue(bigIntValue);
-                }
-                else
-                {
-                    throw new SyntaxException(0xD7D2BB3DFE8411EA, $"Invalid integer format: {token.Source}");
-                }
-            }
+                instructionAndOperands.Enqueue(Convert.ToDouble(token.Source, System.Globalization.CultureInfo.InvariantCulture));
             else if (token.Scopes.Helper.IsStorageType || token.Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
             {
                 var (primitive, name, flags) = SourceTypeSyntax.Read(token);

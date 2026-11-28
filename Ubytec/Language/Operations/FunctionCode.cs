@@ -34,17 +34,7 @@ internal static class FunctionCode
             throw new SyntaxException(0xBAD061, $"Local type {type} is not supported by the integer cell backend.");
         if (value is null) return 0;
         string text = Convert.ToString(value, CultureInfo.InvariantCulture) ?? "";
-        if (text.Equals("true", StringComparison.OrdinalIgnoreCase)) return 1;
-        if (text.Equals("false", StringComparison.OrdinalIgnoreCase)) return 0;
-        if (text.Length == 3 && text[0] == '\'' && text[2] == '\'') return text[1];
-        if (text.StartsWith("0x", StringComparison.OrdinalIgnoreCase))
-            return unchecked((long)ulong.Parse(text[2..], NumberStyles.HexNumber, CultureInfo.InvariantCulture));
-        if (text.StartsWith("0b", StringComparison.OrdinalIgnoreCase))
-            return unchecked((long)Convert.ToUInt64(text[2..], 2));
-        if (long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long signed)) return signed;
-        if (ulong.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out ulong unsigned))
-            return unchecked((long)unsigned);
-        throw new SyntaxException(0xBAD062, $"Invalid integer initializer '{text}'.");
+        return ScalarLiterals.Cell(text);
     }
 
     // Checked cell conversion means canonicalization must preserve the full original bit pattern.

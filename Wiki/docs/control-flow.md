@@ -109,3 +109,7 @@ Frame declarations have a shared semantic layout in argument, context-variable a
 ### Callable expressions
 
 `Name(arg1, arg2, ...)` is a scalar expression node with a callable name and ordered argument subtrees. It evaluates arguments left-to-right and lowers to the existing direct CALL instruction, including when nested inside another call, an initializer, assignment, return, arithmetic expression or condition. A value expression requires a nonvoid scalar result and exact argument count. Short-circuit conditions skip unreachable calls. `call Name` remains the stack ABI form; `call Name(...)` shares the expression argument parser and may call void functions. No wire instruction is added.
+
+### Scalar literals
+
+Integer spellings are decoded by one source-literal contract: decimal, hexadecimal (`0x`/`0X`), binary (`0b`/`0B`), and underscores between digit groups. `U` and `UL`/`LU` explicitly select unsigned 64-bit intent; `L` selects signed 64-bit intent. Unsuffixed magnitudes retain the existing cell and operand conventions. Expressions use explicit suffixes for signedness inference; declarations still canonicalize to their declared type. Character literals support one UTF-16 code unit and common single-character escapes. Floating-point arithmetic and nullable/aggregate literal semantics remain separate work. No new wire encoding is introduced.
