@@ -437,16 +437,14 @@ internal static class ScalarExpressions
     }
 
     internal static string CompileNative(ScalarExpressionFragment scalar, UType? type,
-        CompilationScopes scopes, bool predicate = false)
+        CompilationScopes scopes, bool predicate = false,
+        Func<string, NativeStorageRoot>? resolveStorage = null)
     {
         var output = new StringBuilder();
         var labels = new Stack<(bool Loop, string Start, string End)>();
-        EmitValue(scalar, type, name => scopes.ResolveSymbol(name).Type.Type,
-            value => output.AppendLine($"mov rax, 0x{value:X16}\n  push rax"),
-            name => output.AppendLine(FunctionCode.Load(scopes.ResolveSymbol(name)) + "\n  push rax"),
-            name => output.AppendLine(FunctionCode.Store(scopes.ResolveSymbol(name))),
-            opcode =>
-            {
+        void Push(ulong value) => output.AppendLine($"mov rax, 0x{value:X16}\n  push rax");
+        void Emit(byte opcode)
+        {
                 if (opcode == IF.OP || opcode == LOOP.OP)
                 {
                     bool loop = opcode == LOOP.OP;
@@ -469,13 +467,25 @@ internal static class ScalarExpressions
                     output.AppendLine($"{pair.End}:");
                 }
                 else output.AppendLine(OpcodeFactory.Create(opcode, [], []).Compile(scopes));
-            }, predicate,
+        }
+        var storage = resolveStorage is null ? null : new StaticPlaceResolver(name =>
+        {
+            var root = resolveStorage(name);
+            return new(root.Layout, () => output.AppendLine(root.AddressCode), root.ReadOnly);
+        }, Push, Emit,
+            primitive => output.AppendLine(new MemoryOperations.LOAD(AccessType: primitive).Compile(scopes)),
+            primitive => output.AppendLine(new MemoryOperations.STORE(AccessType: primitive).Compile(scopes)));
+        EmitValue(scalar, type, name => scopes.ResolveSymbol(name).Type.Type, Push,
+            name => output.AppendLine(FunctionCode.Load(scopes.ResolveSymbol(name)) + "\n  push rax"),
+            name => output.AppendLine(FunctionCode.Store(scopes.ResolveSymbol(name))),
+            Emit, predicate,
             name =>
             {
                 var target = scopes.ResolveCallable(name);
                 return (target.ArgumentCount, target.ReturnType);
             },
-            name => output.AppendLine(new FunctionOperations.CALL(name).Compile(scopes)));
+            name => output.AppendLine(new FunctionOperations.CALL(name).Compile(scopes)),
+            storage is null ? null : storage.Resolve);
         return output.ToString();
     }
 
