@@ -18,9 +18,15 @@ internal static class ScalarExpressions
         RegexOptions.CultureInvariant);
     private readonly record struct Part(string Text, int Start, int End);
 
-    internal static bool IsCondition(IEnumerable<SyntaxToken> tokens) =>
-        tokens.Any(t => t.Source.StartsWith('@') || t.Source is "true" or "false" ||
-            t.Source.Any(ch => "@!=<>&|()+*/%-".Contains(ch)));
+    internal static bool IsCondition(IEnumerable<SyntaxToken> tokens)
+    {
+        var body = tokens.ToArray();
+        if (body.Length != 0 && body[0].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
+            body = body[1..];
+        return body.Any(t => t.Source.StartsWith('@') || t.Source is "true" or "false" ||
+            t.Source.Any(ch => "@!=<>&|()+*/%-".Contains(ch))) ||
+            (body.Length == 1 && body[0].Source.Length != 0 && char.IsAsciiDigit(body[0].Source[0]));
+    }
 
     internal static ScalarExpressionFragment Parse(SyntaxToken[] tokens)
     {

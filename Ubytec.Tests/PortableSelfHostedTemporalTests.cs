@@ -174,6 +174,7 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Theory]
+    [InlineData("if 0\npush 42\nelse\npush 7\nend\nreturn", 7)]
     [InlineData("t_int64 a 4\nt_int64 b 3\nt_bool finished false\nif (@a + @b * 2) >= 10 && !@finished\npush 42\nelse\npush 7\nend\nreturn", 42)]
     [InlineData("if !(0 == 1 && (1 / 0) == 1)\npush 42\nelse\npush 7\nend\nreturn", 42)]
     [InlineData("t_uint64 a 18446744073709551615\nif @a / 3 == 6148914691236517205 && (@a >>> 63) == 1\npush 42\nelse\npush 7\nend\nreturn", 42)]

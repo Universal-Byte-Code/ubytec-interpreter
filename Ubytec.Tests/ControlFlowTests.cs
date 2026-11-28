@@ -123,6 +123,10 @@ public class ControlFlowTests
         Assert.Equal(4, Execute("t_uint64 i 0\nwhile @i < 2 || (@i >= 2 && @i < 4)\nload @i\ninc\nstore @i\nend\nload @i\nreturn"));
 
     [Theory]
+    [InlineData("1", 42)]
+    [InlineData("0", 7)]
+    [InlineData("@a", 42)]
+    [InlineData("@finished", 7)]
     [InlineData("(@a + @b * 2) >= 10 && !@finished", 42)]
     [InlineData("@a-2 == 2 && @b / 2 == 1", 42)]
     [InlineData("(@a << 2) == 16 && (@b & 1) == 1", 42)]
@@ -134,6 +138,15 @@ public class ControlFlowTests
     [InlineData("(0x8000000000000000 >> 63) == -1", 42)]
     public void ScalarConditionExpressions(string condition, int expected) =>
         Assert.Equal(expected, Execute($"t_int64 a 4\nt_int64 b 3\nt_bool finished false\nif {condition}\npush 42\nelse\npush 7\nend\nreturn"));
+
+    [Theory]
+    [InlineData("@a +")]
+    [InlineData("@a ++")]
+    [InlineData("@a ^ 2")]
+    [InlineData("(@a + 2")]
+    [InlineData("@a + * 2")]
+    public void InvalidOrUnimplementedScalarSyntaxIsRejected(string condition) =>
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source($"t_int64 a 1\nif {condition}\nnop\nend\npush 0\nreturn")));
 
     [Fact]
     public void NamedConditionHandlesFullWidthLiterals() =>
