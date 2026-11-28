@@ -15,7 +15,7 @@ internal static class ScalarExpressions
 {
     // TextMate may split an operator or @ reference into multiple scopes.
     // Rejoin the original adjacent token text, preserving columns and source provenance.
-    private static readonly Regex Lexeme = new(@"\G\s*(?<value>@\s*[A-Za-z_]\w*|" + ScalarLiterals.IntegerPattern + "|" + ScalarLiterals.CharacterPattern + @"|[A-Za-z_]\w*|<<<|>>>|<<|>>|==|!=|<=|>=|&&|\|\||\+\+|--|[(),+*/%&!<>=^-])",
+    private static readonly Regex Lexeme = new(@"\G\s*(?<value>@\s*[A-Za-z_]\w*|" + ScalarLiterals.IntegerPattern + "|" + ScalarLiterals.CharacterPattern + @"|[A-Za-z_]\w*|<<<|>>>|<<|>>|==|!=|<=|>=|&&|\|\||\+\+|--|[(),.\[\]+*/%&!<>=^-])",
         RegexOptions.CultureInvariant);
     private readonly record struct Part(string Text, int Start, int End);
 
@@ -154,6 +154,25 @@ internal static class ScalarExpressions
 
             while (true)
             {
+                // Selectors compose with any primary or preceding selector.
+                if (Peek() == ".")
+                {
+                    cursor++;
+                    if (cursor == parts.Count || parts[cursor].Text.StartsWith('@'))
+                        throw Invalid("Expected member name after '.'.");
+                    string member = FunctionCode.Identifier(parts[cursor++].Text);
+                    left = Node("member", member, start, left);
+                    continue;
+                }
+                if (Peek() == "[")
+                {
+                    cursor++;
+                    var index = Read(0, depth + 1);
+                    if (Peek() != "]") throw Invalid("Unclosed index expression.");
+                    cursor++;
+                    left = Node("index", null, start, left, index);
+                    continue;
+                }
                 if (Peek() is "++" or "--")
                 {
                     string postfix = parts[cursor++].Text;
@@ -214,6 +233,10 @@ internal static class ScalarExpressions
                 yield return name;
     }
 
+    // Resolve a place before reading or mutating it. Frame bindings are the
+    // only executable storage kind until aggregate layouts and lifetime exist.
+    private readonly record struct ScalarPlace(PrimitiveType Type, Action Read, Action Write);
+
     internal static bool IsMutation(ScalarExpressionFragment node) =>
         node.Operator is "=" or "pre++" or "pre--" or "post++" or "post--";
 
@@ -254,14 +277,17 @@ internal static class ScalarExpressions
             return types.Any(t => t.IsUnsigned());
         }
         void Normalize() { push(0); emit(ComparisonOperations.NEQ.OP); }
-        string Target(ScalarExpressionFragment node)
+        ScalarPlace ResolvePlace(ScalarExpressionFragment node)
         {
+            if (node.Operator is "member" or "index")
+                throw Invalid("Aggregate access requires an executable aggregate layout.");
             if (node.Operator != "value" || node.Value is not { } v || !v.StartsWith('@'))
-                throw Invalid("Mutation requires a named frame binding.");
+                throw Invalid("Expression requires an addressable scalar location.");
             string name = FunctionCode.Identifier(v);
-            if (!FunctionCode.IsCellType(new UType(bindingType(name))))
-                throw Invalid("Mutation requires a scalar binding.");
-            return name;
+            var primitive = bindingType(name);
+            if (!FunctionCode.IsCellType(new UType(primitive)))
+                throw Invalid("Location requires a scalar binding.");
+            return new(primitive, () => load(name), () => store(name));
         }
         void Power()
         {
@@ -306,8 +332,13 @@ internal static class ScalarExpressions
             if (node.Operator == "value")
             {
                 if (node.Operands.Length != 0 || node.Value is not { } v) throw Invalid("Invalid scalar leaf.");
-                if (v.StartsWith('@')) load(FunctionCode.Identifier(v));
+                if (v.StartsWith('@')) ResolvePlace(node).Read();
                 else push(unchecked((ulong)FunctionCode.InitialValue(new UType(PrimitiveType.Int64), v)));
+                return;
+            }
+            if (node.Operator is "member" or "index")
+            {
+                ResolvePlace(node).Read();
                 return;
             }
             if (node.Operator == "call")
@@ -327,24 +358,24 @@ internal static class ScalarExpressions
             {
                 if (node.Operands.Length != (node.Operator == "=" ? 2 : 1))
                     throw Invalid("Invalid mutation arity.");
-                string name = Target(node.Operands[0]);
+                var place = ResolvePlace(node.Operands[0]);
                 if (node.Operator == "=")
                 {
                     Value(node.Operands[1]);
-                    store(name);
-                    load(name); // Return the canonical stored value.
+                    place.Write();
+                    place.Read(); // Return the canonical stored value.
                 }
                 else
                 {
-                    if (bindingType(name) == PrimitiveType.Bool)
+                    if (place.Type == PrimitiveType.Bool)
                         throw Invalid("Increment/decrement requires a numeric binding.");
                     bool postfix = node.Operator.StartsWith("post", StringComparison.Ordinal);
-                    load(name);
+                    place.Read();
                     if (postfix) emit(StackOperations.DUP.OP);
                     emit(node.Operator.EndsWith("++", StringComparison.Ordinal)
                         ? ArithmeticOperations.INC.OP : ArithmeticOperations.DEC.OP);
-                    store(name);
-                    if (!postfix) load(name);
+                    place.Write();
+                    if (!postfix) place.Read();
                 }
                 return;
             }
