@@ -51,6 +51,9 @@ extension family, architecture or module-linking feature.
   frames accept leading local contexts only. A context keyword at the start
   of an admissible declaration denotes a context; in a declaration modifier
   sequence (e.g. public global func), it retains its modifier meaning.
+  Type spelling and declaration modifier recognition are shared by high-level
+  declarations, inline VAR and legacy typed operands. Array and item
+  nullability remain distinct; executable support still depends on the backend.
   ^ is right-associative
   exponentiation by squaring in the 64-bit modular cell domain (unsigned
   exponent, including 0^0 = 1). Object expression semantics remain reserved.

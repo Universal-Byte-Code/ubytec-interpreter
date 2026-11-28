@@ -192,10 +192,17 @@ namespace Ubytec.Language.AST
                     continue;
                 }
                 // TextMate separates unary signs from decimal literals.
-                bool dynamicInitializer = currToken.Scopes.Helper.IsStorageType && currLine.Count >= 3 &&
-                    (currLine[2].Source == "=" || currLine.Skip(2).Any(t => t.Source.Contains('@') ||
+                int typeIndex = 0;
+                TypeModifiers declarationModifiers = TypeModifiers.None;
+                while (typeIndex < currLine.Count && currLine[typeIndex].Scopes.Helper.IsModifier)
+                    declarationModifiers |= SourceTypeSyntax.ReadModifier(currLine[typeIndex++]);
+                bool declarationLine = typeIndex < currLine.Count && currLine[typeIndex].Scopes.Helper.IsStorageType;
+                int initializerIndex = typeIndex + 2;
+                bool dynamicInitializer = declarationLine && currLine.Count > initializerIndex &&
+                    (currLine[initializerIndex].Source == "=" || currLine.Skip(initializerIndex).Any(t => t.Source.Contains('@') ||
                         t.Source.Contains('(') || t.Source.Contains(')')) ||
-                        currLine.Count > 4 || currLine.Count == 4 && currLine[2].Source is not ("+" or "-"));
+                        currLine.Count > initializerIndex + 2 ||
+                        currLine.Count == initializerIndex + 2 && currLine[initializerIndex].Source is not ("+" or "-"));
                 bool conditionLine = (currToken.Source.Equals("if", StringComparison.OrdinalIgnoreCase) ||
                     currToken.Source.Equals("while", StringComparison.OrdinalIgnoreCase)) &&
                     ScalarExpressions.IsCondition(currLine.Skip(1));
@@ -210,65 +217,18 @@ namespace Ubytec.Language.AST
                     currLine.RemoveAt(i + 1);
                 }
 
-                if (currToken.Scopes.Helper.IsStorageType)
+                if (declarationLine)
                 {
-                    if (currLine.Count < 2 || (!dynamicInitializer && currLine.Count > 3))
+                    if (currLine.Count < initializerIndex || (!dynamicInitializer && currLine.Count > initializerIndex + 1))
                         throw new SyntaxException(0xBAD06A, "Variable declaration expects a type, name, and optional initializer.");
-                    var labelToken = currLine[1];
-                    var valueToken = !dynamicInitializer && currLine.Count == 3 ? currLine[2] : null;
+                    var labelToken = currLine[typeIndex + 1];
+                    var valueToken = !dynamicInitializer && currLine.Count == initializerIndex + 1 ? currLine[initializerIndex] : null;
                     ScalarExpressionFragment? initializer = dynamicInitializer
-                        ? ScalarExpressions.Parse(currLine.Skip(currLine[2].Source == "=" ? 3 : 2).ToArray()) : null;
+                        ? ScalarExpressions.Parse(currLine.Skip(currLine[initializerIndex].Source == "=" ? initializerIndex + 1 : initializerIndex).ToArray()) : null;
                     if (initializer is not null && ScalarExpressions.References(initializer).Contains(labelToken.Source, StringComparer.Ordinal))
                         throw new SyntaxException(0xBAD06A, "A binding cannot reference itself in its initializer.");
 
-                    var typeModifiers = TypeModifiers.None;
-
-                    // Determinar si es array y/o nullable según scope
-                    if (currToken.Scopes.Helper.IsArrayNullableBoth)
-                        typeModifiers |= TypeModifiers.Nullable | TypeModifiers.IsArray | TypeModifiers.NullableItems | TypeModifiers.NullableArray;
-                    else if (currToken.Scopes.Helper.IsArrayNullableArray)
-                        typeModifiers |= TypeModifiers.IsArray | TypeModifiers.NullableArray;
-                    else if (currToken.Scopes.Helper.IsArrayNullableItems)
-                        typeModifiers |= TypeModifiers.IsArray | TypeModifiers.NullableItems;
-                    else if (currToken.Scopes.Helper.IsSingleNullable)
-                        typeModifiers |= TypeModifiers.Nullable;
-                    else if (currToken.Scopes.Helper.IsArray)
-                        typeModifiers |= TypeModifiers.IsArray;
-
-                    // Determinar modificadores adicionales desde scopes
-                    foreach (var scope in currLine.SelectMany(t => t.Scopes.DataSource))
-                    {
-                        if (!scope.StartsWith("storage.modifier.")) continue;
-                        var keyword = currLine.First(t => t.Scopes.DataSource.Contains(scope)).Source.ToLowerInvariant();
-
-                        typeModifiers |= keyword switch
-                        {
-                            "public" => TypeModifiers.Public,
-                            "private" => TypeModifiers.Private,
-                            "protected" => TypeModifiers.Protected,
-                            "internal" => TypeModifiers.Internal,
-                            "const" => TypeModifiers.Const,
-                            "abstract" => TypeModifiers.Abstract,
-                            "virtual" => TypeModifiers.Virtual,
-                            "override" => TypeModifiers.Override,
-                            "sealed" => TypeModifiers.Sealed,
-                            "readonly" => TypeModifiers.ReadOnly,
-                            "local" => TypeModifiers.Local,
-                            "global" => TypeModifiers.Global,
-                            "secret" => TypeModifiers.Secret,
-                            _ => TypeModifiers.None
-                        };
-                    }
-
-                    // Obtener tipo base
-                    var targetType = Enum.Parse<PrimitiveType>(currToken.Source.Remove(0, 2), ignoreCase: true);
-
-                    var ubytecType = new UType(
-                        targetType,
-                        typeModifiers,
-                        targetType == PrimitiveType.CustomType ? Guid.NewGuid() : null,
-                        targetType == PrimitiveType.CustomType ? labelToken.Source : targetType.ToString()
-                    );
+                    var ubytecType = SourceTypeSyntax.Resolve(currLine[typeIndex], declarationModifiers);
 
                     var variableFragment = new VariableExpressionFragment(ubytecType, labelToken.Source, valueToken?.Source)
                     {
@@ -538,66 +498,13 @@ namespace Ubytec.Language.AST
                     throw new SyntaxException(0xD7D2BB3DFE8411EA, $"Invalid integer format: {token.Source}");
                 }
             }
-            else if (token.Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
+            else if (token.Scopes.Helper.IsStorageType || token.Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
             {
-                // Removemos el prefijo "t_" para obtener el nombre del tipo.
-                string typeToken = token.Source[2..];
-
-                // Si por alguna razón el token termina con '?' (y no lo refleja el scope)
-                if (typeToken.EndsWith('?'))
-                    throw new IlegalTokenException(0x6A9283F9FB0248A1,
-                        "There was an error processing the type a '?' token was detected, and it does not correspond to a nullable. Did you misspell something?");
-
-                TypeModifiers flags = TypeModifiers.None;
-
-                // Bit 0 (0x0001): nullable simple  (int?)
-                if (token.Scopes.Helper.IsSingleNullable) flags |= TypeModifiers.Nullable;       // 00000001
-
-                // Bit 1 (0x0002) + Bit 2 (0x0004): array nullable completo ( [T]? )
-                if (token.Scopes.Helper.IsArrayNullableBoth) flags |= TypeModifiers.NullableArray | TypeModifiers.NullableItems;    // 00000010
-
-                // Bit 2 (0x0004): array nullable ( [T]? )
-                if (token.Scopes.Helper.IsArrayNullableArray) flags |= TypeModifiers.NullableArray;   // 00000100
-
-                // Bit 3 (0x0008): ítems nullables ( [T?] )
-                if (token.Scopes.Helper.IsArrayNullableItems) flags |= TypeModifiers.NullableItems;   // 00001000
-
-                // Bit 1 (0x0002) *solo* para “es array” sin nullabilidad adicional
-                if (token.Scopes.Helper.IsArray) flags |= TypeModifiers.IsArray;                // 00010000
-
-                if (token.Scopes.Helper.IsModifier)
-                {
-                    switch (token.Source.ToLowerInvariant())
-                    {
-                        // Access
-                        case "public": flags |= TypeModifiers.Public; break;
-                        case "private": flags |= TypeModifiers.Private; break; // Bit 5  (0x0020)
-                        case "protected": flags |= TypeModifiers.Protected; break; // Bit 6  (0x0040)
-                        case "internal": flags |= TypeModifiers.Internal; break; // Bit 7  (0x0080)
-                        case "secret": flags |= TypeModifiers.Secret; break; // Bit 8  (0x0100)
-
-                        // Mutabilidad
-                        case "const": flags |= TypeModifiers.Const; break; // Bit 9  (0x0200)
-                        case "readonly": flags |= TypeModifiers.ReadOnly; break; // Bit 10 (0x0400)
-
-                        // Comportamiento
-                        case "abstract": flags |= TypeModifiers.Abstract; break; // Bit 11 (0x0800)
-                        case "virtual": flags |= TypeModifiers.Virtual; break; // Bit 12 (0x1000)
-                        case "override": flags |= TypeModifiers.Override; break; // Bit 13 (0x2000)
-                        case "sealed": flags |= TypeModifiers.Sealed; break; // Bit 14 (0x4000)
-
-                        // Ámbito
-                        case "local": flags |= TypeModifiers.Local; break; // Bit 15 (0x8000)
-                        case "global": flags |= TypeModifiers.Global; break; // Bit 16 (0x10000)
-                    }
-                }
-
-                // Intentamos convertir el tipo a un enum de PrimitiveType.
-                if (Enum.TryParse(typeToken, true, out PrimitiveType parsedType))
-                    instructionAndOperands.Enqueue(parsedType);
-                else // Para tipos personalizados, convertimos cada carácter en un byte.
-                    foreach (char c in typeToken)
-                        instructionAndOperands.Enqueue(c);
+                var (primitive, name, flags) = SourceTypeSyntax.Read(token);
+                if (primitive != PrimitiveType.CustomType)
+                    instructionAndOperands.Enqueue(primitive);
+                else
+                    foreach (char ch in name) instructionAndOperands.Enqueue(ch);
                 instructionAndOperands.Enqueue(flags);
             }
             else if (token.Scopes.Helper.IsEqualityOperator || token.Scopes.Helper.IsInequalityOperator ||

@@ -52,6 +52,21 @@ public sealed class ContextGrammarTests
         Assert.Equal("P", Assert.Single(module.GlobalContext.Value.Properties).Name);
     }
 
+    [Theory]
+    [InlineData("t_int64?", TypeModifiers.Nullable)]
+    [InlineData("[t_int64]", TypeModifiers.IsArray)]
+    [InlineData("[t_int64?]", TypeModifiers.IsArray | TypeModifiers.NullableItems)]
+    [InlineData("[t_int64]?", TypeModifiers.IsArray | TypeModifiers.NullableArray)]
+    [InlineData("[t_int64?]?", TypeModifiers.IsArray | TypeModifiers.NullableItems | TypeModifiers.NullableArray)]
+    public void TypeShapeIsSharedBetweenHighLevelAndInlineDeclarations(string type, TypeModifiers expected)
+    {
+        var module = Parse("global field " + type + " y");
+        Assert.Equal(expected, Assert.Single(module.GlobalContext!.Value.Fields).Type.Modifiers);
+        var tokens = LexicalAnalyst.Tokenize(type + " x 0");
+        var declaration = Assert.IsType<Ubytec.Language.Operations.CoreOperations.VAR>(Assert.Single(ASTCompiler.Parse([.. tokens])));
+        Assert.Equal(expected, declaration.Variable.Type.Modifiers);
+    }
+
     [Fact]
     public void DuplicateContextMemberIsRejected() =>
         Assert.ThrowsAny<Exception>(() => Parse("local t_int64 x 0\nlocal { t_int64 x 1 }"));

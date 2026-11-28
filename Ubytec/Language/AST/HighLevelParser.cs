@@ -929,62 +929,7 @@ public static partial class HighLevelParser
         return t[start..i];
     }
 
-    private static UType ParseUType(SyntaxToken tk)
-    {
-        /* ───────────────────────────── 1.  base primitive ────────────────────────── */
-        // Quitamos los adornos [, ], ?, t_  para intentar resolver un PrimitiveType nativo
-        string raw = tk.Source
-                    .TrimEnd('?')
-                    .TrimStart('[', ' ')          // posible '[' al inicio
-                    .TrimEnd(']', ' ')            //   y ']' al final
-                    .TrimStart('t', '_')          // prefijo   t_
-                    .TrimEnd('?');                // nullable  ?
-
-        bool ok = System.Enum.TryParse(raw, ignoreCase: true, out PrimitiveType prim);
-
-        if (!ok) prim = PrimitiveType.CustomType;   // todo lo no-nativo ⇒ custom
-
-        /* ───────────────────────────── 2.  modifiers  ────────────────────────────── */
-        TypeModifiers mods = TypeModifiers.None;
-        var s = tk.Scopes;
-
-        if (s.Helper.IsArray) mods |= TypeModifiers.IsArray;
-        if (s.Helper.IsArrayNullableArray || s.Helper.IsArrayNullableBoth) mods |= TypeModifiers.NullableArray;
-        if (s.Helper.IsArrayNullableItems || s.Helper.IsArrayNullableBoth) mods |= TypeModifiers.NullableItems;
-        if (s.Helper.IsSingleNullable) mods |= TypeModifiers.Nullable;
-
-        if (prim == PrimitiveType.CustomType)
-        {
-            string customName = raw;
-            return new UType(
-                PrimitiveType.CustomType,
-                mods,
-                id: UType.TypeIDLUT[customName],
-                name: customName
-            );
-        }
-
-        return new UType(prim, mods, FromPrimitive(prim), prim.ToString());
-    }
-
-    private static readonly Dictionary<string, TypeModifiers> _modMap = new(StringComparer.OrdinalIgnoreCase)
-    {
-        [nameof(TypeModifiers.Public)]    = TypeModifiers.Public,
-        [nameof(TypeModifiers.Private)]   = TypeModifiers.Private,
-        [nameof(TypeModifiers.Protected)] = TypeModifiers.Protected,
-        [nameof(TypeModifiers.Internal)]  = TypeModifiers.Internal,
-        [nameof(TypeModifiers.Secret)]    = TypeModifiers.Secret,
-
-        [nameof(TypeModifiers.Abstract)]  = TypeModifiers.Abstract,
-        [nameof(TypeModifiers.Virtual)]   = TypeModifiers.Virtual,
-        [nameof(TypeModifiers.Override)]  = TypeModifiers.Override,
-        [nameof(TypeModifiers.Sealed)]    = TypeModifiers.Sealed,
-        [nameof(TypeModifiers.ReadOnly)]  = TypeModifiers.ReadOnly,
-        [nameof(TypeModifiers.Const)]     = TypeModifiers.Const,
-
-        [nameof(TypeModifiers.Local)]     = TypeModifiers.Local,
-        [nameof(TypeModifiers.Global)]    = TypeModifiers.Global
-    };
+    private static UType ParseUType(SyntaxToken tk) => SourceTypeSyntax.Resolve(tk);
 
     /// <summary>
     /// Reads every consecutive <c>storage.modifier.ubytec</c> token that starts at
@@ -1000,7 +945,7 @@ public static partial class HighLevelParser
             if (i >= t.Length || !t[i].Scopes.Helper.IsModifier)
                 break;
 
-            if (_modMap.TryGetValue(t[i].Source, out var m)) mods |= m;
+            mods |= SourceTypeSyntax.ReadModifier(t[i]);
             i++; // consume the modifier token
         }
         return mods;
