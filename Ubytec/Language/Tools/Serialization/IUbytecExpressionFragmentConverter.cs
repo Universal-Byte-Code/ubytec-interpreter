@@ -39,6 +39,7 @@ namespace Ubytec.Language.Tools.Serialization
                 {
                     nameof(ConditionExpressionFragment) => typeof(ConditionExpressionFragment),
                     nameof(DisjunctionExpressionFragment) => typeof(DisjunctionExpressionFragment),
+                    nameof(ScalarExpressionFragment) => typeof(ScalarExpressionFragment),
                     nameof(VariableExpressionFragment) => typeof(VariableExpressionFragment),
                     _ => throw new JsonException($"Unknown $type discriminator '{typeDiscriminator}'.")
                 };

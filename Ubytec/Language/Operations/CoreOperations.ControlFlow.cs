@@ -16,9 +16,7 @@ public static partial class CoreOperations
         out Ubytec.Language.Syntax.TypeSystem.Types.UType? type)
     {
         expression = null; type = null;
-        if (!tokens.Any(x => x.Source is "==" or "!=" or "<" or ">" or "<=" or ">=" or "&&" or "||"))
-            return false;
-
+        if (!ScalarExpressions.IsCondition(tokens.Skip(1))) return false;
         int begin = 1;
         if (tokens.Length > begin && tokens[begin].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
         {
@@ -27,65 +25,7 @@ public static partial class CoreOperations
             type = new(primitive);
             begin++;
         }
-
-        // A list of fragments is a conjunction. A disjunction is a single fragment
-        // containing alternatives, each of which is another conjunction.
-        // Splitting OR before AND preserves normal logical precedence.
-        IUbytecExpressionFragment[] Parse(int first, int last, int nesting)
-        {
-            if (first >= last || nesting > 128)
-                throw new SyntaxException(0xBAD08C, "Empty or excessively nested condition.");
-            var alternatives = new List<int>();
-            var conjuncts = new List<int>();
-            int depth = 0;
-            for (int i = first; i < last; i++)
-            {
-                switch (tokens[i].Source)
-                {
-                    case "(": depth++; break;
-                    case ")":
-                        if (--depth < 0)
-                            throw new SyntaxException(0xBAD08C, "Unmatched closing parenthesis in condition.");
-                        break;
-                    case "||" when depth == 0: alternatives.Add(i); break;
-                    case "&&" when depth == 0: conjuncts.Add(i); break;
-                }
-            }
-            if (depth != 0)
-                throw new SyntaxException(0xBAD08C, "Unclosed parenthesis in condition.");
-
-            IUbytecExpressionFragment[][] ParseParts(List<int> separators)
-            {
-                var parts = new List<IUbytecExpressionFragment[]>();
-                int cursor = first;
-                foreach (int separator in separators)
-                {
-                    parts.Add(Parse(cursor, separator, nesting + 1));
-                    cursor = separator + 1;
-                }
-                parts.Add(Parse(cursor, last, nesting + 1));
-                return [.. parts];
-            }
-
-            if (alternatives.Count != 0)
-                return [new DisjunctionExpressionFragment(ParseParts(alternatives)) { Tokens = tokens[first..last] }];
-            if (conjuncts.Count != 0)
-                return [.. ParseParts(conjuncts).SelectMany(part => part)];
-            if (tokens[first].Source == "(" && tokens[last - 1].Source == ")")
-                return Parse(first + 1, last - 1, nesting + 1);
-
-            var fragmentTokens = tokens[first..last];
-            string source = string.Join(" ", fragmentTokens.Select(x => x.Source));
-            var match = System.Text.RegularExpressions.Regex.Match(source,
-                @"\A\s*(@\s*[A-Za-z_]\w*|-?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|true|false)\s*(==|!=|<=|>=|<|>)\s*(@\s*[A-Za-z_]\w*|-?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|true|false)\s*\z");
-            if (!match.Success)
-                throw new SyntaxException(0xBAD08C, "Malformed conditional operands.");
-            object Side(int index) => match.Groups[index].Value.Replace(" ", "");
-            return [new ConditionExpressionFragment(Side(1), match.Groups[2].Value, Side(3))
-                { Tokens = fragmentTokens }];
-        }
-
-        expression = new(Parse(begin, tokens.Length, 0));
+        expression = new(ScalarExpressions.ConditionFragments(ScalarExpressions.Parse(tokens[begin..])));
         return true;
     }
 
@@ -100,6 +40,32 @@ public static partial class CoreOperations
             if (fragment is ConditionExpressionFragment comparison)
             {
                 output.AppendLine(EmitCondition(comparison, falseLabel, scopes, type));
+                continue;
+            }
+            if (fragment is ScalarExpressionFragment scalar)
+            {
+                var labels = new Stack<(string Alternate, string End)>();
+                ScalarExpressions.EmitPredicate(scalar, type,
+                    name => scopes.ResolveSymbol(name).Type.Type,
+                    value => output.AppendLine($"mov rax, {unchecked((long)value)}\n  push rax"),
+                    name => output.AppendLine(FunctionCode.Load(scopes.ResolveSymbol(name)) + "\n  push rax"),
+                    opcode =>
+                    {
+                        if (opcode == IF.OP)
+                        {
+                            var pair = (Alternate: NextLabel(scopes, "scalar_else"), End: NextLabel(scopes, "scalar_end"));
+                            labels.Push(pair);
+                            output.AppendLine($"pop rax\n  test rax, rax\n  je {pair.Alternate}");
+                        }
+                        else if (opcode == ELSE.OP)
+                        {
+                            var pair = labels.Peek();
+                            output.AppendLine($"jmp {pair.End}\n{pair.Alternate}:");
+                        }
+                        else if (opcode == END.OP) output.AppendLine($"{labels.Pop().End}:");
+                        else output.AppendLine(OpcodeFactory.Create(opcode, [], []).Compile(scopes));
+                    });
+                output.AppendLine($"pop rax\n  test rax, rax\n  je {falseLabel}");
                 continue;
             }
             if (fragment is not DisjunctionExpressionFragment disjunction || disjunction.Alternatives.Length < 2)

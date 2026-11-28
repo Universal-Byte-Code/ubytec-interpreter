@@ -838,6 +838,13 @@ public static class IndexedExecutableFormat
                     EncodeConditionValue(stream, condition.Right, callable);
                     stream.WriteByte(ComparisonOpcode(condition, explicitComparisonType, callable));
                     break;
+                case ScalarExpressionFragment scalar:
+                    ScalarExpressions.EmitPredicate(scalar, explicitComparisonType,
+                        name => BindingType(callable, name),
+                        value => EncodePushCell(stream, value),
+                        name => EncodeMemory(stream, MemoryOperations.LOAD.OP, name, null, callable),
+                        stream.WriteByte);
+                    break;
                 case DisjunctionExpressionFragment disjunction when disjunction.Alternatives.Length >= 2:
                     // A true alternative yields one and skips all remaining alternatives.
                     for (int i = 0; i < disjunction.Alternatives.Length; i++)

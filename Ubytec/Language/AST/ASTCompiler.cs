@@ -165,7 +165,10 @@ namespace Ubytec.Language.AST
                 }
                 y = lineEnd - 1;
                 // TextMate separates unary signs from decimal literals.
-                for (int i = 1; i + 1 < currLine.Count; i++)
+                bool conditionLine = (currToken.Source.Equals("if", StringComparison.OrdinalIgnoreCase) ||
+                    currToken.Source.Equals("while", StringComparison.OrdinalIgnoreCase)) &&
+                    ScalarExpressions.IsCondition(currLine.Skip(1));
+                for (int i = 1; !conditionLine && i + 1 < currLine.Count; i++)
                 {
                     if (currLine[i].Source is not ("-" or "+") || !currLine[i + 1].Scopes.Helper.IsNumericInt) continue;
                     var sign = currLine[i];
@@ -266,7 +269,7 @@ namespace Ubytec.Language.AST
 
                     bool namedInstruction = (byteCode == BLOCK.OP && currLine.Skip(1).Any(t =>
                         t.Source.Contains('(') || t.Source.Equals("checked", StringComparison.OrdinalIgnoreCase))) ||
-                        ((byteCode == IF.OP || byteCode == WHILE.OP) && currLine.Any(t => t.Source is "==" or "!=" or "<" or "<=" or ">" or ">=" or "&&" or "||")) || byteCode == FunctionOperations.CALL.OP || byteCode == FunctionOperations.FNADDR.OP ||
+                        conditionLine || byteCode == FunctionOperations.CALL.OP || byteCode == FunctionOperations.FNADDR.OP ||
                         ((byteCode == MemoryOperations.LOAD.OP || byteCode == MemoryOperations.STORE.OP) &&
                             currLine.Count > 1 && !currLine[1].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase) && !currLine[1].Scopes.DataSource.Any(s => s.StartsWith("constant.")));
 

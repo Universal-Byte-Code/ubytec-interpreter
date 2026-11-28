@@ -108,20 +108,26 @@ internal sealed class FunctionValueIR
         };
     }
 
-    private static IEnumerable<ConditionExpressionFragment> Comparisons(IEnumerable<IUbytecExpressionFragment> fragments)
+    private static IEnumerable<string> ConditionReferences(IEnumerable<IUbytecExpressionFragment> fragments)
     {
         foreach (var fragment in fragments)
         {
-            if (fragment is ConditionExpressionFragment condition) yield return condition;
+            if (fragment is ConditionExpressionFragment condition)
+            {
+                foreach (var operand in new[] { condition.Left, condition.Right })
+                {
+                    string text = Convert.ToString(operand, System.Globalization.CultureInfo.InvariantCulture) ?? "";
+                    if (text.StartsWith('@')) yield return FunctionCode.Identifier(text);
+                }
+            }
+            else if (fragment is ScalarExpressionFragment scalar)
+                foreach (string name in ScalarExpressions.References(scalar)) yield return name;
             else if (fragment is DisjunctionExpressionFragment disjunction)
                 foreach (var alternative in disjunction.Alternatives)
-                    foreach (var nested in Comparisons(alternative))
+                    foreach (var nested in ConditionReferences(alternative))
                         yield return nested;
         }
     }
 
-    private static string[] ConditionReads(SyntaxExpression expression) => Comparisons(expression.Syntaxes)
-        .SelectMany(condition => new[] { condition.Left, condition.Right })
-        .Select(value => Convert.ToString(value, System.Globalization.CultureInfo.InvariantCulture) ?? "")
-        .Where(value => value.StartsWith('@')).Select(FunctionCode.Identifier).ToArray();
+    private static string[] ConditionReads(SyntaxExpression expression) => ConditionReferences(expression.Syntaxes).ToArray();
 }

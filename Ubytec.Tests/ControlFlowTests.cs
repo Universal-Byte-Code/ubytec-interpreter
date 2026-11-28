@@ -122,6 +122,19 @@ public class ControlFlowTests
     public void NamedDisjunctionWhileRechecksAlternatives() =>
         Assert.Equal(4, Execute("t_uint64 i 0\nwhile @i < 2 || (@i >= 2 && @i < 4)\nload @i\ninc\nstore @i\nend\nload @i\nreturn"));
 
+    [Theory]
+    [InlineData("(@a + @b * 2) >= 10 && !@finished", 42)]
+    [InlineData("@a-2 == 2 && @b / 2 == 1", 42)]
+    [InlineData("(@a << 2) == 16 && (@b & 1) == 1", 42)]
+    [InlineData("!(@a == 4 && @b == 3)", 7)]
+    [InlineData("!(@a == 0 && (1 / 0) == 1)", 42)]
+    [InlineData("@a == 4 || (1 / 0) == 1", 42)]
+    [InlineData("-@a + 4 == 0 && +@b % 2 == 1", 42)]
+    [InlineData("(0x8000000000000000 >>> 63) == 1 && (1 <<< 4) == 16", 42)]
+    [InlineData("(0x8000000000000000 >> 63) == -1", 42)]
+    public void ScalarConditionExpressions(string condition, int expected) =>
+        Assert.Equal(expected, Execute($"t_int64 a 4\nt_int64 b 3\nt_bool finished false\nif {condition}\npush 42\nelse\npush 7\nend\nreturn"));
+
     [Fact]
     public void NamedConditionHandlesFullWidthLiterals() =>
         Assert.Equal(42, Execute("if 9223372036854775807 > 4294967296\npush 42\nelse\npush 0\nend\nreturn"));

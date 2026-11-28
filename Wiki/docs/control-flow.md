@@ -26,6 +26,15 @@ extension family, architecture or module-linking feature.
   `||` introduces a disjunction fragment whose alternatives are conjunctions;
   `&&` binds more tightly than `||`, parentheses override precedence, and
   disjunction skips remaining alternatives after the first true alternative.
+  Scalar operands support integer arithmetic (+, -, *, /, %), unary signs,
+  logical negation (!), bitwise AND (&), and shifts (<<, <<<, >>, >>>).
+  Conditions accept a scalar directly (zero is false). Multiplication/division
+  bind before addition/subtraction, then shifts, ordered comparisons, equality,
+  bitwise AND, logical AND and logical OR. Arithmetic uses existing 64-bit cell
+  semantics; division/remainder and ordered comparisons infer unsignedness
+  from named operands or a leading explicit type. The right shift >> is
+  arithmetic, >>> logical; both left shifts use SHL. No assignment, increment,
+  exponentiation, or general object expression semantics are introduced.
 - BLOCK without a declared type preserves its body stack effects. A typed BLOCK
   must produce one additional result cell, or no additional cell for t_void.
   Supported scalar results are canonicalized to their declared width.

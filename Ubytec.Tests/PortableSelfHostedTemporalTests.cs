@@ -173,6 +173,14 @@ public sealed class PortableSelfHostedTemporalTests
         Assert.Equal(readsB, outcome.Trace.Any(boundary => boundary.Occurrence?.InstructionOffset == offset));
     }
 
+    [Theory]
+    [InlineData("t_int64 a 4\nt_int64 b 3\nt_bool finished false\nif (@a + @b * 2) >= 10 && !@finished\npush 42\nelse\npush 7\nend\nreturn", 42)]
+    [InlineData("if !(0 == 1 && (1 / 0) == 1)\npush 42\nelse\npush 7\nend\nreturn", 42)]
+    [InlineData("t_uint64 a 18446744073709551615\nif @a / 3 == 6148914691236517205 && (@a >>> 63) == 1\npush 42\nelse\npush 7\nend\nreturn", 42)]
+    [InlineData("t_int64 i 0\nwhile @i + 1 < 4\nload @i\ninc\nstore @i\nend\nload @i\nreturn", 3)]
+    public void ScalarConditionsMatchNativeAndPortableLedger(string body, int expected) =>
+        TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
+
     [Fact]
     public void ContractDescriptorSupportsMoreThanOneMachineWordOfTypes()
     {
