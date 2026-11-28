@@ -213,6 +213,23 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
                 push 0
                 return
             end
+            load @plan
+            call TemporalFrameDataCapacity
+            store @primitive
+            load @primitive
+            push 9
+            add
+            load @capacity
+            ugt
+            if
+                push 0
+                return
+            end
+            load @desc
+            push 14
+            add
+            load @primitive
+            store t_uint16
             load @functionRow
             push 4
             call TemporalReadU32
@@ -232,6 +249,59 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
             store @i
         end
         push 1
+        return
+    }
+
+    // The largest reachable entry depth is the exact evaluation reserve;
+    // a minimum of one cell also covers a trap-only function.
+    func TemporalFrameDataCapacity(t_uint64 plan) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 count 0 t_uint64 peak 1 t_uint64 mark 0
+        }
+        load @plan
+        call TemporalPlanCount
+        store @count
+        while @i < @count
+            load @plan
+            load @i
+            call TemporalPlanRow
+            call TemporalPlanDepthMark
+            store @mark
+            if @mark != 0
+                load @mark
+                dec
+                store @mark
+                load @mark
+                load @peak
+                ugt
+                if
+                    load @mark
+                    store @peak
+                end
+            end
+            load @i
+            inc
+            store @i
+        end
+        load @plan
+        call TemporalPlanBindingCount
+        push 2
+        mul
+        load @peak
+        add
+        return
+    }
+
+    func TemporalFunctionFrameCells(t_uint64 bundle,t_uint64 index) -> t_uint64
+    {
+        load @bundle
+        load @index
+        call TemporalFunctionRow
+        push 14
+        add
+        load t_uint16
         return
     }
 

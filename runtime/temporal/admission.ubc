@@ -230,8 +230,19 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             call TemporalPlanPrepare
             if
             else
-                push 0
-                return
+                // A single function may call itself; retry using the bundle profile.
+                load @code
+                load @codesize
+                load @capacity
+                load @plan
+                load @types
+                load @functions
+                call TemporalPrepareFunctionBundle
+                if
+                else
+                    push 0
+                    return
+                end
             end
         else
             load @code

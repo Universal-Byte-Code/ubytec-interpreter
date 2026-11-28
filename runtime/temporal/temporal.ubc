@@ -48,15 +48,6 @@ module (name:"temporal_temporal",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        // The bundle admission slice is deliberately not executable until
-        // the activation scheduler is installed.
-        load @plan
-        call TemporalPlanCount
-        if
-        else
-            push 0
-            return
-        end
         load @states
         load @stacks
         load @contexts

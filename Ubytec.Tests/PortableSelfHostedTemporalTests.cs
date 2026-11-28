@@ -368,15 +368,15 @@ public sealed class PortableSelfHostedTemporalTests
         Assert.Empty(RunNative([.. code, 0x01], 1, 4096, 8, untouched: true));
     }
 
-    private static ulong[] RunNative(byte[] code, int contexts, int quantum, int limit, bool module = false, bool untouched = false, Action<byte[]>? inspectPlan = null)
+    private static ulong[] RunNative(byte[] code, int contexts, int quantum, int limit, bool module = false, bool untouched = false, Action<byte[]>? inspectPlan = null, int capacity = 32)
     {
-        const int capacity = 32;
         var runtime = NativeRuntime.Value;
         var native = runtime.Native;
         nint input = Marshal.AllocHGlobal(code.Length);
         nint states = Marshal.AllocHGlobal(contexts * 64);
         nint stacks = Marshal.AllocHGlobal(contexts * capacity * 8);
-        nint ledger = Marshal.AllocHGlobal(limit * 72);
+        int ledgerCapacity = checked(limit * (module ? 88 : 72));
+        nint ledger = Marshal.AllocHGlobal(ledgerCapacity);
         nint view = Marshal.AllocHGlobal(16);
         int planCapacity = checked(8 + (module ? 55 : 31) * Math.Min(code.Length, 4096));
         byte[] planSentinel = Enumerable.Repeat((byte)0xA5, planCapacity + 16).ToArray();
@@ -385,7 +385,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             Marshal.Copy(code, 0, input, code.Length);
             Marshal.Copy(planSentinel, 0, plan, planSentinel.Length);
-            byte[] sentinel = Enumerable.Repeat((byte)0xA5, limit * 72).ToArray();
+            byte[] sentinel = Enumerable.Repeat((byte)0xA5, ledgerCapacity).ToArray();
             Marshal.Copy(sentinel, 0, ledger, sentinel.Length);
             string[] args = [Address(input), code.Length.ToString(), Address(states), Address(stacks),
                 contexts.ToString(), capacity.ToString(), quantum.ToString(), Address(ledger), limit.ToString(), Address(plan)];
@@ -397,7 +397,8 @@ public sealed class PortableSelfHostedTemporalTests
             byte[] planBytes = new byte[planSentinel.Length];
             Marshal.Copy(plan, planBytes, 0, planBytes.Length);
             Assert.Equal(planSentinel[planCapacity..], planBytes[planCapacity..]);
-            if (count > 0)
+            bool bundle = count > 0 && BinaryPrimitives.ReadUInt32LittleEndian(planBytes) == 0;
+            if (count > 0 && !bundle)
             {
                 ulong instructions = BinaryPrimitives.ReadUInt32LittleEndian(planBytes);
                 Assert.InRange(instructions, 1UL, (ulong)Math.Min(code.Length, 4096));
@@ -418,7 +419,7 @@ public sealed class PortableSelfHostedTemporalTests
                 Marshal.Copy(ledger, actual, 0, actual.Length);
                 Assert.Equal(sentinel, actual);
             }
-            var values = new long[checked((int)count * 9)];
+            var values = new long[checked((int)count * (bundle ? 11 : 9))];
             Marshal.Copy(ledger, values, 0, values.Length);
             return values.Select(x => unchecked((ulong)x)).ToArray();
         }
@@ -429,21 +430,26 @@ public sealed class PortableSelfHostedTemporalTests
         }
     }
 
-    [Fact]
-    public void ModuleAdmissionBuildsSeparatePlansAndResolvesForwardAndRecursiveCalls()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ModuleAdmissionBuildsSeparatePlansAndResolvesForwardAndRecursiveCalls(bool fault)
     {
-        var compiled = SourceCompiler.Compile("""
+        string leaf = fault ? "trap" : "push 42\nreturn";
+        var compiled = SourceCompiler.Compile($"""
             module (name:"temporal-calls",version:"0.1",author:"Ubytec")
             {
                 func Main() -> t_int64 {
                     push 2
                     call Recur
+                    push 1
+                    call Recur
+                    add
                     return
                 }
                 func Recur(t_int64 n) -> t_int64 {
                     if @n <= 0
-                        push 42
-                        return
+                        {{leaf}}
                     end
                     load @n
                     dec
@@ -485,8 +491,28 @@ public sealed class PortableSelfHostedTemporalTests
         {
             Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(plan); Marshal.FreeHGlobal(view);
         }
-        // Admission is not yet execution; fail before publishing any ledger rows.
-        Assert.Empty(RunNative(image, 2, 1, 128, module: true, untouched: true));
+        foreach (int quantum in new[] { 1, 3, 20 })
+        {
+            var expected = PortableTemporalScalarReference.Run(image, [0, 0], quantum: quantum);
+            Assert.All(expected.Results, r => Assert.Equal(fault ? (ulong?)null : 84UL, r));
+            ulong[] rows = RunNative(image, 2, quantum, 256, module: true, capacity: 128);
+            Assert.Equal(2 + expected.Trace.Count, rows.Length / 11);
+            for (int i = 0; i < 2; i++)
+                Assert.Equal(new ulong[] { 0, 0, (ulong)i + 1, (ulong)i + 1, (ulong)i + 1, 7, 0, uint.MaxValue, (ulong)i + 1, 0, uint.MaxValue },
+                    rows.Skip(i * 11).Take(11).ToArray());
+            for (int i = 0; i < expected.Trace.Count; i++)
+            {
+                var e = expected.Trace[i];
+                ulong activation = e.Event.Lifecycle?.Activation.Ordinal ?? e.Event.Instruction?.Activation.Ordinal ?? 0;
+                uint function = e.Event.Lifecycle?.FunctionIndex ?? e.Event.Instruction?.Occurrence.FunctionIndex ?? uint.MaxValue;
+                Assert.Equal(new ulong[] { e.Round, e.Event.Id.Context.Ordinal, e.Event.Id.Sequence, e.Event.LogicalTime,
+                    e.Event.CommitSequence, (ulong)e.Kind, e.Fuel, e.Occurrence?.InstructionOffset ?? uint.MaxValue,
+                    e.Kind == PortableScalarBoundaryKind.Return ? e.Result ?? 0 : 0, activation, function },
+                    rows.Skip((2 + i) * 11).Take(11).ToArray());
+            }
+        }
+        // A bounded arena cannot grow unboundedly on recursive CALLs.
+        Assert.Empty(RunNative(image, 1, 1, 128, module: true, capacity: 24));
     }
 
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry);

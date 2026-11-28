@@ -59,6 +59,14 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                 call TemporalSetPhase
                 return
             end
+            branch 8
+                // Bundle entry: the activation constructor already initialized bindings.
+                load @state
+                push 1
+                push 0
+                call TemporalSetPhase
+                return
+            end
             branch 2
                 load @state
                 push 5
@@ -394,6 +402,20 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     load @operand
                     call TemporalCanonicalCell
                     call TemporalBindingSet
+                end
+                branch 96
+                    // CALL: internal boundary 8; the activation layer owns transfer.
+                    load @state
+                    load @operand
+                    call TemporalStateSetResult
+                    load @state
+                    load @pc
+                    load @depth
+                    load @fuel
+                    load @site
+                    push 8
+                    call TemporalSaveBoundary
+                    return
                 end
                 branch 17
                     // PUSH: immediate already decoded by admission.

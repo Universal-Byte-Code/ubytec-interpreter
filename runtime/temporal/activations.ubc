@@ -1,0 +1,401 @@
+module (name:"temporal_activations",version:"0.1",author:"Ubytec")
+{
+    // Arena header: active frame cell offset (0 = none), next ordinal,
+    // event activation ordinal, event function index. Each live frame:
+    // parent cell offset, identity ordinal, function index, saved PC,
+    // saved depth, then the function's evaluation and binding cells.
+    // Frames are LIFO and variable-sized; offsets are never guest values.
+    func TemporalActivationPush(t_uint64 arena,t_uint64 capacity,t_uint64 bundle,t_uint64 target,t_uint64 parentOffset) -> t_uint64
+    {
+        local
+        {
+            t_uint64 offset 4 t_uint64 frameAddr 0 t_uint64 ordinal 0 t_uint64 parentAddr 0
+            t_uint64 dataCapacity 0 t_uint64 reserveCells 0 t_uint64 plan 0
+        }
+        if @parentOffset != 0
+            load @arena
+            load @parentOffset
+            call TemporalCellAddress
+            store @parentAddr
+            load @bundle
+            load @parentAddr
+            push 2
+            call TemporalCellGet
+            call TemporalFunctionFrameCells
+            load @parentOffset
+            add
+            push 5
+            add
+            store @offset
+        end
+        load @bundle
+        load @target
+        call TemporalFunctionFrameCells
+        store @dataCapacity
+        load @offset
+        push 5
+        add
+        load @dataCapacity
+        add
+        load @capacity
+        ugt
+        if
+            push 0
+            return
+        end
+        load @arena
+        load @offset
+        call TemporalCellAddress
+        store @frameAddr
+        load @arena
+        push 1
+        call TemporalCellGet
+        inc
+        store @ordinal
+        load @arena
+        push 1
+        load @ordinal
+        call TemporalCellSet
+        load @frameAddr
+        push 0
+        load @parentOffset
+        call TemporalCellSet
+        load @frameAddr
+        push 1
+        load @ordinal
+        call TemporalCellSet
+        load @frameAddr
+        push 2
+        load @target
+        call TemporalCellSet
+        load @frameAddr
+        push 3
+        push 0
+        call TemporalCellSet
+        load @frameAddr
+        push 4
+        push 0
+        call TemporalCellSet
+        load @bundle
+        load @target
+        call TemporalFunctionPlan
+        store @plan
+        load @plan
+        call TemporalPlanBindingCount
+        push 2
+        mul
+        store @reserveCells
+        load @frameAddr
+        push 5
+        load @dataCapacity
+        add
+        load @reserveCells
+        sub
+        call TemporalCellAddress
+        load @reserveCells
+        call TemporalResetBindings
+        load @arena
+        push 0
+        load @offset
+        call TemporalCellSet
+        load @frameAddr
+        return
+    }
+
+    func TemporalActivationEventOrdinal(t_uint64 arena) -> t_uint64
+    {
+        load @arena
+        push 2
+        call TemporalCellGet
+        return
+    }
+
+    func TemporalActivationEventFunction(t_uint64 arena) -> t_uint64
+    {
+        load @arena
+        push 3
+        call TemporalCellGet
+        return
+    }
+
+    // Context fuel, clock and event sequence remain context-wide. Only
+    // the top activation executes; the caller's PC, depth and cells persist.
+    func TemporalActivationTurn(t_uint64 state,t_uint64 arena,t_uint64 capacity,t_uint64 quantum,t_uint64 bundle) -> t_uint64
+    {
+        local
+        {
+            t_uint64 frameAddr 0 t_uint64 frameOffset 0 t_uint64 parentOffset 0 t_uint64 parentAddr 0
+            t_uint64 fnIndex 0 t_uint64 plan 0 t_uint64 dataCapacity 0 t_uint64 cells 0
+            t_uint64 kind 0 t_uint64 target 0 t_uint64 args 0 t_uint64 depth 0 t_uint64 childAddr 0
+            t_uint64 childPlan 0 t_uint64 childBindings 0 t_uint64 i 0 t_uint64 result 0
+        }
+        load @state
+        call TemporalStatePhase
+        if
+        else
+            load @arena
+            push 0
+            push 0
+            call TemporalCellSet
+            load @arena
+            push 1
+            push 0
+            call TemporalCellSet
+            load @arena
+            load @capacity
+            load @bundle
+            push 0
+            push 0
+            call TemporalActivationPush
+            if
+            else
+                push 6
+                return
+            end
+            load @state
+            push 8
+            call TemporalStateSetPhase
+        end
+        load @arena
+        push 0
+        call TemporalCellGet
+        store @frameOffset
+        if @frameOffset == 0
+            load @arena
+            push 2
+            push 0
+            call TemporalCellSet
+            load @arena
+            push 3
+            push 4294967295
+            call TemporalCellSet
+            load @state
+            push 5
+            push 5
+            call TemporalSetPhase
+            return
+        end
+        load @arena
+        load @frameOffset
+        call TemporalCellAddress
+        store @frameAddr
+        load @frameAddr
+        push 0
+        call TemporalCellGet
+        store @parentOffset
+        load @frameAddr
+        push 2
+        call TemporalCellGet
+        store @fnIndex
+        load @arena
+        push 2
+        load @frameAddr
+        push 1
+        call TemporalCellGet
+        call TemporalCellSet
+        load @arena
+        push 3
+        load @fnIndex
+        call TemporalCellSet
+        load @bundle
+        load @fnIndex
+        call TemporalFunctionPlan
+        store @plan
+        load @bundle
+        load @fnIndex
+        call TemporalFunctionFrameCells
+        store @dataCapacity
+        load @frameAddr
+        push 5
+        call TemporalCellAddress
+        store @cells
+        load @plan
+        call TemporalPlanCount
+        load @state
+        load @cells
+        load @dataCapacity
+        load @quantum
+        load @plan
+        call TemporalTurn
+        store @kind
+        if @kind == 8
+            // CALL leaves its arguments in the caller until the bounded
+            // child frame has been allocated successfully.
+            load @state
+            call TemporalStateResult
+            store @target
+            load @bundle
+            load @target
+            call TemporalFunctionRow
+            push 10
+            add
+            load t_uint16
+            store @args
+            load @state
+            call TemporalStateDepth
+            load @args
+            sub
+            store @depth
+            load @arena
+            load @capacity
+            load @bundle
+            load @target
+            load @frameOffset
+            call TemporalActivationPush
+            store @childAddr
+            if @childAddr == 0
+                push 6
+                return
+            end
+            load @frameAddr
+            push 3
+            load @state
+            call TemporalStatePc
+            call TemporalCellSet
+            load @frameAddr
+            push 4
+            load @depth
+            call TemporalCellSet
+            load @bundle
+            load @target
+            call TemporalFunctionPlan
+            store @childPlan
+            load @childAddr
+            push 5
+            load @bundle
+            load @target
+            call TemporalFunctionFrameCells
+            add
+            load @childPlan
+            call TemporalPlanBindingCount
+            push 2
+            mul
+            sub
+            call TemporalCellAddress
+            store @childBindings
+            while @i < @args
+                load @childBindings
+                load @i
+                load @cells
+                load @depth
+                load @i
+                add
+                call TemporalCellGet
+                call TemporalBindingSet
+                load @i
+                inc
+                store @i
+            end
+            load @state
+            push 0
+            call TemporalStateSetPc
+            load @state
+            push 0
+            call TemporalStateSetDepth
+            load @state
+            push 8
+            call TemporalStateSetPhase
+            push 8
+            return
+        end
+        if @kind == 2
+            load @state
+            call TemporalStateResult
+            load @bundle
+            load @fnIndex
+            call TemporalFunctionRow
+            push 12
+            add
+            load t_uint16
+            call TemporalCanonicalCell
+            store @result
+            load @state
+            load @result
+            call TemporalStateSetResult
+        end
+        load @kind
+        push 2
+        eq
+        load @kind
+        push 4
+        eq
+        or
+        if
+            load @arena
+            push 0
+            load @parentOffset
+            call TemporalCellSet
+            if @parentOffset != 0
+                load @arena
+                load @parentOffset
+                call TemporalCellAddress
+                store @parentAddr
+                load @state
+                load @parentAddr
+                push 3
+                call TemporalCellGet
+                call TemporalStateSetPc
+                load @parentAddr
+                push 4
+                call TemporalCellGet
+                store @depth
+                if @kind == 2
+                    // The continuation's admitted depth includes the result.
+                    load @parentAddr
+                    push 5
+                    call TemporalCellAddress
+                    load @depth
+                    load @result
+                    call TemporalCellSet
+                    load @state
+                    load @depth
+                    inc
+                    call TemporalStateSetDepth
+                    load @state
+                    push 1
+                    call TemporalStateSetPhase
+                else
+                    load @state
+                    load @depth
+                    call TemporalStateSetDepth
+                    load @state
+                    push 3
+                    call TemporalStateSetPhase
+                end
+            end
+        end
+        load @kind
+        return
+    }
+
+    // The legacy nine-cell ledger remains unchanged for a single plan.
+    // A bundle projection appends activation ordinal and function index.
+    func TemporalProjectionRow(t_uint64 ledger,t_uint64 ordinal,t_uint64 bundleMode) -> t_uint64
+    {
+        if @bundleMode != 0
+            load @ledger
+            load @ordinal
+            push 88
+            mul
+            add
+            return
+        end
+        load @ledger
+        load @ordinal
+        call TemporalLedgerRow
+        return
+    }
+
+    func TemporalWriteActivationProjection(t_uint64 rowAddr,t_uint64 ordinal,t_uint64 fnIndex) -> t_void
+    {
+        load @rowAddr
+        push 9
+        load @ordinal
+        call TemporalCellSet
+        load @rowAddr
+        push 10
+        load @fnIndex
+        call TemporalCellSet
+        return
+    }
+}
