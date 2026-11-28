@@ -2,10 +2,7 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
 {
     // Bundle header: zero instruction count (discriminator), function count.
     // Each 16-byte descriptor owns a disjoint function-local plan.
-    func TemporalFunctionRow(t_uint64 bundle,t_uint64 index) -> t_uint64
-    {
-        return @bundle + 8 + @index * 16
-    }
+    func TemporalFunctionRow(t_uint64 bundle,t_uint64 index) -> t_uint64 => @bundle + 8 + @index * 16
 
     func TemporalFunctionPlan(t_uint64 bundle,t_uint64 index) -> t_uint64
     {

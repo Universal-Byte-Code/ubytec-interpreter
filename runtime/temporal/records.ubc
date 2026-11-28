@@ -28,27 +28,15 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         return
     }
 
-    func TemporalPlanRow(t_uint64 plan,t_uint64 site) -> t_uint64
-    {
-        return @plan + 8 + @site * 28
-    }
+    func TemporalPlanRow(t_uint64 plan,t_uint64 site) -> t_uint64 => @plan + 8 + @site * 28
 
-    func TemporalPlanOrdinal(t_uint64 row,t_uint64 plan) -> t_uint64
-    {
-        return (@row - @plan - 8) / 28
-    }
+    func TemporalPlanOrdinal(t_uint64 row,t_uint64 plan) -> t_uint64 => (@row - @plan - 8) / 28
 
     // Context records and instruction records have independent layouts,
     // even though their bootstrap strides happen to be equal.
-    func TemporalContextRow(t_uint64 states,t_uint64 ordinal) -> t_uint64
-    {
-        return @states + @ordinal * 64
-    }
+    func TemporalContextRow(t_uint64 states,t_uint64 ordinal) -> t_uint64 => @states + @ordinal * 64
 
-    func TemporalLedgerRow(t_uint64 ledger,t_uint64 ordinal) -> t_uint64
-    {
-        return @ledger + @ordinal * 72
-    }
+    func TemporalLedgerRow(t_uint64 ledger,t_uint64 ordinal) -> t_uint64 => @ledger + @ordinal * 72
 
     // The event projection is written in a single place for all boundary kinds.
     func TemporalLedgerWrite(t_uint64 row,t_uint64 round,t_uint64 context,t_uint64 seq,t_uint64 logical,t_uint64 commit,t_uint64 kind,t_uint64 fuel,t_uint64 site,t_uint64 result) -> t_void
@@ -268,10 +256,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         return
     }
 
-    func TemporalPlanReservedCells(t_uint64 plan) -> t_uint64
-    {
-        return 2 * TemporalPlanBindingCount(@plan) + TemporalPlanSlotCount(@plan)
-    }
+    func TemporalPlanReservedCells(t_uint64 plan) -> t_uint64 => 2 * TemporalPlanBindingCount(@plan) + TemporalPlanSlotCount(@plan)
 
     func TemporalPlanSetBindingCount(t_uint64 plan,t_uint64 count) -> t_void
     {
@@ -282,10 +267,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     }
 
     // Named context fields: distinct from instruction records and ledger rows.
-    func TemporalStatePc(t_uint64 state) -> t_uint64
-    {
-        return TemporalCellGet(@state, 0)
-    }
+    func TemporalStatePc(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 0)
 
     func TemporalStateSetPc(t_uint64 state,t_uint64 value) -> t_void
     {
@@ -293,10 +275,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         return
     }
 
-    func TemporalStateDepth(t_uint64 state) -> t_uint64
-    {
-        return TemporalCellGet(@state, 1)
-    }
+    func TemporalStateDepth(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 1)
 
     func TemporalStateSetDepth(t_uint64 state,t_uint64 value) -> t_void
     {
@@ -304,10 +283,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         return
     }
 
-    func TemporalStateFuel(t_uint64 state) -> t_uint64
-    {
-        return TemporalCellGet(@state, 2)
-    }
+    func TemporalStateFuel(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 2)
 
     func TemporalStateSetFuel(t_uint64 state,t_uint64 value) -> t_void
     {
@@ -315,10 +291,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         return
     }
 
-    func TemporalStatePhase(t_uint64 state) -> t_uint64
-    {
-        return TemporalCellGet(@state, 3)
-    }
+    func TemporalStatePhase(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 3)
 
     func TemporalStateSetPhase(t_uint64 state,t_uint64 value) -> t_void
     {
@@ -326,10 +299,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         return
     }
 
-    func TemporalStateSite(t_uint64 state) -> t_uint64
-    {
-        return TemporalCellGet(@state, 4)
-    }
+    func TemporalStateSite(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 4)
 
     func TemporalStateSetSite(t_uint64 state,t_uint64 value) -> t_void
     {
@@ -337,10 +307,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         return
     }
 
-    func TemporalStateResult(t_uint64 state) -> t_uint64
-    {
-        return TemporalCellGet(@state, 5)
-    }
+    func TemporalStateResult(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 5)
 
     func TemporalStateSetResult(t_uint64 state,t_uint64 value) -> t_void
     {
@@ -348,10 +315,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         return
     }
 
-    func TemporalStateSequence(t_uint64 state) -> t_uint64
-    {
-        return TemporalCellGet(@state, 6)
-    }
+    func TemporalStateSequence(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 6)
 
     func TemporalStateSetSequence(t_uint64 state,t_uint64 value) -> t_void
     {
@@ -359,10 +323,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         return
     }
 
-    func TemporalStateClock(t_uint64 state) -> t_uint64
-    {
-        return TemporalCellGet(@state, 7)
-    }
+    func TemporalStateClock(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 7)
 
     func TemporalStateSetClock(t_uint64 state,t_uint64 value) -> t_void
     {

@@ -218,10 +218,7 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
         return
     }
 
-    func TemporalBindingGet(t_uint64 baseAddr,t_uint64 bindIndex) -> t_uint64
-    {
-        return TemporalCellGet(@baseAddr, @bindIndex * 2)
-    }
+    func TemporalBindingGet(t_uint64 baseAddr,t_uint64 bindIndex) -> t_uint64 => TemporalCellGet(@baseAddr, @bindIndex * 2)
 
     func TemporalBindingSet(t_uint64 baseAddr,t_uint64 bindIndex,t_uint64 value) -> t_void
     {
