@@ -233,17 +233,14 @@ internal static class ScalarExpressions
                 yield return name;
     }
 
-    // Resolve a place before reading or mutating it. Frame bindings are the
-    // only executable storage kind until aggregate layouts and lifetime exist.
-    private readonly record struct ScalarPlace(PrimitiveType Type, Action Read, Action Write);
-
     internal static bool IsMutation(ScalarExpressionFragment node) =>
         node.Operator is "=" or "pre++" or "pre--" or "post++" or "post--";
 
     internal static void EmitValue(ScalarExpressionFragment root, UType? type,
         Func<string, PrimitiveType> bindingType, Action<ulong> push, Action<string> load,
         Action<string> store, Action<byte> emit, bool predicate = false,
-        Func<string, (int Arity, UType Result)>? resolveCall = null, Action<string>? call = null)
+        Func<string, (int Arity, UType Result)>? resolveCall = null, Action<string>? call = null,
+        Func<ScalarExpressionFragment, Action<ScalarExpressionFragment>, ScalarPlace>? resolveAggregate = null)
     {
         if (type?.Type == PrimitiveType.Default) type = null;
         if (type is { } selected && !FunctionCode.IsCellType(selected))
@@ -256,6 +253,11 @@ internal static class ScalarExpressions
             if (node.Operator == "call" && node.Value is { } name)
             {
                 yield return Signature(name).Result.Type;
+                yield break;
+            }
+            if (node.Operator is "member" or "index")
+            {
+                yield return ResolvePlace(node).Type.Type;
                 yield break;
             }
             if (node.Operator == "value" && node.Value is { } v)
@@ -280,14 +282,20 @@ internal static class ScalarExpressions
         ScalarPlace ResolvePlace(ScalarExpressionFragment node)
         {
             if (node.Operator is "member" or "index")
-                throw Invalid("Aggregate access requires an executable aggregate layout.");
+            {
+                var place = resolveAggregate?.Invoke(node, Value)
+                    ?? throw Invalid("Aggregate access requires an executable aggregate layout.");
+                if (!FunctionCode.IsCellType(place.Type))
+                    throw Invalid("Location requires a scalar cell type.");
+                return place;
+            }
             if (node.Operator != "value" || node.Value is not { } v || !v.StartsWith('@'))
                 throw Invalid("Expression requires an addressable scalar location.");
             string name = FunctionCode.Identifier(v);
             var primitive = bindingType(name);
             if (!FunctionCode.IsCellType(new UType(primitive)))
                 throw Invalid("Location requires a scalar binding.");
-            return new(primitive, () => load(name), () => store(name));
+            return ScalarPlace.Frame(new UType(primitive), () => load(name), () => store(name));
         }
         void Power()
         {
@@ -327,18 +335,24 @@ internal static class ScalarExpressions
             emit(StackOperations.NIP.OP);
             emit(StackOperations.NIP.OP);
         }
+        void ReadPlace(ScalarExpressionFragment node)
+        {
+            var place = ResolvePlace(node);
+            place.Prepare();
+            place.Read(false);
+        }
         void Value(ScalarExpressionFragment node)
         {
             if (node.Operator == "value")
             {
                 if (node.Operands.Length != 0 || node.Value is not { } v) throw Invalid("Invalid scalar leaf.");
-                if (v.StartsWith('@')) ResolvePlace(node).Read();
+                if (v.StartsWith('@')) ReadPlace(node);
                 else push(unchecked((ulong)FunctionCode.InitialValue(new UType(PrimitiveType.Int64), v)));
                 return;
             }
             if (node.Operator is "member" or "index")
             {
-                ResolvePlace(node).Read();
+                ReadPlace(node);
                 return;
             }
             if (node.Operator == "call")
@@ -359,23 +373,22 @@ internal static class ScalarExpressions
                 if (node.Operands.Length != (node.Operator == "=" ? 2 : 1))
                     throw Invalid("Invalid mutation arity.");
                 var place = ResolvePlace(node.Operands[0]);
+                if (node.Operator != "=" && place.Type.Type == PrimitiveType.Bool)
+                    throw Invalid("Increment/decrement requires a numeric binding.");
+                place.Prepare();
                 if (node.Operator == "=")
                 {
                     Value(node.Operands[1]);
-                    place.Write();
-                    place.Read(); // Return the canonical stored value.
+                    place.Write(false);
                 }
                 else
                 {
-                    if (place.Type == PrimitiveType.Bool)
-                        throw Invalid("Increment/decrement requires a numeric binding.");
                     bool postfix = node.Operator.StartsWith("post", StringComparison.Ordinal);
-                    place.Read();
+                    place.Read(true);
                     if (postfix) emit(StackOperations.DUP.OP);
                     emit(node.Operator.EndsWith("++", StringComparison.Ordinal)
                         ? ArithmeticOperations.INC.OP : ArithmeticOperations.DEC.OP);
-                    place.Write();
-                    if (!postfix) place.Read();
+                    place.Write(postfix);
                 }
                 return;
             }
