@@ -20,6 +20,10 @@ extension family, architecture or module-linking feature.
   symbols with ==, !=, <, <=, > or >=. Relational comparisons use unsigned ordering for an explicit unsigned type
   or uniformly unsigned named numeric operands; otherwise they use signed
   ordering. Mixed signed/unsigned symbols require an explicit comparison type.
+  Comparisons joined by `&&` form one ordered list of comparison fragments;
+  both native and indexed portable execution short-circuit on the first false
+  comparison. A leading explicit comparison type applies to all fragments.
+  Disjunction and parenthesized logical groups are not yet executable syntax.
 - BLOCK without a declared type preserves its body stack effects. A typed BLOCK
   must produce one additional result cell, or no additional cell for t_void.
   Supported scalar results are canonicalized to their declared width.

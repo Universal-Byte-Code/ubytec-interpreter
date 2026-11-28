@@ -830,8 +830,16 @@ public static class IndexedExecutableFormat
             EncodeConditionValue(stream, condition.Left, callable);
             EncodeConditionValue(stream, condition.Right, callable);
             stream.WriteByte(ComparisonOpcode(condition, explicitComparisonType, callable));
-            if (index != 0)
-                stream.WriteByte(BitwiseOperations.AND.OP);
+            if (index + 1 < conditions.Length)
+                stream.WriteByte(IF.OP);
+        }
+        // Each false branch produces zero without evaluating later comparisons.
+        // The true branch either evaluates the next fragment or retains its result.
+        for (int index = 1; index < conditions.Length; index++)
+        {
+            stream.WriteByte(ELSE.OP);
+            EncodePushCell(stream, 0);
+            stream.WriteByte(END.OP);
         }
     }
 

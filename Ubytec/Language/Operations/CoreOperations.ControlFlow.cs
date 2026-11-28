@@ -15,22 +15,30 @@ public static partial class CoreOperations
         out Ubytec.Language.Syntax.TypeSystem.Types.UType? type)
     {
         expression = null; type = null;
-        string source = string.Join(" ", tokens.Skip(1).Select(x => x.Source));
-        var match = System.Text.RegularExpressions.Regex.Match(source,
-            @"\A\s*(?:(t_\w+)\s+)?(@\s*[A-Za-z_]\w*|-?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|true|false)\s*(==|!=|<=|>=|<|>)\s*(@\s*[A-Za-z_]\w*|-?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|true|false)\s*\z");
-        if (!match.Success)
-        {
-            if (tokens.Any(x => x.Source is "==" or "!=" or "<" or ">" or "<=" or ">="))
-            {
-                throw new SyntaxException(0xBAD08C, "Malformed conditional operands.");
-            }
-
+        if (!tokens.Any(x => x.Source is "==" or "!=" or "<" or ">" or "<=" or ">=" or "&&" or "||"))
             return false;
+
+        // SyntaxExpression already represents a conjunction of comparison fragments.
+        // Split only at lexical AND tokens; each comparison retains its own tokens.
+        var fragments = new List<ConditionExpressionFragment>();
+        int begin = 1;
+        for (int end = 1; end <= tokens.Length; end++)
+        {
+            if (end != tokens.Length && tokens[end].Source != "&&") continue;
+            var fragmentTokens = tokens[begin..end];
+            string source = string.Join(" ", fragmentTokens.Select(x => x.Source));
+            var match = System.Text.RegularExpressions.Regex.Match(source,
+                @"\A\s*(?:(t_\w+)\s+)?(@\s*[A-Za-z_]\w*|-?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|true|false)\s*(==|!=|<=|>=|<|>)\s*(@\s*[A-Za-z_]\w*|-?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|true|false)\s*\z");
+            if (!match.Success || (fragments.Count != 0 && match.Groups[1].Success))
+                throw new SyntaxException(0xBAD08C, "Malformed conditional operands. Expected comparisons joined by && with an optional leading comparison type.");
+            if (match.Groups[1].Success)
+                type = new(Enum.Parse<PrimitiveType>(match.Groups[1].Value[2..], true));
+            object Side(int index) => match.Groups[index].Value.Replace(" ", "");
+            fragments.Add(new ConditionExpressionFragment(Side(2), match.Groups[3].Value, Side(4))
+                { Tokens = fragmentTokens });
+            begin = end + 1;
         }
-        object Side(int index) => match.Groups[index].Value.Replace(" ", "");
-        if (match.Groups[1].Success)
-            type = new(Enum.Parse<Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType>(match.Groups[1].Value[2..], true));
-        expression = new(new ConditionExpressionFragment(Side(2), match.Groups[3].Value, Side(4)) { Tokens = tokens.Skip(1).ToArray() });
+        expression = new([.. fragments]);
         return true;
     }
 

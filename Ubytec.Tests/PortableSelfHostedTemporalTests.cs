@@ -135,6 +135,15 @@ public sealed class PortableSelfHostedTemporalTests
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
     }
 
+    [Theory]
+    [InlineData("t_uint64 a 0\nt_uint64 b 1\nif @a == 0 && @b != 0\npush 42\nelse\npush 7\nend\nreturn", 42)]
+    [InlineData("t_uint64 a 1\nt_uint64 b 1\nif @a == 0 && @b != 0\npush 42\nelse\npush 7\nend\nreturn", 7)]
+    [InlineData("t_uint64 i 0\nwhile @i < 5 && @i != 3\nload @i\ninc\nstore @i\nend\nload @i\nreturn", 3)]
+    public void NamedConjunctionMatchesNativeAndPortableLedger(string body, int expected)
+    {
+        TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
+    }
+
     [Fact]
     public void ContractDescriptorSupportsMoreThanOneMachineWordOfTypes()
     {

@@ -84,6 +84,28 @@ public class ControlFlowTests
         Assert.Equal(1, scopes.FinalizersCount);
     }
 
+    [Theory]
+    [InlineData(0, 1, 42)]
+    [InlineData(0, 0, 7)]
+    [InlineData(1, 1, 7)]
+    [InlineData(1, 0, 7)]
+    public void NamedConjunctionUsesComparisonFragments(int a, int b, int expected)
+    {
+        Assert.Equal(expected, Execute($"t_int64 a {a}\nt_int64 b {b}\nif @a == 0 && @b != 0\npush 42\nelse\npush 7\nend\nreturn"));
+    }
+
+    [Fact]
+    public void NamedConjunctionWhileRechecksAllFragments() =>
+        Assert.Equal(3, Execute("t_uint64 i 0\nwhile @i < 5 && @i != 3\nload @i\ninc\nstore @i\nend\nload @i\nreturn"));
+
+    [Theory]
+    [InlineData("@a == 0 &&")]
+    [InlineData("&& @a == 0")]
+    [InlineData("@a == 0 && && @a != 1")]
+    [InlineData("@a == 0 || @a != 1")]
+    public void MalformedOrUnsupportedConditionsAreRejected(string condition) =>
+        Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source($"t_int64 a 0\nif {condition}\nnop\nend\npush 0\nreturn")));
+
     [Fact]
     public void NamedConditionHandlesFullWidthLiterals() =>
         Assert.Equal(42, Execute("if 9223372036854775807 > 4294967296\npush 42\nelse\npush 0\nend\nreturn"));
