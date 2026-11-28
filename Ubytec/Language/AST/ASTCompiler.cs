@@ -36,96 +36,6 @@ namespace Ubytec.Language.AST
         /// The keys are the string names of the operations (e.g., <c>nameof(TRAP)</c>, <c>"EQ"</c>),
         /// and the values are the byte codes used in the Ubytec instruction set.
         /// </remarks>
-        private static readonly Dictionary<string, byte> OpcodeMap = new(StringComparer.OrdinalIgnoreCase)
-        {
-            // Control Flow
-            { nameof(TRAP),    TRAP.OP },
-            { nameof(NOP),     NOP.OP },
-            { nameof(BLOCK),   BLOCK.OP },
-            { nameof(LOOP),    LOOP.OP },
-            { nameof(IF),      IF.OP },
-            { nameof(ELSE),    ELSE.OP },
-            { nameof(END),     END.OP },
-            { nameof(BREAK),   BREAK.OP },
-            { nameof(CONTINUE),CONTINUE.OP },
-            { nameof(RETURN),  RETURN.OP },
-            { nameof(BRANCH),  BRANCH.OP },
-            { nameof(SWITCH),  SWITCH.OP },
-            { nameof(WHILE),   WHILE.OP },
-            { nameof(CLEAR),   CLEAR.OP },
-            { nameof(DEFAULT), DEFAULT.OP },
-            { nameof(NULL),    NULL.OP },
-        
-            // Inline var
-            { nameof(VAR),     0x10 },
-        
-            // Stack Manipulation
-            { nameof(PUSH),    0x11 },
-            { nameof(POP),     0x12 },
-            { nameof(DUP),     0x13 },
-            { nameof(SWAP),    0x14 },
-            { nameof(ROT),     0x15 },
-            { nameof(OVER),    0x16 },
-            { nameof(NIP),     0x17 },
-            { nameof(DROP),    0x18 },
-            { nameof(TwoDUP),  0x19 },
-            { nameof(TwoSWAP), 0x1A },
-            { nameof(TwoROT),  0x1B },
-            { nameof(TwoOVER), 0x1C },
-            { nameof(PICK),    0x1D },
-            { nameof(ROLL),    0x1E },
-        
-            // Arithmetic Operations
-            { nameof(ADD),     0x20 },
-            { nameof(SUB),     0x21 },
-            { nameof(MUL),     0x22 },
-            { nameof(DIV),     0x23 },
-            { nameof(MOD),     0x24 },
-            { nameof(INC),     0x25 },
-            { nameof(DEC),     0x26 },
-            { nameof(NEG),     0x27 },
-            { nameof(ABS),     0x28 },
-        
-            // Logical Operations
-            { nameof(AND),     0x30 },
-            { nameof(OR),      0x31 },
-            { nameof(XOR),     0x32 },
-            { nameof(NOT),     0x33 },
-            { nameof(SHL),     0x34 },
-            { nameof(SHR),     0x35 },
-        
-            // Comparisons
-            { "EQ",            0x40 },
-            { "NEQ",           0x41 },
-            { "LT",            0x42 },
-            { "LE",            0x43 },
-            { "GT",            0x44 },
-            { "GE",            0x45 },
-        
-            { "UDIV", 0x29 },
-            { "UMOD", 0x2A },
-            { "LSHR", 0x36 },
-            { "ULT", 0x46 },
-            { "ULE", 0x47 },
-            { "UGT", 0x48 },
-            { "UGE", 0x49 },
-
-            // Memory Operations (Optional)
-            { "LOAD",          0x50 },
-            { "STORE",         0x51 },
-            { "PUSH16",        0xFF },
-            { "DROP16",        0xFF },
-            { "PICK16",        0xFF },
-            { "ROLL16",        0xFF },
-            { "CALL",          FunctionOperations.CALL.OP },
-            { "FNADDR",        FunctionOperations.FNADDR.OP },
-            { "CALLI",         FunctionOperations.CALLI.OP },
-            { "2DUP",          TwoDUP.OP },
-            { "2SWAP",         TwoSWAP.OP },
-            { "2ROT",          TwoROT.OP },
-            { "2OVER",         TwoOVER.OP }
-        };
-
         /// <summary>
         /// Parses a sequence of <see cref="SyntaxToken"/> instances into low-level <see cref="IOpCode"/> instructions.
         /// <para>Tokenizes each source line, builds opcodes, and manages nested block structures
@@ -168,10 +78,7 @@ namespace Ubytec.Language.AST
                 // use the same parser as IF/WHILE and retain the source fragment.
                 string statementKeyword = currToken.Source.ToLowerInvariant();
                 var tail = currLine.Skip(1).ToArray();
-                bool richPush = statementKeyword == "push" && tail.Length != 0 &&
-                    (tail.Any(t => t.Source.Contains('@') || t.Source.Contains('(') ||
-                        t.Source.Contains(')') || t.Source is "!" or "++" or "--" or "^" or "=" or "*" or "/" or "%" or "&" or "&&" or "||" or "<<" or ">>" or "<<<" or ">>>" or "==" or "!=" or "<" or ">" or "<=" or ">=") ||
-                        tail.Length > 2 && tail.Any(t => t.Source is "+" or "-"));
+                bool richPush = statementKeyword == "push" && ScalarExpressions.RequiresExpression(tail);
                 if (richPush)
                 {
                     opCodes.Add(new PUSH([]) { Expression = ScalarExpressions.Parse(tail) });
@@ -244,7 +151,7 @@ namespace Ubytec.Language.AST
                     continue;
                 }
 
-                if (!OpcodeMap.TryGetValue(currToken.Source.ToUpper(), out byte byteCode))
+                if (!OpcodeFactory.TryResolveMnemonic(currToken.Source.ToUpper(), out byte byteCode))
                     throw new Exception($"Unknown instruction: {currToken}");
                 else
                 {
@@ -278,7 +185,7 @@ namespace Ubytec.Language.AST
                         //if (currLineToken.Source.StartsWith("@", StringComparison.OrdinalIgnoreCase))
                         //{
                         //    var trimmed = currLineToken.Source.Remove(0, 1);
-                        //    foreach (VAR variableOp in opCodes.Where(t => t.OpCode == OpcodeMap[nameof(VAR)]).Select(v => (VAR)v))
+                        //    foreach (VAR variableOp in opCodes.Where(t => t.OpCode == 0x10).Select(v => (VAR)v))
                         //        if (variableOp.Variable.Name == trimmed)
                         //            ProcessOperand(
                         //                new SyntaxToken(variableOp.Variable.Value?.ToString() ?? string.Empty, currLineToken.Line, currLineToken.StartColumn + 1, currLineToken.EndColumn, [.. currLineToken.Scopes, "entity.name.var.reference.ubytec"]),

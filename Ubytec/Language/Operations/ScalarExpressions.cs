@@ -19,14 +19,29 @@ internal static class ScalarExpressions
         RegexOptions.CultureInvariant);
     private readonly record struct Part(string Text, int Start, int End);
 
+    // Ambiguous legacy immediates are resolved by the consuming instruction's
+    // operand contract, not by separate operator lists in each parser.
+    internal static bool RequiresExpression(IEnumerable<SyntaxToken> tokens, bool bareLiteral = false)
+    {
+        var body = tokens.ToArray();
+        if (body.Length == 0) return false;
+        if (body.Any(t => t.Scopes.DataSource.Any(s => s.StartsWith("string.")))) return false;
+        if (body.Any(t => t.Source.Any(ch => "@!=<>&|()+*/%^".Contains(ch)) ||
+            t.Source.Contains("--") || t.Source.Contains("++"))) return true;
+        if (body.Length > 2 && body.Any(t => t.Source is "+" or "-")) return true;
+        if (body.Length == 2 && body[0].Source is "+" or "-" &&
+            body[1].Source.Length > 0 && char.IsAsciiDigit(body[1].Source[0])) return bareLiteral;
+        if (body.Any(t => t.Source is "true" or "false")) return bareLiteral;
+        return bareLiteral && body.Length == 1 && body[0].Source.Length > 0 &&
+            (char.IsAsciiDigit(body[0].Source[0]) || body[0].Source.StartsWith('-'));
+    }
+
     internal static bool IsCondition(IEnumerable<SyntaxToken> tokens)
     {
         var body = tokens.ToArray();
         if (body.Length != 0 && body[0].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
             body = body[1..];
-        return body.Any(t => t.Source.StartsWith('@') || t.Source is "true" or "false" ||
-            t.Source.Any(ch => "@!=<>&|()+*/%^-".Contains(ch))) ||
-            (body.Length == 1 && body[0].Source.Length != 0 && char.IsAsciiDigit(body[0].Source[0]));
+        return RequiresExpression(body, bareLiteral: true);
     }
 
     // TextMate tokens describe highlighting, not necessarily lexical atoms.

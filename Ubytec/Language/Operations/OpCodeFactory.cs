@@ -87,6 +87,26 @@ namespace Ubytec.Language.Operations
                 { StackOperations.ROLL.OP, StackOperations.ROLL.CreateInstruction },
             };
 
+        // The factory registration is the source mnemonic registry as well.
+        private static readonly Dictionary<string, byte> Mnemonics = BuildMnemonics();
+        private static Dictionary<string, byte> BuildMnemonics()
+        {
+            var names = new Dictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+            foreach (var entry in _factory)
+            {
+                string name = entry.Value.Method.DeclaringType!.Name;
+                names.Add(name, (byte)entry.Key);
+                if (name.StartsWith("Two", StringComparison.Ordinal))
+                    names.Add("2" + name[3..], (byte)entry.Key);
+            }
+            foreach (string name in new[] { "PUSH16", "DROP16", "PICK16", "ROLL16" })
+                names.Add(name, OpcodeId.ESCAPE);
+            return names;
+        }
+
+        internal static bool TryResolveMnemonic(string name, out byte opcode) =>
+            Mnemonics.TryGetValue(name, out opcode);
+
         /// <summary>
         /// Creates the concrete <see cref="IOpCode"/> represented by the supplied opcode and operands.
         /// </summary>

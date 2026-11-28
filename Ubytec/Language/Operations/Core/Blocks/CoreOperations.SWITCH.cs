@@ -16,7 +16,7 @@ namespace Ubytec.Language.Operations
             [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
             public ScalarExpressionFragment? Expression { get; init; }
             internal static bool HasSelector(IEnumerable<SyntaxToken> tokens) =>
-                tokens.Any(t => t.Source.Contains('@') || t.Source.Contains('(') || t.Source.Contains(')'));
+                ScalarExpressions.RequiresExpression(tokens);
             public const byte OP = 0x0B;
             public readonly byte OpCode => OP;
             public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
