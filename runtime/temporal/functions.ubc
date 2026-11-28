@@ -278,10 +278,7 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
                 load @mark
                 dec
                 store @mark
-                load @mark
-                load @peak
-                ugt
-                if
+                if @mark > @peak
                     load @mark
                     store @peak
                 end

@@ -13,17 +13,11 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             t_uint64 seen 0 t_uint64 types 0 t_uint64 typesize 0 t_uint64 functions 0
             t_uint64 code 0 t_uint64 codesize 0 t_uint64 contextTable 0
         }
-        load @length
-        push 12
-        ult
-        if
+        if @length < 12
             push 0
             return
         end
-        load @length
-        push 67108864
-        ugt
-        if
+        if @length > 67108864
             push 0
             return
         end
@@ -89,10 +83,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             add
             load t_uint64
             store @size
-            load @kind
-            load @previous
-            ule
-            if
+            if @kind <= @previous
                 push 0
                 return
             end
@@ -655,10 +646,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
         add
         load t_uint32
         store @resulttype
-        load @resulttype
-        load @typecount
-        uge
-        if
+        if @resulttype >= @typecount
             push 0
             return
         end
