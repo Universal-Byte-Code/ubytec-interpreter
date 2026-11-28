@@ -10,6 +10,7 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
             t_uint64 site 0 t_uint64 charged 0 t_uint64 op 0 t_uint64 operand 0
             t_uint64 row 0 t_uint64 target 0 t_uint64 shape 0 t_uint64 status 0
             t_uint64 selector 0 t_uint64 link 0 t_uint64 caseRow 0
+            t_uint64 reserveCells 0 t_uint64 evalCapacity 0 t_uint64 bindingsBase 0 t_uint64 bindIndex 0
         }
         if @quantum == 0
             push 6
@@ -22,6 +23,26 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
             push 6
             return
         end
+        load @plan
+        call TemporalPlanBindingCount
+        push 2
+        mul
+        store @reserveCells
+        load @reserveCells
+        load @capacity
+        uge
+        if
+            push 6
+            return
+        end
+        load @capacity
+        load @reserveCells
+        sub
+        store @evalCapacity
+        load @cells
+        load @evalCapacity
+        call TemporalCellAddress
+        store @bindingsBase
         load @state
         call TemporalStatePhase
         store @phase
@@ -29,6 +50,9 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
         switch
             branch 0
                 // Pending entry becomes runnable; entry itself costs no fuel.
+                load @bindingsBase
+                load @reserveCells
+                call TemporalResetBindings
                 load @state
                 push 1
                 push 0
@@ -320,6 +344,57 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     inc
                     store @depth
                 end
+                branch 16
+                    load @bindingsBase
+                    load @row
+                    call TemporalPlanInputs
+                    load @operand
+                    call TemporalBindingSet
+                end
+                branch 80
+                    load @row
+                    call TemporalPlanInputs
+                    store @bindIndex
+                    load @bindingsBase
+                    load @bindIndex
+                    call TemporalBindingInitialized
+                    if
+                    else
+                        load @state
+                        load @pc
+                        load @depth
+                        load @fuel
+                        load @site
+                        push 3
+                        call TemporalSaveBoundary
+                        return
+                    end
+                    load @cells
+                    load @depth
+                    load @bindingsBase
+                    load @bindIndex
+                    call TemporalBindingGet
+                    load @operand
+                    call TemporalCanonicalCell
+                    call TemporalCellSet
+                    load @depth
+                    inc
+                    store @depth
+                end
+                branch 81
+                    load @depth
+                    dec
+                    store @depth
+                    load @bindingsBase
+                    load @row
+                    call TemporalPlanInputs
+                    load @cells
+                    load @depth
+                    call TemporalCellGet
+                    load @operand
+                    call TemporalCanonicalCell
+                    call TemporalBindingSet
+                end
                 branch 17
                     // PUSH: immediate already decoded by admission.
                     load @cells
@@ -334,7 +409,7 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     load @op
                     load @operand
                     load @depth
-                    load @capacity
+                    load @evalCapacity
                     call TemporalPrivateDepth
                     store @shape
                     if @shape == 0

@@ -4,7 +4,7 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
     {
         local
         {
-            t_uint64 op 0 t_uint64 idx 0 t_uint64 n 0
+            t_uint64 op 0 t_uint64 idx 0 t_uint64 n 0 t_uint64 bindIndex 0
         }
         load @code
         load @pc
@@ -274,6 +274,78 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                         end
                     end
                 end
+                // VAR: binding index and complete initial cell.
+                if @op == 16
+                    load @length
+                    load @pc
+                    sub
+                    push 12
+                    ult
+                    if
+                        push 0
+                        return
+                    end
+                    load @code
+                    load @pc
+                    add
+                    load t_uint32
+                    store @bindIndex
+                    load @code
+                    load @pc
+                    add
+                    push 4
+                    add
+                    push 8
+                    call TemporalReadImmediate
+                    store @idx
+                    load @pc
+                    push 12
+                    add
+                    store @pc
+                end
+                // Only indexed binding memory access is admitted.
+                load @op
+                push 80
+                eq
+                load @op
+                push 81
+                eq
+                or
+                if
+                    load @length
+                    load @pc
+                    sub
+                    push 5
+                    ult
+                    if
+                        push 0
+                        return
+                    end
+                    load @code
+                    load @pc
+                    add
+                    load t_byte
+                    push 2
+                    neq
+                    if
+                        push 0
+                        return
+                    end
+                    load @code
+                    load @pc
+                    add
+                    inc
+                    load t_uint32
+                    store @bindIndex
+                    load @pc
+                    push 5
+                    add
+                    store @pc
+                end
+                if @bindIndex > 2047
+                    push 0
+                    return
+                end
                 if @op == 10
                     load @length
                     load @pc
@@ -359,6 +431,22 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
         load @row
         push 0
         call TemporalPlanSetInputs
+        load @op
+        push 16
+        eq
+        load @op
+        push 80
+        eq
+        or
+        load @op
+        push 81
+        eq
+        or
+        if
+            load @row
+            load @bindIndex
+            call TemporalPlanSetInputs
+        end
         if @op == 514
             load @row
             load @idx

@@ -333,7 +333,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanCount(t_uint64 plan) -> t_uint64
     {
         load @plan
-        load t_uint64
+        load t_uint32
         return
     }
 
@@ -341,7 +341,26 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     {
         load @plan
         load @count
-        store t_uint64
+        store t_uint32
+        return
+    }
+
+    func TemporalPlanBindingCount(t_uint64 plan) -> t_uint64
+    {
+        load @plan
+        push 4
+        add
+        load t_uint32
+        return
+    }
+
+    func TemporalPlanSetBindingCount(t_uint64 plan,t_uint64 count) -> t_void
+    {
+        load @plan
+        push 4
+        add
+        load @count
+        store t_uint32
         return
     }
 

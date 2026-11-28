@@ -33,6 +33,18 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
         // and how many occupy that window after the operation.
         load @op
         switch
+            branch 16
+                // VAR has no evaluation-stack effect.
+                nop
+            end
+            branch 80
+                push 1
+                store @produced
+            end
+            branch 81
+                push 1
+                store @required
+            end
             branch 13
                 // CLEAR
                 push 1

@@ -125,6 +125,16 @@ public sealed class PortableSelfHostedTemporalTests
         }
     }
 
+    [Theory]
+    [InlineData("local { t_int64 count 2 }\nload @count\ninc\nstore @count\nclear\nload @count\nreturn", 3)]
+    [InlineData("local { t_int16 x 1 }\npush 65535\nstore @x\nload @x\npush 43\nadd\nreturn", 42)]
+    [InlineData("local { t_int64 x 20 t_int64 y 22 }\nload @x\nload @y\nadd\nreturn", 42)]
+    [InlineData("local { t_int64 x 40 }\npush 100\nblock () -> t_int64\nload @x\npush 2\nadd\nend\nadd\nreturn", 142)]
+    public void RootBindingsPersistAcrossTurnsAndRemainPrivate(string body, int expected)
+    {
+        TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
+    }
+
     [Fact]
     public void ContractDescriptorSupportsMoreThanOneMachineWordOfTypes()
     {
@@ -364,7 +374,7 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(planSentinel[planCapacity..], planBytes[planCapacity..]);
             if (count > 0)
             {
-                ulong instructions = BinaryPrimitives.ReadUInt64LittleEndian(planBytes);
+                ulong instructions = BinaryPrimitives.ReadUInt32LittleEndian(planBytes);
                 Assert.InRange(instructions, 1UL, (ulong)Math.Min(code.Length, 4096));
                 int used = checked(8 + 30 * (int)instructions);
                 for (int i = 0; i < (int)instructions; i++)

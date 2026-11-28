@@ -1,0 +1,174 @@
+module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
+{
+    // Resolve all local declarations and indexed accesses before scheduling.
+    // The root function is the only activation in this slice. Its bindings
+    // occupy a disjoint suffix of each context's caller-provided cell arena.
+    func TemporalPrepareBindings(t_uint64 types,t_uint64 functions,t_uint64 plan,t_uint64 capacity) -> t_uint64
+    {
+        local
+        {
+            t_uint64 localsCount 0 t_uint64 i 0 t_uint64 count 0
+            t_uint64 row 0 t_uint64 op 0 t_uint64 bindIndex 0 t_uint64 primitive 0
+        }
+        if @functions != 0
+            load @functions
+            push 12
+            call TemporalReadU32
+            store @localsCount
+            load @localsCount
+            push 2
+            mul
+            load @capacity
+            uge
+            if
+                push 0
+                return
+            end
+            while @i < @localsCount
+                load @types
+                load @functions
+                load @i
+                call TemporalBindingType
+                if
+                else
+                    push 0
+                    return
+                end
+                load @i
+                inc
+                store @i
+            end
+        end
+        load @plan
+        load @localsCount
+        call TemporalPlanSetBindingCount
+        load @plan
+        call TemporalPlanCount
+        store @count
+        push 0
+        store @i
+        while @i < @count
+            load @plan
+            load @i
+            call TemporalPlanRow
+            store @row
+            load @row
+            call TemporalPlanOpcode
+            store @op
+            load @op
+            push 16
+            eq
+            load @op
+            push 80
+            eq
+            or
+            load @op
+            push 81
+            eq
+            or
+            if
+                load @row
+                call TemporalPlanInputs
+                store @bindIndex
+                load @bindIndex
+                load @localsCount
+                uge
+                if
+                    push 0
+                    return
+                end
+                load @types
+                load @functions
+                load @bindIndex
+                call TemporalBindingType
+                store @primitive
+                if @primitive == 0
+                    push 0
+                    return
+                end
+                if @op != 16
+                    load @row
+                    load @primitive
+                    dec
+                    call TemporalPlanSetOperand
+                end
+            end
+            load @i
+            inc
+            store @i
+        end
+        push 1
+        return
+    }
+
+    func TemporalBindingType(t_uint64 types,t_uint64 functions,t_uint64 bindIndex) -> t_uint64
+    {
+        load @types
+        load @functions
+        load @bindIndex
+        push 4
+        mul
+        push 28
+        add
+        call TemporalReadU32
+        push 0
+        call TemporalResolveBlockType
+        return
+    }
+
+    // Two cells per binding: value and initialization flag. No sentinel
+    // value is reserved, and CLEAR never reaches this region.
+    func TemporalResetBindings(t_uint64 baseAddr,t_uint64 size) -> t_void
+    {
+        local { t_uint64 i 0 }
+        while @i < @size
+            load @baseAddr
+            load @i
+            push 0
+            call TemporalCellSet
+            load @i
+            inc
+            store @i
+        end
+        return
+    }
+
+    func TemporalBindingInitialized(t_uint64 baseAddr,t_uint64 bindIndex) -> t_uint64
+    {
+        load @baseAddr
+        load @bindIndex
+        push 2
+        mul
+        inc
+        call TemporalCellGet
+        return
+    }
+
+    func TemporalBindingGet(t_uint64 baseAddr,t_uint64 bindIndex) -> t_uint64
+    {
+        load @baseAddr
+        load @bindIndex
+        push 2
+        mul
+        call TemporalCellGet
+        return
+    }
+
+    func TemporalBindingSet(t_uint64 baseAddr,t_uint64 bindIndex,t_uint64 value) -> t_void
+    {
+        load @baseAddr
+        load @bindIndex
+        push 2
+        mul
+        load @value
+        call TemporalCellSet
+        load @baseAddr
+        load @bindIndex
+        push 2
+        mul
+        inc
+        push 1
+        call TemporalCellSet
+        return
+    }
+}

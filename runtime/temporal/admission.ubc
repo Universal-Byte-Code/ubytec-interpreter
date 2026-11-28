@@ -199,6 +199,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
         load @capacity
         load @plan
         load @types
+        load @functions
         call TemporalPlanPrepare
         if
         else
@@ -259,8 +260,21 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
 
     func TemporalValidateFunctionTable(t_uint64 payload,t_uint64 size) -> t_uint64
     {
-        // One root function, no arguments, locals or flags, Code offset zero.
-        if @size != 28
+        // One root function, no arguments or flags, Code offset zero.
+        if @size < 28
+            push 0
+            return
+        end
+        load @payload
+        push 12
+        call TemporalReadU32
+        push 4
+        mul
+        push 28
+        add
+        load @size
+        neq
+        if
             push 0
             return
         end
@@ -271,12 +285,6 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
         eq
         load @payload
         push 8
-        call TemporalReadU32
-        push 0
-        eq
-        and
-        load @payload
-        push 12
         call TemporalReadU32
         push 0
         eq
