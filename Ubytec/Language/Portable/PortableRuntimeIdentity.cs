@@ -1,0 +1,236 @@
+using System.Security.Cryptography;
+
+namespace Ubytec.Language.Portable;
+
+/// <summary>Identity of one loaded executable, not a capability to use it.</summary>
+public readonly record struct PortableLoadedInstanceId(Guid Session, ulong Ordinal);
+/// <summary>Identity of one runtime execution context.</summary>
+public readonly record struct PortableRuntimeContextId(Guid Session, ulong Ordinal);
+/// <summary>Identity of one invocation, including recursive invocations.</summary>
+public readonly record struct PortableActivationId(PortableRuntimeContextId Context, ulong Ordinal);
+/// <summary>Context-local event identity; replay may compare ordinals without the session GUID.</summary>
+public readonly record struct PortableRuntimeEventId(PortableRuntimeContextId Context, ulong Sequence);
+/// <summary>Association between a dynamic event, activation, loaded instance and verified instruction.</summary>
+public readonly record struct PortableRuntimeEvent(
+    PortableRuntimeEventId Id, PortableActivationId Activation,
+    PortableLoadedInstanceId Instance, PortableInstructionOccurrence Occurrence);
+
+/// <summary>Observed activation lifecycle transition. Leave denotes reaching the pre-RET marker,
+/// not independent proof that RET completed; Abort is coordinator cleanup, not a normal return.</summary>
+public enum PortableLifecycleKind { Enter, Leave, Abort }
+public readonly record struct PortableLifecycleEvent(PortableRuntimeEventId Id, PortableActivationId Activation,
+    PortableLoadedInstanceId Instance, uint FunctionIndex, PortableLifecycleKind Kind);
+
+/// <summary>Conservative classification of a Linux synchronous signal observation.</summary>
+public enum PortableFaultCategory { Unclassified, IntentionalTrap, ArithmeticSignal, MemorySignal }
+
+/// <summary>Observed fault, with optional static attribution. Signal is a host observation,
+/// not a portable trap reason; an exact UD2 address alone does not prove the signal cause.</summary>
+public readonly record struct PortableRuntimeFault(
+    PortableRuntimeEventId Id, PortableActivationId Activation, PortableLoadedInstanceId Instance,
+    string ArtifactDigest, ulong? ImageOffset, int Signal, PortableElfAttribution? Attribution,
+    int? SignalCode = null)
+{
+    /// <summary>Linux x64 only. Marker metadata is not an independent proof of the signal cause.</summary>
+    public PortableFaultCategory Category => (Signal, SignalCode) switch
+    {
+        (4, 2) when Attribution is { ExactUd2: true, TrapKind: not PortableTrapKind.Unknown } =>
+            PortableFaultCategory.IntentionalTrap,
+        (8, > 0) => PortableFaultCategory.ArithmeticSignal,
+        (7 or 11, > 0) => PortableFaultCategory.MemorySignal,
+        _ => PortableFaultCategory.Unclassified
+    };
+}
+
+/// <summary>
+/// Serial coordinator reference for event identity. Not thread-safe; callers must serialize all
+/// lifecycle and event operations in admitted logical order. No native instrumentation or
+/// execution authority is provided. Reload, recursion and restart never reuse an identity
+/// within the same session. A fresh coordinator creates a fresh session.
+/// </summary>
+public sealed class PortableRuntimeIdentity
+{
+    /// <summary>Fresh runtime namespace; intentionally not part of deterministic replay-local order.</summary>
+    public Guid Session { get; } = Guid.NewGuid();
+    private ulong _nextInstance;
+    private ulong _nextContext;
+    private ulong _coordinatorEvent;
+    private readonly Dictionary<PortableLoadedInstanceId, Loaded> _instances = new();
+    private readonly Dictionary<PortableRuntimeContextId, Context> _contexts = new();
+
+    private sealed record Loaded(int FunctionCount,
+        IReadOnlyDictionary<(uint Function, uint Offset), PortableInstructionOccurrence> Sites,
+        PortableElfProvenance? Native = null);
+    private sealed record Activation(PortableActivationId Id, PortableLoadedInstanceId Instance, uint Function);
+    private sealed class Context
+    {
+        internal ulong LastActivation;
+        internal ulong LastEvent;
+        internal readonly Stack<Activation> Stack = new();
+    }
+
+    /// <summary>Register an independently verified snapshot under an explicit admission profile.</summary>
+    public PortableLoadedInstanceId Load(ReadOnlySpan<byte> bytes, PortableExecutionProfile profile,
+        int maxInstructions = 1_000_000)
+    {
+        byte[] snapshot = bytes.ToArray();
+        var sites = PortableBinaryVerifier.IdentifyInstructions(snapshot, maxInstructions, profile)
+            .ToDictionary(site => (site.FunctionIndex, site.InstructionOffset));
+        int count = PortableBinaryCodec.Decode(snapshot).Executable!.Functions.Count;
+        var id = new PortableLoadedInstanceId(Session, Next(ref _nextInstance));
+        _instances.Add(id, new Loaded(count, sites));
+        return id;
+    }
+
+    /// <summary>Associate a trusted loader's verified ELF bytes with an inactive loaded instance.
+    /// Does not inspect process mappings or grant execution authority.</summary>
+    public void BindNative(PortableLoadedInstanceId id, PortableElfProvenance map, ReadOnlySpan<byte> elf)
+    {
+        ArgumentNullException.ThrowIfNull(map);
+        Loaded loaded = Instance(id);
+        if (loaded.Native is not null)
+            throw new InvalidOperationException("Native artifact already bound.");
+        if (_contexts.Values.Any(context => context.Stack.Any(activation => activation.Instance == id)))
+            throw new InvalidOperationException("Cannot bind native code during an active invocation.");
+        if (Convert.ToHexString(SHA256.HashData(elf)) != map.ArtifactDigest ||
+            map.Sites.Count != loaded.Sites.Count ||
+            !loaded.Sites.Values.ToHashSet().SetEquals(map.Sites.Select(site => site.Occurrence)))
+            throw new InvalidDataException("Native map does not match loaded instance or artifact.");
+        _instances[id] = loaded with { Native = map };
+    }
+
+    /// <summary>Unload only an inactive instance; its ordinal is never reused.</summary>
+    public void Unload(PortableLoadedInstanceId id)
+    {
+        _ = Instance(id);
+        if (_contexts.Values.Any(context => context.Stack.Any(activation => activation.Instance == id)))
+            throw new InvalidOperationException("Cannot unload an instance with active invocations.");
+        _instances.Remove(id);
+    }
+
+    /// <summary>Allocate an admitted context effect in the same sequence as lifecycle and instruction events.
+    /// The reserved coordinator ordinal zero has its own sequence. No execution authority is granted.</summary>
+    internal PortableRuntimeEventId AllocateEffect(PortableRuntimeContextId id)
+    {
+        if (id.Session != Session) throw new InvalidOperationException("Foreign session.");
+        if (id.Ordinal == 0) return new PortableRuntimeEventId(id, Next(ref _coordinatorEvent));
+        Context context = GetContext(id);
+        return new PortableRuntimeEventId(id, Next(ref context.LastEvent));
+    }
+
+    /// <summary>Allocate a context in the order admitted by the coordinator.</summary>
+    public PortableRuntimeContextId CreateContext()
+    {
+        var id = new PortableRuntimeContextId(Session, Next(ref _nextContext));
+        _contexts.Add(id, new Context());
+        return id;
+    }
+
+    /// <summary>Retire an inactive context; its ordinal and local event namespace are not reused.</summary>
+    public void RetireContext(PortableRuntimeContextId id)
+    {
+        RequireInactive(id);
+        _contexts.Remove(id);
+    }
+
+    internal void RequireInactive(PortableRuntimeContextId id)
+    {
+        if (GetContext(id).Stack.Count != 0)
+            throw new InvalidOperationException("Cannot retire a context with active invocations.");
+    }
+
+    /// <summary>Record invocation entry. This does not validate call authority or call edges.</summary>
+    public PortableActivationId Enter(PortableRuntimeContextId id, PortableLoadedInstanceId instance, uint function)
+    {
+        Context context = GetContext(id);
+        Loaded loaded = Instance(instance);
+        if (function >= (uint)loaded.FunctionCount)
+            throw new ArgumentOutOfRangeException(nameof(function));
+        var activation = new PortableActivationId(id, Next(ref context.LastActivation));
+        context.Stack.Push(new Activation(activation, instance, function));
+        return activation;
+    }
+
+    /// <summary>Allocate an activation and publish its entry in the context-local event namespace.</summary>
+    public PortableLifecycleEvent EnterObserved(PortableRuntimeContextId id, PortableLoadedInstanceId instance, uint function)
+    {
+        Context context = GetContext(id);
+        EnsureAvailable(context.LastEvent);
+        var activation = Enter(id, instance, function);
+        return new PortableLifecycleEvent(new PortableRuntimeEventId(id, Next(ref context.LastEvent)),
+            activation, instance, function, PortableLifecycleKind.Enter);
+    }
+
+    /// <summary>Close the current activation with an observed leave or explicit abort event.</summary>
+    public PortableLifecycleEvent CloseObserved(PortableActivationId id, bool aborted = false)
+    {
+        Context context = GetContext(id.Context);
+        if (!context.Stack.TryPeek(out var active) || active.Id != id)
+            throw new InvalidOperationException("Activation is not the current invocation.");
+        EnsureAvailable(context.LastEvent);
+        context.Stack.Pop();
+        return new PortableLifecycleEvent(new PortableRuntimeEventId(id.Context, Next(ref context.LastEvent)),
+            id, active.Instance, active.Function, aborted ? PortableLifecycleKind.Abort : PortableLifecycleKind.Leave);
+    }
+
+    /// <summary>Record invocation exit in strict LIFO order.</summary>
+    public void Leave(PortableActivationId id)
+    {
+        Context context = GetContext(id.Context);
+        if (!context.Stack.TryPeek(out var active) || active.Id != id)
+            throw new InvalidOperationException("Activation is not the current invocation.");
+        context.Stack.Pop();
+    }
+
+    /// <summary>
+    /// Attribute one admitted event to a verified instruction in the current invocation.
+    /// Uses the bounded verified index created at load time. No event is allocated for a rejected site.
+    /// </summary>
+    public PortableRuntimeEvent Record(PortableActivationId id, uint offset)
+    {
+        Context context = GetContext(id.Context);
+        if (!context.Stack.TryPeek(out var active) || active.Id != id)
+            throw new InvalidOperationException("Activation is not the current invocation.");
+        Loaded loaded = Instance(active.Instance);
+        if (!loaded.Sites.TryGetValue((active.Function, offset), out var occurrence))
+            throw new InvalidDataException("Requested occurrence is not a verified instruction boundary.");
+        var eventId = new PortableRuntimeEventId(id.Context, Next(ref context.LastEvent));
+        return new PortableRuntimeEvent(eventId, id, active.Instance, occurrence);
+    }
+
+    /// <summary>Allocate a fault event from a trusted observer's signal and image-relative PC.
+    /// An unmapped PC remains unattributed. A conflicting activation is rejected.
+    /// Does not terminate or unwind the context; lifecycle is coordinator-owned.</summary>
+    public PortableRuntimeFault RecordNativeFault(PortableActivationId id, ulong? imageOffset, int signal, int? signalCode = null)
+    {
+        if (signal <= 0) throw new ArgumentOutOfRangeException(nameof(signal));
+        Context context = GetContext(id.Context);
+        if (!context.Stack.TryPeek(out var active) || active.Id != id)
+            throw new InvalidOperationException("Activation is not the current invocation.");
+        Loaded loaded = Instance(active.Instance);
+        var map = loaded.Native ?? throw new InvalidOperationException("No native artifact bound.");
+        var attribution = imageOffset.HasValue ? map.Attribute(map.ArtifactDigest, imageOffset.Value) : null;
+        if (attribution is { } site && site.Occurrence.FunctionIndex != active.Function)
+            throw new InvalidDataException("Native PC conflicts with the current activation.");
+        var eventId = new PortableRuntimeEventId(id.Context, Next(ref context.LastEvent));
+        return new PortableRuntimeFault(eventId, id, active.Instance, map.ArtifactDigest,
+            imageOffset, signal, attribution, signalCode);
+    }
+
+    private Loaded Instance(PortableLoadedInstanceId id) =>
+        _instances.TryGetValue(id, out var loaded) ? loaded : throw new InvalidOperationException("Unknown loaded instance.");
+    private Context GetContext(PortableRuntimeContextId id) =>
+        _contexts.TryGetValue(id, out var context) ? context : throw new InvalidOperationException("Unknown runtime context.");
+
+    private static void EnsureAvailable(ulong last)
+    {
+        if (last == ulong.MaxValue)
+            throw new InvalidOperationException("Identity namespace exhausted; cannot wrap.");
+    }
+
+    private static ulong Next(ref ulong last)
+    {
+        EnsureAvailable(last);
+        return ++last;
+    }
+}
