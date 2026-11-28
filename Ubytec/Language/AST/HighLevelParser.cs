@@ -143,6 +143,18 @@ public static partial class HighLevelParser
                 nested.Actions.Add(ParseAction(t, ref i, actionFlags));
             return nested;
         }
+        int probe = i;
+        if (local && TryBeginTypedDeclaration(t, ref probe, out var shorthandFlags) &&
+            shorthandFlags.HasFlag(TypeModifiers.Local))
+        {
+            DeclarationModifiers.ValidateExclusive(shorthandFlags, "Local variable");
+            var shorthand = new ContextMembers();
+            i = probe;
+            shorthand.Variables.Add(ParseVariable(t, ref i, shorthandFlags & ~TypeModifiers.Local));
+            if (LookAhead(t, i, PunctuationSemicolon, ";"))
+                Consume(t, ref i, PunctuationSemicolon, ";");
+            return shorthand;
+        }
         Consume(t, ref i, StorageModifier, keyword);
         bool grouped = LookAhead(t, i, MetaBlock, "{");
         if (grouped) Consume(t, ref i, MetaBlock, "{");
@@ -714,14 +726,14 @@ public static partial class HighLevelParser
 
     private static bool IsContextDeclaration(SyntaxToken[] t, int i, string keyword)
     {
+        int cursor = i;
+        if (keyword == "local" && TryBeginTypedDeclaration(t, ref cursor, out var flags) &&
+            flags.HasFlag(TypeModifiers.Local)) return true;
         SkipTrivia(t, ref i);
         if (i >= t.Length || !t[i].Scopes.DataSource.Contains(StorageModifier) ||
             !t[i].Source.Equals(keyword, StringComparison.OrdinalIgnoreCase))
             return false;
-        i++;
-        if (LookAhead(t, i, MetaBlock, "{")) return true;
-        int cursor = i;
-        return keyword == "local" && TryBeginTypedDeclaration(t, ref cursor, out _);
+        return LookAhead(t, i + 1, MetaBlock, "{");
     }
 
     /// <summary>

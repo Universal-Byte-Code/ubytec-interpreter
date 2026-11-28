@@ -52,7 +52,7 @@ public static class FunctionOperations
         internal string? CompileTail(CompilationScopes scopes)
         {
             if (!scopes.OptimizeTailCalls || ArgumentExpressions is not null) return null;
-            var frame = scopes.All.FirstOrDefault(x => x.DeclaredByKeyword is "func" or "action");
+            var frame = scopes.CurrentFrame;
             if (frame is null) return null;
             var target = scopes.ResolveCallable(FunctionName);
             if (target.ArgumentCount != frame.ArgumentCount || frame.ExpectedReturnType is not { } result ||

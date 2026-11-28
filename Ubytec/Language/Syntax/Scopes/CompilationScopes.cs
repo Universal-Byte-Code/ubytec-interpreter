@@ -61,8 +61,9 @@ namespace Ubytec.Language.Syntax.Scopes
         /// <summary>Resolves a callable from the innermost enclosing scope.</summary>
         public Ubytec.Language.Operations.CallableBinding ResolveCallable(string name)
         {
-            foreach (var scope in All)
-                if (scope.Callables.TryGetValue(name, out var binding)) return binding;
+            if (LexicalLookup.TryResolve(All.Select(scope =>
+                (IReadOnlyDictionary<string, Ubytec.Language.Operations.CallableBinding>)scope.Callables), name, out var binding))
+                return binding;
             throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD067, $"Unknown function '{name}'.");
         }
 
@@ -71,8 +72,13 @@ namespace Ubytec.Language.Syntax.Scopes
         {
             var frame = CurrentFrame
                 ?? throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD068, "Named LOAD/STORE requires a function frame.");
-            return frame.Symbols.TryGetValue(name, out var binding) ? binding
-                : throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD069, $"Unknown variable or argument '{name}'.");
+            if (frame.Symbols.TryGetValue(name, out var binding)) return binding;
+            // A lexical ancestor is not the current activation. Detect this
+            // separately rather than treating its storage as an ordinary symbol.
+            if (All.SkipWhile(scope => scope != frame).Skip(1).Any(scope => scope.Symbols.ContainsKey(name)))
+                throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD069,
+                    $"Variable or argument '{name}' belongs to an enclosing frame; captures are not supported.");
+            throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD069, $"Unknown variable or argument '{name}'.");
         }
 
         /// <summary>Gets the number of currently active scope contexts.</summary>

@@ -264,42 +264,13 @@ public static class IndexedExecutableFormat
     private static void BuildBindings(CallableInfo callable)
     {
         uint next = 0;
-        foreach (Argument argument in callable.Arguments)
-            Add(
-                argument.Name,
-                WithBindingModifiers(argument.Type, argument.Modifiers),
-                isLocal: false,
-                value: null);
-
-        foreach (Variable variable in callable.Locals?.Variables ?? [])
-            Add(
-                variable.Name,
-                WithBindingModifiers(variable.Type, variable.Modifiers),
-                isLocal: true,
-                variable.Value);
-
-        foreach (VAR declaration in FunctionEmitter.Instructions(callable.Definition).OfType<VAR>())
-            Add(declaration.Variable.Name, declaration.Variable.Type, isLocal: true, declaration.Variable.Value, fromBodyVar: true);
-
-        void Add(string name, UType type, bool isLocal, object? value, bool fromBodyVar = false)
+        foreach (var binding in FrameBindingLayout.Collect(callable.Arguments, callable.Locals, callable.Definition))
         {
-            if (!callable.BindingIndices.TryAdd(name, next))
-                throw new InvalidDataException($"Duplicate frame binding '{name}' in '{callable.Name}'.");
-            callable.Bindings.Add(new BindingInfo(name, type, next, isLocal, value, fromBodyVar));
+            callable.BindingIndices.Add(binding.Name, next);
+            callable.Bindings.Add(new BindingInfo(binding.Name, binding.Type, next, binding.IsLocal,
+                binding.InitialValue, binding.DeclaredBy == FrameBindingLayout.Origin.BodyVariable));
             next++;
         }
-    }
-
-    private static UType WithBindingModifiers(UType type, TypeModifiers modifiers)
-    {
-        const TypeModifiers bindingModifiers = TypeModifiers.ReadOnly | TypeModifiers.Const;
-        TypeModifiers merged = type.Modifiers | (modifiers & bindingModifiers);
-        return new UType(
-            type.Type,
-            merged,
-            type.ID,
-            type.Type == PrimitiveType.CustomType ? type.Name : null,
-            checked((nuint)type.FixedArraySize));
     }
 
     private static HashSet<TypeKey> CollectTypes(
@@ -1006,23 +977,13 @@ public static class IndexedExecutableFormat
             return true;
         }
 
-        for (CallableInfo? scope = current; scope is not null; scope = scope.Parent)
+        IEnumerable<IReadOnlyDictionary<string, CallableInfo>> Owners()
         {
-            if (scope.Nested.TryGetValue(name, out CallableInfo? nested))
-            {
-                target = nested;
-                return true;
-            }
+            for (CallableInfo? scope = current; scope is not null; scope = scope.Parent)
+                yield return scope.Nested;
+            yield return topLevel;
         }
-
-        if (topLevel.TryGetValue(name, out CallableInfo? top))
-        {
-            target = top;
-            return true;
-        }
-
-        target = null!;
-        return false;
+        return Ubytec.Language.Syntax.Scopes.LexicalLookup.TryResolve(Owners(), name, out target);
     }
 
     private static uint BindingIndex(CallableInfo callable, string name) =>

@@ -91,6 +91,15 @@ public class FunctionCompilationTests
     }
 
     [Fact]
+    public void LocalStorageModifierOrderDoesNotChangeOwnership()
+    {
+        Assert.Equal(42, Execute(Module("readonly local t_int64 a 42\nreturn @a")));
+        Assert.Equal(42, Execute(Module("local readonly t_int64 a 42\nreturn @a")));
+        Assert.Throws<SyntaxException>(() => SourceCompiler.CompileSemantic(
+            Module("readonly local t_int64 a 42\n@a = 0\nreturn @a")));
+    }
+
+    [Fact]
     public void LocalInitializationAndClearPreserveFrameStorage() =>
         Assert.Equal(42, Execute(Module("local\n{\nt_int64 counter 42\n}\npush 1\npush 2\nclear\nload @counter\nreturn")));
 

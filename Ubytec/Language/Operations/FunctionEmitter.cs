@@ -165,20 +165,12 @@ internal static class FunctionEmitter
                 throw new SyntaxException(0xBAD06F, $"Duplicate frame symbol '{binding.Name}'.");
         }
 
-        for (int i = 0; i < arguments.Length; i++)
+        int argumentIndex = 0, slots = 0;
+        foreach (var binding in FrameBindingLayout.Collect(arguments, locals, definition))
         {
-            var arg = arguments[i];
-            Add(new(arg.Name, arg.Type, 16 + (arguments.Length - 1 - i) * 8,
-                arg.Modifiers.HasFlag(TypeModifiers.ReadOnly)));
+            int offset = binding.IsLocal ? -8 * ++slots : 16 + (arguments.Length - 1 - argumentIndex++) * 8;
+            Add(new(binding.Name, binding.Type, offset, binding.ReadOnly));
         }
-
-        int slots = 0;
-        foreach (var local in locals?.Variables ?? [])
-            Add(new(local.Name, local.Type, -8 * ++slots,
-                local.Modifiers.HasFlag(TypeModifiers.ReadOnly) || local.Modifiers.HasFlag(TypeModifiers.Const)));
-        foreach (VAR op in Instructions(definition).OfType<VAR>())
-            Add(new(op.Variable.Name, op.Variable.Type, -8 * ++slots,
-                op.Variable.Type.Modifiers.HasFlag(TypeModifiers.ReadOnly) || op.Variable.Type.Modifiers.HasFlag(TypeModifiers.Const)));
         foreach (var selection in Instructions(definition).OfType<SWITCH>()) frame.SwitchSlots.Enqueue(-8 * ++slots);
         frame.FrameSize = (slots * 8 + 15) & ~15;
 
