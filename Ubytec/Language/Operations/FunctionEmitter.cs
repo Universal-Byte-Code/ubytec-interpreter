@@ -165,14 +165,17 @@ internal static class FunctionEmitter
                 throw new SyntaxException(0xBAD06F, $"Duplicate frame symbol '{binding.Name}'.");
         }
 
-        int argumentIndex = 0, slots = 0;
+        var storage = new ActivationStorageLayout();
+        int argumentIndex = 0;
         foreach (var binding in FrameBindingLayout.Collect(arguments, locals, definition))
         {
-            int offset = binding.IsLocal ? -8 * ++slots : 16 + (arguments.Length - 1 - argumentIndex++) * 8;
+            int offset = binding.IsLocal ? storage.ReserveCell() :
+                ActivationStorageLayout.ArgumentOffset(arguments.Length, argumentIndex++);
             Add(new(binding.Name, binding.Type, offset, binding.ReadOnly));
         }
-        foreach (var selection in Instructions(definition).OfType<SWITCH>()) frame.SwitchSlots.Enqueue(-8 * ++slots);
-        frame.FrameSize = (slots * 8 + 15) & ~15;
+        foreach (var selection in Instructions(definition).OfType<SWITCH>())
+            frame.SwitchSlots.Enqueue(storage.ReserveCell());
+        frame.FrameSize = storage.FrameSize;
 
         foreach (var nested in locals?.Functions ?? []) frame.Callables.Add(nested.Name, Binding(nested));
         foreach (var nested in locals?.Actions ?? []) frame.Callables.Add(nested.Name, Binding(nested));

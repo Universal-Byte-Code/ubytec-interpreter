@@ -219,6 +219,12 @@ public static class PortableX64Backend
         // Scalar bindings keep their original offsets. The callable bank sits below all
         // locals, above the evaluation-stack baseline and has no BindingIndex.
         int localCount = function.LocalTypeIndices.Count;
+        var storage = new ActivationStorageLayout();
+        var localOffsets = new int[localCount];
+        for (int index = 0; index < localCount; index++) localOffsets[index] = storage.ReserveCell();
+        for (int index = 0; index < slotCount; index++) storage.ReserveCell();
+        var switchOffsets = new int[switchCount];
+        for (int index = 0; index < switchCount; index++) switchOffsets[index] = storage.ReserveCell();
         uint[] bindTargets = function.Instructions.OfType<PortableCallableInstruction>()
             .Where(instruction => instruction.Operation == 0)
             .Select(instruction => instruction.Second!.Value).Distinct().OrderBy(target => target).ToArray();
@@ -231,7 +237,7 @@ public static class PortableX64Backend
             DeclaredByKeyword = "func",
             ExpectedReturnType = returnType,
             ArgumentCount = function.ArgumentTypeIndices.Count,
-            FrameSize = Align16(checked((localCount + slotCount + switchCount) * 8))
+            FrameSize = storage.FrameSize
         };
         frame.Callables.Add(
             FunctionName(functionIndex),
@@ -241,7 +247,7 @@ public static class PortableX64Backend
         {
             UType type = ResolveType(executable, function.ArgumentTypeIndices[index]);
             RequireCellType(type, functionIndex, index);
-            int offset = 16 + (function.ArgumentTypeIndices.Count - 1 - index) * 8;
+            int offset = ActivationStorageLayout.ArgumentOffset(function.ArgumentTypeIndices.Count, index);
             frame.Symbols.Add(BindingName(index), new StackBinding(
                 BindingName(index),
                 type,
@@ -257,12 +263,12 @@ public static class PortableX64Backend
             frame.Symbols.Add(BindingName(bindingIndex), new StackBinding(
                 BindingName(bindingIndex),
                 type,
-                -8 * (local + 1),
+                localOffsets[local],
                 IsReadOnly(type)));
         }
 
         for (int index = 0; index < switchCount; index++)
-            frame.SwitchSlots.Enqueue(checked(-8 * (localCount + slotCount + index + 1)));
+            frame.SwitchSlots.Enqueue(switchOffsets[index]);
 
         var scopes = new CompilationScopes { EmitProcessEntryPoint = false };
         scopes.Push(CloneModuleScope(moduleScope));
@@ -350,7 +356,7 @@ public static class PortableX64Backend
     };
 
     private static string CallableAddress(int localCount, uint slot) =>
-        $"[rbp - {checked((localCount + (int)slot + 1) * 8)}]";
+        $"[rbp - {-ActivationStorageLayout.CellOffset(checked(localCount + (int)slot))}]";
 
     private static string CompileCallable(
         PortableCallableInstruction instruction, PortableExecutableModule executable,
@@ -641,7 +647,6 @@ public static class PortableX64Backend
     private static bool IsReadOnly(UType type) =>
         (type.Modifiers & (TypeModifiers.ReadOnly | TypeModifiers.Const)) != 0;
 
-    private static int Align16(int bytes) => checked((bytes + 15) & ~15);
 
     private static string FunctionName(int index) => $"f{index}";
     private static string ImportName(int index) => $"i{index}";
