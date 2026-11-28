@@ -468,14 +468,14 @@ internal static class ScalarExpressions
                 }
                 else output.AppendLine(OpcodeFactory.Create(opcode, [], []).Compile(scopes));
         }
-        var storage = resolveStorage is null ? null : new StaticPlaceResolver(name =>
+        var storage = new StaticPlaceResolver(name =>
         {
-            var root = resolveStorage(name);
+            var root = resolveStorage is null ? scopes.ResolveSymbol(name).StorageRoot() : resolveStorage(name);
             return new(root.Layout, () => output.AppendLine(root.AddressCode), root.ReadOnly);
         }, Push, Emit,
             primitive => output.AppendLine(new MemoryOperations.LOAD(AccessType: primitive).Compile(scopes)),
             primitive => output.AppendLine(new MemoryOperations.STORE(AccessType: primitive).Compile(scopes)));
-        EmitValue(scalar, type, name => scopes.ResolveSymbol(name).Type.Type, Push,
+        EmitValue(scalar, type, name => FunctionCode.BindingCellType(scopes.ResolveSymbol(name)), Push,
             name => output.AppendLine(FunctionCode.Load(scopes.ResolveSymbol(name)) + "\n  push rax"),
             name => output.AppendLine(FunctionCode.Store(scopes.ResolveSymbol(name))),
             Emit, predicate,
@@ -485,7 +485,7 @@ internal static class ScalarExpressions
                 return (target.ArgumentCount, target.ReturnType);
             },
             name => output.AppendLine(new FunctionOperations.CALL(name).Compile(scopes)),
-            storage is null ? null : storage.Resolve);
+            storage.Resolve);
         return output.ToString();
     }
 

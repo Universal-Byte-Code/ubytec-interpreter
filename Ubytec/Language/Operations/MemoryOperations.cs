@@ -26,6 +26,7 @@ public static class MemoryOperations
             {
                 if (AccessType is not null) throw new SyntaxException(0xBAD091, "Named LOAD already has a declared binding type.");
                 var binding = scopes.ResolveSymbol(VariableName);
+                _ = FunctionCode.BindingCellType(binding);
                 return binding.Register is { } register ? $"push {register}" : FunctionCode.Load(binding) + "\n  push rax";
             }
             var type = new UType(AccessType ?? PrimitiveType.UInt64);

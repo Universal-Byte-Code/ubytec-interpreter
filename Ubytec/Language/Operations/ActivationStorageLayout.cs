@@ -32,6 +32,23 @@ internal sealed class ActivationStorageLayout
 
     internal int ReserveCell() => Reserve(8, 8);
 
+    internal StackBinding ReserveBinding(string name, Ubytec.Language.Syntax.TypeSystem.Types.UType type,
+        bool readOnly = false) =>
+        new(name, type, ReserveCell(), readOnly);
+
+    internal StackBinding ReserveBinding(string name, StaticStorageLayout layout, bool readOnly = false)
+    {
+        // The existing stack ABI guarantees eight-byte base alignment, not
+        // sixteen-byte alignment at every call site.
+        if (layout.Alignment > 8)
+            throw new ArgumentOutOfRangeException(nameof(layout),
+                "Activation region requires stronger alignment than the cell ABI guarantees.");
+        return new(name, layout.Type, ReserveRegion(layout), readOnly)
+        {
+            Region = layout
+        };
+    }
+
     internal int ReserveRegion(StaticStorageLayout layout) =>
         Reserve(checked((int)layout.Size), checked((int)layout.Alignment));
 

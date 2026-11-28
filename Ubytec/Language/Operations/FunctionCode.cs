@@ -60,8 +60,16 @@ internal static class FunctionCode
         _ => throw new SyntaxException(0xBAD079, $"Unsupported return type {type}.")
     };
 
+    internal static PrimitiveType BindingCellType(StackBinding binding)
+    {
+        if (binding.Region is not null || !IsCellType(binding.Type))
+            throw new SyntaxException(0xBAD063, $"Binding '{binding.Name}' requires a scalar access path.");
+        return binding.Type.Type;
+    }
+
     internal static string Load(StackBinding binding)
     {
+        _ = BindingCellType(binding);
         if (binding.Register is { } register) return $"mov rax, {register}";
         string address = binding.Address;
         return binding.Type.Type switch
@@ -80,6 +88,7 @@ internal static class FunctionCode
 
     internal static string Store(StackBinding binding)
     {
+        _ = BindingCellType(binding);
         if (binding.ReadOnly)
             throw new SyntaxException(0xBAD064, $"Cannot store to readonly symbol '{binding.Name}'.");
         return $"pop rax\n  {Canonicalize(binding.Type)}\n  mov qword {binding.Address}, rax" +
@@ -91,6 +100,14 @@ internal static class FunctionCode
 public sealed record StackBinding(string Name, UType Type, int Offset, bool ReadOnly = false)
 {
     internal string? Register { get; init; }
+    internal StaticStorageLayout? Region { get; init; }
+
+    internal NativeStorageRoot StorageRoot()
+    {
+        var layout = Region ?? throw new SyntaxException(0xBAD063,
+            $"Binding '{Name}' has no inline storage region.");
+        return new(layout, $"lea rax, {Address}\n  push rax", ReadOnly);
+    }
 
     /// <summary>Stable address relative to the function frame pointer.</summary>
     public string Address => $"[rbp {(Offset < 0 ? "-" : "+")} {Math.Abs(Offset)}]";

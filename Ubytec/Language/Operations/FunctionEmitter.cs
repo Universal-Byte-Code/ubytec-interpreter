@@ -169,9 +169,10 @@ internal static class FunctionEmitter
         int argumentIndex = 0;
         foreach (var binding in FrameBindingLayout.Collect(arguments, locals, definition))
         {
-            int offset = binding.IsLocal ? storage.ReserveCell() :
-                ActivationStorageLayout.ArgumentOffset(arguments.Length, argumentIndex++);
-            Add(new(binding.Name, binding.Type, offset, binding.ReadOnly));
+            Add(binding.IsLocal
+                ? storage.ReserveBinding(binding.Name, binding.Type, binding.ReadOnly)
+                : new(binding.Name, binding.Type,
+                    ActivationStorageLayout.ArgumentOffset(arguments.Length, argumentIndex++), binding.ReadOnly));
         }
         foreach (var selection in Instructions(definition).OfType<SWITCH>())
             frame.SwitchSlots.Enqueue(storage.ReserveCell());
@@ -198,7 +199,7 @@ internal static class FunctionEmitter
             // Validate scalar lowering (including names, mutations and types) on
             // the semantic-only path as well as the native and indexed paths.
             void Check(ScalarExpressionFragment scalar, UType? type = null) =>
-                ScalarExpressions.EmitValue(scalar, type, name => scopes.ResolveSymbol(name).Type.Type,
+                ScalarExpressions.EmitValue(scalar, type, name => FunctionCode.BindingCellType(scopes.ResolveSymbol(name)),
                     _ => {}, name => { _ = scopes.ResolveSymbol(name); },
                     name =>
                     {
