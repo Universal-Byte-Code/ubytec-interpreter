@@ -10,9 +10,7 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
     func TemporalFunctionPlan(t_uint64 bundle,t_uint64 index) -> t_uint64
     {
         load @bundle
-        load @bundle
-        load @index
-        call TemporalFunctionRow
+        call TemporalFunctionRow(@bundle, @index)
         load t_uint32
         add
         return
@@ -37,27 +35,19 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
         load @functions
         load t_uint32
         store @count
-        load @bundle
-        push 0
-        call TemporalPlanSetCount
-        load @bundle
-        load @count
-        call TemporalPlanSetBindingCount
+        call TemporalPlanSetCount(@bundle, 0)
+        call TemporalPlanSetBindingCount(@bundle, @count)
         load @count
         push 16
         mul
         push 8
         add
         store @cursor
-        load @functions
-        push 4
-        add
+        push @functions + 4
         store @functionRow
         // Pass 1: all signatures and plan extents before resolving forward CALLs.
         while @i < @count
-            load @bundle
-            load @i
-            call TemporalFunctionRow
+            call TemporalFunctionRow(@bundle, @i)
             store @desc
             load @functionRow
             push 4
@@ -110,30 +100,20 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
             load @desc
             load @cursor
             store t_uint32
-            load @desc
-            push 4
-            add
+            push @desc + 4
             load @codeOffset
             store t_uint32
-            load @desc
-            push 8
-            add
+            push @desc + 8
             load @codeLength
             store t_uint16
-            load @desc
-            push 10
-            add
+            push @desc + 10
             load @args
             store t_uint16
-            load @desc
-            push 12
-            add
+            push @desc + 12
             load @primitive
             dec
             store t_uint16
-            load @desc
-            push 14
-            add
+            push @desc + 14
             push 0
             store t_uint16
             load @cursor
@@ -148,9 +128,7 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
             load @codeLength
             add
             store @codeCursor
-            load @functionRow
-            push 24
-            add
+            push @functionRow + 24
             load @args
             load @localsCount
             add
@@ -169,27 +147,19 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
         // Pass 2: decode and validate each function independently.
         push 0
         store @i
-        load @functions
-        push 4
-        add
+        push @functions + 4
         store @functionRow
         while @i < @count
-            load @bundle
-            load @i
-            call TemporalFunctionRow
+            call TemporalFunctionRow(@bundle, @i)
             store @desc
-            load @bundle
-            load @i
-            call TemporalFunctionPlan
+            call TemporalFunctionPlan(@bundle, @i)
             store @plan
             load @code
             load @desc
             push 4
             call TemporalReadU32
             add
-            load @desc
-            push 8
-            add
+            push @desc + 8
             load t_uint16
             load @capacity
             load @plan
@@ -206,21 +176,16 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
                 push 0
                 return
             end
-            load @plan
-            call TemporalFrameDataCapacity
+            call TemporalFrameDataCapacity(@plan)
             store @primitive
-            load @primitive
-            push 9
-            add
+            push @primitive + 9
             load @capacity
             ugt
             if
                 push 0
                 return
             end
-            load @desc
-            push 14
-            add
+            push @desc + 14
             load @primitive
             store t_uint16
             load @functionRow
@@ -253,13 +218,10 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
         {
             t_uint64 i 0 t_uint64 count 0 t_uint64 peak 1 t_uint64 mark 0
         }
-        load @plan
-        call TemporalPlanCount
+        call TemporalPlanCount(@plan)
         store @count
         while @i < @count
-            load @plan
-            load @i
-            call TemporalPlanRow
+            call TemporalPlanRow(@plan, @i)
             call TemporalPlanDepthMark
             store @mark
             if @mark != 0
@@ -275,8 +237,7 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
             inc
             store @i
         end
-        load @plan
-        call TemporalPlanReservedCells
+        call TemporalPlanReservedCells(@plan)
         load @peak
         add
         return
@@ -284,9 +245,7 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
 
     func TemporalFunctionFrameCells(t_uint64 bundle,t_uint64 index) -> t_uint64
     {
-        load @bundle
-        load @index
-        call TemporalFunctionRow
+        call TemporalFunctionRow(@bundle, @index)
         push 14
         add
         load t_uint16
@@ -301,19 +260,14 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
         {
             t_uint64 i 0 t_uint64 count 0 t_uint64 rowAddr 0 t_uint64 op 0 t_uint64 operand 0
         }
-        load @plan
-        call TemporalPlanCount
+        call TemporalPlanCount(@plan)
         store @count
         while @i < @count
-            load @plan
-            load @i
-            call TemporalPlanRow
+            call TemporalPlanRow(@plan, @i)
             store @rowAddr
-            load @rowAddr
-            call TemporalPlanOpcode
+            call TemporalPlanOpcode(@rowAddr)
             store @op
-            load @rowAddr
-            call TemporalPlanOperand
+            call TemporalPlanOperand(@rowAddr)
             store @operand
             if @op == 96
                 if @bundle == 0
@@ -321,17 +275,14 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
                     return
                 end
                 load @operand
-                load @bundle
-                call TemporalPlanBindingCount
+                call TemporalPlanBindingCount(@bundle)
                 uge
                 if
                     push 0
                     return
                 end
                 load @rowAddr
-                load @bundle
-                load @operand
-                call TemporalFunctionRow
+                call TemporalFunctionRow(@bundle, @operand)
                 push 10
                 add
                 load t_uint16

@@ -34,10 +34,7 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
                 return
             end
             while @i < @total
-                load @types
-                load @functions
-                load @i
-                call TemporalBindingType
+                call TemporalBindingType(@types, @functions, @i)
                 if
                 else
                     push 0
@@ -48,11 +45,8 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
                 store @i
             end
         end
-        load @plan
-        load @total
-        call TemporalPlanSetBindingCount
-        load @plan
-        call TemporalPlanCount
+        call TemporalPlanSetBindingCount(@plan, @total)
+        call TemporalPlanCount(@plan)
         store @count
         // Reuse the not-yet-populated u16 work queue for declaration marks.
         // Each local must have exactly one static VAR, hence locals <= N.
@@ -60,9 +54,7 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @plan
-        load @count
-        call TemporalPlanRow
+        call TemporalPlanRow(@plan, @count)
         store @marks
         push 0
         store @i
@@ -81,12 +73,9 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
         push 0
         store @i
         while @i < @count
-            load @plan
-            load @i
-            call TemporalPlanRow
+            call TemporalPlanRow(@plan, @i)
             store @row
-            load @row
-            call TemporalPlanOpcode
+            call TemporalPlanOpcode(@row)
             store @op
             load @op
             push 16
@@ -100,17 +89,13 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
             eq
             or
             if
-                load @row
-                call TemporalPlanInputs
+                call TemporalPlanInputs(@row)
                 store @bindIndex
                 if @bindIndex >= @total
                     push 0
                     return
                 end
-                load @types
-                load @functions
-                load @bindIndex
-                call TemporalBindingType
+                call TemporalBindingType(@types, @functions, @bindIndex)
                 store @primitive
                 if @primitive == 0
                     push 0
@@ -141,9 +126,7 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
                 else
                     if @op == 81
                         load @types
-                        load @functions
-                        load @bindIndex
-                        call TemporalBindingTypeIndex
+                        call TemporalBindingTypeIndex(@functions, @bindIndex)
                         push 25
                         mul
                         push 5
@@ -192,9 +175,7 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
     func TemporalBindingType(t_uint64 types,t_uint64 functions,t_uint64 bindIndex) -> t_uint64
     {
         load @types
-        load @functions
-        load @bindIndex
-        call TemporalBindingTypeIndex
+        call TemporalBindingTypeIndex(@functions, @bindIndex)
         push 0
         call TemporalResolveBlockType
         return
@@ -218,10 +199,7 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
     {
         t_uint64 i 0
         while @i < @size
-            load @baseAddr
-            load @i
-            push 0
-            call TemporalCellSet
+            call TemporalCellSet(@baseAddr, @i, 0)
             load @i
             inc
             store @i
@@ -242,12 +220,7 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
 
     func TemporalBindingGet(t_uint64 baseAddr,t_uint64 bindIndex) -> t_uint64
     {
-        load @baseAddr
-        load @bindIndex
-        push 2
-        mul
-        call TemporalCellGet
-        return
+        return TemporalCellGet(@baseAddr, @bindIndex * 2)
     }
 
     func TemporalBindingSet(t_uint64 baseAddr,t_uint64 bindIndex,t_uint64 value) -> t_void

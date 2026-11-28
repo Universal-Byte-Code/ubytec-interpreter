@@ -113,3 +113,7 @@ Frame declarations have a shared semantic layout in argument, context-variable a
 ### Scalar literals
 
 Integer spellings are decoded by one source-literal contract: decimal, hexadecimal (`0x`/`0X`), binary (`0b`/`0B`), and underscores between digit groups. `U` and `UL`/`LU` explicitly select unsigned 64-bit intent; `L` selects signed 64-bit intent. Unsuffixed magnitudes retain the existing cell and operand conventions. Expressions use explicit suffixes for signedness inference; declarations still canonicalize to their declared type. Character literals support one UTF-16 code unit and common single-character escapes. Floating-point arithmetic and nullable/aggregate literal semantics remain separate work. No new wire encoding is introduced.
+
+### Lexical coverage contract
+
+`SourceLexicalCoverageTests` checks the embedded TextMate grammar against the actual source opcode registry and requires each operator to have either a compiling scalar sample or an explicit reservation. Source highlighting is not a claim of executable support. The eight reserved operators are process relations (`<->`, `<-<`, `>->`), optional access (`?.`), coalescing (`??`), spread (`..`), structural serialization (`~~`, proposed) and hashing (`#`). The 83 reserved instruction words are not allocated opcodes merely because the lexer recognizes them. Backend admission remains profile-specific.

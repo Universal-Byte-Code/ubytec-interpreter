@@ -104,7 +104,8 @@ namespace Ubytec.Language.Operations
             return names;
         }
 
-        internal static bool TryResolveMnemonic(string name, out byte opcode) =>
+        /// <summary>Resolves a source mnemonic using the actual registered opcode factories.</summary>
+        public static bool TryResolveMnemonic(string name, out byte opcode) =>
             Mnemonics.TryGetValue(name, out opcode);
 
         /// <summary>

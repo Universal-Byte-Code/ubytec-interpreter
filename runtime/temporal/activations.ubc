@@ -13,14 +13,10 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
             t_uint64 dataCapacity 0 t_uint64 reserveCells 0 t_uint64 plan 0
         }
         if @parentOffset != 0
-            load @arena
-            load @parentOffset
-            call TemporalCellAddress
+            call TemporalCellAddress(@arena, @parentOffset)
             store @parentAddr
             load @bundle
-            load @parentAddr
-            push 2
-            call TemporalCellGet
+            call TemporalCellGet(@parentAddr, 2)
             call TemporalFunctionFrameCells
             load @parentOffset
             add
@@ -28,13 +24,9 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
             add
             store @offset
         end
-        load @bundle
-        load @target
-        call TemporalFunctionFrameCells
+        call TemporalFunctionFrameCells(@bundle, @target)
         store @dataCapacity
-        load @offset
-        push 5
-        add
+        push @offset + 5
         load @dataCapacity
         add
         load @capacity
@@ -43,42 +35,18 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @arena
-        load @offset
-        call TemporalCellAddress
+        call TemporalCellAddress(@arena, @offset)
         store @frameAddr
-        load @arena
-        push 1
-        call TemporalCellGet
+        call TemporalCellGet(@arena, 1)
         inc
         store @ordinal
-        load @arena
-        push 1
-        load @ordinal
-        call TemporalCellSet
-        load @frameAddr
-        push 0
-        load @parentOffset
-        call TemporalCellSet
-        load @frameAddr
-        push 1
-        load @ordinal
-        call TemporalCellSet
-        load @frameAddr
-        push 2
-        load @target
-        call TemporalCellSet
-        load @frameAddr
-        push 3
-        push 0
-        call TemporalCellSet
-        load @frameAddr
-        push 4
-        push 0
-        call TemporalCellSet
-        load @bundle
-        load @target
-        call TemporalFunctionPlan
+        call TemporalCellSet(@arena, 1, @ordinal)
+        call TemporalCellSet(@frameAddr, 0, @parentOffset)
+        call TemporalCellSet(@frameAddr, 1, @ordinal)
+        call TemporalCellSet(@frameAddr, 2, @target)
+        call TemporalCellSet(@frameAddr, 3, 0)
+        call TemporalCellSet(@frameAddr, 4, 0)
+        call TemporalFunctionPlan(@bundle, @target)
         store @plan
         call TemporalPlanReservedCells(@plan)
         store @reserveCells
@@ -91,10 +59,7 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
         call TemporalCellAddress
         load @reserveCells
         call TemporalResetBindings
-        load @arena
-        push 0
-        load @offset
-        call TemporalCellSet
+        call TemporalCellSet(@arena, 0, @offset)
         load @frameAddr
         return
     }
@@ -120,88 +85,48 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
             t_uint64 kind 0 t_uint64 target 0 t_uint64 args 0 t_uint64 depth 0 t_uint64 childAddr 0
             t_uint64 childPlan 0 t_uint64 childBindings 0 t_uint64 i 0 t_uint64 result 0
         }
-        load @state
-        call TemporalStatePhase
+        call TemporalStatePhase(@state)
         if
         else
-            load @arena
-            push 0
-            push 0
-            call TemporalCellSet
-            load @arena
-            push 1
-            push 0
-            call TemporalCellSet
-            load @arena
-            load @capacity
-            load @bundle
-            push 0
-            push 0
-            call TemporalActivationPush
+            call TemporalCellSet(@arena, 0, 0)
+            call TemporalCellSet(@arena, 1, 0)
+            call TemporalActivationPush(@arena, @capacity, @bundle, 0, 0)
             if
             else
                 push 6
                 return
             end
-            load @state
-            push 8
-            call TemporalStateSetPhase
+            call TemporalStateSetPhase(@state, 8)
         end
-        load @arena
-        push 0
-        call TemporalCellGet
+        call TemporalCellGet(@arena, 0)
         store @frameOffset
         if @frameOffset == 0
-            load @arena
-            push 2
-            push 0
-            call TemporalCellSet
-            load @arena
-            push 3
-            push 4294967295
-            call TemporalCellSet
+            call TemporalCellSet(@arena, 2, 0)
+            call TemporalCellSet(@arena, 3, 4294967295)
             load @state
             push 5
             push 5
             call TemporalSetPhase
             return
         end
-        load @arena
-        load @frameOffset
-        call TemporalCellAddress
+        call TemporalCellAddress(@arena, @frameOffset)
         store @frameAddr
-        load @frameAddr
-        push 0
-        call TemporalCellGet
+        call TemporalCellGet(@frameAddr, 0)
         store @parentOffset
-        load @frameAddr
-        push 2
-        call TemporalCellGet
+        call TemporalCellGet(@frameAddr, 2)
         store @fnIndex
         load @arena
         push 2
-        load @frameAddr
-        push 1
-        call TemporalCellGet
+        call TemporalCellGet(@frameAddr, 1)
         call TemporalCellSet
-        load @arena
-        push 3
-        load @fnIndex
-        call TemporalCellSet
-        load @bundle
-        load @fnIndex
-        call TemporalFunctionPlan
+        call TemporalCellSet(@arena, 3, @fnIndex)
+        call TemporalFunctionPlan(@bundle, @fnIndex)
         store @plan
-        load @bundle
-        load @fnIndex
-        call TemporalFunctionFrameCells
+        call TemporalFunctionFrameCells(@bundle, @fnIndex)
         store @dataCapacity
-        load @frameAddr
-        push 5
-        call TemporalCellAddress
+        call TemporalCellAddress(@frameAddr, 5)
         store @cells
-        load @plan
-        call TemporalPlanCount
+        call TemporalPlanCount(@plan)
         load @state
         load @cells
         load @dataCapacity
@@ -212,27 +137,18 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
         if @kind == 8
             // CALL leaves its arguments in the caller until the bounded
             // child frame has been allocated successfully.
-            load @state
-            call TemporalStateResult
+            call TemporalStateResult(@state)
             store @target
-            load @bundle
-            load @target
-            call TemporalFunctionRow
+            call TemporalFunctionRow(@bundle, @target)
             push 10
             add
             load t_uint16
             store @args
-            load @state
-            call TemporalStateDepth
+            call TemporalStateDepth(@state)
             load @args
             sub
             store @depth
-            load @arena
-            load @capacity
-            load @bundle
-            load @target
-            load @frameOffset
-            call TemporalActivationPush
+            call TemporalActivationPush(@arena, @capacity, @bundle, @target, @frameOffset)
             store @childAddr
             if @childAddr == 0
                 push 6
@@ -240,25 +156,16 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
             end
             load @frameAddr
             push 3
-            load @state
-            call TemporalStatePc
+            call TemporalStatePc(@state)
             call TemporalCellSet
-            load @frameAddr
-            push 4
-            load @depth
-            call TemporalCellSet
-            load @bundle
-            load @target
-            call TemporalFunctionPlan
+            call TemporalCellSet(@frameAddr, 4, @depth)
+            call TemporalFunctionPlan(@bundle, @target)
             store @childPlan
             load @childAddr
             push 5
-            load @bundle
-            load @target
-            call TemporalFunctionFrameCells
+            call TemporalFunctionFrameCells(@bundle, @target)
             add
-            load @childPlan
-            call TemporalPlanBindingCount
+            call TemporalPlanBindingCount(@childPlan)
             push 2
             mul
             sub
@@ -277,32 +184,21 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
                 inc
                 store @i
             end
-            load @state
-            push 0
-            call TemporalStateSetPc
-            load @state
-            push 0
-            call TemporalStateSetDepth
-            load @state
-            push 8
-            call TemporalStateSetPhase
+            call TemporalStateSetPc(@state, 0)
+            call TemporalStateSetDepth(@state, 0)
+            call TemporalStateSetPhase(@state, 8)
             push 8
             return
         end
         if @kind == 2
-            load @state
-            call TemporalStateResult
-            load @bundle
-            load @fnIndex
-            call TemporalFunctionRow
+            call TemporalStateResult(@state)
+            call TemporalFunctionRow(@bundle, @fnIndex)
             push 12
             add
             load t_uint16
             call TemporalCanonicalCell
             store @result
-            load @state
-            load @result
-            call TemporalStateSetResult
+            call TemporalStateSetResult(@state, @result)
         end
         load @kind
         push 2
@@ -312,29 +208,18 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
         eq
         or
         if
-            load @arena
-            push 0
-            load @parentOffset
-            call TemporalCellSet
+            call TemporalCellSet(@arena, 0, @parentOffset)
             if @parentOffset != 0
-                load @arena
-                load @parentOffset
-                call TemporalCellAddress
+                call TemporalCellAddress(@arena, @parentOffset)
                 store @parentAddr
                 load @state
-                load @parentAddr
-                push 3
-                call TemporalCellGet
+                call TemporalCellGet(@parentAddr, 3)
                 call TemporalStateSetPc
-                load @parentAddr
-                push 4
-                call TemporalCellGet
+                call TemporalCellGet(@parentAddr, 4)
                 store @depth
                 if @kind == 2
                     // The continuation's admitted depth includes the result.
-                    load @parentAddr
-                    push 5
-                    call TemporalCellAddress
+                    call TemporalCellAddress(@parentAddr, 5)
                     load @depth
                     load @result
                     call TemporalCellSet
@@ -342,16 +227,10 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
                     load @depth
                     inc
                     call TemporalStateSetDepth
-                    load @state
-                    push 1
-                    call TemporalStateSetPhase
+                    call TemporalStateSetPhase(@state, 1)
                 else
-                    load @state
-                    load @depth
-                    call TemporalStateSetDepth
-                    load @state
-                    push 3
-                    call TemporalStateSetPhase
+                    call TemporalStateSetDepth(@state, @depth)
+                    call TemporalStateSetPhase(@state, 3)
                 end
             end
         end
@@ -371,22 +250,14 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
             add
             return
         end
-        load @ledger
-        load @ordinal
-        call TemporalLedgerRow
+        call TemporalLedgerRow(@ledger, @ordinal)
         return
     }
 
     func TemporalWriteActivationProjection(t_uint64 rowAddr,t_uint64 ordinal,t_uint64 fnIndex) -> t_void
     {
-        load @rowAddr
-        push 9
-        load @ordinal
-        call TemporalCellSet
-        load @rowAddr
-        push 10
-        load @fnIndex
-        call TemporalCellSet
+        call TemporalCellSet(@rowAddr, 9, @ordinal)
+        call TemporalCellSet(@rowAddr, 10, @fnIndex)
         return
     }
 }

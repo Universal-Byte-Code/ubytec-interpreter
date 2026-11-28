@@ -214,7 +214,7 @@
                 },
                 {
                     "name": "keyword.stack.ubytec",
-                    "match": "\\b(?i)(push|pop|dup|swap|rot|over|nip|drop|2dup|2swap|2rot|2over|pick|roll)\\b"
+                    "match": "\\b(?i)(push|pop|dup|swap|rot|over|nip|drop|2dup|2swap|2rot|2over|pick|roll|push16|drop16|pick16|roll16)\\b"
                 },
                 {
                     "name": "keyword.operator.arithmetic.ubytec",
