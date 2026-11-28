@@ -200,7 +200,7 @@ namespace Ubytec.Language.AST
                     currToken.Source.Equals("while", StringComparison.OrdinalIgnoreCase)) &&
                     ScalarExpressions.IsCondition(currLine.Skip(1));
                 bool selectorLine = statementKeyword == "switch" && SWITCH.HasSelector(tail);
-                for (int i = 1; !conditionLine && !selectorLine && !dynamicInitializer && i + 1 < currLine.Count; i++)
+                for (int i = 1; !conditionLine && !selectorLine && !dynamicInitializer && statementKeyword != "call" && i + 1 < currLine.Count; i++)
                 {
                     if (currLine[i].Source is not ("-" or "+") || !currLine[i + 1].Scopes.Helper.IsNumericInt) continue;
                     var sign = currLine[i];

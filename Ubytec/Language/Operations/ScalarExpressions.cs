@@ -29,6 +29,32 @@ internal static class ScalarExpressions
             (body.Length == 1 && body[0].Source.Length != 0 && char.IsAsciiDigit(body[0].Source[0]));
     }
 
+    // TextMate tokens describe highlighting, not necessarily lexical atoms.
+    // Isolate structural delimiters while retaining their source coordinates.
+    internal static SyntaxToken[] SplitGroupingTokens(SyntaxToken[] tokens)
+    {
+        var result = new List<SyntaxToken>();
+        foreach (var token in tokens)
+        {
+            int start = 0;
+            for (int i = 0; i < token.Source.Length; i++)
+            {
+                if (token.Source[i] is not ('(' or ')' or ',')) continue;
+                if (i > start)
+                    result.Add(new SyntaxToken(token.Source[start..i], token.Line,
+                        token.StartColumn + start, token.StartColumn + i, [.. token.Scopes.DataSource]));
+                result.Add(new SyntaxToken(token.Source[i..(i + 1)], token.Line,
+                    token.StartColumn + i, token.StartColumn + i + 1, [.. token.Scopes.DataSource]));
+                start = i + 1;
+            }
+            if (start == 0) result.Add(token);
+            else if (start < token.Source.Length)
+                result.Add(new SyntaxToken(token.Source[start..], token.Line,
+                    token.StartColumn + start, token.EndColumn, [.. token.Scopes.DataSource]));
+        }
+        return [.. result];
+    }
+
     internal static ScalarExpressionFragment Parse(SyntaxToken[] tokens)
     {
         if (tokens.Length == 0) throw Invalid("Empty scalar expression.");

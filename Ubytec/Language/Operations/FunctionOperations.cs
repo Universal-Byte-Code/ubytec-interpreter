@@ -26,6 +26,7 @@ public static class FunctionOperations
         public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
         {
             StackCode.Validate(nameof(CALL), variables, operands, 0);
+            tokens = ScalarExpressions.SplitGroupingTokens(tokens);
             if (tokens.Length == 2) return new CALL(FunctionCode.Identifier(tokens[1].Source));
             if (tokens.Length < 4 || tokens[2].Source != "(" || tokens[^1].Source != ")")
                 throw new SyntaxException(0xBAD065, "CALL expects a callable name or a parenthesized argument list.");

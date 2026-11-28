@@ -63,35 +63,10 @@ public static partial class HighLevelParser
         LocalContext? localCtx = null;
         GlobalContext? globalCtx = null;
 
-        /* duplicate-context flags */
-        bool seenLocal = false;
-        bool seenGlobal = false;
-
-        /* scan until matching '}' */
         while (!LookAhead(toks, i, MetaBlock, "}"))
         {
             if (toks.Length <= i) throw new FormatException("Module body is missing its closing brace.");
-            /* global { … } (max 1) */
-            if (IsContextBlock(toks, i, "global"))
-            {
-                if (seenGlobal)
-                    _errors.Add(new ParseError(toks[i].Line, "global",
-                        "Only one global-context block is allowed per module."));
-                globalCtx  = ParseGlobal(toks, ref i);
-                seenGlobal = true;
-                continue;
-            }
-
-            /* local { … } (max 1) */
-            if (IsContextBlock(toks, i, "local"))
-            {
-                if (seenLocal)
-                    _errors.Add(new ParseError(toks[i].Line, "local",
-                        "Only one local-context block is allowed per module."));
-                localCtx  = ParseLocal(toks, ref i);
-                seenLocal = true;
-                continue;
-            }
+            if (TryReadContext(toks, ref i, ref localCtx, ref globalCtx)) continue;
 
             if (TryConsumeDeclarationPrefix(toks, ref i, "func", out var funcMods))
             { funcs.Add(ParseFunc(toks, ref i, funcMods)); continue; }
@@ -117,8 +92,13 @@ public static partial class HighLevelParser
             if (TryConsumeDeclarationPrefix(toks, ref i, "field", out var fieldMods))
             { fields.Add(ParseField(toks, ref i, fieldMods)); continue; }
 
-            if (LookAhead(toks, i, KeywordControl, "module"))
+            int modulePrefix = i;
+            _ = ParseModifierFlags(toks, ref modulePrefix);
+            if (LookAhead(toks, modulePrefix, KeywordControl, "module"))
             { subMods.Add(ParseModuleInternal(toks, ref i)); continue; }
+
+            if (TryBeginTypedDeclaration(toks, ref i, out var propertyMods))
+            { props.Add(ParseProperty(toks, ref i, propertyMods)); continue; }
 
             i++;   // skip comments / whitespace / unknown
         }
@@ -141,62 +121,84 @@ public static partial class HighLevelParser
 
     /*──────────────────────  GLOBAL / LOCAL  ─────────────────────*/
 
-    private static GlobalContext ParseGlobal(SyntaxToken[] t, ref int i)
+    // Context cardinality is syntax, not a different declaration grammar.
+    private sealed class ContextMembers
     {
-        Consume(t, ref i, StorageModifier, "global");
-        Consume(t, ref i, MetaBlock, "{");
-
-        var fields = new List<Field>();
-        var props = new List<Property>();
-        var funcs = new List<Func>();
-        var actions = new List<Action>();
-
-        while (!LookAhead(t, i, MetaBlock, "}"))
-        {
-            if (TryConsumeDeclarationPrefix(t, ref i, "field", out var fieldMods))
-            { fields.Add(ParseField(t, ref i, fieldMods)); continue; }
-
-            if (TryConsumeDeclarationPrefix(t, ref i, "func", out var funcMods))
-            { funcs.Add(ParseFunc(t, ref i, funcMods)); continue; }
-
-            if (TryConsumeDeclarationPrefix(t, ref i, "action", out var actionMods))
-            { actions.Add(ParseAction(t, ref i, actionMods)); continue; }
-
-            if (TryBeginTypedDeclaration(t, ref i, out var propertyMods))
-            { props.Add(ParseProperty(t, ref i, propertyMods)); continue; }
-
-            i++;
-        }
-        Consume(t, ref i, MetaBlock, "}");
-        return new GlobalContext([.. fields], [.. props], [.. funcs], [.. actions], Guid.NewGuid());
+        internal List<Field> Fields { get; } = [];
+        internal List<Property> Properties { get; } = [];
+        internal List<Variable> Variables { get; } = [];
+        internal List<Func> Functions { get; } = [];
+        internal List<Action> Actions { get; } = [];
     }
 
-    private static LocalContext ParseLocal(SyntaxToken[] t, ref int i)
+    private static ContextMembers ParseContext(SyntaxToken[] t, ref int i, string keyword)
     {
-        Consume(t, ref i, StorageModifier, "local");
-        Consume(t, ref i, MetaBlock, "{");
-
-        var vars = new List<Variable>();
-        var funcs = new List<Func>();
-        var acts = new List<Action>();
-
-        while (!LookAhead(t, i, MetaBlock, "}"))
+        var introducer = Consume(t, ref i, StorageModifier, keyword);
+        bool local = keyword == "local";
+        bool grouped = LookAhead(t, i, MetaBlock, "{");
+        if (grouped) Consume(t, ref i, MetaBlock, "{");
+        var members = new ContextMembers();
+        while (true)
         {
-            if (i >= t.Length) throw new FormatException("Local context has no closing brace.");
+            SkipTrivia(t, ref i);
+            if (grouped && LookAhead(t, i, MetaBlock, "}"))
+            {
+                Consume(t, ref i, MetaBlock, "}");
+                break;
+            }
+            if (i >= t.Length)
+                throw new FormatException($"Unclosed or missing {keyword} context declaration.");
+            if (grouped && LookAhead(t, i, PunctuationSemicolon, ";"))
+            {
+                Consume(t, ref i, PunctuationSemicolon, ";");
+                continue;
+            }
 
-            if (TryConsumeDeclarationPrefix(t, ref i, "func", out var funcMods))
-            { funcs.Add(ParseFunc(t, ref i, funcMods)); continue; }
-
-            if (TryConsumeDeclarationPrefix(t, ref i, "action", out var actionMods))
-            { acts.Add(ParseAction(t, ref i, actionMods)); continue; }
-
-            if (TryBeginTypedDeclaration(t, ref i, out var variableMods))
-            { vars.Add(ParseVariable(t, ref i, variableMods)); continue; }
-
-            i++;
+            if (!local && TryConsumeDeclarationPrefix(t, ref i, "field", out var fieldMods))
+                members.Fields.Add(ParseField(t, ref i, fieldMods));
+            else if (TryConsumeDeclarationPrefix(t, ref i, "func", out var funcMods))
+                members.Functions.Add(ParseFunc(t, ref i, funcMods));
+            else if (TryConsumeDeclarationPrefix(t, ref i, "action", out var actionMods))
+                members.Actions.Add(ParseAction(t, ref i, actionMods));
+            else if (TryBeginTypedDeclaration(t, ref i, out var typedMods))
+            {
+                if (local) members.Variables.Add(ParseVariable(t, ref i, typedMods));
+                else members.Properties.Add(ParseProperty(t, ref i, typedMods));
+            }
+            else
+                throw new FormatException($"Invalid declaration '{t[i].Source}' in {keyword} context (line {t[i].Line + 1}).");
+            if (!grouped) break;
         }
-        Consume(t, ref i, MetaBlock, "}");
-        return new LocalContext([.. vars], [.. funcs], [.. acts], Guid.NewGuid());
+        if (LookAhead(t, i, PunctuationSemicolon, ";"))
+            Consume(t, ref i, PunctuationSemicolon, ";");
+        return members;
+    }
+
+    private static bool TryReadContext(SyntaxToken[] t, ref int i,
+        ref LocalContext? localContext, ref GlobalContext? globalContext, bool allowGlobal = true)
+    {
+        if (IsContextDeclaration(t, i, "local"))
+        {
+            var members = ParseContext(t, ref i, "local");
+            localContext = new LocalContext(
+                [.. localContext?.Variables ?? [], .. members.Variables],
+                [.. localContext?.Functions ?? [], .. members.Functions],
+                [.. localContext?.Actions ?? [], .. members.Actions],
+                localContext?.ID ?? Guid.NewGuid());
+            return true;
+        }
+        if (allowGlobal && IsContextDeclaration(t, i, "global"))
+        {
+            var members = ParseContext(t, ref i, "global");
+            globalContext = new GlobalContext(
+                [.. globalContext?.Fields ?? [], .. members.Fields],
+                [.. globalContext?.Properties ?? [], .. members.Properties],
+                [.. globalContext?.Functions ?? [], .. members.Functions],
+                [.. globalContext?.Actions ?? [], .. members.Actions],
+                globalContext?.ID ?? Guid.NewGuid());
+            return true;
+        }
+        return false;
     }
 
     /*──────────────────────  SINGLE-LINE DECLS  ───────────────────*/
@@ -244,6 +246,7 @@ public static partial class HighLevelParser
 
             while (!LookAhead(t, i, MetaBlock, "}"))
             {
+                if (i >= t.Length) throw new FormatException("Property body is missing its closing brace.");
                 /* only ‘func …’ is allowed inside a property body
                    and the function name must be get / set / init           */
                 if (TryConsumeDeclarationPrefix(t, ref i, "func", out var accessorMods))
@@ -348,14 +351,10 @@ public static partial class HighLevelParser
         LocalContext? localCtx = null;
         GlobalContext? globalCtx = null;
 
-        if (IsContextBlock(t, i, "local"))
-            localCtx = ParseLocal(t, ref i);
-        else if (IsContextBlock(t, i, "global"))
-            globalCtx = ParseGlobal(t, ref i);
-
-        /* scan until ‘}’                                                           */
         while (!LookAhead(t, i, MetaBlock, "}"))
         {
+            if (i >= t.Length) throw new FormatException("Class body is missing its closing brace.");
+            if (TryReadContext(t, ref i, ref localCtx, ref globalCtx)) continue;
             if (TryConsumeDeclarationPrefix(t, ref i, "field", out var fieldMods))
             { fields.Add(ParseField(t, ref i, fieldMods)); continue; }
 
@@ -480,26 +479,13 @@ public static partial class HighLevelParser
         var funcs = new List<Func>();
         var actions = new List<Action>();
 
-        /* optional leading local / global blocks (may appear in any order, once each) */
         LocalContext? locals = null;
         GlobalContext? globals = null;
 
-        bool doneLocals = false;
-        bool doneGlobals = false;
-        while (true)
-        {
-            if (!doneLocals && IsContextBlock(t, i, "local"))
-            { locals  = ParseLocal(t, ref i); doneLocals  = true; continue; }
-
-            if (!doneGlobals && IsContextBlock(t, i, "global"))
-            { globals = ParseGlobal(t, ref i); doneGlobals = true; continue; }
-
-            break;
-        }
-
-        /* 4.  scan members until ‘}’ */
         while (!LookAhead(t, i, MetaBlock, "}"))
         {
+            if (i >= t.Length) throw new FormatException("Struct body is missing its closing brace.");
+            if (TryReadContext(t, ref i, ref locals, ref globals)) continue;
             if (TryConsumeDeclarationPrefix(t, ref i, "field", out var fieldMods))
             { fields.Add(ParseField(t, ref i, fieldMods)); continue; }
 
@@ -542,6 +528,7 @@ public static partial class HighLevelParser
 
         while (!LookAhead(t, i, MetaBlock, "}"))
         {
+            if (i >= t.Length) throw new FormatException("Interface body is missing its closing brace.");
             /* ── function signature: must NOT have a body ───────────────────────── */
             if (TryConsumeDeclarationPrefix(t, ref i, "func", out var funcMods))
             {
@@ -636,18 +623,14 @@ public static partial class HighLevelParser
         {
             Consume(t, ref i, MetaBlock, "{");
 
-            /* optional leading local / global ctx inside the record */
-            if (IsContextBlock(t, i, "local"))
-                localCtx = ParseLocal(t, ref i);
-            else if (IsContextBlock(t, i, "global"))
-                globalCtx = ParseGlobal(t, ref i);
-
             var propsList = new List<Property>();
             var funcsList = new List<Func>();
             var actsList = new List<Action>();
 
             while (!LookAhead(t, i, MetaBlock, "}"))
             {
+                if (i >= t.Length) throw new FormatException("Record body is missing its closing brace.");
+                if (TryReadContext(t, ref i, ref localCtx, ref globalCtx)) continue;
                 if (TryConsumeDeclarationPrefix(t, ref i, "func", out var funcMods))
                 { funcsList.Add(ParseFunc(t, ref i, funcMods)); continue; }
 
@@ -693,21 +676,23 @@ public static partial class HighLevelParser
     /*──────────────────────────  HELPERS  ─────────────────────────*/
 
     /// <summary>
-    /// Returns true only for a local/global context introducer followed by a block.
-    /// This keeps <c>global func ...</c> and <c>local field ...</c> available as
-    /// declaration modifiers instead of misclassifying them as context blocks.
+    /// A leading context keyword owns either a braced group or one admissible
+    /// declaration. Other uses of local/global remain declaration modifiers.
     /// </summary>
-    private static bool IsContextBlock(SyntaxToken[] t, int i, string keyword)
+    private static bool IsContextDeclaration(SyntaxToken[] t, int i, string keyword)
     {
-        var cursor = i;
-        SkipTrivia(t, ref cursor);
-        if (cursor >= t.Length ||
-            !t[cursor].Scopes.DataSource.Contains(StorageModifier) ||
-            !t[cursor].Source.Equals(keyword, StringComparison.OrdinalIgnoreCase))
+        SkipTrivia(t, ref i);
+        if (i >= t.Length || !t[i].Scopes.DataSource.Contains(StorageModifier) ||
+            !t[i].Source.Equals(keyword, StringComparison.OrdinalIgnoreCase))
             return false;
-
-        cursor++;
-        return LookAhead(t, cursor, MetaBlock, "{");
+        i++;
+        if (LookAhead(t, i, MetaBlock, "{")) return true;
+        int cursor = i;
+        if (TryConsumeDeclarationPrefix(t, ref cursor, "func", out _) ||
+            TryConsumeDeclarationPrefix(t, ref cursor, "action", out _) ||
+            keyword == "global" && TryConsumeDeclarationPrefix(t, ref cursor, "field", out _))
+            return true;
+        return TryBeginTypedDeclaration(t, ref cursor, out _);
     }
 
     /// <summary>
@@ -812,39 +797,12 @@ public static partial class HighLevelParser
 
         int bodyStart = i;
 
-        /* ── optional  local { … }  right after the opening brace ───────── */
-        if (IsContextBlock(t, i, "local"))
-        {
-            extractedLocals = ParseLocal(t, ref i);
-
-            /* optional semicolon after the local block                       */
-            if (LookAhead(t, i, PunctuationSemicolon, ";"))
-                Consume(t, ref i, PunctuationSemicolon, ";");
-
-            SkipTrivia(t, ref i);                           // skip EOL / spaces
-            bodyStart = i;                                  // real body starts here
-        }
-
-        else if (LookAhead(t, i, StorageModifier, "local"))
-        {
-            // The single-declaration form is equivalent to local { T name literal }.
-            var local = Consume(t, ref i, StorageModifier, "local");
-            int end = i;
-            while (end < t.Length && t[end].Line == local.Line && t[end].Source is not (";" or "}")) end++;
-            var declaration = t[i..end];
-            int cursor = 0;
-            if (!TryBeginTypedDeclaration(declaration, ref cursor, out var modifiers))
-                throw new FormatException("Expected a typed local declaration.");
-            var variable = ParseVariable(declaration, ref cursor, modifiers);
-            SkipTrivia(declaration, ref cursor);
-            if (cursor != declaration.Length)
-                throw new FormatException("Single local context expects exactly one declaration with a literal initializer.");
-            extractedLocals = new LocalContext([variable], [], [], Guid.NewGuid());
-            i = end;
-            if (i < t.Length && t[i].Source == ";") i++;
+        // Callable frames accept the same local context syntax, with no global
+        // storage context. All leading declarations form one logical context.
+        GlobalContext? unusedGlobal = null;
+        while (TryReadContext(t, ref i, ref extractedLocals, ref unusedGlobal, allowGlobal: false))
             SkipTrivia(t, ref i);
-            bodyStart = i;
-        }
+        bodyStart = i;
 
         /* 2. seek the matching ‘}’ of the outer body                         */
         int depth = 1;

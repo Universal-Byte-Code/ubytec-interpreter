@@ -44,7 +44,13 @@ extension family, architecture or module-linking feature.
   callable with parenthesized arguments, evaluated left to right.
   SWITCH accepts a named or parenthesized selector expression; a bare
   numeric operand retains its existing control-label meaning.
-  A leading local T name literal is equivalent to a one-variable local context.
+  A leading local/global context introducer takes either one admissible
+  declaration or a braced group. Repeated context declarations in one owner
+  accumulate into the same context; duplicate member names remain invalid.
+  Modules, classes, structs and records use the same grammar, and callable
+  frames accept leading local contexts only. A context keyword at the start
+  of an admissible declaration denotes a context; in a declaration modifier
+  sequence (e.g. public global func), it retains its modifier meaning.
   ^ is right-associative
   exponentiation by squaring in the 64-bit modular cell domain (unsigned
   exponent, including 0^0 = 1). Object expression semantics remain reserved.

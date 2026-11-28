@@ -1071,6 +1071,9 @@ public static class IndexedExecutableFormat
             result.Add(operation.OpCode);
         }
 
+        // POP has source-only expression metadata, but its lowered binary
+        // instruction is still operand-free. Never infer that from AST fields.
+        result.Add(StackOperations.POP.OP);
         result.Remove(RETURN.OP);
         result.Remove(VAR_OPCODE);
         result.Remove(StackOperations.PUSH.OP);
