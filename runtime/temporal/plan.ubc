@@ -229,107 +229,107 @@ module (name:"temporal_plan",version:"0.1",author:"Ubytec")
                         load @target
                         store @next
                     else
-                    load @op
-                    push 4
-                    eq
-                    load @op
-                    push 12
-                    eq
-                    or
-                    if
-                        if @depth == 0
-                            push 0
-                            return
-                        end
-                        load @depth
-                        dec
-                        store @depth
-                        // Conditional false edge; true edge is enqueued below.
-                        load @plan
-                        load @work
-                        load @length
-                        load @tail
-                        load @target
-                        load @depth
-                        call TemporalPlanEdge
-                        store @tail
-                        if @tail == 0
-                            push 0
-                            return
-                        end
-                        load @tail
-                        dec
-                        store @tail
-                    else
                         load @op
-                        push 5
+                        push 4
                         eq
                         load @op
-                        push 6
-                        eq
-                        or
-                        load @op
-                        push 7
-                        eq
-                        or
-                        load @op
-                        push 8
+                        push 12
                         eq
                         or
                         if
+                            if @depth == 0
+                                push 0
+                                return
+                            end
+                            load @depth
+                            dec
+                            store @depth
+                            // Conditional false edge; true edge is enqueued below.
+                            load @plan
+                            load @work
+                            load @length
+                            load @tail
                             load @target
-                            store @next
+                            load @depth
+                            call TemporalPlanEdge
+                            store @tail
+                            if @tail == 0
+                                push 0
+                                return
+                            end
+                            load @tail
+                            dec
+                            store @tail
                         else
                             load @op
-                            push 1
+                            push 5
                             eq
                             load @op
-                            push 2
+                            push 6
                             eq
                             or
                             load @op
-                            push 3
+                            push 7
+                            eq
+                            or
+                            load @op
+                            push 8
                             eq
                             or
                             if
+                                load @target
+                                store @next
                             else
                                 load @op
-                                push 17
+                                push 1
                                 eq
                                 load @op
-                                push 14
+                                push 2
+                                eq
+                                or
+                                load @op
+                                push 3
                                 eq
                                 or
                                 if
-                                    load @depth
-                                    inc
-                                    store @depth
-                                    load @depth
-                                    load @capacity
-                                    ugt
-                                    if
-                                        push 0
-                                        return
-                                    end
                                 else
                                     load @op
-                                    load @row
-                                    call TemporalPlanOperand
-                                    load @depth
-                                    load @capacity
-                                    call TemporalPrivateDepth
-                                    store @shape
-                                    if @shape == 0
-                                        push 0
-                                        return
+                                    push 17
+                                    eq
+                                    load @op
+                                    push 14
+                                    eq
+                                    or
+                                    if
+                                        load @depth
+                                        inc
+                                        store @depth
+                                        load @depth
+                                        load @capacity
+                                        ugt
+                                        if
+                                            push 0
+                                            return
+                                        end
+                                    else
+                                        load @op
+                                        load @row
+                                        call TemporalPlanOperand
+                                        load @depth
+                                        load @capacity
+                                        call TemporalPrivateDepth
+                                        store @shape
+                                        if @shape == 0
+                                            push 0
+                                            return
+                                        end
+                                        load @shape
+                                        dec
+                                        store @depth
                                     end
-                                    load @shape
-                                    dec
-                                    store @depth
                                 end
                             end
                         end
-                    end
                     end
                     load @plan
                     load @work
