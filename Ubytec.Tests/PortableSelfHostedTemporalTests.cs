@@ -203,6 +203,31 @@ public sealed class PortableSelfHostedTemporalTests
             Reject(changed);
         }
 
+        byte[] bindings = Image("local { t_int16 x 1 t_int16 y 2 }\nload @x\nload @y\nadd\nstore @x\nload @x\nreturn");
+        int start = Find(bindings, 0x0016);
+        var bindingSites = PortableBinaryVerifier.IdentifyInstructions(bindings, 32);
+        int[] varSites = bindingSites.Select(s => checked(start + (int)s.InstructionOffset))
+            .Where(offset => bindings[offset] == 0x10).ToArray();
+        Assert.Equal(2, varSites.Length);
+        int loadSite = bindingSites.Select(s => checked(start + (int)s.InstructionOffset))
+            .First(offset => bindings[offset] == 0x50);
+        int storeSite = bindingSites.Select(s => checked(start + (int)s.InstructionOffset))
+            .First(offset => bindings[offset] == 0x51);
+        changed = bindings.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(changed.AsSpan(varSites[0] + 1), uint.MaxValue); Reject(changed);
+        changed = bindings.ToArray();
+        changed.AsSpan(varSites[0] + 1, 4).CopyTo(changed.AsSpan(varSites[1] + 1, 4)); Reject(changed);
+        changed = bindings.ToArray();
+        changed.AsSpan(varSites[0], 13).Fill(0x01); Reject(changed); // no declaration for x
+        changed = bindings.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(changed.AsSpan(loadSite + 2), 2); Reject(changed);
+        changed = bindings.ToArray();
+        changed[storeSite + 1] = 1; Reject(changed); // raw typed memory is not a binding
+        changed = bindings.ToArray();
+        uint localType = BinaryPrimitives.ReadUInt32LittleEndian(changed.AsSpan(Find(changed, 0x0012) + 28));
+        int typeFlags = checked(Find(changed, 0x0011) + 4 + 25 * (int)localType + 1);
+        BinaryPrimitives.WriteUInt32LittleEndian(changed.AsSpan(typeFlags), 1536); Reject(changed);
+
         static int Find(byte[] image, ushort kind)
         {
             int cursor = 12;

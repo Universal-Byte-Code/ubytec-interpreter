@@ -9,6 +9,7 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
         {
             t_uint64 localsCount 0 t_uint64 i 0 t_uint64 count 0
             t_uint64 row 0 t_uint64 op 0 t_uint64 bindIndex 0 t_uint64 primitive 0
+            t_uint64 marks 0 t_uint64 markAddr 0
         }
         if @functions != 0
             load @functions
@@ -45,6 +46,33 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
         load @plan
         call TemporalPlanCount
         store @count
+        // Reuse the not-yet-populated u16 work queue for declaration marks.
+        // Each local must have exactly one static VAR, hence locals <= N.
+        load @localsCount
+        load @count
+        ugt
+        if
+            push 0
+            return
+        end
+        load @plan
+        load @count
+        call TemporalPlanRow
+        store @marks
+        push 0
+        store @i
+        while @i < @localsCount
+            load @marks
+            load @i
+            push 2
+            mul
+            add
+            push 0
+            store t_uint16
+            load @i
+            inc
+            store @i
+        end
         push 0
         store @i
         while @i < @count
@@ -86,12 +114,64 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
                     push 0
                     return
                 end
-                if @op != 16
+                if @op == 16
+                    load @marks
+                    load @bindIndex
+                    push 2
+                    mul
+                    add
+                    store @markAddr
+                    load @markAddr
+                    load t_uint16
+                    if
+                        push 0
+                        return
+                    end
+                    load @markAddr
+                    push 1
+                    store t_uint16
+                else
+                    if @op == 81
+                        load @types
+                        load @functions
+                        load @bindIndex
+                        call TemporalBindingTypeIndex
+                        push 25
+                        mul
+                        push 5
+                        add
+                        add
+                        load t_uint32
+                        push 1536
+                        and
+                        if
+                            push 0
+                            return
+                        end
+                    end
                     load @row
                     load @primitive
                     dec
                     call TemporalPlanSetOperand
                 end
+            end
+            load @i
+            inc
+            store @i
+        end
+        push 0
+        store @i
+        while @i < @localsCount
+            load @marks
+            load @i
+            push 2
+            mul
+            add
+            load t_uint16
+            if
+            else
+                push 0
+                return
             end
             load @i
             inc
@@ -106,13 +186,21 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
         load @types
         load @functions
         load @bindIndex
+        call TemporalBindingTypeIndex
+        push 0
+        call TemporalResolveBlockType
+        return
+    }
+
+    func TemporalBindingTypeIndex(t_uint64 functions,t_uint64 bindIndex) -> t_uint64
+    {
+        load @functions
+        load @bindIndex
         push 4
         mul
         push 28
         add
         call TemporalReadU32
-        push 0
-        call TemporalResolveBlockType
         return
     }
 
