@@ -208,7 +208,10 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
     // value is reserved, and CLEAR never reaches this region.
     func TemporalResetBindings(t_uint64 baseAddr,t_uint64 size) -> t_void
     {
-        local { t_uint64 i 0 }
+        local
+        {
+            t_uint64 i 0
+        }
         while @i < @size
             load @baseAddr
             load @i
