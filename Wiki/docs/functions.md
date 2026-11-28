@@ -48,6 +48,26 @@ result type; an explicit return t_int64 must match it. Non-void functions requir
 a RETURN on all paths supported by the structural return checker. Void functions
 may fall through.
 
+## Designations and evaluation
+
+A symbol names an entity, not its storage address. Member and index selectors
+compose a designation: `buffer.items[2]` designates a component of a binding.
+The `@` prefix requests evaluation of the complete selected path:
+`@buffer.items[2]` reads that component's value. Evaluation does not imply
+conversion to an address or to an eight-byte integer. The currently executable
+expression subset produces integer cells; a bare designation is not implicitly
+read as an integer and aggregate values are not yet executable as a whole.
+
+Assignment and increment/decrement consume a writable designation, so
+`x = 42`, `x++` and their existing `@x = 42`, `@x++` spellings resolve the
+same target. An assignment produces the stored value; postfix mutation produces
+the preceding value. The optional `@` in named LOAD/STORE remains a legacy
+instruction spelling, not a second evaluation of the operand.
+
+Designations are recognized independently of the scalar backend, but passing,
+returning or comparing designations as first-class identity values still needs
+a representation and lifetime contract. No address escape is implied.
+
 ## Frame and value model
 
 Every argument and local slot occupies eight bytes. The last argument is at

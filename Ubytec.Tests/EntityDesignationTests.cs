@@ -1,0 +1,65 @@
+using Ubytec.Language.Exceptions;
+using Ubytec.Language.Operations;
+using Ubytec.Language.Syntax.ExpressionFragments;
+using Ubytec.Language.Syntax.Model;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+using Xunit;
+
+namespace Ubytec.Tests;
+
+public class EntityDesignationTests
+{
+    private static ScalarExpressionFragment Parse(string source) =>
+        ScalarExpressions.Parse([new SyntaxToken(source, 1, 0, source.Length, [])]);
+
+    [Theory]
+    [InlineData("buffer", false)]
+    [InlineData("@buffer", true)]
+    [InlineData("buffer.items[Next()].value", false)]
+    [InlineData("@buffer.items[Next()].value", true)]
+    public void DesignationAndEvaluationAreIndependentOfPath(string source, bool evaluated)
+    {
+        Assert.True(EntityDesignation.TryResolve(Parse(source), out var designation));
+        Assert.Equal("buffer", designation.RootName);
+        Assert.Equal(evaluated, designation.Evaluated);
+        var root = designation.Path;
+        while (root.Operator is "member" or "index") root = root.Operands[0];
+        Assert.Equal("symbol", root.Operator);
+        Assert.Equal("buffer", root.Value);
+        Assert.Equal(new[] { "buffer" }, ScalarExpressions.References(Parse(source)).ToArray());
+    }
+
+    [Theory]
+    [InlineData("buffer")]
+    [InlineData("buffer.items[2]")]
+    [InlineData("buffer + 1")]
+    public void DesignationIsNotImplicitlyEvaluatedAsAnInteger(string source)
+    {
+        var error = Assert.Throws<SyntaxException>(() => ScalarExpressions.EmitValue(
+            Parse(source), null, _ => throw new InvalidOperationException(),
+            _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException(),
+            _ => throw new InvalidOperationException(), _ => throw new InvalidOperationException()));
+        Assert.Contains("designation is not a scalar value", error.Message);
+    }
+
+    [Theory]
+    [InlineData("x = 42")]
+    [InlineData("@x = 42")]
+    public void MutationConsumesDesignation(string source)
+    {
+        var operations = new List<string>();
+        ScalarExpressions.EmitValue(Parse(source), null, _ => PrimitiveType.Int64,
+            v => operations.Add($"push:{v}"), n => operations.Add($"load:{n}"),
+            n => operations.Add($"store:{n}"), _ => throw new InvalidOperationException());
+        Assert.Equal(new[] { "push:42", "store:x", "load:x" }, operations);
+    }
+
+    [Fact]
+    public void SourceStatementUsesDesignationWithoutAtPrefix()
+    {
+        const string source = "module (name:\"designation\",version:\"0.1\",author:\"Ubytec\")\n{\nfunc Main() -> t_int64\n{\nt_int64 x 0\nx = 41\nx++\nreturn @x\n}\n}";
+        var compiled = Ubytec.Language.AST.SourceCompiler.Compile(source);
+        Assert.Equal(42L, Assert.Single(NativeStack.Run(
+            $"call {compiled.GetFunctionLabel("Main")}\n  push rax", 1, compiled.Assembly)));
+    }
+}

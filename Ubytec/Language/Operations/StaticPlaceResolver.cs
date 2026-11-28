@@ -37,10 +37,9 @@ internal sealed class StaticPlaceResolver(
 
     private Path Walk(ScalarExpressionFragment node, Action<ScalarExpressionFragment> evaluate)
     {
-        if (node.Operator == "value" && node.Operands.Length == 0 &&
-            node.Value is { } name && name.StartsWith('@'))
+        if (EntityDesignation.TryRoot(node, out string name, out _))
         {
-            var root = resolveRoot(FunctionCode.Identifier(name));
+            var root = resolveRoot(name);
             if (root.Layout.Size > long.MaxValue)
                 throw Invalid("Inline region exceeds the supported signed address extent.");
             return new(root.Layout, root.Address, root.ReadOnly || IsReadOnly(root.Layout));

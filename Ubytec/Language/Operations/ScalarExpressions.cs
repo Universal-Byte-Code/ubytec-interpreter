@@ -33,6 +33,9 @@ internal static class ScalarExpressions
         if (body.Length == 2 && body[0].Source is "+" or "-" &&
             body[1].Source.Length > 0 && char.IsAsciiDigit(body[1].Source[0])) return bareLiteral;
         if (body.Any(t => t.Source is "true" or "false")) return bareLiteral;
+        if (body.Length == 1 && Regex.IsMatch(body[0].Source, @"\A[A-Za-z_]\w*\z") &&
+            !ScalarLiterals.IsInteger(body[0].Source)) return true;
+        if (Regex.IsMatch(string.Join(" ", body.Select(t => t.Source)), @"\A[A-Za-z_]\w*\s*[.\[]")) return true;
         return bareLiteral && body.Length == 1 && body[0].Source.Length > 0 &&
             (char.IsAsciiDigit(body[0].Source[0]) || body[0].Source.StartsWith('-') ||
              ScalarLiterals.IsCharacter(body[0].Source));
@@ -134,7 +137,10 @@ internal static class ScalarExpressions
             else if (char.IsAsciiLetter(first[0]) || first[0] == '_')
             {
                 string name = FunctionCode.Identifier(first);
-                if (Peek() != "(") throw Invalid($"Expected '(' after callable '{name}'.");
+                if (Peek() != "(")
+                    left = Node("symbol", name, start);
+                else
+                {
                 cursor++;
                 var arguments = new List<ScalarExpressionFragment>();
                 if (Peek() != ")")
@@ -149,6 +155,7 @@ internal static class ScalarExpressions
                 if (Peek() != ")") throw Invalid($"Unclosed argument list for '{name}'.");
                 cursor++;
                 left = Node("call", name, start, [.. arguments]);
+                }
             }
             else throw Invalid($"Unexpected scalar operand '{first}'.");
 
@@ -226,8 +233,8 @@ internal static class ScalarExpressions
 
     internal static IEnumerable<string> References(ScalarExpressionFragment node)
     {
-        if (node.Operator == "value" && node.Value is { } v && v.StartsWith('@'))
-            yield return FunctionCode.Identifier(v);
+        if (EntityDesignation.TryRoot(node, out string name, out _))
+            yield return name;
         foreach (var child in node.Operands)
             foreach (string name in References(child))
                 yield return name;
@@ -255,17 +262,20 @@ internal static class ScalarExpressions
                 yield return Signature(name).Result.Type;
                 yield break;
             }
-            if (node.Operator is "member" or "index")
+            if (IsMutation(node))
             {
+                yield return ResolvePlace(node.Operands[0]).Type.Type;
+                yield break;
+            }
+            if (EntityDesignation.TryResolve(node, out var designation))
+            {
+                if (!designation.Evaluated) throw Invalid("A designation is not a scalar value; use '@' to evaluate it.");
                 yield return ResolvePlace(node).Type.Type;
                 yield break;
             }
-            if (node.Operator == "value" && node.Value is { } v)
-            {
-                if (v.StartsWith('@')) yield return bindingType(FunctionCode.Identifier(v));
-                else if (ScalarLiterals.ExplicitIntegerType(v) is { } explicitLiteralType)
-                    yield return explicitLiteralType;
-            }
+            if (node.Operator == "value" && node.Value is { } v &&
+                ScalarLiterals.ExplicitIntegerType(v) is { } explicitLiteralType)
+                yield return explicitLiteralType;
             foreach (var child in node.Operands)
                 foreach (var operandType in ValueTypes(child))
                     yield return operandType;
@@ -281,17 +291,17 @@ internal static class ScalarExpressions
         void Normalize() { push(0); emit(ComparisonOperations.NEQ.OP); }
         ScalarPlace ResolvePlace(ScalarExpressionFragment node)
         {
-            if (node.Operator is "member" or "index")
+            if (!EntityDesignation.TryResolve(node, out var designation))
+                throw Invalid("Expression requires an addressable scalar location.");
+            if (designation.Path.Operator is "member" or "index")
             {
-                var place = resolveAggregate?.Invoke(node, Value)
+                var place = resolveAggregate?.Invoke(designation.Path, Value)
                     ?? throw Invalid("Aggregate access requires an executable aggregate layout.");
                 if (!FunctionCode.IsCellType(place.Type))
                     throw Invalid("Location requires a scalar cell type.");
                 return place;
             }
-            if (node.Operator != "value" || node.Value is not { } v || !v.StartsWith('@'))
-                throw Invalid("Expression requires an addressable scalar location.");
-            string name = FunctionCode.Identifier(v);
+            string name = designation.RootName;
             var primitive = bindingType(name);
             if (!FunctionCode.IsCellType(new UType(primitive)))
                 throw Invalid("Location requires a scalar binding.");
@@ -343,18 +353,21 @@ internal static class ScalarExpressions
         }
         void Value(ScalarExpressionFragment node)
         {
-            if (node.Operator == "value")
+            if (EntityDesignation.TryResolve(node, out var designation))
             {
-                if (node.Operands.Length != 0 || node.Value is not { } v) throw Invalid("Invalid scalar leaf.");
-                if (v.StartsWith('@')) ReadPlace(node);
-                else push(unchecked((ulong)FunctionCode.InitialValue(new UType(PrimitiveType.Int64), v)));
-                return;
-            }
-            if (node.Operator is "member" or "index")
-            {
+                if (!designation.Evaluated)
+                    throw Invalid("A designation is not a scalar value; use '@' to evaluate it.");
                 ReadPlace(node);
                 return;
             }
+            if (node.Operator == "value")
+            {
+                if (node.Operands.Length != 0 || node.Value is not { } v) throw Invalid("Invalid scalar leaf.");
+                push(unchecked((ulong)FunctionCode.InitialValue(new UType(PrimitiveType.Int64), v)));
+                return;
+            }
+            if (node.Operator is "member" or "index" or "symbol")
+                throw Invalid("Unsupported designation path.");
             if (node.Operator == "call")
             {
                 if (node.Value is not { } rawName) throw Invalid("Missing expression callable name.");
