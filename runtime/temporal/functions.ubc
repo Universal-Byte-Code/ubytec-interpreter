@@ -110,7 +110,14 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
                 push 0
                 return
             end
-            if @i == 0 && @primitive != 12
+            load @i
+            push 0
+            eq
+            load @primitive
+            push 12
+            neq
+            and
+            if
                 push 0
                 return
             end

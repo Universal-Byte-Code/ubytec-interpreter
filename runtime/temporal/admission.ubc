@@ -350,7 +350,14 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 4
             call TemporalReadU32
             store @args
-            if @i == 0 && @args != 0
+            load @i
+            push 0
+            eq
+            load @args
+            push 0
+            neq
+            and
+            if
                 push 0
                 return
             end

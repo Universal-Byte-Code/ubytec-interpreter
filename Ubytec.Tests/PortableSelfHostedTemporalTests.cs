@@ -436,7 +436,7 @@ public sealed class PortableSelfHostedTemporalTests
     public void ModuleAdmissionBuildsSeparatePlansAndResolvesForwardAndRecursiveCalls(bool fault)
     {
         string leaf = fault ? "trap" : "push 42\nreturn";
-        var compiled = SourceCompiler.Compile($"""
+        var compiled = SourceCompiler.Compile("""
             module (name:"temporal-calls",version:"0.1",author:"Ubytec")
             {
                 func Main() -> t_int64 {
@@ -449,7 +449,7 @@ public sealed class PortableSelfHostedTemporalTests
                 }
                 func Recur(t_int64 n) -> t_int64 {
                     if @n <= 0
-                        {{leaf}}
+                        LEAF_BODY
                     end
                     load @n
                     dec
@@ -457,7 +457,7 @@ public sealed class PortableSelfHostedTemporalTests
                     return
                 }
             }
-            """, emitProcessEntryPoint: false);
+            """.Replace("LEAF_BODY", leaf, StringComparison.Ordinal), emitProcessEntryPoint: false);
         byte[] image = PortableModuleFormat.Encode(compiled.Module, contractManifest: null,
             includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
             executionProfile: PortableExecutionProfile.DirectOnly);
