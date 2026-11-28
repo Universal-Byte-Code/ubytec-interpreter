@@ -59,6 +59,11 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("block\npush 42\nend\nreturn", 1, 1)]
     [InlineData("loop\nloop\nbreak\nend\nbreak\nend\npush 42\nreturn", 2, 2)]
     [InlineData("push 0\nwhile\nnop\npush 0\nend\npush 42\nreturn", 3, 1)]
+    [InlineData("push 2\nswitch\nbranch 1\npush 7\nend\nbranch 2\npush 42\nend\ndefault\npush 9\nend\nreturn", 1, 2)]
+    [InlineData("push 3\nswitch\nbranch 1\npush 7\nend\ndefault\npush 42\nend\nreturn", 1, 2)]
+    [InlineData("push 42\npush 3\nswitch\nbranch 1\nnop\nend\nend\nreturn", 1, 2)]
+    [InlineData("push 42\npush 1\nswitch\nbranch 1\nbreak\nend\nend\nreturn", 1, 2)]
+    [InlineData("default\nreturn", 1, 2)]
     public void NativeUbytecSchedulerMatchesManagedLedger(string body, int quantum, int contexts)
     {
         byte[] image = Image(body);
@@ -132,6 +137,10 @@ public sealed class PortableSelfHostedTemporalTests
         // published for a malformed scope or inconsistent reachable join.
         byte[][] invalid =
         [
+            [0x0a, 0,0,0,0,0,0,0,0, 0x00], // BRANCH outside SWITCH
+            [0x11, 1, 1, 0x0b, 0x01, 0x06, 0x00], // body before case
+            [0x11, 1, 1, 0x0b, 0x0e, 0x0e, 0x06, 0x00], // duplicate DEFAULT
+            [0x11, 1, 1, 0x0b, 0x0a, 1, 2], // truncated case literal
             [0x06],                                  // unmatched END
             [0x03, 0x00],                            // unterminated LOOP
             [0x05, 0x00],                            // ELSE outside IF

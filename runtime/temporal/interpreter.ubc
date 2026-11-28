@@ -9,6 +9,7 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
             t_uint64 pc 0 t_uint64 depth 0 t_uint64 fuel 0 t_uint64 phase 0
             t_uint64 site 0 t_uint64 charged 0 t_uint64 op 0 t_uint64 operand 0
             t_uint64 row 0 t_uint64 target 0 t_uint64 shape 0 t_uint64 status 0
+            t_uint64 selector 0 t_uint64 link 0 t_uint64 caseRow 0
         }
         if @quantum == 0
             push 6
@@ -206,6 +207,41 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     call TemporalSaveBoundary
                     return
                 end
+                branch 11
+                    // SWITCH: selection markers are dispatch metadata, not attempts.
+                    load @cells
+                    load @depth
+                    call TemporalCondition
+                    store @selector
+                    load @depth
+                    dec
+                    store @depth
+                    load @target
+                    store @pc
+                    load @row
+                    call TemporalPlanElseLink
+                    store @link
+                    while @link != 0
+                        load @plan
+                        load @link
+                        dec
+                        call TemporalPlanRow
+                        store @caseRow
+                        load @caseRow
+                        call TemporalPlanOperand
+                        load @selector
+                        eq
+                        if
+                            load @caseRow
+                            call TemporalPlanNext
+                            store @pc
+                            break
+                        end
+                        load @caseRow
+                        call TemporalPlanElseLink
+                        store @link
+                    end
+                end
                 branch 12
                     // WHILE
                     load @cells
@@ -218,6 +254,16 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     end
                     load @depth
                     dec
+                    store @depth
+                end
+                branch 14
+                    // DEFAULT outside a directly enclosing SWITCH pushes one.
+                    load @cells
+                    load @depth
+                    push 1
+                    call TemporalCellSet
+                    load @depth
+                    inc
                     store @depth
                 end
                 branch 17

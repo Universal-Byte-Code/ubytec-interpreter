@@ -94,7 +94,7 @@ public sealed class PortableTemporalScalarReferenceTests
         Assert.Equal((ulong)fuel, outcome.Trace.Single(e => e.Kind == PortableScalarBoundaryKind.Return).Fuel);
         var native = PortableX64Backend.Compile(image);
         Assert.Equal(expected, Assert.Single(NativeStack.Run(
-            $"call {native.GetFunctionLabel(0)}\\npush rax", 1, native.Assembly)));
+            $"call {native.GetFunctionLabel(0)}\npush rax", 1, native.Assembly)));
     }
 
     [Fact]

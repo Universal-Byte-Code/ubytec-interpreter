@@ -33,6 +33,64 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
             load @row
             call TemporalPlanOperand
             store @idx
+            // A directly enclosing SWITCH has only case markers before DEFAULT.
+            // Link case records in source order. Target is the unmatched path;
+            // ElseLink is first case, Operand is the last case during admission.
+            if @top != 0
+                load @plan
+                load @top
+                dec
+                call TemporalPlanRow
+                store @scope
+                load @scope
+                call TemporalPlanOpcode
+                store @kind
+                if @kind == 11
+                    load @scope
+                    call TemporalPlanTarget
+                    load @scope
+                    call TemporalPlanNext
+                    eq
+                    if
+                        load @op
+                        push 10
+                        eq
+                        load @op
+                        push 14
+                        eq
+                        or
+                        load @op
+                        push 6
+                        eq
+                        or
+                        if
+                        else
+                            push 0
+                            return
+                        end
+                    end
+                end
+            end
+            load @op
+            push 10
+            eq
+            load @op
+            push 14
+            eq
+            or
+            if
+                load @plan
+                load @top
+                load @row
+                load @site
+                load @op
+                call TemporalLinkCase
+                store @op
+                if @op == 0
+                    push 0
+                    return
+                end
+            end
             load @op
             push 2
             eq
@@ -46,6 +104,14 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
             or
             load @op
             push 12
+            eq
+            or
+            load @op
+            push 10
+            eq
+            or
+            load @op
+            push 11
             eq
             or
             if
@@ -109,6 +175,25 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                         load @site
                         inc
                         call TemporalPlanSetExit
+                        if @kind == 10
+                            // Resolve BRANCH END against its owning SWITCH later.
+                            load @row
+                            load @top
+                            call TemporalPlanSetParentLink
+                        end
+                        if @kind == 11
+                            load @scope
+                            call TemporalPlanTarget
+                            load @scope
+                            call TemporalPlanNext
+                            eq
+                            if
+                                load @scope
+                                load @site
+                                inc
+                                call TemporalPlanSetTarget
+                            end
+                        end
                         if @kind == 3
                             load @row
                             load @scope
@@ -180,6 +265,14 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                                 push 12
                                 eq
                                 or
+                                load @kind
+                                push 11
+                                eq
+                                load @op
+                                push 7
+                                eq
+                                and
+                                or
                                 if
                                     if @ordinal == 0
                                         break
@@ -224,6 +317,14 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                             push 17
                             eq
                             or
+                            load @op
+                            push 14
+                            eq
+                            or
+                            load @op
+                            push 270
+                            eq
+                            or
                             if
                             else
                                 // Reject unsupported private forms even on unreachable paths.
@@ -257,6 +358,85 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
         return
     }
 
+    // Returns normalized opcode (270 is a non-executed contextual DEFAULT).
+    // Zero denotes malformed placement. Standalone DEFAULT remains opcode 14.
+    func TemporalLinkCase(t_uint64 plan,t_uint64 top,t_uint64 row,t_uint64 site,t_uint64 op) -> t_uint64
+    {
+        local
+        {
+            t_uint64 selection 0 t_uint64 last 0
+        }
+        if @top == 0
+            if @op == 14
+                push 14
+                return
+            end
+            push 0
+            return
+        end
+        load @plan
+        load @top
+        dec
+        call TemporalPlanRow
+        store @selection
+        load @selection
+        call TemporalPlanOpcode
+        push 11
+        neq
+        if
+            if @op == 14
+                push 14
+                return
+            end
+            push 0
+            return
+        end
+        load @selection
+        call TemporalPlanTarget
+        load @selection
+        call TemporalPlanNext
+        neq
+        if
+            // Neither BRANCH nor a second DEFAULT may follow contextual DEFAULT.
+            push 0
+            return
+        end
+        if @op == 14
+            load @selection
+            load @site
+            inc
+            call TemporalPlanSetTarget
+            load @row
+            push 270
+            call TemporalPlanSetOpcode
+            push 270
+            return
+        end
+        load @selection
+        call TemporalPlanOperand
+        store @last
+        if @last == 0
+            load @selection
+            load @site
+            inc
+            call TemporalPlanSetElseLink
+        else
+            load @plan
+            load @last
+            dec
+            call TemporalPlanRow
+            load @site
+            inc
+            call TemporalPlanSetElseLink
+        end
+        load @selection
+        load @site
+        inc
+        call TemporalPlanSetOperand
+        push 10
+        return
+    }
+
     func TemporalResolveBreaks(t_uint64 length,t_uint64 plan) -> t_uint64
     {
         local
@@ -274,7 +454,19 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
             load @row
             call TemporalPlanOpcode
             store @op
-            if @op == 7
+            load @op
+            push 7
+            eq
+            load @op
+            push 6
+            eq
+            load @row
+            call TemporalPlanParentLink
+            push 0
+            neq
+            and
+            or
+            if
                 load @plan
                 load @row
                 call TemporalPlanParentLink
@@ -335,7 +527,14 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                     load @scope
                     call TemporalPlanOpcode
                     store @kind
-                    if @kind == 12
+                    load @kind
+                    push 12
+                    eq
+                    load @kind
+                    push 11
+                    eq
+                    or
+                    if
                         if @op == 7
                             load @shape
                             dec

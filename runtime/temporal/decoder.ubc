@@ -198,6 +198,27 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                     add
                     store @pc
                 end
+                if @op == 10
+                    load @length
+                    load @pc
+                    sub
+                    push 8
+                    ult
+                    if
+                        push 0
+                        return
+                    end
+                    load @code
+                    load @pc
+                    add
+                    push 8
+                    call TemporalReadImmediate
+                    store @idx
+                    load @pc
+                    push 8
+                    add
+                    store @pc
+                end
                 load @op
                 push 7
                 eq

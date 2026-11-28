@@ -132,6 +132,7 @@ module (name:"temporal_plan",version:"0.1",author:"Ubytec")
         {
             t_uint64 work 0 t_uint64 row 0 t_uint64 head 0 t_uint64 tail 0
             t_uint64 site 0 t_uint64 op 0 t_uint64 next 0 t_uint64 target 0 t_uint64 depth 0 t_uint64 shape 0
+            t_uint64 link 0 t_uint64 caseRow 0
         }
         // Reachability and exact stack-depth dataflow. Each site is queued at most once.
         load @plan
@@ -186,6 +187,48 @@ module (name:"temporal_plan",version:"0.1",author:"Ubytec")
             else
                 if @op == 0
                 else
+                    // SWITCH consumes the selector; every case and the unmatched
+                    // path must agree on reachable joins. Markers are never executed.
+                    if @op == 11
+                        if @depth == 0
+                            push 0
+                            return
+                        end
+                        load @depth
+                        dec
+                        store @depth
+                        load @row
+                        call TemporalPlanElseLink
+                        store @link
+                        while @link != 0
+                            load @plan
+                            load @link
+                            dec
+                            call TemporalPlanRow
+                            store @caseRow
+                            load @plan
+                            load @work
+                            load @length
+                            load @tail
+                            load @caseRow
+                            call TemporalPlanNext
+                            load @depth
+                            call TemporalPlanEdge
+                            store @tail
+                            if @tail == 0
+                                push 0
+                                return
+                            end
+                            load @tail
+                            dec
+                            store @tail
+                            load @caseRow
+                            call TemporalPlanElseLink
+                            store @link
+                        end
+                        load @target
+                        store @next
+                    else
                     load @op
                     push 4
                     eq
@@ -250,7 +293,14 @@ module (name:"temporal_plan",version:"0.1",author:"Ubytec")
                             or
                             if
                             else
-                                if @op == 17
+                                load @op
+                                push 17
+                                eq
+                                load @op
+                                push 14
+                                eq
+                                or
+                                if
                                     load @depth
                                     inc
                                     store @depth
@@ -279,6 +329,7 @@ module (name:"temporal_plan",version:"0.1",author:"Ubytec")
                                 end
                             end
                         end
+                    end
                     end
                     load @plan
                     load @work
