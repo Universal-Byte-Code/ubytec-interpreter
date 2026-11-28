@@ -107,7 +107,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             var expected = PortableTemporalScalarReference.Run(image, [0, 0], quantum: quantum);
             Assert.All(expected.Results, actual => Assert.Equal(expectedResult is int result ? (ulong?)result : null, actual));
-            ulong[] rows = RunNative(image, 2, quantum, 128, module: true);
+            ulong[] rows = RunNative(image, 2, quantum, 512, module: true);
             Assert.Equal(2 + expected.Trace.Count, rows.Length / 9);
             for (int i = 0; i < expected.Trace.Count; i++)
             {
@@ -151,6 +151,26 @@ public sealed class PortableSelfHostedTemporalTests
     public void NamedLogicalConditionsMatchNativeAndPortableLedger(string body, int expected)
     {
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
+    }
+
+    [Theory]
+    [InlineData("&&", 1, false, 7)]
+    [InlineData("&&", 0, true, 42)]
+    [InlineData("||", 0, false, 42)]
+    [InlineData("||", 1, true, 42)]
+    public void PortableLogicalConditionSkipsUnneededBindingReads(string op, int a, bool readsB, int result)
+    {
+        byte[] image = Image($"t_int64 a {a}\nt_int64 b 1\nif @a == 0 {op} @b != 0\npush 42\nelse\npush 7\nend\nreturn");
+        var code = PortableBinaryCodec.Decode(image).Executable!.Functions[0].Instructions;
+        var sites = PortableBinaryVerifier.IdentifyInstructions(image, 4096, PortableExecutionProfile.DirectOnly)
+            .Where(site => site.FunctionIndex == 0).ToArray();
+        Assert.Equal(code.Count, sites.Length);
+        uint offset = Assert.Single(code.Select((instruction, index) => (instruction, index))
+            .Where(pair => pair.instruction is PortableMemoryInstruction { OpCode: 0x50, BindingIndex: 1 })
+            .Select(pair => sites[pair.index].InstructionOffset));
+        var outcome = PortableTemporalScalarReference.Run(image, [0], quantum: 1);
+        Assert.Equal((ulong)result, Assert.Single(outcome.Results));
+        Assert.Equal(readsB, outcome.Trace.Any(boundary => boundary.Occurrence?.InstructionOffset == offset));
     }
 
     [Fact]
