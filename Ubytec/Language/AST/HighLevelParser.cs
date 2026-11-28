@@ -788,7 +788,20 @@ public static partial class HighLevelParser
         if (LookAhead(t, i, OperatorInlineReturn, "=>"))
         {
             Consume(t, ref i, OperatorInlineReturn, "=>");
-            SkipTrivia(t, ref i);                               // ← NEW
+            SkipTrivia(t, ref i);
+            if (!LookAhead(t, i, MetaBlock, "{"))
+            {
+                int first = i;
+                int line = i < t.Length ? t[i].Line : -1;
+                while (i < t.Length && t[i].Line == line && t[i].Source is not (";" or "}")) i++;
+                var expressionTokens = t[first..i].Where(token => !string.IsNullOrWhiteSpace(token.Source) &&
+                    !token.Scopes.DataSource.Any(scope => scope.StartsWith("comment."))).ToArray();
+                var expression = Ubytec.Language.Operations.ScalarExpressions.Parse(expressionTokens);
+                var (inlineTree, _) = ASTCompiler.CompileSyntax(
+                    [new Ubytec.Language.Operations.CoreOperations.RETURN { Expression = expression }], expressionTokens);
+                if (i < t.Length && t[i].Source == ";") i++;
+                return inlineTree.RootSentence;
+            }
         }
         else if (!LookAhead(t, i, MetaBlock, "{")) /* 0. body absent → declaration‑only */
             return null;

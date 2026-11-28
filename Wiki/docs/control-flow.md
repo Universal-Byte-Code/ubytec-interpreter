@@ -37,7 +37,10 @@ extension family, architecture or module-linking feature.
   PUSH accepts named or grouped expressions and RETURN accepts a result expression.
   Assignment (=) writes a named binding and yields its canonical stored value;
   prefix and postfix ++/-- yield the new and old value respectively.
-  Standalone mutation statements discard the result. ^ is right-associative
+  Standalone mutation statements discard the result. Inline declarations
+  accept an expression initializer (e.g. t_int64 result = @a * @b);
+  expression-bodied functions may use => followed by a result expression.
+  ^ is right-associative
   exponentiation by squaring in the 64-bit modular cell domain (unsigned
   exponent, including 0^0 = 1). Object expression semantics remain reserved.
 - BLOCK without a declared type preserves its body stack effects. A typed BLOCK

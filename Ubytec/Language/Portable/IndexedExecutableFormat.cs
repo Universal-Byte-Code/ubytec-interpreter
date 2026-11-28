@@ -594,6 +594,16 @@ public static class IndexedExecutableFormat
                 WriteUInt64(stream, unchecked((ulong)FunctionCode.InitialValue(
                     declaration.Variable.Type,
                     declaration.Variable.Value)));
+                if (declaration.Expression is { } initializer)
+                {
+                    EncodeScalar(stream, initializer, null, callable);
+                    EncodeMemory(stream, MemoryOperations.STORE.OP, declaration.Variable.Name, null, callable);
+                }
+                return;
+
+            case StackOperations.POP { Expression: { } discarded }:
+                EncodeScalar(stream, discarded, null, callable);
+                stream.WriteByte(StackOperations.POP.OP);
                 return;
 
             case StackOperations.PUSH { Expression: { } expression }:

@@ -36,6 +36,9 @@ namespace Ubytec.Language.Operations
         /// <summary>Emits POP on the 64-bit evaluation stack.</summary>
         public readonly record struct POP : IOpCode, IOpCodeFactory
         {
+            /// <summary>Source-only expression whose result is discarded.</summary>
+            [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+            public ScalarExpressionFragment? Expression { get; init; }
             /// <summary>Encoded opcode byte.</summary>
             public const byte OP = 0x12;
             /// <inheritdoc/>
@@ -49,7 +52,8 @@ namespace Ubytec.Language.Operations
             }
 
             /// <inheritdoc/>
-            public string Compile(CompilationScopes scopes) => "add rsp, 8";
+            public string Compile(CompilationScopes scopes) =>
+                (Expression is { } expression ? ScalarExpressions.CompileNative(expression, null, scopes) : "") + "\n  add rsp, 8";
         }
 
         /// <summary>Emits DUP on the 64-bit evaluation stack.</summary>

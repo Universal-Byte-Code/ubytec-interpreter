@@ -166,9 +166,9 @@ namespace Ubytec.Language.AST
                 y = lineEnd - 1;
                 // Preserve PUSH's legacy literal/byte-list syntax. Rich expressions
                 // use the same parser as IF/WHILE and retain the source fragment.
-                string keyword = currToken.Source.ToLowerInvariant();
+                string statementKeyword = currToken.Source.ToLowerInvariant();
                 var tail = currLine.Skip(1).ToArray();
-                bool richPush = keyword == "push" && tail.Length != 0 &&
+                bool richPush = statementKeyword == "push" && tail.Length != 0 &&
                     (tail.Any(t => t.Source.Contains('@') || t.Source.Contains('(') ||
                         t.Source.Contains(')') || t.Source is "!" or "++" or "--" or "^" or "=" or "*" or "/" or "%" or "&" or "&&" or "||" or "<<" or ">>" or "<<<" or ">>>" or "==" or "!=" or "<" or ">" or "<=" or ">=") ||
                         tail.Length > 2 && tail.Any(t => t.Source is "+" or "-"));
@@ -177,26 +177,29 @@ namespace Ubytec.Language.AST
                     opCodes.Add(new PUSH([]) { Expression = ScalarExpressions.Parse(tail) });
                     continue;
                 }
-                if (keyword == "return" && tail.Length != 0 &&
+                if (statementKeyword == "return" && tail.Length != 0 &&
                     !tail[0].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
                 {
                     opCodes.Add(new RETURN { Expression = ScalarExpressions.Parse(tail) });
                     continue;
                 }
-                if (keyword.StartsWith('@') || keyword is "++" or "--" || keyword.StartsWith("++") || keyword.StartsWith("--"))
+                if (statementKeyword.StartsWith('@') || statementKeyword is "++" or "--" || statementKeyword.StartsWith("++") || statementKeyword.StartsWith("--"))
                 {
                     var expression = ScalarExpressions.Parse([.. currLine]);
                     if (!ScalarExpressions.IsMutation(expression))
                         throw new SyntaxException(0xBAD08C, "Only mutation expressions may be standalone statements.");
-                    opCodes.Add(new PUSH([]) { Expression = expression });
-                    opCodes.Add(new POP());
+                    opCodes.Add(new POP { Expression = expression });
                     continue;
                 }
                 // TextMate separates unary signs from decimal literals.
+                bool dynamicInitializer = currToken.Scopes.Helper.IsStorageType && currLine.Count >= 3 &&
+                    (currLine[2].Source == "=" || currLine.Skip(2).Any(t => t.Source.Contains('@') ||
+                        t.Source.Contains('(') || t.Source.Contains(')')) ||
+                        currLine.Count > 4 || currLine.Count == 4 && currLine[2].Source is not ("+" or "-"));
                 bool conditionLine = (currToken.Source.Equals("if", StringComparison.OrdinalIgnoreCase) ||
                     currToken.Source.Equals("while", StringComparison.OrdinalIgnoreCase)) &&
                     ScalarExpressions.IsCondition(currLine.Skip(1));
-                for (int i = 1; !conditionLine && i + 1 < currLine.Count; i++)
+                for (int i = 1; !conditionLine && !dynamicInitializer && i + 1 < currLine.Count; i++)
                 {
                     if (currLine[i].Source is not ("-" or "+") || !currLine[i + 1].Scopes.Helper.IsNumericInt) continue;
                     var sign = currLine[i];
@@ -208,10 +211,14 @@ namespace Ubytec.Language.AST
 
                 if (currToken.Scopes.Helper.IsStorageType)
                 {
-                    var labelToken = currLine[1];
-                    if (currLine.Count is < 2 or > 3)
+                    if (currLine.Count < 2 || (!dynamicInitializer && currLine.Count > 3))
                         throw new SyntaxException(0xBAD06A, "Variable declaration expects a type, name, and optional initializer.");
-                    var valueToken = currLine.Count == 3 ? currLine[2] : null;
+                    var labelToken = currLine[1];
+                    var valueToken = !dynamicInitializer && currLine.Count == 3 ? currLine[2] : null;
+                    ScalarExpressionFragment? initializer = dynamicInitializer
+                        ? ScalarExpressions.Parse(currLine.Skip(currLine[2].Source == "=" ? 3 : 2).ToArray()) : null;
+                    if (initializer is not null && ScalarExpressions.References(initializer).Contains(labelToken.Source, StringComparer.Ordinal))
+                        throw new SyntaxException(0xBAD06A, "A binding cannot reference itself in its initializer.");
 
                     var typeModifiers = TypeModifiers.None;
 
@@ -267,7 +274,7 @@ namespace Ubytec.Language.AST
                         Tokens = [.. currLine]
                     };
 
-                    var varOp = new VAR(variableFragment);
+                    var varOp = new VAR(variableFragment) { Expression = initializer };
 
                     if (currentBlock is not null)
                         MergeVariables(currentBlock, varOp);

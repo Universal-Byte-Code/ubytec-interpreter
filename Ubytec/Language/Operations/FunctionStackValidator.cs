@@ -211,6 +211,7 @@ internal static class FunctionStackValidator
                 (int required, int delta) = op switch
                 {
                     NULL or DEFAULT or StackOperations.PUSH => (0, 1),
+                    StackOperations.POP { Expression: not null } => (0, 0),
                     StackOperations.POP => (1, -1),
                     StackOperations.DUP => (1, 1),
                     StackOperations.SWAP => (2, 0),

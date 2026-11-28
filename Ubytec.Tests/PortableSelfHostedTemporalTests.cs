@@ -187,6 +187,7 @@ public sealed class PortableSelfHostedTemporalTests
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
 
     [Theory]
+    [InlineData("t_int64 a 6\nt_int64 b 7\nt_int64 c = @a * @b\nreturn @c", 42)]
     [InlineData("t_int64 a 6\nt_int64 b 7\npush (@a * @b)\nreturn", 42)]
     [InlineData("t_int64 a 1\n@a = 40\n++@a\n@a++\nreturn @a", 42)]
     [InlineData("t_int64 a 3\npush @a++\npush ++@a\nadd\nreturn", 8)]

@@ -4,6 +4,7 @@ using Ubytec.Language.Operations.Interfaces;
 using Ubytec.Language.Exceptions;
 using Ubytec.Language.HighLevel;
 using Ubytec.Language.Syntax.Model;
+using Ubytec.Language.Syntax.ExpressionFragments;
 using Ubytec.Language.Syntax.Scopes;
 using Ubytec.Language.Syntax.Scopes.Contexts;
 using Ubytec.Language.Syntax.TypeSystem;
@@ -69,7 +70,8 @@ internal static class FunctionEmitter
             ValidateCurrentBody(definition!, locals, returnType, scopes);
             // Existing optimizers do not model checked block boundaries or their input floors.
             bool contracted = Instructions(definition!).Any(op => op is BLOCK { InputTypes: not null } ||
-                op is StackOperations.PUSH { Expression: not null } or RETURN { Expression: not null } ||
+                op is StackOperations.PUSH { Expression: not null } or StackOperations.POP { Expression: not null }
+                    or RETURN { Expression: not null } or VAR { Expression: not null } ||
                 op is IF { Condition: { } ifCondition } && Rich(ifCondition.Syntaxes) ||
                 op is WHILE { Condition: { } whileCondition } && Rich(whileCondition.Syntaxes));
             static bool Rich(IEnumerable<Ubytec.Language.Syntax.Interfaces.IUbytecExpressionFragment> fragments) =>
@@ -197,6 +199,35 @@ internal static class FunctionEmitter
 
         foreach (IOpCode operation in Instructions(definition))
         {
+            // Validate scalar lowering (including names, mutations and types) on
+            // the semantic-only path as well as the native and indexed paths.
+            void Check(ScalarExpressionFragment scalar, UType? type = null) =>
+                ScalarExpressions.EmitValue(scalar, type, name => scopes.ResolveSymbol(name).Type.Type,
+                    _ => {}, name => { _ = scopes.ResolveSymbol(name); },
+                    name =>
+                    {
+                        var binding = scopes.ResolveSymbol(name);
+                        if (binding.ReadOnly)
+                            throw new SyntaxException(0xBAD064, $"Cannot store to readonly symbol '{name}'.");
+                    }, _ => {});
+            void CheckFragments(IEnumerable<Ubytec.Language.Syntax.Interfaces.IUbytecExpressionFragment> fragments, UType? type)
+            {
+                foreach (var fragment in fragments)
+                    if (fragment is ScalarExpressionFragment scalar) Check(scalar, type);
+                    else if (fragment is DisjunctionExpressionFragment disjunction)
+                        foreach (var alternative in disjunction.Alternatives) CheckFragments(alternative, type);
+            }
+            if (operation is StackOperations.PUSH { Expression: { } pushed }) Check(pushed);
+            if (operation is StackOperations.POP { Expression: { } discarded }) Check(discarded);
+            if (operation is RETURN { Expression: { } returned }) Check(returned);
+            if (operation is VAR { Expression: { } initialized } variable)
+            {
+                if (scopes.ResolveSymbol(variable.Variable.Name).ReadOnly)
+                    throw new SyntaxException(0xBAD064, "Dynamic initialization of readonly bindings is not supported.");
+                Check(initialized);
+            }
+            if (operation is IF { Condition: { } conditional } branch) CheckFragments(conditional.Syntaxes, branch.BlockType);
+            if (operation is WHILE { Condition: { } loopCondition } loop) CheckFragments(loopCondition.Syntaxes, loop.BlockType);
             switch (operation)
             {
                 case VAR declaration:

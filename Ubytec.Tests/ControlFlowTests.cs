@@ -149,6 +149,8 @@ public class ControlFlowTests
         Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source($"t_int64 a 1\nif {condition}\nnop\nend\npush 0\nreturn")));
 
     [Theory]
+    [InlineData("t_int64 a 6\nt_int64 b 7\nt_int64 c = @a * @b\nreturn @c", 42)]
+    [InlineData("t_int64 a 6\nt_int64 b 7\nt_int64 c (@a * @b)\nreturn @c", 42)]
     [InlineData("t_int64 a 6\nt_int64 b 7\npush (@a * @b)\nreturn", 42)]
     [InlineData("t_int64 a 6\nt_int64 b 7\nreturn (@a * @b)", 42)]
     [InlineData("t_int64 a 1\n@a = 40\n++@a\n@a++\nreturn @a", 42)]
@@ -159,6 +161,13 @@ public class ControlFlowTests
     [InlineData("t_int64 a 0\nif true || ++@a\nnop\nend\nreturn @a", 0)]
     public void ScalarValueAndMutationExpressions(string body, int expected) =>
         Assert.Equal(expected, Execute(body));
+
+    [Fact]
+    public void InlineReturnExpressionIntroducesFunctionBody()
+    {
+        var compiled = SourceCompiler.Compile("module (name:\"flow\", version:\"0.1\", author:\"Ubytec\")\n{\nfunc Main() -> t_int64 => 6 * 7;\n}\n");
+        Assert.Equal(42, Assert.Single(NativeStack.Run($"call {compiled.EntryLabel}\npush rax", 1, compiled.Assembly)));
+    }
 
     [Fact]
     public void NamedConditionHandlesFullWidthLiterals() =>
