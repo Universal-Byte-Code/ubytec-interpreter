@@ -100,35 +100,18 @@ namespace Ubytec.Language.HighLevel
 
             DeclarationModifiers.ValidateExclusive(Modifiers, $"Struct '{Name}'");
 
-            foreach (var member in Fields.Cast<object>()
-                .Concat(Properties.Cast<object>())
-                .Concat(Functions.Cast<object>())
-                .Concat(Actions.Cast<object>()))
+            foreach (var member in Fields.Cast<IUbytecContextEntity>()
+                .Concat(Properties.Cast<IUbytecContextEntity>())
+                .Concat(Functions.Cast<IUbytecContextEntity>())
+                .Concat(Actions.Cast<IUbytecContextEntity>()))
             {
-                var memberModifiers = member switch
-                {
-                    Field f => f.Modifiers,
-                    Property p => p.Modifiers,
-                    Func f => f.Modifiers,
-                    Action a => a.Modifiers,
-                    _ => TypeModifiers.None
-                };
-
-                var name = member switch
-                {
-                    Field f => f.Name,
-                    Property p => p.Name,
-                    Func f => f.Name,
-                    Action a => a.Name,
-                    _ => "<unknown>"
-                };
+                var memberModifiers = member.Modifiers;
+                var name = member.Name;
 
                 if (!memberNames.Add(name))
                     throw new Exception($"Duplicate member name '{name}' in struct '{Name}'.");
 
-                if ((memberModifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected |
-                                        TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
-                    throw new Exception($"Member '{name}' cannot have more than one access modifier.");
+                DeclarationModifiers.ValidateExclusive(memberModifiers, $"Member '{name}'");
 
                 if (memberModifiers.HasFlag(TypeModifiers.Abstract))
                     throw new Exception($"Member '{name}' in struct '{Name}' cannot be abstract.");
@@ -142,11 +125,7 @@ namespace Ubytec.Language.HighLevel
                 if (memberModifiers.HasFlag(TypeModifiers.Sealed))
                     throw new Exception($"Member '{name}' in struct '{Name}' cannot be sealed.");
 
-                if (memberModifiers.HasFlag(TypeModifiers.Const) && memberModifiers.HasFlag(TypeModifiers.ReadOnly))
-                    throw new Exception($"Member '{name}' cannot be both const and readonly.");
-
-                if (memberModifiers.HasFlag(TypeModifiers.Global) && memberModifiers.HasFlag(TypeModifiers.Local))
-                    throw new Exception($"Member '{name}' cannot be both global and local.");
+                DeclarationModifiers.ValidateMutability(memberModifiers, $"Member '{name}'");
             }
 
             foreach (var f in Fields) f.Validate();

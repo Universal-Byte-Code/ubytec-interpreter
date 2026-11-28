@@ -67,6 +67,8 @@ public class PortableX64BackendTests
     [Theory]
     [InlineData("push 10\npush 3\nswap\nsub\npush 2\nmul\nreturn", -14L)]
     [InlineData("t_int64 value 5\nload @value\npush 7\nadd\nstore @value\nload @value\nreturn", 12L)]
+    [InlineData("readonly local t_int64 a 19\nlocal t_int64 b 23\nt_int64 c = @a + @b\nreturn @c", 42L)]
+    [InlineData("local readonly t_int64 a 19\nlocal t_int64 b 23\nt_int64 c = @a + @b\nreturn @c", 42L)]
     [InlineData("push 11\npush 22\npush 33\npick 2\nadd\nroll 2\nsub\nreturn", 33L)]
     public void PortableBinaryBackendMatchesSourceForStackAndFrameSemantics(string body, long expected)
     {

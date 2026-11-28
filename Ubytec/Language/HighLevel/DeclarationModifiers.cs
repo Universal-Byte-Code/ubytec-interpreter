@@ -25,10 +25,15 @@ internal static class DeclarationModifiers
         if (Multiple(flags & Storage)) throw new Exception($"{declaration} cannot be both global and local.");
     }
 
+    internal static void ValidateMutability(TypeModifiers flags, string declaration)
+    {
+        if (Multiple(flags & Mutability)) throw new Exception($"{declaration} cannot be both const and readonly.");
+    }
+
     internal static void ValidateFrameBinding(TypeModifiers flags, string declaration, bool argument)
     {
         var invalid = flags & (Visibility | Storage | Dispatch | (argument ? TypeModifiers.Const : TypeModifiers.None));
         if (invalid != 0) throw new Exception($"{declaration} has invalid modifiers: {invalid}");
-        if (Multiple(flags & Mutability)) throw new Exception($"{declaration} cannot be both const and readonly.");
+        ValidateMutability(flags, declaration);
     }
 }

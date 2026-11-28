@@ -59,31 +59,15 @@ namespace Ubytec.Language.HighLevel
 
             DeclarationModifiers.ValidateExclusive(Modifiers, $"Class '{Name}'");
 
-            foreach (var member in Fields.Cast<object>()
-                .Concat(Properties.Cast<object>())
-                .Concat(Functions.Cast<object>())
-                .Concat(Actions.Cast<object>()))
+            foreach (var member in Fields.Cast<IUbytecContextEntity>()
+                .Concat(Properties.Cast<IUbytecContextEntity>())
+                .Concat(Functions.Cast<IUbytecContextEntity>())
+                .Concat(Actions.Cast<IUbytecContextEntity>()))
             {
-                var memberModifiers = member switch
-                {
-                    Field f => f.Modifiers,
-                    Property p => p.Modifiers,
-                    Func f => f.Modifiers,
-                    Action a => a.Modifiers,
-                    _ => TypeModifiers.None
-                };
+                var memberModifiers = member.Modifiers;
+                var name = member.Name;
 
-                var name = member switch
-                {
-                    Field f => f.Name,
-                    Property p => p.Name,
-                    Func f => f.Name,
-                    Action a => a.Name,
-                    _ => "<unknown>"
-                };
-
-                if ((memberModifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected | TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
-                    throw new Exception($"Member '{Name}' cannot have more than one access modifier.");
+                DeclarationModifiers.ValidateExclusive(memberModifiers, $"Member '{name}'");
 
                 if (!memberNames.Add(name))
                     throw new Exception($"Duplicate member name '{name}' in class '{Name}'.");
@@ -104,11 +88,7 @@ namespace Ubytec.Language.HighLevel
                     throw new Exception($"Member '{name}' cannot be override in an abstract class '{Name}' unless it is also virtual.");
                 }
 
-                if (memberModifiers.HasFlag(TypeModifiers.Const) && memberModifiers.HasFlag(TypeModifiers.ReadOnly))
-                    throw new Exception($"Member '{name}' cannot be both const and readonly.");
-
-                if (memberModifiers.HasFlag(TypeModifiers.Global) && memberModifiers.HasFlag(TypeModifiers.Local))
-                    throw new Exception($"Member '{name}' cannot be both global and local.");
+                DeclarationModifiers.ValidateMutability(memberModifiers, $"Member '{name}'");
 
                 if (Modifiers.HasFlag(TypeModifiers.Abstract) &&
                     !memberModifiers.HasFlag(TypeModifiers.Abstract) &&

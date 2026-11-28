@@ -5,7 +5,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.HighLevel
 {
-    public readonly struct Field : IUbytecHighLevelEntity
+    public readonly struct Field : IUbytecContextEntity
     {
         public string Name { get; }
         public object? Value { get; }
@@ -33,8 +33,7 @@ namespace Ubytec.Language.HighLevel
 
             DeclarationModifiers.ValidateExclusive(Modifiers, $"Field '{Name}'");
 
-            if (Modifiers.HasFlag(TypeModifiers.Const) && Modifiers.HasFlag(TypeModifiers.ReadOnly))
-                throw new Exception($"Field '{Name}' cannot be both const and readonly.");
+            DeclarationModifiers.ValidateMutability(Modifiers, $"Field '{Name}'");
         }
 
         public string Compile(CompilationScopes scopes)

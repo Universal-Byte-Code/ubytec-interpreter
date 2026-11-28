@@ -91,6 +91,14 @@ public class FunctionCompilationTests
     }
 
     [Fact]
+    public void NestedCallableCannotCaptureAnEnclosingFrameBinding()
+    {
+        var error = Assert.Throws<SyntaxException>(() => SourceCompiler.CompileSemantic(
+            Module("local t_int64 outer 42\nlocal func Inner() -> t_int64 => @outer;\ncall Inner\nreturn")));
+        Assert.Contains("enclosing frame", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void LocalStorageModifierOrderDoesNotChangeOwnership()
     {
         Assert.Equal(42, Execute(Module("readonly local t_int64 a 42\nreturn @a")));

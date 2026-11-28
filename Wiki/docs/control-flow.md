@@ -101,3 +101,7 @@ executes function machine code in an allocated memory region; it does not prove
 that the compiler emits standalone Windows executables. ARM/RISC-V execution,
 the portable binary container, cross-module linking, typed float/128-bit
 arithmetic and schema interoperability remain separate milestones.
+
+### Binding ownership and lexical lookup
+
+Frame declarations have a shared semantic layout in argument, context-variable and body-VAR order. Native frame offsets and indexed binding indices are backend projections of that layout. `readonly local` and `local readonly` normalize identically. Lexical callable lookup searches enclosing owners nearest first; local storage belongs only to the current activation and enclosing-frame captures are rejected. These rules do not introduce new cross-module or object-member access permissions.
