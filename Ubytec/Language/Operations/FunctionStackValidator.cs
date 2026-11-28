@@ -150,9 +150,11 @@ internal static class FunctionStackValidator
                 }
                 if (op is BRANCH or ELSE)
                     throw new SyntaxException(0xBAD08B, "Branch marker outside its owning control structure.");
-                if (op is RETURN)
+                if (op is RETURN ret)
                 {
-                    Need(result.Type == PrimitiveType.Void ? 0 : 1);
+                    if (ret.Expression is not null && result.Type == PrimitiveType.Void)
+                        throw new SyntaxException(0xBAD073, "Void RETURN cannot have a value expression.");
+                    Need(result.Type == PrimitiveType.Void || ret.Expression is not null ? 0 : 1);
                     state = null;
                     continue;
                 }

@@ -102,7 +102,11 @@ public sealed class PortableSelfHostedTemporalTests
     {
         byte[] image = Image(body);
         byte[] code = PortableModuleFormat.Decode(image).Sections.Single(s => s.Kind == 0x0016).Payload.ToArray();
-        Assert.Empty(RunNative(code, 1, 1, 128, untouched: true)); // TypeIndex needs PMF.
+        var instructions = PortableBinaryCodec.Decode(image).Executable!.Functions[0].Instructions;
+        if (instructions.Any(i => i is PortableVariableInstruction or PortableContractBlockInstruction ||
+            i is PortableMemoryInstruction { Mode: PortableMemoryAccessMode.Binding } ||
+            i is PortableBlockInstruction { ResultTypeIndex: not null }))
+            Assert.Empty(RunNative(code, 1, 1, 128, untouched: true)); // bindings/types need PMF.
         foreach (int quantum in new[] { 1, 3 })
         {
             var expected = PortableTemporalScalarReference.Run(image, [0, 0], quantum: quantum);
@@ -180,6 +184,15 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("t_uint64 a 18446744073709551615\nif @a / 3 == 6148914691236517205 && (@a >>> 63) == 1\npush 42\nelse\npush 7\nend\nreturn", 42)]
     [InlineData("t_int64 i 0\nwhile @i + 1 < 4\nload @i\ninc\nstore @i\nend\nload @i\nreturn", 3)]
     public void ScalarConditionsMatchNativeAndPortableLedger(string body, int expected) =>
+        TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
+
+    [Theory]
+    [InlineData("t_int64 a 6\nt_int64 b 7\npush (@a * @b)\nreturn", 42)]
+    [InlineData("t_int64 a 1\n@a = 40\n++@a\n@a++\nreturn @a", 42)]
+    [InlineData("t_int64 a 3\npush @a++\npush ++@a\nadd\nreturn", 8)]
+    [InlineData("t_int64 a 2\nt_int64 b 3\nreturn (@a ^ @b ^ 2)", 512)]
+    [InlineData("t_int64 a 0\nif true || ++@a\nnop\nend\nreturn @a", 0)]
+    public void ScalarValueExpressionsMatchTemporalLedger(string body, int expected) =>
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
 
     [Fact]

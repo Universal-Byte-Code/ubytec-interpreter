@@ -12,6 +12,9 @@ namespace Ubytec.Language.Operations
         /// <param name="operands">One to eight little-endian payload bytes.</param>
         public readonly record struct PUSH(byte[] operands) : IOpCode, IOpCodeFactory
         {
+            /// <summary>Source-only value expression, lowered to existing opcodes.</summary>
+            [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+            public ScalarExpressionFragment? Expression { get; init; }
             /// <summary>Encoded opcode byte.</summary>
             public const byte OP = 0x11;
             /// <inheritdoc/>
@@ -26,7 +29,8 @@ namespace Ubytec.Language.Operations
             }
 
             /// <inheritdoc/>
-            public string Compile(CompilationScopes scopes) => StackCode.Push(operands);
+            public string Compile(CompilationScopes scopes) => Expression is { } expression
+                ? ScalarExpressions.CompileNative(expression, null, scopes) : StackCode.Push(operands);
         }
 
         /// <summary>Emits POP on the 64-bit evaluation stack.</summary>

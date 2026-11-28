@@ -4,6 +4,7 @@ using Ubytec.Language.Exceptions;
 using Ubytec.Language.Syntax.ExpressionFragments;
 using Ubytec.Language.Syntax.Interfaces;
 using Ubytec.Language.Syntax.Model;
+using Ubytec.Language.Syntax.Scopes;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using static Ubytec.Language.Operations.CoreOperations;
 
@@ -14,7 +15,7 @@ internal static class ScalarExpressions
 {
     // TextMate may split an operator or @ reference into multiple scopes.
     // Rejoin the original adjacent token text, preserving columns and source provenance.
-    private static readonly Regex Lexeme = new(@"\G\s*(?<value>@\s*[A-Za-z_]\w*|0[xX][0-9a-fA-F]+|0[bB][01]+|\d+|true\b|false\b|<<<|>>>|<<|>>|==|!=|<=|>=|&&|\|\||\+\+|--|[()+*/%&!<>-])",
+    private static readonly Regex Lexeme = new(@"\G\s*(?<value>@\s*[A-Za-z_]\w*|0[xX][0-9a-fA-F]+|0[bB][01]+|\d+|true\b|false\b|<<<|>>>|<<|>>|==|!=|<=|>=|&&|\|\||\+\+|--|[()+*/%&!<>=^-])",
         RegexOptions.CultureInvariant);
     private readonly record struct Part(string Text, int Start, int End);
 
@@ -24,7 +25,7 @@ internal static class ScalarExpressions
         if (body.Length != 0 && body[0].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
             body = body[1..];
         return body.Any(t => t.Source.StartsWith('@') || t.Source is "true" or "false" ||
-            t.Source.Any(ch => "@!=<>&|()+*/%-".Contains(ch))) ||
+            t.Source.Any(ch => "@!=<>&|()+*/%^-".Contains(ch))) ||
             (body.Length == 1 && body[0].Source.Length != 0 && char.IsAsciiDigit(body[0].Source[0]));
     }
 
@@ -68,18 +69,18 @@ internal static class ScalarExpressions
             ScalarExpressionFragment left;
             if (first == "(")
             {
-                left = Read(1, depth + 1);
+                left = Read(0, depth + 1);
                 if (Peek() != ")") throw Invalid("Unclosed expression group.");
                 cursor++;
             }
-            else if (first is "+" or "-" or "!")
+            else if (first is "+" or "-" or "!" or "++" or "--")
             {
-                var operand = Read(9, depth + 1);
+                var operand = Read(10, depth + 1);
                 // Preserve the legacy representation of signed decimal literals.
                 left = first == "-" && operand.Operator == "value" &&
                     operand.Value is { } v && v.All(char.IsAsciiDigit)
                     ? Node("value", "-" + v, start)
-                    : Node(first == "+" ? "positive" : first == "-" ? "negative" : "!", null, start, operand);
+                    : Node(first switch { "+" => "positive", "-" => "negative", "++" => "pre++", "--" => "pre--", _ => "!" }, null, start, operand);
             }
             else if (first.StartsWith('@') || first is "true" or "false" || char.IsAsciiDigit(first[0]))
             {
@@ -88,26 +89,33 @@ internal static class ScalarExpressions
             }
             else throw Invalid($"Unexpected scalar operand '{first}'.");
 
-            while (Precedence(Peek()) is int precedence && precedence >= minimum)
+            while (true)
             {
+                if (Peek() is "++" or "--")
+                {
+                    string postfix = parts[cursor++].Text;
+                    left = Node("post" + postfix, null, start, left);
+                    continue;
+                }
+                if (Precedence(Peek()) is not int precedence || precedence < minimum) break;
                 string op = parts[cursor++].Text;
-                var right = Read(precedence + 1, depth + 1);
+                var right = Read(op is "=" or "^" ? precedence : precedence + 1, depth + 1);
                 left = Node(op, null, start, left, right);
             }
             return left;
         }
 
-        var root = Read(1, 0);
+        var root = Read(0, 0);
         if (cursor != parts.Count) throw Invalid($"Unexpected scalar operator '{Peek()}'.");
         return root;
     }
 
     private static int? Precedence(string op) => op switch
     {
-        "||" => 1, "&&" => 2, "&" => 3, "==" or "!=" => 4,
+        "=" => 0, "||" => 1, "&&" => 2, "&" => 3, "==" or "!=" => 4,
         "<" or "<=" or ">" or ">=" => 5,
         "<<" or ">>" or "<<<" or ">>>" => 6,
-        "+" or "-" => 7, "*" or "/" or "%" => 8, _ => null
+        "+" or "-" => 7, "*" or "/" or "%" => 8, "^" => 9, _ => null
     };
 
     // Preserve the original comparison/AND/OR fragment shape for existing
@@ -135,8 +143,12 @@ internal static class ScalarExpressions
                 yield return name;
     }
 
-    internal static void EmitPredicate(ScalarExpressionFragment root, UType? type,
-        Func<string, PrimitiveType> bindingType, Action<ulong> push, Action<string> load, Action<byte> emit)
+    internal static bool IsMutation(ScalarExpressionFragment node) =>
+        node.Operator is "=" or "pre++" or "pre--" or "post++" or "post--";
+
+    internal static void EmitValue(ScalarExpressionFragment root, UType? type,
+        Func<string, PrimitiveType> bindingType, Action<ulong> push, Action<string> load,
+        Action<string> store, Action<byte> emit, bool predicate = false)
     {
         if (type?.Type == PrimitiveType.Default) type = null;
         if (type is { } selected && !FunctionCode.IsCellType(selected))
@@ -150,6 +162,53 @@ internal static class ScalarExpressions
             return types.Any(t => t.IsUnsigned());
         }
         void Normalize() { push(0); emit(ComparisonOperations.NEQ.OP); }
+        string Target(ScalarExpressionFragment node)
+        {
+            if (node.Operator != "value" || node.Value is not { } v || !v.StartsWith('@'))
+                throw Invalid("Mutation requires a named frame binding.");
+            string name = FunctionCode.Identifier(v);
+            if (!FunctionCode.IsCellType(new UType(bindingType(name))))
+                throw Invalid("Mutation requires a scalar binding.");
+            return name;
+        }
+        void Power()
+        {
+            // (base exponent -- result); exponent is a UInt64 cell. Keep
+            // base, exponent, accumulator on the evaluation stack.
+            push(1);
+            emit(LOOP.OP);
+            emit(StackOperations.OVER.OP);
+            push(0);
+            emit(ComparisonOperations.EQ.OP);
+            emit(IF.OP);
+            emit(BREAK.OP);
+            emit(ELSE.OP);
+            emit(END.OP);
+            emit(StackOperations.OVER.OP);
+            push(1);
+            emit(BitwiseOperations.AND.OP);
+            emit(IF.OP);
+            // b e a -> e a b -> e a b b -> e b b a -> e b ab -> b ab e -> b e ab
+            emit(StackOperations.ROT.OP);
+            emit(StackOperations.DUP.OP);
+            emit(StackOperations.ROT.OP);
+            emit(ArithmeticOperations.MUL.OP);
+            emit(StackOperations.ROT.OP);
+            emit(StackOperations.SWAP.OP);
+            emit(ELSE.OP);
+            emit(END.OP);
+            // b e a -> e a b -> e a b*b -> a b*b e -> a b*b (e>>1) -> b*b (e>>1) a
+            emit(StackOperations.ROT.OP);
+            emit(StackOperations.DUP.OP);
+            emit(ArithmeticOperations.MUL.OP);
+            emit(StackOperations.ROT.OP);
+            push(1);
+            emit(BitwiseOperations.LSHR.OP);
+            emit(StackOperations.ROT.OP);
+            emit(END.OP);
+            emit(StackOperations.NIP.OP);
+            emit(StackOperations.NIP.OP);
+        }
         void Value(ScalarExpressionFragment node)
         {
             if (node.Operator == "value")
@@ -157,6 +216,31 @@ internal static class ScalarExpressions
                 if (node.Operands.Length != 0 || node.Value is not { } v) throw Invalid("Invalid scalar leaf.");
                 if (v.StartsWith('@')) load(FunctionCode.Identifier(v));
                 else push(unchecked((ulong)FunctionCode.InitialValue(new UType(PrimitiveType.Int64), v)));
+                return;
+            }
+            if (IsMutation(node))
+            {
+                if (node.Operands.Length != (node.Operator == "=" ? 2 : 1))
+                    throw Invalid("Invalid mutation arity.");
+                string name = Target(node.Operands[0]);
+                if (node.Operator == "=")
+                {
+                    Value(node.Operands[1]);
+                    store(name);
+                    load(name); // Return the canonical stored value.
+                }
+                else
+                {
+                    if (bindingType(name) == PrimitiveType.Bool)
+                        throw Invalid("Increment/decrement requires a numeric binding.");
+                    bool postfix = node.Operator.StartsWith("post", StringComparison.Ordinal);
+                    load(name);
+                    if (postfix) emit(StackOperations.DUP.OP);
+                    emit(node.Operator.EndsWith("++", StringComparison.Ordinal)
+                        ? ArithmeticOperations.INC.OP : ArithmeticOperations.DEC.OP);
+                    store(name);
+                    if (!postfix) load(name);
+                }
                 return;
             }
             if (node.Operator is "positive" or "negative" or "!")
@@ -181,6 +265,7 @@ internal static class ScalarExpressions
                 return;
             }
             Value(node.Operands[1]);
+            if (node.Operator == "^") { Power(); return; }
             emit(node.Operator switch
             {
                 "+" => ArithmeticOperations.ADD.OP, "-" => ArithmeticOperations.SUB.OP,
@@ -199,7 +284,44 @@ internal static class ScalarExpressions
             });
         }
         Value(root);
-        Normalize();
+        if (predicate) Normalize();
+    }
+
+    internal static string CompileNative(ScalarExpressionFragment scalar, UType? type,
+        CompilationScopes scopes, bool predicate = false)
+    {
+        var output = new StringBuilder();
+        var labels = new Stack<(bool Loop, string Start, string End)>();
+        EmitValue(scalar, type, name => scopes.ResolveSymbol(name).Type.Type,
+            value => output.AppendLine($"mov rax, 0x{value:X16}\n  push rax"),
+            name => output.AppendLine(FunctionCode.Load(scopes.ResolveSymbol(name)) + "\n  push rax"),
+            name => output.AppendLine(FunctionCode.Store(scopes.ResolveSymbol(name))),
+            opcode =>
+            {
+                if (opcode == IF.OP || opcode == LOOP.OP)
+                {
+                    bool loop = opcode == LOOP.OP;
+                    var pair = (Loop: loop, Start: scopes.NextLabel(loop ? "scalar_loop" : "scalar_else"),
+                        End: scopes.NextLabel("scalar_end"));
+                    labels.Push(pair);
+                    output.AppendLine(loop ? $"{pair.Start}:" : $"pop rax\n  test rax, rax\n  je {pair.Start}");
+                }
+                else if (opcode == ELSE.OP)
+                {
+                    var pair = labels.Peek();
+                    output.AppendLine($"jmp {pair.End}\n{pair.Start}:");
+                }
+                else if (opcode == BREAK.OP)
+                    output.AppendLine($"jmp {labels.First(pair => pair.Loop).End}");
+                else if (opcode == END.OP)
+                {
+                    var pair = labels.Pop();
+                    if (pair.Loop) output.AppendLine($"jmp {pair.Start}");
+                    output.AppendLine($"{pair.End}:");
+                }
+                else output.AppendLine(OpcodeFactory.Create(opcode, [], []).Compile(scopes));
+            }, predicate);
+        return output.ToString();
     }
 
     private static SyntaxException Invalid(string message) => new(0xBAD08C, message);

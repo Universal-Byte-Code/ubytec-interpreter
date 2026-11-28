@@ -44,27 +44,7 @@ public static partial class CoreOperations
             }
             if (fragment is ScalarExpressionFragment scalar)
             {
-                var labels = new Stack<(string Alternate, string End)>();
-                ScalarExpressions.EmitPredicate(scalar, type,
-                    name => scopes.ResolveSymbol(name).Type.Type,
-                    value => output.AppendLine($"mov rax, {unchecked((long)value)}\n  push rax"),
-                    name => output.AppendLine(FunctionCode.Load(scopes.ResolveSymbol(name)) + "\n  push rax"),
-                    opcode =>
-                    {
-                        if (opcode == IF.OP)
-                        {
-                            var pair = (Alternate: NextLabel(scopes, "scalar_else"), End: NextLabel(scopes, "scalar_end"));
-                            labels.Push(pair);
-                            output.AppendLine($"pop rax\n  test rax, rax\n  je {pair.Alternate}");
-                        }
-                        else if (opcode == ELSE.OP)
-                        {
-                            var pair = labels.Peek();
-                            output.AppendLine($"jmp {pair.End}\n{pair.Alternate}:");
-                        }
-                        else if (opcode == END.OP) output.AppendLine($"{labels.Pop().End}:");
-                        else output.AppendLine(OpcodeFactory.Create(opcode, [], []).Compile(scopes));
-                    });
+                output.Append(ScalarExpressions.CompileNative(scalar, type, scopes, predicate: true));
                 output.AppendLine($"pop rax\n  test rax, rax\n  je {falseLabel}");
                 continue;
             }

@@ -33,8 +33,13 @@ extension family, architecture or module-linking feature.
   bitwise AND, logical AND and logical OR. Arithmetic uses existing 64-bit cell
   semantics; division/remainder and ordered comparisons infer unsignedness
   from named operands or a leading explicit type. The right shift >> is
-  arithmetic, >>> logical; both left shifts use SHL. No assignment, increment,
-  exponentiation, or general object expression semantics are introduced.
+  arithmetic, >>> logical; both left shifts use SHL.
+  PUSH accepts named or grouped expressions and RETURN accepts a result expression.
+  Assignment (=) writes a named binding and yields its canonical stored value;
+  prefix and postfix ++/-- yield the new and old value respectively.
+  Standalone mutation statements discard the result. ^ is right-associative
+  exponentiation by squaring in the 64-bit modular cell domain (unsigned
+  exponent, including 0^0 = 1). Object expression semantics remain reserved.
 - BLOCK without a declared type preserves its body stack effects. A typed BLOCK
   must produce one additional result cell, or no additional cell for t_void.
   Supported scalar results are canonicalized to their declared width.

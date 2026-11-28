@@ -141,12 +141,24 @@ public class ControlFlowTests
 
     [Theory]
     [InlineData("@a +")]
-    [InlineData("@a ++")]
-    [InlineData("@a ^ 2")]
+    [InlineData("(@a + 1)++")]
+    [InlineData("@a ^")]
     [InlineData("(@a + 2")]
     [InlineData("@a + * 2")]
     public void InvalidOrUnimplementedScalarSyntaxIsRejected(string condition) =>
         Assert.ThrowsAny<Exception>(() => SourceCompiler.Compile(Source($"t_int64 a 1\nif {condition}\nnop\nend\npush 0\nreturn")));
+
+    [Theory]
+    [InlineData("t_int64 a 6\nt_int64 b 7\npush (@a * @b)\nreturn", 42)]
+    [InlineData("t_int64 a 6\nt_int64 b 7\nreturn (@a * @b)", 42)]
+    [InlineData("t_int64 a 1\n@a = 40\n++@a\n@a++\nreturn @a", 42)]
+    [InlineData("t_int64 a 3\npush @a++\npush ++@a\nadd\nreturn", 8)]
+    [InlineData("t_int16 a 32767\nreturn ++@a", -32768)]
+    [InlineData("t_int64 a 2\nt_int64 b 3\nreturn (@a ^ @b ^ 2)", 512)]
+    [InlineData("return (0 ^ 0)", 1)]
+    [InlineData("t_int64 a 0\nif true || ++@a\nnop\nend\nreturn @a", 0)]
+    public void ScalarValueAndMutationExpressions(string body, int expected) =>
+        Assert.Equal(expected, Execute(body));
 
     [Fact]
     public void NamedConditionHandlesFullWidthLiterals() =>

@@ -164,6 +164,34 @@ namespace Ubytec.Language.AST
                         currLine.Add(token);
                 }
                 y = lineEnd - 1;
+                // Preserve PUSH's legacy literal/byte-list syntax. Rich expressions
+                // use the same parser as IF/WHILE and retain the source fragment.
+                string keyword = currToken.Source.ToLowerInvariant();
+                var tail = currLine.Skip(1).ToArray();
+                bool richPush = keyword == "push" && tail.Length != 0 &&
+                    (tail.Any(t => t.Source.Contains('@') || t.Source.Contains('(') ||
+                        t.Source.Contains(')') || t.Source is "!" or "++" or "--" or "^" or "=" or "*" or "/" or "%" or "&" or "&&" or "||" or "<<" or ">>" or "<<<" or ">>>" or "==" or "!=" or "<" or ">" or "<=" or ">=") ||
+                        tail.Length > 2 && tail.Any(t => t.Source is "+" or "-"));
+                if (richPush)
+                {
+                    opCodes.Add(new PUSH([]) { Expression = ScalarExpressions.Parse(tail) });
+                    continue;
+                }
+                if (keyword == "return" && tail.Length != 0 &&
+                    !tail[0].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
+                {
+                    opCodes.Add(new RETURN { Expression = ScalarExpressions.Parse(tail) });
+                    continue;
+                }
+                if (keyword.StartsWith('@') || keyword is "++" or "--" || keyword.StartsWith("++") || keyword.StartsWith("--"))
+                {
+                    var expression = ScalarExpressions.Parse([.. currLine]);
+                    if (!ScalarExpressions.IsMutation(expression))
+                        throw new SyntaxException(0xBAD08C, "Only mutation expressions may be standalone statements.");
+                    opCodes.Add(new PUSH([]) { Expression = expression });
+                    opCodes.Add(new POP());
+                    continue;
+                }
                 // TextMate separates unary signs from decimal literals.
                 bool conditionLine = (currToken.Source.Equals("if", StringComparison.OrdinalIgnoreCase) ||
                     currToken.Source.Equals("while", StringComparison.OrdinalIgnoreCase)) &&
@@ -716,7 +744,7 @@ namespace Ubytec.Language.AST
                 for (int i = 0; i < nodes.Length; i++)
                 {
                     if (nodes[i].Entity is FunctionOperations.CALL call && (nodes[i].Children?.Count ?? 0) == 0 &&
-                        i + 1 < nodes.Length && nodes[i+1].Entity is RETURN ret && (nodes[i+1].Children?.Count ?? 0) == 0 &&
+                        i + 1 < nodes.Length && nodes[i+1].Entity is RETURN { Expression: null } ret && (nodes[i+1].Children?.Count ?? 0) == 0 &&
                         call.CompileTail(scopes) is string tail)
                     {
                         // Validate explicit RETURN types and mark enclosing scopes exactly as for a normal return.

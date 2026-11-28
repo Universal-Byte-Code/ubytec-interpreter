@@ -68,7 +68,14 @@ internal static class FunctionEmitter
         {
             ValidateCurrentBody(definition!, locals, returnType, scopes);
             // Existing optimizers do not model checked block boundaries or their input floors.
-            bool contracted = Instructions(definition!).Any(op => op is BLOCK { InputTypes: not null });
+            bool contracted = Instructions(definition!).Any(op => op is BLOCK { InputTypes: not null } ||
+                op is StackOperations.PUSH { Expression: not null } or RETURN { Expression: not null } ||
+                op is IF { Condition: { } ifCondition } && Rich(ifCondition.Syntaxes) ||
+                op is WHILE { Condition: { } whileCondition } && Rich(whileCondition.Syntaxes));
+            static bool Rich(IEnumerable<Ubytec.Language.Syntax.Interfaces.IUbytecExpressionFragment> fragments) =>
+                fragments.Any(f => f is Ubytec.Language.Syntax.ExpressionFragments.ScalarExpressionFragment ||
+                    f is Ubytec.Language.Syntax.ExpressionFragments.DisjunctionExpressionFragment d &&
+                    d.Alternatives.Any(Rich));
             var valueIR = !contracted && (scopes.OptimizeLoopReductions || scopes.OptimizeBlockReductions || scopes.OptimizeRecordReductions || scopes.OptimizeLookupReductions || scopes.OptimizeFrameRegisters || scopes.OptimizeEffectRegisters)
                 ? Ubytec.Language.Tools.Optimization.FunctionValueIR.Lower(definition!) : null;
             var reduction = valueIR is not null && (scopes.OptimizeLoopReductions || scopes.OptimizeBlockReductions)

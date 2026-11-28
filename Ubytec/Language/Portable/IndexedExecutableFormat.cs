@@ -568,6 +568,12 @@ public static class IndexedExecutableFormat
         switch (operation)
         {
             case RETURN ret:
+                if (ret.Expression is { } resultExpression)
+                {
+                    if (callable.ReturnType.Type == PrimitiveType.Void)
+                        throw new InvalidDataException("Void RETURN cannot have a value expression.");
+                    EncodeScalar(stream, resultExpression, null, callable);
+                }
                 if (ret.Variables is not null)
                     throw Unsupported(operation, "RETURN expression metadata has no portable v0 wire contract");
                 stream.WriteByte(RETURN.OP);
@@ -588,6 +594,10 @@ public static class IndexedExecutableFormat
                 WriteUInt64(stream, unchecked((ulong)FunctionCode.InitialValue(
                     declaration.Variable.Type,
                     declaration.Variable.Value)));
+                return;
+
+            case StackOperations.PUSH { Expression: { } expression }:
+                EncodeScalar(stream, expression, null, callable);
                 return;
 
             case StackOperations.PUSH push:
@@ -839,11 +849,7 @@ public static class IndexedExecutableFormat
                     stream.WriteByte(ComparisonOpcode(condition, explicitComparisonType, callable));
                     break;
                 case ScalarExpressionFragment scalar:
-                    ScalarExpressions.EmitPredicate(scalar, explicitComparisonType,
-                        name => BindingType(callable, name),
-                        value => EncodePushCell(stream, value),
-                        name => EncodeMemory(stream, MemoryOperations.LOAD.OP, name, null, callable),
-                        stream.WriteByte);
+                    EncodeScalar(stream, scalar, explicitComparisonType, callable, predicate: true);
                     break;
                 case DisjunctionExpressionFragment disjunction when disjunction.Alternatives.Length >= 2:
                     // A true alternative yields one and skips all remaining alternatives.
@@ -874,6 +880,25 @@ public static class IndexedExecutableFormat
             stream.WriteByte(END.OP);
         }
     }
+
+    private static void EncodeScalar(Stream stream, ScalarExpressionFragment scalar, UType? type,
+        CallableInfo callable, bool predicate = false) =>
+        ScalarExpressions.EmitValue(scalar, type,
+            name => BindingType(callable, name),
+            value => EncodePushCell(stream, value),
+            name => EncodeMemory(stream, MemoryOperations.LOAD.OP, name, null, callable),
+            name =>
+            {
+                var binding = callable.Bindings[checked((int)BindingIndex(callable, name))];
+                if ((binding.Type.Modifiers & (TypeModifiers.Const | TypeModifiers.ReadOnly)) != 0)
+                    throw new InvalidDataException($"Cannot store to readonly binding '{name}'.");
+                EncodeMemory(stream, MemoryOperations.STORE.OP, name, null, callable);
+            },
+            opcode =>
+            {
+                stream.WriteByte(opcode);
+                if (opcode == BREAK.OP) WriteUInt32(stream, 0);
+            }, predicate);
 
     private static void EncodeConditionValue(Stream stream, object? rawValue, CallableInfo callable)
     {
