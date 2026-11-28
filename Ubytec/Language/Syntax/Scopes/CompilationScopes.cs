@@ -45,7 +45,7 @@ namespace Ubytec.Language.Syntax.Scopes
         /// <summary>Allocates a deterministic label within the nearest function/action frame.</summary>
         internal string NextLabel(string prefix)
         {
-            var owner = All.FirstOrDefault(scope => scope.DeclaredByKeyword is "func" or "action")?.StartLabel
+            var owner = CurrentFrame?.StartLabel
                 ?? PeekOrDefault()?.StartLabel
                 ?? "ubytec";
 
@@ -54,6 +54,9 @@ namespace Ubytec.Language.Syntax.Scopes
             _labelCounters[key] = index + 1;
             return $"{owner}__{prefix}_{index}";
         }
+
+        /// <summary>Nearest activation owner; lexical control blocks do not own frame storage.</summary>
+        internal ScopeContext? CurrentFrame => All.FirstOrDefault(scope => scope.IsCallableFrame);
 
         /// <summary>Resolves a callable from the innermost enclosing scope.</summary>
         public Ubytec.Language.Operations.CallableBinding ResolveCallable(string name)
@@ -66,7 +69,7 @@ namespace Ubytec.Language.Syntax.Scopes
         /// <summary>Resolves a symbol in the nearest function frame; caller frames are never captured.</summary>
         public Ubytec.Language.Operations.StackBinding ResolveSymbol(string name)
         {
-            var frame = All.FirstOrDefault(x => x.DeclaredByKeyword is "func" or "action")
+            var frame = CurrentFrame
                 ?? throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD068, "Named LOAD/STORE requires a function frame.");
             return frame.Symbols.TryGetValue(name, out var binding) ? binding
                 : throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD069, $"Unknown variable or argument '{name}'.");

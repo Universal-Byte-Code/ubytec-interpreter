@@ -31,12 +31,7 @@ namespace Ubytec.Language.HighLevel
             if ((Modifiers & (TypeModifiers.Virtual | TypeModifiers.Override | TypeModifiers.Abstract | TypeModifiers.Sealed)) != 0)
                 throw new Exception($"Field '{Name}' cannot have modifiers: {Modifiers & (TypeModifiers.Virtual | TypeModifiers.Override | TypeModifiers.Abstract | TypeModifiers.Sealed)}");
 
-            if ((Modifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected |
-                              TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
-                throw new Exception($"Field '{Name}' cannot have more than one access modifier.");
-
-            if ((Modifiers & (TypeModifiers.Global | TypeModifiers.Local)).CountSetBits() > 1)
-                throw new Exception($"Field '{Name}' cannot be both global and local.");
+            DeclarationModifiers.ValidateExclusive(Modifiers, $"Field '{Name}'");
 
             if (Modifiers.HasFlag(TypeModifiers.Const) && Modifiers.HasFlag(TypeModifiers.ReadOnly))
                 throw new Exception($"Field '{Name}' cannot be both const and readonly.");

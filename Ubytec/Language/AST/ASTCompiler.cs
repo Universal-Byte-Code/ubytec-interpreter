@@ -106,10 +106,10 @@ namespace Ubytec.Language.AST
                 bool declarationLine = typeIndex < currLine.Count && currLine[typeIndex].Scopes.Helper.IsStorageType;
                 int initializerIndex = typeIndex + 2;
                 bool dynamicInitializer = declarationLine && currLine.Count > initializerIndex &&
-                    (currLine[initializerIndex].Source == "=" || currLine.Skip(initializerIndex).Any(t => t.Source.Contains('@') ||
-                        t.Source.Contains('(') || t.Source.Contains(')')) ||
-                        currLine.Count > initializerIndex + 2 ||
-                        currLine.Count == initializerIndex + 2 && currLine[initializerIndex].Source is not ("+" or "-"));
+                    (currLine[initializerIndex].Source == "=" ||
+                     ScalarExpressions.RequiresExpression(currLine.Skip(initializerIndex)) ||
+                     currLine.Count > initializerIndex + 2 ||
+                     currLine.Count == initializerIndex + 2 && currLine[initializerIndex].Source is not ("+" or "-"));
                 bool conditionLine = (currToken.Source.Equals("if", StringComparison.OrdinalIgnoreCase) ||
                     currToken.Source.Equals("while", StringComparison.OrdinalIgnoreCase)) &&
                     ScalarExpressions.IsCondition(currLine.Skip(1));

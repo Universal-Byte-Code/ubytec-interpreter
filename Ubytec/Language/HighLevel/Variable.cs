@@ -99,24 +99,7 @@ namespace Ubytec.Language.HighLevel
             if (string.IsNullOrWhiteSpace(Name))
                 throw new Exception("Variable name cannot be null or empty.");
 
-            const TypeModifiers invalidModifiers =
-                TypeModifiers.Public |
-                TypeModifiers.Private |
-                TypeModifiers.Protected |
-                TypeModifiers.Internal |
-                TypeModifiers.Secret |
-                TypeModifiers.Abstract |
-                TypeModifiers.Virtual |
-                TypeModifiers.Override |
-                TypeModifiers.Sealed |
-                TypeModifiers.Global |
-                TypeModifiers.Local;
-
-            if ((Modifiers & invalidModifiers) != 0)
-                throw new Exception($"Variable '{Name}' has invalid modifiers: {Modifiers & invalidModifiers}");
-
-            if ((Modifiers & (TypeModifiers.Const | TypeModifiers.ReadOnly)).CountSetBits() > 1)
-                throw new Exception($"Variable '{Name}' cannot be both const and readonly.");
+            DeclarationModifiers.ValidateFrameBinding(Modifiers, $"Variable '{Name}'", argument: false);
 
             if (Modifiers.HasFlag(TypeModifiers.Const) && Value is null)
                 throw new Exception($"Const variable '{Name}' must have an assigned value.");

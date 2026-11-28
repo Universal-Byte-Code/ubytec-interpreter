@@ -98,12 +98,7 @@ namespace Ubytec.Language.HighLevel
             if (Modifiers.HasFlag(TypeModifiers.Sealed))
                 throw new Exception($"Struct '{Name}' cannot be sealed.");
 
-            if ((Modifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected |
-                              TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
-                throw new Exception($"Struct '{Name}' cannot have more than one access modifier.");
-
-            if ((Modifiers & (TypeModifiers.Local | TypeModifiers.Global)).CountSetBits() > 1)
-                throw new Exception($"Struct '{Name}' cannot be both local and global.");
+            DeclarationModifiers.ValidateExclusive(Modifiers, $"Struct '{Name}'");
 
             foreach (var member in Fields.Cast<object>()
                 .Concat(Properties.Cast<object>())

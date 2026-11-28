@@ -34,12 +34,7 @@ namespace Ubytec.Language.HighLevel
             if ((Modifiers & (TypeModifiers.Sealed | TypeModifiers.ReadOnly | TypeModifiers.Const)) != 0)
                 throw new Exception($"Property '{Name}' has invalid modifiers: {Modifiers & (TypeModifiers.Sealed | TypeModifiers.ReadOnly | TypeModifiers.Const)}.");
 
-            if ((Modifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected |
-                              TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
-                throw new Exception($"Property '{Name}' cannot have more than one access modifier.");
-
-            if ((Modifiers & (TypeModifiers.Global | TypeModifiers.Local)).CountSetBits() > 1)
-                throw new Exception($"Property '{Name}' cannot be both global and local.");
+            DeclarationModifiers.ValidateExclusive(Modifiers, $"Property '{Name}'");
 
             // Validación del contexto de acceso
             AccessorContext.Validate();

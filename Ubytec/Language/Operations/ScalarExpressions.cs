@@ -27,7 +27,8 @@ internal static class ScalarExpressions
         if (body.Length == 0) return false;
         if (body.Any(t => t.Scopes.DataSource.Any(s => s.StartsWith("string.")))) return false;
         if (body.Any(t => t.Source.Any(ch => "@!=<>&|()+*/%^".Contains(ch)) ||
-            t.Source.Contains("--") || t.Source.Contains("++"))) return true;
+            t.Source.Contains("--") || t.Source.Contains("++") ||
+            t.Source.IndexOf('-', 1) >= 0)) return true;
         if (body.Length > 2 && body.Any(t => t.Source is "+" or "-")) return true;
         if (body.Length == 2 && body[0].Source is "+" or "-" &&
             body[1].Source.Length > 0 && char.IsAsciiDigit(body[1].Source[0])) return bareLiteral;

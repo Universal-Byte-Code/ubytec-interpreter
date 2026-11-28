@@ -84,6 +84,8 @@ namespace Ubytec.Language.Syntax.Scopes.Contexts
         /// Gets or sets the keyword that declared this scope block, if any (e.g., "if", "while").
         /// </summary>
         public string? DeclaredByKeyword { get; set; }
+        /// <summary>Whether this lexical scope owns an activation and frame slots.</summary>
+        public bool IsCallableFrame => DeclaredByKeyword is "func" or "action";
 
         /// <summary>
         /// Gets a value indicating whether this scope represents a loop construct.

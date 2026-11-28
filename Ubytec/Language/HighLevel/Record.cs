@@ -41,12 +41,7 @@ namespace Ubytec.Language.HighLevel
             if ((Modifiers & (TypeModifiers.Abstract | TypeModifiers.Virtual | TypeModifiers.Sealed | TypeModifiers.Override)) != 0)
                 throw new Exception($"Record '{Name}' cannot be abstract, virtual, sealed, or override.");
 
-            if ((Modifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected |
-                              TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
-                throw new Exception($"Record '{Name}' cannot have more than one access modifier.");
-
-            if ((Modifiers & (TypeModifiers.Global | TypeModifiers.Local)).CountSetBits() > 1)
-                throw new Exception($"Record '{Name}' cannot be both global and local.");
+            DeclarationModifiers.ValidateExclusive(Modifiers, $"Record '{Name}'");
 
             var memberNames = new HashSet<string>();
 
