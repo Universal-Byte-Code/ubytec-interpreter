@@ -38,7 +38,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         push 8
         add
         load @site
-        push 24
+        push 28
         mul
         add
         return
@@ -51,7 +51,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         sub
         push 8
         sub
-        push 24
+        push 28
         udiv
         return
     }
@@ -286,6 +286,44 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     {
         load @row
         push 14
+        add
+        load @value
+        store t_uint16
+        return
+    }
+
+    func TemporalPlanContractLink(t_uint64 row) -> t_uint64
+    {
+        load @row
+        push 24
+        add
+        load t_uint16
+        return
+    }
+
+    func TemporalPlanSetContractLink(t_uint64 row,t_uint64 value) -> t_void
+    {
+        load @row
+        push 24
+        add
+        load @value
+        store t_uint16
+        return
+    }
+
+    func TemporalPlanInputs(t_uint64 row) -> t_uint64
+    {
+        load @row
+        push 26
+        add
+        load t_uint16
+        return
+    }
+
+    func TemporalPlanSetInputs(t_uint64 row,t_uint64 value) -> t_void
+    {
+        load @row
+        push 26
         add
         load @value
         store t_uint16

@@ -8,3 +8,4 @@ stack.ubc
 scalar.ubc
 scheduler.ubc
 records.ubc
+blocks.ubc

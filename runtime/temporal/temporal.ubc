@@ -13,6 +13,7 @@ module (name:"temporal_temporal",version:"0.1",author:"Ubytec")
         load @length
         load @capacity
         load @plan
+        push 0
         call TemporalPlanPrepare
         if
         else

@@ -86,6 +86,45 @@ public sealed class PortableSelfHostedTemporalTests
         }
     }
 
+    [Theory]
+    [InlineData("push 100\npush 2\npush 40\nblock checked (t_int64,t_int64) -> t_int16\nadd\nend\nadd\nreturn", 142)]
+    [InlineData("push 100\npush 2\npush 40\nblock checked (t_int64,t_int64) -> t_int16\nadd\nbreak\nend\nadd\nreturn", 142)]
+    [InlineData("push 100\npush 2\npush 40\nblock checked 9 (t_int64,t_int64) -> t_int16\nadd\nloop\nbreak 9\nend\nend\nadd\nreturn", 142)]
+    [InlineData("push 100\npush 65535\nblock (t_int16) -> t_int16\nend\nadd\nreturn", 99)]
+    [InlineData("push 100\nblock () -> t_int16\npush 65535\nend\nadd\nreturn", 99)]
+    [InlineData("push 100\nblock t_int16\npush 65535\nend\nadd\nreturn", 99)]
+    [InlineData("push 100\npush 42\nblock (t_int64) -> t_void\npop\nend\nreturn", 100)]
+    [InlineData("push 100\npush 2\nblock (t_int64) -> t_int64\nblock (t_int64) -> t_int64\npush 40\nadd\nend\nend\nadd\nreturn", 142)]
+    [InlineData("push 65535\nblock checked (t_int16) -> t_int16\nend\nreturn", null)]
+    [InlineData("block checked () -> t_int16\npush 65535\nend\nreturn", null)]
+    [InlineData("block checked () -> t_int16\npush 65535\nbreak\nend\nreturn", null)]
+    public void TypedBlocksPreservePrefixAndMatchManagedLedger(string body, int? expectedResult)
+    {
+        byte[] image = Image(body);
+        byte[] code = PortableModuleFormat.Decode(image).Sections.Single(s => s.Kind == 0x0016).Payload.ToArray();
+        Assert.Empty(RunNative(code, 1, 1, 128, untouched: true)); // TypeIndex needs PMF.
+        foreach (int quantum in new[] { 1, 3 })
+        {
+            var expected = PortableTemporalScalarReference.Run(image, [0, 0], quantum: quantum);
+            Assert.All(expected.Results, value => Assert.Equal(expectedResult is int result ? (ulong?)result : null, value));
+            ulong[] rows = RunNative(image, 2, quantum, 128, module: true);
+            Assert.Equal(2 + expected.Trace.Count, rows.Length / 9);
+            for (int i = 0; i < expected.Trace.Count; i++)
+            {
+                var e = expected.Trace[i];
+                Assert.Equal(new ulong[] { e.Round, e.Event.Id.Context.Ordinal, e.Event.Id.Sequence, e.Event.LogicalTime,
+                    e.Event.CommitSequence, (ulong)e.Kind, e.Fuel, e.Occurrence?.InstructionOffset ?? uint.MaxValue,
+                    e.Kind == PortableScalarBoundaryKind.Return ? e.Result ?? 0 : 0 },
+                    rows.Skip((2 + i) * 9).Take(9).ToArray());
+            }
+        }
+        if (expectedResult is int value)
+        {
+            var native = PortableX64Backend.Compile(image);
+            Assert.Equal((long)value, Assert.Single(NativeStack.Run($"call {native.GetFunctionLabel(0)}\npush rax", 1, native.Assembly)));
+        }
+    }
+
     [Fact]
     public void NativeUbytecSchedulerRejectsTruncatedUnsupportedAndExhaustedGuest()
     {
@@ -116,7 +155,12 @@ public sealed class PortableSelfHostedTemporalTests
         changed[Find(changed, 0x0016)] = 0x62; Reject(changed); // unsupported opcode
         changed = valid.ToArray();
         changed[Find(changed, 0x0016) + 1] = 0xff; Reject(changed); // invalid immediate length
-        Reject(Image("block checked () -> t_int16\npush 1\nend\nreturn")); // typed BLOCK still outside this slice
+        // Mutate a verified typed BLOCK's result index and policy independently.
+        byte[] typed = Image("block checked () -> t_int16\npush 1\nend\nreturn");
+        changed = typed.ToArray();
+        changed[Find(changed, 0x0016) + 2] = 2; Reject(changed);
+        changed = typed.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(changed.AsSpan(Find(changed, 0x0016) + 7), uint.MaxValue); Reject(changed);
 
         static int Find(byte[] image, ushort kind)
         {
@@ -234,8 +278,8 @@ public sealed class PortableSelfHostedTemporalTests
         {
             Assert.Equal(3UL, BinaryPrimitives.ReadUInt64LittleEndian(plan));
             Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 14)));
-            Assert.Equal((ushort)10, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 24 + 14)));
-            Assert.Equal((ushort)11, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 48 + 14)));
+            Assert.Equal((ushort)10, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 28 + 14)));
+            Assert.Equal((ushort)11, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 56 + 14)));
             Assert.Equal(0x0807060504030201UL, BinaryPrimitives.ReadUInt64LittleEndian(plan.AsSpan(8 + 16)));
         });
         Assert.Equal(6 * 9, rows.Length);
@@ -250,7 +294,7 @@ public sealed class PortableSelfHostedTemporalTests
         ulong[] rows = RunNative(code, 1, 4096, 8, inspectPlan: plan =>
         {
             Assert.Equal(4096UL, BinaryPrimitives.ReadUInt64LittleEndian(plan));
-            Assert.Equal((ushort)4095, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 4095 * 24 + 14)));
+            Assert.Equal((ushort)4095, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 4095 * 28 + 14)));
         });
         Assert.NotEmpty(rows);
         Assert.Equal(4095UL, rows[2 * 9 + 7]); // attempted TRAP retains original offset
@@ -268,7 +312,7 @@ public sealed class PortableSelfHostedTemporalTests
         nint stacks = Marshal.AllocHGlobal(contexts * capacity * 8);
         nint ledger = Marshal.AllocHGlobal(limit * 72);
         nint view = Marshal.AllocHGlobal(16);
-        int planCapacity = checked(8 + 26 * Math.Min(code.Length, 4096));
+        int planCapacity = checked(8 + 31 * Math.Min(code.Length, 4096));
         byte[] planSentinel = Enumerable.Repeat((byte)0xA5, planCapacity + 16).ToArray();
         nint plan = Marshal.AllocHGlobal(planSentinel.Length);
         try
@@ -291,7 +335,14 @@ public sealed class PortableSelfHostedTemporalTests
             {
                 ulong instructions = BinaryPrimitives.ReadUInt64LittleEndian(planBytes);
                 Assert.InRange(instructions, 1UL, (ulong)Math.Min(code.Length, 4096));
-                int used = checked(8 + 26 * (int)instructions);
+                int used = checked(8 + 30 * (int)instructions);
+                for (int i = 0; i < (int)instructions; i++)
+                {
+                    int row = 8 + 28 * i;
+                    ushort op = BinaryPrimitives.ReadUInt16LittleEndian(planBytes.AsSpan(row));
+                    if (op is 258 or 514)
+                        used = checked(used + 2 + BinaryPrimitives.ReadUInt16LittleEndian(planBytes.AsSpan(row + 26)));
+                }
                 Assert.Equal(planSentinel[used..], planBytes[used..]);
             }
             inspectPlan?.Invoke(planBytes[..planCapacity]);

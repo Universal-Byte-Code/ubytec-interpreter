@@ -198,6 +198,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
         load @codesize
         load @capacity
         load @plan
+        load @types
         call TemporalPlanPrepare
         if
         else

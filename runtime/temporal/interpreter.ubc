@@ -150,6 +150,28 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     // Untyped BLOCK
                     nop
                 end
+                branch 258
+                    // Result-only typed BLOCK: no input conversion.
+                    nop
+                end
+                branch 514
+                    load @plan
+                    load @row
+                    load @cells
+                    load @depth
+                    call TemporalConvertBlockInputs
+                    if
+                    else
+                        load @state
+                        load @pc
+                        load @depth
+                        load @fuel
+                        load @site
+                        push 3
+                        call TemporalSaveBoundary
+                        return
+                    end
+                end
                 branch 3
                     // LOOP
                     nop
@@ -174,12 +196,44 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     store @pc
                 end
                 branch 6
-                    // END
+                    // END: apply a typed result only for its own contract.
+                    load @plan
+                    load @row
+                    load @cells
+                    load @depth
+                    call TemporalConvertBlockExit
+                    if
+                    else
+                        load @state
+                        load @pc
+                        load @depth
+                        load @fuel
+                        load @site
+                        push 3
+                        call TemporalSaveBoundary
+                        return
+                    end
                     load @target
                     store @pc
                 end
                 branch 7
-                    // BREAK
+                    // BREAK: apply a typed result only for its own contract.
+                    load @plan
+                    load @row
+                    load @cells
+                    load @depth
+                    call TemporalConvertBlockExit
+                    if
+                    else
+                        load @state
+                        load @pc
+                        load @depth
+                        load @fuel
+                        load @site
+                        push 3
+                        call TemporalSaveBoundary
+                        return
+                    end
                     load @target
                     store @pc
                 end
