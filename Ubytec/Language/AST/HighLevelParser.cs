@@ -825,6 +825,27 @@ public static partial class HighLevelParser
             bodyStart = i;                                  // real body starts here
         }
 
+        else if (LookAhead(t, i, StorageModifier, "local"))
+        {
+            // The single-declaration form is equivalent to local { T name literal }.
+            var local = Consume(t, ref i, StorageModifier, "local");
+            int end = i;
+            while (end < t.Length && t[end].Line == local.Line && t[end].Source is not (";" or "}")) end++;
+            var declaration = t[i..end];
+            int cursor = 0;
+            if (!TryBeginTypedDeclaration(declaration, ref cursor, out var modifiers))
+                throw new FormatException("Expected a typed local declaration.");
+            var variable = ParseVariable(declaration, ref cursor, modifiers);
+            SkipTrivia(declaration, ref cursor);
+            if (cursor != declaration.Length)
+                throw new FormatException("Single local context expects exactly one declaration with a literal initializer.");
+            extractedLocals = new LocalContext([variable], [], [], Guid.NewGuid());
+            i = end;
+            if (i < t.Length && t[i].Source == ";") i++;
+            SkipTrivia(t, ref i);
+            bodyStart = i;
+        }
+
         /* 2. seek the matching ‘}’ of the outer body                         */
         int depth = 1;
         while (i < t.Length && depth > 0)

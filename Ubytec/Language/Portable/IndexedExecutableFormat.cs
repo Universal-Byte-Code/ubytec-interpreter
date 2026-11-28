@@ -634,9 +634,13 @@ public static class IndexedExecutableFormat
                 return;
 
             case FunctionOperations.CALL call:
+                if (call.ArgumentExpressions is { } arguments)
+                    foreach (var argument in arguments) EncodeScalar(stream, argument, null, callable);
                 stream.WriteByte(FunctionOperations.CALL.OP);
                 if (TryResolveCallable(callable, call.FunctionName, topLevel, out CallableInfo target))
                 {
+                    if (call.ArgumentExpressions is { } supplied && supplied.Length != target.Arguments.Length)
+                        throw new InvalidDataException($"CALL '{call.FunctionName}' expects {target.Arguments.Length} arguments.");
                     stream.WriteByte(0);
                     WriteUInt32(stream, functionIndices[target]);
                     return;

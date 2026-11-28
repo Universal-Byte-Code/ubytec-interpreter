@@ -40,6 +40,9 @@ extension family, architecture or module-linking feature.
   Standalone mutation statements discard the result. Inline declarations
   accept an expression initializer (e.g. t_int64 result = @a * @b);
   expression-bodied functions may use => followed by a result expression.
+  CALL accepts either its original stack-based callable name or a named
+  callable with parenthesized arguments, evaluated left to right.
+  A leading local T name literal is equivalent to a one-variable local context.
   ^ is right-associative
   exponentiation by squaring in the 64-bit modular cell domain (unsigned
   exponent, including 0^0 = 1). Object expression semantics remain reserved.

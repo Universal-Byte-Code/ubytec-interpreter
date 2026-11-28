@@ -168,8 +168,11 @@ internal static class FunctionStackValidator
                 if (op is FunctionOperations.CALL call)
                 {
                     var target = scopes.ResolveCallable(call.FunctionName);
-                    Need(target.ArgumentCount);
-                    state = depth - target.ArgumentCount + (target.ReturnType.Type == PrimitiveType.Void ? 0 : 1);
+                    if (call.ArgumentExpressions is { } args && args.Length != target.ArgumentCount)
+                        throw new SyntaxException(0xBAD065, $"CALL '{call.FunctionName}' expects {target.ArgumentCount} arguments.");
+                    int consumed = call.ArgumentExpressions is null ? target.ArgumentCount : 0;
+                    Need(consumed);
+                    state = depth - consumed + (target.ReturnType.Type == PrimitiveType.Void ? 0 : 1);
                     continue;
                 }
                 if (op is FunctionOperations.FNADDR address)

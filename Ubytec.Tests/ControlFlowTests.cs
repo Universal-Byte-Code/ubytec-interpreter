@@ -163,6 +163,33 @@ public class ControlFlowTests
         Assert.Equal(expected, Execute(body));
 
     [Fact]
+    public void CallArgumentsEvaluateLeftToRightAndUseExistingAbi()
+    {
+        string source = """
+            module (name:"flow", version:"0.1", author:"Ubytec")
+            {
+                func Main() -> t_int64
+                {
+                    local t_int64 i 3
+                    call Combine(@i++, ++@i)
+                    return
+                }
+                func Combine(t_int64 a, t_int64 b) -> t_int64
+                {
+                    return (@a * 10 + @b)
+                }
+            }
+            """;
+        var compiled = SourceCompiler.Compile(source);
+        Assert.Equal(35, Assert.Single(NativeStack.Run($"call {compiled.EntryLabel}\npush rax", 1, compiled.Assembly)));
+        var portable = Ubytec.Language.Portable.PortableModuleFormat.Encode(compiled.Module,
+            includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
+            executionProfile: Ubytec.Language.Portable.PortableExecutionProfile.DirectOnly);
+        var reference = Ubytec.Language.Portable.PortableTemporalScalarReference.Run(portable, [0], quantum: 1);
+        Assert.Equal(35UL, Assert.Single(reference.Results));
+    }
+
+    [Fact]
     public void InlineReturnExpressionIntroducesFunctionBody()
     {
         var compiled = SourceCompiler.Compile("module (name:\"flow\", version:\"0.1\", author:\"Ubytec\")\n{\nfunc Main() -> t_int64 => 6 * 7;\n}\n");
