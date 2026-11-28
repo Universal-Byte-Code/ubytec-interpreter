@@ -106,7 +106,7 @@ public sealed class PortableSelfHostedTemporalTests
         foreach (int quantum in new[] { 1, 3 })
         {
             var expected = PortableTemporalScalarReference.Run(image, [0, 0], quantum: quantum);
-            Assert.All(expected.Results, value => Assert.Equal(expectedResult is int result ? (ulong?)result : null, value));
+            Assert.All(expected.Results, actual => Assert.Equal(expectedResult is int result ? (ulong?)result : null, actual));
             ulong[] rows = RunNative(image, 2, quantum, 128, module: true);
             Assert.Equal(2 + expected.Trace.Count, rows.Length / 9);
             for (int i = 0; i < expected.Trace.Count; i++)
@@ -118,11 +118,21 @@ public sealed class PortableSelfHostedTemporalTests
                     rows.Skip((2 + i) * 9).Take(9).ToArray());
             }
         }
-        if (expectedResult is int value)
+        if (expectedResult is int nativeResult)
         {
             var native = PortableX64Backend.Compile(image);
-            Assert.Equal((long)value, Assert.Single(NativeStack.Run($"call {native.GetFunctionLabel(0)}\npush rax", 1, native.Assembly)));
+            Assert.Equal((long)nativeResult, Assert.Single(NativeStack.Run($"call {native.GetFunctionLabel(0)}\npush rax", 1, native.Assembly)));
         }
+    }
+
+    [Fact]
+    public void ContractDescriptorSupportsMoreThanOneMachineWordOfTypes()
+    {
+        string inputs = string.Join(",", Enumerable.Repeat("t_int64", 16));
+        string body = "push 42\n" + string.Concat(Enumerable.Repeat("push 1\n", 16))
+            + $"block ({inputs}) -> t_void\n" + string.Concat(Enumerable.Repeat("pop\n", 16))
+            + "end\nreturn";
+        TypedBlocksPreservePrefixAndMatchManagedLedger(body, 42);
     }
 
     [Fact]
@@ -161,6 +171,27 @@ public sealed class PortableSelfHostedTemporalTests
         changed[Find(changed, 0x0016) + 2] = 2; Reject(changed);
         changed = typed.ToArray();
         BinaryPrimitives.WriteUInt32LittleEndian(changed.AsSpan(Find(changed, 0x0016) + 7), uint.MaxValue); Reject(changed);
+        uint resultIndex = BinaryPrimitives.ReadUInt32LittleEndian(typed.AsSpan(Find(typed, 0x0016) + 7));
+        int resultRecord = checked(Find(typed, 0x0011) + 4 + 25 * (int)resultIndex);
+        changed = typed.ToArray();
+        changed[resultRecord] = 12; Reject(changed); // UInt128 is not a scalar cell.
+        changed = typed.ToArray();
+        changed[resultRecord + 1] = 1; Reject(changed); // nullable modifier
+        changed = typed.ToArray();
+        changed[resultRecord + 5] = 2; Reject(changed); // array extent
+
+        // The prefix is nonempty, but the contracted evaluation window is empty.
+        // All mutations preserve code length, so framing alone cannot reject them.
+        byte[] floor = Image("push 100\nblock () -> t_void\nnop\nend\nreturn");
+        var sites = PortableBinaryVerifier.IdentifyInstructions(floor, 16);
+        int inside = checked(Find(floor, 0x0016) + (int)sites[2].InstructionOffset);
+        Assert.Equal((byte)0x01, floor[inside]);
+        foreach (byte invalid in new byte[] { 0x12, 0x13, 0x0d, 0x0f })
+        {
+            changed = floor.ToArray();
+            changed[inside] = invalid; // POP/DUP cross floor; CLEAR forbidden; NULL violates void result.
+            Reject(changed);
+        }
 
         static int Find(byte[] image, ushort kind)
         {
