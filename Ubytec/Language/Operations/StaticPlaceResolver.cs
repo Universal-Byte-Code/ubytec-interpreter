@@ -67,16 +67,7 @@ internal sealed class StaticPlaceResolver(
             return new(element, () =>
             {
                 parent.Address();
-                evaluate(node.Operands[1]); // Exactly once, including side effects.
-                // address index -> address index predicate. Unsigned comparison
-                // also rejects negative signed cells since the extent is bounded.
-                emit(StackOperations.DUP.OP);
-                push(length);
-                emit(ComparisonOperations.UGE.OP);
-                emit(IF.OP);
-                emit(TRAP.OP);
-                emit(ELSE.OP);
-                emit(END.OP);
+                EmitCheckedIndex(node.Operands[1], length, evaluate, push, emit);
                 if (stride != 1)
                 {
                     push(stride);
@@ -86,6 +77,22 @@ internal sealed class StaticPlaceResolver(
             }, parent.ReadOnly || IsReadOnly(element));
         }
         throw Invalid("Access path requires a named inline storage root.");
+    }
+
+    // Shared selector validation for physical access and logical identity.
+    internal static void EmitCheckedIndex(ScalarExpressionFragment index, ulong length,
+        Action<ScalarExpressionFragment> evaluate, Action<ulong> push, Action<byte> emit)
+    {
+        if (length == 0 || length > long.MaxValue)
+            throw Invalid("Index extent exceeds the supported range.");
+        evaluate(index);
+        emit(StackOperations.DUP.OP);
+        push(length);
+        emit(ComparisonOperations.UGE.OP);
+        emit(IF.OP);
+        emit(TRAP.OP);
+        emit(ELSE.OP);
+        emit(END.OP);
     }
 
     private static bool IsReadOnly(StaticStorageLayout layout) => (layout.Type.Modifiers & Mutability) != 0;

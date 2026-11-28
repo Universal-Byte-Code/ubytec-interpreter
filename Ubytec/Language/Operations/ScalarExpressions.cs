@@ -247,7 +247,8 @@ internal static class ScalarExpressions
         Func<string, PrimitiveType> bindingType, Action<ulong> push, Action<string> load,
         Action<string> store, Action<byte> emit, bool predicate = false,
         Func<string, (int Arity, UType Result)>? resolveCall = null, Action<string>? call = null,
-        Func<ScalarExpressionFragment, Action<ScalarExpressionFragment>, ScalarPlace>? resolveAggregate = null)
+        Func<ScalarExpressionFragment, Action<ScalarExpressionFragment>, ScalarPlace>? resolveAggregate = null,
+        Func<string, Ubytec.Language.Syntax.TypeSystem.StaticStorageLayout?>? resolveIdentityLayout = null)
     {
         if (type?.Type == PrimitiveType.Default) type = null;
         if (type is { } selected && !FunctionCode.IsCellType(selected))
@@ -369,14 +370,12 @@ internal static class ScalarExpressions
         {
             if (IsIdentityEquality(node, out var left, out var right))
             {
-                // A named scalar binding owns its cell in the current activation.
-                // No first-class aliases or identity-bearing reference values exist yet.
-                if (left.Path.Operator != "symbol" || right.Path.Operator != "symbol")
-                    throw Invalid("Identity comparison of component designations requires an instance identity contract.");
-                _ = bindingType(left.RootName);
-                _ = bindingType(right.RootName);
-                bool same = StringComparer.Ordinal.Equals(left.RootName, right.RootName);
-                push(same == (node.Operator == "==") ? 1UL : 0UL);
+                StaticDesignationIdentity.Emit(left, right, node.Operator == "==", name =>
+                {
+                    if (resolveIdentityLayout is not null) return resolveIdentityLayout(name);
+                    _ = bindingType(name);
+                    return null;
+                }, Value, push, emit);
                 return;
             }
             if (EntityDesignation.TryResolve(node, out var designation))
@@ -526,7 +525,13 @@ internal static class ScalarExpressions
                 return (target.ArgumentCount, target.ReturnType);
             },
             name => output.AppendLine(new FunctionOperations.CALL(name).Compile(scopes)),
-            storage.Resolve);
+            storage.Resolve,
+            resolveStorage is null ? name =>
+            {
+                var binding = scopes.ResolveSymbol(name);
+                if (binding.Region is null) _ = FunctionCode.BindingCellType(binding);
+                return binding.Region;
+            } : null);
         return output.ToString();
     }
 

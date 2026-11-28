@@ -67,10 +67,14 @@ this is not expression evaluation.
 Equality distinguishes two contracts: `a == b` compares entity identity,
 while `@a == @b` compares evaluated values. Inequality is their respective
 negation. Mixing designations and evaluated values in one comparison is invalid.
-For now identity comparison is executable only for scalar bindings in the same
-activation: distinct owned bindings are distinct entities regardless of their
-stored values. Component and first-class reference identities require a separate
-instance identity and lifetime contract; no address escape is implied.
+Identity comparison is executable for owned scalar bindings and, internally
+in the native backend, their fixed inline aggregate counterparts and components.
+The identity key is an owned root in the current activation plus its logical
+component path. Lowering can use a preorder ordinal in the composition tree;
+this is not a byte offset, address, or globally persistent identity. Both
+designations' index expressions execute left to right with the same bounds
+checks used by storage access, even when the roots differ. First-class aliases,
+reference transfer and cross-activation identity require a separate contract.
 
 ## Frame and value model
 
