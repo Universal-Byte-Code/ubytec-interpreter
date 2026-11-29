@@ -73,7 +73,8 @@ evidence where multiple implementations exist.
     structured prefix re-encoding and function/site layout mapping are implemented;
     UBCO v0 non-executable code object framing and context-bound relinking are implemented;
     fixed-ISA indexed module table merging and typed operand rebasing are implemented;
-    merged semantic AST, UBCO module metadata, mediated cross-module provider resolution,
+    mediated dependency resolution against exact linked exports is implemented as a non-authorizing plan;
+    merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,
     extension operand contracts and final UBCM integration,
     AST serialization, executable providers,
     codec, verifier and admission remain to be integrated; exact-head CI pending.
