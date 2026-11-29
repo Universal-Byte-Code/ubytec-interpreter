@@ -89,10 +89,31 @@ public static class PortableTemporalScalarReference
         internal ulong Fuel;
     }
 
-    private sealed record Prepared(PortableScalarBoundaryKind Kind, int Pc, ulong Fuel,
-        RuntimePreparedFrame<Operand>? Workspace, BindingBank.Update? Bindings, PortableInstructionOccurrence? Occurrence,
-        Operand? Result, RuntimeCall<Plan, Operand>? Invocation = null, string? Fault = null,
-        uint?[]? Slots = null, RuntimeScopeStep Scope = default, int? Reenter = null);
+    private sealed record WireBoundary(PortableScalarBoundaryKind Kind, ulong Fuel,
+        PortableInstructionOccurrence? Occurrence, string? Fault, uint?[]? Slots, int? Reenter);
+
+    private static RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Proposal(PortableScalarBoundaryKind kind, int pc, ulong fuel,
+        RuntimePreparedFrame<Operand>? workspace, BindingBank.Update? bindings, PortableInstructionOccurrence? occurrence,
+        Operand? result, RuntimeCall<Plan, Operand>? invocation = null, string? Fault = null,
+        uint?[]? Slots = null, RuntimeScopeStep Scope = default, int? Reenter = null)
+    {
+        var decision = new RuntimeTurnDecision(kind switch
+        {
+            PortableScalarBoundaryKind.Enter => RuntimeTurnKind.Enter,
+            PortableScalarBoundaryKind.ScopeEnter or PortableScalarBoundaryKind.ScopeLeave => RuntimeTurnKind.Scope,
+            PortableScalarBoundaryKind.Return => RuntimeTurnKind.Return,
+            PortableScalarBoundaryKind.Abort => RuntimeTurnKind.Abort,
+            PortableScalarBoundaryKind.Terminate => RuntimeTurnKind.Terminate,
+            PortableScalarBoundaryKind.ReturnPending => RuntimeTurnKind.ReturnPending,
+            PortableScalarBoundaryKind.ScopeTransfer => RuntimeTurnKind.ScopeTransfer,
+            PortableScalarBoundaryKind.Call => RuntimeTurnKind.Call,
+            PortableScalarBoundaryKind.Trap => RuntimeTurnKind.Trap,
+            PortableScalarBoundaryKind.Budget => RuntimeTurnKind.Execute,
+            _ => throw new InvalidOperationException("Unknown prepared boundary.")
+        }, Scope);
+        return new(decision, new(kind, fuel, occurrence, Fault, Slots, Reenter), pc,
+            workspace, bindings, result, invocation);
+    }
 
     private static bool ConvertAt(List<Operand> stack, int index, PrimitiveType type, bool check)
     {
@@ -132,7 +153,7 @@ public static class PortableTemporalScalarReference
     }
 
     // Only the top frame is privately copied; callers remain suspended until a return commit.
-    private static Prepared Prepare(State state, IReadOnlyDictionary<uint, Plan> plans,
+    private static RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Prepare(State state, IReadOnlyDictionary<uint, Plan> plans,
         IReadOnlyList<PortableExecutableType> types, int quantum, int maxStackCells, int maxDepth)
     {
         var decision = state.Execution.PlanTurn<Plan>(frame => frame, frame =>
@@ -140,20 +161,20 @@ public static class PortableTemporalScalarReference
                 ? new(null, ImplicitReturn: frame.Plan.ReturnType == PrimitiveType.Void)
                 : new(frame.Plan.Lexical.Regions[frame.Pc], Reenter: frame.Reenter));
         if (decision.Kind == RuntimeTurnKind.Terminate)
-            return new(PortableScalarBoundaryKind.Terminate, 0, state.Fuel, null, null, null, state.Execution.Result);
+            return Proposal(PortableScalarBoundaryKind.Terminate, 0, state.Fuel, null, null, null, state.Execution.Result);
         Frame frame = state.Frames.Peek();
         var plan = frame.Plan;
         switch (decision.Kind)
         {
             case RuntimeTurnKind.Enter:
-                return new(PortableScalarBoundaryKind.Enter, frame.Pc, state.Fuel, null, null, null, null);
+                return Proposal(PortableScalarBoundaryKind.Enter, frame.Pc, state.Fuel, null, null, null, null);
             case RuntimeTurnKind.Scope:
-                return new(decision.Scope.Change == RuntimeScopeChange.Enter ? PortableScalarBoundaryKind.ScopeEnter :
+                return Proposal(decision.Scope.Change == RuntimeScopeChange.Enter ? PortableScalarBoundaryKind.ScopeEnter :
                     PortableScalarBoundaryKind.ScopeLeave, frame.Pc, state.Fuel, null, null, null, null, Scope: decision.Scope);
             case RuntimeTurnKind.Return:
-                return new(PortableScalarBoundaryKind.Return, frame.Pc, state.Fuel, null, null, null, frame.Returned);
+                return Proposal(PortableScalarBoundaryKind.Return, frame.Pc, state.Fuel, null, null, null, frame.Returned);
             case RuntimeTurnKind.Abort:
-                return new(PortableScalarBoundaryKind.Abort, frame.Pc, state.Fuel, null, null, null, null);
+                return Proposal(PortableScalarBoundaryKind.Abort, frame.Pc, state.Fuel, null, null, null, null);
             case RuntimeTurnKind.Execute:
                 break;
             default:
@@ -169,21 +190,21 @@ public static class PortableTemporalScalarReference
         for (int charged = 0; charged < quantum; charged++)
         {
             if (pc == plan.Code.Length && plan.ReturnType == PrimitiveType.Void)
-                return new(PortableScalarBoundaryKind.Return, pc, fuel, workspace.Seal(pc), bindings, null, null, Slots: slots);
+                return Proposal(PortableScalarBoundaryKind.Return, pc, fuel, workspace.Seal(pc), bindings, null, null, Slots: slots);
             if ((uint)pc >= (uint)plan.Code.Length) throw new InvalidDataException("Missing terminal instruction.");
             int site = pc++;
             var instruction = plan.Code[site];
             var occurrence = plan.Sites[site];
             fuel = checked(fuel + 1);
-            Prepared Fault(string reason) => new(PortableScalarBoundaryKind.Trap, pc, fuel, workspace.Seal(pc),
+            RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Fault(string reason) => Proposal(PortableScalarBoundaryKind.Trap, pc, fuel, workspace.Seal(pc),
                 bindings, occurrence, null, Fault: reason, Slots: slots);
-            Prepared Call(uint targetIndex)
+            RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Call(uint targetIndex)
             {
                 state.Frames.RequireSpace(maxDepth);
                 frame.ReturnContinuation.RequireAvailable();
                 var target = plans[targetIndex];
                 var call = RuntimeCall<Plan, Operand>.FromStack(target, stack, target.Arguments);
-                return new(PortableScalarBoundaryKind.Call, pc, fuel, workspace.Seal(pc), bindings, occurrence,
+                return Proposal(PortableScalarBoundaryKind.Call, pc, fuel, workspace.Seal(pc), bindings, occurrence,
                     null, call, Slots: slots);
             }
             bool ExitBlock(PortableInstruction? block)
@@ -290,7 +311,7 @@ public static class PortableTemporalScalarReference
                         returnsValue: plan.ReturnType != PrimitiveType.Void,
                         normalizeReturn: value => RuntimeCellOperand.Typed(plan.ReturnType,
                             RuntimeCellOperand.Canonical(plan.ReturnType, RuntimeCellOperand.Bits(value))));
-                    return new(PortableScalarBoundaryKind.ReturnPending, returning.NextPc, fuel,
+                    return Proposal(PortableScalarBoundaryKind.ReturnPending, returning.NextPc, fuel,
                         workspace.Seal(returning.NextPc), bindings, occurrence, returning.Result, Slots: slots);
                 case PortableOperandFreeInstruction op when op.OpCode == TRAP.OP:
                     return Fault("ExplicitTrap");
@@ -301,10 +322,10 @@ public static class PortableTemporalScalarReference
             // allocates identities or mutates the live scope stack.
             var scopes = plan.Lexical;
             if (scopes.Transfer(site, pc).Length != 0)
-                return new(PortableScalarBoundaryKind.ScopeTransfer, pc, fuel, workspace.Seal(pc), bindings, occurrence, null,
+                return Proposal(PortableScalarBoundaryKind.ScopeTransfer, pc, fuel, workspace.Seal(pc), bindings, occurrence, null,
                     Slots: slots, Reenter: pc == scopes.Targets[site] ? scopes.Reentries[site] : null);
             if (charged + 1 == quantum)
-                return new(PortableScalarBoundaryKind.Budget, pc, fuel, workspace.Seal(pc), bindings, occurrence, null, Slots: slots);
+                return Proposal(PortableScalarBoundaryKind.Budget, pc, fuel, workspace.Seal(pc), bindings, occurrence, null, Slots: slots);
         }
         throw new InvalidOperationException("Invalid quantum.");
     }
@@ -539,11 +560,12 @@ public static class PortableTemporalScalarReference
             {
                 publication.RequireCapacity();
                 var state = byContext[key.Context];
-                state.Fuel = next.Fuel;
-                var data = new PortableScalarEventData(coordinator.Round, next.Kind, next.Fuel,
-                    next.Occurrence, RuntimeCellOperand.ProjectBits(next.Result), next.Invocation?.Target.Function, next.Fault);
+                var boundary = next.Metadata;
+                state.Fuel = boundary.Fuel;
+                var data = new PortableScalarEventData(coordinator.Round, boundary.Kind, boundary.Fuel,
+                    boundary.Occurrence, RuntimeCellOperand.ProjectBits(next.Result), next.Invocation?.Target.Function, boundary.Fault);
                 PortablePublishedEvent published;
-                if (next.Kind == PortableScalarBoundaryKind.Terminate)
+                if (next.Decision.Kind == RuntimeTurnKind.Terminate)
                 {
                     coordinator.TerminateScalar(key);
                     state.Execution.Terminate();
@@ -552,46 +574,43 @@ public static class PortableTemporalScalarReference
                 else
                 {
                     var frame = state.Frames.Peek();
-                    next.Bindings?.Validate(frame.Bindings!);
-                    if (next.Workspace is { } workspace) frame.CommitWorkspace(workspace);
-                    else if (frame.Pc != next.Pc) throw new InvalidOperationException("Lifecycle turn changed the program counter.");
-                    next.Bindings?.Commit(frame.Bindings!);
-                    if (next.Slots is not null) frame.Slots = next.Slots;
-                    switch (next.Kind)
+                    next.ApplyState(frame, update => update.Validate(frame.Bindings!),
+                        update => update.Commit(frame.Bindings!));
+                    if (boundary.Slots is not null) frame.Slots = boundary.Slots;
+                    switch (next.Decision.Kind)
                     {
-                        case PortableScalarBoundaryKind.Enter:
+                        case RuntimeTurnKind.Enter:
                             var entry = identity.EnterObserved(key.Context, loaded, frame.Plan.Function);
                             frame.Activation = entry.Activation;
                             frame.AdmitBindings();
                             published = publication.PublishScalar(entry, data);
                             break;
-                        case PortableScalarBoundaryKind.ScopeEnter:
-                        case PortableScalarBoundaryKind.ScopeLeave:
-                            frame.CommitScope(coordinator, key, next.Scope);
+                        case RuntimeTurnKind.Scope:
+                            frame.CommitScope(coordinator, key, next.Decision.Scope);
                             published = coordinator.Events[^1];
                             break;
-                        case PortableScalarBoundaryKind.Return:
-                        case PortableScalarBoundaryKind.Abort:
-                            bool aborted = next.Kind == PortableScalarBoundaryKind.Abort;
+                        case RuntimeTurnKind.Return:
+                        case RuntimeTurnKind.Abort:
+                            bool aborted = next.Decision.Kind == RuntimeTurnKind.Abort;
                             published = state.Frames.CloseInvocation<Plan, Operand, PortablePublishedEvent>(
                                 frame, aborted, next.Result,
                                 () => publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data),
                                 caller => caller, () => state.Execution.Complete(next.Result));
                             break;
-                        case PortableScalarBoundaryKind.ReturnPending:
-                        case PortableScalarBoundaryKind.ScopeTransfer:
-                        case PortableScalarBoundaryKind.Call:
-                        case PortableScalarBoundaryKind.Trap:
-                        case PortableScalarBoundaryKind.Budget:
+                        case RuntimeTurnKind.ReturnPending:
+                        case RuntimeTurnKind.ScopeTransfer:
+                        case RuntimeTurnKind.Call:
+                        case RuntimeTurnKind.Trap:
+                        case RuntimeTurnKind.Execute:
                             published = publication.PublishScalar(identity.Record(frame.Activation!.Value,
-                                next.Occurrence!.Value.InstructionOffset), data);
-                            if (next.Kind == PortableScalarBoundaryKind.ReturnPending)
+                                boundary.Occurrence!.Value.InstructionOffset), data);
+                            if (next.Decision.Kind == RuntimeTurnKind.ReturnPending)
                             {
                                 frame.RequestReturn(next.Result);
                             }
-                            if (next.Kind == PortableScalarBoundaryKind.ScopeTransfer)
-                                frame.Reenter = next.Reenter;
-                            if (next.Kind == PortableScalarBoundaryKind.Call)
+                            if (next.Decision.Kind == RuntimeTurnKind.ScopeTransfer)
+                                frame.Reenter = boundary.Reenter;
+                            if (next.Decision.Kind == RuntimeTurnKind.Call)
                             {
                                 frame.ReturnContinuation.Suspend(
                                     result => { if (result is not null) frame.Stack.Add(result); },
@@ -602,7 +621,7 @@ public static class PortableTemporalScalarReference
                                     });
                                 state.Frames.Enter(new Frame(next.Invocation!.Target, next.Invocation.Arguments), maxDepth);
                             }
-                            if (next.Kind == PortableScalarBoundaryKind.Trap)
+                            if (next.Decision.Kind == RuntimeTurnKind.Trap)
                             {
                                 state.Execution.RequestFault();
                                 state.Execution.CommitFault();
@@ -611,7 +630,7 @@ public static class PortableTemporalScalarReference
                         default: throw new InvalidOperationException("Unknown boundary.");
                     }
                 }
-                trace.Add(new(coordinator.Round, next.Kind, published, next.Fuel, next.Occurrence,
+                trace.Add(new(coordinator.Round, boundary.Kind, published, boundary.Fuel, boundary.Occurrence,
                     RuntimeCellOperand.ProjectBits(next.Result)));
             }, parallel);
         }

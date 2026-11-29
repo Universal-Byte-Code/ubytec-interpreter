@@ -197,6 +197,37 @@ public sealed class RuntimeActivationsTests
     private sealed class TestFrame() : RuntimeFrame<string, string>("test", []) { }
 
     [Fact]
+    public void PreparedTurnValidatesWritesBeforePublishingWorkspaceAndIsSingleUse()
+    {
+        var frame = new TestFrame();
+        var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new Ubytec.Language.Portable.PortableActivationId(context, 1);
+        frame.Activation = activation;
+        frame.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1), _ => new(activation, 1), (_, _) => { });
+        frame.CompleteEntry();
+        var workspace = frame.OpenWorkspace();
+        workspace.Stack.Add("prepared");
+        var bank = new RuntimeBindingBank<int, string, string>();
+        bank.TryDeclare(1, "text");
+        var update = bank.BeginUpdate();
+        update.Set(1, "value");
+        var turn = new RuntimePreparedTurn<string, string, RuntimeBindingBank<int, string, string>.Update, string>(
+            new(RuntimeTurnKind.Execute), "metadata", 1, workspace.Seal(1), update);
+        Assert.Throws<InvalidOperationException>(() =>
+            turn.ApplyState(frame, _ => throw new InvalidOperationException(), _ => { }));
+        Assert.Empty(frame.Stack);
+        Assert.Equal(0, frame.Pc);
+        Assert.False(bank.Get(1).Slot.Initialized);
+        turn.ApplyState(frame, u => u.Validate(bank), u => u.Commit(bank));
+        Assert.Equal("prepared", Assert.Single(frame.Stack));
+        Assert.Equal(1, frame.Pc);
+        Assert.True(bank.Get(1).Slot.TryRead(out var value));
+        Assert.Equal("value", value);
+        Assert.Throws<InvalidOperationException>(() =>
+            turn.ApplyState(frame, u => u.Validate(bank), u => u.Commit(bank)));
+    }
+
+    [Fact]
     public void CommonTurnPlanningAdmitsRootBeforeExecutionAndRetiresBeforeReturn()
     {
         var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);

@@ -59,10 +59,48 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
 /// rules. A fault is pending until it has actually been published.</summary>
 internal enum RuntimeExecutionPhase { Pending, Running, FaultPending, Aborting, TerminationPending, Terminated }
 
-internal enum RuntimeTurnKind { Start, Enter, Scope, Execute, Return, Fault, Abort, Terminate }
+internal enum RuntimeTurnKind
+{
+    Start, Enter, Scope, Execute, Return, Fault, Abort, Terminate,
+    Call, ReturnPending, ScopeTransfer, Trap
+}
 
 internal readonly record struct RuntimeTurnDecision(RuntimeTurnKind Kind, RuntimeScopeStep Scope = default);
 internal readonly record struct RuntimeFrameIntent(IReadOnlyList<int>? Target, bool ImplicitReturn = false, int? Reenter = null);
+
+/// <summary>One prepared semantic turn. Metadata belongs to the representation
+/// and its ledger projection; stack, writes, invocation and return operands
+/// belong to the execution kernel. Preparation never grants commit authority.</summary>
+internal sealed class RuntimePreparedTurn<TPlan, TOperand, TBindings, TMetadata>(
+    RuntimeTurnDecision decision, TMetadata metadata, int? pc = null,
+    RuntimePreparedFrame<TOperand>? workspace = null, TBindings? bindings = null,
+    TOperand? result = null, RuntimeCall<TPlan, TOperand>? invocation = null)
+    where TOperand : class where TBindings : class
+{
+    internal RuntimeTurnDecision Decision { get; } = decision;
+    internal TMetadata Metadata { get; } = metadata;
+    internal RuntimePreparedFrame<TOperand>? Workspace { get; } = workspace;
+    internal TBindings? Bindings { get; } = bindings;
+    internal TOperand? Result { get; } = result;
+    internal RuntimeCall<TPlan, TOperand>? Invocation { get; } = invocation;
+    private bool applied;
+
+    // The coordinator authorizes the turn before the adapter invokes this.
+    // Validate the overlay before transferring ownership of the operand stack.
+    internal void ApplyState(RuntimeFrame<TPlan, TOperand> frame,
+        Action<TBindings> validate, Action<TBindings> commit)
+    {
+        if (applied) throw new InvalidOperationException("Prepared turn already applied.");
+        if (Workspace is null && pc is int expected && frame.Pc != expected)
+            throw new InvalidOperationException("Lifecycle turn changed the program counter.");
+        if (Workspace is not null && pc is int target && Workspace.NextPc != target)
+            throw new InvalidOperationException("Prepared turn and workspace disagree.");
+        if (Bindings is { } update) validate(update);
+        if (Workspace is { } state) frame.CommitWorkspace(state);
+        if (Bindings is { } writes) commit(writes);
+        applied = true;
+    }
+}
 
 internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : class where TOperand : class
 {
