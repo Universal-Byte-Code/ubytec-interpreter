@@ -68,16 +68,19 @@ public sealed class ConfidentialPartitionSupervisor
     /// <summary>Activation-lazy mode. Only a committed, authorized call opens a body.
     /// Repeated overlapping activations share residence; disjoint activations reopen.
     /// A grant for an unreached site is inert and does not require the body key.
-    /// This trusted reference API does not guarantee memory erasure or mid-run revocation.</summary>
+    /// Scheduled logical-round revocation is optional; physical memory erasure is not guaranteed.</summary>
     public ConfidentialInvocationResult InvokeLazy(ConfidentialPartitionInvocation capability,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
-        int maxStackCells = 4096, int maxDepth = 128)
+        int maxStackCells = 4096, int maxDepth = 128,
+        IEnumerable<ConfidentialRevocation>? revocations = null)
     {
         ArgumentNullException.ThrowIfNull(capability);
         if (!ReferenceEquals(capability.Issuer, this) || !capability.Consume())
             throw new CryptographicException("Unknown or consumed partition invocation.");
         if (quantum <= 0 || maxEvents <= 0 || maxInstructions <= 0 || maxStackCells <= 0 || maxDepth <= 0)
             throw new ArgumentOutOfRangeException(nameof(quantum));
+        var rules = revocations?.Take(4097).ToArray() ?? [];
+        if (rules.Length > 4096) throw new CryptographicException("Excessive revocation schedule.");
         var protectedSlots = package.ProtectedSlots.ToHashSet();
         return ConfidentialEntityPartitioner.WithSelectedImage(package, pin, link, directory,
             _ => Array.Empty<ConfidentialEntitySelection>(), (image, catalog, _) =>
@@ -97,12 +100,17 @@ public sealed class ConfidentialPartitionSupervisor
                     throw new CryptographicException("Unknown partition grant identity.");
                 sites.Add(new(caller, grant.InstructionOrdinal, target));
             }
+            var schedule = new ConfidentialRevocationSchedule(rules, slots, protectedSlots);
+            if (schedule.BlocksActivation(entry, 0, false))
+                return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Revoked, null);
             var result = PortableTemporalScalarReference.RunCore(image, [entry], quantum, maxEvents,
                 maxInstructions, false, maxStackCells, maxDepth, PortableExecutionProfile.DirectOnly,
                 (caller, ordinal, target) => !protectedSlots.Contains(target) ||
                     sites.Contains(new(caller, ordinal, target)),
                 protectedSlots, slot => ConfidentialEntityPartitioner.OpenResidentImage(package, image,
-                    slot, link, entityPolicy(catalog[(int)slot].Interface.DeclarationId)));
+                    slot, link, entityPolicy(catalog[(int)slot].Interface.DeclarationId)), schedule);
+            if (result.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Revoked))
+                return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Revoked, null);
             return result.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Trap)
                 ? new ConfidentialInvocationResult(ConfidentialInvocationStatus.Trapped, null)
                 : new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, result.Results[0]);

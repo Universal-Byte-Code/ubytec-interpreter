@@ -1,7 +1,7 @@
 namespace Ubytec.Language.Portable;
 
 public enum PortableTemporalEffectKind { ClockSample, TimerSample, TimerRegister, TimerExpire, TimerCancel, ContextCreated, ContextTerminated, ContextCancelled, CancelAdmission, Yield, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, MessageSend, MessageReceive, ReceiveCancel, ClockRevokeAdmission, ClockGrantRevoked, SourceActivationEnter, SourceActivationLeave,
-    SourceActivationAbort, ScopeEnter, ScopeLeave, SourceStatement, SourceExpression, SourceFault }
+    SourceActivationAbort, ScopeEnter, ScopeLeave, SourceStatement, SourceExpression, SourceFault, ConfidentialRevocation }
 public enum PortableEventDomain { Diagnostic, Semantic }
 
 /// <summary>Coordinator-owned effect; unlike an instruction event, it need not have an activation.</summary>

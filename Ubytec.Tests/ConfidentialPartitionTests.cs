@@ -89,6 +89,27 @@ public class ConfidentialPartitionTests
             supervisor.InvokeLazy(supervisor.Issue(main, [firstGrant, secondGrant])));
         Assert.Equal(new[] { identities["A"], identities["B"] }, requested.ToArray());
         requested.Clear();
+        // Prevent new activations before a body key is ever requested.
+        Assert.Equal(ConfidentialInvocationStatus.Trapped, supervisor.InvokeLazy(
+            supervisor.Issue(main, [firstGrant, secondGrant]), revocations:
+            [new(identities["A"], 1, ConfidentialRevocationKind.NewActivations)]).Status);
+        Assert.Empty(requested);
+        Assert.Equal(ConfidentialInvocationStatus.Trapped, supervisor.InvokeLazy(
+            supervisor.Issue(main, [firstGrant, secondGrant]), revocations:
+            [new(identities["A"], 1, ConfidentialRevocationKind.NewResidences)]).Status);
+        Assert.Empty(requested);
+        // A is admitted on round 3 and enters on round 4. Abort before its first guest instruction.
+        Assert.Equal(ConfidentialInvocationStatus.Revoked, supervisor.InvokeLazy(
+            supervisor.Issue(main, [firstGrant, secondGrant]), revocations:
+            [new(identities["A"], 5, ConfidentialRevocationKind.AbortActive)]).Status);
+        Assert.Equal(new[] { identities["A"] }, requested.ToArray());
+        requested.Clear();
+        // Closing admission alone does not terminate an existing activation.
+        Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+            supervisor.InvokeLazy(supervisor.Issue(main, [firstGrant, secondGrant]), revocations:
+            [new(identities["A"], 5, ConfidentialRevocationKind.NewActivations)]));
+        Assert.Equal(new[] { identities["A"], identities["B"] }, requested.ToArray());
+        requested.Clear();
         // Re-enter after retirement: A and B must both open again.
         Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
             supervisor.InvokeLazy(supervisor.Issue(main, [firstGrant, secondGrant])));

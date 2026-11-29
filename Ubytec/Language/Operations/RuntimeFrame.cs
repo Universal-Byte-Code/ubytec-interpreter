@@ -339,6 +339,7 @@ internal sealed class RuntimeActivations<TFrame> where TFrame : class
 {
     private readonly Stack<TFrame> frames = new();
     internal int Count => frames.Count;
+    internal IEnumerable<TFrame> LiveFrames => frames;
     internal TFrame Peek() => frames.Peek();
     internal bool TryPeek(out TFrame frame) => frames.TryPeek(out frame!);
     internal TFrame Caller => frames.Count >= 2 ? frames.Skip(1).First()

@@ -10,7 +10,7 @@ namespace Ubytec.Language.Portable;
 public enum PortableScalarBoundaryKind
 {
     Enter, Budget, Return, Trap, Abort, Terminate, Call,
-    ScopeEnter = 9, ScopeLeave, ScopeTransfer, ReturnPending
+    ScopeEnter = 9, ScopeLeave, ScopeTransfer, ReturnPending, Revoked
 }
 
 /// <summary>One admitted semantic boundary; fuel counts attempted verified instructions.</summary>
@@ -86,12 +86,12 @@ public static class PortableTemporalScalarReference
     }
 
     private sealed record WireBoundary(PortableScalarBoundaryKind Kind, ulong Fuel,
-        PortableInstructionOccurrence? Occurrence, string? Fault, uint?[]? Slots, int? Reenter);
+        PortableInstructionOccurrence? Occurrence, string? Fault, uint?[]? Slots, int? Reenter, uint? RevokedSlot = null);
 
     private static RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Proposal(PortableScalarBoundaryKind kind, int pc, ulong fuel,
         RuntimePreparedFrame<Operand>? workspace, BindingBank.Update? bindings, PortableInstructionOccurrence? occurrence,
         Operand? result, RuntimeCall<Plan, Operand>? invocation = null, string? Fault = null,
-        uint?[]? Slots = null, RuntimeScopeStep Scope = default, int? Reenter = null)
+        uint?[]? Slots = null, RuntimeScopeStep Scope = default, int? Reenter = null, uint? RevokedSlot = null)
     {
         var decision = new RuntimeTurnDecision(kind switch
         {
@@ -104,10 +104,11 @@ public static class PortableTemporalScalarReference
             PortableScalarBoundaryKind.ScopeTransfer => RuntimeTurnKind.ScopeTransfer,
             PortableScalarBoundaryKind.Call => RuntimeTurnKind.Call,
             PortableScalarBoundaryKind.Trap => RuntimeTurnKind.Trap,
+            PortableScalarBoundaryKind.Revoked => RuntimeTurnKind.Fault,
             PortableScalarBoundaryKind.Budget => RuntimeTurnKind.Execute,
             _ => throw new InvalidOperationException("Unknown prepared boundary.")
         }, Scope);
-        return new(decision, new(kind, fuel, occurrence, Fault, Slots, Reenter), pc,
+        return new(decision, new(kind, fuel, occurrence, Fault, Slots, Reenter, RevokedSlot), pc,
             workspace, bindings, result, invocation);
     }
 
@@ -464,8 +465,11 @@ public static class PortableTemporalScalarReference
     internal static PortableScalarOutcome RunCore(ReadOnlySpan<byte> image, IReadOnlyList<uint> functions,
         int quantum, int maxEvents, int maxInstructions, bool parallel, int maxStackCells, int maxDepth,
         PortableExecutionProfile profile, Func<uint, uint, uint, bool>? allowCall,
-        IReadOnlySet<uint>? lazySlots = null, Func<uint, byte[]>? openResident = null)
+        IReadOnlySet<uint>? lazySlots = null, Func<uint, byte[]>? openResident = null,
+        ConfidentialRevocationSchedule? revocations = null)
     {
+        if (revocations is not null && lazySlots is null)
+            throw new NotSupportedException("Temporal revocation requires lazy protected execution.");
         if ((lazySlots is null) != (openResident is null) ||
             lazySlots is not null && (parallel || profile != PortableExecutionProfile.DirectOnly || allowCall is null))
             throw new NotSupportedException("Lazy protected execution requires serial DirectOnly admission and a call gate.");
@@ -512,6 +516,8 @@ public static class PortableTemporalScalarReference
         Frame CreateFrame(uint index, IReadOnlyList<Operand> arguments)
         {
             if (lazySlots?.Contains(index) != true) return new Frame(plans[index], arguments);
+            if (revocations?.BlocksActivation(index, coordinator.Round, residents.ContainsKey(index)) == true)
+                throw new System.Security.Cryptography.CryptographicException("Confidential admission revoked.");
             if (residents.TryGetValue(index, out var live))
             {
                 residents[index] = (live.Plan, live.Instance, checked(live.Count + 1));
@@ -560,12 +566,39 @@ public static class PortableTemporalScalarReference
         {
         var session = RuntimeExecutionSession.Run(coordinator, loaded, selected,
             (_, index) => new State(CreateFrame(index, [])),
-            state => Prepare(state, plans, module.Types, quantum, maxStackCells, maxDepth, allowCall),
+            state =>
+            {
+                // The schedule is immutable and logical Round advances before preparation.
+                // An already admitted but not yet entered frame publishes Enter first,
+                // then a revocation can unwind it without executing guest code.
+                if (revocations is not null && state.Execution.Phase == RuntimeExecutionPhase.Running &&
+                    state.Frames.TryPeek(out var current) && current.Activation is not null)
+                {
+                    var revoked = state.Frames.LiveFrames.FirstOrDefault(f =>
+                        revocations.Aborts(f.Plan.Runtime.FunctionIndex, coordinator.Round));
+                    if (revoked is not null)
+                        return Proposal(PortableScalarBoundaryKind.Revoked, current.Pc, state.Fuel,
+                            null, null, null, null, RevokedSlot: revoked.Plan.Runtime.FunctionIndex);
+                }
+                return Prepare(state, plans, module.Types, quantum, maxStackCells, maxDepth,
+                    revocations is null ? allowCall : (caller, ordinal, target) =>
+                        allowCall!(caller, ordinal, target) &&
+                        !revocations.BlocksActivation(target, coordinator.Round, residents.ContainsKey(target)));
+            },
             (key, state, next) =>
             {
                 publication.RequireCapacity();
                 var boundary = next.Metadata;
                 state.Fuel = boundary.Fuel;
+                if (boundary.Kind == PortableScalarBoundaryKind.Revoked)
+                {
+                    coordinator.RevokeConfidentialScalar(key, boundary.RevokedSlot!.Value);
+                    state.Execution.RequestFault();
+                    state.Execution.CommitFault();
+                    trace.Add(new(coordinator.Round, boundary.Kind, coordinator.Events[^1],
+                        boundary.Fuel, null, null));
+                    return;
+                }
                 var data = new PortableScalarEventData(coordinator.Round, boundary.Kind, boundary.Fuel,
                     boundary.Occurrence, RuntimeCellOperand.ProjectBits(next.Result), next.Invocation?.Target.Runtime.FunctionIndex, boundary.Fault);
                 state.Execution.CommitTurn(next, frame => frame, maxDepth,

@@ -5,7 +5,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
-public enum ConfidentialInvocationStatus { Completed, Trapped }
+public enum ConfidentialInvocationStatus { Completed, Trapped, Revoked }
 public sealed record ConfidentialInvocationResult(ConfidentialInvocationStatus Status, ulong? Value);
 
 /// <summary>Opaque one-shot host capability. Not a guest scalar, transferable wire token,

@@ -349,6 +349,12 @@ public sealed partial class PortableTemporalCoordinator
                 throw new InvalidDataException("Interpreter must commit exactly one primary boundary.");
         }, parallel);
 
+    internal void RevokeConfidentialScalar(PortableTurnKey key, uint slot)
+    {
+        RequireCommitTurn(key);
+        Publish(key.Context.Ordinal, PortableTemporalEffectKind.ConfidentialRevocation, slot);
+    }
+
     internal void TerminateScalar(PortableTurnKey key)
     {
         RequireCommitTurn(key);
