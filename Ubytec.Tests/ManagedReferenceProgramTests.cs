@@ -248,6 +248,16 @@ public class ManagedReferenceProgramTests
         Assert.Equal(233, program.Run().Bits);
     }
 
+    [Theory]
+    [InlineData("push 42", 42L)]
+    [InlineData("push -1", -1L)]
+    [InlineData("push 0x100", 256L)]
+    [InlineData("push (6 * 7)", 42L)]
+    public void ImmediateAndExpressionPushShareTheAdmittedOperandStack(string push, long expected)
+    {
+        Assert.Equal(expected, Compile(push + "\nreturn").Run().Bits);
+    }
+
     [Fact]
     public void ExplicitScalarStackOpcodesUseTheSameTypedSemanticsAsExpressions()
     {

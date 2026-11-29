@@ -51,12 +51,18 @@ namespace Ubytec.Language.Operations
             return bytes;
         }
 
-        internal static string Push(byte[] payload)
+        internal static ulong DecodeImmediate(byte[] payload)
         {
             if (payload is null || payload.Length is < 1 or > 8)
                 throw new SyntaxException(0xBAD018, "PUSH payload must contain one to eight little-endian bytes.");
             ulong value = 0;
             for (int i = 0; i < payload.Length; i++) value |= (ulong)payload[i] << (8 * i);
+            return value;
+        }
+
+        internal static string Push(byte[] payload)
+        {
+            ulong value = DecodeImmediate(payload);
             // x86-64 push imm32 sign-extends: use a register to preserve all 64 bits.
             return $"mov rax, 0x{value:X16}\n  push rax";
         }

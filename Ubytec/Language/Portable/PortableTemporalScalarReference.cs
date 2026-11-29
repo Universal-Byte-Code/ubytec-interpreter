@@ -119,13 +119,6 @@ public static class PortableTemporalScalarReference
     private static ulong PopBits(List<Operand> stack) =>
         RuntimeCellOperand.Bits(CoreInstruction.Pop(stack));
 
-    private static ulong Immediate(byte[] bytes)
-    {
-        ulong value = 0;
-        for (int i = 0; i < bytes.Length; i++) value |= (ulong)bytes[i] << (i * 8);
-        return value;
-    }
-
     private static bool IsPrivate(byte op) => op is 0x0D or 0x0F or >= 0x12 and <= 0x17
         or >= 0x19 and <= 0x1C or >= 0x20 and <= 0x2A or >= 0x30 and <= 0x36 or >= 0x40 and <= 0x49;
 
@@ -226,7 +219,7 @@ public static class PortableTemporalScalarReference
                 var prepared = workspace.Execute(common, pc, maxStackCells,
                     input: instruction switch
                     {
-                        PortablePushInstruction push => () => RuntimeCellOperand.Raw(Immediate(push.Immediate)),
+                        PortablePushInstruction push => () => RuntimeCellOperand.Raw(StackCode.DecodeImmediate(push.Immediate)),
                         PortableVariableInstruction variable => () => RuntimeCellOperand.Raw(variable.InitialCell),
                         _ => null
                     },

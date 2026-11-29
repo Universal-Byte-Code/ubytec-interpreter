@@ -162,6 +162,11 @@ internal sealed class ManagedReferenceProgram
                 declaration.Expression, declaration.Expression is null ? Initial(contents, BindingIndex(bindings, declaration.Variable.Name), declaration) : null),
             StackOperations.POP { Expression: { } expr } => Site(new(CoreInstructionKind.Discard), expr),
             StackOperations.PUSH { Expression: { } expr } => Site(new(CoreInstructionKind.Push), expr),
+            // A byte payload carries no source type. The typed source profile
+            // admits it as an Int64 cell; explicit typed expressions retain
+            // their inferred type instead. Do not infer signedness from bits.
+            StackOperations.PUSH push => Site(new(CoreInstructionKind.Push),
+                initial: RuntimeCellOperand.Typed(PrimitiveType.Int64, StackCode.DecodeImmediate(push.operands))),
             MemoryOperations.LOAD load => Site(new(CoreInstructionKind.Load),
                 MemoryOperations.DesignationOperand(load.VariableName, load.AccessType, load.TargetExpression)),
             MemoryOperations.STORE store => Site(new(CoreInstructionKind.Store),
@@ -245,9 +250,13 @@ internal sealed class ManagedReferenceProgram
                 case StackOperations.POP { Expression: { } expression } when ScalarExpressions.IsMutation(expression):
                     _ = types.Infer(expression);
                     break;
-                case StackOperations.PUSH { Expression: { } expression }:
-                    stack.Push(types.Infer(expression));
+                case StackOperations.PUSH:
+                {
+                    var payload = plan.Runtime.Instructions[pc].Payload;
+                    stack.Push(payload.Expression is { } expression ? types.Infer(expression) :
+                        EntityType.Of(((Operand.Value)payload.Initial!).Content.Type));
                     break;
+                }
                 case MemoryOperations.LOAD load:
                     stack.Push(EntityExpressionTypes.Load(types.Infer(MemoryOperations.DesignationOperand(
                         load.VariableName, load.AccessType, load.TargetExpression))));

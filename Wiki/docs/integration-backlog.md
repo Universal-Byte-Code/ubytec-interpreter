@@ -136,3 +136,12 @@ not solved by moving records into the same file. Stabilize Windows tests:
 latest logs show tokenization OutOfMemoryException and NASM paging-file
 failures. Limit test concurrency without dropping tests, then inspect any
 remaining failures and profile memory if needed.
+
+CI 46282724223: both operating systems built successfully and reached the
+test suite. Both reported the same source reference PUSH-immediate admission
+failure; the serialized Windows test run reported no paging-file/OOM failure.
+The immediate decoder now serves native lowering, managed wire preparation
+and source admission. The typed source profile treats a raw PUSH byte payload
+as Int64; explicitly typed expressions retain their inferred type. Audit
+typed literal provenance when extending conversions and portable type encoding.
+Revalidate the corrected head before closing the managed baseline.
