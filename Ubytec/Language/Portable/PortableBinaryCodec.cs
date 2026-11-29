@@ -440,7 +440,7 @@ public static class PortableBinaryCodec
         return result;
     }
 
-    private static List<PortableInstruction> DecodeInstructions(ReadOnlySpan<byte> body)
+    internal static List<PortableInstruction> DecodeInstructions(ReadOnlySpan<byte> body)
     {
         var reader = new Reader(body);
         var result = new List<PortableInstruction>();

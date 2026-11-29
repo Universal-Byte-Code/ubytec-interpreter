@@ -71,7 +71,8 @@ evidence where multiple implementations exist.
     imports, package content authentication, critical UBCM binding persistence (0x001A, opt-in fixed canonical profile) is implemented;
     relocatable executable admission, package implementation authentication,
     structured prefix re-encoding and function/site layout mapping are implemented;
-    package object framing, operand-specific relocations, final UBCM integration,
+    UBCO v0 non-executable code object framing and context-bound relinking are implemented;
+    package-level function/type/import merging, operand-specific relocations, final UBCM integration,
     AST serialization, executable providers,
     codec, verifier and admission remain to be integrated; exact-head CI pending.
     Preserve the existing recursive opcode encoding.
