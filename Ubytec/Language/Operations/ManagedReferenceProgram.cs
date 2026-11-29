@@ -21,15 +21,10 @@ namespace Ubytec.Language.Operations;
 /// </summary>
 internal sealed class ManagedReferenceProgram
 {
-    private sealed record Plan(string Name, uint FunctionIndex, EntityType Result, FrameBindingLayout.Binding[] Bindings,
-        EntityType[] Contents, int ArgumentCount, IOpCode[] Body, ManagedControlFlow Flow,
-        int[] DeclarationSites, int[][] BindingRegions)
-    {
-        internal SourceInstruction[] Core { get; set; } = [];
-    }
+    private sealed record Plan(string Name, FrameBindingLayout.Binding[] Bindings,
+        IOpCode[] Body, ManagedControlFlow Flow, RuntimeFunctionPlan<SourceOperands, EntityType, EntityType> Runtime);
 
-    private sealed record SourceInstruction(CoreInstruction Operation, ScalarExpressionFragment? Expression = null,
-        Operand? Initial = null);
+    private sealed record SourceOperands(ScalarExpressionFragment? Expression = null, Operand? Initial = null);
     private readonly Dictionary<string, Plan> plans;
     private ManagedReferenceProgram(Dictionary<string, Plan> plans) => this.plans = plans;
 
@@ -54,20 +49,22 @@ internal sealed class ManagedReferenceProgram
             int[] sites = bindings.Select(binding => binding.IsLocal
                 ? Array.FindIndex(body, op => op is VAR varOp && varOp.Variable.Name == binding.Name)
                 : -1).ToArray();
-            int[][] regions = sites.Select(site => site < 0
-                ? new[] { -1 } : flow.Regions(site).ToArray()).ToArray();
-            var plan = new Plan(function.Name, checked((uint)plans.Count), Declared(function.ReturnType), bindings,
-                bindings.Select(binding => Declared(binding.Type)).ToArray(),
-                function.Arguments.Length, body, flow, sites, regions);
+            var contents = bindings.Select(binding => Declared(binding.Type)).ToArray();
+            var lexical = new RuntimeLexicalPlan(
+                Enumerable.Range(0, body.Length).Select(pc => flow.Regions(pc).ToArray()).ToArray(),
+                sites, Enumerable.Range(0, body.Length).Select(pc =>
+                    flow[pc].Kind == ManagedControlFlow.Kind.Next ? pc + 1 : flow[pc].Target).ToArray(),
+                new int?[body.Length]);
+            var instructions = body.Select((op, pc) => LowerCore(bindings, contents, flow, op, pc)).ToArray();
+            var runtime = new RuntimeFunctionPlan<SourceOperands, EntityType, EntityType>(
+                checked((uint)plans.Count), instructions, contents, function.Arguments.Length,
+                Declared(function.ReturnType), lexical);
+            var plan = new Plan(function.Name, bindings, body, flow, runtime);
             if (!plans.TryAdd(function.Name, plan))
                 throw Invalid($"Duplicate function '{function.Name}'.");
         }
         var program = new ManagedReferenceProgram(plans);
-        foreach (Plan plan in plans.Values)
-        {
-            program.Validate(plan);
-            plan.Core = plan.Body.Select((op, pc) => LowerCore(plan, op, pc)).ToArray();
-        }
+        foreach (Plan plan in plans.Values) program.Validate(plan);
         return program;
     }
 
@@ -84,28 +81,26 @@ internal sealed class ManagedReferenceProgram
     private Plan Find(string name) => plans.TryGetValue(name, out var plan)
         ? plan : throw Invalid($"Unknown function '{name}'.");
 
-    private static int BindingIndex(Plan plan, string name)
+    private static int BindingIndex(FrameBindingLayout.Binding[] bindings, string name)
     {
-        int index = Array.FindIndex(plan.Bindings, binding => binding.Name == name);
+        int index = Array.FindIndex(bindings, binding => binding.Name == name);
         return index >= 0 ? index : throw Invalid($"Unknown binding '{name}'.");
     }
 
     private static int VisibleBinding(Plan plan, string name, int pc)
     {
-        int index = BindingIndex(plan, name);
-        var owner = plan.BindingRegions[index];
-        var current = plan.Flow.Regions(pc);
-        if (plan.DeclarationSites[index] >= pc || RuntimeScopePath.CommonDepth(owner, current) != owner.Length)
+        int index = BindingIndex(plan.Bindings, name);
+        if (!plan.Runtime.Lexical.IsVisible(index, pc))
             throw Invalid($"Binding '{name}' is not visible at this statement.");
         return index;
     }
 
     private EntityExpressionTypes Types(Plan plan, int pc) => new(
-        name => plan.Contents[VisibleBinding(plan, name, pc)],
+        name => plan.Runtime.Bindings[VisibleBinding(plan, name, pc)],
         callable: name =>
         {
             var target = Find(name);
-            return new(target.Contents[..target.ArgumentCount], target.Result);
+            return new(target.Runtime.Bindings[..target.Runtime.ArgumentCount], target.Runtime.Result);
         });
 
     private static Operand Literal(string text)
@@ -142,42 +137,60 @@ internal sealed class ManagedReferenceProgram
         return ((Operand.Value)result).Content;
     }
 
-    private static Operand Initial(Plan plan, int index, VAR declaration)
+    private static Operand Initial(EntityType[] contents, int index, VAR declaration)
     {
-        if (plan.Contents[index] is not EntityType.Ordinary ordinary)
+        if (contents[index] is not EntityType.Ordinary ordinary)
             throw Invalid("A designation binding requires an explicit typed initializer.");
         return new Operand.Value(new CellValue(ordinary.Type.Type,
             FunctionCode.InitialValue(ordinary.Type, declaration.Variable.Value)));
     }
 
-    private static SourceInstruction LowerCore(Plan plan, IOpCode op, int pc)
+    private static RuntimeInstructionSite<SourceOperands> LowerCore(FrameBindingLayout.Binding[] bindings,
+        EntityType[] contents, ManagedControlFlow flow, IOpCode op, int pc)
     {
-        var edge = plan.Flow[pc];
+        RuntimeInstructionSite<SourceOperands> Site(CoreInstruction operation,
+            ScalarExpressionFragment? expression = null, Operand? initial = null) =>
+            new(operation, new(expression, initial));
+        var edge = flow[pc];
         if (edge.Kind == ManagedControlFlow.Kind.Branch)
-            return new(new(CoreInstructionKind.BranchFalse, edge.Target), edge.Predicate);
+            return Site(new(CoreInstructionKind.BranchFalse, edge.Target), edge.Predicate);
         if (edge.Kind == ManagedControlFlow.Kind.Jump)
-            return new(new(CoreInstructionKind.Jump, edge.Target));
+            return Site(new(CoreInstructionKind.Jump, edge.Target));
         return op switch
         {
-            VAR declaration => new(new(CoreInstructionKind.Initialize, BindingIndex(plan, declaration.Variable.Name)),
-                declaration.Expression, declaration.Expression is null ? Initial(plan, BindingIndex(plan, declaration.Variable.Name), declaration) : null),
-            StackOperations.POP { Expression: { } expr } => new(new(CoreInstructionKind.Discard), expr),
-            StackOperations.PUSH { Expression: { } expr } => new(new(CoreInstructionKind.Push), expr),
-            MemoryOperations.LOAD load => new(new(CoreInstructionKind.Load),
+            VAR declaration => Site(new(CoreInstructionKind.Initialize, BindingIndex(bindings, declaration.Variable.Name)),
+                declaration.Expression, declaration.Expression is null ? Initial(contents, BindingIndex(bindings, declaration.Variable.Name), declaration) : null),
+            StackOperations.POP { Expression: { } expr } => Site(new(CoreInstructionKind.Discard), expr),
+            StackOperations.PUSH { Expression: { } expr } => Site(new(CoreInstructionKind.Push), expr),
+            MemoryOperations.LOAD load => Site(new(CoreInstructionKind.Load),
                 MemoryOperations.DesignationOperand(load.VariableName, load.AccessType, load.TargetExpression)),
-            MemoryOperations.STORE store => new(new(CoreInstructionKind.Store),
+            MemoryOperations.STORE store => Site(new(CoreInstructionKind.Store),
                 MemoryOperations.DesignationOperand(store.VariableName, store.AccessType, store.TargetExpression)),
-            RETURN ret => new(new(CoreInstructionKind.Return), ret.Expression),
-            LOOP or END or NOP => new(new(CoreInstructionKind.Nop)),
-            _ when CoreInstruction.IsStack(op.OpCode) => new(new(CoreInstructionKind.Stack, op switch
+            RETURN ret => Site(new(CoreInstructionKind.Return), ret.Expression),
+            LOOP or END or NOP => Site(new(CoreInstructionKind.Nop)),
+            _ when CoreInstruction.IsStack(op.OpCode) => Site(new(CoreInstructionKind.Stack, op switch
             {
                 StackOperations.DROP drop => drop.stackIndex,
                 StackOperations.PICK pick => pick.n,
                 StackOperations.ROLL roll => roll.n,
                 _ => 0
             }, op.OpCode)),
+            _ when RuntimeCellOperand.IsScalar(op.OpCode) => Site(new(CoreInstructionKind.Scalar, Opcode: op.OpCode)),
             _ => throw Invalid($"Instruction '{op.GetType().Name}' is outside the managed reference profile.")
         };
+    }
+
+    // The source profile admits ordinary 64-bit operands; the same opcode
+    // semantics apply to untyped wire cells. The result type is an admission
+    // decision, never encoded in an identity or inferred from a bit pattern.
+    private static PrimitiveType ScalarResult(byte opcode, EntityType left, EntityType right)
+    {
+        if (left is not EntityType.Ordinary l || right is not EntityType.Ordinary r ||
+            l.Type.Type != r.Type.Type ||
+            (l.Type.Type is not (PrimitiveType.Int64 or PrimitiveType.UInt64) &&
+                !(l.Type.Type == PrimitiveType.Bool && opcode is 0x40 or 0x41)))
+            throw Invalid("Scalar opcode requires compatible ordinary operands.");
+        return opcode is >= 0x40 and <= 0x49 ? PrimitiveType.Bool : l.Type.Type;
     }
 
     private void Validate(Plan plan)
@@ -222,11 +235,11 @@ internal sealed class ManagedReferenceProgram
             {
                 case VAR declaration:
                 {
-                    int index = BindingIndex(plan, declaration.Variable.Name);
+                    int index = BindingIndex(plan.Bindings, declaration.Variable.Name);
                     if (declaration.Expression is { } expression)
-                        types.RequireAssignable(plan.Contents[index], types.Infer(expression));
+                        types.RequireAssignable(plan.Runtime.Bindings[index], types.Infer(expression));
                     else
-                        _ = Initial(plan, index, declaration);
+                        _ = Initial(plan.Runtime.Bindings, index, declaration);
                     break;
                 }
                 case StackOperations.POP { Expression: { } expression } when ScalarExpressions.IsMutation(expression):
@@ -244,16 +257,23 @@ internal sealed class ManagedReferenceProgram
                         store.VariableName, store.AccessType, store.TargetExpression)), Pop());
                     break;
                 case RETURN { BlockType: null } ret:
-                    types.RequireAssignable(plan.Result, ret.Expression is { } returnExpression
+                    types.RequireAssignable(plan.Runtime.Result, ret.Expression is { } returnExpression
                         ? types.Infer(returnExpression) : Pop());
                     if (stack.Count != 0) throw Invalid("Unbalanced evaluation stack at RETURN.");
                     continue;
                 case LOOP or END or NOP:
                     break;
+                case IOpCode scalar when RuntimeCellOperand.IsScalar(scalar.OpCode):
+                {
+                    var right = Pop();
+                    var left = RuntimeCellOperand.IsUnary(scalar.OpCode) ? right : Pop();
+                    stack.Push(EntityType.Of(ScalarResult(scalar.OpCode, left, right)));
+                    break;
+                }
                 case IOpCode op when CoreInstruction.IsStack(op.OpCode):
                 {
                     var values = stack.Reverse().ToList();
-                    try { _ = LowerCore(plan, op, pc).Operation.Apply(values, pc + 1); }
+                    try { _ = plan.Runtime.Instructions[pc].Operation!.Value.Apply(values, pc + 1); }
                     catch (InvalidOperationException error) { throw Invalid(error.Message); }
                     stack = new Stack<EntityType>(values);
                     break;
@@ -296,16 +316,16 @@ internal sealed class ManagedReferenceProgram
         if (fuel <= 0 || maxDepth is <= 0 or > 128 || quantum <= 0 || entries.Count is <= 0 or > 128)
             throw new ArgumentOutOfRangeException(nameof(fuel));
         var roots = entries.Select(Find).ToArray();
-        if (roots.Any(plan => plan.ArgumentCount != 0 || plan.Result is not EntityType.Ordinary))
+        if (roots.Any(plan => plan.Runtime.ArgumentCount != 0 || plan.Runtime.Result is not EntityType.Ordinary))
             throw Invalid("Entry requires zero arguments and an ordinary result.");
         // A charged turn creates at most one scope or activation. Cleanup
         // consumes at most one further turn per such creation, plus fault and termination.
         var coordinator = new PortableTemporalCoordinator(
             maxEvents: checked(entries.Count * (3 * fuel + 8)), maxContexts: entries.Count);
-        var ordered = plans.Values.OrderBy(plan => plan.FunctionIndex).ToArray();
+        var ordered = plans.Values.OrderBy(plan => plan.Runtime.FunctionIndex).ToArray();
         var loaded = coordinator.Identity.RegisterManagedSource(
-            ordered.Select(plan => checked((uint)plan.Bindings.Length)).ToArray(),
-            ordered.Select(plan => plan.Body.Length).ToArray());
+            ordered.Select(plan => checked((uint)plan.Runtime.Bindings.Length)).ToArray(),
+            ordered.Select(plan => plan.Runtime.Instructions.Length).ToArray());
         var session = RuntimeExecutionSession.Run(coordinator, loaded, roots,
             (context, root) => new Execution(this, coordinator, loaded, context, root, fuel, maxDepth, quantum),
             state => state.Prepare(), (key, state, proposal) => state.Turn(key, proposal),
@@ -373,26 +393,26 @@ internal sealed class ManagedReferenceProgram
         internal RuntimePreparedTurn<Plan, Operand, EntityBindingStorage<Id, CellValue>.PreparedUpdate, SourceBoundary> Prepare()
         {
             var decision = execution.PlanTurn<Plan>(frame => frame,
-                frame => new(frame.Pending is null && frame.Pc < frame.Plan.Body.Length
-                    ? frame.Plan.Flow.Regions(frame.Pc) : null));
+                frame => new(frame.Pending is null && frame.Pc < frame.Plan.Runtime.Instructions.Length
+                    ? frame.Plan.Runtime.Lexical.Regions[frame.Pc] : null));
             if (decision.Kind != RuntimeTurnKind.Execute || fuel <= 0)
                 return Proposal(decision, Result: decision.Kind == RuntimeTurnKind.Return ? frames.Peek().Returned : null);
             var frame = frames.Peek();
-            bool statement = frame.Pending is null && frame.Pc < frame.Plan.Body.Length;
+            bool statement = frame.Pending is null && frame.Pc < frame.Plan.Runtime.Instructions.Length;
             try
             {
                 if (frame.Pending?.PendingCall is { } request)
                 {
                     var invocation = new RuntimeCall<Plan, Operand>(program.Find(request.Function), request.Arguments);
-                    if (frames.Count >= maxDepth || invocation.Arguments.Count != invocation.Target.ArgumentCount)
+                    if (frames.Count >= maxDepth || invocation.Arguments.Count != invocation.Target.Runtime.ArgumentCount)
                         throw Invalid("Invocation depth or argument count exceeds the admitted contract.");
                     return Proposal(new(RuntimeTurnKind.Call), Invocation: invocation);
                 }
-                if (frame.Pc >= frame.Plan.Body.Length) throw Invalid("Missing return.");
+                if (frame.Pc >= frame.Plan.Runtime.Instructions.Length) throw Invalid("Missing return.");
                 var bindings = storage.PrepareUpdate();
                 var evaluator = CreateEvaluator(frame, bindings);
-                var instruction = frame.Plan.Core[frame.Pc];
-                if (frame.Pending is null && instruction.Expression is { } expression)
+                var instruction = frame.Plan.Runtime.Instructions[frame.Pc];
+                if (frame.Pending is null && instruction.Payload.Expression is { } expression)
                     return Proposal(decision, Statement: true, Pending: evaluator.Begin(expression));
                 var pending = frame.Pending?.Fork();
                 int steps = pending?.Advance(evaluator, quantum) ?? 0;
@@ -400,7 +420,7 @@ internal sealed class ManagedReferenceProgram
                     return Proposal(decision, ExpressionSteps: steps, Pending: pending, Bindings: bindings);
                 var workspace = frame.OpenWorkspace();
                 var prepared = PrepareStatement(frame, workspace, evaluator, bindings,
-                    pending is null ? instruction.Initial : pending.Result);
+                    pending is null ? instruction.Payload.Initial : pending.Result);
                 return Proposal(decision, statement, steps, Bindings: bindings,
                     Workspace: workspace.Seal(prepared.Returning ? frame.Pc : prepared.NextPc),
                     Returning: prepared.Returning, Result: prepared.Result);
@@ -513,11 +533,11 @@ internal sealed class ManagedReferenceProgram
                 {
                     for (int i = 0; i < frame.Plan.Bindings.Length; i++)
                     {
-                        if (frame.Plan.BindingRegions[i][^1] != region) continue;
+                        if (frame.Plan.Runtime.Lexical.Owner(i)[^1] != region) continue;
                         Id id = coordinator.Identity.ResolveScopedBindingIdentity(instance, checked((uint)i));
                         frame.Owned.Add(i, id);
                         live.Add(id);
-                        storage.Declare(id, frame.Plan.Contents[i], frame.Plan.Bindings[i].ReadOnly);
+                        storage.Declare(id, frame.Plan.Runtime.Bindings[i], frame.Plan.Bindings[i].ReadOnly);
                         frame.Rights.Add(id, EntityAccess.Read | EntityAccess.Write);
                     }
                 });
@@ -526,11 +546,11 @@ internal sealed class ManagedReferenceProgram
         private Frame CreateFrame(PortableTurnKey key, RuntimeCall<Plan, Operand> call)
         {
             var plan = call.Target;
-            if (frames.Count >= maxDepth || call.Arguments.Count != plan.ArgumentCount)
+            if (frames.Count >= maxDepth || call.Arguments.Count != plan.Runtime.ArgumentCount)
                 throw Invalid("Invocation depth or argument count exceeds the admitted contract.");
             var frame = new Frame(plan, call.Arguments)
             {
-                Activation = coordinator.EnterSource(key, loaded, plan.FunctionIndex)
+                Activation = coordinator.EnterSource(key, loaded, plan.Runtime.FunctionIndex)
             };
             return frame;
         }
@@ -550,8 +570,12 @@ internal sealed class ManagedReferenceProgram
             EntityBindingStorage<Id, CellValue>.PreparedUpdate bindings, Operand? operand)
         {
             int pc = frame.Pc;
-            var operation = frame.Plan.Core[pc].Operation;
-            return workspace.Execute(operation, pc + 1,
+            var operation = frame.Plan.Runtime.Instructions[pc].Operation!.Value;
+            PrimitiveType ResultType(byte opcode, Operand left, Operand right) =>
+                ScalarResult(opcode,
+                    left is Operand.Value l ? EntityType.Of(l.Content.Type) : throw Invalid("Scalar opcode requires a value."),
+                    right is Operand.Value r ? EntityType.Of(r.Content.Type) : throw Invalid("Scalar opcode requires a value."));
+            var result = workspace.Execute(operation, pc + 1,
                 input: operand is null ? null : () => operand,
                 read: () => evaluator.Load(operand!),
                 write: value =>
@@ -561,7 +585,15 @@ internal sealed class ManagedReferenceProgram
                     else _ = evaluator.Store(operand!, value);
                 },
                 truth: predicate => predicate is Operand.Value value
-                    ? value.Content.Bits != 0 : throw Invalid("Predicate requires an ordinary value."));
+                    ? value.Content.Bits != 0 : throw Invalid("Predicate requires an ordinary value."),
+                scalar: (values, opcode) =>
+                {
+                    var right = values[^1];
+                    var left = RuntimeCellOperand.IsUnary(opcode) ? right : values[^2];
+                    return RuntimeCellOperand.TryApplyScalar(values, opcode, ResultType(opcode, left, right));
+                });
+            if (result.Faulted) throw Invalid("Scalar arithmetic trap.");
+            return result;
         }
 
     }

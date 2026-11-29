@@ -45,6 +45,11 @@ jobs:
         Expand-Archive -LiteralPath $archive -DestinationPath $destination
         $assembler = Join-Path $destination 'nasm-2.16.03/nasm.exe'
         "UBYTEC_NASM=$assembler" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+    - name: Bound Windows test concurrency
+      if: runner.os == 'Windows'
+      shell: pwsh
+      run: |
+        '{"maxParallelThreads": 2, "parallelizeTestCollections": false}' | Set-Content Ubytec.Tests/bin/Release/net9.0/xunit.runner.json
     - name: Test native core and complete source programs
       run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj --configuration Release --no-build --verbosity normal --logger trx --results-directory artifacts/tests
     - name: Native bounded string corpus and unsigned integer reference

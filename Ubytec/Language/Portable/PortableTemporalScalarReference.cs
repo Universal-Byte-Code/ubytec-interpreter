@@ -25,12 +25,11 @@ public sealed record PortableScalarOutcome(IReadOnlyList<PortableScalarBoundary>
 /// Callable slots are private activation state, never evaluation cells or native addresses.</summary>
 public static class PortableTemporalScalarReference
 {
-    private sealed record Plan(uint Function, PortableInstruction[] Code, PortableInstructionOccurrence[] Sites,
-        int[] Targets, int[][] Cases, PortableInstruction?[] BlockExit, PrimitiveType ReturnType,
-        PrimitiveType[] Bindings, int Arguments, int CallableSlots, CoreInstruction?[] Core)
-    {
-        internal LexicalScopes Lexical { get; init; } = null!;
-    }
+    private sealed record WireOperands(PortableInstruction Instruction, PortableInstructionOccurrence Occurrence,
+        int[] Cases, PortableInstruction? BlockExit);
+
+    private sealed record Plan(RuntimeFunctionPlan<WireOperands, PrimitiveType, PrimitiveType> Runtime,
+        int CallableSlots);
     private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan, arguments)
     {
         internal BindingBank? Bindings;
@@ -39,11 +38,11 @@ public static class PortableTemporalScalarReference
 
         private void Declare(int index, PortableScopedBindingInstanceId key)
         {
-            if (!Bindings!.TryDeclare(key, Plan.Bindings[index]))
+            if (!Bindings!.TryDeclare(key, Plan.Runtime.Bindings[index]))
                 throw new InvalidOperationException("Duplicate live binding.");
             Owned.Add(index, key);
             if (Arguments is { } args && index < args.Count)
-                Bindings.Set(key, RuntimeCellOperand.Typed(Plan.Bindings[index], RuntimeCellOperand.Bits(args[index])));
+                Bindings.Set(key, RuntimeCellOperand.Typed(Plan.Runtime.Bindings[index], RuntimeCellOperand.Bits(args[index])));
         }
 
         internal void CommitScope(PortableTemporalCoordinator coordinator, PortableTurnKey turn, RuntimeScopeStep step)
@@ -62,8 +61,8 @@ public static class PortableTemporalScalarReference
                 },
                 (region, scope) =>
                 {
-                    for (int i = 0; i < Plan.Bindings.Length; i++)
-                        if (Plan.Lexical.Owner(i)[^1] == region)
+                    for (int i = 0; i < Plan.Runtime.Bindings.Length; i++)
+                        if (Plan.Runtime.Lexical.Owner(i)[^1] == region)
                             Declare(i, coordinator.Identity.ResolveScopedBindingIdentity(scope, checked((uint)i)));
                     if (region == -1) CompleteEntry();
                 });
@@ -152,9 +151,9 @@ public static class PortableTemporalScalarReference
         IReadOnlyList<PortableExecutableType> types, int quantum, int maxStackCells, int maxDepth)
     {
         var decision = state.Execution.PlanTurn<Plan>(frame => frame, frame =>
-            frame.Pc == frame.Plan.Code.Length
-                ? new(null, ImplicitReturn: frame.Plan.ReturnType == PrimitiveType.Void)
-                : new(frame.Plan.Lexical.Regions[frame.Pc], Reenter: frame.Reenter));
+            frame.Pc == frame.Plan.Runtime.Instructions.Length
+                ? new(null, ImplicitReturn: frame.Plan.Runtime.Result == PrimitiveType.Void)
+                : new(frame.Plan.Runtime.Lexical.Regions[frame.Pc], Reenter: frame.Reenter));
         if (decision.Kind == RuntimeTurnKind.Terminate)
             return Proposal(PortableScalarBoundaryKind.Terminate, 0, state.Fuel, null, null, null, state.Execution.Result);
         Frame frame = state.Frames.Peek();
@@ -184,12 +183,13 @@ public static class PortableTemporalScalarReference
         ulong fuel = state.Fuel;
         for (int charged = 0; charged < quantum; charged++)
         {
-            if (pc == plan.Code.Length && plan.ReturnType == PrimitiveType.Void)
+            if (pc == plan.Runtime.Instructions.Length && plan.Runtime.Result == PrimitiveType.Void)
                 return Proposal(PortableScalarBoundaryKind.Return, pc, fuel, workspace.Seal(pc), bindings, null, null, Slots: slots);
-            if ((uint)pc >= (uint)plan.Code.Length) throw new InvalidDataException("Missing terminal instruction.");
+            if ((uint)pc >= (uint)plan.Runtime.Instructions.Length) throw new InvalidDataException("Missing terminal instruction.");
             int site = pc++;
-            var instruction = plan.Code[site];
-            var occurrence = plan.Sites[site];
+            var admitted = plan.Runtime.Instructions[site];
+            var instruction = admitted.Payload.Instruction;
+            var occurrence = admitted.Payload.Occurrence;
             fuel = checked(fuel + 1);
             RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Fault(string reason) => Proposal(PortableScalarBoundaryKind.Trap, pc, fuel, workspace.Seal(pc),
                 bindings, occurrence, null, Fault: reason, Slots: slots);
@@ -198,7 +198,7 @@ public static class PortableTemporalScalarReference
                 state.Frames.RequireSpace(maxDepth);
                 frame.ReturnContinuation.RequireAvailable();
                 var target = plans[targetIndex];
-                var call = RuntimeCall<Plan, Operand>.FromStack(target, stack, target.Arguments);
+                var call = RuntimeCall<Plan, Operand>.FromStack(target, stack, target.Runtime.ArgumentCount);
                 return Proposal(PortableScalarBoundaryKind.Call, pc, fuel, workspace.Seal(pc), bindings, occurrence,
                     null, call, Slots: slots);
             }
@@ -215,7 +215,7 @@ public static class PortableTemporalScalarReference
                         block is PortableContractBlockInstruction { Checked: true });
             }
 
-            if (plan.Core[site] is { } common)
+            if (admitted.Operation is { } common)
             {
                 int index = common.Argument;
                 if (common.Kind == CoreInstructionKind.Load && !bindings.Get(Binding(index)).Slot.Initialized)
@@ -231,12 +231,14 @@ public static class PortableTemporalScalarReference
                         _ => null
                     },
                     read: () => bindings.Get(Binding(index)).Slot.TryRead(out Operand value)
-                        ? RuntimeCellOperand.Typed(plan.Bindings[index], RuntimeCellOperand.Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))
+                        ? RuntimeCellOperand.Typed(plan.Runtime.Bindings[index], RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], RuntimeCellOperand.Bits(value)))
                         : throw new InvalidOperationException("Uninitialized binding."),
-                    write: value => bindings.Set(Binding(index), RuntimeCellOperand.Typed(plan.Bindings[index],
+                    write: value => bindings.Set(Binding(index), RuntimeCellOperand.Typed(plan.Runtime.Bindings[index],
                         common.Kind == CoreInstructionKind.Initialize ? RuntimeCellOperand.Bits(value)
-                            : RuntimeCellOperand.Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))),
-                    truth: value => RuntimeCellOperand.Bits(value) != 0);
+                            : RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], RuntimeCellOperand.Bits(value)))),
+                    truth: value => RuntimeCellOperand.Bits(value) != 0,
+                    scalar: (values, opcode) => RuntimeCellOperand.TryApplyScalar(values, opcode, PrimitiveType.Default));
+                if (prepared.Faulted) return Fault("ArithmeticFault");
                 pc = prepared.NextPc;
             }
             else switch (instruction)
@@ -253,9 +255,9 @@ public static class PortableTemporalScalarReference
 
                 case PortableOperandFreeInstruction op when op.OpCode == SWITCH.OP:
                     ulong selector = PopBits(stack);
-                    pc = plan.Targets[site];
-                    foreach (int branch in plan.Cases[site])
-                        if (((PortableBranchInstruction)plan.Code[branch]).CaseCell == selector)
+                    pc = plan.Runtime.Lexical.Targets[site];
+                    foreach (int branch in admitted.Payload.Cases)
+                        if (((PortableBranchInstruction)plan.Runtime.Instructions[branch].Payload.Instruction).CaseCell == selector)
                         {
                             pc = branch + 1;
                             break;
@@ -268,8 +270,8 @@ public static class PortableTemporalScalarReference
 
                 case PortableOperandFreeInstruction op when op.OpCode == END.OP:
                 case PortableControlTransferInstruction:
-                    if (!ExitBlock(plan.BlockExit[site])) return Fault("CheckedBlockResult");
-                    pc = plan.Targets[site];
+                    if (!ExitBlock(admitted.Payload.BlockExit)) return Fault("CheckedBlockResult");
+                    pc = plan.Runtime.Lexical.Targets[site];
                     break;
                 case PortableStackIndexInstruction indexed:
                     ApplyIndexed(stack, indexed.StackOpCode, indexed.Index, maxStackCells);
@@ -277,8 +279,9 @@ public static class PortableTemporalScalarReference
                 case PortableExtendedStackInstruction extended:
                     ApplyIndexed(stack, extended.Operation, extended.Index, maxStackCells, extendedWord: extended.Operation == 0x11);
                     break;
-                case PortableOperandFreeInstruction op when IsPrivate(op.OpCode):
-                    if (!RuntimeCellOperand.TryApplyWireScalar(stack, op.OpCode, maxStackCells)) return Fault("ArithmeticFault");
+                case PortableOperandFreeInstruction op when op.OpCode == 0x0F:
+                    Reserve(stack, 1, maxStackCells);
+                    stack.Add(RuntimeCellOperand.Raw(0));
                     break;
                 case PortableCallInstruction call:
                     return Call(call.TargetIndex);
@@ -303,9 +306,9 @@ public static class PortableTemporalScalarReference
                     break;
                 case PortableReturnInstruction:
                     var returning = workspace.Execute(new CoreInstruction(CoreInstructionKind.Return), pc, maxStackCells,
-                        returnsValue: plan.ReturnType != PrimitiveType.Void,
-                        normalizeReturn: value => RuntimeCellOperand.Typed(plan.ReturnType,
-                            RuntimeCellOperand.Canonical(plan.ReturnType, RuntimeCellOperand.Bits(value))));
+                        returnsValue: plan.Runtime.Result != PrimitiveType.Void,
+                        normalizeReturn: value => RuntimeCellOperand.Typed(plan.Runtime.Result,
+                            RuntimeCellOperand.Canonical(plan.Runtime.Result, RuntimeCellOperand.Bits(value))));
                     return Proposal(PortableScalarBoundaryKind.ReturnPending, returning.NextPc, fuel,
                         workspace.Seal(returning.NextPc), bindings, occurrence, returning.Result, Slots: slots);
                 case PortableOperandFreeInstruction op when op.OpCode == TRAP.OP:
@@ -315,7 +318,7 @@ public static class PortableTemporalScalarReference
             }
             // End preparation at an edge that changes lifetimes. No worker
             // allocates identities or mutates the live scope stack.
-            var scopes = plan.Lexical;
+            var scopes = plan.Runtime.Lexical;
             if (scopes.Transfer(site, pc).Length != 0)
                 return Proposal(PortableScalarBoundaryKind.ScopeTransfer, pc, fuel, workspace.Seal(pc), bindings, occurrence, null,
                     Slots: slots, Reenter: pc == scopes.Targets[site] ? scopes.Reentries[site] : null);
@@ -427,43 +430,20 @@ public static class PortableTemporalScalarReference
             .Select(i => cases.TryGetValue(i, out var entries) ? entries.ToArray() : Array.Empty<int>()).ToArray();
         int slots = module.CallableSlots?.Banks[(int)functionIndex].Count ?? 0;
         if (slots > maxStackCells) throw new InvalidOperationException("Callable slot limit.");
-        CoreInstruction?[] common = code.Select((instruction, site) => LowerCore(instruction, targets[site], blockExit[site])).ToArray();
-        return new(functionIndex, code, sites, targets, dispatch, blockExit,
-            module.Types[(int)function.ReturnTypeIndex].Primitive, bindingTypes, function.ArgumentTypeIndices.Count, slots, common);
+        var instructions = code.Select((instruction, site) => new RuntimeInstructionSite<WireOperands>(
+            LowerCore(instruction, targets[site], blockExit[site]),
+            new(instruction, sites[site], dispatch[site], blockExit[site]))).ToArray();
+        var layout = new PortableLexicalScopeLayout(code);
+        var declarations = Enumerable.Repeat(-1, bindingTypes.Length).ToArray();
+        for (int pc = 0; pc < code.Length; pc++)
+            if (code[pc] is PortableVariableInstruction variable)
+                declarations[checked((int)variable.BindingIndex)] = pc;
+        var lexical = new RuntimeLexicalPlan(layout.Before, declarations, targets, layout.Reentries);
+        return new(new(functionIndex, instructions, bindingTypes, function.ArgumentTypeIndices.Count,
+            module.Types[(int)function.ReturnTypeIndex].Primitive, lexical), slots);
     }
 
-    // Lexical lifetime analysis of verified structured wire code.
-    internal sealed class LexicalScopes
-    {
-        internal readonly int[][] Regions;
-        internal readonly int[] DeclarationSites;
-        internal readonly int[] Targets;
-        internal readonly int?[] Reentries;
-
-        internal LexicalScopes(int[][] regions, int[] declarations, int[] targets, int?[] reentries)
-        {
-            Regions = regions;
-            DeclarationSites = declarations;
-            Targets = targets;
-            Reentries = reentries;
-        }
-
-        internal IReadOnlyList<int> Owner(int binding) =>
-            DeclarationSites[binding] < 0 ? new[] { -1 } : Regions[DeclarationSites[binding]];
-
-        internal bool IsVisible(int binding, int pc)
-        {
-            var owner = Owner(binding);
-            return DeclarationSites[binding] < pc &&
-                RuntimeScopePath.CommonDepth(owner, Regions[pc]) == owner.Count;
-        }
-
-        internal RuntimeScopeStep[] Transfer(int from, int to) =>
-            RuntimeScopePath.Plan(Regions[from], to == Regions.Length ? Array.Empty<int>() : Regions[to],
-                to == Targets[from] ? Reentries[from] : null);
-    }
-
-    internal static LexicalScopes InspectLexicalScopes(ReadOnlySpan<byte> image, uint functionIndex,
+    internal static RuntimeLexicalPlan InspectLexicalScopes(ReadOnlySpan<byte> image, uint functionIndex,
         PortableExecutionProfile profile = PortableExecutionProfile.DirectOnly)
     {
         var occurrences = PortableBinaryVerifier.IdentifyInstructions(image, 1_000_000, profile)
@@ -471,17 +451,7 @@ public static class PortableTemporalScalarReference
         var module = PortableBinaryCodec.Decode(image).Executable!;
         if (functionIndex >= (uint)module.Functions.Count)
             throw new ArgumentOutOfRangeException(nameof(functionIndex));
-        return AnalyzeLexicalScopes(BuildPlan(module, functionIndex, occurrences, 4096));
-    }
-
-    private static LexicalScopes AnalyzeLexicalScopes(Plan plan)
-    {
-        var layout = new PortableLexicalScopeLayout(plan.Code);
-        var declarations = Enumerable.Repeat(-1, plan.Bindings.Length).ToArray();
-        for (int pc = 0; pc < plan.Code.Length; pc++)
-            if (plan.Code[pc] is PortableVariableInstruction variable)
-                declarations[checked((int)variable.BindingIndex)] = pc;
-        return new(layout.Before, declarations, plan.Targets, layout.Reentries);
+        return BuildPlan(module, functionIndex, occurrences, 4096).Runtime.Lexical;
     }
 
     private static CoreInstruction? LowerCore(PortableInstruction instruction, int target,
@@ -499,6 +469,8 @@ public static class PortableTemporalScalarReference
         PortableControlTransferInstruction when blockExit is null => new(CoreInstructionKind.Jump, target),
         PortableOperandFreeInstruction op when CoreInstruction.IsStack(op.OpCode) =>
             new(CoreInstructionKind.Stack, Opcode: op.OpCode),
+        PortableOperandFreeInstruction op when RuntimeCellOperand.IsScalar(op.OpCode) =>
+            new(CoreInstructionKind.Scalar, Opcode: op.OpCode),
         PortableStackIndexInstruction indexed => new(CoreInstructionKind.Stack, indexed.Index, indexed.StackOpCode),
         PortableExtendedStackInstruction extended when extended.Operation != 0x11 =>
             new(CoreInstructionKind.Stack, extended.Index, extended.Operation),
@@ -534,10 +506,10 @@ public static class PortableTemporalScalarReference
         {
             if (plans.ContainsKey(index)) continue;
             var plan = BuildPlan(module, index, byFunction.GetValueOrDefault(index) ?? [], maxStackCells);
-            plan = plan with { Lexical = AnalyzeLexicalScopes(plan) };
             plans.Add(index, plan);
-            foreach (var call in plan.Code.OfType<PortableCallInstruction>()) pending.Enqueue(call.TargetIndex);
-            foreach (var bind in plan.Code.OfType<PortableCallableInstruction>().Where(cap => cap.Operation == 0))
+            var code = plan.Runtime.Instructions.Select(site => site.Payload.Instruction);
+            foreach (var call in code.OfType<PortableCallInstruction>()) pending.Enqueue(call.TargetIndex);
+            foreach (var bind in code.OfType<PortableCallableInstruction>().Where(cap => cap.Operation == 0))
                 pending.Enqueue(bind.Second!.Value);
         }
 
@@ -555,12 +527,12 @@ public static class PortableTemporalScalarReference
                 var boundary = next.Metadata;
                 state.Fuel = boundary.Fuel;
                 var data = new PortableScalarEventData(coordinator.Round, boundary.Kind, boundary.Fuel,
-                    boundary.Occurrence, RuntimeCellOperand.ProjectBits(next.Result), next.Invocation?.Target.Function, boundary.Fault);
+                    boundary.Occurrence, RuntimeCellOperand.ProjectBits(next.Result), next.Invocation?.Target.Runtime.FunctionIndex, boundary.Fault);
                 state.Execution.CommitTurn(next, frame => frame, maxDepth,
                     () => throw new InvalidOperationException("Wire root must already be queued."),
                     frame =>
                     {
-                        var entry = identity.EnterObserved(key.Context, loaded, frame.Plan.Function);
+                        var entry = identity.EnterObserved(key.Context, loaded, frame.Plan.Runtime.FunctionIndex);
                         frame.Activation = entry.Activation;
                         frame.AdmitBindings();
                         publication.PublishScalar(entry, data);

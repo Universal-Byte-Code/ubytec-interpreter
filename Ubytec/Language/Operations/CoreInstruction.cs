@@ -3,7 +3,7 @@ namespace Ubytec.Language.Operations;
 /// <summary>Internal execution vocabulary, not a wire encoding. Frontends
 /// resolve their own operands and control targets before applying these
 /// transitions. The kernel never inspects or encodes an operand's identity.</summary>
-internal enum CoreInstructionKind { Nop, Push, Load, Store, Initialize, Discard, BranchFalse, Jump, Stack, Return }
+internal enum CoreInstructionKind { Nop, Push, Load, Store, Initialize, Discard, BranchFalse, Jump, Stack, Scalar, Return }
 
 internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Argument = 0, byte Opcode = 0)
 {
@@ -117,7 +117,7 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
 }
 
 /// <summary>Result of one core operation in a private turn workspace.</summary>
-internal readonly record struct RuntimeInstructionResult<T>(int NextPc, bool Returning = false, T? Result = null)
+internal readonly record struct RuntimeInstructionResult<T>(int NextPc, bool Returning = false, T? Result = null, bool Faulted = false)
     where T : class;
 
 /// <summary>One private operand stack per turn, independent of the instruction count.
@@ -133,9 +133,12 @@ internal sealed class RuntimeInstructionWorkspace<T>(IReadOnlyList<T> stack, obj
     internal RuntimeInstructionResult<T> Execute(CoreInstruction operation, int nextPc,
         int limit = int.MaxValue, Func<T>? input = null, Func<T>? read = null,
         Action<T>? write = null, Func<T, bool>? truth = null,
-        bool returnsValue = true, Func<T, T>? normalizeReturn = null)
+        bool returnsValue = true, Func<T, T>? normalizeReturn = null,
+        Func<List<T>, byte, bool>? scalar = null)
     {
         var values = Stack;
+        if (operation.Kind == CoreInstructionKind.Scalar)
+            return new(nextPc, Faulted: !(scalar ?? throw new InvalidOperationException("Missing scalar policy."))(values, operation.Opcode));
         if (operation.Kind != CoreInstructionKind.Return)
             return new(operation.Apply(values, nextPc, limit, input, write: write, read: read, truth: truth));
         T? result = null;

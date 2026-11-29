@@ -6,6 +6,24 @@ namespace Ubytec.Tests;
 public sealed class RuntimeActivationsTests
 {
     [Fact]
+    public void CanonicalFunctionPlanSharesLexicalOwnershipAndInstructionSites()
+    {
+        var lexical = new RuntimeLexicalPlan([[-1], [-1, 1], [-1, 1], [-1]],
+            [-1, 1], [1, 2, 3, 4], new int?[4]);
+        var plan = new RuntimeFunctionPlan<string, string, string>(0,
+            Enumerable.Range(0, 4).Select(_ =>
+                new RuntimeInstructionSite<string>(new CoreInstruction(CoreInstructionKind.Nop), "payload")).ToArray(),
+            ["argument", "local"], 1, "result", lexical);
+        Assert.Equal(1, plan.ArgumentCount);
+        Assert.Equal(new[] { -1, 1 }, plan.Lexical.Owner(1));
+        Assert.False(plan.Lexical.IsVisible(1, 1));
+        Assert.True(plan.Lexical.IsVisible(1, 2));
+        Assert.False(plan.Lexical.IsVisible(1, 3));
+        Assert.Equal(new RuntimeScopeStep(RuntimeScopeChange.Leave, 1),
+            Assert.Single(plan.Lexical.Transfer(2, 3)));
+    }
+
+    [Fact]
     public void CommonOperandSeparatesWireCellsTypedValuesAndDesignations()
     {
         var raw = RuntimeCellOperand.Raw(ulong.MaxValue);

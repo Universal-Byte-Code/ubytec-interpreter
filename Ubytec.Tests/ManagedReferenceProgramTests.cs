@@ -249,6 +249,16 @@ public class ManagedReferenceProgramTests
     }
 
     [Fact]
+    public void ExplicitScalarStackOpcodesUseTheSameTypedSemanticsAsExpressions()
+    {
+        Assert.Equal(42, Compile("push 6\npush 7\nmul\nreturn").Run().Bits);
+        Assert.Equal(1, Compile("push 7\npush 6\ngt\nreturn", result: "t_bool").Run().Bits);
+        Assert.Contains("arithmetic trap", Assert.Throws<SyntaxException>(() =>
+            Compile("push 1\npush 0\ndiv\nreturn").Run()).Message);
+        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 1\npush x\npush 1\nadd\nreturn"));
+    }
+
+    [Fact]
     public void GenericStackInstructionsPreserveDesignationIdentityAndType()
     {
         var program = Compile("""

@@ -56,20 +56,19 @@ internal static class RuntimeCellOperand
 
     // Stack adaptation for admitted wire operations. Read both operands before
     // mutating the stack; an arithmetic trap leaves the operand stack intact.
-    internal static bool TryApplyWireScalar(List<Operand> stack, byte opcode, int limit)
+    internal static bool IsScalar(byte opcode) => opcode is >= 0x20 and <= 0x2A or >= 0x30 and <= 0x36 or >= 0x40 and <= 0x49;
+    internal static bool IsUnary(byte opcode) => opcode is 0x25 or 0x26 or 0x27 or 0x28 or 0x33;
+
+    internal static bool TryApplyScalar(List<Operand> stack, byte opcode, PrimitiveType resultType)
     {
-        if (opcode == 0x0F)
+        if (stack.Count < (IsUnary(opcode) ? 1 : 2))
+            throw new InvalidOperationException("Evaluation stack underflow.");
+        if (IsUnary(opcode))
         {
-            CoreInstruction.Reserve(stack, 1, limit);
-            stack.Add(Raw(0));
+            stack[^1] = Unary(opcode, stack[^1], resultType);
             return true;
         }
-        if (opcode is 0x25 or 0x26 or 0x27 or 0x28 or 0x33)
-        {
-            stack[^1] = Unary(opcode, stack[^1], PrimitiveType.Default);
-            return true;
-        }
-        if (!TryBinary(opcode, stack[^2], stack[^1], PrimitiveType.Default, out var result))
+        if (!TryBinary(opcode, stack[^2], stack[^1], resultType, out var result))
             return false;
         stack.RemoveAt(stack.Count - 1);
         stack[^1] = result;

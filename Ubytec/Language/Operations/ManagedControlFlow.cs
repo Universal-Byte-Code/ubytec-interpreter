@@ -95,7 +95,7 @@ internal sealed class ManagedControlFlow
                 case VAR or RETURN or StackOperations.POP or StackOperations.PUSH or
                      MemoryOperations.LOAD or MemoryOperations.STORE or NOP:
                     break;
-                case IOpCode op when CoreInstruction.IsStack(op.OpCode):
+                case IOpCode op when CoreInstruction.IsStack(op.OpCode) || RuntimeCellOperand.IsScalar(op.OpCode):
                     break;
                 default:
                     throw Invalid($"Instruction '{code[pc].GetType().Name}' is outside the managed reference profile.");
