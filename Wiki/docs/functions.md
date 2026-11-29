@@ -309,3 +309,9 @@ The portable scalar adapter extracts bits only from ordinary operands and
 rejects designations rather than treating identities as integers. The verified
 wire format and public numeric result/trace contracts remain unchanged. This
 migration does not admit reference instructions or types into UBCM.
+
+Portable calls, returns and completed context results retain the common operand
+representation until the public scalar trace/result projection. Checked and
+unchecked scalar canonicalization are explicit ordinary-operand operations;
+failed checked conversions preserve the input operand, and designation-to-cell
+conversion remains inadmissible.

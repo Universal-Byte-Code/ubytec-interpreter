@@ -47,32 +47,18 @@ public static class PortableTemporalScalarReference
         internal ulong Fuel;
         internal bool AbortPending;
         internal bool TerminationPending;
-        internal ulong? Result;
+        internal Operand? Result;
     }
 
     private sealed record Prepared(PortableScalarBoundaryKind Kind, int Pc, ulong Fuel,
         List<Operand>? Stack, RuntimeBindingSlot<Operand>[]? Bindings, PortableInstructionOccurrence? Occurrence,
-        ulong? Result, uint? Target = null, Operand[]? Arguments = null, string? Fault = null,
+        Operand? Result, uint? Target = null, Operand[]? Arguments = null, string? Fault = null,
         uint?[]? Slots = null);
-
-    private static ulong Canonical(PrimitiveType type, ulong value) => type switch
-    {
-        PrimitiveType.Bool => value == 0 ? 0UL : 1UL,
-        PrimitiveType.Byte or PrimitiveType.Char8 => (byte)value,
-        PrimitiveType.SByte => unchecked((ulong)(long)(sbyte)value),
-        PrimitiveType.UInt16 or PrimitiveType.Char16 => (ushort)value,
-        PrimitiveType.Int16 => unchecked((ulong)(long)(short)value),
-        PrimitiveType.UInt32 => (uint)value,
-        PrimitiveType.Int32 => unchecked((ulong)(long)(int)value),
-        PrimitiveType.Int64 or PrimitiveType.UInt64 => value,
-        _ => throw new InvalidDataException("Not a scalar cell type.")
-    };
 
     private static bool ConvertAt(List<Operand> stack, int index, PrimitiveType type, bool check)
     {
-        ulong value = RuntimeCellOperand.Bits(stack[index]), canonical = Canonical(type, value);
-        if (check && value != canonical) return false;
-        stack[index] = RuntimeCellOperand.Typed(type, canonical);
+        if (!RuntimeCellOperand.TryConvert(stack[index], type, check, out var converted)) return false;
+        stack[index] = converted;
         return true;
     }
 
@@ -194,11 +180,11 @@ public static class PortableTemporalScalarReference
                         _ => null
                     },
                     read: () => bindings[index].TryRead(out Operand value)
-                        ? RuntimeCellOperand.Typed(plan.Bindings[index], Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))
+                        ? RuntimeCellOperand.Typed(plan.Bindings[index], RuntimeCellOperand.Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))
                         : throw new InvalidOperationException("Uninitialized binding."),
                     write: value => bindings[index].Set(RuntimeCellOperand.Typed(plan.Bindings[index],
                         common.Kind == CoreInstructionKind.Initialize ? RuntimeCellOperand.Bits(value)
-                            : Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))),
+                            : RuntimeCellOperand.Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))),
                     truth: value => RuntimeCellOperand.Bits(value) != 0);
             }
             else switch (instruction)
@@ -265,7 +251,8 @@ public static class PortableTemporalScalarReference
                     break;
                 case PortableReturnInstruction:
                     return new(PortableScalarBoundaryKind.Return, pc, fuel, stack, bindings, occurrence,
-                        plan.ReturnType == PrimitiveType.Void ? null : Canonical(plan.ReturnType, PopBits(stack)), Slots: slots);
+                        plan.ReturnType == PrimitiveType.Void ? null : RuntimeCellOperand.Typed(plan.ReturnType,
+                            RuntimeCellOperand.Canonical(plan.ReturnType, PopBits(stack))), Slots: slots);
                 case PortableOperandFreeInstruction op when op.OpCode == TRAP.OP:
                     return Fault("ExplicitTrap");
                 default:
@@ -455,7 +442,7 @@ public static class PortableTemporalScalarReference
                 var state = byContext[key.Context];
                 state.Fuel = next.Fuel;
                 var data = new PortableScalarEventData(coordinator.Round, next.Kind, next.Fuel,
-                    next.Occurrence, next.Result, next.Target, next.Fault);
+                    next.Occurrence, RuntimeCellOperand.ProjectBits(next.Result), next.Target, next.Fault);
                 PortablePublishedEvent published;
                 if (next.Kind == PortableScalarBoundaryKind.Terminate)
                 {
@@ -479,13 +466,12 @@ public static class PortableTemporalScalarReference
                         case PortableScalarBoundaryKind.Return:
                         case PortableScalarBoundaryKind.Abort:
                             bool aborted = next.Kind == PortableScalarBoundaryKind.Abort;
-                            if (!aborted && next.Result.HasValue && state.Frames.Count > 1 &&
+                            if (!aborted && next.Result is not null && state.Frames.Count > 1 &&
                                 state.Frames.Caller.Stack.Count >= maxStackCells)
                                 throw new InvalidOperationException("Evaluation stack limit.");
                             published = publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data);
                             state.Frames.Close(frame, aborted,
-                                caller => { if (next.Result is ulong result)
-                                    caller.Stack.Add(RuntimeCellOperand.Typed(frame.Plan.ReturnType, result)); },
+                                caller => { if (next.Result is { } result) caller.Stack.Add(result); },
                                 () =>
                                 {
                                     state.Result = next.Result;
@@ -504,10 +490,11 @@ public static class PortableTemporalScalarReference
                         default: throw new InvalidOperationException("Unknown boundary.");
                     }
                 }
-                trace.Add(new(coordinator.Round, next.Kind, published, next.Fuel, next.Occurrence, next.Result));
+                trace.Add(new(coordinator.Round, next.Kind, published, next.Fuel, next.Occurrence,
+                    RuntimeCellOperand.ProjectBits(next.Result)));
             }, parallel);
         }
         identity.Unload(loaded);
-        return new PortableScalarOutcome(trace.AsReadOnly(), Array.AsReadOnly(states.Select(s => s.Result).ToArray()), coordinator.Capture());
+        return new PortableScalarOutcome(trace.AsReadOnly(), Array.AsReadOnly(states.Select(s => RuntimeCellOperand.ProjectBits(s.Result)).ToArray()), coordinator.Capture());
     }
 }

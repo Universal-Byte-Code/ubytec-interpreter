@@ -21,4 +21,32 @@ internal static class RuntimeCellOperand
     internal static ulong Bits(Operand operand) => operand is Operand.Value value
         ? value.Content.UnsignedBits
         : throw new InvalidOperationException("Scalar cell operation requires an ordinary value, not a designation.");
+
+    internal static ulong? ProjectBits(Operand? operand) => operand is null ? null : Bits(operand);
+
+    internal static ulong Canonical(PrimitiveType type, ulong value) => type switch
+    {
+        PrimitiveType.Bool => value == 0 ? 0UL : 1UL,
+        PrimitiveType.Byte or PrimitiveType.Char8 => (byte)value,
+        PrimitiveType.SByte => unchecked((ulong)(long)(sbyte)value),
+        PrimitiveType.UInt16 or PrimitiveType.Char16 => (ushort)value,
+        PrimitiveType.Int16 => unchecked((ulong)(long)(short)value),
+        PrimitiveType.UInt32 => (uint)value,
+        PrimitiveType.Int32 => unchecked((ulong)(long)(int)value),
+        PrimitiveType.Int64 or PrimitiveType.UInt64 => value,
+        _ => throw new InvalidDataException("Not a scalar cell type.")
+    };
+
+    internal static bool TryConvert(Operand operand, PrimitiveType type, bool check, out Operand converted)
+    {
+        ulong original = Bits(operand);
+        ulong bits = Canonical(type, original);
+        if (check && original != bits)
+        {
+            converted = operand;
+            return false;
+        }
+        converted = Typed(type, bits);
+        return true;
+    }
 }

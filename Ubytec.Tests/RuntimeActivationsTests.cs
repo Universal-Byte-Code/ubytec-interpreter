@@ -17,6 +17,14 @@ public sealed class RuntimeActivationsTests
         var designation = new EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId,
             RuntimeCellValue>.Designation(default);
         Assert.Throws<InvalidOperationException>(() => RuntimeCellOperand.Bits(designation));
+        Assert.Throws<InvalidOperationException>(() => RuntimeCellOperand.TryConvert(designation,
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Byte, false, out _));
+        Assert.False(RuntimeCellOperand.TryConvert(raw,
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Byte, true, out var unchanged));
+        Assert.Same(raw, unchanged);
+        Assert.True(RuntimeCellOperand.TryConvert(raw,
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Byte, false, out var converted));
+        Assert.Equal(255UL, RuntimeCellOperand.Bits(converted));
         var stack = new List<EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId,
             RuntimeCellValue>> { designation };
         _ = new CoreInstruction(CoreInstructionKind.Stack, Opcode: 0x13).Apply(stack, 0);
