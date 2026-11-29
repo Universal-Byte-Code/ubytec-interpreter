@@ -653,7 +653,7 @@ public sealed class PortableSelfHostedTemporalTests
     public void ModuleAdmissionBuildsSeparatePlansAndResolvesForwardAndRecursiveCalls(bool fault)
     {
         string leaf = fault ? "trap" : "push 42\nreturn";
-        var compiled = SourceCompiler.Compile("""
+        string sourceText = """
             module (name:"temporal-calls",version:"0.1",author:"Ubytec")
             {
                 func Main() -> t_int64 {
@@ -674,10 +674,18 @@ public sealed class PortableSelfHostedTemporalTests
                     return
                 }
             }
-            """.Replace("LEAF_BODY", leaf, StringComparison.Ordinal), emitProcessEntryPoint: false);
+            """.Replace("LEAF_BODY", leaf, StringComparison.Ordinal);
+        var managedSource = ManagedReferenceProgram.Compile(sourceText);
+        var compiled = SourceCompiler.Compile(sourceText, emitProcessEntryPoint: false);
         byte[] image = PortableModuleFormat.Encode(compiled.Module, contractManifest: null,
             includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
             executionProfile: PortableExecutionProfile.DirectOnly);
+        if (!fault)
+        {
+            var nativeGuest = PortableX64Backend.Compile(image);
+            Assert.Equal(84L, Assert.Single(NativeStack.Run(
+                $"call {nativeGuest.GetFunctionLabel(0)}\npush rax", 1, nativeGuest.Assembly)));
+        }
         var runtime = NativeRuntime.Value;
         int extent = checked(8 + 59 * Math.Min(image.Length, 4096));
         nint input = Marshal.AllocHGlobal(image.Length);
@@ -710,6 +718,20 @@ public sealed class PortableSelfHostedTemporalTests
         }
         foreach (int quantum in new[] { 1, 3, 20 })
         {
+            var source = managedSource.RunContexts(["Main", "Main"], quantum: quantum, parallelPreparation: true);
+            Assert.All(source.Results, result =>
+            {
+                if (fault)
+                {
+                    Assert.Null(result.Result);
+                    Assert.Contains("Explicit trap", result.Fault!.Message);
+                }
+                else
+                {
+                    Assert.Null(result.Fault);
+                    Assert.Equal(84L, result.Result!.Bits);
+                }
+            });
             var expected = PortableTemporalScalarReference.Run(image, [0, 0], quantum: quantum);
             Assert.All(expected.Results, r => Assert.Equal(fault ? (ulong?)null : 84UL, r));
             ulong[] rows = RunNative(image, 2, quantum, 256, module: true, capacity: 128);
