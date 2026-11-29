@@ -42,7 +42,8 @@ internal sealed class EntityEvaluation<TIdentity, TValue>(
     Func<TValue, TValue, bool> equalValues,
     Func<TIdentity, string, TIdentity>? member = null,
     Func<TIdentity, EntityOperand<TIdentity, TValue>, TIdentity>? index = null,
-    Func<string, IReadOnlyList<EntityOperand<TIdentity, TValue>>, EntityOperand<TIdentity, TValue>>? call = null)
+    Func<string, IReadOnlyList<EntityOperand<TIdentity, TValue>>, EntityOperand<TIdentity, TValue>>? call = null,
+    EntityExpressionTypes? types = null)
 {
     private static TIdentity Target(EntityOperand<TIdentity, TValue> operand) =>
         operand is EntityOperand<TIdentity, TValue>.Designation target ? target.Identity
@@ -56,6 +57,13 @@ internal sealed class EntityEvaluation<TIdentity, TValue>(
 
     internal EntityOperand<TIdentity, TValue> Evaluate(ScalarExpressionFragment node)
     {
+        // Type resolution is pure and completes before any runtime effects.
+        _ = types?.Infer(node);
+        return EvaluateCore(node);
+    }
+
+    private EntityOperand<TIdentity, TValue> EvaluateCore(ScalarExpressionFragment node)
+    {
         // Old source-fragment leaf format is supported only as a projection.
         if (EntityDesignation.TryRoot(node, out string name, out bool evaluated))
         {
@@ -67,27 +75,27 @@ internal sealed class EntityEvaluation<TIdentity, TValue>(
             case "value" when node.Value is { } text && node.Operands.Length == 0:
                 return new EntityOperand<TIdentity, TValue>.Value(literal(text));
             case "evaluate" when node.Operands.Length == 1:
-                return Load(Evaluate(node.Operands[0]));
+                return Load(EvaluateCore(node.Operands[0]));
             case "member" when node.Operands.Length == 1 && node.Value is { } field:
                 return new EntityOperand<TIdentity, TValue>.Designation(
-                    (member ?? throw Invalid("Missing member resolver."))(Target(Evaluate(node.Operands[0])), field));
+                    (member ?? throw Invalid("Missing member resolver."))(Target(EvaluateCore(node.Operands[0])), field));
             case "index" when node.Operands.Length == 2:
                 return new EntityOperand<TIdentity, TValue>.Designation(
-                    (index ?? throw Invalid("Missing index resolver."))(Target(Evaluate(node.Operands[0])),
-                        Evaluate(node.Operands[1])));
+                    (index ?? throw Invalid("Missing index resolver."))(Target(EvaluateCore(node.Operands[0])),
+                        EvaluateCore(node.Operands[1])));
             case "call" when node.Value is { } function:
                 return (call ?? throw Invalid("Missing callable resolver."))(function,
-                    node.Operands.Select(Evaluate).ToArray());
+                    node.Operands.Select(EvaluateCore).ToArray());
             case "=" when node.Operands.Length == 2:
             {
                 // Prepare the designation once before evaluating the right side.
-                var target = Target(Evaluate(node.Operands[0]));
-                return write(target, Evaluate(node.Operands[1]));
+                var target = Target(EvaluateCore(node.Operands[0]));
+                return write(target, EvaluateCore(node.Operands[1]));
             }
             case "==" or "!=" when node.Operands.Length == 2:
             {
-                var left = Evaluate(node.Operands[0]);
-                var right = Evaluate(node.Operands[1]);
+                var left = EvaluateCore(node.Operands[0]);
+                var right = EvaluateCore(node.Operands[1]);
                 bool same = EntityOperandContract.Compare(left.Kind, right.Kind) == EntityOperandKind.Designation
                     ? sameIdentity(Target(left), Target(right))
                     : equalValues(((EntityOperand<TIdentity, TValue>.Value)left).Content,

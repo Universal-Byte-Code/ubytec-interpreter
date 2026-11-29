@@ -162,3 +162,15 @@ Source-declared typed imports can pass Int64/UInt64 values and two independent r
 ## Experimental frame registers
 
 `--frame-registers` keeps write-through copies of eligible 64-bit frame values across loops in leaf functions. Calls, raw writes and unknown effects retain the original backend. Stack layout and memory writes are preserved. See [conditions, validation and measurements](../../corpus/libft/FRAME-REGISTERS.md).
+
+### Reference expression typing
+
+The managed reference semantics use a recursive semantic type: an ordinary
+resolved UType, or a designation of another semantic type. Evaluation removes
+one designation layer; assignment requires a designation target and compatible
+content. Designation target types are invariant, even where ordinary values
+admit conversions. Identity equality can compare different target types.
+Type resolution may run before evaluation to reject malformed expressions
+without executing calls or mutating bindings. The type describes content,
+not lifetime or authority. No source type spelling, ABI or binary reference
+encoding has been assigned yet.

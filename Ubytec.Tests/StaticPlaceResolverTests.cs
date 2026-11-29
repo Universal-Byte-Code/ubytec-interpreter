@@ -61,9 +61,9 @@ public class StaticPlaceResolverTests
     }
 
     [Theory]
-    [InlineData("@root.missing")]
-    [InlineData("@root.header[1]")]
-    [InlineData("@root.items")]
+    [InlineData("root.missing")]
+    [InlineData("root.header[1]")]
+    [InlineData("root.items")]
     public void InvalidPathsFailBeforeAddressEvaluation(string source)
     {
         var layout = Layout();
@@ -82,7 +82,7 @@ public class StaticPlaceResolverTests
         int writes = 0;
         var resolver = new StaticPlaceResolver(_ => new(layout, () => { }, rootReadonly),
             _ => { }, _ => { }, _ => { }, _ => writes++);
-        var place = resolver.Resolve(Parse("@root.items[0].value"), _ => { });
+        var place = resolver.Resolve(Parse("root.items[0].value"), _ => { });
         Assert.True(place.Type.Modifiers.HasFlag(TypeModifiers.ReadOnly));
         Assert.Throws<SyntaxException>(() => place.Write(false));
         Assert.Equal(0, writes);
