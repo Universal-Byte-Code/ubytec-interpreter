@@ -82,6 +82,36 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void BindingBankForkPreservesIdentityAndIsolatesPayloadUpdates()
+    {
+        var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var first = new Ubytec.Language.Portable.PortableBindingInstanceId(
+            new Ubytec.Language.Portable.PortableActivationId(context, 1), 0);
+        var second = new Ubytec.Language.Portable.PortableBindingInstanceId(
+            new Ubytec.Language.Portable.PortableActivationId(context, 2), 0);
+        var bank = new RuntimeBindingBank<Ubytec.Language.Portable.PortableBindingInstanceId, string, int>();
+        Assert.True(bank.TryDeclare(first, "i64", readOnly: true));
+        Assert.True(bank.TryDeclare(second, "i64"));
+        Assert.False(bank.TryDeclare(first, "other"));
+        bank.Set(first, 42);
+        var fork = bank.Fork();
+        fork.Set(first, 99);
+        fork.Set(second, 0);
+        Assert.Equal("i64", fork.Get(first).Content);
+        Assert.True(fork.Get(first).ReadOnly);
+        Assert.True(bank.Get(first).Slot.TryRead(out var original));
+        Assert.Equal(42, original);
+        Assert.True(fork.Get(first).Slot.TryRead(out var changed));
+        Assert.Equal(99, changed);
+        Assert.False(bank.Get(second).Slot.Initialized);
+        Assert.True(fork.Get(second).Slot.TryRead(out var zero));
+        Assert.Equal(0, zero);
+        Assert.True(fork.Remove(first));
+        Assert.Throws<InvalidOperationException>(() => fork.Set(first, 1));
+        Assert.True(bank.TryGet(first, out _));
+    }
+
+    [Fact]
     public void InvocationSnapshotsArgumentsInDeclarationOrder()
     {
         var stack = new List<int> { 99, 10, 20 };

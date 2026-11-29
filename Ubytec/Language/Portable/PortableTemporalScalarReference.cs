@@ -1,5 +1,6 @@
 using Ubytec.Language.Operations;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
+using BindingBank = Ubytec.Language.Operations.RuntimeBindingBank<Ubytec.Language.Portable.PortableBindingInstanceId, Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType, Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>>;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using static Ubytec.Language.Operations.CoreOperations;
 
@@ -25,14 +26,24 @@ public static class PortableTemporalScalarReference
         PrimitiveType[] Bindings, int Arguments, int CallableSlots, CoreInstruction?[] Core);
     private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan)
     {
-        internal RuntimeBindingSlot<Operand>[] Bindings = Init(plan, arguments);
+        internal BindingBank? Bindings;
+        internal IReadOnlyList<Operand>? Arguments = arguments;
         internal uint?[] Slots = new uint?[plan.CallableSlots];
-        private static RuntimeBindingSlot<Operand>[] Init(Plan plan, IReadOnlyList<Operand> args)
+
+        internal void AdmitBindings(PortableRuntimeIdentity identity)
         {
-            var values = new RuntimeBindingSlot<Operand>[plan.Bindings.Length];
-            for (int i = 0; i < args.Count; i++)
-                values[i].Set(RuntimeCellOperand.Typed(plan.Bindings[i], RuntimeCellOperand.Bits(args[i])));
-            return values;
+            var activation = Activation ?? throw new InvalidOperationException("Activation is not admitted.");
+            var args = Arguments ?? throw new InvalidOperationException("Bindings already admitted.");
+            var values = new BindingBank();
+            for (int i = 0; i < Plan.Bindings.Length; i++)
+            {
+                var id = identity.ResolveBindingIdentity(activation, checked((uint)i));
+                values.TryDeclare(id, Plan.Bindings[i]);
+                if (i < args.Count)
+                    values.Set(id, RuntimeCellOperand.Typed(Plan.Bindings[i], RuntimeCellOperand.Bits(args[i])));
+            }
+            Bindings = values;
+            Arguments = null;
         }
     }
     private sealed class State
@@ -51,7 +62,7 @@ public static class PortableTemporalScalarReference
     }
 
     private sealed record Prepared(PortableScalarBoundaryKind Kind, int Pc, ulong Fuel,
-        List<Operand>? Stack, RuntimeBindingSlot<Operand>[]? Bindings, PortableInstructionOccurrence? Occurrence,
+        List<Operand>? Stack, BindingBank? Bindings, PortableInstructionOccurrence? Occurrence,
         Operand? Result, RuntimeCall<Plan, Operand>? Invocation = null, string? Fault = null,
         uint?[]? Slots = null);
 
@@ -106,7 +117,9 @@ public static class PortableTemporalScalarReference
 
         var plan = frame.Plan;
         var stack = new List<Operand>(frame.Stack);
-        var bindings = (RuntimeBindingSlot<Operand>[])frame.Bindings.Clone();
+        var bindings = frame.Bindings!.Fork();
+        var activation = frame.Activation.Value;
+        PortableBindingInstanceId Binding(int index) => new(activation, checked((uint)index));
         var slots = (uint?[])frame.Slots.Clone();
         int pc = frame.Pc;
         ulong fuel = state.Fuel;
@@ -146,7 +159,7 @@ public static class PortableTemporalScalarReference
             if (plan.Core[site] is { } common)
             {
                 int index = common.Argument;
-                if (common.Kind == CoreInstructionKind.Load && !bindings[index].Initialized)
+                if (common.Kind == CoreInstructionKind.Load && !bindings.Get(Binding(index)).Slot.Initialized)
                     return Fault("UninitializedBinding");
                 pc = common.Apply(stack, pc, maxStackCells,
                     input: instruction switch
@@ -155,10 +168,10 @@ public static class PortableTemporalScalarReference
                         PortableVariableInstruction variable => () => RuntimeCellOperand.Raw(variable.InitialCell),
                         _ => null
                     },
-                    read: () => bindings[index].TryRead(out Operand value)
+                    read: () => bindings.Get(Binding(index)).Slot.TryRead(out Operand value)
                         ? RuntimeCellOperand.Typed(plan.Bindings[index], RuntimeCellOperand.Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))
                         : throw new InvalidOperationException("Uninitialized binding."),
-                    write: value => bindings[index].Set(RuntimeCellOperand.Typed(plan.Bindings[index],
+                    write: value => bindings.Set(Binding(index), RuntimeCellOperand.Typed(plan.Bindings[index],
                         common.Kind == CoreInstructionKind.Initialize ? RuntimeCellOperand.Bits(value)
                             : RuntimeCellOperand.Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))),
                     truth: value => RuntimeCellOperand.Bits(value) != 0);
@@ -437,6 +450,7 @@ public static class PortableTemporalScalarReference
                         case PortableScalarBoundaryKind.Enter:
                             var entry = identity.EnterObserved(key.Context, loaded, frame.Plan.Function);
                             frame.Activation = entry.Activation;
+                            frame.AdmitBindings(identity);
                             published = publication.PublishScalar(entry, data);
                             break;
                         case PortableScalarBoundaryKind.Return:

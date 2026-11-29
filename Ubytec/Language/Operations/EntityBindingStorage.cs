@@ -18,20 +18,13 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
     Func<TValue, EntityType.Ordinary> ordinaryType)
     where TIdentity : notnull
 {
-    private sealed class Cell(EntityType content, bool readOnly)
-    {
-        internal readonly EntityType Content = content;
-        internal readonly bool ReadOnly = readOnly;
-        internal RuntimeBindingSlot<EntityOperand<TIdentity, TValue>> Slot;
-    }
-
-    private readonly Dictionary<TIdentity, Cell> cells = [];
+    private readonly RuntimeBindingBank<TIdentity, EntityType, EntityOperand<TIdentity, TValue>> cells = new();
 
     internal void Declare(TIdentity id, EntityType content, bool readOnly = false)
     {
         RequireLive(id);
         ArgumentNullException.ThrowIfNull(content);
-        if (!cells.TryAdd(id, new Cell(content, readOnly)))
+        if (!cells.TryDeclare(id, content, readOnly))
             throw Invalid("Entity storage is already declared.");
     }
 
@@ -45,7 +38,7 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
         var cell = Get(id);
         if (cell.Slot.Initialized) throw Invalid("Entity is already initialized.");
         RequireType(cell, value);
-        cell.Slot.Set(value);
+        cells.Set(id, value);
     }
 
     internal EntityOperand<TIdentity, TValue> Read(TIdentity id, Func<TIdentity, EntityAccess> access)
@@ -63,7 +56,7 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
         if (cell.ReadOnly) throw Invalid("Entity is readonly.");
         if (!cell.Slot.Initialized) throw Invalid("Entity is not initialized.");
         RequireType(cell, value);
-        cell.Slot.Set(value);
+        cells.Set(id, value);
         return value;
     }
 
@@ -75,7 +68,8 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
         cells.Remove(id);
     }
 
-    private void RequireType(Cell cell, EntityOperand<TIdentity, TValue> value)
+    private void RequireType(RuntimeBindingCell<EntityType, EntityOperand<TIdentity, TValue>> cell,
+        EntityOperand<TIdentity, TValue> value)
     {
         EntityType actual = value switch
         {
@@ -87,10 +81,10 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
             throw Invalid("Incompatible stored operand type.");
     }
 
-    private Cell Get(TIdentity id)
+    private RuntimeBindingCell<EntityType, EntityOperand<TIdentity, TValue>> Get(TIdentity id)
     {
         RequireLive(id);
-        return cells.TryGetValue(id, out var cell) ? cell : throw Invalid("Entity storage is not declared.");
+        return cells.TryGet(id, out var cell) ? cell : throw Invalid("Entity storage is not declared.");
     }
 
     private void RequireLive(TIdentity id)
