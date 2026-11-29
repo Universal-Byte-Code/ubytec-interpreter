@@ -13,7 +13,9 @@ internal static class ConfidentialEntityLayout
     // Sorting follows the canonical indexed type encoding: primitive byte,
     // little-endian modifier word, then equal extent/name/reserved fields.
     private static readonly PortableExecutableType[] Types =
-        Enum.GetValues<PrimitiveType>().Distinct().Where(x => ConfidentialCallableInterface.Allowed(x, true))
+        new[] { PrimitiveType.Void, PrimitiveType.Bool, PrimitiveType.Char8, PrimitiveType.Char16,
+            PrimitiveType.Byte, PrimitiveType.SByte, PrimitiveType.UInt16, PrimitiveType.Int16,
+            PrimitiveType.UInt32, PrimitiveType.Int32, PrimitiveType.UInt64, PrimitiveType.Int64 }
             .OrderBy(x => (byte)x)
             .SelectMany(x => (x == PrimitiveType.Void
                 ? new[] { TypeModifiers.None }
