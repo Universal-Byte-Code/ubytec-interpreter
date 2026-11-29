@@ -26,6 +26,49 @@ public class ManagedReferenceProgramTests
     }
 
     [Fact]
+    public void ComputedMemoryOperandsExecuteThroughTheTypedStack()
+    {
+        var program = Compile("""
+            t_int64 x 42
+            t_int64 y 73
+            t_int64& ref = x
+            load y
+            store @ref
+            load @ref
+            return
+            """);
+        Assert.Equal(73, program.Run().Bits);
+    }
+
+    [Fact]
+    public void StackPreservesDesignationsWithoutIntegerEncoding()
+    {
+        var program = Compile("""
+            t_int64 x 42
+            t_int64 y 73
+            t_int64& ref = x
+            t_int64& other = y
+            load ref
+            store other
+            load @other
+            return
+            """);
+        Assert.Equal(42, program.Run().Bits);
+    }
+
+    [Theory]
+    [InlineData("load @x")]
+    [InlineData("load")]
+    [InlineData("load t_int64")]
+    [InlineData("store ref")]
+    [InlineData("load x\nstore ref")]
+    [InlineData("load ref\nstore x")]
+    [InlineData("load x")]
+    public void InvalidMemoryAndStackContractsAreRejected(string operation) =>
+        Assert.Throws<SyntaxException>(() => Compile(
+            "t_int64 x 42\nt_int64& ref = x\n" + operation + "\nreturn @x"));
+
+    [Fact]
     public void ExplicitReferenceArgumentLendsExistingAuthority()
     {
         const string helpers = """

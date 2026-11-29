@@ -206,3 +206,10 @@ as an argument lends the caller's existing rights to that exact target for the
 call; no transitive or returned authority is granted. Returning a designation
 of the current activation is rejected. This is a conservative managed profile,
 not the final cross-process authority model or an executable UBCM extension.
+
+The managed profile also admits named and computed `LOAD`/`STORE` designation
+operands, expression `PUSH` and stack-return. The typed evaluation stack can
+contain either ordinary values or designations. `load @ref` evaluates `ref`
+then loads the designated entity; `load @x` is ill-typed when x contains an
+ordinary integer. Raw address operands remain excluded. The older executable
+backends reject computed memory operands before lowering or encoding.

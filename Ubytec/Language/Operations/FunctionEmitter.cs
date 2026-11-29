@@ -189,6 +189,10 @@ internal static class FunctionEmitter
         UType returnType,
         CompilationScopes scopes)
     {
+        if (Instructions(definition).Any(op =>
+            op is MemoryOperations.LOAD { TargetExpression: not null } or
+                  MemoryOperations.STORE { TargetExpression: not null }))
+            throw new SyntaxException(0xBAD066, "Computed memory operands require a reference-capable execution profile.");
         FunctionStackValidator.Validate(definition, scopes, returnType);
 
         foreach (var local in locals?.Variables ?? [])

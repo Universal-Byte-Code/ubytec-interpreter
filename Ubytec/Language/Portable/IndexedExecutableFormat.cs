@@ -649,10 +649,14 @@ public static class IndexedExecutableFormat
                 return;
 
             case MemoryOperations.LOAD load:
+                if (load.TargetExpression is not null)
+                    throw Unsupported(operation, "Computed memory operand has no current indexed encoding");
                 EncodeMemory(stream, MemoryOperations.LOAD.OP, load.VariableName, load.AccessType, callable);
                 return;
 
             case MemoryOperations.STORE store:
+                if (store.TargetExpression is not null)
+                    throw Unsupported(operation, "Computed memory operand has no current indexed encoding");
                 EncodeMemory(stream, MemoryOperations.STORE.OP, store.VariableName, store.AccessType, callable);
                 return;
 

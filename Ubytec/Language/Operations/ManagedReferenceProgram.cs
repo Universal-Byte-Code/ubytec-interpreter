@@ -98,6 +98,8 @@ internal sealed class ManagedReferenceProgram
     {
         var types = Types(plan);
         bool returned = false;
+        var stack = new Stack<EntityType>();
+        EntityType Pop() => stack.TryPop(out var type) ? type : throw Invalid("Evaluation stack underflow.");
         foreach (IOpCode operation in plan.Body)
         {
             if (returned) throw Invalid("Unreachable instruction after RETURN in managed reference profile.");
@@ -115,8 +117,21 @@ internal sealed class ManagedReferenceProgram
                 case StackOperations.POP { Expression: { Operator: "=" } expression }:
                     _ = types.Infer(expression);
                     break;
-                case RETURN { Expression: { } expression, BlockType: null }:
-                    types.RequireAssignable(plan.Result, types.Infer(expression));
+                case StackOperations.PUSH { Expression: { } expression }:
+                    stack.Push(types.Infer(expression));
+                    break;
+                case MemoryOperations.LOAD load:
+                    stack.Push(EntityExpressionTypes.Load(types.Infer(MemoryOperations.DesignationOperand(
+                        load.VariableName, load.AccessType, load.TargetExpression))));
+                    break;
+                case MemoryOperations.STORE store:
+                    _ = types.Store(types.Infer(MemoryOperations.DesignationOperand(
+                        store.VariableName, store.AccessType, store.TargetExpression)), Pop());
+                    break;
+                case RETURN { BlockType: null } ret:
+                    types.RequireAssignable(plan.Result, ret.Expression is { } expression
+                        ? types.Infer(expression) : Pop());
+                    if (stack.Count != 0) throw Invalid("Unbalanced evaluation stack at RETURN.");
                     returned = true;
                     break;
                 default:
@@ -211,6 +226,7 @@ internal sealed class ManagedReferenceProgram
                     (a, b) => a == b, (a, b) => a == b,
                     call: (name, args) => Invoke(program.Find(name), args, frame));
 
+                var stack = new Stack<Operand>();
                 foreach (IOpCode operation in plan.Body)
                 {
                     Charge();
@@ -227,9 +243,21 @@ internal sealed class ManagedReferenceProgram
                         case StackOperations.POP { Expression: { } expression }:
                             _ = evaluator.Evaluate(expression);
                             break;
-                        case RETURN { Expression: { } expression }:
+                        case StackOperations.PUSH { Expression: { } pushed }:
+                            stack.Push(evaluator.Evaluate(pushed));
+                            break;
+                        case MemoryOperations.LOAD load:
+                            stack.Push(evaluator.Load(evaluator.Evaluate(MemoryOperations.DesignationOperand(
+                                load.VariableName, load.AccessType, load.TargetExpression))));
+                            break;
+                        case MemoryOperations.STORE store:
+                            _ = evaluator.Store(evaluator.Evaluate(MemoryOperations.DesignationOperand(
+                                store.VariableName, store.AccessType, store.TargetExpression)), stack.Pop());
+                            break;
+                        case RETURN ret:
                         {
-                            var result = evaluator.Evaluate(expression);
+                            var result = ret.Expression is { } returned
+                                ? evaluator.Evaluate(returned) : stack.Pop();
                             if (result is Operand.Designation target &&
                                 (!live.Contains(target.Identity) || target.Identity.Activation == frame.Activation))
                                 throw Invalid("Cannot return a retired or activation-owned designation.");
