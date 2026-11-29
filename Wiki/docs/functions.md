@@ -286,3 +286,11 @@ whole operands, and the source verifier applies them to semantic types using
 the same kernel. Portable checked conversions, switch dispatch, callable slots,
 raw word extraction, and activation boundaries retain their specialized
 admitted contracts. No wire representation of designations is assigned here.
+
+Both managed execution profiles now use `RuntimeFrame<TPlan, TOperand>` for
+the program counter, evaluation stack and activation identity, and
+`RuntimeActivations<TFrame>` for ordered invocation entry, caller suspension,
+return-result delivery and abort unwinding. Source continuations and portable
+speculative snapshots retain their specialized state. The shared activation
+stack is mutated only in commit; portable preparation does not publish or
+allocate dynamic identities. This is not yet shared binding storage.

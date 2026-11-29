@@ -22,14 +22,10 @@ public static class PortableTemporalScalarReference
     private sealed record Plan(uint Function, PortableInstruction[] Code, PortableInstructionOccurrence[] Sites,
         int[] Targets, int[][] Cases, PortableInstruction?[] BlockExit, PrimitiveType ReturnType,
         PrimitiveType[] Bindings, int Arguments, int CallableSlots, CoreInstruction?[] Core);
-    private sealed class Frame(Plan plan, ulong[] arguments)
+    private sealed class Frame(Plan plan, ulong[] arguments) : RuntimeFrame<Plan, ulong>(plan)
     {
-        internal readonly Plan Plan = plan;
-        internal List<ulong> Stack = new();
         internal ulong?[] Bindings = Init(plan, arguments);
         internal uint?[] Slots = new uint?[plan.CallableSlots];
-        internal PortableActivationId? Activation;
-        internal int Pc;
         private static ulong?[] Init(Plan plan, ulong[] args)
         {
             var values = new ulong?[plan.Bindings.Length];
@@ -37,10 +33,15 @@ public static class PortableTemporalScalarReference
             return values;
         }
     }
-    private sealed class State(PortableRuntimeContextId context, Frame root)
+    private sealed class State
     {
-        internal readonly PortableRuntimeContextId Context = context;
-        internal readonly Stack<Frame> Frames = new(new[] { root });
+        internal readonly PortableRuntimeContextId Context;
+        internal readonly RuntimeActivations<Frame> Frames = new();
+        internal State(PortableRuntimeContextId context, Frame root)
+        {
+            Context = context;
+            Frames.Enter(root, 1);
+        }
         internal ulong Fuel;
         internal bool AbortPending;
         internal bool TerminationPending;
@@ -75,9 +76,7 @@ public static class PortableTemporalScalarReference
 
     private static ulong Pop(List<ulong> stack)
     {
-        ulong value = stack[^1];
-        stack.RemoveAt(stack.Count - 1);
-        return value;
+        return CoreInstruction.Pop(stack);
     }
 
     private static ulong Immediate(byte[] bytes)
@@ -92,7 +91,7 @@ public static class PortableTemporalScalarReference
 
     private static void Reserve(List<ulong> stack, int count, int limit)
     {
-        if (count > limit - stack.Count) throw new InvalidOperationException("Evaluation stack limit.");
+        CoreInstruction.Reserve(stack, count, limit);
     }
 
     private static void ApplyIndexed(List<ulong> stack, byte op, int index, int limit, bool extendedWord = false)
@@ -159,7 +158,7 @@ public static class PortableTemporalScalarReference
                 bindings, occurrence, null, Fault: reason, Slots: slots);
             Prepared Call(uint targetIndex)
             {
-                if (state.Frames.Count >= maxDepth) throw new InvalidOperationException("Activation depth limit.");
+                state.Frames.RequireSpace(maxDepth);
                 var target = plans[targetIndex];
                 var args = new ulong[target.Arguments];
                 for (int i = args.Length - 1; i >= 0; i--) args[i] = Pop(stack);
@@ -475,16 +474,16 @@ public static class PortableTemporalScalarReference
                         case PortableScalarBoundaryKind.Abort:
                             bool aborted = next.Kind == PortableScalarBoundaryKind.Abort;
                             if (!aborted && next.Result.HasValue && state.Frames.Count > 1 &&
-                                state.Frames.Skip(1).First().Stack.Count >= maxStackCells)
+                                state.Frames.Caller.Stack.Count >= maxStackCells)
                                 throw new InvalidOperationException("Evaluation stack limit.");
                             published = publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data);
-                            state.Frames.Pop();
-                            if (state.Frames.Count == 0)
-                            {
-                                state.Result = next.Result;
-                                state.TerminationPending = true;
-                            }
-                            else if (!aborted && next.Result is ulong result) state.Frames.Peek().Stack.Add(result);
+                            state.Frames.Close(frame, aborted,
+                                caller => { if (next.Result is ulong result) caller.Stack.Add(result); },
+                                () =>
+                                {
+                                    state.Result = next.Result;
+                                    state.TerminationPending = true;
+                                });
                             break;
                         case PortableScalarBoundaryKind.Call:
                         case PortableScalarBoundaryKind.Trap:
@@ -492,7 +491,7 @@ public static class PortableTemporalScalarReference
                             published = publication.PublishScalar(identity.Record(frame.Activation!.Value,
                                 next.Occurrence!.Value.InstructionOffset), data);
                             if (next.Kind == PortableScalarBoundaryKind.Call)
-                                state.Frames.Push(new Frame(plans[next.Target!.Value], next.Arguments!));
+                                state.Frames.Enter(new Frame(plans[next.Target!.Value], next.Arguments!), maxDepth);
                             if (next.Kind == PortableScalarBoundaryKind.Trap) state.AbortPending = true;
                             break;
                         default: throw new InvalidOperationException("Unknown boundary.");
