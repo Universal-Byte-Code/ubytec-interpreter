@@ -1,0 +1,131 @@
+using System.Security.Cryptography;
+using System.Threading;
+using Ubytec.Language.HighLevel;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+
+namespace Ubytec.Language.Portable;
+
+/// <summary>Opaque invocation-scoped grant. All policy material stays with the
+/// trusted supervisor. Replaying or using a foreign issuer fails closed.</summary>
+public sealed class ConfidentialPartitionInvocation
+{
+    internal ConfidentialPartitionInvocation(ConfidentialPartitionSupervisor issuer, Guid entry,
+        ConfidentialProtectedCallGrant[] grants, bool protectedEntry)
+    {
+        Issuer = issuer; Entry = entry; Grants = Array.AsReadOnly(grants);
+        ProtectedEntry = protectedEntry;
+    }
+    internal ConfidentialPartitionSupervisor Issuer { get; }
+    internal Guid Entry { get; }
+    internal IReadOnlyList<ConfidentialProtectedCallGrant> Grants { get; }
+    internal bool ProtectedEntry { get; }
+    private int spent;
+    internal bool Consume() => Interlocked.Exchange(ref spent, 1) == 0;
+}
+
+/// <summary>Invocation-scoped selective admission. Opens the directory, then only
+/// explicitly granted protected targets, before the temporal session starts.
+/// This is not lazy activation-bound loading, a guest service, or a TEE.</summary>
+public sealed class ConfidentialPartitionSupervisor
+{
+    private readonly ConfidentialPartitionedModule package;
+    private readonly byte[] pin;
+    private readonly ExtensionOpcodeLink link;
+    private readonly ConfidentialEntityOpenPolicy directory;
+    private readonly Func<Guid, ConfidentialEntityOpenPolicy> entityPolicy;
+
+    public ConfidentialPartitionSupervisor(ConfidentialPartitionedModule package,
+        ReadOnlySpan<byte> expectedDigest, ExtensionOpcodeLink link,
+        ConfidentialEntityOpenPolicy directory, Func<Guid, ConfidentialEntityOpenPolicy> entityPolicy)
+    {
+        ArgumentNullException.ThrowIfNull(package);
+        ArgumentNullException.ThrowIfNull(link);
+        ArgumentNullException.ThrowIfNull(directory);
+        ArgumentNullException.ThrowIfNull(entityPolicy);
+        if (expectedDigest.Length != 32 ||
+            !CryptographicOperations.FixedTimeEquals(expectedDigest, package.ExportDigest()))
+            throw new CryptographicException("Partitioned artifact pin mismatch.");
+        this.package = package; pin = expectedDigest.ToArray(); this.link = link;
+        this.directory = directory; this.entityPolicy = entityPolicy;
+    }
+
+    /// <summary>Only trusted host policy may call Issue. Grant targets and the
+    /// explicitly protected root define the maximum set of bodies to open.
+    /// Grants are validated against the authenticated graph before execution.</summary>
+    public ConfidentialPartitionInvocation Issue(Guid entry, IEnumerable<ConfidentialProtectedCallGrant> grants,
+        bool allowProtectedEntry = false)
+    {
+        ArgumentNullException.ThrowIfNull(grants);
+        var copy = grants.Take(1_000_001).ToArray();
+        if (entry == Guid.Empty || copy.Length > 1_000_000 ||
+            copy.Any(x => x.CallerId == Guid.Empty || x.TargetId == Guid.Empty) ||
+            copy.Distinct().Count() != copy.Length)
+            throw new CryptographicException("Invalid partition invocation grant.");
+        return new(this, entry, copy, allowProtectedEntry);
+    }
+
+    public ConfidentialInvocationResult Invoke(ConfidentialPartitionInvocation capability,
+        int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
+        int maxStackCells = 4096, int maxDepth = 128)
+    {
+        ArgumentNullException.ThrowIfNull(capability);
+        if (!ReferenceEquals(capability.Issuer, this) || !capability.Consume())
+            throw new CryptographicException("Unknown or consumed partition invocation.");
+        if (quantum <= 0 || maxEvents <= 0 || maxInstructions <= 0 || maxStackCells <= 0 || maxDepth <= 0)
+            throw new ArgumentOutOfRangeException(nameof(quantum));
+        var slots = new Dictionary<Guid, uint>();
+        var protectedSlots = package.ProtectedSlots.ToHashSet();
+        uint entry = 0;
+        return ConfidentialEntityPartitioner.WithSelectedImage(package, pin, link, directory, catalog =>
+        {
+            for (int i = 0; i < catalog.Count; i++) slots.Add(catalog[i].Interface.DeclarationId, (uint)i);
+            if (!slots.TryGetValue(capability.Entry, out entry) ||
+                (catalog[(int)entry].Modifiers & DeclarationModifiers.Visibility) != TypeModifiers.Public ||
+                catalog[(int)entry].Interface.Arguments.Count != 0 ||
+                protectedSlots.Contains(entry) && !capability.ProtectedEntry)
+                throw new CryptographicException("Partition entry not authorized.");
+            var targets = new SortedSet<uint>();
+            if (protectedSlots.Contains(entry)) targets.Add(entry);
+            foreach (var grant in capability.Grants)
+            {
+                if (!slots.ContainsKey(grant.CallerId) || !slots.TryGetValue(grant.TargetId, out uint target) ||
+                    !protectedSlots.Contains(target))
+                    throw new CryptographicException("Unknown partition grant identity.");
+                targets.Add(target);
+            }
+            foreach (var grant in capability.Grants)
+            {
+                uint caller = slots[grant.CallerId];
+                if (protectedSlots.Contains(caller) && !targets.Contains(caller))
+                    throw new CryptographicException("Grant caller is not selected.");
+            }
+            return targets.Select(slot =>
+            {
+                Guid id = catalog[(int)slot].Interface.DeclarationId;
+                return new ConfidentialEntitySelection(slot, id, entityPolicy(id));
+            }).ToArray();
+        }, (image, catalog, selected) =>
+        {
+            var module = PortableBinaryCodec.Decode(image).Executable!;
+            var sites = new HashSet<ConfidentialCallSite>();
+            foreach (var grant in capability.Grants)
+            {
+                uint caller = slots[grant.CallerId], target = slots[grant.TargetId];
+                var code = module.Functions[(int)caller].Instructions;
+                if (grant.InstructionOrdinal >= (uint)code.Count ||
+                    code[(int)grant.InstructionOrdinal] is not PortableCallInstruction
+                        { TargetKind: PortableCallTargetKind.LocalFunction } call || call.TargetIndex != target ||
+                    !selected.Contains(target))
+                    throw new CryptographicException("Partition grant is not an actual selected call site.");
+                sites.Add(new(caller, grant.InstructionOrdinal, target));
+            }
+            var result = PortableTemporalScalarReference.RunCore(image, [entry], quantum, maxEvents,
+                maxInstructions, false, maxStackCells, maxDepth, PortableExecutionProfile.DirectOnly,
+                (caller, ordinal, target) => !protectedSlots.Contains(target) ||
+                    selected.Contains(target) && sites.Contains(new(caller, ordinal, target)));
+            return result.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Trap)
+                ? new ConfidentialInvocationResult(ConfidentialInvocationStatus.Trapped, null)
+                : new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, result.Results[0]);
+        });
+    }
+}

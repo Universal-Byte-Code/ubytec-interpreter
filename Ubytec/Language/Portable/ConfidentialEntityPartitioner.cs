@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Ubytec.Language.Operations;
+using Ubytec.Language.HighLevel;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
 using static Ubytec.Language.Operations.CoreOperations;
 
 namespace Ubytec.Language.Portable;
@@ -12,6 +14,8 @@ public sealed record ConfidentialEntityPolicy(ConfidentialProtectionProfile Prof
 public sealed record ConfidentialEntityOpenPolicy(ConfidentialEntityPolicy Policy,
     IConfidentialKemDecapsulator Device, IConfidentialKemDecapsulator Authority,
     Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> Authorize);
+
+internal sealed record ConfidentialEntitySelection(uint Slot, Guid DeclarationId, ConfidentialEntityOpenPolicy Policy);
 
 /// <summary>Non-executable package with separately encrypted directory and code bodies.
 /// Opaque slot positions and encrypted sizes are visible, not private identities.</summary>
@@ -140,36 +144,57 @@ public static class ConfidentialEntityPartitioner
         uint slot, Guid expectedDeclarationId, ExtensionOpcodeLink link,
         ConfidentialEntityOpenPolicy directoryPolicy, ConfidentialEntityOpenPolicy entityPolicy)
     {
+        _ = WithSelectedImage(package, expectedDigest, link, directoryPolicy,
+            _ => [new ConfidentialEntitySelection(slot, expectedDeclarationId, entityPolicy)],
+            (_, _, _) => true);
+    }
+
+    // Trusted host only. Selections are made after verifying the directory,
+    // before any selected body opens. The callback must not retain plaintext.
+    internal static T WithSelectedImage<T>(ConfidentialPartitionedModule package,
+        ReadOnlySpan<byte> expectedDigest, ExtensionOpcodeLink link,
+        ConfidentialEntityOpenPolicy directoryPolicy,
+        Func<IReadOnlyList<ConfidentialCatalogEntry>, IReadOnlyList<ConfidentialEntitySelection>> select,
+        Func<byte[], IReadOnlyList<ConfidentialCatalogEntry>, IReadOnlySet<uint>, T> useImage)
+    {
         if (expectedDigest.Length != 32 ||
             !CryptographicOperations.FixedTimeEquals(expectedDigest, package.ExportDigest()))
             throw new CryptographicException("Partitioned artifact identity mismatch.");
-        byte[] body = package.ExportEntity(slot), directory = package.ExportDirectory();
+        byte[] directory = package.ExportDirectory();
         byte[] pin = package.ExportSourcePin(), manifest = package.ExportManifest();
         byte[] directoryDigest = SHA256.HashData(directory);
         byte[] plain = Open(directory, Context(pin, manifest, link, directoryPolicy.Policy, null, null), directoryPolicy);
-        byte[]? template = null, obj = null, rebuilt = null;
+        byte[]? template = null, rebuilt = null;
         try
         {
             var reader = new Reader(plain);
             if (!reader.Take(4).SequenceEqual("UBCD"u8) || reader.U32() != 0)
                 throw new InvalidDataException("Invalid partition directory.");
             uint count = reader.U32();
-            if (count is < 2 or > 4096 || slot >= count)
+            if (count is < 2 or > 4096)
                 throw new InvalidDataException("Invalid partition catalog count.");
             var protectedSlots = new List<uint>();
             var ids = new HashSet<Guid>();
-            ConfidentialCallableInterface? selected = null;
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            var catalog = new ConfidentialCatalogEntry[(int)count];
             for (uint i = 0; i < count; i++)
             {
-                var modifiers = (Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers)reader.U32();
+                var modifiers = (TypeModifiers)reader.U32();
                 var signature = ConfidentialCallableInterface.DecodeCanonical(reader.Frame());
-                if (!ids.Add(signature.DeclarationId)) throw new InvalidDataException("Duplicate directory identity.");
-                if ((modifiers & Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.Secret) != 0)
-                    protectedSlots.Add(i);
-                if (i == slot) selected = signature;
+                bool secret = (modifiers & TypeModifiers.Secret) != 0;
+                var visibility = modifiers & DeclarationModifiers.Visibility;
+                if (!ids.Add(signature.DeclarationId) || !names.Add(signature.Name) ||
+                    (modifiers & ~(DeclarationModifiers.Visibility | TypeModifiers.Secret)) != 0 ||
+                    visibility is not (TypeModifiers.Public or TypeModifiers.Private or TypeModifiers.Internal or TypeModifiers.Protected or TypeModifiers.None) ||
+                    !secret && visibility != TypeModifiers.Public ||
+                    i != 0 && (signature.Authority != catalog[0].Interface.Authority ||
+                    signature.Module != catalog[0].Interface.Module || signature.Version != catalog[0].Interface.Version))
+                    throw new InvalidDataException("Invalid partition catalog identity or visibility.");
+                if (secret) protectedSlots.Add(i);
+                catalog[(int)i] = new(signature, modifiers);
             }
-            if (!protectedSlots.SequenceEqual(package.ProtectedSlots) || selected!.DeclarationId != expectedDeclarationId)
-                throw new CryptographicException("Partition entity identity mismatch.");
+            if (!protectedSlots.SequenceEqual(package.ProtectedSlots))
+                throw new CryptographicException("Partition protected slot mismatch.");
             template = reader.Frame().ToArray();
             if (!reader.End) throw new InvalidDataException("Trailing directory bytes.");
             PortableBinaryVerifier.Verify(template, PortableExecutionProfile.DirectOnly);
@@ -184,32 +209,54 @@ public static class ConfidentialEntityPartitioner
                 if (ops.Count != 1 || ops[0] is not PortableOperandFreeInstruction trap || trap.OpCode != TRAP.OP)
                     throw new InvalidDataException("Directory contains an unprotected secret body.");
             }
-            var fn = executable.Functions[(int)slot];
-            bool Matches(uint index, Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType expected)
+            for (int i = 0; i < catalog.Length; i++)
             {
-                var type = executable.Types[(int)index];
-                return type.Primitive == expected && (uint)type.Modifiers == 0 &&
-                    type.FixedArraySize == 1 && type.NameStringIndex is null;
+                var signature = catalog[i].Interface;
+                var fn = executable.Functions[i];
+                bool Matches(uint index, PrimitiveType expected)
+                {
+                    var type = executable.Types[(int)index];
+                    return type.Primitive == expected && type.Modifiers == TypeModifiers.None &&
+                        type.FixedArraySize == 1 && type.NameStringIndex is null;
+                }
+                if (!Matches(fn.ReturnTypeIndex, signature.ReturnType) ||
+                    fn.ArgumentTypeIndices.Count != signature.Arguments.Count ||
+                    fn.ArgumentTypeIndices.Where((x,j) => !Matches(x,signature.Arguments[j])).Any())
+                    throw new InvalidDataException("Partition signature mismatch.");
             }
-            if (!Matches(fn.ReturnTypeIndex, selected.ReturnType) ||
-                fn.ArgumentTypeIndices.Count != selected.Arguments.Count ||
-                fn.ArgumentTypeIndices.Where((x,i) => !Matches(x,selected.Arguments[i])).Any())
-                throw new InvalidDataException("Partition signature mismatch.");
-            obj = Open(body, Context(pin, manifest, link, entityPolicy.Policy, slot, directoryDigest), entityPolicy);
-            var functions = PortableCodeObject.Decode(obj, link);
-            if (functions.Count != 1 || functions[0].Any(x => x is not FixedRelocatableInstruction))
-                throw new InvalidDataException("Invalid partition code object.");
+            var entries = Array.AsReadOnly(catalog);
+            var requests = select(entries).Take(catalog.Length + 1).ToArray();
+            var selected = new HashSet<uint>();
+            // Validate the entire selection before invoking any body provider.
+            foreach (var request in requests)
+                if (request.Slot >= count || !protectedSlots.Contains(request.Slot) ||
+                    !selected.Add(request.Slot) ||
+                    catalog[(int)request.Slot].Interface.DeclarationId != request.DeclarationId)
+                    throw new CryptographicException("Partition entity identity mismatch.");
             var restored = executable.Functions.ToArray();
-            restored[(int)slot] = fn with { Instructions = functions[0].Cast<FixedRelocatableInstruction>()
-                .Select(x => x.Instruction).ToArray() };
+            foreach (var request in requests.OrderBy(x => x.Slot))
+            {
+                byte[] envelope = package.ExportEntity(request.Slot);
+                byte[] obj = Open(envelope, Context(pin, manifest, link, request.Policy.Policy,
+                    request.Slot, directoryDigest), request.Policy);
+                try
+                {
+                    var functions = PortableCodeObject.Decode(obj, link);
+                    if (functions.Count != 1 || functions[0].Any(x => x is not FixedRelocatableInstruction))
+                        throw new InvalidDataException("Invalid partition code object.");
+                    restored[(int)request.Slot] = restored[(int)request.Slot] with
+                    { Instructions = functions[0].Cast<FixedRelocatableInstruction>().Select(x => x.Instruction).ToArray() };
+                }
+                finally { CryptographicOperations.ZeroMemory(obj); }
+            }
             rebuilt = PortableBinaryCodec.Encode(decoded with { Executable = executable with { Functions = restored } });
             PortableBinaryVerifier.Verify(rebuilt, PortableExecutionProfile.DirectOnly);
+            return useImage(rebuilt, entries, selected);
         }
         finally
         {
             CryptographicOperations.ZeroMemory(plain);
             if (template is not null) CryptographicOperations.ZeroMemory(template);
-            if (obj is not null) CryptographicOperations.ZeroMemory(obj);
             if (rebuilt is not null) CryptographicOperations.ZeroMemory(rebuilt);
         }
     }

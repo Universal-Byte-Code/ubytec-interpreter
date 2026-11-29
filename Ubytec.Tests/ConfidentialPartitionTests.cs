@@ -56,6 +56,33 @@ public class ConfidentialPartitionTests
                 return Policy(entry.Name == "A" ? first : second);
             }, sender);
         Assert.Equal(new uint[] {1,2}, package.ProtectedSlots.ToArray());
+        var main = Ubytec.Language.AST.SourceCompiler.ParseReferenceDeclarations(source)
+            .Functions.Single(x => x.Name == "Main").ID;
+        var firstGrant = new ConfidentialProtectedCallGrant(main, 0, identities["A"]);
+        var secondGrant = new ConfidentialProtectedCallGrant(identities["A"], 0, identities["B"]);
+        var requested = new List<Guid>();
+        var supervisor = new ConfidentialPartitionSupervisor(package, package.ExportDigest(), link,
+            Open(directory), id =>
+            {
+                requested.Add(id);
+                return Open(id == identities["A"] ? first : second);
+            });
+        var denied = supervisor.Issue(main, []);
+        Assert.Equal(ConfidentialInvocationStatus.Trapped, supervisor.Invoke(denied).Status);
+        Assert.Empty(requested);
+        Assert.Throws<CryptographicException>(() => supervisor.Invoke(denied));
+        var partial = supervisor.Issue(main, [firstGrant]);
+        Assert.Equal(ConfidentialInvocationStatus.Trapped, supervisor.Invoke(partial).Status);
+        Assert.Equal(new[] { identities["A"] }, requested.ToArray());
+        requested.Clear();
+        var full = supervisor.Issue(main, [firstGrant, secondGrant]);
+        Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+            supervisor.Invoke(full));
+        Assert.Equal(new[] { identities["A"], identities["B"] }, requested.ToArray());
+        requested.Clear();
+        Assert.Throws<CryptographicException>(() => supervisor.Invoke(supervisor.Issue(main,
+            [firstGrant with { InstructionOrdinal = 99 }])));
+        Assert.Equal(new[] { identities["A"] }, requested.ToArray());
         byte[] pin = package.ExportDigest();
         authorizations = 0;
         ConfidentialEntityPartitioner.ValidateEntity(package, pin, 1, identities["A"], link,
