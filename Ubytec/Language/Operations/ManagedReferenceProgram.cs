@@ -435,7 +435,15 @@ internal sealed class ManagedReferenceProgram
                 {
                     if (pending.PendingCall is { } request)
                     {
+                        frame.ReturnContinuation.RequireAvailable();
                         Enter(key, new RuntimeCall<Plan, Operand>(program.Find(request.Function), request.Arguments));
+                        frame.ReturnContinuation.Suspend(
+                            result => pending.Resume(result!),
+                            result =>
+                            {
+                                if (result is null || pending.PendingCall is null)
+                                    throw Invalid("Expression call requires one result.");
+                            });
                         return;
                     }
                     int steps = pending.Advance(quantum);
@@ -535,10 +543,13 @@ internal sealed class ManagedReferenceProgram
 
         private void Close(PortableTurnKey key, Frame frame, bool aborted, Operand? returned = null)
         {
+            if (!aborted && frames.Count > 1)
+                frames.Caller.ReturnContinuation.Validate(returned);
             frames.CloseObserved(frame, aborted,
                 () => { coordinator.LeaveSource(key, frame.LiveActivation, aborted); return true; },
-                caller => caller.Pending!.Resume(returned!),
-                () => completed = returned);
+                caller => caller.ReturnContinuation.Resume(returned),
+                () => completed = returned,
+                caller => caller.ReturnContinuation.Cancel());
         }
 
         private static void Begin(Frame frame, ScalarExpressionFragment expression, Action<Operand> accept)

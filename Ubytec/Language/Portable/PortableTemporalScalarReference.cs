@@ -124,6 +124,7 @@ public static class PortableTemporalScalarReference
             Prepared Call(uint targetIndex)
             {
                 state.Frames.RequireSpace(maxDepth);
+                frame.ReturnContinuation.RequireAvailable();
                 var target = plans[targetIndex];
                 var call = RuntimeCall<Plan, Operand>.FromStack(target, stack, target.Arguments);
                 return new(PortableScalarBoundaryKind.Call, pc, fuel, stack, bindings, occurrence,
@@ -441,17 +442,17 @@ public static class PortableTemporalScalarReference
                         case PortableScalarBoundaryKind.Return:
                         case PortableScalarBoundaryKind.Abort:
                             bool aborted = next.Kind == PortableScalarBoundaryKind.Abort;
-                            if (!aborted && next.Result is not null && state.Frames.Count > 1 &&
-                                state.Frames.Caller.Stack.Count >= maxStackCells)
-                                throw new InvalidOperationException("Evaluation stack limit.");
+                            if (!aborted && state.Frames.Count > 1)
+                                state.Frames.Caller.ReturnContinuation.Validate(next.Result);
                             published = state.Frames.CloseObserved(frame, aborted,
                                 () => publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data),
-                                caller => { if (next.Result is { } result) caller.Stack.Add(result); },
+                                caller => caller.ReturnContinuation.Resume(next.Result),
                                 () =>
                                 {
                                     state.Result = next.Result;
                                     state.TerminationPending = true;
-                                });
+                                },
+                                caller => caller.ReturnContinuation.Cancel());
                             break;
                         case PortableScalarBoundaryKind.Call:
                         case PortableScalarBoundaryKind.Trap:
@@ -459,7 +460,16 @@ public static class PortableTemporalScalarReference
                             published = publication.PublishScalar(identity.Record(frame.Activation!.Value,
                                 next.Occurrence!.Value.InstructionOffset), data);
                             if (next.Kind == PortableScalarBoundaryKind.Call)
+                            {
+                                frame.ReturnContinuation.Suspend(
+                                    result => { if (result is not null) frame.Stack.Add(result); },
+                                    result =>
+                                    {
+                                        if (result is not null)
+                                            CoreInstruction.Reserve(frame.Stack, 1, maxStackCells);
+                                    });
                                 state.Frames.Enter(new Frame(next.Invocation!.Target, next.Invocation.Arguments), maxDepth);
+                            }
                             if (next.Kind == PortableScalarBoundaryKind.Trap) state.AbortPending = true;
                             break;
                         default: throw new InvalidOperationException("Unknown boundary.");

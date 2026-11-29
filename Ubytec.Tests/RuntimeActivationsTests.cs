@@ -126,6 +126,55 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void ReturnContinuationIsSingleUseAndDistinguishesVoid()
+    {
+        var continuation = new RuntimeReturnContinuation<string>();
+        var delivered = new List<string?>();
+        Assert.Throws<InvalidOperationException>(() => continuation.Resume("orphan"));
+        continuation.Suspend(delivered.Add, result =>
+        {
+            if (result is null) throw new InvalidOperationException("Value required.");
+        });
+        Assert.Throws<InvalidOperationException>(() => continuation.Suspend(delivered.Add));
+        Assert.Throws<InvalidOperationException>(() => continuation.Validate(null));
+        Assert.True(continuation.IsSuspended);
+        Assert.Empty(delivered);
+        continuation.Validate("value");
+        continuation.Resume("value");
+        Assert.False(continuation.IsSuspended);
+        Assert.Throws<InvalidOperationException>(() => continuation.Resume("duplicate"));
+        continuation.Suspend(delivered.Add);
+        continuation.Validate(null);
+        continuation.Resume(null);
+        Assert.Equal(new string?[] { "value", null }, delivered.ToArray());
+        continuation.Suspend(delivered.Add);
+        continuation.Cancel();
+        Assert.False(continuation.IsSuspended);
+        Assert.Throws<InvalidOperationException>(() => continuation.Resume("aborted"));
+        Assert.Equal(2, delivered.Count);
+    }
+
+    [Fact]
+    public void ObservedAbortCancelsSuspendedCallerWithoutDeliveringValue()
+    {
+        var frames = new RuntimeActivations<RuntimeReturnContinuation<string>>();
+        var caller = new RuntimeReturnContinuation<string>();
+        var callee = new RuntimeReturnContinuation<string>();
+        int delivered = 0;
+        caller.Suspend(_ => delivered++);
+        frames.Enter(caller, 2);
+        frames.Enter(callee, 2);
+        frames.CloseObserved(callee, true,
+            () => { Assert.True(caller.IsSuspended); return true; },
+            _ => throw new InvalidOperationException("Abort cannot resume."),
+            () => throw new InvalidOperationException("Caller is still live."),
+            suspended => suspended.Cancel());
+        Assert.Same(caller, frames.Peek());
+        Assert.False(caller.IsSuspended);
+        Assert.Equal(0, delivered);
+    }
+
+    [Fact]
     public void CallReturnAndAbortUseOneLifoContract()
     {
         var frames = new RuntimeActivations<object>();

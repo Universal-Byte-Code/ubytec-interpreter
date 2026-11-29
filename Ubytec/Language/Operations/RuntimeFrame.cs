@@ -5,12 +5,57 @@ namespace Ubytec.Language.Operations;
 /// <summary>State common to every admitted managed activation. Backend-specific
 /// storage and continuations are separate from the program counter and operand
 /// stack. An unentered frame is a pending call, not a live identity.</summary>
-internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan)
+internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan) where TOperand : class
 {
     internal readonly TPlan Plan = plan;
     internal List<TOperand> Stack = [];
     internal int Pc;
     internal PortableActivationId? Activation;
+    internal readonly RuntimeReturnContinuation<TOperand> ReturnContinuation = new();
+}
+
+/// <summary>One suspended call per activation. The adapter validates the result
+/// before retirement and delivers it only after the callee has been retired.
+/// Null is a void result, not the absence of a continuation.</summary>
+internal sealed class RuntimeReturnContinuation<T> where T : class
+{
+    private Action<T?>? accept;
+    private Action<T?>? validate;
+    internal bool IsSuspended => accept is not null;
+
+    internal void RequireAvailable()
+    {
+        if (IsSuspended) throw new InvalidOperationException("Activation already awaits a call.");
+    }
+
+    internal void Suspend(Action<T?> acceptResult, Action<T?>? validateResult = null)
+    {
+        RequireAvailable();
+        ArgumentNullException.ThrowIfNull(acceptResult);
+        accept = acceptResult;
+        validate = validateResult;
+    }
+
+    internal void Validate(T? result)
+    {
+        if (!IsSuspended) throw new InvalidOperationException("Activation has no suspended call.");
+        validate?.Invoke(result);
+    }
+
+    // Commit-only delivery after successful validation. Clear before invoking
+    // the adapter so even reentrant code cannot deliver this result twice.
+    internal void Resume(T? result)
+    {
+        var deliver = accept ?? throw new InvalidOperationException("Activation has no suspended call.");
+        Cancel();
+        deliver(result);
+    }
+
+    internal void Cancel()
+    {
+        accept = null;
+        validate = null;
+    }
 }
 
 /// <summary>A resolved invocation with a snapshot of the ordered operands.
@@ -69,14 +114,15 @@ internal sealed class RuntimeActivations<TFrame> where TFrame : class
     // Check LIFO before publishing retirement. If observation fails, keep the
     // frame and its suspended caller intact; never deliver an aborted result.
     internal TObservation CloseObserved<TObservation>(TFrame frame, bool aborted,
-        Func<TObservation> observe, Action<TFrame>? resume, Action complete)
+        Func<TObservation> observe, Action<TFrame>? resume, Action complete, Action<TFrame>? cancel = null)
     {
         if (Count == 0 || !ReferenceEquals(frame, Peek()))
             throw new InvalidOperationException("Activation is not the current frame.");
         TObservation observation = observe();
         frames.Pop();
         if (Count == 0) complete();
-        else if (!aborted) resume?.Invoke(Peek());
+        else if (aborted) cancel?.Invoke(Peek());
+        else resume?.Invoke(Peek());
         return observation;
     }
 }
