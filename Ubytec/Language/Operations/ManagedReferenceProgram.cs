@@ -384,14 +384,18 @@ internal sealed class ManagedReferenceProgram
                 frame => new(frame.Pending is null && frame.Pc < frame.Plan.Body.Length
                     ? frame.Plan.Flow.Regions(frame.Pc) : null));
             if (decision.Kind != RuntimeTurnKind.Execute || fuel <= 0)
-                return Proposal(decision);
+                return Proposal(decision, Result: decision.Kind == RuntimeTurnKind.Return ? frames.Peek().Returned : null);
             var frame = frames.Peek();
             bool statement = frame.Pending is null && frame.Pc < frame.Plan.Body.Length;
             try
             {
                 if (frame.Pending?.PendingCall is { } request)
-                    return Proposal(new(RuntimeTurnKind.Call),
-                        Invocation: new RuntimeCall<Plan, Operand>(program.Find(request.Function), request.Arguments));
+                {
+                    var invocation = new RuntimeCall<Plan, Operand>(program.Find(request.Function), request.Arguments);
+                    if (frames.Count >= maxDepth || invocation.Arguments.Count != invocation.Target.ArgumentCount)
+                        throw Invalid("Invocation depth or argument count exceeds the admitted contract.");
+                    return Proposal(new(RuntimeTurnKind.Call), Invocation: invocation);
+                }
                 if (frame.Pc >= frame.Plan.Body.Length) throw Invalid("Missing return.");
                 var bindings = storage.PrepareUpdate();
                 var evaluator = CreateEvaluator(frame, bindings);
@@ -422,88 +426,60 @@ internal sealed class ManagedReferenceProgram
         {
             var decision = proposal.Decision;
             var boundary = proposal.Metadata;
-            if (decision.Kind == RuntimeTurnKind.Fault)
-            {
-                coordinator.RecordSourceFault(key);
-                execution.CommitFault();
-                return;
-            }
-            if (decision.Kind == RuntimeTurnKind.Terminate)
-            {
-                coordinator.TerminateSource(key, fault is not null);
-                execution.Terminate();
-                return;
-            }
-            if (execution.Phase == RuntimeExecutionPhase.Aborting)
-            {
-                var failed = frames.Peek();
-                if (decision.Kind == RuntimeTurnKind.Scope) CommitScope(key, failed, decision.Scope);
-                else if (decision.Kind == RuntimeTurnKind.Abort) Close(key, failed, true);
-                else throw Invalid("Unexpected abort boundary.");
-                return;
-            }
-
             int before = coordinator.Events.Count;
+            bool cleanup = decision.Kind is RuntimeTurnKind.Fault or RuntimeTurnKind.Terminate ||
+                execution.Phase == RuntimeExecutionPhase.Aborting;
             try
             {
-                Charge();
-                if (decision.Kind == RuntimeTurnKind.Start)
+                if (!cleanup)
                 {
-                    Enter(key, new RuntimeCall<Plan, Operand>(root, []));
-                    return;
+                    Charge();
+                    if (frames.TryPeek(out var frame) && frame.Returning &&
+                        frame.Returned is Operand.Designation target &&
+                        (!live.Contains(target.Identity) || target.Identity.Activation == frame.LiveActivation))
+                        throw Invalid("Cannot return a retired or activation-owned designation.");
                 }
-                var frame = frames.Peek();
-                if (frame.Returning && frame.Returned is Operand.Designation target &&
-                    (!live.Contains(target.Identity) || target.Identity.Activation == frame.LiveActivation))
-                    throw Invalid("Cannot return a retired or activation-owned designation.");
-
-                if (decision.Kind == RuntimeTurnKind.Scope)
-                {
-                    CommitScope(key, frame, decision.Scope);
-                    if (frame.Arguments is { } args)
+                execution.CommitTurn(proposal, frame => frame, maxDepth,
+                    () => CreateFrame(key, new RuntimeCall<Plan, Operand>(root, [])),
+                    _ => throw Invalid("Source activation must enter at invocation admission."),
+                    (frame, step) =>
                     {
-                        for (int i = 0; i < args.Count; i++)
+                        CommitScope(key, frame, step);
+                        if (execution.Phase != RuntimeExecutionPhase.Aborting && frame.Arguments is { } args)
                         {
-                            var value = args[i];
-                            if (value is Operand.Designation designation && frames.Count > 1)
-                                frame.Rights[designation.Identity] = frames.Caller.Access(designation.Identity);
-                            storage.Initialize(frame.IdAt(i), value);
+                            for (int i = 0; i < args.Count; i++)
+                            {
+                                var value = args[i];
+                                if (value is Operand.Designation designation && frames.Count > 1)
+                                    frame.Rights[designation.Identity] = frames.Caller.Access(designation.Identity);
+                                storage.Initialize(frame.IdAt(i), value);
+                            }
+                            frame.CompleteEntry();
                         }
-                        frame.CompleteEntry();
-                    }
-                    return;
-                }
-                if (decision.Kind == RuntimeTurnKind.Return)
-                {
-                    Close(key, frame, false, frame.Returned);
-                    return;
-                }
-                if (decision.Kind == RuntimeTurnKind.Call)
-                {
-                    var pending = frame.Pending ?? throw Invalid("Missing expression continuation.");
-                    frame.ReturnContinuation.RequireAvailable();
-                    Enter(key, proposal.Invocation ?? throw Invalid("Missing prepared invocation."));
-                    frame.ReturnContinuation.Suspend(
-                        result => pending.Resume(result!),
-                        result =>
-                        {
-                            if (result is null || pending.PendingCall is null)
-                                throw Invalid("Expression call requires one result.");
-                        });
-                    return;
-                }
-                if (decision.Kind is not (RuntimeTurnKind.Execute or RuntimeTurnKind.ReturnPending))
-                    throw Invalid("Unexpected source execution boundary.");
-                if (boundary.Statement)
-                    coordinator.AdmitSourceStatement(key, frame.LiveActivation, frame.Pc);
-                if (boundary.Error is { } error) throw error;
-                proposal.ApplyState(frame, update => update.Validate(storage), update => update.Commit(storage));
-                if (decision.Kind == RuntimeTurnKind.ReturnPending) frame.RequestReturn(proposal.Result);
-                frame.Pending = boundary.Pending;
-                if (!boundary.Statement)
-                    coordinator.RecordSourceExpression(key, frame.LiveActivation, boundary.ExpressionSteps);
+                    },
+                    frame =>
+                    {
+                        if (decision.Kind == RuntimeTurnKind.Call) return;
+                        if (boundary.Statement)
+                            coordinator.AdmitSourceStatement(key, frame.LiveActivation, frame.Pc);
+                        if (boundary.Error is { } error) throw error;
+                        proposal.ApplyState(frame, update => update.Validate(storage), update => update.Commit(storage));
+                        frame.Pending = boundary.Pending;
+                        if (!boundary.Statement)
+                            coordinator.RecordSourceExpression(key, frame.LiveActivation, boundary.ExpressionSteps);
+                    },
+                    call => CreateFrame(key, call),
+                    (caller, result) => caller.Pending!.Resume(result!),
+                    (caller, result) =>
+                    {
+                        if (result is null || caller.Pending?.PendingCall is null)
+                            throw Invalid("Expression call requires one result.");
+                    },
+                    (frame, aborted) => coordinator.LeaveSource(key, frame.LiveActivation, aborted),
+                    () => coordinator.RecordSourceFault(key),
+                    () => coordinator.TerminateSource(key, fault is not null));
             }
-            catch (SyntaxException error)
+            catch (SyntaxException error) when (!cleanup)
             {
                 // A statement/entry may have already published its boundary.
                 // Publish a distinct fault on the next turn in that case.
@@ -555,7 +531,7 @@ internal sealed class ManagedReferenceProgram
                 });
         }
 
-        private void Enter(PortableTurnKey key, RuntimeCall<Plan, Operand> call)
+        private Frame CreateFrame(PortableTurnKey key, RuntimeCall<Plan, Operand> call)
         {
             var plan = call.Target;
             if (frames.Count >= maxDepth || call.Arguments.Count != plan.ArgumentCount)
@@ -564,8 +540,7 @@ internal sealed class ManagedReferenceProgram
             {
                 Activation = coordinator.EnterSource(key, loaded, plan.FunctionIndex)
             };
-            if (execution.Phase == RuntimeExecutionPhase.Pending) execution.Start(frame, maxDepth);
-            else frames.Enter(frame, maxDepth);
+            return frame;
         }
 
         private static EntityEvaluation<Id, CellValue> CreateEvaluator(Frame frame,
@@ -577,13 +552,6 @@ internal sealed class ManagedReferenceProgram
                 b => new CellValue(PrimitiveType.Bool, b ? 1 : 0),
                 (a, b) => a == b, (a, b) => a == b,
                 unary: Unary, binary: Binary, truth: value => value.Bits != 0);
-
-        private void Close(PortableTurnKey key, Frame frame, bool aborted, Operand? returned = null)
-        {
-            frames.CloseInvocation<Plan, Operand, bool>(frame, aborted, returned,
-                () => { coordinator.LeaveSource(key, frame.LiveActivation, aborted); return true; },
-                caller => caller, () => execution.Complete(returned));
-        }
 
         private static RuntimeInstructionResult<Operand> PrepareStatement(Frame frame,
             RuntimeInstructionWorkspace<Operand> workspace, EntityEvaluation<Id, CellValue> evaluator,

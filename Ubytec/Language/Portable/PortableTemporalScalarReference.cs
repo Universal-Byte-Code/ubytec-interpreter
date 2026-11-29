@@ -564,72 +564,37 @@ public static class PortableTemporalScalarReference
                 state.Fuel = boundary.Fuel;
                 var data = new PortableScalarEventData(coordinator.Round, boundary.Kind, boundary.Fuel,
                     boundary.Occurrence, RuntimeCellOperand.ProjectBits(next.Result), next.Invocation?.Target.Function, boundary.Fault);
-                PortablePublishedEvent published;
-                if (next.Decision.Kind == RuntimeTurnKind.Terminate)
-                {
-                    coordinator.TerminateScalar(key);
-                    state.Execution.Terminate();
-                    published = coordinator.Events[^1];
-                }
-                else
-                {
-                    var frame = state.Frames.Peek();
-                    next.ApplyState(frame, update => update.Validate(frame.Bindings!),
-                        update => update.Commit(frame.Bindings!));
-                    if (boundary.Slots is not null) frame.Slots = boundary.Slots;
-                    switch (next.Decision.Kind)
+                state.Execution.CommitTurn(next, frame => frame, maxDepth,
+                    () => throw new InvalidOperationException("Wire root must already be queued."),
+                    frame =>
                     {
-                        case RuntimeTurnKind.Enter:
-                            var entry = identity.EnterObserved(key.Context, loaded, frame.Plan.Function);
-                            frame.Activation = entry.Activation;
-                            frame.AdmitBindings();
-                            published = publication.PublishScalar(entry, data);
-                            break;
-                        case RuntimeTurnKind.Scope:
-                            frame.CommitScope(coordinator, key, next.Decision.Scope);
-                            published = coordinator.Events[^1];
-                            break;
-                        case RuntimeTurnKind.Return:
-                        case RuntimeTurnKind.Abort:
-                            bool aborted = next.Decision.Kind == RuntimeTurnKind.Abort;
-                            published = state.Frames.CloseInvocation<Plan, Operand, PortablePublishedEvent>(
-                                frame, aborted, next.Result,
-                                () => publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data),
-                                caller => caller, () => state.Execution.Complete(next.Result));
-                            break;
-                        case RuntimeTurnKind.ReturnPending:
-                        case RuntimeTurnKind.ScopeTransfer:
-                        case RuntimeTurnKind.Call:
-                        case RuntimeTurnKind.Trap:
-                        case RuntimeTurnKind.Execute:
-                            published = publication.PublishScalar(identity.Record(frame.Activation!.Value,
-                                boundary.Occurrence!.Value.InstructionOffset), data);
-                            if (next.Decision.Kind == RuntimeTurnKind.ReturnPending)
-                            {
-                                frame.RequestReturn(next.Result);
-                            }
-                            if (next.Decision.Kind == RuntimeTurnKind.ScopeTransfer)
-                                frame.Reenter = boundary.Reenter;
-                            if (next.Decision.Kind == RuntimeTurnKind.Call)
-                            {
-                                frame.ReturnContinuation.Suspend(
-                                    result => { if (result is not null) frame.Stack.Add(result); },
-                                    result =>
-                                    {
-                                        if (result is not null)
-                                            CoreInstruction.Reserve(frame.Stack, 1, maxStackCells);
-                                    });
-                                state.Frames.Enter(new Frame(next.Invocation!.Target, next.Invocation.Arguments), maxDepth);
-                            }
-                            if (next.Decision.Kind == RuntimeTurnKind.Trap)
-                            {
-                                state.Execution.RequestFault();
-                                state.Execution.CommitFault();
-                            }
-                            break;
-                        default: throw new InvalidOperationException("Unknown boundary.");
-                    }
-                }
+                        var entry = identity.EnterObserved(key.Context, loaded, frame.Plan.Function);
+                        frame.Activation = entry.Activation;
+                        frame.AdmitBindings();
+                        publication.PublishScalar(entry, data);
+                    },
+                    (frame, step) => frame.CommitScope(coordinator, key, step),
+                    frame =>
+                    {
+                        next.ApplyState(frame, update => update.Validate(frame.Bindings!),
+                            update => update.Commit(frame.Bindings!));
+                        if (boundary.Slots is not null) frame.Slots = boundary.Slots;
+                        if (next.Decision.Kind == RuntimeTurnKind.Return) return;
+                        publication.PublishScalar(identity.Record(frame.Activation!.Value,
+                            boundary.Occurrence!.Value.InstructionOffset), data);
+                        if (next.Decision.Kind == RuntimeTurnKind.ScopeTransfer)
+                            frame.Reenter = boundary.Reenter;
+                    },
+                    call => new Frame(call.Target, call.Arguments),
+                    (caller, result) => { if (result is not null) caller.Stack.Add(result); },
+                    (caller, result) =>
+                    {
+                        if (result is not null) CoreInstruction.Reserve(caller.Stack, 1, maxStackCells);
+                    },
+                    (frame, aborted) => publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data),
+                    () => throw new InvalidOperationException("Wire faults publish at the trap boundary."),
+                    () => coordinator.TerminateScalar(key));
+                var published = coordinator.Events[^1];
                 trace.Add(new(coordinator.Round, boundary.Kind, published, boundary.Fuel, boundary.Occurrence,
                     RuntimeCellOperand.ProjectBits(next.Result)));
             }, parallel);

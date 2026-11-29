@@ -197,6 +197,43 @@ public sealed class RuntimeActivationsTests
     private sealed class TestFrame() : RuntimeFrame<string, string>("test", []) { }
 
     [Fact]
+    public void CommonCommitDispatcherOrdersCallReturnFaultAndTermination()
+    {
+        var execution = new RuntimeExecutionContext<TestFrame, string>();
+        var root = new TestFrame();
+        var callee = new TestFrame();
+        var events = new List<string>();
+        void Commit(RuntimeTurnKind kind, string? result = null, RuntimeCall<string, string>? call = null)
+        {
+            var proposal = new RuntimePreparedTurn<string, string, object, string>(new(kind), "test",
+                result: result, invocation: call);
+            execution.CommitTurn(proposal, f => f, 2,
+                () => root, _ => events.Add("enter"), (_, _) => events.Add("scope"),
+                _ => events.Add("apply"), _ => callee,
+                (_, value) => events.Add("resume:" + value),
+                (_, value) => events.Add("validate:" + value),
+                (_, aborted) => events.Add(aborted ? "abort" : "retire"),
+                () => events.Add("fault"), () => events.Add("terminate"));
+        }
+        Commit(RuntimeTurnKind.Start);
+        Commit(RuntimeTurnKind.Call, call: new("callee", []));
+        Assert.Same(callee, execution.Frames.Peek());
+        Assert.True(root.ReturnContinuation.IsSuspended);
+        Commit(RuntimeTurnKind.Return, "42");
+        Assert.Equal(new[] { "apply", "validate:42", "retire", "resume:42" }, events);
+        Assert.Same(root, execution.Frames.Peek());
+        Assert.False(root.ReturnContinuation.IsSuspended);
+        Commit(RuntimeTurnKind.Trap);
+        Assert.Equal(RuntimeExecutionPhase.Aborting, execution.Phase);
+        Commit(RuntimeTurnKind.Abort);
+        Assert.Equal(RuntimeExecutionPhase.TerminationPending, execution.Phase);
+        Commit(RuntimeTurnKind.Terminate);
+        Assert.Equal(RuntimeExecutionPhase.Terminated, execution.Phase);
+        Assert.Equal(new[] { "apply", "validate:42", "retire", "resume:42", "apply", "abort", "terminate" }, events);
+        Assert.Throws<InvalidOperationException>(() => Commit(RuntimeTurnKind.Terminate));
+    }
+
+    [Fact]
     public void PreparedTurnValidatesWritesBeforePublishingWorkspaceAndIsSingleUse()
     {
         var frame = new TestFrame();

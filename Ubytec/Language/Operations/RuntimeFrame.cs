@@ -139,6 +139,93 @@ internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : c
         return new(RuntimeTurnKind.Execute);
     }
 
+    // One commit dispatcher for all admitted representations. Adapter callbacks
+    // supply storage policy, frame construction and ledger publication; the
+    // kernel owns ordering, stack lifetime and continuation delivery.
+    internal void CommitTurn<TPlan, TBindings, TMetadata>(
+        RuntimePreparedTurn<TPlan, TOperand, TBindings, TMetadata> proposal,
+        Func<TFrame, RuntimeFrame<TPlan, TOperand>> view, int maxDepth,
+        Func<TFrame> root, Action<TFrame> enter, Action<TFrame, RuntimeScopeStep> scope,
+        Action<TFrame> apply, Func<RuntimeCall<TPlan, TOperand>, TFrame> create,
+        Action<TFrame, TOperand?> resume, Action<TFrame, TOperand?> validate,
+        Action<TFrame, bool> retire, Action fault, Action terminate)
+        where TBindings : class
+    {
+        switch (proposal.Decision.Kind)
+        {
+            case RuntimeTurnKind.Start:
+                if (Phase != RuntimeExecutionPhase.Pending)
+                    throw new InvalidOperationException("Context already started.");
+                Start(root(), maxDepth);
+                return;
+            case RuntimeTurnKind.Fault:
+                if (Phase != RuntimeExecutionPhase.FaultPending)
+                    throw new InvalidOperationException("No pending fault.");
+                fault();
+                CommitFault();
+                return;
+            case RuntimeTurnKind.Terminate:
+                if (Phase != RuntimeExecutionPhase.TerminationPending || Frames.Count != 0)
+                    throw new InvalidOperationException("Context termination requires retirement of every activation.");
+                terminate();
+                Terminate();
+                return;
+        }
+        if (Phase is not (RuntimeExecutionPhase.Running or RuntimeExecutionPhase.Aborting))
+            throw new InvalidOperationException("Context has no executable frontier.");
+        var active = Frames.Peek();
+        var frame = view(active);
+        switch (proposal.Decision.Kind)
+        {
+            case RuntimeTurnKind.Enter:
+                if (Phase != RuntimeExecutionPhase.Running || frame.Activation is not null)
+                    throw new InvalidOperationException("Activation cannot enter in its current state.");
+                enter(active);
+                break;
+            case RuntimeTurnKind.Scope:
+                scope(active, proposal.Decision.Scope);
+                break;
+            case RuntimeTurnKind.Return:
+            case RuntimeTurnKind.Abort:
+                bool aborted = proposal.Decision.Kind == RuntimeTurnKind.Abort;
+                if (aborted != (Phase == RuntimeExecutionPhase.Aborting))
+                    throw new InvalidOperationException("Retirement conflicts with context phase.");
+                // An implicit void return may carry a final private workspace.
+                if (proposal.Workspace is not null || proposal.Bindings is not null)
+                    apply(active);
+                var result = aborted ? null : proposal.Result;
+                Frames.CloseInvocation<TPlan, TOperand, bool>(active, aborted, result,
+                    () => { retire(active, aborted); return true; }, view, () => Complete(result));
+                break;
+            case RuntimeTurnKind.Call:
+                if (Phase != RuntimeExecutionPhase.Running)
+                    throw new InvalidOperationException("Cannot invoke during abort.");
+                var invocation = proposal.Invocation ?? throw new InvalidOperationException("Missing prepared invocation.");
+                frame.ReturnContinuation.RequireAvailable();
+                Frames.RequireSpace(maxDepth);
+                apply(active);
+                var callee = create(invocation);
+                frame.ReturnContinuation.Suspend(value => resume(active, value), value => validate(active, value));
+                Frames.Enter(callee, maxDepth);
+                break;
+            case RuntimeTurnKind.ReturnPending:
+            case RuntimeTurnKind.ScopeTransfer:
+            case RuntimeTurnKind.Trap:
+            case RuntimeTurnKind.Execute:
+                if (Phase != RuntimeExecutionPhase.Running)
+                    throw new InvalidOperationException("Cannot execute during abort.");
+                apply(active);
+                if (proposal.Decision.Kind == RuntimeTurnKind.ReturnPending) frame.RequestReturn(proposal.Result);
+                if (proposal.Decision.Kind == RuntimeTurnKind.Trap)
+                {
+                    RequestFault();
+                    CommitFault();
+                }
+                break;
+            default: throw new InvalidOperationException("Unknown prepared turn.");
+        }
+    }
+
     internal void Start(TFrame root, int maxDepth)
     {
         if (Phase != RuntimeExecutionPhase.Pending) throw new InvalidOperationException("Context already started.");
