@@ -32,6 +32,40 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void ScalarKernelPreservesExplicitResultTypingAndFaultAtomicity()
+    {
+        const Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType signed =
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64;
+        const Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType boolean =
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Bool;
+        var left = RuntimeCellOperand.Typed(signed, ulong.MaxValue);
+        var right = RuntimeCellOperand.Typed(signed, 2);
+        Assert.True(RuntimeCellOperand.TryBinary(0x20, left, right, signed, out var sum));
+        Assert.Equal(RuntimeCellOperand.Typed(signed, 1), sum);
+        Assert.True(RuntimeCellOperand.TryBinary(0x42, left, right, boolean, out var comparison));
+        Assert.Equal(RuntimeCellOperand.Typed(boolean, 1), comparison);
+        Assert.Equal(RuntimeCellOperand.Typed(signed, 0),
+            RuntimeCellOperand.Unary(0x25, left, signed));
+        Assert.Equal(RuntimeCellOperand.Typed(signed, 8),
+            RuntimeCellOperand.Power(right, RuntimeCellOperand.Typed(signed, 3), signed));
+
+        var stack = new List<EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId,
+            RuntimeCellValue>> { left, RuntimeCellOperand.Raw(0) };
+        var before = stack.ToArray();
+        Assert.False(RuntimeCellOperand.TryApplyWireScalar(stack, 0x23, 10));
+        Assert.Equal(before, stack.ToArray());
+        stack[1] = right;
+        Assert.True(RuntimeCellOperand.TryApplyWireScalar(stack, 0x20, 10));
+        Assert.Equal(RuntimeCellOperand.Raw(1), Assert.Single(stack));
+
+        var designation = new EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId,
+            RuntimeCellValue>.Designation(default);
+        Assert.Throws<InvalidOperationException>(() => RuntimeCellOperand.Unary(0x25, designation, signed));
+        Assert.Throws<InvalidOperationException>(() =>
+            RuntimeCellOperand.TryBinary(0x20, left, designation, signed, out _));
+    }
+
+    [Fact]
     public void BindingSlotsDistinguishEmptyFromZeroAndCanBeCopied()
     {
         var live = new RuntimeBindingSlot<ulong>[1];

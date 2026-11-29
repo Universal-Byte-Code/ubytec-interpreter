@@ -92,30 +92,6 @@ public static class PortableTemporalScalarReference
         _ = new CoreInstruction(CoreInstructionKind.Stack, index, op).Apply(stack, 0, limit);
     }
 
-    // Full private scalar core. A false result denotes an attempted arithmetic trap;
-    // do not execute division in the host on zero or signed quotient overflow.
-    private static bool ApplyPrivate(List<Operand> stack, byte op, int limit)
-    {
-        switch (op)
-        {
-            case 0x0F: Reserve(stack, 1, limit); stack.Add(RuntimeCellOperand.Raw(0)); return true;
-            case 0x25: stack[^1] = RuntimeCellOperand.Raw(unchecked(RuntimeCellOperand.Bits(stack[^1]) + 1)); return true;
-            case 0x26: stack[^1] = RuntimeCellOperand.Raw(unchecked(RuntimeCellOperand.Bits(stack[^1]) - 1)); return true;
-            case 0x27: stack[^1] = RuntimeCellOperand.Raw(unchecked(0UL - RuntimeCellOperand.Bits(stack[^1]))); return true;
-            case 0x28:
-                ulong bits = RuntimeCellOperand.Bits(stack[^1]);
-                stack[^1] = RuntimeCellOperand.Raw(unchecked((long)bits) < 0 ? unchecked(0UL - bits) : bits);
-                return true;
-            case 0x33: stack[^1] = RuntimeCellOperand.Raw(~RuntimeCellOperand.Bits(stack[^1])); return true;
-        }
-
-        ulong right = RuntimeCellOperand.Bits(stack[^1]), left = RuntimeCellOperand.Bits(stack[^2]);
-        if (!Ubytec.Language.Operations.ScalarCellOperations.TryBinary(op, left, right, out ulong result)) return false;
-        stack.RemoveAt(stack.Count - 1);
-        stack[^1] = RuntimeCellOperand.Raw(result);
-        return true;
-    }
-
     // Only the top frame is privately copied; callers remain suspended until a return commit.
     private static Prepared Prepare(State state, IReadOnlyDictionary<uint, Plan> plans,
         IReadOnlyList<PortableExecutableType> types, int quantum, int maxStackCells, int maxDepth)
@@ -226,7 +202,7 @@ public static class PortableTemporalScalarReference
                     ApplyIndexed(stack, extended.Operation, extended.Index, maxStackCells, extendedWord: extended.Operation == 0x11);
                     break;
                 case PortableOperandFreeInstruction op when IsPrivate(op.OpCode):
-                    if (!ApplyPrivate(stack, op.OpCode, maxStackCells)) return Fault("ArithmeticFault");
+                    if (!RuntimeCellOperand.TryApplyWireScalar(stack, op.OpCode, maxStackCells)) return Fault("ArithmeticFault");
                     break;
                 case PortableCallInstruction call:
                     return Call(call.TargetIndex);

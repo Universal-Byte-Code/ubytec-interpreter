@@ -22,6 +22,60 @@ internal static class RuntimeCellOperand
         ? value.Content.UnsignedBits
         : throw new InvalidOperationException("Scalar cell operation requires an ordinary value, not a designation.");
 
+    // Result typing is an explicit lowering decision: wire operations produce
+    // untyped cells, while source operations preserve the inferred value type.
+    internal static Operand Unary(byte opcode, Operand operand, PrimitiveType resultType)
+    {
+        ulong bits = Bits(operand);
+        ulong result = opcode switch
+        {
+            0x25 => unchecked(bits + 1),
+            0x26 => unchecked(bits - 1),
+            0x27 => unchecked(0UL - bits),
+            0x28 => unchecked((long)bits) < 0 ? unchecked(0UL - bits) : bits,
+            0x33 => ~bits,
+            _ => throw new InvalidDataException("Unsupported scalar unary operation.")
+        };
+        return Typed(resultType, result);
+    }
+
+    internal static bool TryBinary(byte opcode, Operand left, Operand right,
+        PrimitiveType resultType, out Operand result)
+    {
+        if (!ScalarCellOperations.TryBinary(opcode, Bits(left), Bits(right), out ulong bits))
+        {
+            result = left;
+            return false;
+        }
+        result = Typed(resultType, bits);
+        return true;
+    }
+
+    internal static Operand Power(Operand left, Operand right, PrimitiveType resultType) =>
+        Typed(resultType, ScalarCellOperations.Power(Bits(left), Bits(right)));
+
+    // Stack adaptation for admitted wire operations. Read both operands before
+    // mutating the stack; an arithmetic trap leaves the operand stack intact.
+    internal static bool TryApplyWireScalar(List<Operand> stack, byte opcode, int limit)
+    {
+        if (opcode == 0x0F)
+        {
+            CoreInstruction.Reserve(stack, 1, limit);
+            stack.Add(Raw(0));
+            return true;
+        }
+        if (opcode is 0x25 or 0x26 or 0x27 or 0x28 or 0x33)
+        {
+            stack[^1] = Unary(opcode, stack[^1], PrimitiveType.Default);
+            return true;
+        }
+        if (!TryBinary(opcode, stack[^2], stack[^1], PrimitiveType.Default, out var result))
+            return false;
+        stack.RemoveAt(stack.Count - 1);
+        stack[^1] = result;
+        return true;
+    }
+
     internal static ulong? ProjectBits(Operand? operand) => operand is null ? null : Bits(operand);
 
     internal static ulong Canonical(PrimitiveType type, ulong value) => type switch

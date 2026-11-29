@@ -115,29 +115,32 @@ internal sealed class ManagedReferenceProgram
         return new Operand.Value(new CellValue(type.Type.Type, ScalarLiterals.Cell(text)));
     }
 
-    private static CellValue Unary(string operation, CellValue value) => value with
+    private static CellValue Unary(string operation, CellValue value)
     {
-        Bits = operation switch
+        if (operation == "positive") return value;
+        byte opcode = operation switch
         {
-            "positive" => value.Bits,
-            "negative" => unchecked(-value.Bits),
-            "pre++" or "post++" => unchecked(value.Bits + 1),
-            "pre--" or "post--" => unchecked(value.Bits - 1),
+            "negative" => 0x27,
+            "pre++" or "post++" => 0x25,
+            "pre--" or "post--" => 0x26,
             _ => throw Invalid("Unsupported unary operation.")
-        }
-    };
+        };
+        return ((Operand.Value)RuntimeCellOperand.Unary(opcode, new Operand.Value(value), value.Type)).Content;
+    }
 
     private static CellValue Binary(string operation, CellValue left, CellValue right)
     {
-        ulong l = unchecked((ulong)left.Bits), r = unchecked((ulong)right.Bits);
-        ulong result;
-        if (operation == "^") result = ScalarCellOperations.Power(l, r);
-        else if (!ScalarCellOperations.TryBinary(
+        var l = new Operand.Value(left);
+        var r = new Operand.Value(right);
+        PrimitiveType resultType = operation is "<" or "<=" or ">" or ">="
+            ? PrimitiveType.Bool : left.Type;
+        if (operation == "^")
+            return ((Operand.Value)RuntimeCellOperand.Power(l, r, resultType)).Content;
+        if (!RuntimeCellOperand.TryBinary(
             ScalarExpressions.BinaryOpcode(operation, () => left.Type == PrimitiveType.UInt64),
-            l, r, out result))
+            l, r, resultType, out var result))
             throw Invalid("Scalar arithmetic trap.");
-        return new CellValue(operation is "<" or "<=" or ">" or ">="
-            ? PrimitiveType.Bool : left.Type, unchecked((long)result));
+        return ((Operand.Value)result).Content;
     }
 
     private static Operand Initial(Plan plan, int index, VAR declaration)
