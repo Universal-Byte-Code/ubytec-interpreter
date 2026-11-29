@@ -535,8 +535,9 @@ internal sealed class ManagedReferenceProgram
                     int count = target.Runtime.ArgumentCount;
                     int first = callWorkspace.Stack.Count - count;
                     if (first < 0) throw Invalid("Callable argument stack underflow.");
-                    var args = callWorkspace.Stack.GetRange(first, count);
-                    callWorkspace.Stack.RemoveRange(first, count);
+                    var args = new Operand[count];
+                    for (int i = 0; i < count; i++) args[i] = callWorkspace.Stack[first + i];
+                    for (int i = 0; i < count; i++) callWorkspace.Stack.RemoveAt(callWorkspace.Stack.Count - 1);
                     return Proposal(decision, Statement: true,
                         Pending: EntityEvaluation<Id, CellValue>.Continuation.ForCall(stackCall.FunctionName, args),
                         Workspace: callWorkspace.Seal(frame.Pc));

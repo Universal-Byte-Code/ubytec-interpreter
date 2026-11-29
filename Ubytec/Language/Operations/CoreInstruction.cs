@@ -9,7 +9,7 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
 {
     internal static bool IsStack(byte opcode) => opcode is 0x0D or >= 0x12 and <= 0x1E;
 
-    internal static T Pop<T>(List<T> stack)
+    internal static T Pop<T>(IList<T> stack)
     {
         if (stack.Count == 0) throw new InvalidOperationException("Evaluation stack underflow.");
         T value = stack[^1];
@@ -17,7 +17,7 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
         return value;
     }
 
-    internal static void Reserve<T>(List<T> stack, int count, int limit)
+    internal static void Reserve<T>(IList<T> stack, int count, int limit)
     {
         if (count < 0 || count > limit - stack.Count)
             throw new InvalidOperationException("Evaluation stack limit.");
@@ -25,7 +25,7 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
 
     // The same transition operates on ordinary cells, typed operands or
     // semantic stack types. All memory/authority policy belongs to the adapter.
-    internal int Apply<T>(List<T> stack, int nextPc, int limit = int.MaxValue,
+    internal int Apply<T>(IList<T> stack, int nextPc, int limit = int.MaxValue,
         Func<T>? input = null, Func<T>? read = null, Action<T>? write = null,
         Func<T, bool>? truth = null, Func<T, int>? select = null)
     {
@@ -71,7 +71,7 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
         return nextPc;
     }
 
-    private static void ApplyStack<T>(List<T> stack, byte opcode, int index, int limit)
+    private static void ApplyStack<T>(IList<T> stack, byte opcode, int index, int limit)
     {
         void Need(int count)
         {
@@ -82,15 +82,19 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
         {
             Need(depth);
             Reserve(stack, count, limit);
-            stack.AddRange(stack.GetRange(stack.Count - depth, count));
+            int start = stack.Count - depth;
+            for (int i = 0; i < count; i++) stack.Add(stack[start + i]);
         }
         void Rotate(int depth, int count)
         {
             Need(depth);
             int start = stack.Count - depth;
-            var prefix = stack.GetRange(start, count);
-            stack.RemoveRange(start, count);
-            stack.AddRange(prefix);
+            for (int i = 0; i < count; i++)
+            {
+                T value = stack[start];
+                stack.RemoveAt(start);
+                stack.Add(value);
+            }
         }
         switch (opcode)
         {
@@ -130,17 +134,36 @@ internal readonly record struct RuntimeInstructionResult<T>(int NextPc, bool Ret
 /// Adapters resolve reads and writes against their own admitted workspace.
 /// Source execution uses this inside its authorized commit; wire preparation
 /// uses only its forked binding bank. A sealed workspace cannot be reused.</summary>
-internal sealed class RuntimeInstructionWorkspace<T>(IReadOnlyList<T> stack, object owner, int startPc)
-    where T : class
+internal sealed class RuntimeInstructionWorkspace<T> where T : class
 {
-    private List<T>? working = new(stack);
-    internal List<T> Stack => working ?? throw new InvalidOperationException("Workspace already sealed.");
+    private IList<T>? working;
+    private readonly object owner;
+    private readonly int startPc;
+    private readonly Func<bool>? current;
+
+    internal RuntimeInstructionWorkspace(IReadOnlyList<T> stack, object owner, int startPc)
+    {
+        working = new List<T>(stack);
+        this.owner = owner;
+        this.startPc = startPc;
+    }
+
+    internal RuntimeInstructionWorkspace(IList<T> scratch, object owner, int startPc, Func<bool> current)
+    {
+        working = scratch;
+        this.owner = owner;
+        this.startPc = startPc;
+        this.current = current;
+    }
+
+    internal IList<T> Stack => current?.Invoke() != false && working is { } values ? values
+        : throw new InvalidOperationException("Workspace already sealed or superseded.");
 
     internal RuntimeInstructionResult<T> Execute(CoreInstruction operation, int nextPc,
         int limit = int.MaxValue, Func<T>? input = null, Func<T>? read = null,
         Action<T>? write = null, Func<T, bool>? truth = null,
         bool returnsValue = true, Func<T, T>? normalizeReturn = null,
-        Func<List<T>, byte, bool>? scalar = null, Func<T, int>? select = null)
+        Func<IList<T>, byte, bool>? scalar = null, Func<T, int>? select = null)
     {
         var values = Stack;
         if (operation.Kind == CoreInstructionKind.Trap)
@@ -165,22 +188,22 @@ internal sealed class RuntimeInstructionWorkspace<T>(IReadOnlyList<T> stack, obj
     {
         var values = Stack;
         working = null;
-        return new(owner, startPc, nextPc, values);
+        return new(owner, startPc, nextPc, values, current);
     }
 }
 
 /// <summary>Single-use transfer of a prepared operand stack to its originating frame.
 /// The original program counter guards against accidental stale or foreign commits.
 /// The coordinator additionally authorizes the exact logical turn.</summary>
-internal sealed class RuntimePreparedFrame<T>(object owner, int startPc, int nextPc, List<T> stack)
-    where T : class
+internal sealed class RuntimePreparedFrame<T>(object owner, int startPc, int nextPc, IList<T> stack,
+    Func<bool>? current = null) where T : class
 {
-    private List<T>? working = stack;
+    private IList<T>? working = stack;
     internal int NextPc { get; } = nextPc;
 
-    internal List<T> Take(object target, int currentPc)
+    internal IList<T> Take(object target, int currentPc)
     {
-        if (!ReferenceEquals(owner, target) || currentPc != startPc)
+        if (!ReferenceEquals(owner, target) || currentPc != startPc || current?.Invoke() == false)
             throw new InvalidOperationException("Prepared frame is stale or foreign.");
         var values = working ?? throw new InvalidOperationException("Prepared frame already committed.");
         working = null;

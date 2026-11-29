@@ -38,6 +38,7 @@ public static class PortableTemporalScalarReference
         private ConfidentialBindingStorage? nativeOverlay;
         private BindingBank.Update? pendingOverlay;
         internal ConfidentialStackStorage? NativeStack;
+        private ConfidentialStackStorage? nativeStackScratch;
         internal uint?[] Slots = new uint?[plan.CallableSlots];
         internal int? Reenter;
 
@@ -85,7 +86,8 @@ public static class PortableTemporalScalarReference
                     nativeOverlay = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Length, resident.Memory);
                 }
                 NativeStack = new ConfidentialStackStorage(maxStackCells, resident.Memory);
-                AttachStackBacking(NativeStack);
+                nativeStackScratch = new ConfidentialStackStorage(maxStackCells, resident.Memory);
+                AttachStackBacking(NativeStack, nativeStackScratch);
             }
             Bindings = new BindingBank(NativeBindings);
         }
@@ -107,6 +109,8 @@ public static class PortableTemporalScalarReference
             nativeOverlay?.Dispose();
             nativeOverlay = null;
             pendingOverlay = null;
+            nativeStackScratch?.Dispose();
+            nativeStackScratch = null;
             NativeStack?.Dispose();
             NativeStack = null;
             NativeBindings?.Dispose();
@@ -156,12 +160,12 @@ public static class PortableTemporalScalarReference
     private static bool IsPrivate(byte op) => op is 0x0D or 0x0F or >= 0x12 and <= 0x17
         or >= 0x19 and <= 0x1C or >= 0x20 and <= 0x2A or >= 0x30 and <= 0x36 or >= 0x40 and <= 0x49;
 
-    private static void Reserve(List<Operand> stack, int count, int limit)
+    private static void Reserve(IList<Operand> stack, int count, int limit)
     {
         CoreInstruction.Reserve(stack, count, limit);
     }
 
-    private static void ApplyIndexed(List<Operand> stack, byte op, int index, int limit, bool extendedWord = false)
+    private static void ApplyIndexed(IList<Operand> stack, byte op, int index, int limit, bool extendedWord = false)
     {
         if (extendedWord)
         {

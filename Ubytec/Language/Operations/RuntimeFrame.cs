@@ -4,12 +4,12 @@ namespace Ubytec.Language.Operations;
 
 /// <summary>Optional commit-owned evaluation storage. Snapshot produces a
 /// private turn workspace, never an alias of live storage.</summary>
-internal interface IRuntimeStackBacking<T> where T : class
+internal interface IRuntimeStackBacking<T> : IList<T> where T : class
 {
-    int Count { get; }
     List<T> Snapshot();
     void Replace(IReadOnlyList<T> values);
     void Append(T value);
+    void CopyFrom(IRuntimeStackBacking<T> source);
 }
 
 /// <summary>State common to every admitted managed activation. Backend-specific
@@ -20,13 +20,19 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
     internal readonly TPlan Plan = plan;
     internal List<TOperand> Stack = [];
     private IRuntimeStackBacking<TOperand>? stackBacking;
+    private IRuntimeStackBacking<TOperand>? stackScratch;
+    private ulong workspaceGeneration;
 
-    internal void AttachStackBacking(IRuntimeStackBacking<TOperand> backing)
+    internal void AttachStackBacking(IRuntimeStackBacking<TOperand> backing,
+        IRuntimeStackBacking<TOperand>? scratch = null)
     {
         ArgumentNullException.ThrowIfNull(backing);
         if (stackBacking is not null || Stack.Count != 0 || backing.Count != 0)
             throw new InvalidOperationException("Stack backing requires a fresh empty activation.");
+        if (scratch is not null && (ReferenceEquals(backing, scratch) || scratch.Count != 0))
+            throw new InvalidOperationException("Scratch must be empty and independent.");
         stackBacking = backing;
+        stackScratch = scratch;
     }
 
     internal void ReserveStack(int count, int limit)
@@ -66,17 +72,27 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
     internal RuntimeInstructionWorkspace<TOperand> OpenWorkspace()
     {
         RequireExecutable();
-        return new(stackBacking?.Snapshot() ?? Stack, this, Pc);
+        if (stackScratch is null) return new(stackBacking?.Snapshot() ?? Stack, this, Pc);
+        ulong generation = checked(++workspaceGeneration);
+        stackScratch.Clear();
+        stackScratch.CopyFrom(stackBacking!);
+        return new(stackScratch, this, Pc, () => workspaceGeneration == generation);
     }
 
     internal void CommitWorkspace(RuntimePreparedFrame<TOperand> prepared)
     {
         RequireExecutable();
         var values = prepared.Take(this, Pc);
-        if (stackBacking is null) Stack = values;
+        if (stackBacking is null) Stack = (List<TOperand>)values;
+        else if (ReferenceEquals(values, stackScratch))
+        {
+            stackBacking.CopyFrom(stackScratch!);
+            stackScratch!.Clear();
+            workspaceGeneration = checked(workspaceGeneration + 1);
+        }
         else
         {
-            stackBacking.Replace(values);
+            stackBacking.Replace((IReadOnlyList<TOperand>)values);
             values.Clear();
         }
         Pc = prepared.NextPc;
@@ -358,13 +374,15 @@ internal sealed class RuntimeCall<TTarget, TOperand>
     }
 
     internal static RuntimeCall<TTarget, TOperand> FromStack(TTarget target,
-        List<TOperand> stack, int arity)
+        IList<TOperand> stack, int arity)
     {
         if (arity < 0 || arity > stack.Count)
             throw new InvalidOperationException("Invalid invocation argument count.");
         int start = stack.Count - arity;
-        var call = new RuntimeCall<TTarget, TOperand>(target, stack.GetRange(start, arity));
-        stack.RemoveRange(start, arity);
+        var arguments = new TOperand[arity];
+        for (int i = 0; i < arity; i++) arguments[i] = stack[start + i];
+        var call = new RuntimeCall<TTarget, TOperand>(target, arguments);
+        for (int i = 0; i < arity; i++) stack.RemoveAt(stack.Count - 1);
         return call;
     }
 }

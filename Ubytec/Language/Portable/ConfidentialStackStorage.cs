@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Collections;
 using System.Security.Cryptography;
 using Ubytec.Language.Operations;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
@@ -6,10 +7,10 @@ using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portabl
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Committed scalar evaluation stack of one guarded activation.
+/// <summary>Committed or speculative scalar evaluation stack of one guarded activation.
 /// The private layout is a type byte and eight little-endian payload bytes.
 /// It is neither a guest address space nor a portable binary format.
-/// Prepared turns still materialize temporary managed operands.</summary>
+/// Individual operand reads still materialize temporary managed objects.</summary>
 internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, IDisposable
 {
     private const int Width = 9;
@@ -43,6 +44,118 @@ internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, 
     {
         target[0] = (byte)value.Type;
         BinaryPrimitives.WriteUInt64LittleEndian(target[1..], value.UnsignedBits);
+    }
+
+    public bool IsReadOnly => false;
+
+    private int Offset(int index)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if ((uint)index >= (uint)count) throw new ArgumentOutOfRangeException(nameof(index));
+        return index * Width;
+    }
+
+    public Operand this[int index]
+    {
+        get
+        {
+            try
+            {
+                var cell = bytes.ReadOnlySpan.Slice(Offset(index), Width);
+                return RuntimeCellOperand.Typed((PrimitiveType)cell[0],
+                    BinaryPrimitives.ReadUInt64LittleEndian(cell[1..]));
+            }
+            finally { GC.KeepAlive(bytes); }
+        }
+        set
+        {
+            try { Write(bytes.Span.Slice(Offset(index), Width), Scalar(value)); }
+            finally { GC.KeepAlive(bytes); }
+        }
+    }
+
+    public void Add(Operand value) => Append(value);
+
+    public void RemoveAt(int index)
+    {
+        int offset = Offset(index);
+        try
+        {
+            var target = bytes.Span;
+            target.Slice(offset + Width, (count - index - 1) * Width).CopyTo(target[offset..]);
+            CryptographicOperations.ZeroMemory(target.Slice((count - 1) * Width, Width));
+            count--;
+        }
+        finally { GC.KeepAlive(bytes); }
+    }
+
+    public void Insert(int index, Operand item)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if ((uint)index > (uint)count) throw new ArgumentOutOfRangeException(nameof(index));
+        if (count >= capacity) throw new InvalidOperationException("Evaluation stack limit.");
+        var value = Scalar(item);
+        try
+        {
+            var target = bytes.Span;
+            int offset = index * Width;
+            target.Slice(offset, (count - index) * Width).CopyTo(target[(offset + Width)..]);
+            Write(target.Slice(offset, Width), value);
+            count++;
+        }
+        finally { GC.KeepAlive(bytes); }
+    }
+
+    public void Clear()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        try { CryptographicOperations.ZeroMemory(bytes.Span[..(count * Width)]); count = 0; }
+        finally { GC.KeepAlive(bytes); }
+    }
+
+    public int IndexOf(Operand item)
+    {
+        for (int i = 0; i < Count; i++) if (EqualityComparer<Operand>.Default.Equals(this[i], item)) return i;
+        return -1;
+    }
+    public bool Contains(Operand item) => IndexOf(item) >= 0;
+    public bool Remove(Operand item)
+    {
+        int index = IndexOf(item);
+        if (index < 0) return false;
+        RemoveAt(index);
+        return true;
+    }
+    public void CopyTo(Operand[] array, int arrayIndex)
+    {
+        ArgumentNullException.ThrowIfNull(array);
+        if (arrayIndex < 0 || arrayIndex > array.Length || Count > array.Length - arrayIndex)
+            throw new ArgumentOutOfRangeException(nameof(arrayIndex));
+        for (int i = 0; i < Count; i++) array[arrayIndex + i] = this[i];
+    }
+    public IEnumerator<Operand> GetEnumerator()
+    {
+        for (int i = 0; i < Count; i++) yield return this[i];
+    }
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    // Native-to-native copy avoids materializing a complete managed snapshot.
+    public void CopyFrom(IRuntimeStackBacking<Operand> source)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (source is not ConfidentialStackStorage other)
+            throw new InvalidOperationException("Incompatible guarded stack backing.");
+        if (ReferenceEquals(this, other)) return;
+        int next = other.Count;
+        if (next > capacity) throw new InvalidOperationException("Evaluation stack limit.");
+        try
+        {
+            var target = bytes.Span;
+            other.bytes.ReadOnlySpan[..(next * Width)].CopyTo(target);
+            if (next < count) CryptographicOperations.ZeroMemory(target.Slice(next * Width, (count - next) * Width));
+            count = next;
+        }
+        finally { GC.KeepAlive(bytes); GC.KeepAlive(other.bytes); }
     }
 
     public List<Operand> Snapshot()

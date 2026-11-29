@@ -74,7 +74,7 @@ internal static class RuntimeCellOperand
     internal static bool IsScalar(byte opcode) => opcode is >= 0x20 and <= 0x2A or >= 0x30 and <= 0x36 or >= 0x40 and <= 0x49;
     internal static bool IsUnary(byte opcode) => opcode is 0x25 or 0x26 or 0x27 or 0x28 or 0x33;
 
-    internal static bool TryApplyScalar(List<Operand> stack, byte opcode, PrimitiveType resultType)
+    internal static bool TryApplyScalar(IList<Operand> stack, byte opcode, PrimitiveType resultType)
     {
         if (stack.Count < (IsUnary(opcode) ? 1 : 2))
             throw new InvalidOperationException("Evaluation stack underflow.");
@@ -105,7 +105,7 @@ internal static class RuntimeCellOperand
         _ => throw new InvalidDataException("Not a scalar cell type.")
     };
 
-    internal static bool TryEnterBlock(List<Operand> stack, RuntimeBlockContract contract)
+    internal static bool TryEnterBlock(IList<Operand> stack, RuntimeBlockContract contract)
     {
         if (contract.Inputs is not { } inputs) return true;
         int first = stack.Count - inputs.Count;
@@ -120,7 +120,7 @@ internal static class RuntimeCellOperand
         return true;
     }
 
-    internal static bool TryExitBlock(List<Operand> stack, RuntimeBlockContract contract)
+    internal static bool TryExitBlock(IList<Operand> stack, RuntimeBlockContract contract)
     {
         if (contract.Result == PrimitiveType.Void) return true;
         if (stack.Count == 0) throw new InvalidOperationException("Block result underflow.");
