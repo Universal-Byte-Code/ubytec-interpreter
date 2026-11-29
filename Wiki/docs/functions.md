@@ -294,3 +294,9 @@ return-result delivery and abort unwinding. Source continuations and portable
 speculative snapshots retain their specialized state. The shared activation
 stack is mutated only in commit; portable preparation does not publish or
 allocate dynamic identities. This is not yet shared binding storage.
+
+`RuntimeBindingSlot<T>` supplies shared initialized/empty operand storage.
+The portable scalar adapter clones its slot array during preparation; the
+source adapter wraps slots with semantic types, liveness and rights checks.
+Existing portable scalar assignment and reinitialization rules are preserved;
+identity-aware storage policy and operand representation are not yet unified.

@@ -22,7 +22,7 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
     {
         internal readonly EntityType Content = content;
         internal readonly bool ReadOnly = readOnly;
-        internal EntityOperand<TIdentity, TValue>? Value;
+        internal RuntimeBindingSlot<EntityOperand<TIdentity, TValue>> Slot;
     }
 
     private readonly Dictionary<TIdentity, Cell> cells = [];
@@ -43,16 +43,16 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
     internal void Initialize(TIdentity id, EntityOperand<TIdentity, TValue> value)
     {
         var cell = Get(id);
-        if (cell.Value is not null) throw Invalid("Entity is already initialized.");
+        if (cell.Slot.Initialized) throw Invalid("Entity is already initialized.");
         RequireType(cell, value);
-        cell.Value = value;
+        cell.Slot.Set(value);
     }
 
     internal EntityOperand<TIdentity, TValue> Read(TIdentity id, Func<TIdentity, EntityAccess> access)
     {
         var cell = Get(id);
         RequireAccess(id, access, EntityAccess.Read);
-        return cell.Value ?? throw Invalid("Entity is not initialized.");
+        return cell.Slot.TryRead(out var value) ? value : throw Invalid("Entity is not initialized.");
     }
 
     internal EntityOperand<TIdentity, TValue> Write(TIdentity id, EntityOperand<TIdentity, TValue> value,
@@ -61,9 +61,9 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
         var cell = Get(id);
         RequireAccess(id, access, EntityAccess.Write);
         if (cell.ReadOnly) throw Invalid("Entity is readonly.");
-        if (cell.Value is null) throw Invalid("Entity is not initialized.");
+        if (!cell.Slot.Initialized) throw Invalid("Entity is not initialized.");
         RequireType(cell, value);
-        cell.Value = value;
+        cell.Slot.Set(value);
         return value;
     }
 

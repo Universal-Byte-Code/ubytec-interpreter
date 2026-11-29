@@ -6,6 +6,22 @@ namespace Ubytec.Tests;
 public sealed class RuntimeActivationsTests
 {
     [Fact]
+    public void BindingSlotsDistinguishEmptyFromZeroAndCanBeCopied()
+    {
+        var live = new RuntimeBindingSlot<ulong>[1];
+        Assert.False(live[0].TryRead(out _));
+        live[0].Set(0);
+        Assert.True(live[0].TryRead(out var zero));
+        Assert.Equal(0UL, zero);
+        var prepared = (RuntimeBindingSlot<ulong>[])live.Clone();
+        prepared[0].Set(42);
+        Assert.True(live[0].TryRead(out var unchanged));
+        Assert.Equal(0UL, unchanged);
+        Assert.True(prepared[0].TryRead(out var next));
+        Assert.Equal(42UL, next);
+    }
+
+    [Fact]
     public void CallReturnAndAbortUseOneLifoContract()
     {
         var frames = new RuntimeActivations<object>();

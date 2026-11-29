@@ -24,12 +24,12 @@ public static class PortableTemporalScalarReference
         PrimitiveType[] Bindings, int Arguments, int CallableSlots, CoreInstruction?[] Core);
     private sealed class Frame(Plan plan, ulong[] arguments) : RuntimeFrame<Plan, ulong>(plan)
     {
-        internal ulong?[] Bindings = Init(plan, arguments);
+        internal RuntimeBindingSlot<ulong>[] Bindings = Init(plan, arguments);
         internal uint?[] Slots = new uint?[plan.CallableSlots];
-        private static ulong?[] Init(Plan plan, ulong[] args)
+        private static RuntimeBindingSlot<ulong>[] Init(Plan plan, ulong[] args)
         {
-            var values = new ulong?[plan.Bindings.Length];
-            for (int i = 0; i < args.Length; i++) values[i] = args[i];
+            var values = new RuntimeBindingSlot<ulong>[plan.Bindings.Length];
+            for (int i = 0; i < args.Length; i++) values[i].Set(args[i]);
             return values;
         }
     }
@@ -49,7 +49,7 @@ public static class PortableTemporalScalarReference
     }
 
     private sealed record Prepared(PortableScalarBoundaryKind Kind, int Pc, ulong Fuel,
-        List<ulong>? Stack, ulong?[]? Bindings, PortableInstructionOccurrence? Occurrence,
+        List<ulong>? Stack, RuntimeBindingSlot<ulong>[]? Bindings, PortableInstructionOccurrence? Occurrence,
         ulong? Result, uint? Target = null, ulong[]? Arguments = null, string? Fault = null,
         uint?[]? Slots = null);
 
@@ -141,7 +141,7 @@ public static class PortableTemporalScalarReference
 
         var plan = frame.Plan;
         var stack = new List<ulong>(frame.Stack);
-        var bindings = (ulong?[])frame.Bindings.Clone();
+        var bindings = (RuntimeBindingSlot<ulong>[])frame.Bindings.Clone();
         var slots = (uint?[])frame.Slots.Clone();
         int pc = frame.Pc;
         ulong fuel = state.Fuel;
@@ -181,7 +181,7 @@ public static class PortableTemporalScalarReference
             if (plan.Core[site] is { } common)
             {
                 int index = common.Argument;
-                if (common.Kind == CoreInstructionKind.Load && bindings[index] is null)
+                if (common.Kind == CoreInstructionKind.Load && !bindings[index].Initialized)
                     return Fault("UninitializedBinding");
                 pc = common.Apply(stack, pc, maxStackCells,
                     input: instruction switch
@@ -190,9 +190,11 @@ public static class PortableTemporalScalarReference
                         PortableVariableInstruction variable => () => variable.InitialCell,
                         _ => null
                     },
-                    read: () => Canonical(plan.Bindings[index], bindings[index]!.Value),
-                    write: value => bindings[index] = common.Kind == CoreInstructionKind.Initialize
-                        ? value : Canonical(plan.Bindings[index], value),
+                    read: () => bindings[index].TryRead(out ulong value)
+                        ? Canonical(plan.Bindings[index], value)
+                        : throw new InvalidOperationException("Uninitialized binding."),
+                    write: value => bindings[index].Set(common.Kind == CoreInstructionKind.Initialize
+                        ? value : Canonical(plan.Bindings[index], value)),
                     truth: value => value != 0);
             }
             else switch (instruction)
