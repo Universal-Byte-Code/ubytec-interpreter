@@ -446,19 +446,23 @@ internal sealed class ManagedReferenceProgram
                             });
                         return;
                     }
-                    int steps = pending.Advance(quantum);
-                    if (pending.Complete)
+                    int steps = 0;
+                    storage.RunUpdate(() =>
                     {
-                        var value = pending.Result;
-                        var accept = frame.Accept!;
-                        frame.Pending = null;
-                        frame.Accept = null;
-                        accept(value);
-                    }
+                        steps = pending.Advance(quantum);
+                        if (pending.Complete)
+                        {
+                            var value = pending.Result;
+                            var accept = frame.Accept!;
+                            accept(value);
+                            frame.Pending = null;
+                            frame.Accept = null;
+                        }
+                    });
                     coordinator.RecordSourceExpression(key, frame.LiveActivation, steps);
                     return;
                 }
-                Step(key, frame);
+                storage.RunUpdate(() => Step(key, frame));
             }
             catch (SyntaxException error)
             {

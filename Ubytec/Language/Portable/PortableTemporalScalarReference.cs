@@ -90,7 +90,7 @@ public static class PortableTemporalScalarReference
     }
 
     private sealed record Prepared(PortableScalarBoundaryKind Kind, int Pc, ulong Fuel,
-        RuntimePreparedFrame<Operand>? Workspace, BindingBank? Bindings, PortableInstructionOccurrence? Occurrence,
+        RuntimePreparedFrame<Operand>? Workspace, BindingBank.Update? Bindings, PortableInstructionOccurrence? Occurrence,
         Operand? Result, RuntimeCall<Plan, Operand>? Invocation = null, string? Fault = null,
         uint?[]? Slots = null, RuntimeScopeStep Scope = default, int? Reenter = null);
 
@@ -161,7 +161,7 @@ public static class PortableTemporalScalarReference
         }
         var workspace = frame.OpenWorkspace();
         var stack = workspace.Stack;
-        var bindings = frame.Bindings!.Fork();
+        var bindings = frame.Bindings!.BeginUpdate();
         PortableScopedBindingInstanceId Binding(int index) => frame.Owned[index];
         var slots = (uint?[])frame.Slots.Clone();
         int pc = frame.Pc;
@@ -552,9 +552,10 @@ public static class PortableTemporalScalarReference
                 else
                 {
                     var frame = state.Frames.Peek();
+                    next.Bindings?.Validate(frame.Bindings!);
                     if (next.Workspace is { } workspace) frame.CommitWorkspace(workspace);
                     else if (frame.Pc != next.Pc) throw new InvalidOperationException("Lifecycle turn changed the program counter.");
-                    if (next.Bindings is not null) frame.Bindings = next.Bindings;
+                    next.Bindings?.Commit(frame.Bindings!);
                     if (next.Slots is not null) frame.Slots = next.Slots;
                     switch (next.Kind)
                     {

@@ -133,6 +133,29 @@ public class EntityBindingStorageTests
     }
 
     [Fact]
+    public void ExpressionBindingUpdatesSeeOwnWritesAndDiscardFailedTurns()
+    {
+        var env = new Environment();
+        Assert.Throws<SyntaxException>(() => env.Storage.RunUpdate(() =>
+        {
+            Assert.Equal(Number(50), env.Eval("@ref = 50"));
+            Assert.Equal(Number(50), env.Eval("@x"));
+            env.Storage.Write(env.Readonly, Number(99), env.Access);
+        }));
+        Assert.Equal(Number(42), env.Eval("@x"));
+        env.Storage.RunUpdate(() =>
+        {
+            env.Eval("@ref = 60");
+            Assert.Equal(Number(60), env.Eval("@x"));
+            env.Eval("ref = y");
+            Assert.Equal(Number(42), env.Eval("@@ref"));
+            Assert.Throws<InvalidOperationException>(() => env.Storage.RunUpdate(() => { }));
+        });
+        Assert.Equal(Number(60), env.Eval("@x"));
+        Assert.Equal(Number(42), env.Eval("@@ref"));
+    }
+
+    [Fact]
     public void UninitializedOrUndeclaredStorageCannotBeAccessed()
     {
         var env = new Environment();

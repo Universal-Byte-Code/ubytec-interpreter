@@ -136,33 +136,42 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
-    public void BindingBankForkPreservesIdentityAndIsolatesPayloadUpdates()
+    public void BindingUpdatesAreSparseAndRejectStaleForeignAndRepeatedCommits()
     {
-        var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
-        var first = new Ubytec.Language.Portable.PortableBindingInstanceId(
-            new Ubytec.Language.Portable.PortableActivationId(context, 1), 0);
-        var second = new Ubytec.Language.Portable.PortableBindingInstanceId(
-            new Ubytec.Language.Portable.PortableActivationId(context, 2), 0);
-        var bank = new RuntimeBindingBank<Ubytec.Language.Portable.PortableBindingInstanceId, string, int>();
-        Assert.True(bank.TryDeclare(first, "i64", readOnly: true));
-        Assert.True(bank.TryDeclare(second, "i64"));
-        Assert.False(bank.TryDeclare(first, "other"));
-        bank.Set(first, 42);
-        var fork = bank.Fork();
-        fork.Set(first, 99);
-        fork.Set(second, 0);
-        Assert.Equal("i64", fork.Get(first).Content);
-        Assert.True(fork.Get(first).ReadOnly);
-        Assert.True(bank.Get(first).Slot.TryRead(out var original));
+        var bank = new RuntimeBindingBank<int, string, int>();
+        Assert.True(bank.TryDeclare(1, "i64", readOnly: true));
+        Assert.True(bank.TryDeclare(2, "i64"));
+        Assert.True(bank.TryDeclare(3, "i64"));
+        bank.Set(1, 42);
+        var update = bank.BeginUpdate();
+        var stale = bank.BeginUpdate();
+        Assert.Equal(0, update.ChangedCount);
+        update.Set(1, 99);
+        update.Set(1, 100);
+        update.Set(2, 0);
+        Assert.Equal(2, update.ChangedCount);
+        Assert.True(update.Get(1).ReadOnly);
+        Assert.Equal("i64", update.Get(1).Content);
+        Assert.True(bank.Get(1).Slot.TryRead(out var original));
         Assert.Equal(42, original);
-        Assert.True(fork.Get(first).Slot.TryRead(out var changed));
-        Assert.Equal(99, changed);
-        Assert.False(bank.Get(second).Slot.Initialized);
-        Assert.True(fork.Get(second).Slot.TryRead(out var zero));
+        Assert.True(update.Get(1).Slot.TryRead(out var changed));
+        Assert.Equal(100, changed);
+        Assert.False(bank.Get(2).Slot.Initialized);
+        Assert.False(update.Get(3).Slot.Initialized);
+        Assert.Throws<InvalidOperationException>(() => update.Set(4, 1));
+        Assert.Throws<InvalidOperationException>(() => update.Commit(new()));
+        update.Commit(bank);
+        Assert.True(bank.Get(1).Slot.TryRead(out var committed));
+        Assert.Equal(100, committed);
+        Assert.True(bank.Get(2).Slot.TryRead(out var zero));
         Assert.Equal(0, zero);
-        Assert.True(fork.Remove(first));
-        Assert.Throws<InvalidOperationException>(() => fork.Set(first, 1));
-        Assert.True(bank.TryGet(first, out _));
+        Assert.Throws<InvalidOperationException>(() => update.Commit(bank));
+        Assert.Throws<InvalidOperationException>(() => stale.Commit(bank));
+        var retired = bank.BeginUpdate();
+        retired.Set(1, 7);
+        Assert.True(bank.Remove(1));
+        Assert.Throws<InvalidOperationException>(() => retired.Commit(bank));
+        Assert.False(bank.TryGet(1, out _));
     }
 
     [Fact]
