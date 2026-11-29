@@ -30,7 +30,11 @@ internal sealed class ConfidentialResidentInstructions : IDisposable
         }
         offsets[^1] = code.Length;
         bytes = new ConfidentialPlaintextBuffer(code.Length, memory);
-        try { code.CopyTo(bytes.Span); }
+        try
+        {
+            code.CopyTo(bytes.Span);
+            bytes.SealReadOnly();
+        }
         catch { bytes.Dispose(); throw; }
     }
 
@@ -38,7 +42,7 @@ internal sealed class ConfidentialResidentInstructions : IDisposable
     {
         if ((uint)site >= (uint)(offsets.Length - 1))
             throw new InvalidDataException("Unknown resident instruction.");
-        return bytes.Span.Slice(offsets[site], offsets[site + 1] - offsets[site]);
+        return bytes.ReadOnlySpan.Slice(offsets[site], offsets[site + 1] - offsets[site]);
     }
 
     internal ulong ReadPush(int site)

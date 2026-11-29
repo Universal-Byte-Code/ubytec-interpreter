@@ -46,7 +46,27 @@ internal sealed unsafe class ConfidentialPlaintextBuffer : IDisposable
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (managed is not null) return managed;
-            return new Span<byte>((void*)pages!.Payload, length);
+            if (pages!.IsReadOnly) throw new InvalidOperationException("Plaintext pages are sealed.");
+            return new Span<byte>((void*)pages.Payload, length);
+        }
+    }
+
+    // Seal only guarded allocations. Any writable borrow must have ended before
+    // sealing; all future reads must finish before disposal.
+    internal void SealReadOnly()
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (pages is null) throw new InvalidOperationException("Managed plaintext cannot be page-sealed.");
+        pages.SealReadOnly();
+    }
+
+    internal ReadOnlySpan<byte> ReadOnlySpan
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (managed is not null) return managed;
+            return new ReadOnlySpan<byte>((void*)pages!.Payload, length);
         }
     }
 
@@ -76,7 +96,9 @@ internal sealed unsafe class ConfidentialPlaintextBuffer : IDisposable
     {
         private readonly bool windows;
         private readonly int page, payloadBytes, totalBytes;
-        private bool writable, locked;
+        private bool writable, locked, readOnly;
+
+        internal bool IsReadOnly => readOnly;
 
         internal nint Payload => handle + page;
 
@@ -115,16 +137,32 @@ internal sealed unsafe class ConfidentialPlaintextBuffer : IDisposable
             catch { Dispose(); throw; }
         }
 
+        internal void SealReadOnly()
+        {
+            if (readOnly) return;
+            if (!(windows ? VirtualProtect(Payload, (nuint)payloadBytes, 0x02, out _)
+                : mprotect(Payload, (nuint)payloadBytes, 1) == 0))
+                throw Failure("Seal plaintext pages read-only");
+            readOnly = true;
+        }
+
         protected override bool ReleaseHandle()
         {
-            if (writable)
+            // Restore write permission only during retirement, with no live
+            // readers. If the OS refuses, release the mapping without writing
+            // through read-only pages and report unsuccessful cleanup.
+            bool canErase = !readOnly || (windows
+                ? VirtualProtect(Payload, (nuint)payloadBytes, 0x04, out _)
+                : mprotect(Payload, (nuint)payloadBytes, 3) == 0);
+            if (writable && canErase)
                 CryptographicOperations.ZeroMemory(new Span<byte>((void*)Payload, payloadBytes));
             if (locked)
             {
                 if (windows) _ = VirtualUnlock(Payload, (nuint)payloadBytes);
                 else _ = munlock(Payload, (nuint)payloadBytes);
             }
-            return windows ? VirtualFree(handle, 0, 0x8000) : munmap(handle, (nuint)totalBytes) == 0;
+            bool released = windows ? VirtualFree(handle, 0, 0x8000) : munmap(handle, (nuint)totalBytes) == 0;
+            return canErase && released;
         }
 
         private static Exception Failure(string operation) =>
