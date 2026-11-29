@@ -189,6 +189,82 @@ public sealed class ConfidentialPartitionSupervisor
             SnapshotRules(revocations), externalRevocations, null, null, ReadAuthority(), parallel);
     }
 
+    /// <summary>Record all admitted authority inputs and the complete normalized
+    /// coordinator outcome for an ordered batch. No guest-visible transcript.</summary>
+    public ConfidentialRecordedBatch RecordBatchLazy(
+        IEnumerable<ConfidentialPartitionInvocation> capabilities, bool parallel = true,
+        int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
+        int maxStackCells = 4096, int maxDepth = 128,
+        IEnumerable<ConfidentialRevocation>? revocations = null,
+        Func<ulong, IReadOnlyList<ConfidentialRevocationRequest>>? externalRevocations = null)
+    {
+        ArgumentNullException.ThrowIfNull(capabilities);
+        var copy = capabilities.Take(129).ToArray();
+        RequireBatch(copy);
+        var rules = SnapshotRules(revocations);
+        var current = ReadAuthority();
+        byte[] configuration = BatchReplayConfiguration(copy, quantum, maxEvents, maxInstructions,
+            maxStackCells, maxDepth, rules, current);
+        PortableTemporalSnapshot? snapshot = null;
+        var results = InvokeBatchCore(copy, quantum, maxEvents, maxInstructions, maxStackCells,
+            maxDepth, rules, externalRevocations, null, value => snapshot = value, current, parallel);
+        return new(results, new ConfidentialBatchReplayReceipt(configuration, snapshot, results));
+    }
+
+    /// <summary>Reexecute under fresh independent capabilities. Preparation
+    /// mode is intentionally not part of the semantic configuration: serial
+    /// and parallel preparation must reproduce the same ordered outcome.</summary>
+    public IReadOnlyList<ConfidentialInvocationResult> ReplayBatchLazy(
+        IEnumerable<ConfidentialPartitionInvocation> capabilities, ConfidentialBatchReplayReceipt receipt,
+        bool parallel = true, int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
+        int maxStackCells = 4096, int maxDepth = 128,
+        IEnumerable<ConfidentialRevocation>? revocations = null)
+    {
+        ArgumentNullException.ThrowIfNull(capabilities);
+        ArgumentNullException.ThrowIfNull(receipt);
+        var copy = capabilities.Take(129).ToArray();
+        RequireBatch(copy);
+        var rules = SnapshotRules(revocations);
+        var current = ReadAuthority();
+        byte[] configuration = BatchReplayConfiguration(copy, quantum, maxEvents, maxInstructions,
+            maxStackCells, maxDepth, rules, current);
+        if (!CryptographicOperations.FixedTimeEquals(configuration, receipt.Configuration))
+            throw new CryptographicException("Replay batch configuration mismatch.");
+        PortableTemporalSnapshot? snapshot = null;
+        var results = InvokeBatchCore(copy, quantum, maxEvents, maxInstructions, maxStackCells,
+            maxDepth, rules, null, receipt.Journal, value => snapshot = value, current, parallel);
+        if (!(snapshot?.Journal ?? Array.Empty<PortableJournalEntry>()).SequenceEqual(receipt.Journal) ||
+            !CryptographicOperations.FixedTimeEquals(ConfidentialBatchReplayReceipt.Digest(snapshot, results), receipt.OutcomeDigest))
+            throw new CryptographicException("Replay batch journal or semantic outcome mismatch.");
+        return results;
+    }
+
+    private byte[] BatchReplayConfiguration(IReadOnlyList<ConfidentialPartitionInvocation> capabilities,
+        int quantum, int maxEvents, int maxInstructions, int maxStackCells, int maxDepth,
+        ConfidentialRevocation[] rules, ConfidentialAuthorityCheckpoint? current)
+    {
+        // Ordered list: never sort roots or union their grants.
+        // Reuse the complete single-root configuration for each position.
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData("UBYTEC-CONFIDENTIAL-BATCH-REPLAY-V0\0"u8);
+        Span<byte> count = stackalloc byte[4];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(count, (uint)capabilities.Count);
+        hash.AppendData(count);
+        foreach (var capability in capabilities)
+            hash.AppendData(ReplayConfiguration(capability, quantum, maxEvents, maxInstructions,
+                maxStackCells, maxDepth, rules, current));
+        return hash.GetHashAndReset();
+    }
+
+    private void RequireBatch(IReadOnlyList<ConfidentialPartitionInvocation> capabilities)
+    {
+        if (capabilities.Count is < 1 or > 128 ||
+            capabilities.Any(c => c is null || !ReferenceEquals(c.Issuer, this)) ||
+            capabilities.Distinct().Count() != capabilities.Count ||
+            capabilities.Sum(c => (long)c.Grants.Count) > 1_000_000)
+            throw new CryptographicException("Invalid partition invocation batch.");
+    }
+
     private IReadOnlyList<ConfidentialInvocationResult> InvokeBatchCore(
         IReadOnlyList<ConfidentialPartitionInvocation> capabilities,
         int quantum, int maxEvents, int maxInstructions, int maxStackCells, int maxDepth,
@@ -197,11 +273,7 @@ public sealed class ConfidentialPartitionSupervisor
         IReadOnlyList<PortableJournalEntry>? replayJournal, Action<PortableTemporalSnapshot?>? capture,
         ConfidentialAuthorityCheckpoint? current, bool parallel)
     {
-        if (capabilities.Count is < 1 or > 128 ||
-            capabilities.Any(c => c is null || !ReferenceEquals(c.Issuer, this)) ||
-            capabilities.Distinct().Count() != capabilities.Count ||
-            capabilities.Sum(c => (long)c.Grants.Count) > 1_000_000)
-            throw new CryptographicException("Invalid partition invocation batch.");
+        RequireBatch(capabilities);
         // One-shot semantics: on partial consumption failure no context is
         // admitted; any tokens already consumed stay spent.
         foreach (var capability in capabilities)

@@ -30,3 +30,36 @@ public sealed class ConfidentialReplayReceipt
 }
 
 public sealed record ConfidentialRecordedInvocation(ConfidentialInvocationResult Result, ConfidentialReplayReceipt Receipt);
+
+/// <summary>Opaque trusted-host receipt for an ordered batch. Not a grant,
+ /// a portable wire format or evidence of present-day authorization.</summary>
+public sealed class ConfidentialBatchReplayReceipt
+{
+    internal ConfidentialBatchReplayReceipt(byte[] configuration, PortableTemporalSnapshot? snapshot,
+        IReadOnlyList<ConfidentialInvocationResult> results)
+    {
+        Configuration = configuration.ToArray();
+        Journal = Array.AsReadOnly(snapshot?.Journal.ToArray() ?? []);
+        OutcomeDigest = Digest(snapshot, results);
+    }
+
+    internal byte[] Configuration { get; }
+    internal IReadOnlyList<PortableJournalEntry> Journal { get; }
+    internal byte[] OutcomeDigest { get; }
+
+    internal static byte[] Digest(PortableTemporalSnapshot? snapshot,
+        IReadOnlyList<ConfidentialInvocationResult> results)
+    {
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Domain = "UBYTEC-CONFIDENTIAL-BATCH-OUTCOME-V0",
+            Snapshot = snapshot,
+            Results = results.ToArray()
+        });
+        try { return SHA256.HashData(bytes); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+}
+
+public sealed record ConfidentialRecordedBatch(IReadOnlyList<ConfidentialInvocationResult> Results,
+    ConfidentialBatchReplayReceipt Receipt);

@@ -213,6 +213,90 @@ public class ConfidentialPartitionTests
             Assert.Equal(new[] { identities["A"], identities["B"] }, requested.ToArray());
             requested.Clear();
         }
+        ConfidentialPartitionInvocation[] FreshBatch() =>
+        [
+            supervisor.Issue(main, [firstGrant, secondGrant]),
+            supervisor.Issue(main, []),
+            supervisor.Issue(main, [firstGrant]),
+            supervisor.Issue(main, [secondGrant, firstGrant])
+        ];
+        IReadOnlyList<ConfidentialRevocationRequest> RevokeB(ulong round) =>
+            round == 5 ? [new(identities["B"], ConfidentialRevocationKind.NewResidences)] : [];
+        var serialReceipt = supervisor.RecordBatchLazy(FreshBatch(), parallel: false, externalRevocations: RevokeB);
+        var serialRequests = requested.ToArray();
+        requested.Clear();
+        var parallelReceipt = supervisor.RecordBatchLazy(FreshBatch(), parallel: true, externalRevocations: RevokeB);
+        Assert.Equal(serialReceipt.Results.ToArray(), parallelReceipt.Results.ToArray());
+        Assert.Equal(serialReceipt.Receipt.Configuration, parallelReceipt.Receipt.Configuration);
+        Assert.Equal(serialReceipt.Receipt.OutcomeDigest, parallelReceipt.Receipt.OutcomeDigest);
+        Assert.Equal(serialReceipt.Receipt.Journal.ToArray(), parallelReceipt.Receipt.Journal.ToArray());
+        Assert.Single(serialReceipt.Receipt.Journal);
+        Assert.Equal(serialRequests, requested.ToArray());
+        requested.Clear();
+        Assert.Equal(serialReceipt.Results.ToArray(),
+            supervisor.ReplayBatchLazy(FreshBatch(), serialReceipt.Receipt, parallel: true).ToArray());
+        Assert.Equal(serialRequests, requested.ToArray());
+        requested.Clear();
+        Assert.Equal(parallelReceipt.Results.ToArray(),
+            supervisor.ReplayBatchLazy(FreshBatch(), parallelReceipt.Receipt, parallel: false).ToArray());
+        Assert.Equal(serialRequests, requested.ToArray());
+        requested.Clear();
+        var reordered = FreshBatch();
+        (reordered[0], reordered[1]) = (reordered[1], reordered[0]);
+        Assert.Throws<CryptographicException>(() => supervisor.ReplayBatchLazy(reordered, serialReceipt.Receipt));
+        Assert.Throws<CryptographicException>(() => supervisor.ReplayBatchLazy(FreshBatch(), serialReceipt.Receipt, quantum: 4));
+        Assert.Empty(requested);
+        // Last-residence race: context 1 starts at protected A, context 2
+        // calls A exactly when context 1 retires. At quantum 1, three NOPs
+        // delay the call until round 6 (Enter, Scope, Push, ReturnPending,
+        // ScopeLeave, Return). NewResidences forbids reopening, not reuse.
+        const string raceSource = """
+            module (name:"residence-race", version:"1", author:"Ubytec")
+            {
+                public secret func A() -> t_int64 {
+                    push 42
+                    return
+                }
+                public func Late() -> t_int64 {
+                    nop
+                    nop
+                    nop
+                    call A
+                    return
+                }
+            }
+            """;
+        Guid raceA = Guid.Empty;
+        var racePackage = ConfidentialEntityPartitioner.Compile(raceSource, "vendor", link, Policy(directory),
+            entry => { raceA = entry.DeclarationId; return Policy(first); }, sender);
+        Guid late = Ubytec.Language.AST.SourceCompiler.ParseReferenceDeclarations(raceSource)
+            .Functions.Single(x => x.Name == "Late").ID;
+        var raceGrant = new ConfidentialProtectedCallGrant(late, 3, raceA);
+        var raceSupervisor = new ConfidentialPartitionSupervisor(racePackage, racePackage.ExportDigest(), link,
+            Open(directory), id => { requested.Add(id); return Open(first); });
+        ConfidentialPartitionInvocation[] RaceBatch(bool reverse = false)
+        {
+            var root = raceSupervisor.Issue(raceA, [], allowProtectedEntry: true);
+            var delayed = raceSupervisor.Issue(late, [raceGrant]);
+            return reverse ? [delayed, root] : [root, delayed];
+        }
+        var raceRules = new[] { new ConfidentialRevocation(raceA, 3, ConfidentialRevocationKind.NewResidences) };
+        var retiredFirst = raceSupervisor.RecordBatchLazy(RaceBatch(), parallel: false, quantum: 1,
+            revocations: raceRules);
+        Assert.Equal(ConfidentialInvocationStatus.Completed, retiredFirst.Results[0].Status);
+        Assert.Equal(ConfidentialInvocationStatus.Trapped, retiredFirst.Results[1].Status);
+        Assert.Equal(new[] { raceA }, requested.ToArray());
+        requested.Clear();
+        Assert.Equal(retiredFirst.Results.ToArray(), raceSupervisor.ReplayBatchLazy(RaceBatch(),
+            retiredFirst.Receipt, parallel: true, quantum: 1, revocations: raceRules).ToArray());
+        Assert.Equal(new[] { raceA }, requested.ToArray());
+        requested.Clear();
+        // Reverse ordinal order: the delayed call commits before the last
+        // original activation retires, so no new residence is needed.
+        Assert.All(raceSupervisor.InvokeBatchLazy(RaceBatch(reverse: true), quantum: 1,
+            revocations: raceRules), x => Assert.Equal(ConfidentialInvocationStatus.Completed, x.Status));
+        Assert.Equal(new[] { raceA }, requested.ToArray());
+        requested.Clear();
         var revokeBatch = supervisor.InvokeBatchLazy([
             supervisor.Issue(main, [firstGrant, secondGrant]),
             supervisor.Issue(main, [firstGrant, secondGrant])],
