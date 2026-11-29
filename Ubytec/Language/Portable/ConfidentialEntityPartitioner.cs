@@ -19,7 +19,18 @@ internal sealed record ConfidentialEntitySelection(uint Slot, Guid DeclarationId
 
 /// <summary>Non-executable package with separately encrypted directory and code bodies.
 /// Opaque slot positions and encrypted sizes are visible, not private identities.</summary>
-public sealed class ConfidentialPartitionedModule
+public abstract class ConfidentialPartitionSource
+{
+    private protected ConfidentialPartitionSource() { }
+    public abstract IReadOnlyList<uint> ProtectedSlots { get; }
+    public abstract byte[] ExportSourcePin();
+    public abstract byte[] ExportManifest();
+    public abstract byte[] ExportDirectory();
+    public abstract byte[] ExportEntity(uint slot);
+    public abstract byte[] ExportDigest();
+}
+
+public sealed class ConfidentialPartitionedModule : ConfidentialPartitionSource
 {
     private readonly byte[] sourcePin, manifest, directory;
     private readonly SortedDictionary<uint, byte[]> bodies;
@@ -32,13 +43,13 @@ public sealed class ConfidentialPartitionedModule
         foreach (var body in bodies) this.bodies.Add(body.Key, body.Value.ToArray());
         ProtectedSlots = Array.AsReadOnly(this.bodies.Keys.ToArray());
     }
-    public IReadOnlyList<uint> ProtectedSlots { get; }
-    public byte[] ExportSourcePin() => sourcePin.ToArray();
-    public byte[] ExportManifest() => manifest.ToArray();
-    public byte[] ExportDirectory() => directory.ToArray();
-    public byte[] ExportEntity(uint slot) => bodies.TryGetValue(slot, out var body)
+    public override IReadOnlyList<uint> ProtectedSlots { get; }
+    public override byte[] ExportSourcePin() => sourcePin.ToArray();
+    public override byte[] ExportManifest() => manifest.ToArray();
+    public override byte[] ExportDirectory() => directory.ToArray();
+    public override byte[] ExportEntity(uint slot) => bodies.TryGetValue(slot, out var body)
         ? body.ToArray() : throw new InvalidDataException("Unknown protected slot.");
-    public byte[] ExportDigest()
+    public override byte[] ExportDigest()
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData("UBYTEC-PARTITIONED-ARTIFACT-V0\0"u8);
@@ -196,22 +207,22 @@ public static class ConfidentialEntityPartitioner
     /// <summary>Verify only the selected body against the authenticated directory.
     /// Other bodies remain encrypted and their verifier substitutes are TRAP.
     /// Successful validation does not admit any invocation.</summary>
-    public static void ValidateEntity(ConfidentialPartitionedModule package, ReadOnlySpan<byte> expectedDigest,
+    public static void ValidateEntity(ConfidentialPartitionSource package, ReadOnlySpan<byte> expectedDigest,
         uint slot, Guid expectedDeclarationId, ExtensionOpcodeLink link,
         ConfidentialEntityOpenPolicy directoryPolicy, ConfidentialEntityOpenPolicy entityPolicy)
     {
         _ = WithSelectedImage(package, expectedDigest, link, directoryPolicy,
             _ => [new ConfidentialEntitySelection(slot, expectedDeclarationId, entityPolicy)],
-            (_, _, _, _) => true);
+            (_, _, _, _, _) => true);
     }
 
     // Trusted host only. Selections are made after verifying the directory,
     // before any selected body opens. The callback must not retain plaintext.
-    internal static T WithSelectedImage<T>(ConfidentialPartitionedModule package,
+    internal static T WithSelectedImage<T>(ConfidentialPartitionSource package,
         ReadOnlySpan<byte> expectedDigest, ExtensionOpcodeLink link,
         ConfidentialEntityOpenPolicy directoryPolicy,
         Func<IReadOnlyList<ConfidentialCatalogEntry>, IReadOnlyList<ConfidentialEntitySelection>> select,
-        Func<byte[], IReadOnlyList<ConfidentialCatalogEntry>, IReadOnlySet<uint>, uint, T> useImage)
+        Func<byte[], IReadOnlyList<ConfidentialCatalogEntry>, IReadOnlySet<uint>, uint, byte[], T> useImage)
     {
         if (expectedDigest.Length != 32 ||
             !CryptographicOperations.FixedTimeEquals(expectedDigest, package.ExportDigest()))
@@ -311,7 +322,7 @@ public static class ConfidentialEntityPartitioner
             }
             rebuilt = PortableBinaryCodec.Encode(decoded with { Executable = executable with { Functions = restored } });
             PortableBinaryVerifier.Verify(rebuilt, PortableExecutionProfile.DirectOnly);
-            return useImage(rebuilt, entries, selected, directoryVersion);
+            return useImage(rebuilt, entries, selected, directoryVersion, directoryDigest);
         }
         finally
         {
@@ -323,8 +334,9 @@ public static class ConfidentialEntityPartitioner
 
     // Called only by trusted lazy admission after the directory and package
     // have been authenticated. Return a fresh verifier image for one body.
-    internal static byte[] OpenResidentImage(ConfidentialPartitionedModule package, byte[] directoryImage,
-        uint slot, ExtensionOpcodeLink link, ConfidentialEntityOpenPolicy policy, uint directoryVersion)
+    internal static byte[] OpenResidentImage(ConfidentialPartitionSource package, byte[] directoryImage,
+        uint slot, ExtensionOpcodeLink link, ConfidentialEntityOpenPolicy policy, uint directoryVersion,
+        byte[] directoryDigest)
     {
         var decoded = PortableBinaryCodec.Decode(directoryImage);
         var executable = decoded.Executable!;
@@ -336,7 +348,7 @@ public static class ConfidentialEntityPartitioner
             throw new InvalidDataException("Expected protected directory placeholder.");
         byte[] envelope = package.ExportEntity(slot);
         byte[] obj = Open(envelope, Context(package.ExportSourcePin(), package.ExportManifest(), link,
-            policy.Policy, slot, SHA256.HashData(package.ExportDirectory())), policy);
+            policy.Policy, slot, directoryDigest), policy);
         byte[]? image = null;
         try
         {

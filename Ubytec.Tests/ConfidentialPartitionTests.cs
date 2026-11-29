@@ -109,7 +109,7 @@ public class ConfidentialPartitionTests
             entry => Policy(entry.Name == "A" ? first : second), sender);
         // Inspect only the directory through the trusted internal verification path.
         ConfidentialEntityPartitioner.WithSelectedImage(withLocal, withLocal.ExportDigest(), link, Open(directory),
-            _ => Array.Empty<ConfidentialEntitySelection>(), (image, catalog, _, revision) =>
+            _ => Array.Empty<ConfidentialEntitySelection>(), (image, catalog, _, revision, directoryDigest) =>
             {
                 Assert.Equal(1u, revision);
                 var template = PortableBinaryCodec.Decode(image).Executable!;
@@ -117,7 +117,7 @@ public class ConfidentialPartitionTests
                 Assert.Empty(template.Strings);
                 Assert.Empty(template.Constants);
                 byte[] restored = ConfidentialEntityPartitioner.OpenResidentImage(withLocal, image, 2, link,
-                    Open(second), revision);
+                    Open(second), revision, directoryDigest);
                 try
                 {
                     var actual = PortableBinaryCodec.Decode(restored).Executable!;
@@ -134,6 +134,38 @@ public class ConfidentialPartitionTests
             localSupervisor.InvokeLazy(localSupervisor.Issue(main, [firstGrant, secondGrant])));
         Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
             localSupervisor.Invoke(localSupervisor.Issue(main, [firstGrant, secondGrant])));
+        string packageFile = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N") + ".ubcp");
+        try
+        {
+            File.WriteAllBytes(packageFile, ConfidentialPartitionCodec.Encode(withLocal));
+            var accessed = new List<Guid>();
+            using (var disk = ConfidentialPartitionCodec.OpenFile(packageFile, withLocal.ExportDigest()))
+            {
+                Assert.Equal(withLocal.ExportDigest(), disk.ExportDigest());
+                Assert.Equal(withLocal.ExportManifest(), disk.ExportManifest());
+                var diskSupervisor = new ConfidentialPartitionSupervisor(disk, disk.ExportDigest(), link,
+                    Open(directory), id =>
+                    {
+                        accessed.Add(id);
+                        return Open(id == identities["A"] ? first : second);
+                    });
+                Assert.Equal(ConfidentialInvocationStatus.Trapped,
+                    diskSupervisor.InvokeLazy(diskSupervisor.Issue(main, [] )).Status);
+                Assert.Empty(accessed);
+                Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+                    diskSupervisor.InvokeLazy(diskSupervisor.Issue(main, [firstGrant, secondGrant])));
+                Assert.Equal(new[] { identities["A"], identities["B"] }, accessed.ToArray());
+                Assert.Equal(ConfidentialPartitionCodec.Encode(withLocal), ConfidentialPartitionCodec.Encode(disk));
+            }
+            var closed = ConfidentialPartitionCodec.OpenFile(packageFile, withLocal.ExportDigest());
+            closed.Dispose();
+            Assert.Throws<ObjectDisposedException>(() => closed.ExportEntity(1));
+            Assert.Throws<CryptographicException>(() => ConfidentialPartitionCodec.OpenFile(packageFile, new byte[32]));
+            byte[] corrupted = File.ReadAllBytes(packageFile); corrupted[^1] ^= 1;
+            File.WriteAllBytes(packageFile, corrupted);
+            Assert.Throws<CryptographicException>(() => ConfidentialPartitionCodec.OpenFile(packageFile, withLocal.ExportDigest()));
+        }
+        finally { File.Delete(packageFile); }
         var requested = new List<Guid>();
         var supervisor = new ConfidentialPartitionSupervisor(package, package.ExportDigest(), link,
             Open(directory), id =>

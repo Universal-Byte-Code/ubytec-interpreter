@@ -13,9 +13,9 @@ public static class ConfidentialPartitionCodec
     public const int MaxManifestBytes = 16 * 1024 * 1024;
     private const int MaxSlots = 4096;
     private const int EnvelopeOverhead = PortableConfidentialEnvelope.HeaderBytes + 64;
-    private const int MaxEnvelopeBytes = EnvelopeOverhead + PortableConfidentialEnvelope.MaxPayloadBytes;
+    internal const int MaxEnvelopeBytes = EnvelopeOverhead + PortableConfidentialEnvelope.MaxPayloadBytes;
 
-    public static byte[] Encode(ConfidentialPartitionedModule package)
+    public static byte[] Encode(ConfidentialPartitionSource package)
     {
         ArgumentNullException.ThrowIfNull(package);
         byte[] pin = package.ExportSourcePin(), manifest = package.ExportManifest(), directory = package.ExportDirectory();
@@ -88,6 +88,9 @@ public static class ConfidentialPartitionCodec
             throw new CryptographicException("Partition artifact digest mismatch.");
         return result;
     }
+
+    public static ConfidentialFilePartitionSource OpenFile(string path, ReadOnlySpan<byte> expectedDigest) =>
+        ConfidentialFilePartitionSource.Open(path, expectedDigest);
 
     internal sealed record ManifestInfo(byte[]?[] ClearDigests, uint[] ProtectedSlots,
         IReadOnlyDictionary<uint, ConfidentialCallableInterface> PublicEntries);
@@ -170,12 +173,18 @@ public static class ConfidentialPartitionCodec
 
     private static void CheckEnvelope(ReadOnlySpan<byte> bytes, HashSet<string> authorities, HashSet<string> devices)
     {
+        CheckEnvelopeHeader(bytes, bytes.Length, authorities, devices);
+    }
+
+    internal static void CheckEnvelopeHeader(ReadOnlySpan<byte> bytes, int totalLength,
+        HashSet<string> authorities, HashSet<string> devices)
+    {
         int header = PortableConfidentialEnvelope.HeaderBytes;
-        if (bytes.Length <= EnvelopeOverhead || bytes.Length > MaxEnvelopeBytes ||
+        if (bytes.Length < header || totalLength <= EnvelopeOverhead || totalLength > MaxEnvelopeBytes ||
             !bytes[..4].SequenceEqual("UBCE"u8) ||
             BinaryPrimitives.ReadUInt32LittleEndian(bytes[4..]) != 0 ||
             BinaryPrimitives.ReadUInt32LittleEndian(bytes[8..]) != 1 ||
-            BinaryPrimitives.ReadUInt32LittleEndian(bytes[(header - 4)..]) != (uint)(bytes.Length - EnvelopeOverhead))
+            BinaryPrimitives.ReadUInt32LittleEndian(bytes[(header - 4)..]) != (uint)(totalLength - EnvelopeOverhead))
             throw new InvalidDataException("Invalid partition envelope framing.");
         var device = bytes.Slice(44, 32);
         var authority = bytes.Slice(76, 32);
