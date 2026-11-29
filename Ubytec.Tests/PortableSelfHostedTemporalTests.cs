@@ -222,7 +222,7 @@ public sealed class PortableSelfHostedTemporalTests
     public void LexicalBindingEscapeIsRejectedByBothIndependentAdmissions()
     {
         byte[] valid = Image("t_int64 root 42\npush 1\nif\nt_int64 nested 7\nload nested\npop\nend\nload root\nreturn");
-        var code = Find(valid, 0x0016);
+        var code = SectionOffset(valid, 0x0016);
         var loads = PortableBinaryVerifier.IdentifyInstructions(valid, 4096)
             .Where(site => valid[code + (int)site.InstructionOffset] == 0x50).ToArray();
         Assert.Equal(2, loads.Length);
