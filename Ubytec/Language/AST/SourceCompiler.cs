@@ -198,6 +198,7 @@ public static class SourceCompiler
             throw new ArgumentException("Exports require library compilation.");
 
         Module module = ParseModuleSyntax(source, grammarJson, allowDesignations: false);
+        ConfidentialityGuard.RequireClearModule(module);
         ValidateReservedNames(module, contracts, enableModuleCalls, enableHostIO);
         PortableModuleContracts portableContracts = PortableModuleContracts.From(contracts, module);
         return new ParsedSource(module, contracts, portableContracts);

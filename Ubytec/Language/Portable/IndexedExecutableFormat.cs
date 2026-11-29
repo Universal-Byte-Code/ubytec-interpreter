@@ -48,7 +48,7 @@ public static class IndexedExecutableFormat
         PortableModuleContracts? contracts,
         PortableExecutionProfile executionProfile = PortableExecutionProfile.UnsafeCells)
     {
-        ArgumentNullException.ThrowIfNull(module);
+        ConfidentialityGuard.RequireClearModule(module);
         contracts ??= PortableModuleContracts.Empty;
         if (executionProfile == PortableExecutionProfile.CallableLocal)
             throw new NotSupportedException("CallableLocal source lowering is not implemented; use the typed executable codec.");
@@ -1178,6 +1178,8 @@ public static class IndexedExecutableFormat
                 throw new InvalidDataException($"Undefined primitive type 0x{primitiveRaw:X2} in indexed type table.");
             var primitive = (PrimitiveType)primitiveRaw;
             uint modifiers = reader.ReadUInt32("Type modifiers");
+            if ((modifiers & (uint)TypeModifiers.Secret) != 0)
+                throw new InvalidDataException("Confidential types require protected admission.");
             ulong fixedSize = reader.ReadUInt64("Fixed array size");
             uint nameIndex = reader.ReadUInt32("Type name string index");
             ulong reserved = reader.ReadUInt64("Type reserved bytes");

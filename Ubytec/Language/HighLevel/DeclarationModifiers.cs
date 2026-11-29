@@ -7,7 +7,8 @@ namespace Ubytec.Language.HighLevel;
 internal static class DeclarationModifiers
 {
     internal const TypeModifiers Visibility = TypeModifiers.Public | TypeModifiers.Private |
-        TypeModifiers.Protected | TypeModifiers.Internal | TypeModifiers.Secret;
+        TypeModifiers.Protected | TypeModifiers.Internal;
+    internal const TypeModifiers Confidentiality = TypeModifiers.Secret;
     internal const TypeModifiers Storage = TypeModifiers.Local | TypeModifiers.Global;
     internal const TypeModifiers Mutability = TypeModifiers.Const | TypeModifiers.ReadOnly;
     internal const TypeModifiers Dispatch = TypeModifiers.Abstract | TypeModifiers.Virtual |
@@ -32,7 +33,7 @@ internal static class DeclarationModifiers
 
     internal static void ValidateFrameBinding(TypeModifiers flags, string declaration, bool argument)
     {
-        var invalid = flags & (Visibility | Storage | Dispatch | (argument ? TypeModifiers.Const : TypeModifiers.None));
+        var invalid = flags & (Visibility | Confidentiality | Storage | Dispatch | (argument ? TypeModifiers.Const : TypeModifiers.None));
         if (invalid != 0) throw new Exception($"{declaration} has invalid modifiers: {invalid}");
         ValidateMutability(flags, declaration);
     }

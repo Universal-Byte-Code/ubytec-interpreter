@@ -204,6 +204,7 @@ public static class PortableBinaryVerifier
                 if (!critical)
                     throw new InvalidDataException("Semantic AST section must be critical.");
                 VerifyCanonicalJson(payload, requireObject: true, "Semantic AST", stripVolatileSyntaxMetadata: true);
+                Ubytec.Language.HighLevel.ConfidentialityGuard.RequireClearAst(payload);
                 break;
 
             case PortableModuleSectionKind.ContractManifest:
@@ -363,6 +364,8 @@ public static class PortableBinaryVerifier
             var primitive = (PrimitiveType)primitiveRaw;
 
             uint modifiers = reader.ReadUInt32("Type modifiers");
+            if ((modifiers & (uint)TypeModifiers.Secret) != 0)
+                throw new InvalidDataException("Confidential types require protected admission.");
             if ((modifiers & ~KnownTypeModifierMask) != 0)
                 throw new InvalidDataException("Indexed type uses reserved TypeModifiers bits.");
 

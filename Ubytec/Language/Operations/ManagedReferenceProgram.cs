@@ -31,6 +31,7 @@ internal sealed class ManagedReferenceProgram
     internal static ManagedReferenceProgram Compile(string source)
     {
         var module = SourceCompiler.ParseReferenceDeclarations(source);
+        Ubytec.Language.HighLevel.ConfidentialityGuard.RequireClearModule(module);
         if (module.Fields.Length != 0 || module.Properties.Length != 0 || module.Actions.Length != 0 ||
             module.Classes.Length != 0 || module.Structs.Length != 0 || module.Records.Length != 0 ||
             module.Enums.Length != 0 || module.Interfaces.Length != 0 || module.SubModules.Length != 0 ||

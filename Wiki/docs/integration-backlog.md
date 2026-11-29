@@ -79,7 +79,10 @@ evidence where multiple implementations exist.
     shared exact/nearest/unique-peer symbol lookup now serves nominal types, callable lookup,
     fixed and linked opcode namespaces and frame binding lookup; domain-specific visibility stays separate.
     Owner-preserving lexical resolution and separate static context access decisions are implemented;
-    qualified/imported type references, modifier-specific access rules, module/activation authority and nominal wire type identity/layout and aggregate ABI remain pending;
+    public/internal/private/protected visibility decision rules and independent secret confidentiality axis are defined;
+    clear source/native/managed/UBCM paths reject secret content pending protected packaging and admission.
+    Qualified/imported type references, end-to-end modifier enforcement, secret envelope/TPM integration,
+    module/activation authority and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,
     extension operand contracts and final UBCM integration,
     AST serialization, executable providers,

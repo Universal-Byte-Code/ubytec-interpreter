@@ -131,6 +131,7 @@ public static class PortableModuleFormat
         if (!includeIndexedExecutable && executionProfile != PortableExecutionProfile.UnsafeCells)
             throw new InvalidDataException("Execution profile requires indexed executable sections.");
         byte[] serializedAst = JsonSerializer.SerializeToUtf8Bytes(module, global::SerializerOptionsHelper.Options);
+        ConfidentialityGuard.RequireClearAst(serializedAst);
         byte[] canonicalAst = CanonicalizeJson(
             serializedAst,
             requireObject: true,
@@ -303,6 +304,7 @@ public static class PortableModuleFormat
                     requireObject: true,
                     "Semantic AST",
                     stripVolatileSyntaxMetadata: true);
+                ConfidentialityGuard.RequireClearAst(payload);
                 break;
 
             case PortableModuleSectionKind.ContractManifest:
