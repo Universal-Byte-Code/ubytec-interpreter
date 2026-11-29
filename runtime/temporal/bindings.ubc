@@ -1,8 +1,8 @@
 module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
 {
     // Resolve all local declarations and indexed accesses before scheduling.
-    // The root function is the only activation in this slice. Its bindings
-    // occupy a disjoint suffix of each context's caller-provided cell arena.
+    // Each activation's bindings occupy a disjoint suffix of its own
+    // cell arena. Lexical ownership controls when each slot is live.
     func TemporalPrepareBindings(t_uint64 types,t_uint64 functions,t_uint64 plan,t_uint64 capacity) -> t_uint64
     {
         local
@@ -213,9 +213,7 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
         if @declaration > @site
             return 0
         end
-        return TemporalScopeContains(@plan,
-            TemporalPlanLexicalOwner(TemporalPlanRow(@plan, @declaration - 1)),
-            TemporalPlanLexicalOwner(TemporalPlanRow(@plan, @site)))
+        return TemporalScopeContains(@plan, TemporalPlanLexicalOwner(TemporalPlanRow(@plan, @declaration - 1)), TemporalPlanLexicalOwner(TemporalPlanRow(@plan, @site)))
     }
 
     // Retire the physical payload and initialized state of every binding
