@@ -92,7 +92,8 @@ evidence where multiple implementations exist.
     flat mixed source composition with private/internal/protected secret top-level callables, opaque slots, authenticated clear-code manifest and single protected UBCG group implemented;
     one-shot host invocation capabilities scoped to exact mixed artifact, public zero-argument entry and clear-to-secret sites, pure temporal call gate and result-only managed reference invocation implemented;
     encrypted per-slot declaration catalog with private identities/signatures/visibility, verified protected-to-protected site grants by semantic identity implemented;
-    per-entity key grouping and selective decryption, public package wire codec, general visibility/nominal contracts, guest-facing capability transport, protected memory and hardware execution remain pending.
+    offline partitioning into independently protected entity UBCO envelopes and encrypted common directory, selective verification with TRAP placeholders implemented;
+    direct partitioned source output, per-entity local table isolation, selective runtime admission/lifetime, public package wire codec, general visibility/nominal contracts, guest-facing capability transport, protected memory and hardware execution remain pending.
     Qualified/imported type references, end-to-end modifier enforcement,
     module/activation authority and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,
