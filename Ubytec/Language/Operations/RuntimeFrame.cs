@@ -15,7 +15,7 @@ internal interface IRuntimeStackBacking<T> : IList<T> where T : class
 /// <summary>State common to every admitted managed activation. Backend-specific
 /// storage and continuations are separate from the program counter and operand
 /// stack. An unentered frame is a pending call, not a live identity.</summary>
-internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<TOperand> arguments) where TOperand : class
+internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<TOperand> arguments, bool borrowArguments = false) where TOperand : class
 {
     internal readonly TPlan Plan = plan;
     internal List<TOperand> Stack = [];
@@ -52,7 +52,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
     internal readonly RuntimeScopeStack ScopeStack = new();
     internal readonly Dictionary<int, PortableScopedBindingInstanceId> Owned = [];
     internal IReadOnlyList<TOperand>? Arguments { get; private set; } =
-        Array.AsReadOnly(arguments.ToArray());
+        borrowArguments ? arguments : Array.AsReadOnly(arguments.ToArray());
     internal bool Returning { get; private set; }
     private TOperand? returned;
     private IRuntimeStackBacking<TOperand>? transferBacking;
@@ -68,7 +68,8 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
             backing.Count != 0 || ReferenceEquals(backing, stackBacking) || ReferenceEquals(backing, stackScratch) ||
             backing is not IReadOnlyList<TOperand> readOnly)
             throw new InvalidOperationException("Transfer backing requires a fresh pending activation.");
-        backing.Replace(Arguments);
+        if (Arguments is IRuntimeStackBacking<TOperand> native) backing.CopyFrom(native);
+        else backing.Replace(Arguments);
         transferBacking = backing;
         Arguments = readOnly;
     }
@@ -150,14 +151,15 @@ internal readonly record struct RuntimeFrameIntent(IReadOnlyList<int>? Target, b
 internal sealed class RuntimePreparedTurn<TPlan, TOperand, TBindings, TMetadata>(
     RuntimeTurnDecision decision, TMetadata metadata, int? pc = null,
     RuntimePreparedFrame<TOperand>? workspace = null, TBindings? bindings = null,
-    TOperand? result = null, RuntimeCall<TPlan, TOperand>? invocation = null)
+    TOperand? result = null, RuntimeCall<TPlan, TOperand>? invocation = null,
+    Func<TOperand?>? readResult = null)
     where TOperand : class where TBindings : class
 {
     internal RuntimeTurnDecision Decision { get; } = decision;
     internal TMetadata Metadata { get; } = metadata;
     internal RuntimePreparedFrame<TOperand>? Workspace { get; } = workspace;
     internal TBindings? Bindings { get; } = bindings;
-    internal TOperand? Result { get; } = result;
+    internal TOperand? Result => readResult is null ? result : readResult();
     internal RuntimeCall<TPlan, TOperand>? Invocation { get; } = invocation;
     private bool applied;
 
@@ -391,10 +393,18 @@ internal sealed class RuntimeCall<TTarget, TOperand>
     internal IReadOnlyList<TOperand> Arguments { get; }
 
     internal RuntimeCall(TTarget target, IReadOnlyList<TOperand> arguments)
+        : this(target, arguments, false) { }
+
+    private RuntimeCall(TTarget target, IReadOnlyList<TOperand> arguments, bool borrowed)
     {
         Target = target;
-        Arguments = Array.AsReadOnly(arguments.ToArray());
+        Arguments = borrowed ? arguments : Array.AsReadOnly(arguments.ToArray());
     }
+
+    // Adapter-owned, immutable-for-the-proposal storage. The adapter keeps
+    // it alive through create(), then erases it; no guest owns this loan.
+    internal static RuntimeCall<TTarget, TOperand> BorrowPreparedArguments(TTarget target,
+        IReadOnlyList<TOperand> arguments) => new(target, arguments, true);
 
     internal static RuntimeCall<TTarget, TOperand> FromStack(TTarget target,
         IList<TOperand> stack, int arity)

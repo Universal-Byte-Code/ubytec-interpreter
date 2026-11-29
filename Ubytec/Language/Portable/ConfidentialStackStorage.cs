@@ -146,12 +146,20 @@ internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, 
         if (source is not ConfidentialStackStorage other)
             throw new InvalidOperationException("Incompatible guarded stack backing.");
         if (ReferenceEquals(this, other)) return;
-        int next = other.Count;
+        CopyRangeFrom(other, 0, other.Count);
+    }
+
+    internal void CopyRangeFrom(ConfidentialStackStorage other, int start, int next)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (ReferenceEquals(this, other)) throw new InvalidOperationException("Transfer cannot alias source.");
+        if (start < 0 || next < 0 || start > other.Count || next > other.Count - start)
+            throw new ArgumentOutOfRangeException(nameof(start));
         if (next > capacity) throw new InvalidOperationException("Evaluation stack limit.");
         try
         {
             var target = bytes.Span;
-            other.bytes.ReadOnlySpan[..(next * Width)].CopyTo(target);
+            other.bytes.ReadOnlySpan.Slice(start * Width, next * Width).CopyTo(target);
             if (next < count) CryptographicOperations.ZeroMemory(target.Slice(next * Width, (count - next) * Width));
             count = next;
         }

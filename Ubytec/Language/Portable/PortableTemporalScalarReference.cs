@@ -41,7 +41,7 @@ public static class PortableTemporalScalarReference
 
     private sealed record Plan(RuntimeFunctionPlan<WireOperands, PrimitiveType, PrimitiveType> Runtime,
         int CallableSlots, ConfidentialResidentInstructions? ResidentCode = null);
-    private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan, arguments)
+    private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan, arguments, borrowArguments: plan.ResidentCode is not null)
     {
         internal PortableLoadedInstanceId? ResidentInstance;
         internal BindingBank? Bindings;
@@ -51,6 +51,36 @@ public static class PortableTemporalScalarReference
         internal ConfidentialStackStorage? NativeStack;
         private ConfidentialStackStorage? nativeStackScratch;
         private ConfidentialStackStorage? nativeTransfer;
+        private ConfidentialStackStorage? preparedTransfer;
+
+        internal void ReleasePreparedTransfer()
+        {
+            preparedTransfer?.Dispose();
+            preparedTransfer = null;
+        }
+
+        internal RuntimeCall<Plan, Operand> PrepareCall(Plan target, IList<Operand> stack)
+        {
+            int arity = target.Runtime.ArgumentCount;
+            if (Plan.ResidentCode is not { } resident)
+                return RuntimeCall<Plan, Operand>.FromStack(target, stack, arity);
+            if (stack is not ConfidentialStackStorage native || arity < 0 || arity > native.Count)
+                throw new InvalidOperationException("Invalid guarded call arguments.");
+            if (preparedTransfer is not null) throw new InvalidOperationException("Transfer already prepared.");
+            var buffer = preparedTransfer = new ConfidentialStackStorage(Math.Max(1, arity), resident.Memory);
+            buffer.CopyRangeFrom(native, native.Count - arity, arity);
+            for (int i = 0; i < arity; i++) native.RemoveAt(native.Count - 1);
+            return RuntimeCall<Plan, Operand>.BorrowPreparedArguments(target, buffer);
+        }
+
+        internal Func<Operand?>? PrepareReturn(Operand? result)
+        {
+            if (result is null || Plan.ResidentCode is not { } resident) return null;
+            if (preparedTransfer is not null) throw new InvalidOperationException("Transfer already prepared.");
+            var buffer = preparedTransfer = new ConfidentialStackStorage(1, resident.Memory);
+            buffer.Append(result);
+            return () => buffer[0];
+        }
 
         internal void ProtectPendingTransfer()
         {
@@ -126,6 +156,7 @@ public static class PortableTemporalScalarReference
         {
             // Whole-buffer disposal also erases failed/abandoned preparation,
             // without attempting to publish it or depend on its version.
+            ReleasePreparedTransfer();
             nativeTransfer?.Dispose();
             nativeTransfer = null;
             nativeOverlay?.Dispose();
@@ -158,7 +189,8 @@ public static class PortableTemporalScalarReference
     private static RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Proposal(PortableScalarBoundaryKind kind, int pc, ulong fuel,
         RuntimePreparedFrame<Operand>? workspace, BindingBank.Update? bindings, PortableInstructionOccurrence? occurrence,
         Operand? result, RuntimeCall<Plan, Operand>? invocation = null, string? Fault = null,
-        uint?[]? Slots = null, RuntimeScopeStep Scope = default, int? Reenter = null, uint? RevokedSlot = null)
+        uint?[]? Slots = null, RuntimeScopeStep Scope = default, int? Reenter = null, uint? RevokedSlot = null,
+        Func<Operand?>? ReadResult = null)
     {
         var decision = new RuntimeTurnDecision(kind switch
         {
@@ -176,7 +208,7 @@ public static class PortableTemporalScalarReference
             _ => throw new InvalidOperationException("Unknown prepared boundary.")
         }, Scope);
         return new(decision, new(kind, fuel, occurrence, Fault, Slots, Reenter, RevokedSlot), pc,
-            workspace, bindings, result, invocation);
+            workspace, bindings, result, invocation, ReadResult);
     }
 
     private static bool IsPrivate(byte op) => op is 0x0D or 0x0F or >= 0x12 and <= 0x17
@@ -220,7 +252,8 @@ public static class PortableTemporalScalarReference
                 return Proposal(decision.Scope.Change == RuntimeScopeChange.Enter ? PortableScalarBoundaryKind.ScopeEnter :
                     PortableScalarBoundaryKind.ScopeLeave, frame.Pc, state.Fuel, null, null, null, null, Scope: decision.Scope);
             case RuntimeTurnKind.Return:
-                return Proposal(PortableScalarBoundaryKind.Return, frame.Pc, state.Fuel, null, null, null, frame.Returned);
+                return Proposal(PortableScalarBoundaryKind.Return, frame.Pc, state.Fuel, null, null, null,
+                    null, ReadResult: () => frame.Returned);
             case RuntimeTurnKind.Abort:
                 return Proposal(PortableScalarBoundaryKind.Abort, frame.Pc, state.Fuel, null, null, null, null);
             case RuntimeTurnKind.Execute:
@@ -228,6 +261,9 @@ public static class PortableTemporalScalarReference
             default:
                 throw new InvalidOperationException("Unexpected wire execution boundary.");
         }
+        // A rejected call can be prepared again only after workers join.
+        // Erase the earlier proposal before touching the scratch stack.
+        frame.ReleasePreparedTransfer();
         var workspace = frame.OpenWorkspace();
         var stack = workspace.Stack;
         var bindings = frame.BeginBindingUpdate();
@@ -254,7 +290,7 @@ public static class PortableTemporalScalarReference
                 state.Frames.RequireSpace(maxDepth);
                 frame.ReturnContinuation.RequireAvailable();
                 var target = plans[targetIndex];
-                var call = RuntimeCall<Plan, Operand>.FromStack(target, stack, target.Runtime.ArgumentCount);
+                var call = frame.PrepareCall(target, stack);
                 return Proposal(PortableScalarBoundaryKind.Call, pc, fuel, workspace.Seal(pc), bindings, occurrence,
                     null, call, Slots: slots);
             }
@@ -356,8 +392,10 @@ public static class PortableTemporalScalarReference
                         returnsValue: plan.Runtime.Result != PrimitiveType.Void,
                         normalizeReturn: value => RuntimeCellOperand.Typed(plan.Runtime.Result,
                             RuntimeCellOperand.Canonical(plan.Runtime.Result, RuntimeCellOperand.Bits(value))));
+                    var readResult = frame.PrepareReturn(returning.Result);
                     return Proposal(PortableScalarBoundaryKind.ReturnPending, returning.NextPc, fuel,
-                        workspace.Seal(returning.NextPc), bindings, occurrence, returning.Result, Slots: slots);
+                        workspace.Seal(returning.NextPc), bindings, occurrence,
+                        readResult is null ? returning.Result : null, Slots: slots, ReadResult: readResult);
                 default:
                     throw new InvalidDataException("Unexpected admitted instruction.");
             }
@@ -750,6 +788,7 @@ public static class PortableTemporalScalarReference
                     ? PortableEventVisibility.Secret : PortableEventVisibility.Public;
                 var data = new PortableScalarEventData(coordinator.Round, boundary.Kind, boundary.Fuel,
                     boundary.Occurrence, RuntimeCellOperand.ProjectBits(next.Result), next.Invocation?.Target.Runtime.FunctionIndex, boundary.Fault);
+                state.Frames.TryPeek(out var preparedFrame);
                 state.Execution.CommitTurn(next, frame => frame, maxDepth,
                     () => throw new InvalidOperationException("Wire root must already be queued."),
                     frame =>
@@ -781,9 +820,12 @@ public static class PortableTemporalScalarReference
                     (frame, aborted) => RetireFrame(frame, aborted, data, visibility),
                     () => throw new InvalidOperationException("Wire faults publish at the trap boundary."),
                     () => coordinator.TerminateScalar(key, visibility));
+                preparedFrame?.ReleasePreparedTransfer();
                 var published = coordinator.Events[^1];
+                // Return retirement may already have erased the source buffer.
+                // Use the authorized scalar projection made before retirement.
                 trace.Add(new(coordinator.Round, boundary.Kind, published, boundary.Fuel, boundary.Occurrence,
-                    RuntimeCellOperand.ProjectBits(next.Result)));
+                    data.Result));
             }, state => RuntimeCellOperand.ProjectBits(state.Execution.Result), parallel,
             externalRevocations is null ? null : c =>
             {

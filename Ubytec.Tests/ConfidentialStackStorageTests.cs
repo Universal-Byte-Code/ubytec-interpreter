@@ -8,7 +8,7 @@ namespace Ubytec.Tests;
 
 public class ConfidentialStackStorageTests
 {
-    private sealed class Frame(IReadOnlyList<Operand>? args = null) : RuntimeFrame<int, Operand>(0, args ?? Array.Empty<Operand>());
+    private sealed class Frame(IReadOnlyList<Operand>? args = null, bool borrow = false) : RuntimeFrame<int, Operand>(0, args ?? Array.Empty<Operand>(), borrow);
 
     [Fact]
     public void CommittedStackPreservesTypesAndSnapshotIndependence()
@@ -129,5 +129,49 @@ public class ConfidentialStackStorageTests
         Assert.True(frame.Returning);
         Assert.Null(frame.Returned);
         Assert.Empty(transfer);
+    }
+
+    [Fact]
+    public void PreparedNativeArgumentsCopyOnlyTheSuffixAndRetireTheLoan()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        using var scratch = new ConfidentialStackStorage(4, ConfidentialPlaintextMemory.Guarded);
+        using var proposal = new ConfidentialStackStorage(2, ConfidentialPlaintextMemory.Guarded);
+        using var admitted = new ConfidentialStackStorage(2, ConfidentialPlaintextMemory.Guarded);
+        scratch.Append(RuntimeCellOperand.Raw(99));
+        scratch.Append(RuntimeCellOperand.Typed(PrimitiveType.Int16, 17));
+        scratch.Append(RuntimeCellOperand.Raw(42));
+        proposal.CopyRangeFrom(scratch, 1, 2);
+        scratch.RemoveAt(2);
+        scratch.RemoveAt(1);
+        Assert.Equal(99UL, RuntimeCellOperand.Bits(Assert.Single(scratch)));
+        Assert.Throws<InvalidOperationException>(() => proposal.CopyRangeFrom(proposal, 0, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => proposal.CopyRangeFrom(scratch, 0, 2));
+        var call = RuntimeCall<int, Operand>.BorrowPreparedArguments(1, proposal);
+        var callee = new Frame(call.Arguments, borrow: true);
+        callee.AttachTransferBacking(admitted);
+        proposal.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => call.Arguments[0]);
+        Assert.Equal(new[] { RuntimeCellOperand.Typed(PrimitiveType.Int16, 17), RuntimeCellOperand.Raw(42) },
+            callee.Arguments!.ToArray());
+        Assert.Same(admitted, callee.Arguments);
+        var activation = new PortableActivationId(new PortableRuntimeContextId(Guid.NewGuid(), 1), 1);
+        callee.Activation = activation;
+        callee.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1), _ => new(activation, 1), (_, _) => { });
+        callee.CompleteEntry();
+        Assert.Empty(admitted);
+    }
+
+    [Fact]
+    public void DeferredPreparedResultFailsAfterStorageRetirement()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        using var buffer = new ConfidentialStackStorage(1, ConfidentialPlaintextMemory.Guarded);
+        buffer.Append(RuntimeCellOperand.Raw(42));
+        var proposal = new RuntimePreparedTurn<int, Operand, object, string>(
+            new(RuntimeTurnKind.ReturnPending), "test", readResult: () => buffer[0]);
+        Assert.Equal(42UL, RuntimeCellOperand.Bits(proposal.Result!));
+        buffer.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => proposal.Result);
     }
 }
