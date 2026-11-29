@@ -38,6 +38,9 @@ namespace Ubytec.Language.HighLevel
 
         public string Compile(CompilationScopes scopes)
         {
+            if (Type.DesignationDepth != 0)
+                throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD06A,
+                    "Designation field requires a reference-capable storage backend.");
             var label = $"{Name}_{ID}";
 
             if (Value is string s)

@@ -48,6 +48,35 @@ public class DesignationDeclarationTests
     }
 
     [Fact]
+    public void CompleteDeclarationParserPreservesReferenceTypes()
+    {
+        const string source = """
+            module (name:"refs",version:"0.1",author:"Ubytec")
+            {
+                field [t_int64]?& values
+                func Forward(t_int64&& input) -> t_int64&
+                {
+                    t_int64& localRef = @input
+                    return @localRef
+                }
+            }
+            """;
+        var module = SourceCompiler.ParseReferenceDeclarations(source);
+        var field = Assert.Single(module.Fields);
+        Assert.Equal(1, field.Type.DesignationDepth);
+        Assert.True(field.Type.IsNullableArray);
+        var function = Assert.Single(module.Functions);
+        Assert.Equal(2, Assert.Single(function.Arguments).Type.DesignationDepth);
+        Assert.Equal(1, function.ReturnType.DesignationDepth);
+        var binding = Assert.Single(FunctionEmitter.Instructions(function.Definition!)
+            .OfType<CoreOperations.VAR>());
+        Assert.Equal(1, binding.Variable.Type.DesignationDepth);
+        Assert.NotNull(binding.Expression);
+        var bindings = FrameBindingLayout.Collect(function.Arguments, function.Locals, function.Definition!);
+        Assert.Equal(new[] { 2, 1 }, bindings.Select(value => value.Type.DesignationDepth));
+    }
+
+    [Fact]
     public void CellExecutionRejectsReferenceDeclarationsExplicitly()
     {
         const string source = """
