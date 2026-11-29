@@ -87,7 +87,8 @@ evidence where multiple implementations exist.
     optional TPM device adapter and trusted transport contract, capability checks and independent key/policy enrollment implemented;
     strict SHA-256 PCR quote verification with pinned P-256 AK and session-bound fresh challenge, attested device adapter implemented;
     concrete platform TPM command transport, authenticated AK/key enrollment and live policy enforcement, physical hardware tests,
-    authenticated interface metadata, protected UBCO integration and admission remain pending.
+    protected UBCO identity/interface/table digest pins, context validation and encrypted opcode rebinding implemented;
+    canonical interface/table contracts, protected module composition, full verifier admission and runtime execution remain pending.
     Qualified/imported type references, end-to-end modifier enforcement,
     module/activation authority and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,

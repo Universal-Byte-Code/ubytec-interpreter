@@ -159,7 +159,57 @@ public static class PortableCodeObject
         return PortableOpcodeRelocator.Relocate(functions, targetLink, sourceLink);
     }
 
-    private static byte[] ContextDigest(ExtensionOpcodeLink link)
+    /// <summary>Re-encode an object in another extension context, without emitting
+    /// a linked executable. Non-opcode table coordinates are unchanged.</summary>
+    internal static byte[] Rebind(ReadOnlySpan<byte> bytes,
+        ExtensionOpcodeLink sourceLink, ExtensionOpcodeLink targetLink)
+    {
+        if (sourceLink.RegistryAuthority != targetLink.RegistryAuthority ||
+            sourceLink.RegistryVersion != targetLink.RegistryVersion ||
+            sourceLink.RegistryDigest != targetLink.RegistryDigest)
+            throw new InvalidDataException("Relinking across different registry snapshots is unsupported.");
+        var sourcePackages = sourceLink.Packages.ToDictionary(x => x.Key);
+        var targetPackages = targetLink.Packages.ToDictionary(x => x.Key);
+        void RequirePackage(ExtensionPackageKey package)
+        {
+            if (!targetPackages.TryGetValue(package, out var target) ||
+                !sourcePackages.TryGetValue(package, out var source) || target != source)
+                throw new InvalidDataException("Object package manifest identity changed.");
+        }
+
+        var functions = Decode(bytes, sourceLink);
+        var rebound = new List<IReadOnlyList<RelocatableInstruction>>(functions.Count);
+        foreach (var function in functions)
+        {
+            var rewritten = new List<RelocatableInstruction>(function.Count);
+            foreach (var instruction in function)
+            {
+                switch (instruction)
+                {
+                    case LocalRelocatableInstruction local:
+                        RequirePackage(local.Package);
+                        _ = targetLink.ResolveLocal(local.Package, local.Local);
+                        rewritten.Add(local);
+                        break;
+                    case EffectiveRelocatableInstruction effective:
+                        var source = sourceLink.ResolveEffective(effective.Effective);
+                        RequirePackage(source.Package);
+                        var destination = targetLink.ResolveLocal(source.Package, source.Local);
+                        if (effective.Absolute && effective.Effective != destination.Effective)
+                            throw new InvalidDataException("Absolute opcode address cannot be relocated.");
+                        rewritten.Add(effective with { Effective = destination.Effective });
+                        break;
+                    default:
+                        rewritten.Add(instruction);
+                        break;
+                }
+            }
+            rebound.Add(rewritten);
+        }
+        return Encode(rebound, targetLink);
+    }
+
+    internal static byte[] ContextDigest(ExtensionOpcodeLink link)
     {
         // Empty context is not a valid extension binding section in v0.
         // Code objects require a nonempty selected extension context as well.
