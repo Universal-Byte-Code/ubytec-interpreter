@@ -621,6 +621,10 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                 // Exact signatures checked after type/function tables are known.
                 return @flags == 1 && @size >= 8
             end
+            branch 26
+                // Extension bindings are not admitted by the bootstrap profile yet.
+                return 0
+            end
             default
                 // Unknown sections are accepted only when noncritical.
                 load flags

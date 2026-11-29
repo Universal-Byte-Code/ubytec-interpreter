@@ -68,7 +68,8 @@ evidence where multiple implementations exist.
     Declarative package manifests and a deterministic symbolic linker now
     distinguish local and effective group addresses; canonical built-ins
     consume the pinned registry/manifest resources. Relocatable source
-    imports, package content authentication, persistent UBCM link bindings,
+    imports, package content authentication, critical UBCM binding persistence (0x001A, opt-in fixed canonical profile) is implemented;
+    relocatable executable admission, package implementation authentication,
     relocation-aware re-encoding, AST serialization, executable providers,
     codec, verifier and admission remain to be integrated; exact-head CI pending.
     Preserve the existing recursive opcode encoding.

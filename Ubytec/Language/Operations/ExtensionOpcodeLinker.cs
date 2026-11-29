@@ -1,3 +1,5 @@
+using System.Security.Cryptography;
+using System.Text;
 using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
@@ -7,6 +9,9 @@ namespace Ubytec.Language.Operations;
 
 /// <summary>Semantic package identity, independent of effective wire addresses.</summary>
 public sealed record ExtensionPackageKey(string Authority, string Namespace, string Version);
+
+/// <summary>Manifest identity retained independently of its effective allocation.</summary>
+public sealed record LinkedExtensionPackage(ExtensionPackageKey Key, bool Canonical, string ManifestDigest);
 
 /// <summary>A single linked instruction in an immutable symbolic link context.</summary>
 public sealed record LinkedExtensionOpcode(ExtensionPackageKey Package, string Mnemonic,
@@ -20,8 +25,13 @@ public sealed class ExtensionOpcodeLink
     private readonly Dictionary<string, Dictionary<string, LinkedExtensionOpcode>> symbols =
         new(StringComparer.Ordinal);
 
-    internal ExtensionOpcodeLink(List<LinkedExtensionOpcode> entries)
+    internal ExtensionOpcodeLink(List<LinkedExtensionOpcode> entries, string registryAuthority,
+        int registryVersion, string registryDigest, LinkedExtensionPackage[] packages)
     {
+        RegistryAuthority = registryAuthority;
+        RegistryVersion = registryVersion;
+        RegistryDigest = registryDigest;
+        Packages = Array.AsReadOnly(packages);
         Entries = entries.AsReadOnly();
         effective = entries.ToDictionary(x => x.Effective);
         local = entries.ToDictionary(x => (x.Package, x.Local));
@@ -33,6 +43,10 @@ public sealed class ExtensionOpcodeLink
         }
     }
 
+    public string RegistryAuthority { get; }
+    public int RegistryVersion { get; }
+    public string RegistryDigest { get; }
+    public IReadOnlyList<LinkedExtensionPackage> Packages { get; }
     public IReadOnlyList<LinkedExtensionOpcode> Entries { get; }
 
     public LinkedExtensionOpcode Resolve(string opcodeNamespace, string mnemonic) =>
@@ -61,7 +75,7 @@ public sealed class ExtensionOpcodeLink
 public static class ExtensionOpcodeLinker
 {
     private sealed record Group(int Depth, byte Code, (string Mnemonic, byte Code)[] Operations);
-    private sealed record Package(ExtensionPackageKey Key, bool Canonical, Group[] Groups);
+    private sealed record Package(ExtensionPackageKey Key, bool Canonical, Group[] Groups, string ManifestDigest);
 
     /// <summary>Link manifests against a host-selected trusted registry snapshot.
     /// The caller is responsible for authenticating that registry and package contents.</summary>
@@ -129,7 +143,8 @@ public static class ExtensionOpcodeLinker
                         new OpcodeId(group.Depth, group.Code, operation.Code),
                         new OpcodeId(depth, code, operation.Code)));
             }
-        return new ExtensionOpcodeLink(entries);
+        return new ExtensionOpcodeLink(entries, authority, version, Digest(trustedRegistryJson),
+            packages.Select(p => new LinkedExtensionPackage(p.Key, p.Canonical, p.ManifestDigest)).ToArray());
     }
 
     private static Package Parse(string json, string registryAuthority, int registryVersion)
@@ -177,8 +192,11 @@ public static class ExtensionOpcodeLinker
             groups.Add(new(depth, group, operations.OrderBy(x => x.Code).ToArray()));
         }
         if (groups.Count == 0) throw new FormatException("Empty extension package.");
-        return new(key, canonical, groups.OrderBy(x => x.Depth).ThenBy(x => x.Code).ToArray());
+        return new(key, canonical, groups.OrderBy(x => x.Depth).ThenBy(x => x.Code).ToArray(), Digest(json));
     }
+
+    private static string Digest(string json) =>
+        Convert.ToHexString(SHA256.HashData(new UTF8Encoding(false, true).GetBytes(json)));
 
     private static void ValidateCanonical(JsonElement registry, Package package, Group group)
     {

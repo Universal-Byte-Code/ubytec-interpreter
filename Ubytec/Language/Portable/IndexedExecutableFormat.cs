@@ -163,9 +163,17 @@ public static class IndexedExecutableFormat
         PortableModuleSection? callableSection = sections.SingleOrDefault(section =>
             section.Kind == (ushort)PortableModuleSectionKind.IndexedCallableSlots);
         PortableModuleSection? entry = sections.FirstOrDefault(section => section.Kind == 0x0017);
+        PortableModuleSection? extensionBindings = sections.SingleOrDefault(section =>
+            section.Kind == (ushort)PortableModuleSectionKind.IndexedExtensionBindings);
+        if (extensionBindings is not null)
+        {
+            if (extensionBindings.Flags != PortableModuleSectionFlags.Critical)
+                throw new InvalidDataException("Extension bindings must be critical.");
+            PortableExtensionBindings.VerifyBuiltIn(extensionBindings.Payload.Span);
+        }
         if (present == 0)
         {
-            if (callableSection is not null || entry is not null)
+            if (callableSection is not null || entry is not null || extensionBindings is not null)
                 throw new InvalidDataException("Callable slots or process entrypoint require indexed executable sections.");
             return;
         }

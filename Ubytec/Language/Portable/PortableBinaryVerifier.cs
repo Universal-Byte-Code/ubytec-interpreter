@@ -63,9 +63,12 @@ public static class PortableBinaryVerifier
     private static string ExecutableDigest(IReadOnlyList<RawSection> sections, ushort major, ushort minor)
     {
         var selected = sections.Where(section =>
-            section.Kind is 0x0002 or 0x0003 or (>= 0x0010 and <= 0x0019)).ToArray();
+            section.Kind is 0x0002 or 0x0003 or (>= 0x0010 and <= 0x001A)).ToArray();
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("UBYTEC-EXEC-ID-V1\0"u8);
+        if (selected.Any(section => section.Kind == 0x001A))
+            hash.AppendData("UBYTEC-EXEC-ID-V2\0"u8);
+        else
+            hash.AppendData("UBYTEC-EXEC-ID-V1\0"u8);
         Span<byte> header = stackalloc byte[12];
         BinaryPrimitives.WriteUInt16LittleEndian(header, major);
         BinaryPrimitives.WriteUInt16LittleEndian(header[2..], minor);
@@ -215,6 +218,12 @@ public static class PortableBinaryVerifier
                 VerifyCapabilityManifest(payload);
                 break;
 
+            case PortableModuleSectionKind.IndexedExtensionBindings:
+                if (flags != PortableModuleSectionFlags.Critical)
+                    throw new InvalidDataException("Extension bindings must be critical.");
+                PortableExtensionBindings.VerifyBuiltIn(payload);
+                break;
+
             case PortableModuleSectionKind.IndexedStringTable:
             case PortableModuleSectionKind.IndexedTypeTable:
             case PortableModuleSectionKind.IndexedFunctionTable:
@@ -243,9 +252,11 @@ public static class PortableBinaryVerifier
         RawSection? callableSection = sections.SingleOrDefault(section =>
             section.Kind == (ushort)PortableModuleSectionKind.IndexedCallableSlots);
         RawSection? entry = sections.FirstOrDefault(section => section.Kind == 0x0017);
+        bool hasExtensionBindings = sections.Any(section =>
+            section.Kind == (ushort)PortableModuleSectionKind.IndexedExtensionBindings);
         if (present == 0)
         {
-            if (requiredProfile.HasValue || callableSection is not null || entry is not null)
+            if (requiredProfile.HasValue || callableSection is not null || entry is not null || hasExtensionBindings)
                 throw new InvalidDataException("Admission, callable slots or process entrypoint require an indexed executable.");
             return;
         }

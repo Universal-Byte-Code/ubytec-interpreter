@@ -42,7 +42,10 @@ public enum PortableModuleSectionKind : ushort
     IndexedFunctionContexts = 0x0018,
 
     /// <summary>Critical activation-local callable slot signatures.</summary>
-    IndexedCallableSlots = 0x0019
+    IndexedCallableSlots = 0x0019,
+
+    /// <summary>Critical registry and extension package link bindings.</summary>
+    IndexedExtensionBindings = 0x001A
 }
 
 /// <summary>Section behavior flags in Portable Module Format v0.</summary>
@@ -120,8 +123,11 @@ public static class PortableModuleFormat
         IEnumerable<string>? capabilities = null,
         bool includeIndexedExecutable = false,
         PortableModuleContracts? portableContracts = null,
-        PortableExecutionProfile executionProfile = PortableExecutionProfile.UnsafeCells)
+        PortableExecutionProfile executionProfile = PortableExecutionProfile.UnsafeCells,
+        bool includeExtensionBindings = false)
     {
+        if (includeExtensionBindings && !includeIndexedExecutable)
+            throw new InvalidDataException("Extension bindings require indexed executable sections.");
         if (!includeIndexedExecutable && executionProfile != PortableExecutionProfile.UnsafeCells)
             throw new InvalidDataException("Execution profile requires indexed executable sections.");
         byte[] serializedAst = JsonSerializer.SerializeToUtf8Bytes(module, global::SerializerOptionsHelper.Options);
@@ -176,6 +182,9 @@ public static class PortableModuleFormat
             }
         }
 
+        if (includeExtensionBindings)
+            sections.Add(new((ushort)PortableModuleSectionKind.IndexedExtensionBindings,
+                PortableModuleSectionFlags.Critical, PortableExtensionBindings.EncodeBuiltIn()));
         sections.Sort(static (left, right) => left.Kind.CompareTo(right.Kind));
         return EncodeSections(sections);
     }
@@ -306,6 +315,12 @@ public static class PortableModuleFormat
                 if (!critical)
                     throw new InvalidDataException("Capability manifest section must be critical.");
                 VerifyCapabilityManifest(payload);
+                break;
+
+            case PortableModuleSectionKind.IndexedExtensionBindings:
+                if (flags != PortableModuleSectionFlags.Critical)
+                    throw new InvalidDataException("Extension bindings must be critical.");
+                PortableExtensionBindings.VerifyBuiltIn(payload);
                 break;
 
             case PortableModuleSectionKind.IndexedStringTable:

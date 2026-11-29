@@ -25,7 +25,11 @@ public sealed record PortableExecutableModule(
     IReadOnlyList<PortableExecutableExport> Exports,
     IReadOnlyList<byte[]> Constants,
     PortableContextTable Contexts,
-    PortableCallableTable? CallableSlots = null);
+    PortableCallableTable? CallableSlots = null)
+{
+    /// <summary>Verified optional extension bindings for the fixed executable profile.</summary>
+    public bool HasExtensionBindings { get; init; }
+}
 
 /// <summary>One indexed type-table entry.</summary>
 public sealed record PortableExecutableType(
@@ -258,7 +262,10 @@ public static class PortableBinaryCodec
             callableSection is null ? ReadOnlyMemory<byte>.Empty : callableSection.Payload, functions.Count,
             (index, result) => index < (uint)types.Count && PortableCallableTable.IsScalarSignatureType(
                 types[(int)index].Primitive, (uint)types[(int)index].Modifiers, types[(int)index].FixedArraySize, result));
-        return new PortableExecutableModule(strings, types, functions, imports, exports, constants, contexts, slots);
+        return new PortableExecutableModule(strings, types, functions, imports, exports, constants, contexts, slots)
+        {
+            HasExtensionBindings = image.GetSection(PortableModuleSectionKind.IndexedExtensionBindings) is not null
+        };
     }
 
     private static IReadOnlyList<PortableModuleSection> EncodeExecutableSections(PortableExecutableModule executable)
@@ -295,6 +302,8 @@ public static class PortableBinaryCodec
         };
         if (executable.CallableSlots is not null)
             sections.Add(Critical(PortableModuleSectionKind.IndexedCallableSlots, executable.CallableSlots.Encode()));
+        if (executable.HasExtensionBindings)
+            sections.Add(Critical(PortableModuleSectionKind.IndexedExtensionBindings, PortableExtensionBindings.EncodeBuiltIn()));
         return sections;
     }
 
@@ -305,6 +314,7 @@ public static class PortableBinaryCodec
         image.GetRequiredSection(kind).Payload;
 
     private static bool IsIndexedExecutableKind(ushort kind) =>
+        kind == (ushort)PortableModuleSectionKind.IndexedExtensionBindings ||
         kind == (ushort)PortableModuleSectionKind.IndexedCallableSlots ||
         kind == (ushort)PortableModuleSectionKind.IndexedFunctionContexts ||
         kind is >= (ushort)PortableModuleSectionKind.IndexedStringTable
