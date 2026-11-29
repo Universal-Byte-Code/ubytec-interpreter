@@ -6,6 +6,24 @@ namespace Ubytec.Tests;
 public sealed class RuntimeActivationsTests
 {
     [Fact]
+    public void CommonOperandSeparatesWireCellsTypedValuesAndDesignations()
+    {
+        var raw = RuntimeCellOperand.Raw(ulong.MaxValue);
+        var typed = RuntimeCellOperand.Typed(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64, ulong.MaxValue);
+        Assert.NotEqual(raw, typed);
+        Assert.Equal(ulong.MaxValue, RuntimeCellOperand.Bits(raw));
+        Assert.Equal(ulong.MaxValue, RuntimeCellOperand.Bits(typed));
+        var designation = new EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId,
+            RuntimeCellValue>.Designation(default);
+        Assert.Throws<InvalidOperationException>(() => RuntimeCellOperand.Bits(designation));
+        var stack = new List<EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId,
+            RuntimeCellValue>> { designation };
+        _ = new CoreInstruction(CoreInstructionKind.Stack, Opcode: 0x13).Apply(stack, 0);
+        Assert.Same(designation, stack[1]);
+    }
+
+    [Fact]
     public void BindingSlotsDistinguishEmptyFromZeroAndCanBeCopied()
     {
         var live = new RuntimeBindingSlot<ulong>[1];

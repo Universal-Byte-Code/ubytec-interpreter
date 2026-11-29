@@ -300,3 +300,12 @@ The portable scalar adapter clones its slot array during preparation; the
 source adapter wraps slots with semantic types, liveness and rights checks.
 Existing portable scalar assignment and reinitialization rules are preserved;
 identity-aware storage policy and operand representation are not yet unified.
+
+Both managed profiles now carry the same `EntityOperand<PortableScopedBindingInstanceId,
+RuntimeCellValue>` in evaluation stacks and binding slots. Legacy verified cell
+immediates and arithmetic results use an explicit Default (untyped wire cell)
+marker; binding and conversion boundaries retain their declared scalar types.
+The portable scalar adapter extracts bits only from ordinary operands and
+rejects designations rather than treating identities as integers. The verified
+wire format and public numeric result/trace contracts remain unchanged. This
+migration does not admit reference instructions or types into UBCM.

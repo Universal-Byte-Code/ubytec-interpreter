@@ -1,4 +1,5 @@
 using Ubytec.Language.Operations;
+using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using static Ubytec.Language.Operations.CoreOperations;
 
@@ -22,14 +23,15 @@ public static class PortableTemporalScalarReference
     private sealed record Plan(uint Function, PortableInstruction[] Code, PortableInstructionOccurrence[] Sites,
         int[] Targets, int[][] Cases, PortableInstruction?[] BlockExit, PrimitiveType ReturnType,
         PrimitiveType[] Bindings, int Arguments, int CallableSlots, CoreInstruction?[] Core);
-    private sealed class Frame(Plan plan, ulong[] arguments) : RuntimeFrame<Plan, ulong>(plan)
+    private sealed class Frame(Plan plan, Operand[] arguments) : RuntimeFrame<Plan, Operand>(plan)
     {
-        internal RuntimeBindingSlot<ulong>[] Bindings = Init(plan, arguments);
+        internal RuntimeBindingSlot<Operand>[] Bindings = Init(plan, arguments);
         internal uint?[] Slots = new uint?[plan.CallableSlots];
-        private static RuntimeBindingSlot<ulong>[] Init(Plan plan, ulong[] args)
+        private static RuntimeBindingSlot<Operand>[] Init(Plan plan, Operand[] args)
         {
-            var values = new RuntimeBindingSlot<ulong>[plan.Bindings.Length];
-            for (int i = 0; i < args.Length; i++) values[i].Set(args[i]);
+            var values = new RuntimeBindingSlot<Operand>[plan.Bindings.Length];
+            for (int i = 0; i < args.Length; i++)
+                values[i].Set(RuntimeCellOperand.Typed(plan.Bindings[i], RuntimeCellOperand.Bits(args[i])));
             return values;
         }
     }
@@ -49,8 +51,8 @@ public static class PortableTemporalScalarReference
     }
 
     private sealed record Prepared(PortableScalarBoundaryKind Kind, int Pc, ulong Fuel,
-        List<ulong>? Stack, RuntimeBindingSlot<ulong>[]? Bindings, PortableInstructionOccurrence? Occurrence,
-        ulong? Result, uint? Target = null, ulong[]? Arguments = null, string? Fault = null,
+        List<Operand>? Stack, RuntimeBindingSlot<Operand>[]? Bindings, PortableInstructionOccurrence? Occurrence,
+        ulong? Result, uint? Target = null, Operand[]? Arguments = null, string? Fault = null,
         uint?[]? Slots = null);
 
     private static ulong Canonical(PrimitiveType type, ulong value) => type switch
@@ -66,18 +68,16 @@ public static class PortableTemporalScalarReference
         _ => throw new InvalidDataException("Not a scalar cell type.")
     };
 
-    private static bool ConvertAt(List<ulong> stack, int index, PrimitiveType type, bool check)
+    private static bool ConvertAt(List<Operand> stack, int index, PrimitiveType type, bool check)
     {
-        ulong value = stack[index], canonical = Canonical(type, value);
+        ulong value = RuntimeCellOperand.Bits(stack[index]), canonical = Canonical(type, value);
         if (check && value != canonical) return false;
-        stack[index] = canonical;
+        stack[index] = RuntimeCellOperand.Typed(type, canonical);
         return true;
     }
 
-    private static ulong Pop(List<ulong> stack)
-    {
-        return CoreInstruction.Pop(stack);
-    }
+    private static ulong PopBits(List<Operand> stack) =>
+        RuntimeCellOperand.Bits(CoreInstruction.Pop(stack));
 
     private static ulong Immediate(byte[] bytes)
     {
@@ -89,18 +89,18 @@ public static class PortableTemporalScalarReference
     private static bool IsPrivate(byte op) => op is 0x0D or 0x0F or >= 0x12 and <= 0x17
         or >= 0x19 and <= 0x1C or >= 0x20 and <= 0x2A or >= 0x30 and <= 0x36 or >= 0x40 and <= 0x49;
 
-    private static void Reserve(List<ulong> stack, int count, int limit)
+    private static void Reserve(List<Operand> stack, int count, int limit)
     {
         CoreInstruction.Reserve(stack, count, limit);
     }
 
-    private static void ApplyIndexed(List<ulong> stack, byte op, int index, int limit, bool extendedWord = false)
+    private static void ApplyIndexed(List<Operand> stack, byte op, int index, int limit, bool extendedWord = false)
     {
         if (extendedWord)
         {
             Reserve(stack, 1, limit);
-            ulong ReadByte(int offset) => (stack[stack.Count - 1 - offset / 8] >> (8 * (offset % 8))) & 255UL;
-            stack.Add(ReadByte(index) | (ReadByte(index + 1) << 8));
+            ulong ReadByte(int offset) => (RuntimeCellOperand.Bits(stack[stack.Count - 1 - offset / 8]) >> (8 * (offset % 8))) & 255UL;
+            stack.Add(RuntimeCellOperand.Raw(ReadByte(index) | (ReadByte(index + 1) << 8)));
             return;
         }
         _ = new CoreInstruction(CoreInstructionKind.Stack, index, op).Apply(stack, 0, limit);
@@ -108,22 +108,25 @@ public static class PortableTemporalScalarReference
 
     // Full private scalar core. A false result denotes an attempted arithmetic trap;
     // do not execute division in the host on zero or signed quotient overflow.
-    private static bool ApplyPrivate(List<ulong> stack, byte op, int limit)
+    private static bool ApplyPrivate(List<Operand> stack, byte op, int limit)
     {
         switch (op)
         {
-            case 0x0F: Reserve(stack, 1, limit); stack.Add(0); return true;
-            case 0x25: stack[^1] = unchecked(stack[^1] + 1); return true;
-            case 0x26: stack[^1] = unchecked(stack[^1] - 1); return true;
-            case 0x27: stack[^1] = unchecked(0UL - stack[^1]); return true;
-            case 0x28: if (unchecked((long)stack[^1]) < 0) stack[^1] = unchecked(0UL - stack[^1]); return true;
-            case 0x33: stack[^1] = ~stack[^1]; return true;
+            case 0x0F: Reserve(stack, 1, limit); stack.Add(RuntimeCellOperand.Raw(0)); return true;
+            case 0x25: stack[^1] = RuntimeCellOperand.Raw(unchecked(RuntimeCellOperand.Bits(stack[^1]) + 1)); return true;
+            case 0x26: stack[^1] = RuntimeCellOperand.Raw(unchecked(RuntimeCellOperand.Bits(stack[^1]) - 1)); return true;
+            case 0x27: stack[^1] = RuntimeCellOperand.Raw(unchecked(0UL - RuntimeCellOperand.Bits(stack[^1]))); return true;
+            case 0x28:
+                ulong bits = RuntimeCellOperand.Bits(stack[^1]);
+                stack[^1] = RuntimeCellOperand.Raw(unchecked((long)bits) < 0 ? unchecked(0UL - bits) : bits);
+                return true;
+            case 0x33: stack[^1] = RuntimeCellOperand.Raw(~RuntimeCellOperand.Bits(stack[^1])); return true;
         }
 
-        ulong right = stack[^1], left = stack[^2];
+        ulong right = RuntimeCellOperand.Bits(stack[^1]), left = RuntimeCellOperand.Bits(stack[^2]);
         if (!Ubytec.Language.Operations.ScalarCellOperations.TryBinary(op, left, right, out ulong result)) return false;
         stack.RemoveAt(stack.Count - 1);
-        stack[^1] = result;
+        stack[^1] = RuntimeCellOperand.Raw(result);
         return true;
     }
 
@@ -140,8 +143,8 @@ public static class PortableTemporalScalarReference
             return new(PortableScalarBoundaryKind.Enter, frame.Pc, state.Fuel, null, null, null, null);
 
         var plan = frame.Plan;
-        var stack = new List<ulong>(frame.Stack);
-        var bindings = (RuntimeBindingSlot<ulong>[])frame.Bindings.Clone();
+        var stack = new List<Operand>(frame.Stack);
+        var bindings = (RuntimeBindingSlot<Operand>[])frame.Bindings.Clone();
         var slots = (uint?[])frame.Slots.Clone();
         int pc = frame.Pc;
         ulong fuel = state.Fuel;
@@ -160,8 +163,8 @@ public static class PortableTemporalScalarReference
             {
                 state.Frames.RequireSpace(maxDepth);
                 var target = plans[targetIndex];
-                var args = new ulong[target.Arguments];
-                for (int i = args.Length - 1; i >= 0; i--) args[i] = Pop(stack);
+                var args = new Operand[target.Arguments];
+                for (int i = args.Length - 1; i >= 0; i--) args[i] = CoreInstruction.Pop(stack);
                 return new(PortableScalarBoundaryKind.Call, pc, fuel, stack, bindings, occurrence,
                     null, targetIndex, args, Slots: slots);
             }
@@ -186,16 +189,17 @@ public static class PortableTemporalScalarReference
                 pc = common.Apply(stack, pc, maxStackCells,
                     input: instruction switch
                     {
-                        PortablePushInstruction push => () => Immediate(push.Immediate),
-                        PortableVariableInstruction variable => () => variable.InitialCell,
+                        PortablePushInstruction push => () => RuntimeCellOperand.Raw(Immediate(push.Immediate)),
+                        PortableVariableInstruction variable => () => RuntimeCellOperand.Raw(variable.InitialCell),
                         _ => null
                     },
-                    read: () => bindings[index].TryRead(out ulong value)
-                        ? Canonical(plan.Bindings[index], value)
+                    read: () => bindings[index].TryRead(out Operand value)
+                        ? RuntimeCellOperand.Typed(plan.Bindings[index], Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))
                         : throw new InvalidOperationException("Uninitialized binding."),
-                    write: value => bindings[index].Set(common.Kind == CoreInstructionKind.Initialize
-                        ? value : Canonical(plan.Bindings[index], value)),
-                    truth: value => value != 0);
+                    write: value => bindings[index].Set(RuntimeCellOperand.Typed(plan.Bindings[index],
+                        common.Kind == CoreInstructionKind.Initialize ? RuntimeCellOperand.Bits(value)
+                            : Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))),
+                    truth: value => RuntimeCellOperand.Bits(value) != 0);
             }
             else switch (instruction)
             {
@@ -210,7 +214,7 @@ public static class PortableTemporalScalarReference
                     break;
 
                 case PortableOperandFreeInstruction op when op.OpCode == SWITCH.OP:
-                    ulong selector = Pop(stack);
+                    ulong selector = PopBits(stack);
                     pc = plan.Targets[site];
                     foreach (int branch in plan.Cases[site])
                         if (((PortableBranchInstruction)plan.Code[branch]).CaseCell == selector)
@@ -221,7 +225,7 @@ public static class PortableTemporalScalarReference
                     break;
                 case PortableOperandFreeInstruction op when op.OpCode == DEFAULT.OP:
                     Reserve(stack, 1, maxStackCells);
-                    stack.Add(1);
+                    stack.Add(RuntimeCellOperand.Raw(1));
                     break;
 
                 case PortableOperandFreeInstruction op when op.OpCode == END.OP:
@@ -261,7 +265,7 @@ public static class PortableTemporalScalarReference
                     break;
                 case PortableReturnInstruction:
                     return new(PortableScalarBoundaryKind.Return, pc, fuel, stack, bindings, occurrence,
-                        plan.ReturnType == PrimitiveType.Void ? null : Canonical(plan.ReturnType, Pop(stack)), Slots: slots);
+                        plan.ReturnType == PrimitiveType.Void ? null : Canonical(plan.ReturnType, PopBits(stack)), Slots: slots);
                 case PortableOperandFreeInstruction op when op.OpCode == TRAP.OP:
                     return Fault("ExplicitTrap");
                 default:
@@ -480,7 +484,8 @@ public static class PortableTemporalScalarReference
                                 throw new InvalidOperationException("Evaluation stack limit.");
                             published = publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data);
                             state.Frames.Close(frame, aborted,
-                                caller => { if (next.Result is ulong result) caller.Stack.Add(result); },
+                                caller => { if (next.Result is ulong result)
+                                    caller.Stack.Add(RuntimeCellOperand.Typed(frame.Plan.ReturnType, result)); },
                                 () =>
                                 {
                                     state.Result = next.Result;

@@ -8,7 +8,8 @@ using static Ubytec.Language.Operations.CoreOperations;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using SourceFunction = Ubytec.Language.HighLevel.Func;
 using Id = Ubytec.Language.Portable.PortableScopedBindingInstanceId;
-using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.ManagedReferenceProgram.CellValue>;
+using CellValue = Ubytec.Language.Operations.RuntimeCellValue;
+using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
 namespace Ubytec.Language.Operations;
 
@@ -20,7 +21,6 @@ namespace Ubytec.Language.Operations;
 /// </summary>
 internal sealed class ManagedReferenceProgram
 {
-    internal sealed record CellValue(PrimitiveType Type, long Bits);
     private sealed record Plan(string Name, uint FunctionIndex, EntityType Result, FrameBindingLayout.Binding[] Bindings,
         EntityType[] Contents, int ArgumentCount, IOpCode[] Body, ManagedControlFlow Flow,
         int[] DeclarationSites, int[][] BindingRegions)
