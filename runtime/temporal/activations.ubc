@@ -114,6 +114,7 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
         call TemporalCellGet(@frameAddr, 1)
         call TemporalCellSet
         call TemporalCellSet(@arena, 3, @fnIndex)
+        call TemporalCellSet(@state, 8, TemporalActivationEventOrdinal(@arena))
         call TemporalFunctionPlan(@bundle, @fnIndex)
         store plan
         call TemporalFunctionFrameCells(@bundle, @fnIndex)
@@ -184,7 +185,7 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
             push 8
             return
         end
-        if @kind == 2
+        if @kind == 2 || @kind == 12
             call TemporalStateResult(@state)
             call TemporalFunctionRow(@bundle, @fnIndex)
             push 12
@@ -232,8 +233,8 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
         return
     }
 
-    // The legacy nine-cell ledger remains unchanged for a single plan.
-    // A bundle projection appends activation ordinal and function index.
+    // Single-plan projections have an implicit activation; bundle projections
+    // append activation ordinal and function index.
     func TemporalProjectionRow(t_uint64 ledger,t_uint64 ordinal,t_uint64 bundleMode) -> t_uint64
     {
         if @bundleMode != 0

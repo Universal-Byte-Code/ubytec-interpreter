@@ -1,7 +1,7 @@
 module (name:"temporal_temporal",version:"0.1",author:"Ubytec")
 {
-    // Serial reference scheduler. Each context occupies eight cells (six state
-    // fields plus local sequence and Lamport clock). Ledger row has nine cells:
+    // Serial scheduler. Each context has fourteen header cells and capacity
+    // three-cell scope records. Ledger row has nine cells:
     // round, context ordinal, sequence, logical time, commit, kind, fuel,
     // last instruction offset (NoIndex for synthetic boundaries), result.
     // Kind 7 is coordinator context creation. Initial creation causality makes

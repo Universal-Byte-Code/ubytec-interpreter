@@ -34,7 +34,18 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
 
     // Context records and instruction records have independent layouts,
     // even though their bootstrap strides happen to be equal.
-    func TemporalContextRow(t_uint64 states,t_uint64 ordinal) -> t_uint64 => @states + @ordinal * 64
+    // Fourteen header cells and a bounded context-wide scope stack.
+    // Each scope record contains activation ordinal, static region and dynamic ordinal.
+    func TemporalContextRow(t_uint64 states,t_uint64 ordinal,t_uint64 capacity) -> t_uint64 => @states + @ordinal * (112 + @capacity * 24)
+
+    func TemporalScopeRow(t_uint64 state,t_uint64 index) -> t_uint64 => @state + 112 + @index * 24
+
+    func TemporalStateActivation(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 8)
+    func TemporalStateScopeDepth(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 9)
+    func TemporalStateScopeOrdinal(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 10)
+    func TemporalStateReentry(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 11)
+    func TemporalStateScopeEvent(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 12)
+    func TemporalStateScopeLimit(t_uint64 state) -> t_uint64 => TemporalCellGet(@state, 13)
 
     func TemporalLedgerRow(t_uint64 ledger,t_uint64 ordinal) -> t_uint64 => @ledger + @ordinal * 72
 

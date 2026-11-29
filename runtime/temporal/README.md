@@ -2,26 +2,24 @@
  
 The implementation language of the runtime is Ubytec. The existing C# temporal reference is retained as an executable oracle, not a dependency of the native scheduler. Compose the files in `sources.txt` with `TemporalRuntimeSource.Compose`, then compile the resulting source via the normal semantic source -> indexed UBCM -> x64 pipeline. No Python, additional opcode encoding, or C# turn callback is involved in native execution.
 
-## Migration status
+## Scope lifecycle
 
-The managed reference now has one mandatory binding lifetime model: dynamic
-lexical scopes. There is no activation-only compatibility switch. This
-self-hosted bootstrap derives lexical ownership and retires binding payloads
-on scope-changing edges, but still lacks committed scope transitions and identity
-ordinals; scalar results, activation boundaries, instruction offsets and fuel
-are differentially tested, but exact temporal ledger parity is not established.
-The next implementation must extend the scheduler and its projection to
-ScopeEnter, ScopeLeave, ScopeTransfer and ReturnPending, then restore complete
-row parity tests. This is an implementation gap, not a second supported
-lifetime contract.
+Dynamic lexical ownership is mandatory. The context owns a bounded stack of
+scope records (activation ordinal, static region, monotonically increasing
+dynamic ordinal), separate from the guest evaluation arena. A call suspends
+its caller's scopes; a return or abort first retires every scope of the current
+activation. Scope-changing transfers end the instruction quantum immediately.
+Scope entry and retirement consume no instruction fuel. The numeric ledger
+includes scope identity in its result column for kinds 9 and 10. Differential
+tests require complete row parity, including these transitions.
 
 ## Admission and ABI (internal, not frozen)
  
 This slice consumes the exact Code bytes of one zero-argument Int64 function with bounded scalar locals. The supported wire forms are TRAP, NOP, CLEAR, NULL, PUSH (1–8 byte little-endian immediate), indexed VAR, LOAD and STORE, all core stack operations 0x12–0x1E, arithmetic 0x20–0x2A, bitwise 0x30–0x36, comparisons 0x40–0x49, inferred RETURN (09 00), and the four extended-stack forms (FF 10 op u16). Structured control adds BLOCK (modes 0, 1 and 2), LOOP, IF, ELSE, END, BREAK, CONTINUE, SWITCH/BRANCH/DEFAULT and WHILE. Typed BLOCK requires complete PMF; raw Code has no TypeIndex namespace. No new wire opcode is allocated. The public module entry now performs bounded admission of complete PMF bytes for this restricted executable projection; it is not a general PMF verifier. The caller must supply valid, non-overlapping native buffers with the documented extents and an immutable code slice; the runtime itself uses UnsafeCells because it operates on these trusted host buffers. Guest stack cells are not host pointers. Unknown/truncated instructions, resource exhaustion and invalid stack depths produce infrastructure failure, not a successful guest event.
  
-- `TemporalTurn(count, state, cells, capacity, quantum, plan)` executes one primary boundary. State has six u64 cells (instruction ordinal, depth, cumulative fuel, phase, last instruction byte offset, result). The caller supplies zero initial state and a capacity-sized u64 evaluation stack. Phase zero denotes pending entry; phase five denotes terminated; phase six denotes failed. Boundary results are 0 Enter, 1 Budget, 2 Return, 3 Trap, 4 Abort, 5 Terminate, 6 Failure. Terminal lifecycle transitions charge no guest fuel.
-- `TemporalRun(code, length, states, stacks, contexts, capacity, quantum, ledger, limit, plan)` owns the entire serial scheduling loop. States require contexts * 64 bytes (six state cells, local sequence and logical clock); stacks require contexts * capacity * 8 bytes; ledger requires limit * 72 bytes. Contexts are 1..128; capacity 1..4096; limit at most 1,000,000; positive quantum. Context creation is emitted in round zero. Each round visits nonterminated contexts in ascending order. Return value is committed row count, or zero on failure (discard the partial ledger). No host scheduling callback.
-- A row is nine little-endian u64 cells: round, context ordinal, local event sequence, Lamport time, commit ordinal, boundary kind, cumulative guest fuel, Code offset (0xffffffff for synthetic transitions), result. Kind 7 is creation (coordinator ordinal zero; result is created ordinal). Other result fields are zero unless Return. Context/instance/activation GUID/digest are not serialized in this projection; loaded instance and single activation are implicit in this restricted bootstrap. This projection is not the complete temporal event schema.
+- `TemporalTurn(count, state, cells, capacity, quantum, plan)` executes one primary boundary. The state header starts with six u64 cells (instruction ordinal, depth, cumulative fuel, phase, last instruction byte offset, result). The caller supplies zero initial state and a capacity-sized u64 evaluation stack. Phase zero denotes pending entry; phase five denotes terminated; phase six denotes failed. Boundary results are 0 Enter, 1 Budget, 2 Return, 3 Trap, 4 Abort, 5 Terminate, 6 Failure, 8 internal Call, 9 ScopeEnter, 10 ScopeLeave, 11 ScopeTransfer, 12 ReturnPending. Terminal lifecycle transitions charge no guest fuel.
+- `TemporalRun(code, length, states, stacks, contexts, capacity, quantum, ledger, limit, plan)` owns the entire serial scheduling loop. States require contexts * (112 + capacity * 24) bytes (fourteen header cells and capacity three-cell scope records); stacks require contexts * capacity * 8 bytes; ledger requires limit * 72 bytes. Contexts are 1..128; capacity 1..4096; limit at most 1,000,000; positive quantum. Context creation is emitted in round zero. Each round visits nonterminated contexts in ascending order. Return value is committed row count, or zero on failure (discard the partial ledger). No host scheduling callback.
+- A row is nine little-endian u64 cells: round, context ordinal, local event sequence, Lamport time, commit ordinal, boundary kind, cumulative guest fuel, Code offset (0xffffffff for synthetic transitions), result. Kind 7 is creation (coordinator ordinal zero; result is created ordinal). ScopeEnter (9) and ScopeLeave (10) carry the scope ordinal in the result field; ScopeTransfer (11) and ReturnPending (12) carry the attempted Code offset. Return (2) is synthetic and carries the result. Other result fields are zero. Context/instance/activation GUID/digest are not serialized in this projection; loaded instance and single activation are implicit in this restricted bootstrap. This projection is not the complete temporal event schema.
 
 ## Internal organization and refactoring constraints
 

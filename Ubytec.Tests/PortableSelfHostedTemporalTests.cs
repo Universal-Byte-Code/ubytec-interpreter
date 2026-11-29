@@ -64,7 +64,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("push 42\npush 3\nswitch\nbranch 1\nnop\nend\nend\nreturn", 1, 2)]
     [InlineData("push 42\npush 1\nswitch\nbranch 1\nbreak\nend\nend\nreturn", 1, 2)]
     [InlineData("default\nreturn", 1, 2)]
-    public void NativeUbytecSchedulerMatchesManagedExecution(string body, int quantum, int contexts)
+    public void NativeUbytecSchedulerMatchesManagedLedger(string body, int quantum, int contexts)
     {
         byte[] image = Image(body);
         var expected = PortableTemporalScalarReference.Run(image,
@@ -72,7 +72,7 @@ public sealed class PortableSelfHostedTemporalTests
         byte[] code = PortableModuleFormat.Decode(image).Sections.Single(s => s.Kind == 0x0016).Payload.ToArray();
         var result = RunNative(image, contexts, quantum, 128, module: true);
         Assert.Equal(RunNative(code, contexts, quantum, 128), result);
-        AssertBootstrapExecution(expected, result, contexts, 9);
+        AssertTemporalLedger(expected, result, contexts, 9);
     }
 
     [Theory]
@@ -87,7 +87,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("push 65535\nblock checked (t_int16) -> t_int16\nend\nreturn", null)]
     [InlineData("block checked () -> t_int16\npush 65535\nend\nreturn", null)]
     [InlineData("block checked () -> t_int16\npush 65535\nbreak\nend\nreturn", null)]
-    public void TypedBlocksPreservePrefixAndMatchManagedExecution(string body, int? expectedResult)
+    public void TypedBlocksPreservePrefixAndMatchManagedLedger(string body, int? expectedResult)
     {
         byte[] image = Image(body);
         byte[] code = PortableModuleFormat.Decode(image).Sections.Single(s => s.Kind == 0x0016).Payload.ToArray();
@@ -101,7 +101,7 @@ public sealed class PortableSelfHostedTemporalTests
             var expected = PortableTemporalScalarReference.Run(image, [0, 0], quantum: quantum);
             Assert.All(expected.Results, actual => Assert.Equal(expectedResult is int result ? (ulong?)result : null, actual));
             ulong[] rows = RunNative(image, 2, quantum, 512, module: true);
-            AssertBootstrapExecution(expected, rows, 2, 9);
+            AssertTemporalLedger(expected, rows, 2, 9);
         }
         if (expectedResult is int nativeResult)
         {
@@ -117,7 +117,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("local { t_int64 x 40 }\npush 100\nblock () -> t_int64\nload x\npush 2\nadd\nend\nadd\nreturn", 142)]
     public void RootBindingsPersistAcrossTurnsAndRemainPrivate(string body, int expected)
     {
-        TypedBlocksPreservePrefixAndMatchManagedExecution(body, expected);
+        TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
     }
 
     [Theory]
@@ -126,7 +126,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("t_uint64 i 0\nwhile @i < 5 && @i != 3\nload i\ninc\nstore i\nend\nload i\nreturn", 3)]
     public void NamedConjunctionMatchesNativeAndPortableLedger(string body, int expected)
     {
-        TypedBlocksPreservePrefixAndMatchManagedExecution(body, expected);
+        TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
     }
 
     [Theory]
@@ -135,7 +135,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("t_uint64 i 0\nwhile @i < 2 || (@i >= 2 && @i < 4)\nload i\ninc\nstore i\nend\nload i\nreturn", 4)]
     public void NamedLogicalConditionsMatchNativeAndPortableLedger(string body, int expected)
     {
-        TypedBlocksPreservePrefixAndMatchManagedExecution(body, expected);
+        TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
     }
 
     [Theory]
@@ -165,7 +165,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("t_uint64 a 18446744073709551615\nif @a / 3 == 6148914691236517205 && (@a >>> 63) == 1\npush 42\nelse\npush 7\nend\nreturn", 42)]
     [InlineData("t_int64 i 0\nwhile @i + 1 < 4\nload i\ninc\nstore i\nend\nload i\nreturn", 3)]
     public void ScalarConditionsMatchNativeAndPortableLedger(string body, int expected) =>
-        TypedBlocksPreservePrefixAndMatchManagedExecution(body, expected);
+        TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
 
     [Theory]
     [InlineData("t_int64 a 6\nt_int64 b 7\nt_int64 c = @a * @b\nreturn @c", 42)]
@@ -179,7 +179,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("t_int64 a 42\nreturn a == a", 1)]
     [InlineData("t_int64 a 42\nt_int64 b 42\nreturn a != b", 1)]
     public void ScalarValueExpressionsMatchTemporalLedger(string body, int expected) =>
-        TypedBlocksPreservePrefixAndMatchManagedExecution(body, expected);
+        TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
 
     [Fact]
     public void ContractDescriptorSupportsMoreThanOneMachineWordOfTypes()
@@ -188,7 +188,7 @@ public sealed class PortableSelfHostedTemporalTests
         string body = "push 42\n" + string.Concat(Enumerable.Repeat("push 1\n", 16))
             + $"block ({inputs}) -> t_void\n" + string.Concat(Enumerable.Repeat("pop\n", 16))
             + "end\nreturn";
-        TypedBlocksPreservePrefixAndMatchManagedExecution(body, 42);
+        TypedBlocksPreservePrefixAndMatchManagedLedger(body, 42);
     }
 
     [Fact]
@@ -416,7 +416,7 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(declarations[0] + 28)));
             Assert.NotEqual((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(declarations[1] + 28)));
         });
-        AssertBootstrapExecution(expected, rows, 1, 9);
+        AssertTemporalLedger(expected, rows, 1, 9);
     }
 
     [Fact]
@@ -431,9 +431,9 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal((ushort)11, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 64 + 14)));
             Assert.Equal(0x0807060504030201UL, BinaryPrimitives.ReadUInt64LittleEndian(plan.AsSpan(8 + 16)));
         });
-        Assert.Equal(6 * 9, rows.Length);
-        Assert.Equal(new ulong[] { 0, 10, 11 }, new[] { rows[2 * 9 + 7], rows[3 * 9 + 7], rows[4 * 9 + 7] });
-        Assert.Equal(0x0807060504030201UL, rows[4 * 9 + 8]);
+        Assert.Equal(9 * 9, rows.Length);
+        Assert.Equal(new ulong[] { 0, 10, 11 }, new[] { rows[3 * 9 + 7], rows[4 * 9 + 7], rows[5 * 9 + 7] });
+        Assert.Equal(0x0807060504030201UL, rows[7 * 9 + 8]);
     }
 
     [Fact]
@@ -446,8 +446,8 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal((ushort)4095, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 4095 * 32 + 14)));
         });
         Assert.NotEmpty(rows);
-        Assert.Equal(4095UL, rows[2 * 9 + 7]); // attempted TRAP retains original offset
-        Assert.Equal(4096UL, rows[2 * 9 + 6]); // one fuel per instruction
+        Assert.Equal(4095UL, rows[3 * 9 + 7]); // attempted TRAP retains original offset
+        Assert.Equal(4096UL, rows[3 * 9 + 6]); // one fuel per instruction
         Assert.Empty(RunNative([.. code, 0x01], 1, 4096, 8, untouched: true));
     }
 
@@ -456,7 +456,7 @@ public sealed class PortableSelfHostedTemporalTests
         var runtime = NativeRuntime.Value;
         var native = runtime.Native;
         nint input = Marshal.AllocHGlobal(code.Length);
-        nint states = Marshal.AllocHGlobal(contexts * 64);
+        nint states = Marshal.AllocHGlobal(checked(contexts * (112 + capacity * 24)));
         nint stacks = Marshal.AllocHGlobal(contexts * capacity * 8);
         int ledgerCapacity = checked(limit * (module ? 88 : 72));
         nint ledger = Marshal.AllocHGlobal(ledgerCapacity);
@@ -582,7 +582,7 @@ public sealed class PortableSelfHostedTemporalTests
             for (int i = 0; i < 2; i++)
                 Assert.Equal(new ulong[] { 0, 0, (ulong)i + 1, (ulong)i + 1, (ulong)i + 1, 7, 0, uint.MaxValue, (ulong)i + 1, 0, uint.MaxValue },
                     rows.Skip(i * 11).Take(11).ToArray());
-            AssertBootstrapExecution(expected, rows, 2, 11);
+            AssertTemporalLedger(expected, rows, 2, 11);
         }
         // A bounded arena cannot grow unboundedly on recursive CALLs.
         Assert.Empty(RunNative(image, 1, 1, 128, module: true, capacity: 24));
@@ -650,7 +650,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData(false, false, 18)]
     [InlineData(true, false, 0)]
     [InlineData(false, true, 7)]
-    public void NativeCallableLocalMatchesManagedActivations(bool empty, bool recursive, int result)
+    public void NativeCallableLocalMatchesManagedActivationLedger(bool empty, bool recursive, int result)
     {
         byte[] image = CallableImage(empty, recursive);
         foreach (int quantum in new[] { 1, 3, 20 })
@@ -659,52 +659,40 @@ public sealed class PortableSelfHostedTemporalTests
                 profile: PortableExecutionProfile.CallableLocal);
             Assert.All(expected.Results, value => Assert.Equal(empty ? (ulong?)null : (ulong)result, value));
             ulong[] rows = RunNative(image, 2, quantum, 256, module: true, capacity: 128);
-            AssertBootstrapExecution(expected, rows, 2, 11);
+            AssertTemporalLedger(expected, rows, 2, 11);
         }
     }
 
-    // Until the bootstrap emits scope events, compare guest execution and
-    // activation boundaries, not complete temporal row parity. Restore full
-    // row equality when the self-hosted scope lifecycle is implemented.
-    private static void AssertBootstrapExecution(PortableScalarOutcome expected, ulong[] rows, int contexts, int width)
+    // All primary boundaries, including scope identity and ordering, must
+    // match the managed reference. GUIDs are outside this numeric projection.
+    private static void AssertTemporalLedger(PortableScalarOutcome expected, ulong[] rows, int contexts, int width)
     {
         Assert.Equal(0, rows.Length % width);
         var records = rows.Chunk(width).ToArray();
-        Assert.True(records.Length > contexts);
+        Assert.Equal(contexts + expected.Trace.Count, records.Length);
         for (int i = 0; i < contexts; i++)
-            Assert.Equal(new ulong[] { 0, 0, (ulong)i + 1, (ulong)i + 1, (ulong)i + 1, 7, 0, uint.MaxValue, (ulong)i + 1 },
-                records[i].Take(9).ToArray());
-        Assert.Equal(Enumerable.Range(1, records.Length).Select(i => (ulong)i), records.Select(row => row[4]));
-        foreach (var context in expected.Trace.GroupBy(e => e.Event.Id.Context.Ordinal))
         {
-            var actual = records.Where(row => row[1] == context.Key).ToArray();
-            Assert.Equal(Enumerable.Range(1, actual.Length).Select(i => (ulong)i), actual.Select(row => row[2]));
-            Assert.True(actual.Zip(actual.Skip(1)).All(pair => pair.First[0] < pair.Second[0] &&
-                pair.First[3] < pair.Second[3] && pair.First[6] <= pair.Second[6]));
-            var projected = new List<ulong[]>();
-            uint returnSite = uint.MaxValue;
-            foreach (var e in context)
-            {
-                if (e.Kind == PortableScalarBoundaryKind.ReturnPending)
-                    returnSite = e.Occurrence?.InstructionOffset ?? uint.MaxValue;
-                if (e.Kind is not (PortableScalarBoundaryKind.Enter or PortableScalarBoundaryKind.Call or
-                    PortableScalarBoundaryKind.Trap or PortableScalarBoundaryKind.Return or PortableScalarBoundaryKind.Abort or
-                    PortableScalarBoundaryKind.Terminate)) continue;
-                var row = new List<ulong> { (ulong)e.Kind, e.Fuel,
-                    e.Kind == PortableScalarBoundaryKind.Return ? returnSite : e.Occurrence?.InstructionOffset ?? uint.MaxValue,
-                    e.Kind == PortableScalarBoundaryKind.Return ? e.Result ?? 0 : 0 };
-                if (width == 11)
-                {
-                    row.Add(e.Event.Lifecycle?.Activation.Ordinal ?? e.Event.Instruction?.Activation.Ordinal ?? 0);
-                    row.Add(e.Event.Lifecycle?.FunctionIndex ?? e.Event.Instruction?.Occurrence.FunctionIndex ?? uint.MaxValue);
-                }
-                projected.Add(row.ToArray());
-                if (e.Kind == PortableScalarBoundaryKind.Return) returnSite = uint.MaxValue;
-            }
-            var boundaries = actual.Where(row => row[5] != (ulong)PortableScalarBoundaryKind.Budget).ToArray();
-            Assert.Equal(projected.Count, boundaries.Length);
-            for (int i = 0; i < projected.Count; i++)
-                Assert.Equal(projected[i], boundaries[i].Skip(5).Take(width - 5).ToArray());
+            var creation = new List<ulong> { 0, 0, (ulong)i + 1, (ulong)i + 1, (ulong)i + 1, 7, 0, uint.MaxValue, (ulong)i + 1 };
+            if (width == 11) { creation.Add(0); creation.Add(uint.MaxValue); }
+            Assert.Equal(creation.ToArray(), records[i]);
+        }
+        var functions = new Dictionary<(ulong Context, ulong Activation), uint>();
+        for (int i = 0; i < expected.Trace.Count; i++)
+        {
+            var e = expected.Trace[i];
+            ulong context = e.Event.Id.Context.Ordinal;
+            if (e.Event.Lifecycle is { Kind: PortableLifecycleKind.Enter } entry)
+                functions.Add((context, entry.Activation.Ordinal), entry.FunctionIndex);
+            bool scope = e.Kind is PortableScalarBoundaryKind.ScopeEnter or PortableScalarBoundaryKind.ScopeLeave;
+            ulong activation = scope ? e.Event.Effect!.Auxiliary :
+                e.Event.Lifecycle?.Activation.Ordinal ?? e.Event.Instruction?.Activation.Ordinal ?? 0;
+            uint function = scope ? functions[(context, activation)] :
+                e.Event.Lifecycle?.FunctionIndex ?? e.Event.Instruction?.Occurrence.FunctionIndex ?? uint.MaxValue;
+            var row = new List<ulong> { e.Round, context, e.Event.Id.Sequence, e.Event.LogicalTime,
+                e.Event.CommitSequence, (ulong)e.Kind, e.Fuel, e.Occurrence?.InstructionOffset ?? uint.MaxValue,
+                scope ? e.Event.Effect!.Value : e.Kind == PortableScalarBoundaryKind.Return ? e.Result ?? 0 : 0 };
+            if (width == 11) { row.Add(activation); row.Add(function); }
+            Assert.Equal(row.ToArray(), records[contexts + i]);
         }
     }
 

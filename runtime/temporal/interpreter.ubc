@@ -12,6 +12,7 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
             t_uint64 selector 0 t_uint64 link 0 t_uint64 caseRow 0
             t_uint64 reserveCells 0 t_uint64 evalCapacity 0 t_uint64 bindingsBase 0 t_uint64 bindIndex 0
             t_uint64 slotsBase 0 t_uint64 slot 0 t_uint64 second 0
+            t_uint64 owner 0 t_uint64 nextOwner 0 t_uint64 restart 0
         }
         if @quantum == 0
             push 6
@@ -46,6 +47,20 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
         load state
         call TemporalStatePhase
         store phase
+        // Scope transitions are independent of instruction fuel and budget.
+        if @phase == 1 || @phase == 3 || @phase == 12
+            owner = 65535
+            if @phase == 1
+                if TemporalStatePc(@state) < @count
+                    owner = TemporalPlanLexicalOwner(TemporalPlanRow(@plan, TemporalStatePc(@state)))
+                end
+            end
+            call TemporalScopeTurn(@state, @plan, @owner, @bindingsBase)
+            store status
+            if @status != 0
+                return @status
+            end
+        end
         load phase
         switch
             branch 0
@@ -66,6 +81,10 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                 push 0
                 call TemporalSetPhase
                 return
+            end
+            branch 12
+                // The return value was calculated before scope retirement.
+                return TemporalSetPhase(@state, 2, 2)
             end
             branch 2
                 load state
@@ -289,7 +308,7 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     load depth
                     load fuel
                     load site
-                    push 2
+                    push 12
                     call TemporalSaveBoundary
                     return
                 end
@@ -494,7 +513,16 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     dec
                     store depth
             end
-            call TemporalRetireBindings(@plan, @row, @pc, @bindingsBase)
+            owner = TemporalPlanLexicalOwner(@row)
+            nextOwner = 65535
+            if @pc < @count
+                nextOwner = TemporalPlanLexicalOwner(TemporalPlanRow(@plan, @pc))
+            end
+            restart = TemporalScopeRestart(@plan, @row, @pc)
+            if @owner != @nextOwner || @restart != 0
+                call TemporalCellSet(@state, 11, @restart)
+                return TemporalSaveBoundary(@state, @pc, @depth, @fuel, @site, 11)
+            end
             if @charged == @quantum
                 load state
                 load pc
@@ -551,10 +579,9 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
         load state
         load site
         call TemporalStateSetSite
-        load state
-        load kind
-        load kind
-        call TemporalSetPhase
-        return
+        if @kind == 11
+            return TemporalSetPhase(@state, 1, @kind)
+        end
+        return TemporalSetPhase(@state, @kind, @kind)
     }
 }

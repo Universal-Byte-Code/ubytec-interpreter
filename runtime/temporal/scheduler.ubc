@@ -61,11 +61,12 @@ module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
         while @i < @contexts
             load states
             load i
+            load capacity
             call TemporalContextRow
             store state
             push 0
             store j
-            while @j < 8
+            while @j < 14
                 load state
                 load j
                 push 0
@@ -74,6 +75,8 @@ module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
                 inc
                 store j
             end
+            call TemporalCellSet(@state, 8, 1)
+            call TemporalCellSet(@state, 13, @capacity)
             load state
             load i
             inc
@@ -124,6 +127,7 @@ module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
             while @i < @contexts
                 load states
                 load i
+                load capacity
                 call TemporalContextRow
                 store state
                 load state
@@ -191,14 +195,7 @@ module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
                     store fuel
                     push 4294967295
                     store site
-                    if @kind > 0
-                        if @kind < 4
-                            load state
-                            call TemporalStateSite
-                            store site
-                        end
-                    end
-                    if @kind == 6
+                    if @kind == 1 || @kind == 3 || @kind == 6 || @kind == 11 || @kind == 12
                         load state
                         call TemporalStateSite
                         store site
@@ -208,6 +205,10 @@ module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
                     if @kind == 2
                         load state
                         call TemporalStateResult
+                        store result
+                    end
+                    if @kind == 9 || @kind == 10
+                        call TemporalStateScopeEvent(@state)
                         store result
                     end
                     load ledger
