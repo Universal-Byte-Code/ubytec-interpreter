@@ -61,7 +61,14 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
     private readonly Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>> cells = new();
     private ulong version;
 
-    internal Update BeginUpdate() => new(this);
+    // A scratch backing is exclusive to one outstanding update; the adapter
+    // owns its lifetime and must discard an earlier update before reusing it.
+    internal Update BeginUpdate(IRuntimeBindingBacking<TIdentity, TContent, TValue>? scratch = null)
+    {
+        if (scratch is not null && ReferenceEquals(backing, scratch))
+            throw new InvalidOperationException("Binding overlay cannot alias committed storage.");
+        return new(this, scratch);
+    }
 
     private void ValidateBacking(TIdentity identity, TContent content, TValue value) =>
         backing?.Validate(identity, content, value);
@@ -120,7 +127,8 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
     /// <summary>Read-your-writes overlay of an unchanged admitted bank.
     /// Version checks reject stale updates even when a binding was retired
     /// and a different one admitted at the same static index. Single use.</summary>
-    internal sealed class Update(RuntimeBindingBank<TIdentity, TContent, TValue> owner)
+    internal sealed class Update(RuntimeBindingBank<TIdentity, TContent, TValue> owner,
+        IRuntimeBindingBacking<TIdentity, TContent, TValue>? scratch)
     {
         private readonly ulong startVersion = owner.version;
         private readonly Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>> changed =
@@ -137,7 +145,10 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
         internal bool TryGet(TIdentity identity, out RuntimeBindingCell<TContent, TValue> cell)
         {
             RequireCurrent();
-            return changed.TryGetValue(identity, out cell) || owner.TryGet(identity, out cell);
+            if (!changed.TryGetValue(identity, out cell)) return owner.TryGet(identity, out cell);
+            if (scratch is not null && cell.Slot.Initialized)
+                cell.Slot.Set(scratch.Read(identity, cell.Content));
+            return true;
         }
 
         internal RuntimeBindingCell<TContent, TValue> Get(TIdentity identity) =>
@@ -149,7 +160,16 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
             var cell = Get(identity);
             cell.Slot.Set(value);
             owner.ValidateBacking(identity, cell.Content, value);
-            changed[identity] = cell;
+            if (scratch is not null)
+            {
+                scratch.Validate(identity, cell.Content, value);
+                // Reserve metadata before writing so Discard can erase a slot
+                // even if its backing write fails and the session aborts.
+                cell.Slot.MarkExternallyInitialized();
+                changed[identity] = cell;
+                scratch.Write(identity, cell.Content, value);
+            }
+            else changed[identity] = cell;
         }
 
         internal void Validate(RuntimeBindingBank<TIdentity, TContent, TValue> target)
@@ -163,10 +183,29 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
         internal void Commit(RuntimeBindingBank<TIdentity, TContent, TValue> target)
         {
             Validate(target);
+            try
+            {
+                if (changed.Count == 0) return;
+                foreach (var pair in changed)
+                {
+                    var cell = pair.Value;
+                    if (scratch is not null && cell.Slot.Initialized)
+                        cell.Slot.Set(scratch.Read(pair.Key, cell.Content));
+                    owner.Publish(pair.Key, cell);
+                }
+                owner.version++;
+            }
+            finally { Discard(); }
+        }
+
+        // Never publishes or changes the owner's version. Safe after a stale
+        // update or successful commit, and required before scratch reuse.
+        internal void Discard()
+        {
+            if (consumed) return;
             consumed = true;
-            if (changed.Count == 0) return;
-            foreach (var pair in changed) owner.Publish(pair.Key, pair.Value);
-            owner.version++;
+            if (scratch is not null)
+                foreach (var key in changed.Keys) scratch.Erase(key);
             changed.Clear();
         }
     }

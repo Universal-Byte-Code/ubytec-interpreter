@@ -51,4 +51,59 @@ public class ConfidentialBindingStorageTests
         backing.Dispose();
         Assert.Throws<ObjectDisposedException>(() => bank.Get(next));
     }
+
+    [Fact]
+    public void NativeOverlayErasesOnCommitAndDiscardWithoutAliasingLiveBank()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        using var live = new ConfidentialBindingStorage(1, ConfidentialPlaintextMemory.Guarded);
+        using var scratch = new ConfidentialBindingStorage(1, ConfidentialPlaintextMemory.Guarded);
+        var bank = new RuntimeBindingBank<PortableScopedBindingInstanceId, PrimitiveType, Operand>(live);
+        var activation = new PortableActivationId(new PortableRuntimeContextId(Guid.NewGuid(), 1), 1);
+        var key = new PortableScopedBindingInstanceId(new PortableScopeInstanceId(activation, 1), 0);
+        Assert.True(bank.TryDeclare(key, PrimitiveType.UInt64));
+        Operand Value(ulong bits) => RuntimeCellOperand.Typed(PrimitiveType.UInt64, bits);
+        ulong Native(ConfidentialBindingStorage storage) =>
+            RuntimeCellOperand.Bits(storage.Read(key, PrimitiveType.UInt64));
+        ulong Read(RuntimeBindingCell<PrimitiveType, Operand> cell)
+        {
+            Assert.True(cell.Slot.TryRead(out var value));
+            return RuntimeCellOperand.Bits(value);
+        }
+
+        Assert.Throws<InvalidOperationException>(() => bank.BeginUpdate(live));
+        var initial = bank.BeginUpdate(scratch);
+        initial.Set(key, Value(17));
+        Assert.False(bank.Get(key).Slot.Initialized);
+        Assert.Equal(17UL, Native(scratch));
+        initial.Commit(bank);
+        Assert.Equal(17UL, Native(live));
+        Assert.Equal(0UL, Native(scratch));
+        Assert.Equal(0, initial.ChangedCount);
+
+        var abandoned = bank.BeginUpdate(scratch);
+        abandoned.Set(key, Value(42));
+        abandoned.Set(key, Value(43));
+        Assert.Equal(43UL, Read(abandoned.Get(key)));
+        Assert.Equal(17UL, Read(bank.Get(key)));
+        abandoned.Discard();
+        abandoned.Discard();
+        Assert.Equal(0UL, Native(scratch));
+        Assert.Equal(17UL, Native(live));
+        Assert.Throws<InvalidOperationException>(() => abandoned.Get(key));
+
+        var stale = bank.BeginUpdate(scratch);
+        stale.Set(key, Value(99));
+        bank.Set(key, Value(7));
+        Assert.Throws<InvalidOperationException>(() => stale.Commit(bank));
+        stale.Discard();
+        Assert.Equal(0UL, Native(scratch));
+        Assert.Equal(7UL, Native(live));
+
+        var fresh = bank.BeginUpdate(scratch);
+        fresh.Set(key, Value(123));
+        fresh.Commit(bank);
+        Assert.Equal(123UL, Read(bank.Get(key)));
+        Assert.Equal(0UL, Native(scratch));
+    }
 }

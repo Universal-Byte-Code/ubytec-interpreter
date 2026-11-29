@@ -35,6 +35,8 @@ public static class PortableTemporalScalarReference
         internal PortableLoadedInstanceId? ResidentInstance;
         internal BindingBank? Bindings;
         internal ConfidentialBindingStorage? NativeBindings;
+        private ConfidentialBindingStorage? nativeOverlay;
+        private BindingBank.Update? pendingOverlay;
         internal ConfidentialStackStorage? NativeStack;
         internal uint?[] Slots = new uint?[plan.CallableSlots];
         internal int? Reenter;
@@ -78,15 +80,33 @@ public static class PortableTemporalScalarReference
             if (Plan.ResidentCode is { } resident)
             {
                 if (Plan.Runtime.Bindings.Length != 0)
+                {
                     NativeBindings = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Length, resident.Memory);
+                    nativeOverlay = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Length, resident.Memory);
+                }
                 NativeStack = new ConfidentialStackStorage(maxStackCells, resident.Memory);
                 AttachStackBacking(NativeStack);
             }
             Bindings = new BindingBank(NativeBindings);
         }
 
+        // At most one worker prepares a given context at a time. A reprepare
+        // happens on the coordinator after the original workers have joined;
+        // discard the old private proposal before borrowing the scratch again.
+        internal BindingBank.Update BeginBindingUpdate()
+        {
+            if (nativeOverlay is null) return Bindings!.BeginUpdate();
+            pendingOverlay?.Discard();
+            return pendingOverlay = Bindings!.BeginUpdate(nativeOverlay);
+        }
+
         internal void DisposePrivateStorage()
         {
+            // Whole-buffer disposal also erases failed/abandoned preparation,
+            // without attempting to publish it or depend on its version.
+            nativeOverlay?.Dispose();
+            nativeOverlay = null;
+            pendingOverlay = null;
             NativeStack?.Dispose();
             NativeStack = null;
             NativeBindings?.Dispose();
@@ -184,7 +204,7 @@ public static class PortableTemporalScalarReference
         }
         var workspace = frame.OpenWorkspace();
         var stack = workspace.Stack;
-        var bindings = frame.Bindings!.BeginUpdate();
+        var bindings = frame.BeginBindingUpdate();
         PortableScopedBindingInstanceId Binding(int index) => frame.Owned[index];
         var slots = (uint?[])frame.Slots.Clone();
         int pc = frame.Pc;
