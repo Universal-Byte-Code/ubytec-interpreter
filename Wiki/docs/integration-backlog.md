@@ -81,7 +81,9 @@ evidence where multiple implementations exist.
     Owner-preserving lexical resolution and separate static context access decisions are implemented;
     public/internal/private/protected visibility decision rules and independent secret confidentiality axis are defined;
     clear source/native/managed/UBCM paths reject secret content pending protected packaging and admission.
-    Qualified/imported type references, end-to-end modifier enforcement, secret envelope/TPM integration,
+    UBCE v0 non-executable symmetric envelope, dual KEM contribution combiner and exact artifact pinning implemented;
+    actual ML-KEM/TPM providers, authenticated interface metadata, protected UBCO integration and admission remain pending.
+    Qualified/imported type references, end-to-end modifier enforcement,
     module/activation authority and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,
     extension operand contracts and final UBCM integration,
