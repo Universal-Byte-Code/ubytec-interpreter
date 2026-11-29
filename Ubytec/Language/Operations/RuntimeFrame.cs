@@ -26,6 +26,16 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
         Arguments = null;
     }
 
+    internal void CommitInstruction(RuntimePreparedInstruction<TOperand> instruction, Action<TOperand>? write = null)
+    {
+        if (Activation is null || Arguments is not null || Returning || ReturnContinuation.IsSuspended)
+            throw new InvalidOperationException("Activation cannot execute in its current state.");
+        var next = instruction.Apply(write);
+        if (instruction.Returning) RequestReturn(instruction.Result);
+        else Pc = instruction.NextPc;
+        Stack = next;
+    }
+
     internal void RequestReturn(TOperand? result)
     {
         if (Activation is null || Arguments is not null || Returning || ReturnContinuation.IsSuspended)

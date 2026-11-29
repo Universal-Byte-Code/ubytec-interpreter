@@ -206,7 +206,7 @@ public static class PortableTemporalScalarReference
                 if (common.Kind == CoreInstructionKind.Initialize &&
                     bindings.Get(Binding(index)).Slot.Initialized)
                     throw new InvalidDataException("Scoped binding initialized twice.");
-                pc = common.Apply(stack, pc, maxStackCells,
+                var prepared = common.Prepare(stack, pc, maxStackCells,
                     input: instruction switch
                     {
                         PortablePushInstruction push => () => RuntimeCellOperand.Raw(Immediate(push.Immediate)),
@@ -216,10 +216,12 @@ public static class PortableTemporalScalarReference
                     read: () => bindings.Get(Binding(index)).Slot.TryRead(out Operand value)
                         ? RuntimeCellOperand.Typed(plan.Bindings[index], RuntimeCellOperand.Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))
                         : throw new InvalidOperationException("Uninitialized binding."),
-                    write: value => bindings.Set(Binding(index), RuntimeCellOperand.Typed(plan.Bindings[index],
-                        common.Kind == CoreInstructionKind.Initialize ? RuntimeCellOperand.Bits(value)
-                            : RuntimeCellOperand.Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))),
                     truth: value => RuntimeCellOperand.Bits(value) != 0);
+                // Both replacements are still private to this prepared quantum.
+                stack = prepared.Apply(value => bindings.Set(Binding(index), RuntimeCellOperand.Typed(plan.Bindings[index],
+                    common.Kind == CoreInstructionKind.Initialize ? RuntimeCellOperand.Bits(value)
+                        : RuntimeCellOperand.Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))));
+                pc = prepared.NextPc;
             }
             else switch (instruction)
             {
@@ -284,10 +286,12 @@ public static class PortableTemporalScalarReference
                     }
                     break;
                 case PortableReturnInstruction:
-                    return new(PortableScalarBoundaryKind.ReturnPending,
-                        pc, fuel, stack, bindings, occurrence,
-                        plan.ReturnType == PrimitiveType.Void ? null : RuntimeCellOperand.Typed(plan.ReturnType,
-                            RuntimeCellOperand.Canonical(plan.ReturnType, PopBits(stack))), Slots: slots);
+                    var returning = new CoreInstruction(CoreInstructionKind.Return).Prepare(stack, pc, maxStackCells,
+                        returnsValue: plan.ReturnType != PrimitiveType.Void,
+                        normalizeReturn: value => RuntimeCellOperand.Typed(plan.ReturnType,
+                            RuntimeCellOperand.Canonical(plan.ReturnType, RuntimeCellOperand.Bits(value))));
+                    return new(PortableScalarBoundaryKind.ReturnPending, returning.NextPc, fuel,
+                        returning.Apply(), bindings, occurrence, returning.Result, Slots: slots);
                 case PortableOperandFreeInstruction op when op.OpCode == TRAP.OP:
                     return Fault("ExplicitTrap");
                 default:

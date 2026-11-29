@@ -66,6 +66,42 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void PreparedInstructionsDeferWritesAndIsolateStackAndReturn()
+    {
+        var stack = new List<string> { "prefix", "value" };
+        var writes = new List<string>();
+        var store = new CoreInstruction(CoreInstructionKind.Store).Prepare(stack, 7);
+        Assert.Equal(new[] { "prefix", "value" }, stack);
+        Assert.Empty(writes);
+        Assert.Throws<InvalidOperationException>(() => store.Apply());
+        var after = store.Apply(writes.Add);
+        Assert.Equal("prefix", Assert.Single(after));
+        Assert.Equal("value", Assert.Single(writes));
+        Assert.Equal(7, store.NextPc);
+        Assert.Throws<InvalidOperationException>(() => store.Apply(writes.Add));
+
+        var failed = new CoreInstruction(CoreInstructionKind.Store).Prepare(stack, 8);
+        Assert.Throws<InvalidOperationException>(() => failed.Apply(_ => throw new InvalidOperationException()));
+        Assert.Equal(new[] { "prefix", "value" }, stack);
+        Assert.Throws<InvalidOperationException>(() => failed.Apply(writes.Add));
+
+        var branch = new CoreInstruction(CoreInstructionKind.BranchFalse, 99)
+            .Prepare(stack, 8, truth: _ => false);
+        Assert.Equal(99, branch.NextPc);
+        Assert.Equal("prefix", Assert.Single(branch.Apply()));
+        var ret = new CoreInstruction(CoreInstructionKind.Return).Prepare(stack, 9,
+            normalizeReturn: value => value.ToUpperInvariant());
+        Assert.True(ret.Returning);
+        Assert.Equal("VALUE", ret.Result);
+        Assert.Equal("prefix", Assert.Single(ret.Apply()));
+        var voidRet = new CoreInstruction(CoreInstructionKind.Return).Prepare(stack, 9, returnsValue: false);
+        Assert.True(voidRet.Returning);
+        Assert.Null(voidRet.Result);
+        Assert.Equal(stack, voidRet.Apply());
+        Assert.Equal(new[] { "prefix", "value" }, stack);
+    }
+
+    [Fact]
     public void BindingSlotsDistinguishEmptyFromZeroAndCanBeCopied()
     {
         var live = new RuntimeBindingSlot<ulong>[1];

@@ -23,6 +23,28 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
             throw new InvalidOperationException("Evaluation stack limit.");
     }
 
+    // Build a private instruction transition from already resolved operands.
+    // Reads are observational. A write is captured, never performed here.
+    // An adapter may apply the result to a private quantum workspace or to
+    // a committed frame, but preparation itself does not mutate either.
+    internal RuntimePreparedInstruction<T> Prepare<T>(IReadOnlyList<T> stack, int nextPc,
+        int limit = int.MaxValue, Func<T>? input = null, Func<T>? read = null,
+        Func<T, bool>? truth = null, bool returnsValue = true, Func<T, T>? normalizeReturn = null)
+        where T : class
+    {
+        var working = new List<T>(stack);
+        if (Kind == CoreInstructionKind.Return)
+        {
+            T? result = returnsValue ? (input is null ? Pop(working) : input()) : null;
+            if (result is not null && normalizeReturn is not null) result = normalizeReturn(result);
+            return new(nextPc, working, null, true, result);
+        }
+        T? written = null;
+        int target = Apply(working, nextPc, limit, input, read,
+            value => written = value, truth);
+        return new(target, working, written, false, null);
+    }
+
     // The same transition operates on ordinary cells, typed operands or
     // semantic stack types. All memory/authority policy belongs to the adapter.
     internal int Apply<T>(List<T> stack, int nextPc, int limit = int.MaxValue,
@@ -105,5 +127,28 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
                 break;
             default: throw new InvalidOperationException("Unsupported stack operation.");
         }
+    }
+}
+
+/// <summary>A resolved stack/control transition and at most one binding write.
+/// The destination and authority policy remain the adapter's responsibility.
+/// A failed write cannot publish the replacement operand stack. Void return
+/// is distinct from an ordinary transition. A transition is single-use.</summary>
+internal sealed class RuntimePreparedInstruction<T>(int nextPc, List<T> stack,
+    T? written, bool returning, T? result) where T : class
+{
+    private bool applied;
+    internal int NextPc { get; } = nextPc;
+    internal bool Returning { get; } = returning;
+    internal T? Result { get; } = result;
+
+    internal List<T> Apply(Action<T>? write = null)
+    {
+        if (applied) throw new InvalidOperationException("Instruction transition already applied.");
+        if (written is not null && write is null)
+            throw new InvalidOperationException("Prepared binding write has no destination.");
+        applied = true;
+        if (written is not null) write!(written);
+        return stack;
     }
 }

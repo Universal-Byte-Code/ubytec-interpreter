@@ -556,22 +556,17 @@ internal sealed class ManagedReferenceProgram
             var operation = instruction.Operation;
             void Apply(Operand? operand)
             {
-                if (operation.Kind == CoreInstructionKind.Return)
-                {
-                    frame.RequestReturn(operand ?? CoreInstruction.Pop(frame.Stack));
-                    return;
-                }
-                frame.Pc = operation.Apply(frame.Stack, pc + 1,
+                var prepared = operation.Prepare(frame.Stack, pc + 1,
                     input: operand is null ? null : () => operand,
                     read: () => frame.Evaluator.Load(operand!),
-                    write: value =>
-                    {
-                        if (operation.Kind == CoreInstructionKind.Initialize)
-                            storage.Initialize(frame.IdAt(operation.Argument), value);
-                        else _ = frame.Evaluator.Store(operand!, value);
-                    },
                     truth: predicate => predicate is Operand.Value value
                         ? value.Content.Bits != 0 : throw Invalid("Predicate requires an ordinary value."));
+                frame.CommitInstruction(prepared, value =>
+                {
+                    if (operation.Kind == CoreInstructionKind.Initialize)
+                        storage.Initialize(frame.IdAt(operation.Argument), value);
+                    else _ = frame.Evaluator.Store(operand!, value);
+                });
             }
             if (instruction.Expression is { } expression)
                 Begin(frame, expression, Apply);
