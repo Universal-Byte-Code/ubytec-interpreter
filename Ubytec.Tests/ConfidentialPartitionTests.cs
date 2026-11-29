@@ -125,6 +125,26 @@ public class ConfidentialPartitionTests
             supervisor.Issue(main, [firstGrant]), externalRevocations: _ =>
                 [new(Guid.Empty, ConfidentialRevocationKind.AbortActive)]));
         Assert.Empty(requested);
+        var recorded = supervisor.RecordLazy(supervisor.Issue(main, [firstGrant, secondGrant]),
+            externalRevocations: round => round == 5
+                ? [new(identities["A"], ConfidentialRevocationKind.AbortActive)] : []);
+        Assert.Equal(ConfidentialInvocationStatus.Revoked, recorded.Result.Status);
+        Assert.Equal(new[] { identities["A"] }, requested.ToArray());
+        requested.Clear();
+        Assert.Equal(recorded.Result, supervisor.ReplayLazy(
+            supervisor.Issue(main, [firstGrant, secondGrant]), recorded.Receipt));
+        Assert.Equal(new[] { identities["A"] }, requested.ToArray());
+        requested.Clear();
+        Assert.Throws<CryptographicException>(() => supervisor.ReplayLazy(
+            supervisor.Issue(main, [firstGrant]), recorded.Receipt));
+        Assert.Throws<CryptographicException>(() => supervisor.ReplayLazy(
+            supervisor.Issue(main, [firstGrant, secondGrant]), recorded.Receipt, quantum: 4));
+        Assert.Empty(requested);
+        var fresh = supervisor.Issue(main, [secondGrant, firstGrant]);
+        Assert.Equal(recorded.Result, supervisor.ReplayLazy(fresh, recorded.Receipt));
+        Assert.Throws<CryptographicException>(() => supervisor.ReplayLazy(fresh, recorded.Receipt));
+        Assert.Equal(new[] { identities["A"] }, requested.ToArray());
+        requested.Clear();
         // Re-enter after retirement: A and B must both open again.
         Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
             supervisor.InvokeLazy(supervisor.Issue(main, [firstGrant, secondGrant])));

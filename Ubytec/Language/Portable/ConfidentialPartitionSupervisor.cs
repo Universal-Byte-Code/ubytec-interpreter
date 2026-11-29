@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Threading;
+using System.Text.Json;
 using Ubytec.Language.Operations;
 using Ubytec.Language.HighLevel;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
@@ -73,15 +74,91 @@ public sealed class ConfidentialPartitionSupervisor
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
         int maxStackCells = 4096, int maxDepth = 128,
         IEnumerable<ConfidentialRevocation>? revocations = null,
+        Func<ulong, IReadOnlyList<ConfidentialRevocationRequest>>? externalRevocations = null) =>
+        InvokeLazyCore(capability, quantum, maxEvents, maxInstructions, maxStackCells, maxDepth,
+            SnapshotRules(revocations), externalRevocations, null, null);
+
+    /// <summary>Return an opaque replay receipt to trusted host code only.
+    /// The receipt contains admitted authority inputs and a normalized outcome
+    /// commitment. It is not a permission to open an entity or execute it.</summary>
+    public ConfidentialRecordedInvocation RecordLazy(ConfidentialPartitionInvocation capability,
+        int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
+        int maxStackCells = 4096, int maxDepth = 128,
+        IEnumerable<ConfidentialRevocation>? revocations = null,
         Func<ulong, IReadOnlyList<ConfidentialRevocationRequest>>? externalRevocations = null)
+    {
+        ArgumentNullException.ThrowIfNull(capability);
+        var rules = SnapshotRules(revocations);
+        byte[] configuration = ReplayConfiguration(capability, quantum, maxEvents, maxInstructions,
+            maxStackCells, maxDepth, rules);
+        PortableTemporalSnapshot? snapshot = null;
+        var result = InvokeLazyCore(capability, quantum, maxEvents, maxInstructions, maxStackCells,
+            maxDepth, rules, externalRevocations, null, value => snapshot = value);
+        return new(result, new ConfidentialReplayReceipt(configuration, snapshot, result));
+    }
+
+    /// <summary>Replay a recorded invocation under freshly issued authority.
+    /// Reopens protected bodies with the current trusted providers and policy;
+    /// no receipt, cached result or journal entry bypasses authorization.</summary>
+    public ConfidentialInvocationResult ReplayLazy(ConfidentialPartitionInvocation capability,
+        ConfidentialReplayReceipt receipt, int quantum = 3, int maxEvents = 100_000,
+        int maxInstructions = 1_000_000, int maxStackCells = 4096, int maxDepth = 128,
+        IEnumerable<ConfidentialRevocation>? revocations = null)
+    {
+        ArgumentNullException.ThrowIfNull(capability);
+        ArgumentNullException.ThrowIfNull(receipt);
+        var rules = SnapshotRules(revocations);
+        byte[] configuration = ReplayConfiguration(capability, quantum, maxEvents, maxInstructions,
+            maxStackCells, maxDepth, rules);
+        if (!CryptographicOperations.FixedTimeEquals(configuration, receipt.Configuration))
+            throw new CryptographicException("Replay invocation configuration mismatch.");
+        PortableTemporalSnapshot? snapshot = null;
+        var result = InvokeLazyCore(capability, quantum, maxEvents, maxInstructions, maxStackCells,
+            maxDepth, rules, null, receipt.Journal, value => snapshot = value);
+        if (!(snapshot?.Journal ?? Array.Empty<PortableJournalEntry>()).SequenceEqual(receipt.Journal) ||
+            !CryptographicOperations.FixedTimeEquals(ConfidentialReplayReceipt.Digest(snapshot, result), receipt.OutcomeDigest))
+            throw new CryptographicException("Replay journal or semantic outcome mismatch.");
+        return result;
+    }
+
+    private static ConfidentialRevocation[] SnapshotRules(IEnumerable<ConfidentialRevocation>? revocations)
+    {
+        var rules = revocations?.Take(4097).ToArray() ?? [];
+        if (rules.Length > 4096) throw new CryptographicException("Excessive revocation schedule.");
+        return rules;
+    }
+
+    private byte[] ReplayConfiguration(ConfidentialPartitionInvocation capability, int quantum,
+        int maxEvents, int maxInstructions, int maxStackCells, int maxDepth, ConfidentialRevocation[] rules)
+    {
+        if (!ReferenceEquals(capability.Issuer, this))
+            throw new CryptographicException("Unknown partition invocation issuer.");
+        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
+        {
+            Domain = "UBYTEC-CONFIDENTIAL-LAZY-REPLAY-V0",
+            Artifact = pin, Link = PortableCodeObject.ContextDigest(link),
+            capability.Entry, capability.ProtectedEntry,
+            Grants = capability.Grants.OrderBy(x => x.CallerId).ThenBy(x => x.InstructionOrdinal).ThenBy(x => x.TargetId).ToArray(),
+            Revocations = rules.OrderBy(x => x.DeclarationId).ThenBy(x => x.EffectiveRound).ThenBy(x => x.Kind).ToArray(),
+            quantum, maxEvents, maxInstructions, maxStackCells, maxDepth
+        });
+        try { return SHA256.HashData(bytes); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    private ConfidentialInvocationResult InvokeLazyCore(ConfidentialPartitionInvocation capability,
+        int quantum, int maxEvents, int maxInstructions, int maxStackCells, int maxDepth,
+        ConfidentialRevocation[] rules,
+        Func<ulong, IReadOnlyList<ConfidentialRevocationRequest>>? externalRevocations,
+        IReadOnlyList<PortableJournalEntry>? replayJournal, Action<PortableTemporalSnapshot?>? capture)
     {
         ArgumentNullException.ThrowIfNull(capability);
         if (!ReferenceEquals(capability.Issuer, this) || !capability.Consume())
             throw new CryptographicException("Unknown or consumed partition invocation.");
         if (quantum <= 0 || maxEvents <= 0 || maxInstructions <= 0 || maxStackCells <= 0 || maxDepth <= 0)
             throw new ArgumentOutOfRangeException(nameof(quantum));
-        var rules = revocations?.Take(4097).ToArray() ?? [];
-        if (rules.Length > 4096) throw new CryptographicException("Excessive revocation schedule.");
+        if (externalRevocations is not null && replayJournal is not null)
+            throw new InvalidOperationException("Live authority input and replay are mutually exclusive.");
         var protectedSlots = package.ProtectedSlots.ToHashSet();
         return ConfidentialEntityPartitioner.WithSelectedImage(package, pin, link, directory,
             _ => Array.Empty<ConfidentialEntitySelection>(), (image, catalog, _) =>
@@ -104,9 +181,26 @@ public sealed class ConfidentialPartitionSupervisor
             var schedule = new ConfidentialRevocationSchedule(rules, slots, protectedSlots);
             if (schedule.BlocksActivation(entry, 0, false))
                 return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Revoked, null);
-            int externalCount = 0;
+            int externalCount = 0, replayCursor = 0;
             IReadOnlyList<(uint Slot, ConfidentialRevocationKind Kind)> Poll(ulong round)
             {
+                if (replayJournal is not null)
+                {
+                    var replayBatch = new List<(uint, ConfidentialRevocationKind)>();
+                    while (replayCursor < replayJournal.Count)
+                    {
+                        var recorded = replayJournal[replayCursor];
+                        if (recorded.Round > round) break;
+                        if (recorded.Round != round || recorded.Ordinal != (ulong)replayCursor + 1 ||
+                            recorded.Kind != PortableAdmissionKind.RevokeConfidential)
+                            throw new CryptographicException("Invalid replay journal order or kind.");
+                        var request = ConfidentialRevocationSchedule.Decode(recorded.Value);
+                        if (!protectedSlots.Contains(request.Slot))
+                            throw new CryptographicException("Replay target is not protected.");
+                        replayBatch.Add(request); replayCursor++;
+                    }
+                    return replayBatch.AsReadOnly();
+                }
                 var requests = externalRevocations!(round)
                     ?? throw new CryptographicException("Missing revocation batch.");
                 if (requests.Count > 4096 - externalCount)
@@ -131,7 +225,10 @@ public sealed class ConfidentialPartitionSupervisor
                     sites.Contains(new(caller, ordinal, target)),
                 protectedSlots, slot => ConfidentialEntityPartitioner.OpenResidentImage(package, image,
                     slot, link, entityPolicy(catalog[(int)slot].Interface.DeclarationId)), schedule,
-                externalRevocations is null ? null : Poll);
+                externalRevocations is null && replayJournal is null ? null : Poll);
+            if (replayJournal is not null && replayCursor != replayJournal.Count)
+                throw new CryptographicException("Replay has unused authority inputs.");
+            capture?.Invoke(result.SemanticState);
             if (result.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Revoked))
                 return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Revoked, null);
             return result.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Trap)
