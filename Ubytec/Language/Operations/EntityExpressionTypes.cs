@@ -15,7 +15,7 @@ internal sealed class EntityExpressionTypes(
     Func<string, EntityType>? literalType = null,
     Func<EntityType, string, EntityType>? memberContent = null,
     Func<EntityType, EntityType, EntityType>? indexContent = null,
-    Func<string, EntityCallableSignature>? callable = null,
+    Func<string, EntityExpressionTypes.EntityCallableSignature>? callable = null,
     Func<EntityType.Ordinary, EntityType.Ordinary, bool>? canAssignOrdinary = null)
 {
     internal sealed record EntityCallableSignature(IReadOnlyList<EntityType> Arguments, EntityType Result);
