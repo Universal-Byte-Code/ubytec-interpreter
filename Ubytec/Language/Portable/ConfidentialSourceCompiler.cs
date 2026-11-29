@@ -59,6 +59,45 @@ public sealed class ConfidentialCallableInterface
     internal static bool Allowed(PrimitiveType type, bool allowVoid) =>
         type == PrimitiveType.Void ? allowVoid : FunctionCode.IsCellType(new UType(type));
 
+    internal static ConfidentialCallableInterface DecodeCanonical(ReadOnlySpan<byte> bytes)
+    {
+        var reader = new InterfaceReader(bytes);
+        if (!reader.Take("UBYTEC-SECRET-CALLABLE-INTERFACE-V0\0"u8.Length)
+            .SequenceEqual("UBYTEC-SECRET-CALLABLE-INTERFACE-V0\0"u8))
+            throw new InvalidDataException("Invalid callable interface domain.");
+        string authority = reader.Name(), module = reader.Name(), version = reader.Name(), name = reader.Name();
+        string id = Encoding.ASCII.GetString(reader.Take(32));
+        if (!Guid.TryParseExact(id, "N", out Guid uuid))
+            throw new InvalidDataException("Invalid callable declaration ID.");
+        var kind = (ConfidentialCallableKind)reader.Take(1)[0];
+        var result = (PrimitiveType)reader.Take(1)[0];
+        uint count = reader.U32();
+        if (count > 1024) throw new InvalidDataException("Excessive callable parameters.");
+        var args = reader.Take((int)count).ToArray().Select(x => (PrimitiveType)x);
+        var value = new ConfidentialCallableInterface(authority, module, version, uuid, name, kind, result, args);
+        if (!reader.End || !bytes.SequenceEqual(value.canonical))
+            throw new InvalidDataException("Noncanonical callable interface.");
+        return value;
+    }
+
+    private ref struct InterfaceReader(ReadOnlySpan<byte> data)
+    {
+        private ReadOnlySpan<byte> rest = data;
+        internal bool End => rest.IsEmpty;
+        internal ReadOnlySpan<byte> Take(int length)
+        {
+            if (length < 0 || length > rest.Length) throw new InvalidDataException("Truncated callable interface.");
+            var value = rest[..length]; rest = rest[length..]; return value;
+        }
+        internal uint U32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
+        internal string Name()
+        {
+            uint length = U32();
+            if (length is 0 or > 4096) throw new InvalidDataException("Invalid callable name frame.");
+            return new UTF8Encoding(false, true).GetString(Take((int)length));
+        }
+    }
+
     public byte[] ExportCanonical() => canonical.ToArray();
     public byte[] ExportDigest() => SHA256.HashData(canonical);
 }

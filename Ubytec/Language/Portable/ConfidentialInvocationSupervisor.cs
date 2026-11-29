@@ -13,16 +13,18 @@ public sealed record ConfidentialInvocationResult(ConfidentialInvocationStatus S
 public sealed class ConfidentialInvocationCapability
 {
     internal ConfidentialInvocationCapability(ConfidentialInvocationSupervisor issuer, uint entry,
-        IEnumerable<ConfidentialCallSite> sites)
+        IEnumerable<ConfidentialCallSite> sites, ConfidentialProtectedCallGrant[] protectedGrants)
     {
         Issuer = issuer;
         Entry = entry;
         Sites = new HashSet<ConfidentialCallSite>(sites);
+        ProtectedGrants = Array.AsReadOnly(protectedGrants.ToArray());
     }
 
     internal ConfidentialInvocationSupervisor Issuer { get; }
     internal uint Entry { get; }
     private HashSet<ConfidentialCallSite> Sites { get; }
+    internal IReadOnlyList<ConfidentialProtectedCallGrant> ProtectedGrants { get; }
     private int spent;
     internal bool Allows(ConfidentialCallSite site) => Sites.Contains(site);
     internal bool TryConsume() => Interlocked.Exchange(ref spent, 1) == 0;
@@ -31,8 +33,8 @@ public sealed class ConfidentialInvocationCapability
 /// <summary>Trusted host reference supervisor. Keep this instance, its providers,
 /// authorizer and Issue method outside guest authority. This is not a TEE, process
 /// sandbox or remote API. Only results/status are returned, never trace or code.
-/// Each capability binds a single public root and exact clear-to-secret call sites;
-/// protected-origin calls to protected slots are denied in this first profile.</summary>
+/// Each capability binds a single public root and exact clear-to-secret or
+/// explicitly selected private-origin protected call sites.</summary>
 public sealed class ConfidentialInvocationSupervisor
 {
     private readonly ConfidentialMixedModule module;
@@ -69,7 +71,8 @@ public sealed class ConfidentialInvocationSupervisor
     /// entry. Only public zero-argument roots are supported by the temporal reference.
     /// Permission to enter a protected root is a separate affirmative decision.</summary>
     public ConfidentialInvocationCapability Issue(uint entrySlot, IEnumerable<ConfidentialCallSite> allowedSites,
-        bool allowProtectedEntry = false)
+        bool allowProtectedEntry = false,
+        IEnumerable<ConfidentialProtectedCallGrant>? protectedGrants = null)
     {
         ArgumentNullException.ThrowIfNull(allowedSites);
         var entry = module.PublicEntries.SingleOrDefault(x => x.Slot == entrySlot);
@@ -81,7 +84,11 @@ public sealed class ConfidentialInvocationSupervisor
             sites.Distinct().Count() != sites.Length ||
             sites.Any(site => !module.BoundaryCalls.Contains(site)))
             throw new CryptographicException("Grant contains an unknown or duplicate boundary call site.");
-        return new(this, entrySlot, sites);
+        var privateGrants = protectedGrants?.Take(1_000_001).ToArray() ?? [];
+        if (privateGrants.Length > 1_000_000 || privateGrants.Distinct().Count() != privateGrants.Length)
+            throw new CryptographicException("Invalid private-origin invocation grants.");
+        // Private grants are resolved only after authenticated opening, never against guest claims.
+        return new(this, entrySlot, sites, privateGrants);
     }
 
     /// <summary>Consume on attempt, including failed open or execution. The immutable
@@ -99,12 +106,20 @@ public sealed class ConfidentialInvocationSupervisor
             throw new ArgumentOutOfRangeException(nameof(quantum));
 
         return ConfidentialMixedModuleCompiler.WithVerifiedImage(module, artifactPin, link, profile,
-            device, authority, deviceProvider, authorityProvider, authorizeOpen, image =>
+            device, authority, deviceProvider, authorityProvider, authorizeOpen, (image, catalog) =>
             {
+                var privateSites = new HashSet<ConfidentialCallSite>();
+                foreach (var grant in capability.ProtectedGrants)
+                {
+                    if (!catalog.ProtectedCalls.TryGetValue(grant, out var site))
+                        throw new CryptographicException("Unknown protected invocation grant.");
+                    privateSites.Add(site);
+                }
                 var outcome = PortableTemporalScalarReference.RunCore(image, [capability.Entry],
                     quantum, maxEvents, maxInstructions, false, maxStackCells, maxDepth,
                     PortableExecutionProfile.DirectOnly, (caller, ordinal, target) =>
-                        !module.IsProtected(target) || capability.Allows(new(caller, ordinal, target)));
+                        !module.IsProtected(target) || capability.Allows(new(caller, ordinal, target)) ||
+                        privateSites.Contains(new(caller, ordinal, target)));
                 if (outcome.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Trap))
                     return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Trapped, null);
                 return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, outcome.Results[0]);

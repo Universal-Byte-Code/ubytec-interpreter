@@ -30,6 +30,34 @@ public class ConfidentialInvocationTests
         }
         """;
     [Fact]
+    public void PrivateOriginCallRequiresExactSemanticGrant()
+    {
+        using var device = MlKem768SoftwareKey.Generate();
+        using var authority = MlKem768SoftwareKey.Generate();
+        var link = ExtensionOpcodeLinker.Link(Registry, [Manifest]);
+        const ConfidentialProtectionProfile profile = ConfidentialProtectionProfile.SoftwareDual;
+        string source = Source.Replace("push 42", "call Leaf").Replace(
+            "    private secret func HiddenCalculation", "    private secret func Leaf() -> t_int64 {\n push 42\n return\n }\n    private secret func HiddenCalculation");
+        var declarations = Ubytec.Language.AST.SourceCompiler.ParseReferenceDeclarations(source);
+        Guid caller = declarations.Functions.Single(x => x.Name == "HiddenCalculation").ID;
+        Guid target = declarations.Functions.Single(x => x.Name == "Leaf").ID;
+        var module = ConfidentialMixedModuleCompiler.Compile(source, "vendor", link, profile,
+            device.Recipient, authority.Recipient, new MlKem768Encapsulator());
+        Assert.Single(module.PublicEntries);
+        var site = Assert.Single(module.BoundaryCalls);
+        var host = new ConfidentialInvocationSupervisor(module, module.ExportDigest(), link, profile,
+            device.Recipient, authority.Recipient, device, authority, (_, _) => true);
+        Assert.Equal(ConfidentialInvocationStatus.Trapped, host.Invoke(host.Issue(0, [site])).Status);
+        var grant = new ConfidentialProtectedCallGrant(caller, 0, target);
+        Assert.Throws<CryptographicException>(() => host.Invoke(host.Issue(0, [site],
+            protectedGrants: [grant with { InstructionOrdinal = 99 }])));
+        Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+            host.Invoke(host.Issue(0, [site], protectedGrants: [grant])));
+        Assert.DoesNotContain("HiddenCalculation", System.Text.Encoding.UTF8.GetString(module.ExportManifest()));
+        Assert.DoesNotContain("Leaf", System.Text.Encoding.UTF8.GetString(module.ExportManifest()));
+    }
+
+    [Fact]
     public void InvocationRequiresExactSiteGrantAndCannotBeReplayedOrTransferred()
     {
         using var device = MlKem768SoftwareKey.Generate();

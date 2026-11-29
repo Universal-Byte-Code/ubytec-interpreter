@@ -13,6 +13,15 @@ namespace Ubytec.Language.Portable;
 public sealed record ConfidentialPublicEntry(uint Slot, ConfidentialCallableInterface Interface);
 public readonly record struct ConfidentialCallSite(uint CallerSlot, uint InstructionOrdinal, uint TargetSlot);
 
+/// <summary>Exact private-origin call grant expressed in semantic declaration identities,
+/// not a guest-visible address. Only trusted host policy may issue these grants.</summary>
+public readonly record struct ConfidentialProtectedCallGrant(Guid CallerId, uint InstructionOrdinal, Guid TargetId);
+
+internal sealed record ConfidentialCatalogEntry(ConfidentialCallableInterface Interface, TypeModifiers Modifiers);
+internal sealed record ConfidentialVerifiedCatalog(
+    IReadOnlyList<ConfidentialCatalogEntry> Entries,
+    IReadOnlyDictionary<ConfidentialProtectedCallGrant, ConfidentialCallSite> ProtectedCalls);
+
 /// <summary>Non-executable mixed-module projection. Clear code is in module coordinates;
 /// private tables and secret bodies share one explicitly selected protection group.
 /// No invocation authority is conveyed by a slot or call site.</summary>
@@ -72,6 +81,7 @@ public static class ConfidentialMixedModuleCompiler
 
         var entries = new List<ConfidentialPublicEntry>();
         var flags = new List<TypeModifiers>();
+        var catalog = new List<ConfidentialCatalogEntry>();
         var functions = new List<Func>();
         var actions = new List<Action>();
         void Declare(string name, Guid id, TypeModifiers modifiers, Argument[] args, UType result,
@@ -87,9 +97,11 @@ public static class ConfidentialMixedModuleCompiler
                 throw new NotSupportedException("Mixed confidential v0 supports public clear and scalar secret top-level callables only.");
             uint slot = (uint)flags.Count;
             flags.Add(modifiers);
+            var signature = new ConfidentialCallableInterface(authority, module.Name, module.Version, id, name,
+                kind, result.Type, args.Select(a => a.Type.Type));
+            catalog.Add(new(signature, modifiers));
             if (visibility == TypeModifiers.Public)
-                entries.Add(new(slot, new(authority, module.Name, module.Version, id, name, kind,
-                    result.Type, args.Select(a => a.Type.Type))));
+                entries.Add(new(slot, signature));
         }
 
         foreach (var f in module.Functions)
@@ -141,7 +153,13 @@ public static class ConfidentialMixedModuleCompiler
             objectBytes = PortableCodeObject.Encode(hidden, link);
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
-            writer.Write("UBCG"u8); writer.Write(0u);
+            writer.Write("UBCG"u8); writer.Write(1u);
+            writer.Write((uint)catalog.Count);
+            foreach (var entry in catalog)
+            {
+                writer.Write((uint)entry.Modifiers);
+                Frame(writer, entry.Interface.ExportCanonical());
+            }
             foreach (ushort kind in Tables) Frame(writer, privateTables[kind]);
             Frame(writer, objectBytes); writer.Flush();
             if (stream.Length > PortableConfidentialEnvelope.MaxPayloadBytes)
@@ -170,7 +188,7 @@ public static class ConfidentialMixedModuleCompiler
         Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> authorize)
     {
         _ = WithVerifiedImage(module, expectedDigest, link, profile, device, authority, deviceProvider,
-            authorityProvider, authorize, _ => true);
+            authorityProvider, authorize, (_, _) => true);
     }
 
     // Trusted host only. The image is ephemeral and must not escape the callback.
@@ -179,7 +197,7 @@ public static class ConfidentialMixedModuleCompiler
         ConfidentialRecipient authority, IConfidentialKemDecapsulator deviceProvider,
         IConfidentialKemDecapsulator authorityProvider,
         Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> authorize,
-        Func<byte[], T> useVerifiedImage)
+        Func<byte[], ConfidentialVerifiedCatalog, T> useVerifiedImage)
     {
         if (expectedDigest.Length != 32 ||
             !CryptographicOperations.FixedTimeEquals(expectedDigest, module.ExportDigest()))
@@ -195,8 +213,16 @@ public static class ConfidentialMixedModuleCompiler
         try
         {
             var reader = new Reader(payload);
-            if (!reader.Take(4).SequenceEqual("UBCG"u8) || reader.U32() != 0)
+            if (!reader.Take(4).SequenceEqual("UBCG"u8) || reader.U32() != 1)
                 throw new InvalidDataException("Invalid protected group framing.");
+            if (reader.U32() != (uint)clear.Length)
+                throw new InvalidDataException("Protected catalog count mismatch.");
+            var catalog = new ConfidentialCatalogEntry[clear.Length];
+            for (int i = 0; i < catalog.Length; i++)
+            {
+                var modifiers = (TypeModifiers)reader.U32();
+                catalog[i] = new(ConfidentialCallableInterface.DecodeCanonical(reader.Frame()), modifiers);
+            }
             foreach (ushort kind in Tables) sections.Add(kind, reader.Frame().ToArray());
             var hidden = PortableCodeObject.Decode(reader.Frame(), link);
             bool[] protectedSlots = clear.Select(x => x.Length == 0).ToArray();
@@ -224,23 +250,64 @@ public static class ConfidentialMixedModuleCompiler
             if (executable.Functions.Count != clear.Length || executable.Imports.Count != 0 ||
                 executable.Exports.Count != 0 || executable.Contexts.ParentFunctionIndices.Any(x => x != PortableContextTable.NoIndex))
                 throw new InvalidDataException("Invalid mixed callable topology.");
-            foreach (var entry in module.PublicEntries)
+            var publicEntries = module.PublicEntries.ToDictionary(x => x.Slot);
+            var origin = catalog[0].Interface;
+            var ids = new HashSet<Guid>();
+            var names = new HashSet<string>(StringComparer.Ordinal);
+            int publicCount = 0;
+            for (int slot = 0; slot < catalog.Length; slot++)
             {
-                var fn = executable.Functions[(int)entry.Slot];
+                var entry = catalog[slot];
+                var signature = entry.Interface;
+                var visibility = entry.Modifiers & DeclarationModifiers.Visibility;
+                bool secret = (entry.Modifiers & TypeModifiers.Secret) != 0;
+                if ((entry.Modifiers & ~(DeclarationModifiers.Visibility | TypeModifiers.Secret)) != 0 ||
+                    visibility is not (TypeModifiers.Public or TypeModifiers.Private or TypeModifiers.Internal or TypeModifiers.Protected or TypeModifiers.None) ||
+                    secret != protectedSlots[slot] || !secret && visibility != TypeModifiers.Public ||
+                    signature.Authority != origin.Authority || signature.Module != origin.Module ||
+                    signature.Version != origin.Version || !ids.Add(signature.DeclarationId) || !names.Add(signature.Name))
+                    throw new InvalidDataException("Invalid protected declaration catalog.");
+                if (visibility == TypeModifiers.Public)
+                {
+                    publicCount++;
+                    if (!publicEntries.TryGetValue((uint)slot, out var published) ||
+                        !published.Interface.ExportCanonical().AsSpan().SequenceEqual(signature.ExportCanonical()))
+                        throw new InvalidDataException("Protected catalog public entry mismatch.");
+                }
+                var fn = executable.Functions[slot];
                 bool Matches(uint index, PrimitiveType primitive)
                 {
                     var t = executable.Types[(int)index];
                     return t.Primitive == primitive && t.Modifiers == TypeModifiers.None &&
                         t.FixedArraySize == 1 && t.NameStringIndex is null;
                 }
-                if (!Matches(fn.ReturnTypeIndex, entry.Interface.ReturnType) ||
-                    fn.ArgumentTypeIndices.Count != entry.Interface.Arguments.Count ||
-                    fn.ArgumentTypeIndices.Where((x, i) => !Matches(x, entry.Interface.Arguments[i])).Any())
-                    throw new InvalidDataException("Mixed public signature mismatch.");
+                if (!Matches(fn.ReturnTypeIndex, signature.ReturnType) ||
+                    fn.ArgumentTypeIndices.Count != signature.Arguments.Count ||
+                    fn.ArgumentTypeIndices.Where((x, i) => !Matches(x, signature.Arguments[i])).Any())
+                    throw new InvalidDataException("Mixed declaration signature mismatch.");
             }
-            if (!module.BoundaryCalls.SequenceEqual(BoundarySites(executable, protectedSlots)))
-                throw new InvalidDataException("Mixed boundary call plan mismatch.");
-            return useVerifiedImage(image);
+            if (publicCount != publicEntries.Count ||
+                !module.BoundaryCalls.SequenceEqual(BoundarySites(executable, protectedSlots)))
+                throw new InvalidDataException("Mixed public entry or boundary call plan mismatch.");
+            var privateSites = new Dictionary<ConfidentialProtectedCallGrant, ConfidentialCallSite>();
+            for (int caller = 0; caller < catalog.Length; caller++)
+            {
+                var ops = executable.Functions[caller].Instructions;
+                for (int ordinal = 0; ordinal < ops.Count; ordinal++)
+                {
+                    if (ops[ordinal] is not PortableCallInstruction call) continue;
+                    if (call.TargetKind != PortableCallTargetKind.LocalFunction ||
+                        ContextualAccess.EvaluateVisibility(catalog[(int)call.TargetIndex].Modifiers,
+                            new(SameModule: true, SameOwner: true)) != ContextAccessDecision.Allowed)
+                        throw new InvalidDataException("Inaccessible protected declaration target.");
+                    if (protectedSlots[caller] && protectedSlots[(int)call.TargetIndex])
+                        privateSites.Add(new(catalog[caller].Interface.DeclarationId, (uint)ordinal,
+                            catalog[(int)call.TargetIndex].Interface.DeclarationId),
+                            new((uint)caller, (uint)ordinal, call.TargetIndex));
+                }
+            }
+            return useVerifiedImage(image, new(Array.AsReadOnly(catalog),
+                new System.Collections.ObjectModel.ReadOnlyDictionary<ConfidentialProtectedCallGrant, ConfidentialCallSite>(privateSites)));
         }
         finally
         {
