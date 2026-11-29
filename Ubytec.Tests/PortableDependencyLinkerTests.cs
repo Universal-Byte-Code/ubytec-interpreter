@@ -71,7 +71,7 @@ public class PortableDependencyLinkerTests
         Assert.Null(unresolved.Provider);
         Assert.Throws<InvalidDataException>(() => PortableDependencyLinker.Link([new("client", client)], true));
         Assert.Throws<InvalidDataException>(() => PortableDependencyLinker.Link(
-            [new("client", client), new("math", Provider("t_int32"))]));
+            [new("client", client), new("math", Provider("t_uint64"))]));
         Assert.Throws<InvalidDataException>(() => PortableDependencyLinker.Link(
             [new("client", client), new("math", Provider(symbol: "Other"))]));
     }
