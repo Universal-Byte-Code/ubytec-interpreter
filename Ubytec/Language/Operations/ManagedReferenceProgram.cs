@@ -326,7 +326,6 @@ internal sealed class ManagedReferenceProgram
         internal PortableActivationId LiveActivation => Activation
             ?? throw Invalid("Activation has not entered.");
         internal readonly Dictionary<Id, EntityAccess> Rights = [];
-        internal EntityEvaluation<Id, CellValue> Evaluator = null!;
         internal EntityEvaluation<Id, CellValue>.Continuation? Pending;
         internal Id IdAt(int index) => Owned.TryGetValue(index, out var id)
             ? id : throw Invalid("Binding has no live scope instance.");
@@ -366,12 +365,54 @@ internal sealed class ManagedReferenceProgram
                 value => EntityType.Of(value.Type));
         }
 
-        internal RuntimeTurnDecision Prepare() => execution.PlanTurn<Plan>(frame => frame,
-            frame => new(frame.Pending is null && frame.Pc < frame.Plan.Body.Length
-                ? frame.Plan.Flow.Regions(frame.Pc) : null));
+        internal sealed record PreparedTurn(RuntimeTurnDecision Decision, bool Statement = false,
+            int ExpressionSteps = 0, EntityEvaluation<Id, CellValue>.Continuation? Pending = null,
+            EntityBindingStorage<Id, CellValue>.PreparedUpdate? Bindings = null,
+            RuntimePreparedFrame<Operand>? Workspace = null, bool Returning = false, Operand? Result = null,
+            SyntaxException? Error = null);
 
-        internal void Turn(PortableTurnKey key, RuntimeTurnDecision decision)
+        internal PreparedTurn Prepare()
         {
+            var decision = execution.PlanTurn<Plan>(frame => frame,
+                frame => new(frame.Pending is null && frame.Pc < frame.Plan.Body.Length
+                    ? frame.Plan.Flow.Regions(frame.Pc) : null));
+            if (decision.Kind != RuntimeTurnKind.Execute || fuel <= 0)
+                return new(decision);
+            var frame = frames.Peek();
+            // Invocation admission is an identity boundary, not evaluation.
+            if (frame.Pending?.PendingCall is not null) return new(decision);
+            bool statement = frame.Pending is null && frame.Pc < frame.Plan.Body.Length;
+            try
+            {
+                if (frame.Pc >= frame.Plan.Body.Length) throw Invalid("Missing return.");
+                var bindings = storage.PrepareUpdate();
+                var evaluator = CreateEvaluator(frame, bindings);
+                var instruction = frame.Plan.Core[frame.Pc];
+                if (frame.Pending is null && instruction.Expression is { } expression)
+                    return new(decision, Statement: true, Pending: evaluator.Begin(expression));
+                var pending = frame.Pending?.Fork();
+                int steps = pending?.Advance(evaluator, quantum) ?? 0;
+                if (pending is { Complete: false })
+                    return new(decision, ExpressionSteps: steps, Pending: pending, Bindings: bindings);
+                var workspace = frame.OpenWorkspace();
+                var prepared = PrepareStatement(frame, workspace, evaluator, bindings,
+                    pending is null ? instruction.Initial : pending.Result);
+                return new(decision, statement, steps, Bindings: bindings,
+                    Workspace: workspace.Seal(prepared.Returning ? frame.Pc : prepared.NextPc),
+                    Returning: prepared.Returning, Result: prepared.Result);
+            }
+            catch (SyntaxException error)
+            {
+                // Failed proposals expose neither the copied continuation nor
+                // their private binding writes. Retain statement admission
+                // ordering for the separate source fault boundary.
+                return new(decision, Statement: statement, Error: error);
+            }
+        }
+
+        internal void Turn(PortableTurnKey key, PreparedTurn proposal)
+        {
+            var decision = proposal.Decision;
             if (decision.Kind == RuntimeTurnKind.Fault)
             {
                 coordinator.RecordSourceFault(key);
@@ -430,33 +471,29 @@ internal sealed class ManagedReferenceProgram
                 }
                 if (decision.Kind != RuntimeTurnKind.Execute)
                     throw Invalid("Unexpected source execution boundary.");
-                if (frame.Pending is { } pending)
+                if (frame.Pending is { PendingCall: { } request } pending)
                 {
-                    if (pending.PendingCall is { } request)
-                    {
-                        frame.ReturnContinuation.RequireAvailable();
-                        Enter(key, new RuntimeCall<Plan, Operand>(program.Find(request.Function), request.Arguments));
-                        frame.ReturnContinuation.Suspend(
-                            result => pending.Resume(result!),
-                            result =>
-                            {
-                                if (result is null || pending.PendingCall is null)
-                                    throw Invalid("Expression call requires one result.");
-                            });
-                        return;
-                    }
-                    var prepared = pending.Fork();
-                    int steps = 0;
-                    storage.RunUpdate(() =>
-                    {
-                        steps = prepared.Advance(frame.Evaluator, quantum);
-                        if (prepared.Complete) ApplyStatement(frame, prepared.Result);
-                    });
-                    frame.Pending = prepared.Complete ? null : prepared;
-                    coordinator.RecordSourceExpression(key, frame.LiveActivation, steps);
+                    frame.ReturnContinuation.RequireAvailable();
+                    Enter(key, new RuntimeCall<Plan, Operand>(program.Find(request.Function), request.Arguments));
+                    frame.ReturnContinuation.Suspend(
+                        result => pending.Resume(result!),
+                        result =>
+                        {
+                            if (result is null || pending.PendingCall is null)
+                                throw Invalid("Expression call requires one result.");
+                        });
                     return;
                 }
-                storage.RunUpdate(() => Step(key, frame));
+                if (proposal.Statement)
+                    coordinator.AdmitSourceStatement(key, frame.LiveActivation, frame.Pc);
+                if (proposal.Error is { } error) throw error;
+                proposal.Bindings?.Validate(storage);
+                if (proposal.Workspace is { } workspace) frame.CommitWorkspace(workspace);
+                proposal.Bindings?.Commit(storage);
+                if (proposal.Returning) frame.RequestReturn(proposal.Result);
+                frame.Pending = proposal.Pending;
+                if (!proposal.Statement)
+                    coordinator.RecordSourceExpression(key, frame.LiveActivation, proposal.ExpressionSteps);
             }
             catch (SyntaxException error)
             {
@@ -521,15 +558,17 @@ internal sealed class ManagedReferenceProgram
             };
             if (execution.Phase == RuntimeExecutionPhase.Pending) execution.Start(frame, maxDepth);
             else frames.Enter(frame, maxDepth);
-            frame.Evaluator = new EntityEvaluation<Id, CellValue>(
-                name => frame.IdAt(VisibleBinding(plan, name, frame.Pc)),
-                id => storage.Read(id, frame.Access),
-                (id, value) => storage.Write(id, value, frame.Access),
+        }
+
+        private static EntityEvaluation<Id, CellValue> CreateEvaluator(Frame frame,
+            EntityBindingStorage<Id, CellValue>.PreparedUpdate bindings) => new(
+                name => frame.IdAt(VisibleBinding(frame.Plan, name, frame.Pc)),
+                id => bindings.Read(id, frame.Access),
+                (id, value) => bindings.Write(id, value, frame.Access),
                 text => ((Operand.Value)Literal(text)).Content,
                 b => new CellValue(PrimitiveType.Bool, b ? 1 : 0),
                 (a, b) => a == b, (a, b) => a == b,
                 unary: Unary, binary: Binary, truth: value => value.Bits != 0);
-        }
 
         private void Close(PortableTurnKey key, Frame frame, bool aborted, Operand? returned = null)
         {
@@ -538,38 +577,23 @@ internal sealed class ManagedReferenceProgram
                 caller => caller, () => execution.Complete(returned));
         }
 
-        private void Step(PortableTurnKey key, Frame frame)
-        {
-            int pc = frame.Pc;
-            if (pc >= frame.Plan.Body.Length) throw Invalid("Missing return.");
-            coordinator.AdmitSourceStatement(key, frame.LiveActivation, pc);
-            var instruction = frame.Plan.Core[pc];
-            if (instruction.Expression is { } expression)
-                frame.Pending = frame.Evaluator.Begin(expression);
-            else
-                ApplyStatement(frame, instruction.Initial);
-        }
-
-        // The continuation's destination is the current admitted statement,
-        // not a closure over the frame, storage or mutable operand stack.
-        private void ApplyStatement(Frame frame, Operand? operand)
+        private static RuntimeInstructionResult<Operand> PrepareStatement(Frame frame,
+            RuntimeInstructionWorkspace<Operand> workspace, EntityEvaluation<Id, CellValue> evaluator,
+            EntityBindingStorage<Id, CellValue>.PreparedUpdate bindings, Operand? operand)
         {
             int pc = frame.Pc;
             var operation = frame.Plan.Core[pc].Operation;
-            var workspace = frame.OpenWorkspace();
-            var prepared = workspace.Execute(operation, pc + 1,
+            return workspace.Execute(operation, pc + 1,
                 input: operand is null ? null : () => operand,
-                read: () => frame.Evaluator.Load(operand!),
+                read: () => evaluator.Load(operand!),
                 write: value =>
                 {
                     if (operation.Kind == CoreInstructionKind.Initialize)
-                        storage.Initialize(frame.IdAt(operation.Argument), value);
-                    else _ = frame.Evaluator.Store(operand!, value);
+                        bindings.Initialize(frame.IdAt(operation.Argument), value);
+                    else _ = evaluator.Store(operand!, value);
                 },
                 truth: predicate => predicate is Operand.Value value
                     ? value.Content.Bits != 0 : throw Invalid("Predicate requires an ordinary value."));
-            frame.CommitWorkspace(workspace.Seal(prepared.Returning ? pc : prepared.NextPc));
-            if (prepared.Returning) frame.RequestReturn(prepared.Result);
         }
 
     }

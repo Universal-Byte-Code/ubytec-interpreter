@@ -61,14 +61,15 @@ public class EntityBindingStorageTests
             _ => throw new InvalidOperationException()
         };
 
-        internal EntityEvaluation<Id, CellValue> Evaluator => new(
-            Resolve, id => Storage.Read(id, Access), (id, value) => Storage.Write(id, value, Access),
+        internal EntityEvaluation<Id, CellValue> Evaluator(EntityBindingStorage<Id, CellValue>.PreparedUpdate? update = null) => new(
+            Resolve, id => update is null ? Storage.Read(id, Access) : update.Read(id, Access),
+            (id, value) => update is null ? Storage.Write(id, value, Access) : update.Write(id, value, Access),
             text => new CellValue(PrimitiveType.Int64, ScalarLiterals.Cell(text)),
             b => new CellValue(PrimitiveType.Bool, b ? 1 : 0),
             (left, right) => left == right, (left, right) => left == right,
             types: new EntityExpressionTypes(name => Storage.Describe(Resolve(name))));
 
-        internal Operand Eval(string text) => Evaluator.Evaluate(
+        internal Operand Eval(string text, EntityBindingStorage<Id, CellValue>.PreparedUpdate? update = null) => Evaluator(update).Evaluate(
             ScalarExpressions.Parse([new SyntaxToken(text, 1, 0, text.Length, [])]));
     }
 
@@ -133,26 +134,25 @@ public class EntityBindingStorageTests
     }
 
     [Fact]
-    public void ExpressionBindingUpdatesSeeOwnWritesAndDiscardFailedTurns()
+    public void ExpressionBindingUpdatesSeeOwnWritesAndRemainInvisibleUntilCommit()
     {
         var env = new Environment();
-        Assert.Throws<SyntaxException>(() => env.Storage.RunUpdate(() =>
-        {
-            Assert.Equal(Number(50), env.Eval("@ref = 50"));
-            Assert.Equal(Number(50), env.Eval("@x"));
-            env.Storage.Write(env.Readonly, Number(99), env.Access);
-        }));
+        var failed = env.Storage.PrepareUpdate();
+        Assert.Equal(Number(50), env.Eval("@ref = 50", failed));
+        Assert.Equal(Number(50), env.Eval("@x", failed));
         Assert.Equal(Number(42), env.Eval("@x"));
-        env.Storage.RunUpdate(() =>
-        {
-            env.Eval("@ref = 60");
-            Assert.Equal(Number(60), env.Eval("@x"));
-            env.Eval("ref = y");
-            Assert.Equal(Number(42), env.Eval("@@ref"));
-            Assert.Throws<InvalidOperationException>(() => env.Storage.RunUpdate(() => { }));
-        });
+        Assert.Throws<SyntaxException>(() => failed.Write(env.Readonly, Number(99), env.Access));
+        var success = env.Storage.PrepareUpdate();
+        env.Eval("@ref = 60", success);
+        Assert.Equal(Number(60), env.Eval("@x", success));
+        env.Eval("ref = y", success);
+        Assert.Equal(Number(42), env.Eval("@@ref", success));
+        Assert.Equal(Number(42), env.Eval("@x"));
+        success.Commit(env.Storage);
         Assert.Equal(Number(60), env.Eval("@x"));
         Assert.Equal(Number(42), env.Eval("@@ref"));
+        Assert.Throws<InvalidOperationException>(() => failed.Commit(env.Storage));
+        Assert.Throws<InvalidOperationException>(() => success.Commit(env.Storage));
     }
 
     [Fact]

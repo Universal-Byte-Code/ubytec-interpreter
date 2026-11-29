@@ -19,38 +19,36 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
     where TIdentity : notnull
 {
     private readonly RuntimeBindingBank<TIdentity, EntityType, EntityOperand<TIdentity, TValue>> cells = new();
-    private RuntimeBindingBank<TIdentity, EntityType, EntityOperand<TIdentity, TValue>>.Update? pending;
+    internal PreparedUpdate PrepareUpdate() => new(this);
 
-    // Source expression continuations are still advanced by the authorized
-    // commit adapter. Their binding effects nevertheless use the same private
-    // overlay as wire preparation, including writes through designations.
-    internal void RunUpdate(Action operation)
+    /// <summary>An explicit speculative storage view. It never installs
+    /// itself on the live storage object; only Commit publishes changes.</summary>
+    internal sealed class PreparedUpdate(EntityBindingStorage<TIdentity, TValue> owner)
     {
-        if (pending is not null) throw new InvalidOperationException("Nested binding update.");
-        var update = cells.BeginUpdate();
-        pending = update;
-        try
-        {
-            operation();
-            update.Commit(cells);
-        }
-        finally { pending = null; }
+        private readonly RuntimeBindingBank<TIdentity, EntityType, EntityOperand<TIdentity, TValue>>.Update
+            update = owner.cells.BeginUpdate();
+
+        internal void Initialize(TIdentity id, EntityOperand<TIdentity, TValue> value) =>
+            owner.Initialize(id, value, this);
+        internal EntityOperand<TIdentity, TValue> Read(TIdentity id, Func<TIdentity, EntityAccess> access) =>
+            owner.Read(id, access, this);
+        internal EntityOperand<TIdentity, TValue> Write(TIdentity id, EntityOperand<TIdentity, TValue> value,
+            Func<TIdentity, EntityAccess> access) => owner.Write(id, value, access, this);
+        internal bool TryGet(TIdentity id, out RuntimeBindingCell<EntityType, EntityOperand<TIdentity, TValue>> cell) =>
+            update.TryGet(id, out cell);
+        internal void Set(TIdentity id, EntityOperand<TIdentity, TValue> value) => update.Set(id, value);
+        internal void Validate(EntityBindingStorage<TIdentity, TValue> target) => update.Validate(target.cells);
+        internal void Commit(EntityBindingStorage<TIdentity, TValue> target) => update.Commit(target.cells);
     }
 
-    private void Set(TIdentity id, EntityOperand<TIdentity, TValue> value)
+    private void Set(TIdentity id, EntityOperand<TIdentity, TValue> value, PreparedUpdate? update)
     {
-        if (pending is { } update) update.Set(id, value);
-        else cells.Set(id, value);
-    }
-
-    private void RequireLifetimeBoundary()
-    {
-        if (pending is not null) throw new InvalidOperationException("Lifetime changes require a separate boundary.");
+        if (update is null) cells.Set(id, value);
+        else update.Set(id, value);
     }
 
     internal void Declare(TIdentity id, EntityType content, bool readOnly = false)
     {
-        RequireLifetimeBoundary();
         RequireLive(id);
         ArgumentNullException.ThrowIfNull(content);
         if (!cells.TryDeclare(id, content, readOnly))
@@ -62,30 +60,38 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
 
     /// <summary>Initialize exactly once, including readonly storage. The trusted
     /// environment may declare multiple cells before initializing their references.</summary>
-    internal void Initialize(TIdentity id, EntityOperand<TIdentity, TValue> value)
+    internal void Initialize(TIdentity id, EntityOperand<TIdentity, TValue> value) => Initialize(id, value, null);
+
+    private void Initialize(TIdentity id, EntityOperand<TIdentity, TValue> value, PreparedUpdate? update)
     {
-        var cell = Get(id);
+        var cell = Get(id, update);
         if (cell.Slot.Initialized) throw Invalid("Entity is already initialized.");
-        RequireType(cell, value);
-        Set(id, value);
+        RequireType(cell, value, update);
+        Set(id, value, update);
     }
 
-    internal EntityOperand<TIdentity, TValue> Read(TIdentity id, Func<TIdentity, EntityAccess> access)
+    internal EntityOperand<TIdentity, TValue> Read(TIdentity id, Func<TIdentity, EntityAccess> access) =>
+        Read(id, access, null);
+
+    private EntityOperand<TIdentity, TValue> Read(TIdentity id, Func<TIdentity, EntityAccess> access, PreparedUpdate? update)
     {
-        var cell = Get(id);
+        var cell = Get(id, update);
         RequireAccess(id, access, EntityAccess.Read);
         return cell.Slot.TryRead(out var value) ? value : throw Invalid("Entity is not initialized.");
     }
 
     internal EntityOperand<TIdentity, TValue> Write(TIdentity id, EntityOperand<TIdentity, TValue> value,
-        Func<TIdentity, EntityAccess> access)
+        Func<TIdentity, EntityAccess> access) => Write(id, value, access, null);
+
+    private EntityOperand<TIdentity, TValue> Write(TIdentity id, EntityOperand<TIdentity, TValue> value,
+        Func<TIdentity, EntityAccess> access, PreparedUpdate? update)
     {
-        var cell = Get(id);
+        var cell = Get(id, update);
         RequireAccess(id, access, EntityAccess.Write);
         if (cell.ReadOnly) throw Invalid("Entity is readonly.");
         if (!cell.Slot.Initialized) throw Invalid("Entity is not initialized.");
-        RequireType(cell, value);
-        Set(id, value);
+        RequireType(cell, value, update);
+        Set(id, value, update);
         return value;
     }
 
@@ -93,28 +99,27 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
     /// The identity domain must never reuse retired identities.</summary>
     internal void Retire(TIdentity id)
     {
-        RequireLifetimeBoundary();
         if (isLive(id)) throw Invalid("Cannot retire storage for a live entity.");
         cells.Remove(id);
     }
 
     private void RequireType(RuntimeBindingCell<EntityType, EntityOperand<TIdentity, TValue>> cell,
-        EntityOperand<TIdentity, TValue> value)
+        EntityOperand<TIdentity, TValue> value, PreparedUpdate? update)
     {
         EntityType actual = value switch
         {
             EntityOperand<TIdentity, TValue>.Value ordinary => ordinaryType(ordinary.Content),
-            EntityOperand<TIdentity, TValue>.Designation designation => new EntityType.Designation(Describe(designation.Identity)),
+            EntityOperand<TIdentity, TValue>.Designation designation => new EntityType.Designation(Get(designation.Identity, update).Content),
             _ => throw Invalid("Unknown operand.")
         };
         if (actual != cell.Content)
             throw Invalid("Incompatible stored operand type.");
     }
 
-    private RuntimeBindingCell<EntityType, EntityOperand<TIdentity, TValue>> Get(TIdentity id)
+    private RuntimeBindingCell<EntityType, EntityOperand<TIdentity, TValue>> Get(TIdentity id, PreparedUpdate? update = null)
     {
         RequireLive(id);
-        bool found = pending is { } update ? update.TryGet(id, out var cell) : cells.TryGet(id, out cell);
+        bool found = update is not null ? update.TryGet(id, out var cell) : cells.TryGet(id, out cell);
         return found ? cell : throw Invalid("Entity storage is not declared.");
     }
 
