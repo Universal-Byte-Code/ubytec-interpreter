@@ -178,7 +178,8 @@ public static class PortableCodeObject
 
     private static PortableInstruction DecodeFixed(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.IsEmpty) throw new InvalidDataException("Empty fixed instruction.");
+        if (bytes.IsEmpty || bytes.Length > 11 + 4 * PortableContractBlockInstruction.MaxInputs)
+            throw new InvalidDataException("Invalid fixed instruction length.");
         var decoded = PortableBinaryCodec.DecodeInstructions(bytes);
         if (decoded.Count != 1 ||
             decoded[0] is PortableOperandFreeInstruction free && !PortableCoreWireContract.IsOperandFree(free.OpCode) ||
@@ -212,12 +213,13 @@ public static class PortableCodeObject
 
     private ref struct Reader(ReadOnlySpan<byte> data)
     {
+        private readonly ReadOnlySpan<byte> buffer = data;
         private int offset;
-        public int Remaining => data.Length - offset;
+        public int Remaining => buffer.Length - offset;
         public ReadOnlySpan<byte> Take(int length)
         {
             if (length < 0 || length > Remaining) throw new InvalidDataException("Truncated code object.");
-            var result = data.Slice(offset, length);
+            var result = buffer.Slice(offset, length);
             offset += length;
             return result;
         }
