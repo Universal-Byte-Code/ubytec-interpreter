@@ -1,6 +1,7 @@
 using System.Runtime.InteropServices;
 using System.Buffers.Binary;
 using Ubytec.Language.AST;
+using Ubytec.Language.Operations;
 using Ubytec.Language.Portable;
 using Ubytec.Language.Tools;
 using Xunit;
@@ -31,6 +32,139 @@ public sealed class PortableSelfHostedTemporalTests
         {
             Functions = new[] { function with { Instructions = code } }
         } });
+    }
+
+    private static string DifferentialSource(string body) => $$"""
+        module (name:"differential", version:"0.1", author:"Ubytec")
+        {
+            func Main() -> t_int64
+            {
+                {{body}}
+            }
+        }
+        """;
+
+    private static byte[] DifferentialImage(string sourceText)
+    {
+        var source = SourceCompiler.Compile(sourceText, emitProcessEntryPoint: false);
+        return PortableModuleFormat.Encode(source.Module, contractManifest: null,
+            includeIndexedExecutable: true, portableContracts: source.PortableContracts,
+            executionProfile: PortableExecutionProfile.DirectOnly);
+    }
+
+    [Theory]
+    [InlineData("push 20\npush 22\nadd\nreturn", 42L)]
+    [InlineData("push 20\npush 3\ndiv\npush 7\nmul\nreturn", 42L)]
+    [InlineData("push 1\npush 63\nshl\npush 63\nshr\nreturn", -1L)]
+    [InlineData("push 1\npush 2\npush 3\nrot\nadd\nadd\nreturn", 6L)]
+    [InlineData("t_int64 x 6\nt_int64 y 7\nreturn @x * @y", 42L)]
+    [InlineData("t_int64 x 40\n++x\nx++\nreturn @x", 42L)]
+    [InlineData("if !(0 == 1 && (1 / 0) == 1)\npush 42\nelse\npush 7\nend\nreturn", 42L)]
+    [InlineData("push 3\ndup\nwhile\ndec\ndup\nend\nreturn", 0L)]
+    [InlineData("push 2\nswitch\nbranch 1\npush 7\nend\nbranch 2\npush 42\nend\ndefault\npush 9\nend\nreturn", 42L)]
+    [InlineData("push 42\npush 1\nswitch\nbranch 1\nbreak\nend\nend\nreturn", 42L)]
+    [InlineData("push 100\npush 2\npush 40\nblock checked 9 (t_int64,t_int64) -> t_int16\nadd\nloop\nbreak 9\nend\nend\nblock (t_int16) -> t_int64\nend\nadd\nreturn", 142L)]
+    [InlineData("t_int16 x 65535\nload x\nblock (t_int16) -> t_int64\nend\npush 43\nadd\nreturn", 42L)]
+    [InlineData("t_sbyte x 127\n++x\nload x\nblock (t_sbyte) -> t_int64\nend\nreturn", -128L)]
+    public void CommonScalarProgramsAgreeAcrossFourExecutionPaths(string body, long value)
+    {
+        string source = DifferentialSource(body);
+        byte[] image = DifferentialImage(source);
+        var managed = ManagedReferenceProgram.Compile(source);
+        var native = PortableX64Backend.Compile(image);
+        Assert.Equal(value, Assert.Single(NativeStack.Run(
+            $"call {native.GetFunctionLabel(0)}\npush rax", 1, native.Assembly)));
+        foreach (int quantum in new[] { 1, 4 })
+        {
+            var serial = managed.RunContexts(["Main", "Main"], quantum: quantum);
+            var parallel = managed.RunContexts(["Main", "Main"], quantum: quantum, parallelPreparation: true);
+            Assert.All(serial.Results.Concat(parallel.Results), result =>
+            {
+                Assert.Null(result.Fault);
+                Assert.Equal(value, result.Result!.Bits);
+            });
+            Assert.Equal(serial.Snapshot.Trace, parallel.Snapshot.Trace);
+            var wire = PortableTemporalScalarReference.Run(image, [0, 0], quantum: quantum);
+            var wireParallel = PortableTemporalScalarReference.Run(image, [0, 0], quantum: quantum, parallel: true);
+            Assert.All(wire.Results.Concat(wireParallel.Results), result => Assert.Equal(unchecked((ulong)value), result));
+            ulong[] ledger = RunNative(image, 2, quantum, 512, module: true, capacity: 64);
+            AssertTemporalLedger(wire, ledger, 2, 9);
+            AssertTemporalLedger(wireParallel, ledger, 2, 9);
+        }
+    }
+
+    [Fact]
+    public void ExplicitLoopScopesHaveFreshBalancedIdentitiesInBothManagedProfiles()
+    {
+        string source = DifferentialSource("""
+            t_int64 count 3
+            load count
+            while
+                t_int64 individual 42
+                load count
+                dec
+                dup
+                store count
+            end
+            return @count
+            """);
+        var managed = ManagedReferenceProgram.Compile(source).RunContexts(["Main"]);
+        byte[] image = DifferentialImage(source);
+        var wire = PortableTemporalScalarReference.Run(image, [0], quantum: 2);
+        Assert.Equal(0L, Assert.Single(managed.Results).Result!.Bits);
+        Assert.Equal(0UL, Assert.Single(wire.Results));
+        void Check(IEnumerable<PortablePublishedEvent> events)
+        {
+            var live = new Stack<ulong>();
+            var admitted = new HashSet<ulong>();
+            foreach (var e in events)
+            {
+                if (e.Effect?.Kind == PortableTemporalEffectKind.ScopeEnter)
+                {
+                    Assert.True(admitted.Add(e.Effect.Value));
+                    live.Push(e.Effect.Value);
+                }
+                else if (e.Effect?.Kind == PortableTemporalEffectKind.ScopeLeave)
+                    Assert.Equal(live.Pop(), e.Effect.Value);
+            }
+            Assert.Empty(live);
+            Assert.Equal(4, admitted.Count);
+        }
+        Check(managed.Events);
+        Check(wire.Trace.Select(e => e.Event));
+        AssertTemporalLedger(wire, RunNative(image, 1, 2, 128, module: true), 1, 9);
+    }
+
+    // Used by the native fault observer too. Source statements and wire
+    // instructions have different fuel/trace granularity, but both must
+    // abort, return no value, retire scopes and terminate their context.
+    internal static void AssertCommonFault(string sourceText, byte[] image, string sourceMessage)
+    {
+        var source = ManagedReferenceProgram.Compile(sourceText).RunContexts(["Main"]);
+        var result = Assert.Single(source.Results);
+        Assert.Null(result.Result);
+        Assert.Contains(sourceMessage, result.Fault!.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(source.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.ScopeLeave);
+        Assert.Contains(source.Events, e => e.Effect?.Kind.ToString() == "SourceActivationAbort");
+        foreach (int quantum in new[] { 1, 4 })
+        {
+            var wire = PortableTemporalScalarReference.Run(image, [0], quantum: quantum);
+            Assert.Null(Assert.Single(wire.Results));
+            Assert.Single(wire.Trace.Where(e => e.Kind == PortableScalarBoundaryKind.Trap));
+            Assert.Single(wire.Trace.Where(e => e.Kind == PortableScalarBoundaryKind.Abort));
+            Assert.Equal(PortableScalarBoundaryKind.Terminate, wire.Trace[^1].Kind);
+            AssertTemporalLedger(wire, RunNative(image, 1, quantum, 128, module: true), 1, 9);
+        }
+    }
+
+    [Theory]
+    [InlineData("push 1\npush 0\ndiv\nreturn")]
+    [InlineData("push 1\npush 0\nmod\nreturn")]
+    [InlineData("push 1\npush 63\nshl\npush 1\nneg\ndiv\nreturn")]
+    public void ArithmeticFaultsAgreeAcrossTemporalExecutors(string body)
+    {
+        string source = DifferentialSource(body);
+        AssertCommonFault(source, DifferentialImage(source), "arithmetic trap");
     }
 
     [Theory]

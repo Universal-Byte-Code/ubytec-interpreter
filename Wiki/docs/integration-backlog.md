@@ -155,3 +155,23 @@ and source admission. The typed source profile treats a raw PUSH byte payload
 as Int64; explicitly typed expressions retain their inferred type. Audit
 typed literal provenance when extending conversions and portable type encoding.
 Revalidate the corrected head before closing the managed baseline.
+
+## Four-path differential baseline
+
+CI for 8dad579 (runs 46288774882 and 46288774913) succeeded on Linux,
+Windows and isolation. The shared scalar profile now has explicit four-path
+result fixtures (managed UBC, managed UBCM, x64 and autonomous UBC compiled
+to x64). Each fixture also compares serial and parallel managed preparation,
+and the portable/self-hosted ledger at identical quantum and context count.
+Separate fault fixtures compare abort and result absence, with checked-block
+and explicit trap attribution observed in an isolated Linux native process.
+Arithmetic faults are compared across the temporal executors. Explicit loop
+scope tests check balanced retirement and distinct instance ordinals.
+
+These are intersection tests, not a claim of full language conformance.
+Source and portable traces need not have identical event/fuel counts.
+Raw stack cells, typed source operands and general designations have distinct
+admission obligations; wider scalar and aggregate types, source-to-wire
+designation encoding, guest effects and autonomous void admission remain
+open. Keep the broader per-profile tests, including malformed-wire rejection.
+Close this differential baseline only after exact-head CI.

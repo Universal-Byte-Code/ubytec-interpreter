@@ -10,14 +10,11 @@ public sealed class PortableNativeFaultObserverTests
 {
     [Theory]
     [InlineData("trap", PortableTrapKind.ExplicitTrap, -1)]
-    [InlineData("push 1\npush 65535\nblock checked (t_int16, t_int16) -> t_int16\nadd\nend\nreturn", PortableTrapKind.CheckedBlockInput, 1)]
-    [InlineData("push 65535\nblock checked (t_int64) -> t_int16\nend\nreturn", PortableTrapKind.CheckedBlockResult, -1)]
-    [InlineData("push 65535\nblock checked (t_int64) -> t_int16\nbreak\nend\nreturn", PortableTrapKind.CheckedBlockResult, -1)]
+    [InlineData("push 1\npush 65535\nblock checked (t_int16, t_int16) -> t_int16\nadd\nend\nblock (t_int16) -> t_int64\nend\nreturn", PortableTrapKind.CheckedBlockInput, 1)]
+    [InlineData("push 65535\nblock checked (t_int64) -> t_int16\nend\nblock (t_int16) -> t_int64\nend\nreturn", PortableTrapKind.CheckedBlockResult, -1)]
+    [InlineData("push 65535\nblock checked (t_int64) -> t_int16\nbreak\nend\nblock (t_int16) -> t_int64\nend\nreturn", PortableTrapKind.CheckedBlockResult, -1)]
     public void SupervisorObservesActualNativeTrap(string body, PortableTrapKind expected, int inputIndex)
     {
-        if (!OperatingSystem.IsLinux() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
-            != System.Runtime.InteropServices.Architecture.X64) return;
-
         string sourceText = $$"""
             module (name:"observed-fault", version:"0.1", author:"Ubytec")
             {
@@ -31,6 +28,14 @@ public sealed class PortableNativeFaultObserverTests
         byte[] bytes = PortableModuleFormat.Encode(source.Module, contractManifest: null,
             includeIndexedExecutable: true, portableContracts: source.PortableContracts,
             executionProfile: PortableExecutionProfile.DirectOnly);
+        PortableSelfHostedTemporalTests.AssertCommonFault(sourceText, bytes, expected switch
+        {
+            PortableTrapKind.CheckedBlockInput => "input conversion",
+            PortableTrapKind.CheckedBlockResult => "result conversion",
+            _ => "explicit trap"
+        });
+        if (!OperatingSystem.IsLinux() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
+            != System.Runtime.InteropServices.Architecture.X64) return;
         var native = PortableX64Backend.CompileWithProvenance(bytes);
         string directory = Path.Combine(Path.GetTempPath(), "ubytec-observer-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(directory);
