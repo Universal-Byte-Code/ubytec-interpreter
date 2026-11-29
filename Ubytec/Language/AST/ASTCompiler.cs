@@ -49,7 +49,9 @@ namespace Ubytec.Language.AST
         /// An array of <see cref="IOpCode"/> representing the parsed instructions,
         /// with block contexts correctly nested.
         /// </returns>
-        public static IOpCode[] Parse(SyntaxToken[] code)
+        public static IOpCode[] Parse(SyntaxToken[] code) => Parse(code, null);
+
+        internal static IOpCode[] Parse(SyntaxToken[] code, Func<string, Guid>? nominalResolver)
         {
             List<IOpCode> opCodes = [];
 
@@ -165,7 +167,7 @@ namespace Ubytec.Language.AST
                     if (initializer is not null && ScalarExpressions.References(initializer).Contains(labelToken.Source, StringComparer.Ordinal))
                         throw new SyntaxException(0xBAD06A, "A binding cannot reference itself in its initializer.");
 
-                    var ubytecType = SourceTypeSyntax.Resolve(currLine[typeIndex], declarationModifiers);
+                    var ubytecType = SourceTypeSyntax.Resolve(currLine[typeIndex], declarationModifiers, nominalResolver);
 
                     var variableFragment = new VariableExpressionFragment(ubytecType, labelToken.Source, valueToken?.Source)
                     {
@@ -214,7 +216,7 @@ namespace Ubytec.Language.AST
 
                         try
                         {
-                            ProcessOperand(currLineToken, instructionAndOperands);
+                            ProcessOperand(currLineToken, instructionAndOperands, nominalResolver, opcodeId.IsCore && byteCode is BLOCK.OP or LOOP.OP);
                         }
                         catch(Exception e)
                         {
@@ -319,7 +321,8 @@ namespace Ubytec.Language.AST
         /// <exception cref="SyntaxException">
         /// Thrown if an error occurs during parsing of a valid token scope (e.g., invalid numeric format).
         /// </exception>
-        private static void ProcessOperand(SyntaxToken token, Queue<ValueType> instructionAndOperands)
+        private static void ProcessOperand(SyntaxToken token, Queue<ValueType> instructionAndOperands,
+            Func<string, Guid>? nominalResolver, bool supportsNominalType)
         {
             if (token.Scopes.Helper.IsInvalid) throw new IlegalTokenException(0x484834053EA2B37C, $"Invalid token used as operand: {token.Source}");
             if (token.Scopes.Helper.IsComma || token.Scopes.Helper.IsArrow || token.Scopes.Helper.IsSemicolon || token.Scopes.Helper.IsParentChildSeparator || token.Scopes.Helper.IsScopeSeparator || token.Scopes.Helper.IsKeyValueSeparator) return;
@@ -365,11 +368,17 @@ namespace Ubytec.Language.AST
             else if (token.Scopes.Helper.IsStorageType || token.Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
             {
                 var (primitive, name, flags) = SourceTypeSyntax.Read(token);
-                if (primitive != PrimitiveType.CustomType)
-                    instructionAndOperands.Enqueue(primitive);
+                if (primitive == PrimitiveType.CustomType)
+                {
+                    if (!supportsNominalType)
+                        throw new SyntaxException(0xBAD06A, "Opcode has no nominal operand contract.");
+                    instructionAndOperands.Enqueue(SourceTypeSyntax.Resolve(token, nominalResolver: nominalResolver));
+                }
                 else
-                    foreach (char ch in name) instructionAndOperands.Enqueue(ch);
-                instructionAndOperands.Enqueue(flags);
+                {
+                    instructionAndOperands.Enqueue(primitive);
+                    instructionAndOperands.Enqueue(flags);
+                }
             }
             else if (token.Scopes.Helper.IsEqualityOperator || token.Scopes.Helper.IsInequalityOperator ||
                      token.Scopes.Helper.IsLessThanEqualsOperator || token.Scopes.Helper.IsGreaterThanEqualsOperator ||

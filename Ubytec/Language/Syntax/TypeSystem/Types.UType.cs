@@ -51,11 +51,6 @@ namespace Ubytec.Language.Syntax.TypeSystem
             int designationDepth = 0)
         {
             /// <summary>
-            /// Lookup table mapping custom type names to GUID identifiers.
-            /// </summary>
-            public static readonly Dictionary<string, Guid> TypeIDLUT = [];
-
-            /// <summary>
             /// Gets the base primitive category of this type.
             /// </summary>
             public PrimitiveType Type { get; } = type;

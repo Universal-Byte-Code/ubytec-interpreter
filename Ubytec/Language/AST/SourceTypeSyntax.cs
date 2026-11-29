@@ -28,7 +28,8 @@ internal static class SourceTypeSyntax
         return (primitive, name, flags);
     }
 
-    internal static UType Resolve(SyntaxToken token, TypeModifiers declaration = TypeModifiers.None)
+    internal static UType Resolve(SyntaxToken token, TypeModifiers declaration = TypeModifiers.None,
+        Func<string, Guid>? nominalResolver = null)
     {
         string spelling = token.Source.TrimEnd('&');
         int depth = token.Source.Length - spelling.Length;
@@ -40,7 +41,8 @@ internal static class SourceTypeSyntax
         if (depth != 0 && primitive is PrimitiveType.Void or PrimitiveType.Default or PrimitiveType.Unknown)
             throw new SyntaxException(0xBAD06A, "Designation target must be a resolved value type.");
         return primitive == PrimitiveType.CustomType
-            ? new UType(primitive, flags | declaration, UType.TypeIDLUT[name], name, designationDepth: depth)
+            ? new UType(primitive, flags | declaration, (nominalResolver ?? throw new SyntaxException(0xBAD06A,
+                $"Nominal type '{name}' requires an explicit lexical context."))(name), name, designationDepth: depth)
             : new UType(primitive, flags | declaration, FromPrimitive(primitive), primitive.ToString(), designationDepth: depth);
     }
 

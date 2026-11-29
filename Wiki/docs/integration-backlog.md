@@ -75,8 +75,8 @@ evidence where multiple implementations exist.
     fixed-ISA indexed module table merging and typed operand rebasing are implemented;
     mediated dependency resolution against exact linked exports is implemented as a non-authorizing plan;
     nominal declaration catalog and pinned definition checks are implemented separately from execution;
-    contextual frontend type lookup (remove global name LUT), normalized reference propagation,
-    nominal wire type identity/layout and aggregate ABI remain pending;
+    contextual module/class predeclaration, normalized local references and removal of the global name LUT are implemented;
+    qualified/imported type references, full visibility and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,
     extension operand contracts and final UBCM integration,
     AST serialization, executable providers,

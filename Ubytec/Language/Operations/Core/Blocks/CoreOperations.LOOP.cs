@@ -25,12 +25,9 @@ namespace Ubytec.Language.Operations
                     var typeWithFlags = new UType(primitive, flags, Types.FromPrimitive(primitive), primitive.ToString());
                     return new LOOP { BlockType = typeWithFlags, Variables = new([.. variables]) };
                 }
-                if (operands.Length >= 2 && operands[^1] is TypeModifiers customFlags && operands[..^1].All(c => c is char))
-                {
-                    var typeName = new string(operands[..^1].Cast<char>().ToArray());
-                    var typeWithFlags = new UType(PrimitiveType.CustomType, customFlags, UType.TypeIDLUT[typeName], typeName);
-                    return new LOOP { BlockType = typeWithFlags, Variables = new([.. variables]) };
-                }
+                if (operands.Length == 1 && operands[0] is UType nominal &&
+                    nominal.Type == PrimitiveType.CustomType && nominal.ID.HasValue && nominal.ID.Value != Guid.Empty)
+                    return new LOOP { BlockType = nominal, Variables = new([.. variables]) };
                 throw new SyntaxException(0x03BADBEEF, $"LOOP opcode received unexpected number of operands: {operands.Length}");
             }
 
