@@ -313,6 +313,56 @@ public class ManagedReferenceProgramTests
             Ubytec.Language.Portable.PortableTemporalEffectKind.SourceExpression && e.Effect.Value == 1);
     }
 
+    [Theory]
+    [InlineData("nop")]
+    [InlineData("continue")]
+    public void StackWhileConsumesAndReplenishesConditionWithFreshIterations(string transfer)
+    {
+        var program = Compile("t_int64 count 3\nload count\nwhile\nt_int64 localValue 42\n" +
+            "load count\ndec\ndup\nstore count\n" + transfer + "\nend\nreturn @count");
+        var observed = program.RunObserved();
+        Assert.Equal(0, observed.Result.Bits);
+        var enters = observed.Events.Where(e => e.Effect?.Kind ==
+            Ubytec.Language.Portable.PortableTemporalEffectKind.ScopeEnter).ToArray();
+        Assert.Equal(4, enters.Length); // root and three distinct iterations
+        Assert.Equal(4, enters.Select(e => e.Effect!.Value).Distinct().Count());
+    }
+
+    [Fact]
+    public void StackWhileBreakPreservesPrefixWithoutReplenishingCondition()
+    {
+        Assert.Equal(42, Compile("push 42\npush 1\nwhile\nbreak\nend\nreturn").Run().Bits);
+        Assert.Equal(42, Compile("push 42\npush 0\nwhile\ntrap\nend\nreturn").Run().Bits);
+        Assert.Throws<SyntaxException>(() => Compile("push 1\nwhile\nend\nreturn 42"));
+        Assert.Throws<SyntaxException>(() => Compile("push 1\nwhile\ncontinue\nend\nreturn 42"));
+        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 1\npush x\nwhile\nbreak\nend\nreturn 42"));
+    }
+
+    [Fact]
+    public void ExplicitTrapIsTerminalAndUnwindsOnlyItsContext()
+    {
+        var program = Compile("return 42", """
+            func Faulty() -> t_int64
+            {
+                loop
+                    t_int64 inner 1
+                    trap
+                end
+            }
+            """);
+        var serial = program.RunContexts(["Faulty", "Main"], quantum: 2);
+        var parallel = program.RunContexts(["Faulty", "Main"], quantum: 2, parallelPreparation: true);
+        Assert.Contains("Explicit trap", serial.Results[0].Fault!.Message);
+        Assert.Null(serial.Results[0].Result);
+        Assert.Equal(42, serial.Results[1].Result!.Bits);
+        Assert.Equal(serial.Snapshot.Trace, parallel.Snapshot.Trace);
+        var effects = serial.Events.Where(e => e.Id.Context == serial.Results[0].Context)
+            .Select(e => e.Effect!.Kind.ToString()).ToArray();
+        Assert.Equal(new[] { "SourceStatement", "SourceFault", "ScopeLeave", "ScopeLeave",
+            "SourceActivationAbort", "ContextCancelled" }, effects.TakeLast(6));
+        Assert.Contains("Explicit trap", Assert.Throws<SyntaxException>(() => Compile("trap").Run()).Message);
+    }
+
     [Fact]
     public void FaultUnwindsOneContextWithoutStoppingAnother()
     {

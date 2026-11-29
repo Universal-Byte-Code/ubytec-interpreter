@@ -231,7 +231,8 @@ public static class PortableTemporalScalarReference
                             : RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], RuntimeCellOperand.Bits(value)))),
                     truth: value => RuntimeCellOperand.Bits(value) != 0,
                     scalar: (values, opcode) => RuntimeCellOperand.TryApplyScalar(values, opcode, PrimitiveType.Default));
-                if (prepared.Faulted) return Fault("ArithmeticFault");
+                if (prepared.Faulted)
+                    return Fault(common.Kind == CoreInstructionKind.Trap ? "ExplicitTrap" : "ArithmeticFault");
                 pc = prepared.NextPc;
             }
             else switch (instruction)
@@ -304,8 +305,6 @@ public static class PortableTemporalScalarReference
                             RuntimeCellOperand.Canonical(plan.Runtime.Result, RuntimeCellOperand.Bits(value))));
                     return Proposal(PortableScalarBoundaryKind.ReturnPending, returning.NextPc, fuel,
                         workspace.Seal(returning.NextPc), bindings, occurrence, returning.Result, Slots: slots);
-                case PortableOperandFreeInstruction op when op.OpCode == TRAP.OP:
-                    return Fault("ExplicitTrap");
                 default:
                     throw new InvalidDataException("Unexpected admitted instruction.");
             }
@@ -451,6 +450,7 @@ public static class PortableTemporalScalarReference
         PortableInstruction? blockExit) => instruction switch
     {
         PortablePushInstruction => new(CoreInstructionKind.Push),
+        PortableOperandFreeInstruction op when op.OpCode == TRAP.OP => new(CoreInstructionKind.Trap),
         PortableVariableInstruction variable => new(CoreInstructionKind.Initialize, checked((int)variable.BindingIndex)),
         PortableMemoryInstruction memory when memory.Mode == PortableMemoryAccessMode.Binding =>
             new(memory.OpCode == 0x50 ? CoreInstructionKind.Load : CoreInstructionKind.Store,

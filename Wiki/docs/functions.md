@@ -221,7 +221,8 @@ lifetime rules require a contract.
 
 The source profile supports named and computed LOAD/STORE, expression calls
 and return, typed scalar arithmetic and explicit integer scalar stack
-operations, IF/ELSE, expression WHILE, LOOP and unlabeled BREAK/CONTINUE.
+operations, IF/ELSE, both expression and stack WHILE, LOOP, explicit TRAP
+and unlabeled BREAK/CONTINUE.
 The verified scalar profile additionally implements bounded typed blocks,
 SWITCH dispatch, callable slots, extended word extraction and explicit
 scalar canonicalization. These are not all admitted by the source reference.

@@ -52,8 +52,8 @@ internal sealed class ManagedControlFlow
                     break;
                 case WHILE loop:
                     ValidateType(loop.BlockType);
-                    if (loop.Condition is null || loop.LabelIDxs is { Length: > 0 })
-                        throw Invalid("Managed WHILE requires an expression predicate and no label.");
+                    if (loop.LabelIDxs is { Length: > 0 })
+                        throw Invalid("Managed WHILE does not yet admit labeled transfers.");
                     scopes.Push(new Scope(pc, true));
                     result[pc] = new(Kind.Branch, Predicate: Predicate(loop.Condition));
                     break;
@@ -93,7 +93,7 @@ internal sealed class ManagedControlFlow
                     break;
                 }
                 case VAR or RETURN or StackOperations.POP or StackOperations.PUSH or
-                     MemoryOperations.LOAD or MemoryOperations.STORE or NOP:
+                     MemoryOperations.LOAD or MemoryOperations.STORE or NOP or TRAP:
                     break;
                 case IOpCode op when CoreInstruction.IsStack(op.OpCode) || RuntimeCellOperand.IsScalar(op.OpCode):
                     break;

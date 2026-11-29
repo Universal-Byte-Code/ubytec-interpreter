@@ -172,6 +172,7 @@ internal sealed class ManagedReferenceProgram
             MemoryOperations.STORE store => Site(new(CoreInstructionKind.Store),
                 MemoryOperations.DesignationOperand(store.VariableName, store.AccessType, store.TargetExpression)),
             RETURN ret => Site(new(CoreInstructionKind.Return), ret.Expression),
+            TRAP => Site(new(CoreInstructionKind.Trap)),
             LOOP or END or NOP => Site(new(CoreInstructionKind.Nop)),
             _ when CoreInstruction.IsStack(op.OpCode) => Site(new(CoreInstructionKind.Stack, op switch
             {
@@ -231,8 +232,16 @@ internal sealed class ManagedReferenceProgram
             }
             if (edge.Kind == ManagedControlFlow.Kind.Jump)
             {
-                if (edge.LoopOwner is int owner && !entries[owner].SequenceEqual(stack.Reverse()))
-                    throw Invalid("Loop transfer changes evaluation stack types.");
+                if (edge.LoopOwner is int owner)
+                {
+                    // WHILE consumes its predicate. A back edge must replenish
+                    // it; an exit must preserve the post-consumption prefix.
+                    var expected = entries[owner];
+                    if (edge.Target != owner && plan.Body[owner] is WHILE { Condition: null })
+                        expected = expected[..^1];
+                    if (!expected.SequenceEqual(stack.Reverse()))
+                        throw Invalid("Loop transfer changes evaluation stack types.");
+                }
                 Reach(edge.Target, stack);
                 continue;
             }
@@ -269,6 +278,10 @@ internal sealed class ManagedReferenceProgram
                     types.RequireAssignable(plan.Runtime.Result, ret.Expression is { } returnExpression
                         ? types.Infer(returnExpression) : Pop());
                     if (stack.Count != 0) throw Invalid("Unbalanced evaluation stack at RETURN.");
+                    continue;
+                case TRAP:
+                    // A trap is terminal in the static control graph, not a
+                    // RETURN and not a reachable fallthrough.
                     continue;
                 case LOOP or END or NOP:
                     break;
@@ -601,7 +614,8 @@ internal sealed class ManagedReferenceProgram
                     var left = RuntimeCellOperand.IsUnary(opcode) ? right : values[^2];
                     return RuntimeCellOperand.TryApplyScalar(values, opcode, ResultType(opcode, left, right));
                 });
-            if (result.Faulted) throw Invalid("Scalar arithmetic trap.");
+            if (result.Faulted)
+                throw Invalid(operation.Kind == CoreInstructionKind.Trap ? "Explicit trap." : "Scalar arithmetic trap.");
             return result;
         }
 

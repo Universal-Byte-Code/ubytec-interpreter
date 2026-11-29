@@ -3,7 +3,7 @@ namespace Ubytec.Language.Operations;
 /// <summary>Internal execution vocabulary, not a wire encoding. Frontends
 /// resolve their own operands and control targets before applying these
 /// transitions. The kernel never inspects or encodes an operand's identity.</summary>
-internal enum CoreInstructionKind { Nop, Push, Load, Store, Initialize, Discard, BranchFalse, Jump, Stack, Scalar, Return }
+internal enum CoreInstructionKind { Nop, Push, Load, Store, Initialize, Discard, BranchFalse, Jump, Stack, Scalar, Return, Trap }
 
 internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Argument = 0, byte Opcode = 0)
 {
@@ -137,6 +137,8 @@ internal sealed class RuntimeInstructionWorkspace<T>(IReadOnlyList<T> stack, obj
         Func<List<T>, byte, bool>? scalar = null)
     {
         var values = Stack;
+        if (operation.Kind == CoreInstructionKind.Trap)
+            return new(nextPc, Faulted: true);
         if (operation.Kind == CoreInstructionKind.Scalar)
             return new(nextPc, Faulted: !(scalar ?? throw new InvalidOperationException("Missing scalar policy."))(values, operation.Opcode));
         if (operation.Kind != CoreInstructionKind.Return)
