@@ -130,10 +130,10 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Theory]
-    [InlineData("local { t_int64 count 2 }\nload @count\ninc\nstore @count\nclear\nload @count\nreturn", 3)]
-    [InlineData("local { t_int16 x 1 }\npush 65535\nstore @x\nload @x\npush 43\nadd\nreturn", 42)]
-    [InlineData("local { t_int64 x 20 t_int64 y 22 }\nload @x\nload @y\nadd\nreturn", 42)]
-    [InlineData("local { t_int64 x 40 }\npush 100\nblock () -> t_int64\nload @x\npush 2\nadd\nend\nadd\nreturn", 142)]
+    [InlineData("local { t_int64 count 2 }\nload count\ninc\nstore count\nclear\nload count\nreturn", 3)]
+    [InlineData("local { t_int16 x 1 }\npush 65535\nstore x\nload x\npush 43\nadd\nreturn", 42)]
+    [InlineData("local { t_int64 x 20 t_int64 y 22 }\nload x\nload y\nadd\nreturn", 42)]
+    [InlineData("local { t_int64 x 40 }\npush 100\nblock () -> t_int64\nload x\npush 2\nadd\nend\nadd\nreturn", 142)]
     public void RootBindingsPersistAcrossTurnsAndRemainPrivate(string body, int expected)
     {
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
@@ -142,7 +142,7 @@ public sealed class PortableSelfHostedTemporalTests
     [Theory]
     [InlineData("t_uint64 a 0\nt_uint64 b 1\nif @a == 0 && @b != 0\npush 42\nelse\npush 7\nend\nreturn", 42)]
     [InlineData("t_uint64 a 1\nt_uint64 b 1\nif @a == 0 && @b != 0\npush 42\nelse\npush 7\nend\nreturn", 7)]
-    [InlineData("t_uint64 i 0\nwhile @i < 5 && @i != 3\nload @i\ninc\nstore @i\nend\nload @i\nreturn", 3)]
+    [InlineData("t_uint64 i 0\nwhile @i < 5 && @i != 3\nload i\ninc\nstore i\nend\nload i\nreturn", 3)]
     public void NamedConjunctionMatchesNativeAndPortableLedger(string body, int expected)
     {
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
@@ -151,7 +151,7 @@ public sealed class PortableSelfHostedTemporalTests
     [Theory]
     [InlineData("t_int64 a 0\nt_int64 b 0\nt_int64 c 0\nif @a == 0 || @b != 0 && @c == 1\npush 42\nelse\npush 7\nend\nreturn", 42)]
     [InlineData("t_int64 a 0\nt_int64 b 0\nt_int64 c 0\nif (@a == 0 || @b != 0) && @c == 1\npush 42\nelse\npush 7\nend\nreturn", 7)]
-    [InlineData("t_uint64 i 0\nwhile @i < 2 || (@i >= 2 && @i < 4)\nload @i\ninc\nstore @i\nend\nload @i\nreturn", 4)]
+    [InlineData("t_uint64 i 0\nwhile @i < 2 || (@i >= 2 && @i < 4)\nload i\ninc\nstore i\nend\nload i\nreturn", 4)]
     public void NamedLogicalConditionsMatchNativeAndPortableLedger(string body, int expected)
     {
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
@@ -182,7 +182,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("t_int64 a 4\nt_int64 b 3\nt_bool finished false\nif (@a + @b * 2) >= 10 && !@finished\npush 42\nelse\npush 7\nend\nreturn", 42)]
     [InlineData("if !(0 == 1 && (1 / 0) == 1)\npush 42\nelse\npush 7\nend\nreturn", 42)]
     [InlineData("t_uint64 a 18446744073709551615\nif @a / 3 == 6148914691236517205 && (@a >>> 63) == 1\npush 42\nelse\npush 7\nend\nreturn", 42)]
-    [InlineData("t_int64 i 0\nwhile @i + 1 < 4\nload @i\ninc\nstore @i\nend\nload @i\nreturn", 3)]
+    [InlineData("t_int64 i 0\nwhile @i + 1 < 4\nload i\ninc\nstore i\nend\nload i\nreturn", 3)]
     public void ScalarConditionsMatchNativeAndPortableLedger(string body, int expected) =>
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
 
@@ -268,7 +268,7 @@ public sealed class PortableSelfHostedTemporalTests
             Reject(changed);
         }
 
-        byte[] bindings = Image("local { t_int16 x 1 t_int16 y 2 }\nload @x\nload @y\nadd\nstore @x\nload @x\nreturn");
+        byte[] bindings = Image("local { t_int16 x 1 t_int16 y 2 }\nload x\nload y\nadd\nstore x\nload x\nreturn");
         int start = Find(bindings, 0x0016);
         var bindingSites = PortableBinaryVerifier.IdentifyInstructions(bindings, 32);
         int[] varSites = bindingSites.Select(s => checked(start + (int)s.InstructionOffset))

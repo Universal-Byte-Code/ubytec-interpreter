@@ -27,9 +27,9 @@ def sources():
     wrappers=(ROOT/'text-benchmark.ubc').read_text(encoding='utf-8')
     native='module (name:"text_native_benchmark",version:"0.1",author:"Ubytec") {\n'+base+wrappers+'\n}\n'
     instrumented=native
-    for name,args,pushes in (('ArenaAlloc','t_uint64 arena,t_uint64 length','load arena\nload @length\n'),('ArenaResize','t_uint64 arena,t_uint64 pointer,t_uint64 length','load arena\nload @pointer\nload @length\n')):
+    for name,args,pushes in (('ArenaAlloc','t_uint64 arena,t_uint64 length','load arena\nload length\n'),('ArenaResize','t_uint64 arena,t_uint64 pointer,t_uint64 length','load arena\nload pointer\nload length\n')):
         instrumented=instrumented.replace('func '+name+'(', 'func '+name+'MeasuredBody(',1)
-        wrapper='func '+name+'('+args+') -> t_uint64 {\nlocal { t_uint64 value 0 }\n'+pushes+'call '+name+'MeasuredBody\nstore @value\nload @arena\ncall BenchPeak\npop\nload @value\nreturn\n}\n'
+        wrapper='func '+name+'('+args+') -> t_uint64 {\nlocal { t_uint64 value 0 }\n'+pushes+'call '+name+'MeasuredBody\nstore value\nload arena\ncall BenchPeak\npop\nload value\nreturn\n}\n'
         instrumented=instrumented.rstrip()[:-1]+wrapper+'}\n'
     peak='''func BenchPeak(t_uint64 arena) -> t_uint64 {
 load arena

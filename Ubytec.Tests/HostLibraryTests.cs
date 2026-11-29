@@ -55,7 +55,7 @@ public class HostLibraryTests
     {
         string arguments = string.Join(", ", Enumerable.Range(0, count).Select(i => $"t_int64 a{i}"));
         string body = "push 4294967297\n" + string.Join("\n",
-            Enumerable.Range(0, count).Select(i => $"push 10\nmul\nload @a{i}\nadd"));
+            Enumerable.Range(0, count).Select(i => $"push 10\nmul\nload a{i}\nadd"));
         string source = $"module (name:\"abi\", version:\"0.1\", author:\"Ubytec\") {{ func Value({arguments}) -> t_int64 {{ {body}\nreturn }} }}";
         var library = SourceCompiler.Compile(source, emitProcessEntryPoint: false);
         string adapter = library.GetLinuxSystemVAdapter("Value", "ubytec_host_value");

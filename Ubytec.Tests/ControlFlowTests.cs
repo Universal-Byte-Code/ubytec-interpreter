@@ -24,7 +24,7 @@ public class ControlFlowTests
     [InlineData(6, 6)]
     public void WhileConsumesAndReplenishesStackCondition(int count, int expected)
     {
-        Assert.Equal(expected, Execute($"t_int64 n {count}\nt_int64 sum 0\nload @n\nwhile\nload @sum\ninc\nstore @sum\nload @n\ndec\nstore @n\nload @n\nend\nload @sum\nreturn"));
+        Assert.Equal(expected, Execute($"t_int64 n {count}\nt_int64 sum 0\nload n\nwhile\nload sum\ninc\nstore sum\nload n\ndec\nstore n\nload n\nend\nload sum\nreturn"));
     }
 
     [Theory]
@@ -65,26 +65,26 @@ public class ControlFlowTests
 
     [Fact]
     public void WhileReadsUpdatedNamedValuesAndContinueRechecksCondition() =>
-        Assert.Equal(5, Execute("t_int64 n 0\nwhile @n < 5\nload @n\ninc\nstore @n\ncontinue\nend\nload @n\nreturn"));
+        Assert.Equal(5, Execute("t_int64 n 0\nwhile @n < 5\nload n\ninc\nstore n\ncontinue\nend\nload n\nreturn"));
 
     [Fact]
     public void LoopBreakInsideIfPreservesLexicalScopes() =>
-        Assert.Equal(4, Execute("t_int64 n 0\nloop\nload @n\ninc\nstore @n\nif @n == 4\nbreak\nend\nend\nload @n\nreturn"));
+        Assert.Equal(4, Execute("t_int64 n 0\nloop\nload n\ninc\nstore n\nif @n == 4\nbreak\nend\nend\nload n\nreturn"));
 
     [Fact]
     public void NestedLoopBreakOnlyExitsInnermostLoop() =>
-        Assert.Equal(6, Execute("t_int64 n 0\nt_int64 outer 0\nwhile @outer < 3\nloop\nload @n\npush 2\nadd\nstore @n\nbreak\nend\nload @outer\ninc\nstore @outer\nend\nload @n\nreturn"));
+        Assert.Equal(6, Execute("t_int64 n 0\nt_int64 outer 0\nwhile @outer < 3\nloop\nload n\npush 2\nadd\nstore n\nbreak\nend\nload outer\ninc\nstore outer\nend\nload n\nreturn"));
 
     [Fact]
     public void ContinueFromNestedIfSkipsRemainingIterationBody() =>
-        Assert.Equal(30, Execute("t_int64 n 0\nt_int64 sum 0\nwhile @n < 5\nload @n\ninc\nstore @n\nif @n <= 2\ncontinue\nend\nload @sum\npush 10\nadd\nstore @sum\nend\nload @sum\nreturn"));
+        Assert.Equal(30, Execute("t_int64 n 0\nt_int64 sum 0\nwhile @n < 5\nload n\ninc\nstore n\nif @n <= 2\ncontinue\nend\nload sum\npush 10\nadd\nstore sum\nend\nload sum\nreturn"));
 
     [Theory]
     [InlineData(1, 10)]
     [InlineData(2, 20)]
     [InlineData(3, 99)]
     public void SwitchSelectsOneBranchOrDefault(int selector, int expected) =>
-        Assert.Equal(expected, Execute($"t_int64 result 0\npush {selector}\nswitch\nbranch 1\npush 10\nstore @result\nend\nbranch 2\npush 20\nstore @result\nend\ndefault\npush 99\nstore @result\nend\nload @result\nreturn"));
+        Assert.Equal(expected, Execute($"t_int64 result 0\npush {selector}\nswitch\nbranch 1\npush 10\nstore result\nend\nbranch 2\npush 20\nstore result\nend\ndefault\npush 99\nstore result\nend\nload result\nreturn"));
 
     [Fact]
     public void SwitchWithoutMatchPreservesCallerEvaluationStack() =>
@@ -92,7 +92,7 @@ public class ControlFlowTests
 
     [Fact]
     public void BreakInSwitchBranchSkipsRemainingCases() =>
-        Assert.Equal(7, Execute("t_int64 result 0\npush 1\nswitch\nbranch 1\npush 7\nstore @result\nbreak\npush 99\nstore @result\nend\ndefault\npush 100\nstore @result\nend\nload @result\nreturn"));
+        Assert.Equal(7, Execute("t_int64 result 0\npush 1\nswitch\nbranch 1\npush 7\nstore result\nbreak\npush 99\nstore result\nend\ndefault\npush 100\nstore result\nend\nload result\nreturn"));
 
     [Theory]
     [InlineData("break")]
@@ -132,7 +132,7 @@ public class ControlFlowTests
 
     [Fact]
     public void NamedConjunctionWhileRechecksAllFragments() =>
-        Assert.Equal(3, Execute("t_uint64 i 0\nwhile @i < 5 && @i != 3\nload @i\ninc\nstore @i\nend\nload @i\nreturn"));
+        Assert.Equal(3, Execute("t_uint64 i 0\nwhile @i < 5 && @i != 3\nload i\ninc\nstore i\nend\nload i\nreturn"));
 
     [Theory]
     [InlineData("@a == 0 &&")]
@@ -156,7 +156,7 @@ public class ControlFlowTests
 
     [Fact]
     public void NamedDisjunctionWhileRechecksAlternatives() =>
-        Assert.Equal(4, Execute("t_uint64 i 0\nwhile @i < 2 || (@i >= 2 && @i < 4)\nload @i\ninc\nstore @i\nend\nload @i\nreturn"));
+        Assert.Equal(4, Execute("t_uint64 i 0\nwhile @i < 2 || (@i >= 2 && @i < 4)\nload i\ninc\nstore i\nend\nload i\nreturn"));
 
     [Theory]
     [InlineData("1", 42)]
@@ -323,8 +323,8 @@ public class ControlFlowTests
         Assert.Equal(42, Execute("if 9223372036854775807 > 4294967296\npush 42\nelse\npush 0\nend\nreturn"));
 
     [Theory]
-    [InlineData("t_bool flag 256\nload @flag\nreturn")]
-    [InlineData("t_bool flag 0\npush 256\nstore @flag\nload @flag\nreturn")]
+    [InlineData("t_bool flag 256\nload flag\nreturn")]
+    [InlineData("t_bool flag 0\npush 256\nstore flag\nload flag\nreturn")]
     public void BooleanFrameValuesAreCanonical(string body) => Assert.Equal(1, Execute(body));
 
     [Fact]
@@ -333,7 +333,7 @@ public class ControlFlowTests
 
     [Fact]
     public void NestedSwitchesUseIndependentSelectorSlots() =>
-        Assert.Equal(42, Execute("t_int64 result 0\npush 1\nswitch\nbranch 1\npush 2\nswitch\nbranch 2\npush 42\nstore @result\nend\nend\nend\nend\nload @result\nreturn"));
+        Assert.Equal(42, Execute("t_int64 result 0\npush 1\nswitch\nbranch 1\npush 2\nswitch\nbranch 2\npush 42\nstore result\nend\nend\nend\nend\nload result\nreturn"));
 
     [Theory]
     [InlineData("while @missing < 3\nbreak\nend")]

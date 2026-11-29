@@ -37,7 +37,7 @@ public class IndirectCallTests
         return
         }
         """;
-        Assert.Equal(116, Execute(Source("t_uint64 cb 0\nFNADDR Difference\nstore @cb\npush 99\nload @cb\npush 20\npush 3\ncall Apply\nadd\nreturn", funcs)));
+        Assert.Equal(116, Execute(Source("t_uint64 cb 0\nFNADDR Difference\nstore cb\npush 99\nload cb\npush 20\npush 3\ncall Apply\nadd\nreturn", funcs)));
     }
     [Theory]
     [InlineData("t_byte",255L)] [InlineData("t_sbyte",-1L)]
@@ -51,7 +51,7 @@ public class IndirectCallTests
     }
     [Fact]
     public void VoidCallbackPreservesLowerCellsAndCleansArguments() =>
-        Assert.Equal(42,Execute(Source("push 42\npush 1\npush 2\nfnaddr Consume\ncalli 2 t_void\nreturn", "func Consume(t_uint64 a,t_uint64 b) -> t_void { load a\nload @b\nadd\npop\nreturn\n}")));
+        Assert.Equal(42,Execute(Source("push 42\npush 1\npush 2\nfnaddr Consume\ncalli 2 t_void\nreturn", "func Consume(t_uint64 a,t_uint64 b) -> t_void { load a\nload b\nadd\npop\nreturn\n}")));
     [Fact]
     public void RecursiveCallbackUsesIndependentFramesWithTailOptimizationEnabled()
     {

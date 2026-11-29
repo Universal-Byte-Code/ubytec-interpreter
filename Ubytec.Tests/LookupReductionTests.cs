@@ -127,7 +127,7 @@ public class LookupReductionTests
     [InlineData("load t_byte","load t_sbyte")]
     [InlineData("while @i < @count","while @i <= @count")]
     [InlineData("push 24\nmul","push 0\nmul")]
-    [InlineData("push 0\nstore @j","push 1\nstore @j")]
+    [InlineData("push 0\nstore j","push 1\nstore j")]
     [InlineData("load i\ninc\nreturn","load i\nreturn")]
     [InlineData("if @j == @length","if @j != @length")]
     public void DifferentConditionsWidthsAndEffectsRemainOnReference(string before,string after)
