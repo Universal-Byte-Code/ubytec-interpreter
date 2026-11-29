@@ -104,7 +104,7 @@ public class ConfidentialPartitionTests
             directSupervisor.InvokeLazy(directSupervisor.Issue(main, [firstGrant, secondGrant])));
         Assert.Throws<InvalidDataException>(() => ConfidentialEntityPartitioner.Compile(source, "vendor", link,
             Policy(directory), _ => Policy(first), sender));
-        var localSource = source.Replace("push 42", "local t_int64 hidden 42\n                    load hidden", StringComparison.Ordinal);
+        var localSource = source.Replace("push 42", "t_int64 hidden 42\n                    load hidden", StringComparison.Ordinal);
         var withLocal = ConfidentialEntityPartitioner.Compile(localSource, "vendor", link, Policy(directory),
             entry => Policy(entry.Name == "A" ? first : second), sender);
         // Inspect only the directory through the trusted internal verification path.
