@@ -167,11 +167,46 @@ public sealed class ConfidentialPartitionSupervisor
         ConfidentialRevocation[] rules,
         Func<ulong, IReadOnlyList<ConfidentialRevocationRequest>>? externalRevocations,
         IReadOnlyList<PortableJournalEntry>? replayJournal, Action<PortableTemporalSnapshot?>? capture,
-        ConfidentialAuthorityCheckpoint? current)
+        ConfidentialAuthorityCheckpoint? current) =>
+        InvokeBatchCore([capability], quantum, maxEvents, maxInstructions, maxStackCells, maxDepth,
+            rules, externalRevocations, replayJournal, capture, current, false)[0];
+
+    /// <summary>Run independently authorized roots in one authority domain and
+    /// coordinator. Results follow admission order; each root has its own call
+    /// grants. Workers prepare only, while the owner commits in frontier order.
+    /// A rejected root rejects the entire multi-root admission. A failed trusted
+    /// provider aborts the batch, not a fabricated successful result.</summary>
+    public IReadOnlyList<ConfidentialInvocationResult> InvokeBatchLazy(
+        IEnumerable<ConfidentialPartitionInvocation> capabilities, bool parallel = true,
+        int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
+        int maxStackCells = 4096, int maxDepth = 128,
+        IEnumerable<ConfidentialRevocation>? revocations = null,
+        Func<ulong, IReadOnlyList<ConfidentialRevocationRequest>>? externalRevocations = null)
     {
-        ArgumentNullException.ThrowIfNull(capability);
-        if (!ReferenceEquals(capability.Issuer, this) || !capability.Consume())
-            throw new CryptographicException("Unknown or consumed partition invocation.");
+        ArgumentNullException.ThrowIfNull(capabilities);
+        var copy = capabilities.Take(129).ToArray();
+        return InvokeBatchCore(copy, quantum, maxEvents, maxInstructions, maxStackCells, maxDepth,
+            SnapshotRules(revocations), externalRevocations, null, null, ReadAuthority(), parallel);
+    }
+
+    private IReadOnlyList<ConfidentialInvocationResult> InvokeBatchCore(
+        IReadOnlyList<ConfidentialPartitionInvocation> capabilities,
+        int quantum, int maxEvents, int maxInstructions, int maxStackCells, int maxDepth,
+        ConfidentialRevocation[] rules,
+        Func<ulong, IReadOnlyList<ConfidentialRevocationRequest>>? externalRevocations,
+        IReadOnlyList<PortableJournalEntry>? replayJournal, Action<PortableTemporalSnapshot?>? capture,
+        ConfidentialAuthorityCheckpoint? current, bool parallel)
+    {
+        if (capabilities.Count is < 1 or > 128 ||
+            capabilities.Any(c => c is null || !ReferenceEquals(c.Issuer, this)) ||
+            capabilities.Distinct().Count() != capabilities.Count ||
+            capabilities.Sum(c => (long)c.Grants.Count) > 1_000_000)
+            throw new CryptographicException("Invalid partition invocation batch.");
+        // One-shot semantics: on partial consumption failure no context is
+        // admitted; any tokens already consumed stay spent.
+        foreach (var capability in capabilities)
+            if (!capability.Consume())
+                throw new CryptographicException("Unknown or consumed partition invocation.");
         if (quantum <= 0 || maxEvents <= 0 || maxInstructions <= 0 || maxStackCells <= 0 || maxDepth <= 0)
             throw new ArgumentOutOfRangeException(nameof(quantum));
         if (externalRevocations is not null && replayJournal is not null)
@@ -182,22 +217,34 @@ public sealed class ConfidentialPartitionSupervisor
         {
             var slots = catalog.Select((x, i) => (Id: x.Interface.DeclarationId, Slot: (uint)i))
                 .ToDictionary(x => x.Id, x => x.Slot);
-            if (!slots.TryGetValue(capability.Entry, out uint entry) ||
-                (catalog[(int)entry].Modifiers & DeclarationModifiers.Visibility) != TypeModifiers.Public ||
-                catalog[(int)entry].Interface.Arguments.Count != 0 ||
-                protectedSlots.Contains(entry) && !capability.ProtectedEntry)
-                throw new CryptographicException("Partition entry not authorized.");
-            var sites = new HashSet<ConfidentialCallSite>();
-            foreach (var grant in capability.Grants)
+            var entries = new uint[capabilities.Count];
+            var sites = new HashSet<ConfidentialCallSite>[capabilities.Count];
+            for (int i = 0; i < capabilities.Count; i++)
             {
-                if (!slots.TryGetValue(grant.CallerId, out uint caller) ||
-                    !slots.TryGetValue(grant.TargetId, out uint target) || !protectedSlots.Contains(target))
-                    throw new CryptographicException("Unknown partition grant identity.");
-                sites.Add(new(caller, grant.InstructionOrdinal, target));
+                var capability = capabilities[i];
+                if (!slots.TryGetValue(capability.Entry, out uint entry) ||
+                    (catalog[(int)entry].Modifiers & DeclarationModifiers.Visibility) != TypeModifiers.Public ||
+                    catalog[(int)entry].Interface.Arguments.Count != 0 ||
+                    protectedSlots.Contains(entry) && !capability.ProtectedEntry)
+                    throw new CryptographicException("Partition entry not authorized.");
+                entries[i] = entry;
+                sites[i] = new();
+                foreach (var grant in capability.Grants)
+                {
+                    if (!slots.TryGetValue(grant.CallerId, out uint caller) ||
+                        !slots.TryGetValue(grant.TargetId, out uint target) || !protectedSlots.Contains(target))
+                        throw new CryptographicException("Unknown partition grant identity.");
+                    sites[i].Add(new(caller, grant.InstructionOrdinal, target));
+                }
             }
             var schedule = new ConfidentialRevocationSchedule(rules.Concat(current?.AtRoot() ?? []), slots, protectedSlots);
-            if (schedule.BlocksActivation(entry, 0, false))
-                return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Revoked, null);
+            if (entries.Any(entry => schedule.BlocksActivation(entry, 0, false)))
+            {
+                if (entries.Length != 1)
+                    throw new CryptographicException("Revoked partition root rejects batch admission.");
+                return (IReadOnlyList<ConfidentialInvocationResult>)Array.AsReadOnly(
+                    new[] { new ConfidentialInvocationResult(ConfidentialInvocationStatus.Revoked, null) });
+            }
             int externalCount = 0, replayCursor = 0;
             IReadOnlyList<(uint Slot, ConfidentialRevocationKind Kind)> Poll(ulong round)
             {
@@ -236,21 +283,32 @@ public sealed class ConfidentialPartitionSupervisor
                 externalCount += copy.Length;
                 return batch.AsReadOnly();
             }
-            var result = PortableTemporalScalarReference.RunCore(image, [entry], quantum, maxEvents,
-                maxInstructions, false, maxStackCells, maxDepth, PortableExecutionProfile.DirectOnly,
-                (caller, ordinal, target) => !protectedSlots.Contains(target) ||
-                    sites.Contains(new(caller, ordinal, target)),
-                protectedSlots, slot => ConfidentialEntityPartitioner.OpenResidentImage(package, image,
+            var result = PortableTemporalScalarReference.RunCore(image, entries, quantum, maxEvents,
+                maxInstructions, parallel, maxStackCells, maxDepth, PortableExecutionProfile.DirectOnly,
+                null, protectedSlots, slot => ConfidentialEntityPartitioner.OpenResidentImage(package, image,
                     slot, link, entityPolicy(catalog[(int)slot].Interface.DeclarationId), directoryVersion, directoryDigest), schedule,
-                externalRevocations is null && replayJournal is null ? null : Poll);
+                externalRevocations is null && replayJournal is null ? null : Poll,
+                (context, caller, ordinal, target) => !protectedSlots.Contains(target) ||
+                    sites[context].Contains(new(caller, ordinal, target)));
             if (replayJournal is not null && replayCursor != replayJournal.Count)
                 throw new CryptographicException("Replay has unused authority inputs.");
             capture?.Invoke(result.SemanticState);
-            if (result.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Revoked))
-                return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Revoked, null);
-            return result.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Trap)
-                ? new ConfidentialInvocationResult(ConfidentialInvocationStatus.Trapped, null)
-                : new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, result.Results[0]);
+            // Context creation and result order are identical. Use actual
+            // observed context identities rather than assuming an ordinal base.
+            var contexts = result.Trace.Where(x => x.Kind == PortableScalarBoundaryKind.Enter)
+                .Select(x => x.Event.Id.Context).Distinct().OrderBy(x => x.Ordinal).ToArray();
+            if (contexts.Length != entries.Length) throw new InvalidDataException("Missing batch context.");
+            var outcomes = new ConfidentialInvocationResult[contexts.Length];
+            for (int i = 0; i < contexts.Length; i++)
+            {
+                var boundaries = result.Trace.Where(x => x.Event.Id.Context == contexts[i]);
+                outcomes[i] = boundaries.Any(x => x.Kind == PortableScalarBoundaryKind.Revoked)
+                    ? new(ConfidentialInvocationStatus.Revoked, null)
+                    : boundaries.Any(x => x.Kind == PortableScalarBoundaryKind.Trap)
+                        ? new(ConfidentialInvocationStatus.Trapped, null)
+                        : new(ConfidentialInvocationStatus.Completed, result.Results[i]);
+            }
+            return Array.AsReadOnly(outcomes);
         });
     }
 

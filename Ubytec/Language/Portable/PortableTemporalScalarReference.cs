@@ -81,7 +81,12 @@ public static class PortableTemporalScalarReference
     {
         internal readonly RuntimeExecutionContext<Frame, Operand> Execution = new();
         internal RuntimeActivations<Frame> Frames => Execution.Frames;
-        internal State(Frame root) => Execution.Start(root, 1);
+        internal State(Frame root, int ordinal)
+        {
+            Ordinal = ordinal;
+            Execution.Start(root, 1);
+        }
+        internal int Ordinal { get; }
         internal ulong Fuel;
     }
 
@@ -467,15 +472,16 @@ public static class PortableTemporalScalarReference
         PortableExecutionProfile profile, Func<uint, uint, uint, bool>? allowCall,
         IReadOnlySet<uint>? lazySlots = null, Func<uint, byte[]>? openResident = null,
         ConfidentialRevocationSchedule? revocations = null,
-        Func<ulong, IReadOnlyList<(uint Slot, ConfidentialRevocationKind Kind)>>? externalRevocations = null)
+        Func<ulong, IReadOnlyList<(uint Slot, ConfidentialRevocationKind Kind)>>? externalRevocations = null,
+        Func<int, uint, uint, uint, bool>? allowContextCall = null)
     {
         if (externalRevocations is not null && revocations is null)
             throw new NotSupportedException("External revocation requires a configured authority domain.");
         if (revocations is not null && lazySlots is null)
             throw new NotSupportedException("Temporal revocation requires lazy protected execution.");
         if ((lazySlots is null) != (openResident is null) ||
-            lazySlots is not null && (parallel || profile != PortableExecutionProfile.DirectOnly || allowCall is null))
-            throw new NotSupportedException("Lazy protected execution requires serial DirectOnly admission and a call gate.");
+            lazySlots is not null && (profile != PortableExecutionProfile.DirectOnly || allowCall is null && allowContextCall is null))
+            throw new NotSupportedException("Lazy protected execution requires DirectOnly admission and a call gate.");
         ArgumentNullException.ThrowIfNull(functions);
         if (profile is not (PortableExecutionProfile.DirectOnly or PortableExecutionProfile.CallableLocal))
             throw new NotSupportedException("Temporal execution requires a restricted profile.");
@@ -567,10 +573,15 @@ public static class PortableTemporalScalarReference
                 ForgetPlan(live.Plan);
             }
         }
+        bool Allows(State state, uint caller, uint ordinal, uint target) =>
+            (allowCall?.Invoke(caller, ordinal, target) ?? true) &&
+            (allowContextCall?.Invoke(state.Ordinal, caller, ordinal, target) ?? true) &&
+            !(revocations?.BlocksActivation(target, coordinator.Round, residents.ContainsKey(target)) ?? false);
         try
         {
-        var session = RuntimeExecutionSession.Run(coordinator, loaded, selected,
-            (_, index) => new State(CreateFrame(index, [])),
+        var session = RuntimeExecutionSession.Run(coordinator, loaded,
+            selected.Select((index, ordinal) => (Index: index, Ordinal: ordinal)).ToArray(),
+            (_, entry) => new State(CreateFrame(entry.Index, []), entry.Ordinal),
             state =>
             {
                 // The schedule is immutable and logical Round advances before preparation.
@@ -586,13 +597,24 @@ public static class PortableTemporalScalarReference
                             null, null, null, null, RevokedSlot: revoked.Plan.Runtime.FunctionIndex);
                 }
                 return Prepare(state, plans, module.Types, quantum, maxStackCells, maxDepth,
-                    revocations is null ? allowCall : (caller, ordinal, target) =>
-                        allowCall!(caller, ordinal, target) &&
-                        !revocations.BlocksActivation(target, coordinator.Round, residents.ContainsKey(target)));
+                    (caller, ordinal, target) => Allows(state, caller, ordinal, target));
             },
             (key, state, next) =>
             {
                 publication.RequireCapacity();
+                // A previous ordered commit may have retired the last residence
+                // since preparation. Reprepare from the unchanged private state
+                // only if the proposed call has lost admission. No provider or
+                // guest-visible state was touched during the original prepare.
+                if (next.Invocation is { } pendingCall &&
+                    revocations?.BlocksActivation(pendingCall.Target.Runtime.FunctionIndex,
+                        coordinator.Round, residents.ContainsKey(pendingCall.Target.Runtime.FunctionIndex)) == true)
+                {
+                    next = Prepare(state, plans, module.Types, quantum, maxStackCells, maxDepth,
+                        (caller, ordinal, target) => Allows(state, caller, ordinal, target));
+                    if (next.Metadata.Kind != PortableScalarBoundaryKind.Trap)
+                        throw new InvalidOperationException("Revoked prepared call must trap before commit.");
+                }
                 var boundary = next.Metadata;
                 state.Fuel = boundary.Fuel;
                 if (boundary.Kind == PortableScalarBoundaryKind.Revoked)

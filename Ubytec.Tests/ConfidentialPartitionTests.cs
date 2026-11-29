@@ -195,6 +195,35 @@ public class ConfidentialPartitionTests
             supervisor.InvokeLazy(supervisor.Issue(main, [firstGrant, secondGrant])));
         Assert.Equal(new[] { identities["A"], identities["B"] }, requested.ToArray());
         requested.Clear();
+        // Distinct capabilities share one residency, never one call grant.
+        foreach (bool parallel in new[] { false, true })
+        {
+            var batch = supervisor.InvokeBatchLazy([
+                supervisor.Issue(main, [firstGrant, secondGrant]),
+                supervisor.Issue(main, []),
+                supervisor.Issue(main, [firstGrant]),
+                supervisor.Issue(main, [firstGrant, secondGrant])], parallel: parallel);
+            Assert.Equal(new[]
+            {
+                new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+                new ConfidentialInvocationResult(ConfidentialInvocationStatus.Trapped, null),
+                new ConfidentialInvocationResult(ConfidentialInvocationStatus.Trapped, null),
+                new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42)
+            }, batch.ToArray());
+            Assert.Equal(new[] { identities["A"], identities["B"] }, requested.ToArray());
+            requested.Clear();
+        }
+        var revokeBatch = supervisor.InvokeBatchLazy([
+            supervisor.Issue(main, [firstGrant, secondGrant]),
+            supervisor.Issue(main, [firstGrant, secondGrant])],
+            externalRevocations: round => round == 5
+                ? [new(identities["A"], ConfidentialRevocationKind.AbortActive)] : []);
+        Assert.All(revokeBatch, x => Assert.Equal(ConfidentialInvocationStatus.Revoked, x.Status));
+        Assert.Equal(new[] { identities["A"] }, requested.ToArray());
+        requested.Clear();
+        var duplicate = supervisor.Issue(main, [firstGrant]);
+        Assert.Throws<CryptographicException>(() => supervisor.InvokeBatchLazy([duplicate, duplicate]));
+        Assert.Empty(requested);
         // Prevent new activations before a body key is ever requested.
         Assert.Equal(ConfidentialInvocationStatus.Trapped, supervisor.InvokeLazy(
             supervisor.Issue(main, [firstGrant, secondGrant]), revocations:
