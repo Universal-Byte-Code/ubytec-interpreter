@@ -23,14 +23,14 @@ public static class PortableTemporalScalarReference
     private sealed record Plan(uint Function, PortableInstruction[] Code, PortableInstructionOccurrence[] Sites,
         int[] Targets, int[][] Cases, PortableInstruction?[] BlockExit, PrimitiveType ReturnType,
         PrimitiveType[] Bindings, int Arguments, int CallableSlots, CoreInstruction?[] Core);
-    private sealed class Frame(Plan plan, Operand[] arguments) : RuntimeFrame<Plan, Operand>(plan)
+    private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan)
     {
         internal RuntimeBindingSlot<Operand>[] Bindings = Init(plan, arguments);
         internal uint?[] Slots = new uint?[plan.CallableSlots];
-        private static RuntimeBindingSlot<Operand>[] Init(Plan plan, Operand[] args)
+        private static RuntimeBindingSlot<Operand>[] Init(Plan plan, IReadOnlyList<Operand> args)
         {
             var values = new RuntimeBindingSlot<Operand>[plan.Bindings.Length];
-            for (int i = 0; i < args.Length; i++)
+            for (int i = 0; i < args.Count; i++)
                 values[i].Set(RuntimeCellOperand.Typed(plan.Bindings[i], RuntimeCellOperand.Bits(args[i])));
             return values;
         }
@@ -52,7 +52,7 @@ public static class PortableTemporalScalarReference
 
     private sealed record Prepared(PortableScalarBoundaryKind Kind, int Pc, ulong Fuel,
         List<Operand>? Stack, RuntimeBindingSlot<Operand>[]? Bindings, PortableInstructionOccurrence? Occurrence,
-        Operand? Result, uint? Target = null, Operand[]? Arguments = null, string? Fault = null,
+        Operand? Result, RuntimeCall<Plan, Operand>? Invocation = null, string? Fault = null,
         uint?[]? Slots = null);
 
     private static bool ConvertAt(List<Operand> stack, int index, PrimitiveType type, bool check)
@@ -125,10 +125,9 @@ public static class PortableTemporalScalarReference
             {
                 state.Frames.RequireSpace(maxDepth);
                 var target = plans[targetIndex];
-                var args = new Operand[target.Arguments];
-                for (int i = args.Length - 1; i >= 0; i--) args[i] = CoreInstruction.Pop(stack);
+                var call = RuntimeCall<Plan, Operand>.FromStack(target, stack, target.Arguments);
                 return new(PortableScalarBoundaryKind.Call, pc, fuel, stack, bindings, occurrence,
-                    null, targetIndex, args, Slots: slots);
+                    null, call, Slots: slots);
             }
             bool ExitBlock(PortableInstruction? block)
             {
@@ -418,7 +417,7 @@ public static class PortableTemporalScalarReference
                 var state = byContext[key.Context];
                 state.Fuel = next.Fuel;
                 var data = new PortableScalarEventData(coordinator.Round, next.Kind, next.Fuel,
-                    next.Occurrence, RuntimeCellOperand.ProjectBits(next.Result), next.Target, next.Fault);
+                    next.Occurrence, RuntimeCellOperand.ProjectBits(next.Result), next.Invocation?.Target.Function, next.Fault);
                 PortablePublishedEvent published;
                 if (next.Kind == PortableScalarBoundaryKind.Terminate)
                 {
@@ -445,8 +444,8 @@ public static class PortableTemporalScalarReference
                             if (!aborted && next.Result is not null && state.Frames.Count > 1 &&
                                 state.Frames.Caller.Stack.Count >= maxStackCells)
                                 throw new InvalidOperationException("Evaluation stack limit.");
-                            published = publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data);
-                            state.Frames.Close(frame, aborted,
+                            published = state.Frames.CloseObserved(frame, aborted,
+                                () => publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data),
                                 caller => { if (next.Result is { } result) caller.Stack.Add(result); },
                                 () =>
                                 {
@@ -460,7 +459,7 @@ public static class PortableTemporalScalarReference
                             published = publication.PublishScalar(identity.Record(frame.Activation!.Value,
                                 next.Occurrence!.Value.InstructionOffset), data);
                             if (next.Kind == PortableScalarBoundaryKind.Call)
-                                state.Frames.Enter(new Frame(plans[next.Target!.Value], next.Arguments!), maxDepth);
+                                state.Frames.Enter(new Frame(next.Invocation!.Target, next.Invocation.Arguments), maxDepth);
                             if (next.Kind == PortableScalarBoundaryKind.Trap) state.AbortPending = true;
                             break;
                         default: throw new InvalidOperationException("Unknown boundary.");

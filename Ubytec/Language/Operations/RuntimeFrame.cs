@@ -13,9 +13,35 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan)
     internal PortableActivationId? Activation;
 }
 
+/// <summary>A resolved invocation with a snapshot of the ordered operands.
+/// Resolving a target and preparing arguments does not create an activation.
+/// The source and wire adapters decide when to admit the invocation.</summary>
+internal sealed class RuntimeCall<TTarget, TOperand>
+{
+    internal TTarget Target { get; }
+    internal IReadOnlyList<TOperand> Arguments { get; }
+
+    internal RuntimeCall(TTarget target, IReadOnlyList<TOperand> arguments)
+    {
+        Target = target;
+        Arguments = Array.AsReadOnly(arguments.ToArray());
+    }
+
+    internal static RuntimeCall<TTarget, TOperand> FromStack(TTarget target,
+        List<TOperand> stack, int arity)
+    {
+        if (arity < 0 || arity > stack.Count)
+            throw new InvalidOperationException("Invalid invocation argument count.");
+        int start = stack.Count - arity;
+        var call = new RuntimeCall<TTarget, TOperand>(target, stack.GetRange(start, arity));
+        stack.RemoveRange(start, arity);
+        return call;
+    }
+}
+
 /// <summary>Commit-owned activation stack. Prepare may read frames and clone
-/// private state, but only commit may add or remove an invocation. The caller
-/// must publish and validate identity/lifetime transitions before closing.</summary>
+/// private state, but only commit may add or remove an invocation. The observer
+/// publishes and validates identity/lifetime transitions before the frame is removed.</summary>
 internal sealed class RuntimeActivations<TFrame> where TFrame : class
 {
     private readonly Stack<TFrame> frames = new();
@@ -37,12 +63,20 @@ internal sealed class RuntimeActivations<TFrame> where TFrame : class
         frames.Push(frame);
     }
 
-    internal void Close(TFrame frame, bool aborted, Action<TFrame>? resume, Action complete)
+    internal void Close(TFrame frame, bool aborted, Action<TFrame>? resume, Action complete) =>
+        CloseObserved(frame, aborted, () => true, resume, complete);
+
+    // Check LIFO before publishing retirement. If observation fails, keep the
+    // frame and its suspended caller intact; never deliver an aborted result.
+    internal TObservation CloseObserved<TObservation>(TFrame frame, bool aborted,
+        Func<TObservation> observe, Action<TFrame>? resume, Action complete)
     {
         if (Count == 0 || !ReferenceEquals(frame, Peek()))
             throw new InvalidOperationException("Activation is not the current frame.");
+        TObservation observation = observe();
         frames.Pop();
         if (Count == 0) complete();
         else if (!aborted) resume?.Invoke(Peek());
+        return observation;
     }
 }

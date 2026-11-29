@@ -82,6 +82,50 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void InvocationSnapshotsArgumentsInDeclarationOrder()
+    {
+        var stack = new List<int> { 99, 10, 20 };
+        Assert.Throws<InvalidOperationException>(() =>
+            RuntimeCall<string, int>.FromStack("F", stack, 4));
+        Assert.Equal(new[] { 99, 10, 20 }, stack.ToArray());
+        var call = RuntimeCall<string, int>.FromStack("F", stack, 2);
+        Assert.Equal("F", call.Target);
+        Assert.Equal(new[] { 10, 20 }, call.Arguments.ToArray());
+        Assert.Equal(99, Assert.Single(stack));
+        var args = new[] { 1, 2 };
+        var source = new RuntimeCall<string, int>("G", args);
+        args[0] = 3;
+        Assert.Equal(new[] { 1, 2 }, source.Arguments.ToArray());
+        var zero = RuntimeCall<string, int>.FromStack("H", stack, 0);
+        Assert.Empty(zero.Arguments);
+        Assert.Equal(99, Assert.Single(stack));
+    }
+
+    [Fact]
+    public void RetirementObservationPrecedesRemovalAndContinuation()
+    {
+        var frames = new RuntimeActivations<object>();
+        var outer = new object();
+        var inner = new object();
+        frames.Enter(outer, 2);
+        frames.Enter(inner, 2);
+        int observations = 0, resumes = 0;
+        int Observe() { observations++; Assert.Same(inner, frames.Peek()); return 42; }
+        Assert.Throws<InvalidOperationException>(() =>
+            frames.CloseObserved(outer, false, Observe, _ => resumes++, () => { }));
+        Assert.Equal(0, observations);
+        Assert.Throws<InvalidOperationException>(() =>
+            frames.CloseObserved<int>(inner, false, () => throw new InvalidOperationException(),
+                _ => resumes++, () => { }));
+        Assert.Same(inner, frames.Peek());
+        Assert.Equal(0, resumes);
+        Assert.Equal(42, frames.CloseObserved(inner, false, Observe,
+            caller => { Assert.Same(outer, caller); Assert.Equal(1, observations); resumes++; }, () => { }));
+        Assert.Equal(1, resumes);
+        Assert.Equal(1, frames.Count);
+    }
+
+    [Fact]
     public void CallReturnAndAbortUseOneLifoContract()
     {
         var frames = new RuntimeActivations<object>();

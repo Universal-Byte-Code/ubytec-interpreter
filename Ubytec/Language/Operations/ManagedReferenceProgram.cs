@@ -334,8 +334,7 @@ internal sealed class ManagedReferenceProgram
         internal EntityEvaluation<Id, CellValue>.Continuation? Pending;
         internal Action<Operand>? Accept;
         internal Operand? Result;
-        internal IReadOnlyList<Operand>? Arguments;
-        internal Frame? Caller;
+        internal RuntimeCall<Plan, Operand>? Entry;
         internal Id IdAt(int index) => Owned.TryGetValue(index, out var id)
             ? id : throw Invalid("Binding has no live scope instance.");
         internal EntityAccess Access(Id id) => Rights.GetValueOrDefault(id);
@@ -403,24 +402,24 @@ internal sealed class ManagedReferenceProgram
                 Charge();
                 if (!started)
                 {
-                    Enter(key, root, [], null);
+                    Enter(key, new RuntimeCall<Plan, Operand>(root, []));
                     started = true;
                     return;
                 }
                 var frame = frames.Peek();
-                if (frame.Arguments is { } args)
+                if (frame.Entry is { } entry)
                 {
+                    var args = entry.Arguments;
                     if (!Transition(key, frame, [-1]))
                         throw Invalid("Missing root scope transition.");
                     for (int i = 0; i < args.Count; i++)
                     {
                         var value = args[i];
-                        if (value is Operand.Designation designation && frame.Caller is { } caller)
-                            frame.Rights[designation.Identity] = caller.Access(designation.Identity);
+                        if (value is Operand.Designation designation && frames.Count > 1)
+                            frame.Rights[designation.Identity] = frames.Caller.Access(designation.Identity);
                         storage.Initialize(frame.IdAt(i), value);
                     }
-                    frame.Arguments = null;
-                    frame.Caller = null;
+                    frame.Entry = null;
                     return;
                 }
                 if (frame.Result is { } returned)
@@ -436,7 +435,7 @@ internal sealed class ManagedReferenceProgram
                 {
                     if (pending.PendingCall is { } request)
                     {
-                        Enter(key, program.Find(request.Function), request.Arguments, frame);
+                        Enter(key, new RuntimeCall<Plan, Operand>(program.Find(request.Function), request.Arguments));
                         return;
                     }
                     int steps = pending.Advance(quantum);
@@ -513,14 +512,15 @@ internal sealed class ManagedReferenceProgram
             return true;
         }
 
-        private void Enter(PortableTurnKey key, Plan plan, IReadOnlyList<Operand> arguments, Frame? caller)
+        private void Enter(PortableTurnKey key, RuntimeCall<Plan, Operand> call)
         {
-            if (frames.Count >= maxDepth || arguments.Count != plan.ArgumentCount)
+            var plan = call.Target;
+            if (frames.Count >= maxDepth || call.Arguments.Count != plan.ArgumentCount)
                 throw Invalid("Invocation depth or argument count exceeds the admitted contract.");
             var frame = new Frame(plan)
             {
                 Activation = coordinator.EnterSource(key, loaded, plan.FunctionIndex),
-                Arguments = arguments, Caller = caller
+                Entry = call
             };
             frames.Enter(frame, maxDepth);
             frame.Evaluator = new EntityEvaluation<Id, CellValue>(
@@ -535,8 +535,8 @@ internal sealed class ManagedReferenceProgram
 
         private void Close(PortableTurnKey key, Frame frame, bool aborted, Operand? returned = null)
         {
-            coordinator.LeaveSource(key, frame.LiveActivation, aborted);
-            frames.Close(frame, aborted,
+            frames.CloseObserved(frame, aborted,
+                () => { coordinator.LeaveSource(key, frame.LiveActivation, aborted); return true; },
                 caller => caller.Pending!.Resume(returned!),
                 () => completed = returned);
         }
