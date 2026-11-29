@@ -86,6 +86,24 @@ public class ConfidentialPartitionTests
             .Functions.Single(x => x.Name == "Main").ID;
         var firstGrant = new ConfidentialProtectedCallGrant(main, 0, identities["A"]);
         var secondGrant = new ConfidentialProtectedCallGrant(identities["A"], 0, identities["B"]);
+        int beforeDirect = authorizations;
+        var direct = ConfidentialEntityPartitioner.Compile(source, "vendor", link, Policy(directory),
+            entry =>
+            {
+                Assert.Equal(identities[entry.Name], entry.DeclarationId);
+                return Policy(entry.Name == "A" ? first : second);
+            }, sender);
+        Assert.Equal(beforeDirect, authorizations);
+        Assert.Equal(package.ExportManifest(), direct.ExportManifest());
+        Assert.NotEqual(package.ExportSourcePin(), direct.ExportSourcePin());
+        Assert.Equal(package.ProtectedSlots, direct.ProtectedSlots);
+        direct = ConfidentialPartitionCodec.Decode(ConfidentialPartitionCodec.Encode(direct), direct.ExportDigest());
+        var directSupervisor = new ConfidentialPartitionSupervisor(direct, direct.ExportDigest(), link,
+            Open(directory), id => Open(id == identities["A"] ? first : second));
+        Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+            directSupervisor.InvokeLazy(directSupervisor.Issue(main, [firstGrant, secondGrant])));
+        Assert.Throws<InvalidDataException>(() => ConfidentialEntityPartitioner.Compile(source, "vendor", link,
+            Policy(directory), _ => Policy(first), sender));
         var requested = new List<Guid>();
         var supervisor = new ConfidentialPartitionSupervisor(package, package.ExportDigest(), link,
             Open(directory), id =>

@@ -64,7 +64,46 @@ public static class ConfidentialMixedModuleCompiler
 
     public static ConfidentialMixedModule Compile(string source, string authority,
         ExtensionOpcodeLink link, ConfidentialProtectionProfile profile, ConfidentialRecipient device,
-        ConfidentialRecipient authorizer, IConfidentialKemEncapsulator sender)
+        ConfidentialRecipient authorizer, IConfidentialKemEncapsulator sender) =>
+        WithSourceProjection(source, authority, (image, executable, catalog, clear, entries, sites, manifest, privateTables) =>
+        {
+            byte[]? objectBytes = null, payload = null;
+            try
+            {
+                var hidden = executable.Functions.Where((_, i) => clear[i].Length == 0)
+                        .Select(fn => (IReadOnlyList<RelocatableInstruction>)fn.Instructions
+                            .Select(x => (RelocatableInstruction)new FixedRelocatableInstruction(x)).ToArray()).ToArray();
+                    objectBytes = PortableCodeObject.Encode(hidden, link);
+                using var stream = new MemoryStream();
+                using var writer = new BinaryWriter(stream);
+                writer.Write("UBCG"u8); writer.Write(1u);
+                writer.Write((uint)catalog.Count);
+                foreach (var entry in catalog)
+                {
+                    writer.Write((uint)entry.Modifiers);
+                    Frame(writer, entry.Interface.ExportCanonical());
+                }
+                foreach (ushort kind in Tables) Frame(writer, privateTables[kind]);
+                Frame(writer, objectBytes); writer.Flush();
+                if (stream.Length > PortableConfidentialEnvelope.MaxPayloadBytes)
+                    throw new InvalidDataException("Protected group exceeds envelope limit.");
+                payload = stream.ToArray();
+                var context = Context(manifest, link, profile, device, authorizer);
+                byte[] envelope = PortableConfidentialProtection.Seal(payload, context, sender);
+                return new ConfidentialMixedModule(clear, entries, sites, envelope, manifest);
+            }
+            finally
+            {
+                if (objectBytes is not null) CryptographicOperations.ZeroMemory(objectBytes);
+                if (payload is not null) CryptographicOperations.ZeroMemory(payload);
+            }
+        });
+
+    // Trusted authoring callback. The verified projection, private tables and
+    // catalog must not escape; public consumers only return encrypted artifacts.
+    internal static T WithSourceProjection<T>(string source, string authority,
+        Func<byte[], PortableExecutableModule, ConfidentialCatalogEntry[], byte[][],
+            ConfidentialPublicEntry[], ConfidentialCallSite[], byte[], SortedDictionary<ushort, byte[]>, T> consume)
     {
         var contracts = new ModuleContracts();
         string body = contracts.Read(source.ReplaceLineEndings("\n"));
@@ -121,7 +160,7 @@ public static class ConfidentialMixedModuleCompiler
             functions.ToArray(), actions.ToArray(), [], [], [], [], [], [], module.ID);
         var sections = IndexedExecutableFormat.EncodeSections(projection, PortableModuleContracts.Empty,
             PortableExecutionProfile.DirectOnly);
-        byte[]? verification = null, objectBytes = null, payload = null;
+        byte[]? verification = null;
         var privateTables = new SortedDictionary<ushort, byte[]>();
         try
         {
@@ -140,41 +179,16 @@ public static class ConfidentialMixedModuleCompiler
                         throw new InvalidDataException("Inaccessible mixed module target.");
 
             var clear = new byte[count][];
-            var hidden = new List<IReadOnlyList<RelocatableInstruction>>();
             for (int i = 0; i < count; i++)
-            {
-                var instructions = executable.Functions[i].Instructions;
-                clear[i] = protectedSlots[i] ? [] : PortableBinaryCodec.EncodeInstructions(instructions);
-                if (protectedSlots[i])
-                    hidden.Add(instructions.Select(x => (RelocatableInstruction)new FixedRelocatableInstruction(x)).ToArray());
-            }
+                clear[i] = protectedSlots[i] ? [] : PortableBinaryCodec.EncodeInstructions(executable.Functions[i].Instructions);
             var sites = BoundarySites(executable, protectedSlots);
             byte[] manifest = Manifest(clear, entries);
-            objectBytes = PortableCodeObject.Encode(hidden, link);
-            using var stream = new MemoryStream();
-            using var writer = new BinaryWriter(stream);
-            writer.Write("UBCG"u8); writer.Write(1u);
-            writer.Write((uint)catalog.Count);
-            foreach (var entry in catalog)
-            {
-                writer.Write((uint)entry.Modifiers);
-                Frame(writer, entry.Interface.ExportCanonical());
-            }
-            foreach (ushort kind in Tables) Frame(writer, privateTables[kind]);
-            Frame(writer, objectBytes); writer.Flush();
-            if (stream.Length > PortableConfidentialEnvelope.MaxPayloadBytes)
-                throw new InvalidDataException("Protected group exceeds envelope limit.");
-            payload = stream.ToArray();
-            var context = Context(manifest, link, profile, device, authorizer);
-            byte[] envelope = PortableConfidentialProtection.Seal(payload, context, sender);
-            return new(clear, entries.ToArray(), sites, envelope, manifest);
+            return consume(verification, executable, catalog.ToArray(), clear, entries.ToArray(), sites, manifest, privateTables);
         }
         finally
         {
             foreach (var section in sections) CryptographicOperations.ZeroMemory(section.Payload);
             if (verification is not null) CryptographicOperations.ZeroMemory(verification);
-            if (objectBytes is not null) CryptographicOperations.ZeroMemory(objectBytes);
-            if (payload is not null) CryptographicOperations.ZeroMemory(payload);
         }
     }
 
@@ -230,15 +244,17 @@ public static class ConfidentialMixedModuleCompiler
                 throw new InvalidDataException("Protected slot count mismatch.");
             using var code = new MemoryStream();
             int next = 0;
-            foreach (byte[] body in clear)
+            var lengths = new int[clear.Length];
+            for (int slot = 0; slot < clear.Length; slot++)
             {
-                if (body.Length != 0) { code.Write(body); continue; }
+                byte[] body = clear[slot];
+                if (body.Length != 0) { lengths[slot] = body.Length; code.Write(body); continue; }
                 var instructions = hidden[next++];
                 if (instructions.Any(x => x is not FixedRelocatableInstruction))
                     throw new InvalidDataException("Mixed group requires fixed typed instructions.");
                 byte[] bytes = PortableBinaryCodec.EncodeInstructions(instructions.Cast<FixedRelocatableInstruction>()
                     .Select(x => x.Instruction).ToArray());
-                try { code.Write(bytes); }
+                try { lengths[slot] = bytes.Length; code.Write(bytes); }
                 finally { CryptographicOperations.ZeroMemory(bytes); }
                 if (code.Length > PortableModuleFormat.MaxModuleBytes)
                     throw new InvalidDataException("Mixed code exceeds size limit.");
@@ -275,6 +291,13 @@ public static class ConfidentialMixedModuleCompiler
                         throw new InvalidDataException("Protected catalog public entry mismatch.");
                 }
                 var fn = executable.Functions[slot];
+                byte[] bodyBytes = PortableBinaryCodec.EncodeInstructions(fn.Instructions);
+                try
+                {
+                    if (bodyBytes.Length != lengths[slot])
+                        throw new InvalidDataException("Mixed body boundary mismatch.");
+                }
+                finally { CryptographicOperations.ZeroMemory(bodyBytes); }
                 bool Matches(uint index, PrimitiveType primitive)
                 {
                     var t = executable.Types[(int)index];

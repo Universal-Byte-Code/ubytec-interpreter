@@ -74,67 +74,110 @@ public static class ConfidentialEntityPartitioner
             sourcePolicy.Policy.Profile, sourcePolicy.Policy.Device, sourcePolicy.Policy.Authority,
             sourcePolicy.Device, sourcePolicy.Authority, sourcePolicy.Authorize, (image, catalog) =>
             {
-                var decoded = PortableBinaryCodec.Decode(image);
-                var executable = decoded.Executable!;
-                var slots = Enumerable.Range(0, source.SlotCount).Where(i => source.IsProtected((uint)i)).ToArray();
-                var policies = new Dictionary<uint, ConfidentialEntityPolicy>();
-                var authorityIds = new HashSet<string>(StringComparer.Ordinal) { directoryPolicy.Authority.KeyId };
-                // Prevent an authority key from appearing as any device key, too.
-                var deviceIds = new HashSet<string>(StringComparer.Ordinal) { directoryPolicy.Device.KeyId };
-                foreach (int i in slots)
-                {
-                    var policy = selectEntityPolicy(catalog.Entries[i].Interface)
-                        ?? throw new InvalidDataException("Missing entity protection policy.");
-                    if (!authorityIds.Add(policy.Authority.KeyId))
-                        throw new InvalidDataException("Partition requires distinct authority keys.");
-                    deviceIds.Add(policy.Device.KeyId);
-                    policies.Add((uint)i, policy);
-                }
-                if (authorityIds.Overlaps(deviceIds))
-                    throw new InvalidDataException("Device and authority key roles must be disjoint.");
-                var stubs = executable.Functions.Select((fn, i) => source.IsProtected((uint)i)
-                    ? fn with { Instructions = [new PortableOperandFreeInstruction(TRAP.OP)] } : fn).ToArray();
-                byte[] template = PortableBinaryCodec.Encode(decoded with
-                    { Executable = executable with { Functions = stubs } });
-                byte[]? directoryPlain = null;
+                return SealProjection(image, catalog.Entries, pin, manifest, link,
+                    directoryPolicy, selectEntityPolicy, sender);
+            });
+    }
+
+    /// <summary>Direct source authoring. Never produces or opens a grouped
+    /// protection envelope. The source pin is a fresh randomized origin
+    /// commitment, not a digest of plaintext or a prior UBCG artifact.</summary>
+    public static ConfidentialPartitionedModule Compile(string source, string authority,
+        ExtensionOpcodeLink link, ConfidentialEntityPolicy directoryPolicy,
+        Func<ConfidentialCallableInterface, ConfidentialEntityPolicy> selectEntityPolicy,
+        IConfidentialKemEncapsulator sender)
+    {
+        ArgumentNullException.ThrowIfNull(selectEntityPolicy);
+        return ConfidentialMixedModuleCompiler.WithSourceProjection(source, authority,
+            (image, executable, catalog, clear, entries, sites, manifest, tables) =>
+            {
+                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+                hash.AppendData("UBYTEC-DIRECT-PARTITION-ORIGIN-V0\0"u8);
+                hash.AppendData(RandomNumberGenerator.GetBytes(32));
+                hash.AppendData(SHA256.HashData(manifest));
+                hash.AppendData(PortableCodeObject.ContextDigest(link));
+                return SealProjection(image, catalog, hash.GetHashAndReset(), manifest, link,
+                    directoryPolicy, selectEntityPolicy, sender);
+            });
+    }
+
+    private static ConfidentialPartitionedModule SealProjection(byte[] image,
+        IReadOnlyList<ConfidentialCatalogEntry> catalog, byte[] pin, byte[] manifest,
+        ExtensionOpcodeLink link, ConfidentialEntityPolicy directoryPolicy,
+        Func<ConfidentialCallableInterface, ConfidentialEntityPolicy> selectEntityPolicy,
+        IConfidentialKemEncapsulator sender)
+    {
+        var decoded = PortableBinaryCodec.Decode(image);
+        var executable = decoded.Executable!;
+        var slots = Enumerable.Range(0, catalog.Count).Where(i => (catalog[i].Modifiers & TypeModifiers.Secret) != 0).ToArray();
+        var publicManifest = ConfidentialPartitionCodec.ReadManifest(manifest);
+        ConfidentialPartitionCodec.RequireDirectoryMatch(publicManifest, catalog, executable);
+        var policies = new Dictionary<uint, ConfidentialEntityPolicy>();
+        var authorityIds = new HashSet<string>(StringComparer.Ordinal) { directoryPolicy.Authority.KeyId };
+        // Prevent an authority key from appearing as any device key, too.
+        var deviceIds = new HashSet<string>(StringComparer.Ordinal) { directoryPolicy.Device.KeyId };
+        foreach (int i in slots)
+        {
+            var policy = selectEntityPolicy(catalog[i].Interface)
+                ?? throw new InvalidDataException("Missing entity protection policy.");
+            if (!authorityIds.Add(policy.Authority.KeyId))
+                throw new InvalidDataException("Partition requires distinct authority keys.");
+            deviceIds.Add(policy.Device.KeyId);
+            policies.Add((uint)i, policy);
+        }
+        if (authorityIds.Overlaps(deviceIds))
+            throw new InvalidDataException("Device and authority key roles must be disjoint.");
+        var stubs = executable.Functions.Select((fn, i) => (catalog[i].Modifiers & TypeModifiers.Secret) != 0
+            ? fn with { Instructions = [new PortableOperandFreeInstruction(TRAP.OP)] } : fn).ToArray();
+        byte[] template = PortableBinaryCodec.Encode(decoded with
+            { Executable = executable with { Functions = stubs } });
+        byte[]? directoryPlain = null;
+        try
+        {
+            PortableBinaryVerifier.Verify(template, PortableExecutionProfile.DirectOnly);
+            using var stream = new MemoryStream();
+            using var writer = new BinaryWriter(stream);
+            writer.Write("UBCD"u8); writer.Write(0u);
+            writer.Write((uint)catalog.Count);
+            foreach (var entry in catalog)
+            {
+                writer.Write((uint)entry.Modifiers);
+                WriteFrame(writer, entry.Interface.ExportCanonical());
+            }
+            WriteFrame(writer, template); writer.Flush();
+            if (stream.Length > PortableConfidentialEnvelope.MaxPayloadBytes)
+                throw new InvalidDataException("Partition directory exceeds envelope limit.");
+            directoryPlain = stream.ToArray();
+            byte[] directory = PortableConfidentialProtection.Seal(directoryPlain,
+                Context(pin, manifest, link, directoryPolicy, null, null), sender);
+            byte[] directoryDigest = SHA256.HashData(directory);
+            var bodies = new SortedDictionary<uint, byte[]>();
+            long wireLength = 52L + manifest.Length + directory.Length;
+            if (wireLength > ConfidentialPartitionCodec.MaxPackageBytes)
+                throw new InvalidDataException("Partition exceeds package size limit.");
+            foreach (int i in slots)
+            {
+                var instructions = executable.Functions[i].Instructions
+                    .Select(x => (RelocatableInstruction)new FixedRelocatableInstruction(x)).ToArray();
+                byte[] obj = PortableCodeObject.Encode([instructions], link);
                 try
                 {
-                    PortableBinaryVerifier.Verify(template, PortableExecutionProfile.DirectOnly);
-                    using var stream = new MemoryStream();
-                    using var writer = new BinaryWriter(stream);
-                    writer.Write("UBCD"u8); writer.Write(0u);
-                    writer.Write((uint)catalog.Entries.Count);
-                    foreach (var entry in catalog.Entries)
-                    {
-                        writer.Write((uint)entry.Modifiers);
-                        WriteFrame(writer, entry.Interface.ExportCanonical());
-                    }
-                    WriteFrame(writer, template); writer.Flush();
-                    directoryPlain = stream.ToArray();
-                    byte[] directory = PortableConfidentialProtection.Seal(directoryPlain,
-                        Context(pin, manifest, link, directoryPolicy, null, null), sender);
-                    byte[] directoryDigest = SHA256.HashData(directory);
-                    var bodies = new SortedDictionary<uint, byte[]>();
-                    foreach (int i in slots)
-                    {
-                        var instructions = executable.Functions[i].Instructions
-                            .Select(x => (RelocatableInstruction)new FixedRelocatableInstruction(x)).ToArray();
-                        byte[] obj = PortableCodeObject.Encode([instructions], link);
-                        try
-                        {
-                            bodies.Add((uint)i, PortableConfidentialProtection.Seal(obj,
-                                Context(pin, manifest, link, policies[(uint)i], (uint)i, directoryDigest), sender));
-                        }
-                        finally { CryptographicOperations.ZeroMemory(obj); }
-                    }
-                    return new ConfidentialPartitionedModule(pin, manifest, directory, bodies);
+                    byte[] sealedBody = PortableConfidentialProtection.Seal(obj,
+                        Context(pin, manifest, link, policies[(uint)i], (uint)i, directoryDigest), sender);
+                    wireLength += 8L + sealedBody.Length;
+                    if (wireLength > ConfidentialPartitionCodec.MaxPackageBytes)
+                        throw new InvalidDataException("Partition exceeds package size limit.");
+                    bodies.Add((uint)i, sealedBody);
                 }
-                finally
-                {
-                    CryptographicOperations.ZeroMemory(template);
-                    if (directoryPlain is not null) CryptographicOperations.ZeroMemory(directoryPlain);
-                }
-            });
+                finally { CryptographicOperations.ZeroMemory(obj); }
+            }
+            return new ConfidentialPartitionedModule(pin, manifest, directory, bodies);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(template);
+            if (directoryPlain is not null) CryptographicOperations.ZeroMemory(directoryPlain);
+        }
     }
 
     /// <summary>Verify only the selected body against the authenticated directory.
