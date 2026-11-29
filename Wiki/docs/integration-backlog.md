@@ -39,14 +39,32 @@ evidence where multiple implementations exist.
     nullable/aggregate semantics first.
   - Declaration words `namespace`, `using`, `new`, `is`, `as`, `this`,
     `base`, `var`: audit actual parser and type/runtime support individually.
-  - Reserved mnemonic groups: allocation/memory, jumps/call aliases,
-    runtime I/O, threading, security, exceptions, vector/audio/ML/system/power/
-    quantum. Retain all reserved instruction families in the ISA backlog. Define semantic
-    contracts and opcode encodings incrementally, including extension namespaces
-    where appropriate. Software fallback, native acceleration and optional
-    backend capability are implementation choices, not reasons to remove
-    an intended instruction. Do not delete reservations without an explicit
-    design decision.
+  - Recover the already agreed ISA rationalization (schema #2, interpreter #6;
+    current schema docs/opcode-encoding.md and registry/{opcodes,capabilities}.json).
+    VECTOR -> vector-simd; threading -> atomics + concurrency; exception ->
+    exceptions; ML -> tensor + linear-algebra + accelerator; security ->
+    cryptography; audio -> DSP; quantum -> quantum. These are extension families,
+    not additions to the core by default. Host syscall/system/power concepts
+    belong to host capabilities/imports (including console, files, device
+    access, physical clock, entropy and audio devices), not portable
+    computational instructions. Separate pure computation from mediated effects.
+    Reconcile each of the 83 legacy words with this classification, retaining
+    reservations until their disposition is documented. Audit memory, control
+    aliases and other generalizations against existing contracts before assigning
+    new opcodes; a library implementation need not remove an ISA abstraction.
+  - [ ] Extension package identity and source name resolution: permit the same
+    mnemonic in distinct extension namespaces. Resolve by package/group and
+    mnemonic to the complete OpcodeId (registry/version, escape depth, group,
+    operation); no global mnemonic uniqueness requirement. Imports/aliases may
+    provide unqualified lookup only when unambiguous; reject collisions rather
+    than silently choosing an extension. Define source qualification syntax
+    alongside module imports, not as an ad hoc escape rule. The existing
+    flat OpcodeFactory.Mnemonics maps names to bytes and cannot implement this
+    model yet; audit the parser, grammar, extension registration, codec, verifier
+    and package admission. Preserve the existing recursive opcode encoding.
+    Define package-to-registry binding, version/authority and unsupported
+    extension behavior before admitting third-party execution. Package identity
+    and opcode identity are distinct from a runtime instance or access authority.
 - [ ] Complete general literal and expression coverage: floating point,
   128-bit values, string/aggregate values, mixed-type rules, explicit
   conversions, unsigned/signed shifts and overflow policy. Inline return,
@@ -179,4 +197,5 @@ Raw stack cells, typed source operands and general designations have distinct
 admission obligations; wider scalar and aggregate types, source-to-wire
 designation encoding, guest effects and autonomous void admission remain
 open. Keep the broader per-profile tests, including malformed-wire rejection.
-Close this differential baseline only after exact-head CI.
+The differential baseline at 4dd921e passed .NET on both OSes (46291603133)
+and isolation (46291603101). Broader profile gaps above remain open.
