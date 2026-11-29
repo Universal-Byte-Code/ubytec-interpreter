@@ -84,6 +84,71 @@ public class ManagedReferenceProgramTests
     }
 
     [Fact]
+    public void WhileAndIndirectMutationUseTheSameEntityAcrossIterations()
+    {
+        var program = Compile("""
+            t_int64 x 0
+            t_int64& ref = x
+            while @@ref < 7
+                ++@ref
+            end
+            return @x
+            """);
+        Assert.Equal(7, program.Run().Bits);
+    }
+
+    [Fact]
+    public void NestedLoopTransfersAndIdentityPredicates()
+    {
+        var program = Compile("""
+            t_int64 x 0
+            t_int64& ref = x
+            loop
+                ++@ref
+                if @@ref < 3
+                    continue
+                end
+                loop
+                    if x == @ref
+                        break
+                    end
+                end
+                break
+            end
+            return @x
+            """);
+        Assert.Equal(3, program.Run().Bits);
+    }
+
+    [Theory]
+    [InlineData("true", 42)]
+    [InlineData("false", 73)]
+    public void BranchesCanMergeDesignationOperands(string condition, int expected)
+    {
+        var program = Compile("t_int64 x 42\nt_int64 y 73\nt_int64& ref = x\nif " +
+            condition + "\npush x\nelse\npush y\nend\nstore ref\nreturn @@ref");
+        Assert.Equal(expected, program.Run().Bits);
+    }
+
+    [Theory]
+    [InlineData("if true\npush x\nelse\nload x\nend\nreturn")]
+    [InlineData("while @x < 2\npush x\nend\nreturn @x")]
+    [InlineData("loop\npush x\nbreak\nend\nreturn @x")]
+    [InlineData("if x\nreturn @x\nend\nreturn @x")]
+    [InlineData("if true\nreturn @x\nend")]
+    [InlineData("break\nreturn @x")]
+    [InlineData("loop\nt_int64 inner 0\nbreak\nend\nreturn @x")]
+    public void IncompatibleControlFlowIsRejected(string body) =>
+        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 0\n" + body));
+
+    [Fact]
+    public void InfiniteControlFlowConsumesFuel()
+    {
+        var program = Compile("loop\nnop\nend");
+        Assert.Contains("fuel exhausted", Assert.Throws<SyntaxException>(() => program.Run(fuel: 10)).Message);
+    }
+
+    [Fact]
     public void ComputedMemoryOperandsExecuteThroughTheTypedStack()
     {
         var program = Compile("""

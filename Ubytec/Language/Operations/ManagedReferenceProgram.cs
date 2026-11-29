@@ -15,14 +15,14 @@ namespace Ubytec.Language.Operations;
 /// <summary>
 /// Restricted source-level reference executor. It does not admit UBCM, expose
 /// native addresses, or replace the scalar execution profiles. All functions
-/// are type checked before any invocation. Only straight-line typed expression
-/// bodies are admitted. Invocation identities are local to a fresh run.
+/// are type checked before any invocation. Structured control preserves
+/// semantic evaluation stack types at every reachable join. Invocation identities are local to a fresh run.
 /// </summary>
 internal sealed class ManagedReferenceProgram
 {
     internal sealed record CellValue(PrimitiveType Type, long Bits);
     private sealed record Plan(string Name, EntityType Result, FrameBindingLayout.Binding[] Bindings,
-        EntityType[] Contents, int ArgumentCount, IOpCode[] Body);
+        EntityType[] Contents, int ArgumentCount, IOpCode[] Body, ManagedControlFlow Flow);
     private readonly Dictionary<string, Plan> plans;
     private ManagedReferenceProgram(Dictionary<string, Plan> plans) => this.plans = plans;
 
@@ -42,9 +42,10 @@ internal sealed class ManagedReferenceProgram
             if (function.Definition is null || function.Locals is not null)
                 throw Invalid("Managed reference profile requires a body without nested contexts.");
             var bindings = FrameBindingLayout.Collect(function.Arguments, function.Locals, function.Definition);
+            var body = FunctionEmitter.Instructions(function.Definition).ToArray();
             var plan = new Plan(function.Name, Declared(function.ReturnType), bindings,
                 bindings.Select(binding => Declared(binding.Type)).ToArray(),
-                function.Arguments.Length, FunctionEmitter.Instructions(function.Definition).ToArray());
+                function.Arguments.Length, body, ManagedControlFlow.Build(body));
             if (!plans.TryAdd(function.Name, plan))
                 throw Invalid($"Duplicate function '{function.Name}'.");
         }
@@ -122,12 +123,41 @@ internal sealed class ManagedReferenceProgram
     private void Validate(Plan plan)
     {
         var types = Types(plan);
-        bool returned = false;
-        var stack = new Stack<EntityType>();
-        EntityType Pop() => stack.TryPop(out var type) ? type : throw Invalid("Evaluation stack underflow.");
-        foreach (IOpCode operation in plan.Body)
+        var entries = new Dictionary<int, EntityType[]>();
+        var pending = new Queue<int>();
+        void Reach(int target, Stack<EntityType> state)
         {
-            if (returned) throw Invalid("Unreachable instruction after RETURN in managed reference profile.");
+            if (target < 0 || target >= plan.Body.Length)
+                throw Invalid($"Function '{plan.Name}' has a reachable path without RETURN.");
+            var snapshot = state.Reverse().ToArray();
+            if (entries.TryGetValue(target, out var prior))
+            {
+                if (!prior.SequenceEqual(snapshot))
+                    throw Invalid("Control-flow join has incompatible evaluation stack types.");
+            }
+            else { entries.Add(target, snapshot); pending.Enqueue(target); }
+        }
+        Reach(0, new Stack<EntityType>());
+        while (pending.TryDequeue(out int pc))
+        {
+            var stack = new Stack<EntityType>(entries[pc]);
+            EntityType Pop() => stack.TryPop(out var type) ? type : throw Invalid("Evaluation stack underflow.");
+            IOpCode operation = plan.Body[pc];
+            var edge = plan.Flow[pc];
+            if (edge.Kind == ManagedControlFlow.Kind.Branch)
+            {
+                RequirePredicate(edge.Predicate is { } condition ? types.Infer(condition) : Pop());
+                Reach(edge.Target, stack);
+                Reach(pc + 1, stack);
+                continue;
+            }
+            if (edge.Kind == ManagedControlFlow.Kind.Jump)
+            {
+                if (edge.LoopOwner is int owner && !entries[owner].SequenceEqual(stack.Reverse()))
+                    throw Invalid("Loop transfer changes evaluation stack types.");
+                Reach(edge.Target, stack);
+                continue;
+            }
             switch (operation)
             {
                 case VAR declaration:
@@ -157,13 +187,21 @@ internal sealed class ManagedReferenceProgram
                     types.RequireAssignable(plan.Result, ret.Expression is { } returnExpression
                         ? types.Infer(returnExpression) : Pop());
                     if (stack.Count != 0) throw Invalid("Unbalanced evaluation stack at RETURN.");
-                    returned = true;
+                    continue;
+                case LOOP or END or NOP:
                     break;
                 default:
                     throw Invalid($"Instruction '{operation.GetType().Name}' is outside the managed reference profile.");
             }
+            Reach(pc + 1, stack);
         }
-        if (!returned) throw Invalid($"Function '{plan.Name}' requires an explicit return expression.");
+    }
+
+    private static void RequirePredicate(EntityType type)
+    {
+        if (type != EntityType.Of(PrimitiveType.Bool) && type != EntityType.Of(PrimitiveType.Int64) &&
+            type != EntityType.Of(PrimitiveType.UInt64))
+            throw Invalid("Predicate requires an ordinary boolean or integer.");
     }
 
     internal CellValue Run(string entry = "Main", int fuel = 100_000, int maxDepth = 128)
@@ -253,9 +291,26 @@ internal sealed class ManagedReferenceProgram
                     unary: Unary, binary: Binary, truth: value => value.Bits != 0);
 
                 var stack = new Stack<Operand>();
-                foreach (IOpCode operation in plan.Body)
+                for (int pc = 0; pc < plan.Body.Length;)
                 {
                     Charge();
+                    IOpCode operation = plan.Body[pc];
+                    var edge = plan.Flow[pc];
+                    if (edge.Kind == ManagedControlFlow.Kind.Branch)
+                    {
+                        var predicate = edge.Predicate is { } condition
+                            ? evaluator.Evaluate(condition) : stack.Pop();
+                        if (predicate is not Operand.Value value)
+                            throw Invalid("Predicate requires an ordinary value.");
+                        pc = value.Content.Bits != 0 ? pc + 1 : edge.Target;
+                        continue;
+                    }
+                    if (edge.Kind == ManagedControlFlow.Kind.Jump)
+                    {
+                        pc = edge.Target;
+                        continue;
+                    }
+                    pc++;
                     switch (operation)
                     {
                         case VAR declaration:
@@ -290,6 +345,8 @@ internal sealed class ManagedReferenceProgram
                             // A returned designation transfers identity, not authority.
                             return result;
                         }
+                        case LOOP or END or NOP:
+                            break;
                         default:
                             throw Invalid("Unadmitted instruction.");
                     }

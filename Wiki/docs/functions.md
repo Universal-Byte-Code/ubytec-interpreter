@@ -220,3 +220,12 @@ The managed profile supports Int64/UInt64 arithmetic, comparisons, shifts,
 power, short-circuit logic and pre/post mutation of computed designations.
 Mixed integer types remain explicitly rejected in this profile. The remaining
 scalar widths, conversions, raw memory and structured flow are not yet admitted.
+
+The managed profile resolves IF/ELSE/END, expression WHILE, LOOP and unlabeled
+BREAK/CONTINUE into local control edges from the existing source AST. Admission
+propagates exact semantic stack types over reachable edges, rejecting mismatched
+joins, loop transfers, nonordinary predicates and reachable fallthrough. Control
+and back edges consume execution fuel. Declarations within control scopes remain
+excluded until their repeated-initialization and identity lifetime contract is
+specified. Explicit typed blocks, labeled transfers and stack WHILE remain
+outside this profile.
