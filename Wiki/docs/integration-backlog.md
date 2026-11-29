@@ -84,7 +84,8 @@ evidence where multiple implementations exist.
     UBCE v0 non-executable symmetric envelope, dual KEM contribution combiner and exact artifact pinning implemented;
     provider facade with pinned key identities, explicit dual policy digest and trusted-host pre-decapsulation authorization implemented;
     optional real ML-KEM-768 software adapter (separate project, Bouncy Castle) and real-key round-trip tests implemented;
-    actual TPM provider, attestation verification, authenticated interface metadata, protected UBCO integration and admission remain pending.
+    optional TPM device adapter and trusted transport contract, capability checks and independent key/policy enrollment implemented;
+    concrete platform TPM command transport, physical hardware tests, attestation verification, authenticated interface metadata, protected UBCO integration and admission remain pending.
     Qualified/imported type references, end-to-end modifier enforcement,
     module/activation authority and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,

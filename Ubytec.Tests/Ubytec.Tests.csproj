@@ -37,4 +37,7 @@
   <ItemGroup>
     <ProjectReference Include="../Ubytec.Crypto.Software/Ubytec.Crypto.Software.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Ubytec.Crypto.Tpm/Ubytec.Crypto.Tpm.csproj" />
+  </ItemGroup>
 </Project>
