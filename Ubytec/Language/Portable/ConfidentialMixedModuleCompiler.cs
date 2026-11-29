@@ -169,6 +169,18 @@ public static class ConfidentialMixedModuleCompiler
         IConfidentialKemDecapsulator authorityProvider,
         Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> authorize)
     {
+        _ = WithVerifiedImage(module, expectedDigest, link, profile, device, authority, deviceProvider,
+            authorityProvider, authorize, _ => true);
+    }
+
+    // Trusted host only. The image is ephemeral and must not escape the callback.
+    internal static T WithVerifiedImage<T>(ConfidentialMixedModule module, ReadOnlySpan<byte> expectedDigest,
+        ExtensionOpcodeLink link, ConfidentialProtectionProfile profile, ConfidentialRecipient device,
+        ConfidentialRecipient authority, IConfidentialKemDecapsulator deviceProvider,
+        IConfidentialKemDecapsulator authorityProvider,
+        Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> authorize,
+        Func<byte[], T> useVerifiedImage)
+    {
         if (expectedDigest.Length != 32 ||
             !CryptographicOperations.FixedTimeEquals(expectedDigest, module.ExportDigest()))
             throw new CryptographicException("Mixed module identity mismatch.");
@@ -228,6 +240,7 @@ public static class ConfidentialMixedModuleCompiler
             }
             if (!module.BoundaryCalls.SequenceEqual(BoundarySites(executable, protectedSlots)))
                 throw new InvalidDataException("Mixed boundary call plan mismatch.");
+            return useVerifiedImage(image);
         }
         finally
         {

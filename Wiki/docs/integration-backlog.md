@@ -90,7 +90,8 @@ evidence where multiple implementations exist.
     protected UBCO identity/interface/table digest pins, context validation and encrypted opcode rebinding implemented;
     restricted source producer for independent public secret scalar callables, canonical public signature and private UBCS (UBCO + indexed tables), raw DirectOnly verification implemented;
     flat mixed source composition with private/internal/protected secret top-level callables, opaque slots, authenticated clear-code manifest and single protected UBCG group implemented;
-    per-entity key grouping, public package wire codec, general visibility/nominal contracts, capability-mediated dispatch and protected runtime admission remain pending.
+    one-shot host invocation capabilities scoped to exact mixed artifact, public zero-argument entry and clear-to-secret sites, pure temporal call gate and result-only managed reference invocation implemented;
+    protected-to-protected site grants, per-entity key grouping, public package wire codec, general visibility/nominal contracts, guest-facing capability transport, protected memory and hardware execution remain pending.
     Qualified/imported type references, end-to-end modifier enforcement,
     module/activation authority and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,

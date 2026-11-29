@@ -131,7 +131,8 @@ public static class PortableTemporalScalarReference
 
     // Only the top frame is privately copied; callers remain suspended until a return commit.
     private static RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Prepare(State state, IReadOnlyDictionary<uint, Plan> plans,
-        IReadOnlyList<PortableExecutableType> types, int quantum, int maxStackCells, int maxDepth)
+        IReadOnlyList<PortableExecutableType> types, int quantum, int maxStackCells, int maxDepth,
+        Func<uint, uint, uint, bool>? allowCall)
     {
         var decision = state.Execution.PlanTurn<Plan>(frame => frame, frame =>
             frame.Pc == frame.Plan.Runtime.Instructions.Length
@@ -178,6 +179,9 @@ public static class PortableTemporalScalarReference
                 bindings, occurrence, null, Fault: reason, Slots: slots);
             RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Call(uint targetIndex)
             {
+                // Pure policy lookup: preparation may be speculative or parallel.
+                if (allowCall is not null && !allowCall(plan.Runtime.FunctionIndex, checked((uint)site), targetIndex))
+                    return Fault("ConfidentialInvocationDenied");
                 state.Frames.RequireSpace(maxDepth);
                 frame.ReturnContinuation.RequireAvailable();
                 var target = plans[targetIndex];
@@ -452,7 +456,12 @@ public static class PortableTemporalScalarReference
     public static PortableScalarOutcome Run(ReadOnlySpan<byte> image, IReadOnlyList<uint> functions,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000, bool parallel = false,
         int maxStackCells = 4096, int maxDepth = 128,
-        PortableExecutionProfile profile = PortableExecutionProfile.DirectOnly)
+        PortableExecutionProfile profile = PortableExecutionProfile.DirectOnly) =>
+        RunCore(image, functions, quantum, maxEvents, maxInstructions, parallel, maxStackCells, maxDepth, profile, null);
+
+    internal static PortableScalarOutcome RunCore(ReadOnlySpan<byte> image, IReadOnlyList<uint> functions,
+        int quantum, int maxEvents, int maxInstructions, bool parallel, int maxStackCells, int maxDepth,
+        PortableExecutionProfile profile, Func<uint, uint, uint, bool>? allowCall)
     {
         ArgumentNullException.ThrowIfNull(functions);
         if (profile is not (PortableExecutionProfile.DirectOnly or PortableExecutionProfile.CallableLocal))
@@ -491,7 +500,7 @@ public static class PortableTemporalScalarReference
         var trace = new List<PortableScalarBoundary>();
         var session = RuntimeExecutionSession.Run(coordinator, loaded, selected,
             (_, index) => new State(new Frame(plans[index], [])),
-            state => Prepare(state, plans, module.Types, quantum, maxStackCells, maxDepth),
+            state => Prepare(state, plans, module.Types, quantum, maxStackCells, maxDepth, allowCall),
             (key, state, next) =>
             {
                 publication.RequireCapacity();
