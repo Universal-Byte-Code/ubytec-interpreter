@@ -65,8 +65,12 @@ evidence where multiple implementations exist.
     `core::ADD` and `extended-stack::PUSH16` resolve through that registry;
     qualified unknowns never fall back to an unqualified instruction.
     Core-specific syntax dispatch is gated by the resolved identity.
-    Import syntax, external package registration, AST serialization, codec,
-    verifier and admission remain to be integrated; exact-head CI pending.
+    Declarative package manifests and a deterministic symbolic linker now
+    distinguish local and effective group addresses; canonical built-ins
+    consume the pinned registry/manifest resources. Relocatable source
+    imports, package content authentication, persistent UBCM link bindings,
+    relocation-aware re-encoding, AST serialization, executable providers,
+    codec, verifier and admission remain to be integrated; exact-head CI pending.
     Preserve the existing recursive opcode encoding.
     Define package-to-registry binding, version/authority and unsupported
     extension behavior before admitting third-party execution. Package identity

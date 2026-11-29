@@ -103,8 +103,12 @@ namespace Ubytec.Language.Operations
                 if (name.StartsWith("Two", StringComparison.Ordinal))
                     symbols.Register("core", "2" + name[3..], id);
             }
-            foreach (var entry in ExtendedOpcodeFactory.BuiltIns)
-                symbols.Register(entry.Namespace, entry.Mnemonic, entry.Id);
+            var linked = ExtensionOpcodeLinker.BuiltInLink();
+            var constructors = ExtendedOpcodeFactory.BuiltIns.Select(x => x.Id).ToHashSet();
+            if (!constructors.SetEquals(linked.Entries.Select(x => x.Effective)))
+                throw new InvalidOperationException("Built-in opcode implementations and canonical manifest disagree.");
+            foreach (var entry in linked.Entries)
+                symbols.Register(entry.Package.Namespace, entry.Mnemonic, entry.Effective);
             return symbols;
         }
 
