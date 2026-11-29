@@ -174,3 +174,11 @@ Type resolution may run before evaluation to reject malformed expressions
 without executing calls or mutating bindings. The type describes content,
 not lifetime or authority. No source type spelling, ABI or binary reference
 encoding has been assigned yet.
+
+Managed reference storage admits explicitly declared typed entities in an
+identity domain supplied by the runtime. It enforces one-time initialization,
+readonly storage, exact stored operand types, liveness and the current
+execution environment's read/write authorization. Copying a designation
+never confers access; a stored stale designation cannot be dereferenced.
+This managed storage is not a UBCM admission profile and does not yet
+participate in portable or native instruction execution.
