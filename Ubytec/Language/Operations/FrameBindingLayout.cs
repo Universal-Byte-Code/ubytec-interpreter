@@ -25,7 +25,7 @@ internal static class FrameBindingLayout
         void Add(string name, UType type, TypeModifiers modifiers, Origin origin, object? value)
         {
             var effective = new UType(type.Type, type.Modifiers | (modifiers & DeclarationModifiers.Mutability),
-                type.ID, type.Type == PrimitiveType.CustomType ? type.Name : null, checked((nuint)type.FixedArraySize));
+                type.ID, type.Type == PrimitiveType.CustomType ? type.Name : null, checked((nuint)type.FixedArraySize), type.DesignationDepth);
             if (!names.Add(name))
                 throw new SyntaxException(0xBAD06F, $"Duplicate frame symbol '{name}'.");
             result.Add(new Binding(name, effective, origin, value));

@@ -36,7 +36,7 @@ internal sealed class StaticStorageLayout
 
     internal static StaticStorageLayout Scalar(UType type, ulong alignmentLimit)
     {
-        if ((type.Modifiers & Shape) != 0)
+        if (type.DesignationDepth != 0 || (type.Modifiers & Shape) != 0)
             throw Invalid("Scalar storage requires a nonnullable, non-array type.");
         if (alignmentLimit == 0 || (alignmentLimit & (alignmentLimit - 1)) != 0)
             throw Invalid("Storage alignment limit must be a positive power of two.");
@@ -70,7 +70,7 @@ internal sealed class StaticStorageLayout
     internal static StaticStorageLayout Aggregate(UType type,
         IEnumerable<(string Name, StaticStorageLayout Layout)> fields)
     {
-        if (type.Type != PrimitiveType.CustomType || type.ID is null || (type.Modifiers & Shape) != 0)
+        if (type.DesignationDepth != 0 || type.Type != PrimitiveType.CustomType || type.ID is null || (type.Modifiers & Shape) != 0)
             throw Invalid("Inline aggregate requires a resolved, nonnullable custom type.");
         ulong end = 0, alignment = 1;
         var names = new HashSet<string>(StringComparer.Ordinal);

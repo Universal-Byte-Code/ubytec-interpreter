@@ -193,6 +193,9 @@ public static class SourceCompiler
 
         LexicalAnalyst.InitializeGrammar(grammarJson);
         var tokens = LexicalAnalyst.Tokenize(source);
+        // No executable backend may silently project a designation type onto its base primitive.
+        if (tokens.Any(token => token.Scopes.Helper.IsStorageType && token.Source.EndsWith('&')))
+            throw new SyntaxException(0xBAD06A, "Designation declarations require a reference-capable execution profile; the cell ABI cannot represent them.");
         var (module, errors) = HighLevelParser.ParseModule([.. tokens]);
         if (errors.Length != 0)
         {

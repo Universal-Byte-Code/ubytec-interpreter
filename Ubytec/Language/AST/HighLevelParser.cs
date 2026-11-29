@@ -444,6 +444,8 @@ public static partial class HighLevelParser
         {
             Consume(t, ref i, PunctuationScope, "::");
             ConsumeType(t, ref i, out var ut);                       // t_int32 / [t_int32]?
+            if (ut.DesignationDepth != 0)
+                throw new FormatException("Enum underlying type cannot be a designation.");
             underlying = ut.Type;                                    // only primitive part
         }
 

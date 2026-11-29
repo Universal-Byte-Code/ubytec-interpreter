@@ -23,7 +23,7 @@ internal static class FunctionCode
         return name;
     }
 
-    internal static bool IsCellType(UType type) => (type.Modifiers & ~(TypeModifiers.Const | TypeModifiers.ReadOnly)) == TypeModifiers.None &&
+    internal static bool IsCellType(UType type) => type.DesignationDepth == 0 && (type.Modifiers & ~(TypeModifiers.Const | TypeModifiers.ReadOnly)) == TypeModifiers.None &&
         type.Type is PrimitiveType.Bool or PrimitiveType.Char8 or PrimitiveType.Char16 or PrimitiveType.Byte or
             PrimitiveType.SByte or PrimitiveType.Int16 or PrimitiveType.UInt16 or PrimitiveType.Int32 or
             PrimitiveType.UInt32 or PrimitiveType.Int64 or PrimitiveType.UInt64;

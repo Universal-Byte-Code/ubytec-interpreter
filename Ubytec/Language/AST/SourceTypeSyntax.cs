@@ -30,10 +30,18 @@ internal static class SourceTypeSyntax
 
     internal static UType Resolve(SyntaxToken token, TypeModifiers declaration = TypeModifiers.None)
     {
-        var (primitive, name, flags) = Read(token);
+        string spelling = token.Source.TrimEnd('&');
+        int depth = token.Source.Length - spelling.Length;
+        if (depth > 128)
+            throw new SyntaxException(0xBAD06A, "Designation type nesting exceeds 128.");
+        var baseToken = depth == 0 ? token : new SyntaxToken(spelling, token.Line,
+            token.StartColumn, token.EndColumn - depth, [.. token.Scopes.DataSource]);
+        var (primitive, name, flags) = Read(baseToken);
+        if (depth != 0 && primitive is PrimitiveType.Void or PrimitiveType.Default or PrimitiveType.Unknown)
+            throw new SyntaxException(0xBAD06A, "Designation target must be a resolved value type.");
         return primitive == PrimitiveType.CustomType
-            ? new UType(primitive, flags | declaration, UType.TypeIDLUT[name], name)
-            : new UType(primitive, flags | declaration, FromPrimitive(primitive), primitive.ToString());
+            ? new UType(primitive, flags | declaration, UType.TypeIDLUT[name], name, designationDepth: depth)
+            : new UType(primitive, flags | declaration, FromPrimitive(primitive), primitive.ToString(), designationDepth: depth);
     }
 
     internal static TypeModifiers ReadModifier(SyntaxToken token) =>

@@ -47,7 +47,8 @@ namespace Ubytec.Language.Syntax.TypeSystem
             TypeModifiers modifiers = TypeModifiers.None,
             Guid? id = null,
             string? name = null,
-            nuint fixedArraySize = 1)
+            nuint fixedArraySize = 1,
+            int designationDepth = 0)
         {
             /// <summary>
             /// Lookup table mapping custom type names to GUID identifiers.
@@ -80,6 +81,11 @@ namespace Ubytec.Language.Syntax.TypeSystem
             /// </summary>
             [CLSCompliant(false)]
             public ulong FixedArraySize { get; } = fixedArraySize;
+
+            /// <summary>Number of outer designation constructors around the ordinary value type.</summary>
+            [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+            public int DesignationDepth { get; } = designationDepth is >= 0 and <= 128
+                ? designationDepth : throw new ArgumentOutOfRangeException(nameof(designationDepth));
 
             /// <summary>True if this type represents an array.</summary>
             public bool IsArray => Modifiers.HasFlag(TypeModifiers.IsArray);
@@ -124,7 +130,7 @@ namespace Ubytec.Language.Syntax.TypeSystem
                     suffix = "?";
                 }
 
-                return $"{Type}{suffix}";
+                return $"{Type}{suffix}{new string('&', DesignationDepth)}";
             }
         }
     }

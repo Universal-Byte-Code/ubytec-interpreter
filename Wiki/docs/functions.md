@@ -182,3 +182,14 @@ execution environment's read/write authorization. Copying a designation
 never confers access; a stored stale designation cannot be dereferenced.
 This managed storage is not a UBCM admission profile and does not yet
 participate in portable or native instruction execution.
+
+### Declaration spelling (reference frontend)
+
+The provisional type constructor is the suffix `&`: `t_int64&` denotes a
+stored designation of an Int64 entity and `t_int64&&` a stored designation
+of an entity containing such a designation. `[t_int64]&` designates an array,
+not an array of designations. The declaration descriptor preserves all outer
+layers and maps them to recursive `EntityType` constructors. Declaration
+parsing does not make these types executable: the current source compiler,
+cell backend and indexed wire type encoder reject unsupported designation
+types explicitly. No primitive code or wire flag has been assigned.

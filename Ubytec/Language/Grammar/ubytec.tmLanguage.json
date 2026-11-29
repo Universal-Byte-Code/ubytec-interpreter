@@ -5,6 +5,10 @@
         "storageTypes": {
             "patterns": [
                 {
+                    "name": "storage.type.designation.ubytec",
+                    "match": "(?:\\bt_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\??\\]\\??)&+"
+                },
+                {
                     "name": "storage.type.array.nullable-both.ubytec",
                     "match": "\\[(t_[A-Za-z0-9_]+\\?)\\]\\?"
                 },
@@ -438,7 +442,7 @@
                 },
                 {
                     "name": "punctuation.arrow.ubytec",
-                    "match": "(?<=(?:\\)[ \\t]*|func[ \\t]+\\w+[ \\t]*))->(?=[ \\t]+(?:t_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\](?:\\?)?|\\[t_[A-Za-z0-9_]+\\?\\](?:\\?)?))"
+                    "match": "(?<=(?:\\)[ \\t]*|func[ \\t]+\\w+[ \\t]*))->(?=[ \\t]+(?:t_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\](?:\\?)?|\\[t_[A-Za-z0-9_]+\\?\\](?:\\?)?)&*)"
                 }
             ]
         },
@@ -490,11 +494,11 @@
                 },
                 {
                     "name": "entity.name.field.ubytec",
-                    "match": "(?<=\\bfield\\s+(?:t_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\??\\]\\??)\\s+)[A-Za-z_][A-Za-z0-9_]*\\b"
+                    "match": "(?<=\\bfield\\s+(?:t_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\??\\]\\??)&*\\s+)[A-Za-z_][A-Za-z0-9_]*\\b"
                 },
                 {
                     "name": "entity.name.var.explicit.ubytec",
-                    "match": "(?<=(?:\\bt_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\??\\]\\??)\\s+)[A-Za-z_][A-Za-z0-9_]*\\b"
+                    "match": "(?<=(?:\\bt_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\??\\]\\??)&*\\s+)[A-Za-z_][A-Za-z0-9_]*\\b"
                 }
             ]
         },

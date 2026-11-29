@@ -1796,11 +1796,13 @@ public static class IndexedExecutableFormat
         ulong FixedArraySize,
         string? Name)
     {
-        internal static TypeKey From(UType type) => new(
-            type.Type,
-            type.Modifiers,
-            type.FixedArraySize,
-            type.Type == PrimitiveType.CustomType ? type.Name : null);
+        internal static TypeKey From(UType type)
+        {
+            if (type.DesignationDepth != 0)
+                throw new InvalidDataException("Designation types have no encoding in the current indexed executable format.");
+            return new(type.Type, type.Modifiers, type.FixedArraySize,
+                type.Type == PrimitiveType.CustomType ? type.Name : null);
+        }
 
         internal static TypeKey From(PrimitiveType type) => new(
             type,

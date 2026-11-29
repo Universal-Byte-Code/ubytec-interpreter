@@ -18,7 +18,7 @@ internal abstract record EntityType
 
         internal Ordinary(UType type)
         {
-            if (type.Type is PrimitiveType.Void or PrimitiveType.Default or PrimitiveType.Unknown ||
+            if (type.DesignationDepth != 0 || type.Type is PrimitiveType.Void or PrimitiveType.Default or PrimitiveType.Unknown ||
                 type.Type == PrimitiveType.CustomType && type.ID is null)
                 throw new SyntaxException(0xBAD08C, "Ordinary operand requires a resolved value type.");
             const TypeModifiers shape = TypeModifiers.IsArray | TypeModifiers.Nullable |
@@ -38,4 +38,13 @@ internal abstract record EntityType
     }
 
     internal static Ordinary Of(PrimitiveType type) => new(new UType(type));
+
+    internal static EntityType FromDeclared(UType type)
+    {
+        EntityType result = new Ordinary(new UType(type.Type, type.Modifiers, type.ID,
+            type.Name, checked((nuint)type.FixedArraySize)));
+        for (int i = 0; i < type.DesignationDepth; i++)
+            result = new Designation(result);
+        return result;
+    }
 }
