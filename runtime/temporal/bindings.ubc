@@ -192,35 +192,86 @@ module (name:"temporal_bindings",version:"0.1",author:"Ubytec")
         return
     }
 
-    // Owner intervals are derived from verified structured control. The
-    // IF's then/else halves have distinct lifetimes despite sharing an END.
-    // declaration is one-based; site is the zero-based access ordinal.
+    // Scope ordinal zero is the invocation root. All other region links
+    // refer to a strictly earlier opener, so traversal terminates.
+    func TemporalScopeContains(t_uint64 plan,t_uint64 owner,t_uint64 region) -> t_uint64
+    {
+        t_uint64 cursor 0
+        cursor = @region
+        while @cursor != @owner
+            if @cursor == 0
+                return 0
+            end
+            call TemporalPlanScopeParent(TemporalPlanRow(@plan, @cursor - 1))
+            store cursor
+        end
+        return 1
+    }
+
     func TemporalBindingVisible(t_uint64 plan,t_uint64 declaration,t_uint64 site) -> t_uint64
     {
-        t_uint64 owner 0
-        t_uint64 scope 0
-        t_uint64 alternate 0
         if @declaration > @site
             return 0
         end
-        call TemporalPlanParentLink(TemporalPlanRow(@plan, @declaration - 1))
-        store owner
-        if @owner == 0
-            return 1
+        return TemporalScopeContains(@plan,
+            TemporalPlanLexicalOwner(TemporalPlanRow(@plan, @declaration - 1)),
+            TemporalPlanLexicalOwner(TemporalPlanRow(@plan, @site)))
+    }
+
+    // Retire the physical payload and initialized state of every binding
+    // whose lexical owner is left by this edge. LOOP back-edges also retire
+    // the previous iteration even when the static target owner is unchanged.
+    func TemporalRetireBindings(t_uint64 plan,t_uint64 row,t_uint64 pc,t_uint64 baseAddr) -> t_void
+    {
+        local
+        {
+            t_uint64 oldOwner 0 t_uint64 nextOwner 0 t_uint64 restart 0
+            t_uint64 count 0 t_uint64 i 0 t_uint64 declaration 0 t_uint64 owner 0
+            t_uint64 op 0 t_uint64 index 0
+        }
+        if TemporalPlanBindingCount(@plan) == 0
+            return
         end
-        call TemporalPlanRow(@plan, @owner - 1)
-        store scope
-        if @site >= TemporalPlanExit(@scope)
-            return 0
+        call TemporalPlanCount(@plan)
+        store count
+        call TemporalPlanLexicalOwner(@row)
+        store oldOwner
+        if @pc < @count
+            call TemporalPlanLexicalOwner(TemporalPlanRow(@plan, @pc))
+            store nextOwner
         end
-        if TemporalPlanOpcode(@scope) == 4
-            call TemporalPlanElseLink(@scope)
-            store alternate
-            if @alternate != 0 && @declaration < @alternate && @site >= @alternate
-                return 0
+        call TemporalPlanOpcode(@row)
+        store op
+        if @op == 6 || @op == 8
+            if @pc != 0 && @pc < @count
+                if TemporalPlanOpcode(TemporalPlanRow(@plan, @pc - 1)) == 3
+                    if TemporalScopeContains(@plan, @pc, @oldOwner)
+                        restart = @pc
+                    end
+                end
             end
         end
-        return 1
+        if @oldOwner == @nextOwner && @restart == 0
+            return
+        end
+        while @i < @count
+            call TemporalPlanRow(@plan, @i)
+            store declaration
+            if TemporalPlanOpcode(@declaration) == 16
+                call TemporalPlanLexicalOwner(@declaration)
+                store owner
+                if TemporalScopeContains(@plan, @owner, @oldOwner)
+                    if !TemporalScopeContains(@plan, @owner, @nextOwner) || (@restart != 0 && TemporalScopeContains(@plan, @restart, @owner))
+                        call TemporalPlanInputs(@declaration)
+                        store index
+                        call TemporalCellSet(@baseAddr, @index * 2, 0)
+                        call TemporalCellSet(@baseAddr, @index * 2 + 1, 0)
+                    end
+                end
+            end
+            i = @i + 1
+        end
+        return
     }
 
     func TemporalBindingType(t_uint64 types,t_uint64 functions,t_uint64 bindIndex) -> t_uint64

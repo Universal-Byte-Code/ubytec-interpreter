@@ -28,9 +28,9 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
         return
     }
 
-    func TemporalPlanRow(t_uint64 plan,t_uint64 site) -> t_uint64 => @plan + 8 + @site * 28
+    func TemporalPlanRow(t_uint64 plan,t_uint64 site) -> t_uint64 => @plan + 8 + @site * 32
 
-    func TemporalPlanOrdinal(t_uint64 row,t_uint64 plan) -> t_uint64 => (@row - @plan - 8) / 28
+    func TemporalPlanOrdinal(t_uint64 row,t_uint64 plan) -> t_uint64 => (@row - @plan - 8) / 32
 
     // Context records and instruction records have independent layouts,
     // even though their bootstrap strides happen to be equal.
@@ -214,6 +214,37 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetInputs(t_uint64 row,t_uint64 value) -> t_void
     {
         push @row + 26
+        load value
+        store t_uint16
+        return
+    }
+
+    // Separate lexical ownership from branch/transfer metadata.
+    func TemporalPlanLexicalOwner(t_uint64 row) -> t_uint64
+    {
+        push @row + 28
+        load t_uint16
+        return
+    }
+
+    func TemporalPlanSetLexicalOwner(t_uint64 row,t_uint64 value) -> t_void
+    {
+        push @row + 28
+        load value
+        store t_uint16
+        return
+    }
+
+    func TemporalPlanScopeParent(t_uint64 row) -> t_uint64
+    {
+        push @row + 30
+        load t_uint16
+        return
+    }
+
+    func TemporalPlanSetScopeParent(t_uint64 row,t_uint64 value) -> t_void
+    {
+        push @row + 30
         load value
         store t_uint16
         return

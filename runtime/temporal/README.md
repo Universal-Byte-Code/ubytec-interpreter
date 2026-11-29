@@ -6,7 +6,8 @@ The implementation language of the runtime is Ubytec. The existing C# temporal r
 
 The managed reference now has one mandatory binding lifetime model: dynamic
 lexical scopes. There is no activation-only compatibility switch. This
-self-hosted bootstrap still lacks committed scope transitions and identity
+self-hosted bootstrap derives lexical ownership and retires binding payloads
+on scope-changing edges, but still lacks committed scope transitions and identity
 ordinals; scalar results, activation boundaries, instruction offsets and fuel
 are differentially tested, but exact temporal ledger parity is not established.
 The next implementation must extend the scheduler and its projection to
@@ -50,16 +51,16 @@ Use typed block contracts where they express real stack transformations, structu
 
 ## Structured control plan
 
-The internal plan is indexed by instruction ordinal, never by guest-controlled address. `TemporalPlanPrepare(code, length, capacity, plan, types)` supports Code lengths 1..4096 bytes and cell capacity 1..4096. For Code length B, the host provides at least 8 + 31*B bytes (or 8 + 31*min(module byte length, 4096) for module entry). The actual initialized/usable layout for N decoded instructions is:
+The internal plan is indexed by instruction ordinal, never by guest-controlled address. `TemporalPlanPrepare(code, length, capacity, plan, types)` supports Code lengths 1..4096 bytes and cell capacity 1..4096. For Code length B, the host provides at least 8 + 35*B bytes (or 8 + 35*min(module byte length, 4096) for module entry). The actual initialized/usable layout for N decoded instructions is:
 
 | Region | Size | Purpose |
 | --- | ---: | --- |
 | Header | 8 bytes | Two u32 fields: instruction count N and root binding count |
-| Records | 28*N bytes | One record per instruction start |
+| Records | 32*N bytes | One record per instruction start |
 | Work queue | 2*N bytes | Bounded admission worklist of instruction ordinals |
 | Type descriptors | at most B bytes | Result primitive, policy and input primitives for each typed BLOCK |
 
-Record offsets 0,2,4,6,8,10,12,14 contain u16 normalized opcode, successor, transfer target, parent+1, ELSE+1, expected depth+1, scope exit and original Code byte offset. Offset 16 is the full u64 decoded operand (a plan-relative descriptor offset for typed BLOCK). Offsets 24 and 26 are the nearest enclosing contracted BLOCK link+1 and input count. The logical accessor selectors 0..5,6,7,8 retain operand at selector 6, exit at 7 and original offset at 8. No record is allocated for immediate or extension bytes. Under the admitted size/cell bounds, ordinals, terminal successor, depth+1 and original offsets fit in u16; decoded values and control operands retain all their bits. Worst-case scratch is 8+31*B (previous untyped plan: 8+26*B; original dense plan: 72*B); the actual used extent is 8+30*N plus descriptor bytes. Each descriptor is smaller than its wire instruction.
+Record offsets 0,2,4,6,8,10,12,14 contain u16 normalized opcode, successor, transfer target, parent+1, ELSE+1, expected depth+1, scope exit and original Code byte offset. Offset 16 is the full u64 decoded operand (a plan-relative descriptor offset for typed BLOCK). Offsets 24 and 26 are the nearest enclosing contracted BLOCK link+1 and input count. Offsets 28 and 30 carry lexical owner and lexical parent, respectively (zero denotes the invocation root). The logical accessor selectors 0..5,6,7,8 retain operand at selector 6, exit at 7 and original offset at 8. No record is allocated for immediate or extension bytes. Under the admitted size/cell bounds, ordinals, terminal successor, depth+1 and original offsets fit in u16; decoded values and control operands retain all their bits. Worst-case scratch is 8+35*B (previous untyped plan: 8+26*B; original dense plan: 72*B); the actual used extent is 8+34*N plus descriptor bytes. Each descriptor is smaller than its wire instruction.
 
 The original byte offset is recorded at decode and remains the ledger identity; it is not replaced by the internal PC ordinal. This is an internal representation change, not a new wire format or a complete executable identity implementation. The raw and module entrypoints both admit once and delegate to `TemporalRunPrepared`. The interpreter consumes the immutable plan and does not decode guest bytes again. Lexical links, worklist stack-depth checks, BREAK/CONTINUE target entry-depth constraints and one-fuel-per-attempt semantics are unchanged. Typed BLOCK inputs and outputs are canonicalized at the attempted opener, END or targeted BREAK. Checked conversion compares exact cell patterns and traps without modifying a noncanonical cell. Lexical contract links enforce the protected prefix on every reachable stack operation, and CLEAR is rejected even on unreachable paths within a contract. SWITCH dispatch skips case markers and charges only actual instructions. Root activation bindings are admitted; multiple frames/calls and guest capabilities remain outside the guest subset. Code and plan remain immutable during scheduling.
 
@@ -77,7 +78,7 @@ Next: generalize PMF admission beyond the restricted projection, explicit activa
 
 Complete module admission additionally builds a bundle for 2–128 top-level scalar nonvoid functions, with root function zero taking no arguments and returning Int64. Nested declarations and void callees remain rejected in this slice. The function table is framed independently, all Code ranges must be contiguous and exhaustive, context count must match, and each function has its own lexical links and depth analysis. All local direct CALL operands resolve to an admitted function index and argument count before dataflow, including unreachable sites; explicit RETURN type indices must agree with the enclosing signature. Arguments occupy the initial binding slots; static VAR declarations are required exactly once for each local, not for arguments. Raw Code and single-function entry still reject CALL at this stage.
 
-A bundle starts with a zero instruction count and a u32 function count, followed by 16-byte descriptors (relative plan offset u32, Code offset u32, Code length u16, argument count u16, result primitive u16, reserved u16). Each plan occupies its own reserved 8+31*CodeLength bytes. Module callers must provide 8+55*min(module byte length,4096) plan bytes; raw callers keep the previous bound. Bundle execution uses the activation stack described below.
+A bundle starts with a zero instruction count and a u32 function count, followed by 16-byte descriptors (relative plan offset u32, Code offset u32, Code length u16, argument count u16, result primitive u16, reserved u16). Each plan occupies its own reserved 8+35*CodeLength bytes. Module callers must provide 8+59*min(module byte length,4096) plan bytes; raw callers keep the previous bound. Bundle execution uses the activation stack described below.
 
 ## A2.2: direct scalar calls and activation identity
 

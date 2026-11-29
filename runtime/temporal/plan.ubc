@@ -110,7 +110,7 @@ module (name:"temporal_plan",version:"0.1",author:"Ubytec")
         return
     }
 
-    // Count header, 28-byte instruction records, u16 work queue.
+    // Count header, 32-byte instruction records, u16 work queue.
     // Execution links use ordinals; event identity uses the original byte offset.
     func TemporalPlanEdge(t_uint64 plan,t_uint64 work,t_uint64 length,t_uint64 tail,t_uint64 dest,t_uint64 depth) -> t_uint64
     {

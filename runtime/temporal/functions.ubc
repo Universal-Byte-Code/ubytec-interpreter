@@ -115,7 +115,7 @@ module (name:"temporal_functions",version:"0.1",author:"Ubytec")
             store t_uint16
             load cursor
             load codeLength
-            push 31
+            push 35
             mul
             push 8
             add

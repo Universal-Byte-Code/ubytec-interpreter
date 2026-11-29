@@ -102,7 +102,7 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
         call TemporalPlanCount
         store count
         load count
-        push 30
+        push 34
         mul
         push 8
         add

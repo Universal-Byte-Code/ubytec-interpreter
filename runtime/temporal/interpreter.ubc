@@ -353,6 +353,9 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     store depth
                 end
                 branch 16
+                    if TemporalBindingInitialized(@bindingsBase, TemporalPlanInputs(@row))
+                        return TemporalFail(@state)
+                    end
                     load bindingsBase
                     load row
                     call TemporalPlanInputs
@@ -491,6 +494,7 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     dec
                     store depth
             end
+            call TemporalRetireBindings(@plan, @row, @pc, @bindingsBase)
             if @charged == @quantum
                 load state
                 load pc

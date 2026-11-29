@@ -401,6 +401,25 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void LoopBindingStorageRetiresBeforeReinitializingNextIteration()
+    {
+        byte[] image = Image("t_int64 count 3\nloop\nt_int64 x 42\nload x\npop\nload count\ndec\ndup\nstore count\nif\ncontinue\nelse\nbreak\nend\nend\nload count\nreturn");
+        var expected = PortableTemporalScalarReference.Run(image, [0], quantum: 2);
+        Assert.Equal(0UL, Assert.Single(expected.Results));
+        var rows = RunNative(image, 1, 2, 128, module: true, inspectPlan: plan =>
+        {
+            int count = checked((int)BinaryPrimitives.ReadUInt32LittleEndian(plan));
+            var declarations = Enumerable.Range(0, count)
+                .Select(i => 8 + 32 * i)
+                .Where(offset => BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(offset)) == 16).ToArray();
+            Assert.Equal(2, declarations.Length);
+            Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(declarations[0] + 28)));
+            Assert.NotEqual((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(declarations[1] + 28)));
+        });
+        AssertBootstrapExecution(expected, rows, 1, 9);
+    }
+
+    [Fact]
     public void CompactPlanPreservesWireOffsetsAndFullWidthImmediate()
     {
         byte[] code = [0x11, 8, 1, 2, 3, 4, 5, 6, 7, 8, 0x01, 0x09, 0];
@@ -408,8 +427,8 @@ public sealed class PortableSelfHostedTemporalTests
         {
             Assert.Equal(3UL, BinaryPrimitives.ReadUInt64LittleEndian(plan));
             Assert.Equal((ushort)0, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 14)));
-            Assert.Equal((ushort)10, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 28 + 14)));
-            Assert.Equal((ushort)11, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 56 + 14)));
+            Assert.Equal((ushort)10, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 32 + 14)));
+            Assert.Equal((ushort)11, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 64 + 14)));
             Assert.Equal(0x0807060504030201UL, BinaryPrimitives.ReadUInt64LittleEndian(plan.AsSpan(8 + 16)));
         });
         Assert.Equal(6 * 9, rows.Length);
@@ -424,7 +443,7 @@ public sealed class PortableSelfHostedTemporalTests
         ulong[] rows = RunNative(code, 1, 4096, 8, inspectPlan: plan =>
         {
             Assert.Equal(4096UL, BinaryPrimitives.ReadUInt64LittleEndian(plan));
-            Assert.Equal((ushort)4095, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 4095 * 28 + 14)));
+            Assert.Equal((ushort)4095, BinaryPrimitives.ReadUInt16LittleEndian(plan.AsSpan(8 + 4095 * 32 + 14)));
         });
         Assert.NotEmpty(rows);
         Assert.Equal(4095UL, rows[2 * 9 + 7]); // attempted TRAP retains original offset
@@ -442,7 +461,7 @@ public sealed class PortableSelfHostedTemporalTests
         int ledgerCapacity = checked(limit * (module ? 88 : 72));
         nint ledger = Marshal.AllocHGlobal(ledgerCapacity);
         nint view = Marshal.AllocHGlobal(16);
-        int planCapacity = checked(8 + (module ? 55 : 31) * Math.Min(code.Length, 4096));
+        int planCapacity = checked(8 + (module ? 59 : 35) * Math.Min(code.Length, 4096));
         byte[] planSentinel = Enumerable.Repeat((byte)0xA5, planCapacity + 16).ToArray();
         nint plan = Marshal.AllocHGlobal(planSentinel.Length);
         try
@@ -466,10 +485,10 @@ public sealed class PortableSelfHostedTemporalTests
             {
                 ulong instructions = BinaryPrimitives.ReadUInt32LittleEndian(planBytes);
                 Assert.InRange(instructions, 1UL, (ulong)Math.Min(code.Length, 4096));
-                int used = checked(8 + 30 * (int)instructions);
+                int used = checked(8 + 34 * (int)instructions);
                 for (int i = 0; i < (int)instructions; i++)
                 {
-                    int row = 8 + 28 * i;
+                    int row = 8 + 32 * i;
                     ushort op = BinaryPrimitives.ReadUInt16LittleEndian(planBytes.AsSpan(row));
                     if (op is 258 or 514)
                         used = checked(used + 2 + BinaryPrimitives.ReadUInt16LittleEndian(planBytes.AsSpan(row + 26)));
@@ -526,7 +545,7 @@ public sealed class PortableSelfHostedTemporalTests
             includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
             executionProfile: PortableExecutionProfile.DirectOnly);
         var runtime = NativeRuntime.Value;
-        int extent = checked(8 + 55 * Math.Min(image.Length, 4096));
+        int extent = checked(8 + 59 * Math.Min(image.Length, 4096));
         nint input = Marshal.AllocHGlobal(image.Length);
         nint plan = Marshal.AllocHGlobal(extent + 16);
         nint view = Marshal.AllocHGlobal(16);
@@ -547,8 +566,8 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(40, root);
             Assert.True(callee > root);
             Assert.Equal(1U, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(callee + 4)));
-            Assert.Equal((ushort)96, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(root + 8 + 28)));
-            Assert.Equal((ushort)1, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(root + 8 + 28 + 26)));
+            Assert.Equal((ushort)96, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(root + 8 + 32)));
+            Assert.Equal((ushort)1, BinaryPrimitives.ReadUInt16LittleEndian(bytes.AsSpan(root + 8 + 32 + 26)));
             Assert.All(bytes[extent..], b => Assert.Equal((byte)0xA5, b));
         }
         finally
