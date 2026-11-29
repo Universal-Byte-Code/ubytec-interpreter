@@ -229,3 +229,15 @@ and back edges consume execution fuel. Declarations within control scopes remain
 excluded until their repeated-initialization and identity lifetime contract is
 specified. Explicit typed blocks, labeled transfers and stack WHILE remain
 outside this profile.
+
+### Dynamic scope instances
+
+Every entry into a managed lexical control region creates a fresh scope ordinal.
+Its bindings are declared in that instance and initialized at their declaration
+statements; ordinary exits, loop back edges, BREAK, CONTINUE, RETURN and faults
+retire the exited instances. An identity contains activation, scope instance and
+binding index. A surviving designation does not keep the referent alive and
+cannot access retired storage. Visibility requires the owning lexical region and
+an earlier declaration. The managed frontend still requires unique binding names
+within a function; shadowing and portable/native scope lifetime lowering are not
+yet admitted. Existing cell backends retain their previous activation model.

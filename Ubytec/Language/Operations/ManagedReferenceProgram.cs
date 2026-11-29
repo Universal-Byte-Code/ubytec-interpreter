@@ -7,10 +7,15 @@ using Ubytec.Language.Syntax.TypeSystem;
 using static Ubytec.Language.Operations.CoreOperations;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using SourceFunction = Ubytec.Language.HighLevel.Func;
-using Id = Ubytec.Language.Portable.PortableBindingInstanceId;
-using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableBindingInstanceId, Ubytec.Language.Operations.ManagedReferenceProgram.CellValue>;
+using Id = Ubytec.Language.Operations.ManagedEntityInstanceId;
+using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Operations.ManagedEntityInstanceId, Ubytec.Language.Operations.ManagedReferenceProgram.CellValue>;
 
 namespace Ubytec.Language.Operations;
+
+/// <summary>Identity of a declared entity in one dynamic scope instance.
+/// The declaration index is not a storage address; the scope ordinal is never reused.</summary>
+internal readonly record struct ManagedEntityInstanceId(PortableActivationId Activation,
+    ulong ScopeOrdinal, uint BindingIndex);
 
 /// <summary>
 /// Restricted source-level reference executor. It does not admit UBCM, expose
@@ -22,7 +27,8 @@ internal sealed class ManagedReferenceProgram
 {
     internal sealed record CellValue(PrimitiveType Type, long Bits);
     private sealed record Plan(string Name, EntityType Result, FrameBindingLayout.Binding[] Bindings,
-        EntityType[] Contents, int ArgumentCount, IOpCode[] Body, ManagedControlFlow Flow);
+        EntityType[] Contents, int ArgumentCount, IOpCode[] Body, ManagedControlFlow Flow,
+        int[] DeclarationSites, int[][] BindingRegions);
     private readonly Dictionary<string, Plan> plans;
     private ManagedReferenceProgram(Dictionary<string, Plan> plans) => this.plans = plans;
 
@@ -43,9 +49,15 @@ internal sealed class ManagedReferenceProgram
                 throw Invalid("Managed reference profile requires a body without nested contexts.");
             var bindings = FrameBindingLayout.Collect(function.Arguments, function.Locals, function.Definition);
             var body = FunctionEmitter.Instructions(function.Definition).ToArray();
+            var flow = ManagedControlFlow.Build(body);
+            int[] sites = bindings.Select(binding => binding.IsLocal
+                ? Array.FindIndex(body, op => op is VAR varOp && varOp.Variable.Name == binding.Name)
+                : -1).ToArray();
+            int[][] regions = sites.Select(site => site < 0
+                ? new[] { -1 } : flow.Regions(site).ToArray()).ToArray();
             var plan = new Plan(function.Name, Declared(function.ReturnType), bindings,
                 bindings.Select(binding => Declared(binding.Type)).ToArray(),
-                function.Arguments.Length, body, ManagedControlFlow.Build(body));
+                function.Arguments.Length, body, flow, sites, regions);
             if (!plans.TryAdd(function.Name, plan))
                 throw Invalid($"Duplicate function '{function.Name}'.");
         }
@@ -73,8 +85,19 @@ internal sealed class ManagedReferenceProgram
         return index >= 0 ? index : throw Invalid($"Unknown binding '{name}'.");
     }
 
-    private EntityExpressionTypes Types(Plan plan) => new(
-        name => plan.Contents[BindingIndex(plan, name)],
+    private static int VisibleBinding(Plan plan, string name, int pc)
+    {
+        int index = BindingIndex(plan, name);
+        var owner = plan.BindingRegions[index];
+        var current = plan.Flow.Regions(pc);
+        if (plan.DeclarationSites[index] >= pc || owner.Length > current.Count ||
+            !owner.SequenceEqual(current.Take(owner.Length)))
+            throw Invalid($"Binding '{name}' is not visible at this statement.");
+        return index;
+    }
+
+    private EntityExpressionTypes Types(Plan plan, int pc) => new(
+        name => plan.Contents[VisibleBinding(plan, name, pc)],
         callable: name =>
         {
             var target = Find(name);
@@ -122,7 +145,6 @@ internal sealed class ManagedReferenceProgram
 
     private void Validate(Plan plan)
     {
-        var types = Types(plan);
         var entries = new Dictionary<int, EntityType[]>();
         var pending = new Queue<int>();
         void Reach(int target, Stack<EntityType> state)
@@ -140,6 +162,7 @@ internal sealed class ManagedReferenceProgram
         Reach(0, new Stack<EntityType>());
         while (pending.TryDequeue(out int pc))
         {
+            var types = Types(plan, pc);
             var stack = new Stack<EntityType>(entries[pc]);
             EntityType Pop() => stack.TryPop(out var type) ? type : throw Invalid("Evaluation stack underflow.");
             IOpCode operation = plan.Body[pc];
@@ -223,7 +246,10 @@ internal sealed class ManagedReferenceProgram
         internal readonly PortableActivationId Activation = activation;
         internal readonly Plan Plan = plan;
         internal readonly Dictionary<Id, EntityAccess> Rights = [];
-        internal Id IdAt(int index) => new(Activation, checked((uint)index));
+        internal readonly Dictionary<int, Id> Owned = [];
+        internal readonly List<int> Regions = [];
+        internal Id IdAt(int index) => Owned.TryGetValue(index, out var id)
+            ? id : throw Invalid("Binding has no live scope instance.");
         internal EntityAccess Access(Id id) => Rights.GetValueOrDefault(id);
     }
 
@@ -234,6 +260,7 @@ internal sealed class ManagedReferenceProgram
         private readonly HashSet<Id> live = [];
         private readonly EntityBindingStorage<Id, CellValue> storage;
         private ulong ordinal;
+        private ulong scopeOrdinal;
         private int fuel;
         private readonly int maxDepth;
         private int depth;
@@ -252,6 +279,41 @@ internal sealed class ManagedReferenceProgram
             fuel--;
         }
 
+        private void Transition(Frame frame, IReadOnlyList<int> target)
+        {
+            int common = 0;
+            while (common < frame.Regions.Count && common < target.Count &&
+                frame.Regions[common] == target[common]) common++;
+            for (int level = frame.Regions.Count - 1; level >= common; level--)
+            {
+                int region = frame.Regions[level];
+                foreach (int index in frame.Owned.Keys.Where(index => frame.Plan.BindingRegions[index][^1] == region).ToArray())
+                {
+                    Id id = frame.Owned[index];
+                    frame.Owned.Remove(index);
+                    frame.Rights.Remove(id);
+                    live.Remove(id);
+                    storage.Retire(id);
+                }
+                frame.Regions.RemoveAt(level);
+            }
+            for (int level = common; level < target.Count; level++)
+            {
+                int region = target[level];
+                ulong instance = checked(++scopeOrdinal);
+                frame.Regions.Add(region);
+                for (int i = 0; i < frame.Plan.Bindings.Length; i++)
+                {
+                    if (frame.Plan.BindingRegions[i][^1] != region) continue;
+                    Id id = new(frame.Activation, instance, checked((uint)i));
+                    frame.Owned.Add(i, id);
+                    live.Add(id);
+                    storage.Declare(id, frame.Plan.Contents[i], frame.Plan.Bindings[i].ReadOnly);
+                    frame.Rights.Add(id, EntityAccess.Read | EntityAccess.Write);
+                }
+            }
+        }
+
         internal Operand Invoke(Plan plan, IReadOnlyList<Operand> arguments, Frame? caller)
         {
             Charge();
@@ -261,13 +323,7 @@ internal sealed class ManagedReferenceProgram
             depth++;
             try
             {
-                for (int i = 0; i < plan.Bindings.Length; i++)
-                {
-                    Id id = frame.IdAt(i);
-                    live.Add(id);
-                    storage.Declare(id, plan.Contents[i], plan.Bindings[i].ReadOnly);
-                    frame.Rights.Add(id, EntityAccess.Read | EntityAccess.Write);
-                }
+                Transition(frame, [-1]);
 
                 for (int i = 0; i < arguments.Count; i++)
                 {
@@ -280,8 +336,9 @@ internal sealed class ManagedReferenceProgram
                     storage.Initialize(frame.IdAt(i), value);
                 }
 
+                int currentPc = 0;
                 var evaluator = new EntityEvaluation<Id, CellValue>(
-                    name => frame.IdAt(BindingIndex(plan, name)),
+                    name => frame.IdAt(VisibleBinding(plan, name, currentPc)),
                     id => storage.Read(id, frame.Access),
                     (id, value) => storage.Write(id, value, frame.Access),
                     text => ((Operand.Value)Literal(text)).Content,
@@ -294,6 +351,8 @@ internal sealed class ManagedReferenceProgram
                 for (int pc = 0; pc < plan.Body.Length;)
                 {
                     Charge();
+                    currentPc = pc;
+                    Transition(frame, plan.Flow.Regions(pc));
                     IOpCode operation = plan.Body[pc];
                     var edge = plan.Flow[pc];
                     if (edge.Kind == ManagedControlFlow.Kind.Branch)
@@ -355,12 +414,7 @@ internal sealed class ManagedReferenceProgram
             }
             finally
             {
-                for (int i = 0; i < plan.Bindings.Length; i++)
-                {
-                    Id id = frame.IdAt(i);
-                    live.Remove(id);
-                    storage.Retire(id);
-                }
+                Transition(frame, []);
                 depth--;
             }
         }

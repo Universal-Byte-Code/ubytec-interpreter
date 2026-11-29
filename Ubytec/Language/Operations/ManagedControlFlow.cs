@@ -20,20 +20,29 @@ internal sealed class ManagedControlFlow
     {
         internal int Start = start;
         internal bool Loop = loop;
+        internal int Region = start;
         internal int? Else;
         internal List<int> Breaks = [];
     }
 
     private readonly Edge[] edges;
+    private readonly int[][] regions;
     internal Edge this[int pc] => edges[pc];
-    private ManagedControlFlow(Edge[] edges) => this.edges = edges;
+    internal IReadOnlyList<int> Regions(int pc) => regions[pc];
+    private ManagedControlFlow(Edge[] edges, int[][] regions)
+    {
+        this.edges = edges;
+        this.regions = regions;
+    }
 
     internal static ManagedControlFlow Build(IOpCode[] code)
     {
         var result = Enumerable.Repeat(new Edge(Kind.Next), code.Length).ToArray();
         var scopes = new Stack<Scope>();
+        var regions = new int[code.Length][];
         for (int pc = 0; pc < code.Length; pc++)
         {
+            regions[pc] = [-1, .. scopes.Reverse().Select(scope => scope.Region)];
             switch (code[pc])
             {
                 case IF conditional:
@@ -56,6 +65,7 @@ internal sealed class ManagedControlFlow
                     if (!scopes.TryPeek(out var branch) || branch.Loop || branch.Else is not null)
                         throw Invalid("ELSE has no unmatched IF.");
                     branch.Else = pc;
+                    branch.Region = pc;
                     result[branch.Start] = result[branch.Start] with { Target = pc + 1 };
                     break;
                 case END:
@@ -82,8 +92,6 @@ internal sealed class ManagedControlFlow
                     else owner.Breaks.Add(pc);
                     break;
                 }
-                case VAR when scopes.Count != 0:
-                    throw Invalid("Declarations inside managed control scopes require a block lifetime contract.");
                 case VAR or RETURN or StackOperations.POP or StackOperations.PUSH or
                      MemoryOperations.LOAD or MemoryOperations.STORE or NOP:
                     break;
@@ -92,7 +100,7 @@ internal sealed class ManagedControlFlow
             }
         }
         if (scopes.Count != 0) throw Invalid("Unclosed managed control scope.");
-        return new(result);
+        return new(result, regions);
     }
 
     private static void ValidateType(UType? type)

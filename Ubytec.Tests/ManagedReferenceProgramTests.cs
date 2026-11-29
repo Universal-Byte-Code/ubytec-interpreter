@@ -137,9 +137,80 @@ public class ManagedReferenceProgramTests
     [InlineData("if x\nreturn @x\nend\nreturn @x")]
     [InlineData("if true\nreturn @x\nend")]
     [InlineData("break\nreturn @x")]
-    [InlineData("loop\nt_int64 inner 0\nbreak\nend\nreturn @x")]
+    [InlineData("loop\nt_int64 inner 0\nbreak\nend\nreturn @inner")]
     public void IncompatibleControlFlowIsRejected(string body) =>
         Assert.Throws<SyntaxException>(() => Compile("t_int64 x 0\n" + body));
+
+    [Fact]
+    public void IterationsCreateFreshIndividualsEvenWhenValuesAreEqual()
+    {
+        var program = Compile("""
+            t_int64 x 0
+            t_int64 seed 42
+            t_int64& ref = seed
+            t_bool distinct false
+            while @x < 2
+                t_int64 inner 42
+                if @x == 0
+                    ref = inner
+                else
+                    distinct = inner != @ref
+                end
+                ++x
+            end
+            return @distinct
+            """, result: "t_bool");
+        Assert.Equal(1, program.Run().Bits);
+    }
+
+    [Theory]
+    [InlineData("break")]
+    [InlineData("continue")]
+    [InlineData("nop")]
+    public void LeavingIterationDestroysItsIndividual(string transfer)
+    {
+        var program = Compile("t_int64 x 0\nt_int64 seed 42\nt_int64& ref = seed\nwhile @x < 1\n" +
+            "t_int64 inner 42\nref = inner\n++x\n" + transfer +
+            "\nend\nreturn @@ref");
+        Assert.Contains("not live", Assert.Throws<SyntaxException>(() => program.Run()).Message);
+    }
+
+    [Fact]
+    public void ExitingConditionalBranchDestroysItsLocal()
+    {
+        var program = Compile("""
+            t_int64 seed 42
+            t_int64& ref = seed
+            if true
+                t_int64 inner 42
+                ref = inner
+            end
+            return @@ref
+            """);
+        Assert.Contains("not live", Assert.Throws<SyntaxException>(() => program.Run()).Message);
+    }
+
+    [Theory]
+    [InlineData("t_int64 x = @x\nreturn @x")]
+    [InlineData("if true\nt_int64 inner 42\nelse\nreturn @inner\nend\nreturn 0")]
+    [InlineData("t_int64 before = @later\nt_int64 later 42\nreturn @before")]
+    public void ScopeAndDeclarationOrderConstrainVisibility(string body) =>
+        Assert.Throws<SyntaxException>(() => Compile(body));
+
+    [Fact]
+    public void ReturningBlockLocalCannotEscapeItsActivation()
+    {
+        var program = Compile("t_int64& ref = Escape()\nreturn @@ref", """
+            func Escape() -> t_int64&
+            {
+                loop
+                    t_int64 inner 42
+                    return inner
+                end
+            }
+            """);
+        Assert.Contains("activation-owned", Assert.Throws<SyntaxException>(() => program.Run()).Message);
+    }
 
     [Fact]
     public void InfiniteControlFlowConsumesFuel()
