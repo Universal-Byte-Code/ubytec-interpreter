@@ -104,6 +104,17 @@ public class ConfidentialPartitionTests
             directSupervisor.InvokeLazy(directSupervisor.Issue(main, [firstGrant, secondGrant])));
         Assert.Throws<InvalidDataException>(() => ConfidentialEntityPartitioner.Compile(source, "vendor", link,
             Policy(directory), _ => Policy(first), sender));
+        if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+        {
+            ConfidentialEntityOpenPolicy Guarded(MlKem768SoftwareKey key) =>
+                Open(key) with { PlaintextMemory = ConfidentialPlaintextMemory.Guarded };
+            var guardedSupervisor = new ConfidentialPartitionSupervisor(direct, direct.ExportDigest(), link,
+                Guarded(directory), id => Guarded(id == identities["A"] ? first : second));
+            Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+                guardedSupervisor.InvokeLazy(guardedSupervisor.Issue(main, [firstGrant, secondGrant])));
+            Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+                guardedSupervisor.Invoke(guardedSupervisor.Issue(main, [firstGrant, secondGrant])));
+        }
         var localSource = source.Replace("push 42", "t_int64 hidden 42\n                    load hidden", StringComparison.Ordinal);
         var withLocal = ConfidentialEntityPartitioner.Compile(localSource, "vendor", link, Policy(directory),
             entry => Policy(entry.Name == "A" ? first : second), sender);

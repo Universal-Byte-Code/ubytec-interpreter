@@ -94,14 +94,18 @@ public sealed class PortableRuntimeIdentity
         int maxInstructions = 1_000_000)
     {
         byte[] snapshot = bytes.ToArray();
-        var sites = PortableBinaryVerifier.IdentifyInstructions(snapshot, maxInstructions, profile)
-            .ToDictionary(site => (site.FunctionIndex, site.InstructionOffset));
-        var bindingCounts = PortableBinaryCodec.Decode(snapshot).Executable!.Functions
-            .Select(function => checked((uint)function.ArgumentTypeIndices.Count + (uint)function.LocalTypeIndices.Count))
-            .ToArray();
-        var id = new PortableLoadedInstanceId(Session, Next(ref _nextInstance));
-        _instances.Add(id, new Loaded(bindingCounts, sites));
-        return id;
+        try
+        {
+            var sites = PortableBinaryVerifier.IdentifyInstructions(snapshot, maxInstructions, profile)
+                .ToDictionary(site => (site.FunctionIndex, site.InstructionOffset));
+            var bindingCounts = PortableBinaryCodec.Decode(snapshot).Executable!.Functions
+                .Select(function => checked((uint)function.ArgumentTypeIndices.Count + (uint)function.LocalTypeIndices.Count))
+                .ToArray();
+            var id = new PortableLoadedInstanceId(Session, Next(ref _nextInstance));
+            _instances.Add(id, new Loaded(bindingCounts, sites));
+            return id;
+        }
+        finally { CryptographicOperations.ZeroMemory(snapshot); }
     }
 
     // Internal registration of an already admitted managed source plan.

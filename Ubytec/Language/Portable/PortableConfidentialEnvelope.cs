@@ -86,6 +86,19 @@ public static class PortableConfidentialEnvelope
         Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, byte[]> decapsulateDevice,
         Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, byte[]> decapsulateAuthority)
     {
+        using var payload = OpenOwned(envelope, expectedEnvelopeDigest, expectedContextDigest,
+            expectedDeviceKeyId, expectedAuthorityKeyId, decapsulateDevice, decapsulateAuthority,
+            ConfidentialPlaintextMemory.Managed);
+        return payload.DetachManaged();
+    }
+
+    internal static ConfidentialPlaintextBuffer OpenOwned(ReadOnlySpan<byte> envelope,
+        ReadOnlySpan<byte> expectedEnvelopeDigest, ReadOnlySpan<byte> expectedContextDigest,
+        ReadOnlySpan<byte> expectedDeviceKeyId, ReadOnlySpan<byte> expectedAuthorityKeyId,
+        Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, byte[]> decapsulateDevice,
+        Func<ReadOnlyMemory<byte>, ReadOnlyMemory<byte>, byte[]> decapsulateAuthority,
+        ConfidentialPlaintextMemory memory)
+    {
         ArgumentNullException.ThrowIfNull(decapsulateDevice);
         ArgumentNullException.ThrowIfNull(decapsulateAuthority);
         ValidateIdentity(expectedContextDigest, expectedDeviceKeyId, expectedAuthorityKeyId);
@@ -113,9 +126,12 @@ public static class PortableConfidentialEnvelope
 
         Span<byte> key = stackalloc byte[SecretBytes];
         Span<byte> wrap = stackalloc byte[SecretBytes];
-        byte[]? device = null, authority = null, plaintext = null;
+        byte[]? device = null, authority = null;
+        ConfidentialPlaintextBuffer? plaintext = null;
         try
         {
+            // Establish the requested memory policy before requesting any key.
+            plaintext = new ConfidentialPlaintextBuffer((int)length, memory);
             // Copy callback arguments so a provider cannot mutate the pinned transcript.
             device = decapsulateDevice(image.AsSpan(DeviceIdOffset, DigestBytes).ToArray(),
                 image.AsSpan(DeviceCipherOffset, EncapsulationBytes).ToArray());
@@ -130,12 +146,11 @@ public static class PortableConfidentialEnvelope
             using var wrapper = new AesGcm(wrap, TagBytes);
             wrapper.Decrypt(header.Slice(WrapNonceOffset, 12), image.AsSpan(HeaderBytes, SecretBytes),
                 image.AsSpan(HeaderBytes + SecretBytes, TagBytes), key, header);
-            plaintext = new byte[(int)length];
             using var cipher = new AesGcm(key, TagBytes);
             cipher.Decrypt(header.Slice(ContentNonceOffset, 12),
                 image.AsSpan(HeaderBytes + WrappedKeyBytes, (int)length),
-                image.AsSpan(image.Length - TagBytes), plaintext, header);
-            byte[] result = plaintext;
+                image.AsSpan(image.Length - TagBytes), plaintext.Span, header);
+            ConfidentialPlaintextBuffer result = plaintext;
             plaintext = null;
             return result;
         }
@@ -143,7 +158,7 @@ public static class PortableConfidentialEnvelope
         {
             if (device is not null) CryptographicOperations.ZeroMemory(device);
             if (authority is not null) CryptographicOperations.ZeroMemory(authority);
-            if (plaintext is not null) CryptographicOperations.ZeroMemory(plaintext);
+            plaintext?.Dispose();
             CryptographicOperations.ZeroMemory(key);
             CryptographicOperations.ZeroMemory(wrap);
         }

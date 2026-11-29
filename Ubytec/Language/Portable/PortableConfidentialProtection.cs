@@ -128,6 +128,17 @@ public static class PortableConfidentialProtection
         IConfidentialKemDecapsulator authority,
         Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> authorize)
     {
+        using var payload = OpenOwned(envelope, expectedEnvelopeDigest, context, device, authority,
+            authorize, ConfidentialPlaintextMemory.Managed);
+        return payload.DetachManaged();
+    }
+
+    internal static ConfidentialPlaintextBuffer OpenOwned(ReadOnlySpan<byte> envelope,
+        ReadOnlySpan<byte> expectedEnvelopeDigest, ConfidentialProtectionContext context,
+        IConfidentialKemDecapsulator device, IConfidentialKemDecapsulator authority,
+        Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> authorize,
+        ConfidentialPlaintextMemory memory)
+    {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(device);
         ArgumentNullException.ThrowIfNull(authority);
@@ -141,7 +152,7 @@ public static class PortableConfidentialProtection
         var second = new ConfidentialOpenAuthorization(ConfidentialRecipientRole.Authority,
             context.Profile, context.Authority, context.Digest, envelopeId);
 
-        return PortableConfidentialEnvelope.Open(envelope, pin, context.ExportDigest(),
+        return PortableConfidentialEnvelope.OpenOwned(envelope, pin, context.ExportDigest(),
             context.Device.ExportKeyId(), context.Authority.ExportKeyId(),
             (_, ciphertext) =>
             {
@@ -150,7 +161,7 @@ public static class PortableConfidentialProtection
                     throw new CryptographicException("Confidential provider authorization denied.");
                 return device.Decapsulate(first, ciphertext);
             },
-            (_, ciphertext) => authority.Decapsulate(second, ciphertext));
+            (_, ciphertext) => authority.Decapsulate(second, ciphertext), memory);
     }
 
     private static void ValidateEncapsulation(ConfidentialEncapsulation? result)

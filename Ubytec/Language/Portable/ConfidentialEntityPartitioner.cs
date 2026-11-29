@@ -13,7 +13,12 @@ public sealed record ConfidentialEntityPolicy(ConfidentialProtectionProfile Prof
 
 public sealed record ConfidentialEntityOpenPolicy(ConfidentialEntityPolicy Policy,
     IConfidentialKemDecapsulator Device, IConfidentialKemDecapsulator Authority,
-    Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> Authorize);
+    Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> Authorize)
+{
+    /// <summary>Required staging-memory policy for partition directory/body decryption.
+    /// This does not protect later managed verifier and interpreter representations.</summary>
+    public ConfidentialPlaintextMemory PlaintextMemory { get; init; } = ConfidentialPlaintextMemory.Managed;
+}
 
 internal sealed record ConfidentialEntitySelection(uint Slot, Guid DeclarationId, ConfidentialEntityOpenPolicy Policy);
 
@@ -233,11 +238,11 @@ public static class ConfidentialEntityPartitioner
         if (!publicManifest.ProtectedSlots.SequenceEqual(package.ProtectedSlots))
             throw new InvalidDataException("Manifest protected slots mismatch.");
         byte[] directoryDigest = SHA256.HashData(directory);
-        byte[] plain = Open(directory, Context(pin, manifest, link, directoryPolicy.Policy, null, null), directoryPolicy);
+        using var plain = Open(directory, Context(pin, manifest, link, directoryPolicy.Policy, null, null), directoryPolicy);
         byte[]? template = null, rebuilt = null;
         try
         {
-            var reader = new Reader(plain);
+            var reader = new Reader(plain.Span);
             if (!reader.Take(4).SequenceEqual("UBCD"u8))
                 throw new InvalidDataException("Invalid partition directory.");
             uint directoryVersion = reader.U32();
@@ -269,6 +274,7 @@ public static class ConfidentialEntityPartitioner
                 throw new CryptographicException("Partition protected slot mismatch.");
             template = reader.Frame().ToArray();
             if (!reader.End) throw new InvalidDataException("Trailing directory bytes.");
+            plain.Dispose(); // raw plaintext no longer needed, before executing any body
             PortableBinaryVerifier.Verify(template, PortableExecutionProfile.DirectOnly);
             var decoded = PortableBinaryCodec.Decode(template);
             var executable = decoded.Executable!;
@@ -311,14 +317,10 @@ public static class ConfidentialEntityPartitioner
             foreach (var request in requests.OrderBy(x => x.Slot))
             {
                 byte[] envelope = package.ExportEntity(request.Slot);
-                byte[] obj = Open(envelope, Context(pin, manifest, link, request.Policy.Policy,
+                using var obj = Open(envelope, Context(pin, manifest, link, request.Policy.Policy,
                     request.Slot, directoryDigest), request.Policy);
-                try
-                {
-                    restored[(int)request.Slot] = ConfidentialEntityLayout.Restore(restored[(int)request.Slot],
-                        obj, link, directoryVersion);
-                }
-                finally { CryptographicOperations.ZeroMemory(obj); }
+                restored[(int)request.Slot] = ConfidentialEntityLayout.Restore(restored[(int)request.Slot],
+                    obj.Span, link, directoryVersion);
             }
             rebuilt = PortableBinaryCodec.Encode(decoded with { Executable = executable with { Functions = restored } });
             PortableBinaryVerifier.Verify(rebuilt, PortableExecutionProfile.DirectOnly);
@@ -326,7 +328,6 @@ public static class ConfidentialEntityPartitioner
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(plain);
             if (template is not null) CryptographicOperations.ZeroMemory(template);
             if (rebuilt is not null) CryptographicOperations.ZeroMemory(rebuilt);
         }
@@ -347,13 +348,14 @@ public static class ConfidentialEntityPartitioner
             trap.OpCode != TRAP.OP)
             throw new InvalidDataException("Expected protected directory placeholder.");
         byte[] envelope = package.ExportEntity(slot);
-        byte[] obj = Open(envelope, Context(package.ExportSourcePin(), package.ExportManifest(), link,
+        using var obj = Open(envelope, Context(package.ExportSourcePin(), package.ExportManifest(), link,
             policy.Policy, slot, directoryDigest), policy);
         byte[]? image = null;
         try
         {
             var restored = executable.Functions.ToArray();
-            restored[(int)slot] = ConfidentialEntityLayout.Restore(stub, obj, link, directoryVersion);
+            restored[(int)slot] = ConfidentialEntityLayout.Restore(stub, obj.Span, link, directoryVersion);
+            obj.Dispose();
             image = PortableBinaryCodec.Encode(decoded with { Executable = executable with { Functions = restored } });
             PortableBinaryVerifier.Verify(image, PortableExecutionProfile.DirectOnly);
             var result = image;
@@ -362,14 +364,14 @@ public static class ConfidentialEntityPartitioner
         }
         finally
         {
-            CryptographicOperations.ZeroMemory(obj);
             if (image is not null) CryptographicOperations.ZeroMemory(image);
         }
     }
 
-    private static byte[] Open(byte[] envelope, ConfidentialProtectionContext context, ConfidentialEntityOpenPolicy policy) =>
-        PortableConfidentialProtection.Open(envelope, SHA256.HashData(envelope), context,
-            policy.Device, policy.Authority, policy.Authorize);
+    private static ConfidentialPlaintextBuffer Open(byte[] envelope, ConfidentialProtectionContext context,
+        ConfidentialEntityOpenPolicy policy) =>
+        PortableConfidentialProtection.OpenOwned(envelope, SHA256.HashData(envelope), context,
+            policy.Device, policy.Authority, policy.Authorize, policy.PlaintextMemory);
 
     private static ConfidentialProtectionContext Context(byte[] sourcePin, byte[] manifest,
         ExtensionOpcodeLink link, ConfidentialEntityPolicy policy, uint? slot, byte[]? directoryDigest)

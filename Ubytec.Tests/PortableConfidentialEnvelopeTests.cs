@@ -37,6 +37,34 @@ public class PortableConfidentialEnvelopeTests
     }
 
     [Fact]
+    public void GuardedDestinationAuthenticatesAndErasesProviderContributions()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        byte[] image = Seal(), device = Device, authority = Authority;
+        using var payload = PortableConfidentialEnvelope.OpenOwned(image, SHA256.HashData(image),
+            Context, DeviceId, AuthorityId, (_, _) => device, (_, _) => authority,
+            ConfidentialPlaintextMemory.Guarded);
+        Assert.True(payload.Span.SequenceEqual("protected UBCO payload"u8));
+        Assert.All(device, b => Assert.Equal((byte)0, b));
+        Assert.All(authority, b => Assert.Equal((byte)0, b));
+        Assert.Throws<InvalidOperationException>(() => payload.DetachManaged());
+        payload.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => { _ = payload.Span.Length; });
+        byte[] altered = image.ToArray(); altered[^1] ^= 1;
+        device = Device; authority = Authority;
+        Assert.ThrowsAny<CryptographicException>(() => PortableConfidentialEnvelope.OpenOwned(
+            altered, SHA256.HashData(altered), Context, DeviceId, AuthorityId,
+            (_, _) => device, (_, _) => authority, ConfidentialPlaintextMemory.Guarded));
+        Assert.All(device, b => Assert.Equal((byte)0, b));
+        Assert.All(authority, b => Assert.Equal((byte)0, b));
+        int calls = 0;
+        Assert.Throws<ArgumentOutOfRangeException>(() => PortableConfidentialEnvelope.OpenOwned(
+            image, SHA256.HashData(image), Context, DeviceId, AuthorityId,
+            (_, _) => { calls++; return Device; }, (_, _) => Authority, (ConfidentialPlaintextMemory)99));
+        Assert.Equal(0, calls);
+    }
+
+    [Fact]
     public void PinnedIdentityIsCheckedBeforeProviderUse()
     {
         byte[] image = Seal(), digest = SHA256.HashData(image);
