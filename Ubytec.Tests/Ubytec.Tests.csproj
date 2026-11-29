@@ -34,4 +34,7 @@
     <None Update="legacy-opcodes.json" CopyToOutputDirectory="PreserveNewest" />
     <ProjectReference Include="../Ubytec/Ubytec.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Ubytec.Crypto.Software/Ubytec.Crypto.Software.csproj" />
+  </ItemGroup>
 </Project>
