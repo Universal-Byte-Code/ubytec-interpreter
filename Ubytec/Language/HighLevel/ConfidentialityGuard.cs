@@ -23,7 +23,7 @@ internal static class ConfidentialityGuard
             throw new InvalidDataException("Secret content requires confidential packaging; clear compilation is forbidden.");
     }
 
-    private static void Members<T>(IEnumerable<T> members) where T : IUbytecContextEntity
+    private static void Members<T>(IEnumerable<T> members) where T : IUbytecHighLevelEntity
     {
         foreach (var member in members) VisitDeclaration(member);
     }
@@ -65,9 +65,9 @@ internal static class ConfidentialityGuard
         }
     }
 
-    private static void VisitDeclaration(IUbytecContextEntity entity)
+    private static void VisitDeclaration(IUbytecHighLevelEntity entity)
     {
-        RequireClear(entity.Modifiers);
+        if (entity is IUbytecContextEntity context) RequireClear(context.Modifiers);
         switch (entity)
         {
             case Module m:
@@ -98,8 +98,8 @@ internal static class ConfidentialityGuard
                 Members(act.Arguments); Locals(act.Locals); Body(act.Definition);
                 break;
             case Field field: RequireClear(field.Type.Modifiers); break;
-            case Argument argument: RequireClear(argument.Type.Modifiers); break;
-            case Variable variable: RequireClear(variable.Type.Modifiers); break;
+            case Argument argument: RequireClear(argument.Modifiers | argument.Type.Modifiers); break;
+            case Variable variable: RequireClear(variable.Modifiers | variable.Type.Modifiers); break;
             case Property property:
                 RequireClear(property.Type.Modifiers);
                 Members(property.AccessorContext.ToArray());
