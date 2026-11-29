@@ -109,7 +109,7 @@ public sealed class PortableRuntimeIdentity
     internal PortableLoadedInstanceId RegisterManagedSource(uint[] bindingCounts, int[] statementCounts)
     {
         if (bindingCounts.Length == 0 || bindingCounts.Length != statementCounts.Length ||
-            statementCounts.Any(count => count <= 0))
+            statementCounts.Any(count => count < 0))
             throw new ArgumentException("Invalid source plan metadata.");
         var id = new PortableLoadedInstanceId(Session, Next(ref _nextInstance));
         _instances.Add(id, new Loaded((uint[])bindingCounts.Clone(),

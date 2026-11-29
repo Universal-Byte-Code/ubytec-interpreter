@@ -228,6 +228,10 @@ Managed source also admits scalar BLOCK contracts and protects their input prefi
 source labels resolve through the same lexical target resolver as UBCM encoding.
 A nonlocal transfer abandons intermediate block results and completes only
 the destination contract; all exited scopes still retire in LIFO order.
+Void functions terminate explicitly or by reaching the end with an empty
+evaluation stack. Direct calls accept stack arguments or explicit arguments
+and use the same continuation and activation machinery as expression calls.
+A void result is absence of an operand; it cannot satisfy an expression.
 General scalar type admission remains pending.
 The verified scalar profile additionally implements callable slots, extended word extraction and explicit
 scalar canonicalization. These are not all admitted by the source reference.

@@ -67,7 +67,9 @@ evidence where multiple implementations exist.
 - [ ] Typed block inputs/results, checked conversions, SWITCH/BRANCH/DEFAULT,
   targeted BREAK/CONTINUE and implicit/void returns: native and restricted
   wire/self-hosted tests exist. Managed source reference still lacks several
-  forms (void functions, general scalar conversions).
+  forms (general scalar conversions).
+  Void functions and direct CALL (stack and explicit arguments) now use the
+  common activation lifecycle and result arity; validate exact-head CI.
   Source labels and portable target ordinals now share lexical resolution;
   nonlocal transfers complete only the destination block contract. Full
   differential validation remains pending.

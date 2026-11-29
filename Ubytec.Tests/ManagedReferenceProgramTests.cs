@@ -421,7 +421,7 @@ public class ManagedReferenceProgramTests
             t_int64 count 0
             while @count < 3
                 block checked () -> t_int16
-                    ++@count
+                    ++count
                     continue
                 end
             end
@@ -676,6 +676,59 @@ public class ManagedReferenceProgramTests
     [InlineData("push 1\nreturn 1")]
     public void UnsupportedOrIllTypedProgramsFailAdmission(string body) =>
         Assert.Throws<SyntaxException>(() => Compile(body));
+
+    [Theory]
+    [InlineData("call Mutate(x)")]
+    [InlineData("push x\ncall Mutate")]
+    public void VoidCallsBorrowAuthorityAndProduceNoStackValue(string call)
+    {
+        var program = Compile("t_int64 x 41\n" + call + "\nreturn @x", """
+            func Mutate(t_int64& target) -> t_void
+            {
+                ++@target
+            }
+            """);
+        Assert.Equal(42, program.Run().Bits);
+    }
+
+    [Fact]
+    public void ExplicitAndImplicitVoidReturnsHaveNoResult()
+    {
+        var program = Compile("call Explicit()\ncall Implicit\nreturn 42", """
+            func Explicit() -> t_void
+            {
+                return
+            }
+            func Implicit() -> t_void
+            {
+                nop
+            }
+            """);
+        Assert.Equal(42, program.Run().Bits);
+        var result = program.RunContexts(["Explicit", "Implicit", "Main"], parallelPreparation: true);
+        Assert.Null(result.Results[0].Result);
+        Assert.Null(result.Results[0].Fault);
+        Assert.Null(result.Results[1].Result);
+        Assert.Null(result.Results[1].Fault);
+        Assert.Equal(42, result.Results[2].Result!.Bits);
+        Assert.Throws<SyntaxException>(() => Compile("return 42", result: "t_void"));
+        Assert.Throws<SyntaxException>(() => Compile("push 42", result: "t_void"));
+        Assert.Throws<SyntaxException>(() => Compile("nop"));
+        Assert.Throws<SyntaxException>(() => Compile("return NoValue()", "func NoValue() -> t_void { return }"));
+    }
+
+    [Theory]
+    [InlineData("call Add(2, 40)")]
+    [InlineData("push 2\npush 40\ncall Add")]
+    public void DirectValueCallsUseTheSameContinuationAndArgumentOrder(string call)
+    {
+        Assert.Equal(42, Compile(call + "\nreturn", """
+            func Add(t_int64 a, t_int64 b) -> t_int64
+            {
+                return @a + @b
+            }
+            """).Run().Bits);
+    }
 
     [Fact]
     public void RecursionIsBounded()

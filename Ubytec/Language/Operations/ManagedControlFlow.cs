@@ -164,7 +164,7 @@ internal sealed class ManagedControlFlow
                     break;
                 }
                 case VAR or RETURN or StackOperations.POP or StackOperations.PUSH or
-                     MemoryOperations.LOAD or MemoryOperations.STORE or NOP or TRAP:
+                     MemoryOperations.LOAD or MemoryOperations.STORE or FunctionOperations.CALL or NOP or TRAP:
                     break;
                 case IOpCode op when CoreInstruction.IsStack(op.OpCode) || RuntimeCellOperand.IsScalar(op.OpCode):
                     break;

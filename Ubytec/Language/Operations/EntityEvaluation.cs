@@ -88,6 +88,16 @@ internal sealed class EntityEvaluation<TIdentity, TValue>(
             work.Push(new(WorkKind.Evaluate, root));
         }
 
+        private Continuation(string function, IReadOnlyList<EntityOperand<TIdentity, TValue>> arguments)
+        {
+            work = new();
+            values = new();
+            PendingCall = new(function, Array.AsReadOnly(arguments.ToArray()));
+        }
+
+        internal static Continuation ForCall(string function, IReadOnlyList<EntityOperand<TIdentity, TValue>> arguments) =>
+            new(function, arguments);
+
         private Continuation(Continuation source)
         {
             work = new(source.work.Reverse());
@@ -122,6 +132,14 @@ internal sealed class EntityEvaluation<TIdentity, TValue>(
                 steps++;
             }
             return steps;
+        }
+
+        internal bool CanResumeVoid => PendingCall is not null && work.Count == 0 && values.Count == 0;
+
+        internal void ResumeVoid()
+        {
+            if (!CanResumeVoid) throw Invalid("Void call cannot satisfy a pending expression operand.");
+            PendingCall = null;
         }
 
         internal void Resume(EntityOperand<TIdentity, TValue> result)

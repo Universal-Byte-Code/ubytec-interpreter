@@ -22,7 +22,7 @@ namespace Ubytec.Language.Operations;
 internal sealed class ManagedReferenceProgram
 {
     private sealed record Plan(string Name, FrameBindingLayout.Binding[] Bindings,
-        IOpCode[] Body, ManagedControlFlow Flow, RuntimeFunctionPlan<SourceOperands, EntityType, EntityType> Runtime);
+        IOpCode[] Body, ManagedControlFlow Flow, RuntimeFunctionPlan<SourceOperands, EntityType, EntityType?> Runtime);
 
     private sealed record SourceOperands(ScalarExpressionFragment? Expression = null, Operand? Initial = null);
     private readonly Dictionary<string, Plan> plans;
@@ -56,9 +56,9 @@ internal sealed class ManagedReferenceProgram
                     flow[pc].Kind == ManagedControlFlow.Kind.Next ? pc + 1 : flow[pc].Target).ToArray(),
                 new int?[body.Length]);
             var instructions = body.Select((op, pc) => LowerCore(bindings, contents, flow, body, op, pc)).ToArray();
-            var runtime = new RuntimeFunctionPlan<SourceOperands, EntityType, EntityType>(
+            var runtime = new RuntimeFunctionPlan<SourceOperands, EntityType, EntityType?>(
                 checked((uint)plans.Count), instructions, contents, function.Arguments.Length,
-                Declared(function.ReturnType), lexical);
+                ResultType(function.ReturnType), lexical);
             var plan = new Plan(function.Name, bindings, body, flow, runtime);
             if (!plans.TryAdd(function.Name, plan))
                 throw Invalid($"Duplicate function '{function.Name}'.");
@@ -67,6 +67,11 @@ internal sealed class ManagedReferenceProgram
         foreach (Plan plan in plans.Values) program.Validate(plan);
         return program;
     }
+
+    // Void is absence of a result, not an operand type or a fabricated cell.
+    private static EntityType? ResultType(UType type) =>
+        type.Type == PrimitiveType.Void && type.DesignationDepth == 0 && type.Modifiers == TypeModifiers.None
+            ? null : Declared(type);
 
     private static EntityType Declared(UType type)
     {
@@ -100,7 +105,8 @@ internal sealed class ManagedReferenceProgram
         callable: name =>
         {
             var target = Find(name);
-            return new(target.Runtime.Bindings[..target.Runtime.ArgumentCount], target.Runtime.Result);
+            return new(target.Runtime.Bindings[..target.Runtime.ArgumentCount],
+                target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         });
 
     private static Operand Literal(string text)
@@ -175,6 +181,9 @@ internal sealed class ManagedReferenceProgram
             MemoryOperations.STORE store => Site(new(CoreInstructionKind.Store),
                 MemoryOperations.DesignationOperand(store.VariableName, store.AccessType, store.TargetExpression)),
             RETURN ret => Site(new(CoreInstructionKind.Return), ret.Expression),
+            FunctionOperations.CALL call => Site(new(CoreInstructionKind.Nop),
+                call.ArgumentExpressions is { } arguments
+                    ? new ScalarExpressionFragment("call", call.FunctionName, arguments) { Tokens = [] } : null),
             TRAP => Site(new(CoreInstructionKind.Trap)),
             BLOCK block => new(new CoreInstruction(CoreInstructionKind.Nop), new(),
                 EnterContract: ManagedControlFlow.Contract(block)),
@@ -214,6 +223,11 @@ internal sealed class ManagedReferenceProgram
         var pending = new Queue<int>();
         void Reach(int target, Stack<EntityType> state)
         {
+            if (target == plan.Body.Length && plan.Runtime.Result is null)
+            {
+                if (state.Count != 0) throw Invalid("Unbalanced evaluation stack at implicit void RETURN.");
+                return;
+            }
             if (target < 0 || target >= plan.Body.Length)
                 throw Invalid($"Function '{plan.Name}' has a reachable path without RETURN.");
             var snapshot = state.Reverse().ToArray();
@@ -323,9 +337,29 @@ internal sealed class ManagedReferenceProgram
                     _ = types.Store(types.Infer(MemoryOperations.DesignationOperand(
                         store.VariableName, store.AccessType, store.TargetExpression)), Pop());
                     break;
-                case RETURN { BlockType: null } ret:
-                    types.RequireAssignable(plan.Runtime.Result, ret.Expression is { } returnExpression
-                        ? types.Infer(returnExpression) : Pop());
+                case FunctionOperations.CALL call:
+                {
+                    var target = Find(call.FunctionName);
+                    var expected = target.Runtime.Bindings[..target.Runtime.ArgumentCount];
+                    if (call.ArgumentExpressions is { } args)
+                    {
+                        if (args.Length != expected.Length) throw Invalid("Callable argument count mismatch.");
+                        for (int i = 0; i < args.Length; i++)
+                            types.RequireAssignable(expected[i], types.Infer(args[i]));
+                    }
+                    else
+                        for (int i = expected.Length - 1; i >= 0; i--)
+                            types.RequireAssignable(expected[i], Pop());
+                    if (target.Runtime.Result is { } result) stack.Push(result);
+                    break;
+                }
+                case RETURN ret when ret.BlockType is null ||
+                    plan.Runtime.Result is null && ret.BlockType is { Type: PrimitiveType.Void,
+                        DesignationDepth: 0, Modifiers: TypeModifiers.None }:
+                    if (plan.Runtime.Result is { } expectedResult)
+                        types.RequireAssignable(expectedResult, ret.Expression is { } returnExpression
+                            ? types.Infer(returnExpression) : Pop());
+                    else if (ret.Expression is not null) throw Invalid("Void RETURN cannot produce a value.");
                     if (stack.Count != 0) throw Invalid("Unbalanced evaluation stack at RETURN.");
                     continue;
                 case TRAP:
@@ -385,7 +419,8 @@ internal sealed class ManagedReferenceProgram
         var session = RunContexts([entry], fuel, maxDepth);
         var result = session.Results[0];
         if (result.Fault is { } fault) throw fault;
-        return new(result.Result!, session.Snapshot, session.Events);
+        return new(result.Result ?? throw Invalid("Value observation requires a non-void entry."),
+            session.Snapshot, session.Events);
     }
 
     internal ObservedSession RunContexts(IReadOnlyList<string> entries, int fuel = 100_000,
@@ -394,8 +429,8 @@ internal sealed class ManagedReferenceProgram
         if (fuel <= 0 || maxDepth is <= 0 or > 128 || quantum <= 0 || entries.Count is <= 0 or > 128)
             throw new ArgumentOutOfRangeException(nameof(fuel));
         var roots = entries.Select(Find).ToArray();
-        if (roots.Any(plan => plan.Runtime.ArgumentCount != 0 || plan.Runtime.Result is not EntityType.Ordinary))
-            throw Invalid("Entry requires zero arguments and an ordinary result.");
+        if (roots.Any(plan => plan.Runtime.ArgumentCount != 0 || plan.Runtime.Result is EntityType.Designation))
+            throw Invalid("Entry requires zero arguments and an ordinary or void result.");
         // A charged turn creates at most one scope or activation. Cleanup
         // consumes at most one further turn per such creation, plus fault and termination.
         var coordinator = new PortableTemporalCoordinator(
@@ -472,7 +507,8 @@ internal sealed class ManagedReferenceProgram
         {
             var decision = execution.PlanTurn<Plan>(frame => frame,
                 frame => new(frame.Pending is null && frame.Pc < frame.Plan.Runtime.Instructions.Length
-                    ? frame.Plan.Runtime.Lexical.Regions[frame.Pc] : null));
+                    ? frame.Plan.Runtime.Lexical.Regions[frame.Pc] : null,
+                    ImplicitReturn: frame.Pc == frame.Plan.Runtime.Instructions.Length && frame.Plan.Runtime.Result is null));
             if (decision.Kind != RuntimeTurnKind.Execute || fuel <= 0)
                 return Proposal(decision, Result: decision.Kind == RuntimeTurnKind.Return ? frames.Peek().Returned : null);
             var frame = frames.Peek();
@@ -490,6 +526,20 @@ internal sealed class ManagedReferenceProgram
                 var bindings = storage.PrepareUpdate();
                 var evaluator = CreateEvaluator(frame, bindings);
                 var instruction = frame.Plan.Runtime.Instructions[frame.Pc];
+                var directCall = frame.Plan.Body[frame.Pc] is FunctionOperations.CALL call ? call : (FunctionOperations.CALL?)null;
+                if (frame.Pending is null && directCall is { ArgumentExpressions: null } stackCall)
+                {
+                    var target = program.Find(stackCall.FunctionName);
+                    var callWorkspace = frame.OpenWorkspace();
+                    int count = target.Runtime.ArgumentCount;
+                    int first = callWorkspace.Stack.Count - count;
+                    if (first < 0) throw Invalid("Callable argument stack underflow.");
+                    var args = callWorkspace.Stack.GetRange(first, count);
+                    callWorkspace.Stack.RemoveRange(first, count);
+                    return Proposal(decision, Statement: true,
+                        Pending: EntityEvaluation<Id, CellValue>.Continuation.ForCall(stackCall.FunctionName, args),
+                        Workspace: callWorkspace.Seal(frame.Pc));
+                }
                 if (frame.Pending is null && instruction.Payload.Expression is { } expression)
                     return Proposal(decision, Statement: true, Pending: evaluator.Begin(expression));
                 var pending = frame.Pending?.Fork();
@@ -497,8 +547,9 @@ internal sealed class ManagedReferenceProgram
                 if (pending is { Complete: false })
                     return Proposal(decision, ExpressionSteps: steps, Pending: pending, Bindings: bindings);
                 var workspace = frame.OpenWorkspace();
-                var prepared = PrepareStatement(frame, workspace, evaluator, bindings,
-                    pending is null ? instruction.Payload.Initial : pending.Result);
+                bool voidCall = directCall is { } direct && program.Find(direct.FunctionName).Runtime.Result is null;
+                var operand = pending is null ? instruction.Payload.Initial : voidCall ? null : pending.Result;
+                var prepared = PrepareStatement(frame, workspace, evaluator, bindings, operand);
                 return Proposal(decision, statement, steps, Bindings: bindings,
                     Workspace: workspace.Seal(prepared.Returning ? frame.Pc : prepared.NextPc),
                     Returning: prepared.Returning, Result: prepared.Result);
@@ -559,10 +610,20 @@ internal sealed class ManagedReferenceProgram
                             coordinator.RecordSourceExpression(key, frame.LiveActivation, boundary.ExpressionSteps);
                     },
                     call => CreateFrame(key, call),
-                    (caller, result) => caller.Pending!.Resume(result!),
                     (caller, result) =>
                     {
-                        if (result is null || caller.Pending?.PendingCall is null)
+                        if (result is null) caller.Pending!.ResumeVoid();
+                        else caller.Pending!.Resume(result);
+                    },
+                    (caller, result) =>
+                    {
+                        if (caller.Pending?.PendingCall is not { } request)
+                            throw Invalid("Call continuation is missing.");
+                        var target = program.Find(request.Function);
+                        if ((result is null) != (target.Runtime.Result is null))
+                            throw Invalid("Callable result arity differs from its admitted contract.");
+                        if (result is null && (caller.Plan.Body[caller.Pc] is not FunctionOperations.CALL ||
+                            !caller.Pending.CanResumeVoid))
                             throw Invalid("Expression call requires one result.");
                     },
                     (frame, aborted) => coordinator.LeaveSource(key, frame.LiveActivation, aborted),
@@ -650,6 +711,10 @@ internal sealed class ManagedReferenceProgram
             int pc = frame.Pc;
             var site = frame.Plan.Runtime.Instructions[pc];
             var operation = site.Operation!.Value;
+            // Direct CALL uses the same suspended continuation as expression
+            // CALL; on completion its value, if any, belongs to the frame stack.
+            if (frame.Plan.Body[pc] is FunctionOperations.CALL && operand is not null)
+                operation = new(CoreInstructionKind.Push);
             PrimitiveType ResultType(byte opcode, Operand left, Operand right) =>
                 ScalarResult(opcode,
                     left is Operand.Value l ? EntityType.Of(l.Content.Type) : throw Invalid("Scalar opcode requires a value."),
@@ -660,6 +725,7 @@ internal sealed class ManagedReferenceProgram
                 throw Invalid("Checked BLOCK result conversion failed.");
             var result = workspace.Execute(operation, pc + 1,
                 input: operand is null ? null : () => operand,
+                returnsValue: frame.Plan.Runtime.Result is not null,
                 read: () => evaluator.Load(operand!),
                 write: value =>
                 {
