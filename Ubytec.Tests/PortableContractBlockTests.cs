@@ -54,6 +54,13 @@ public sealed class PortableContractBlockTests
         var native = PortableX64Backend.Compile(bytes);
         Assert.Equal(142L, Assert.Single(NativeStack.Run(
             $"call {source.GetFunctionLabel("Main")}\npush rax", 1, source.Assembly)));
+        // Source reference preserves exact scalar types, so the original
+        // native fixture's final mixed-width ADD needs an explicit widening.
+        var managedBody = "push 100\npush 2\npush 40\n" + header + "\n" + body +
+            "\nend\nblock (t_int16) -> t_int64\nend\nadd\nreturn";
+        string managedSource = "module (name:\"contract-managed\", version:\"0.1\", author:\"Ubytec\") {\nfunc Main() -> t_int64 {\n" +
+            managedBody + "\n}\n}";
+        Assert.Equal(142L, Ubytec.Language.Operations.ManagedReferenceProgram.Compile(managedSource).Run().Bits);
         Assert.Equal(142L, Assert.Single(NativeStack.Run(
             $"call {native.GetFunctionLabel(0)}\npush rax", 1, native.Assembly)));
     }

@@ -503,7 +503,7 @@ public static class IndexedExecutableFormat
             EncodeInstruction(stream, operation, callable, typeIndices, functionIndices, topLevel, importIndices, controls);
             switch (operation)
             {
-                case BLOCK b: controls.Add((b.InputTypes is null ? BLOCK.OP : (byte)0xFE, b.LabelIDx)); break;
+                case BLOCK b: controls.Add((b.InputTypes is null ? BLOCK.OP : RuntimeControlTarget.ContractBlock, b.LabelIDx)); break;
                 case LOOP: controls.Add((LOOP.OP, null)); break;
                 case IF: controls.Add((IF.OP, null)); break;
                 case WHILE loop:
@@ -766,28 +766,8 @@ public static class IndexedExecutableFormat
     // Resolve source labels before encoding. Count only eligible, distinct
     // enclosing targets from innermost to outermost; BRANCH aliases its SWITCH.
     private static uint ResolveControlTarget(
-        IReadOnlyList<(byte Kind, int? Label)> controls, int? label, bool continuing)
-    {
-        int target = -1;
-        for (int i = controls.Count - 1; i >= 0; i--)
-        {
-            (byte kind, int? declaredLabel) = controls[i];
-            bool eligible = kind is LOOP.OP or WHILE.OP ||
-                (!continuing && kind is SWITCH.OP or BRANCH.OP or 0xFE);
-            if (!eligible || (label.HasValue && label != declaredLabel)) continue;
-            target = kind == BRANCH.OP ? i - 1 : i;
-            if (target < 0 || (kind == BRANCH.OP && controls[target].Kind != SWITCH.OP))
-                throw new InvalidDataException("BRANCH has no owning SWITCH.");
-            break;
-        }
-        if (target < 0)
-            throw new InvalidDataException("Control transfer has no enclosing target.");
-        uint ordinal = 0;
-        for (int i = controls.Count - 1; i > target; i--)
-            if (controls[i].Kind is LOOP.OP or WHILE.OP || (!continuing && controls[i].Kind is SWITCH.OP or 0xFE))
-                ordinal++;
-        return ordinal;
-    }
+        IReadOnlyList<(byte Kind, int? Label)> controls, int? label, bool continuing) =>
+        RuntimeControlTarget.Ordinal(controls, label, continuing);
 
     private static void EncodeMemory(
         Stream stream,

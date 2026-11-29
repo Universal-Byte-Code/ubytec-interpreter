@@ -381,6 +381,55 @@ public class ManagedReferenceProgramTests
         Assert.Equal(142, Compile(body).Run().Bits);
     }
 
+    [Theory]
+    [InlineData("switch 7", "branch 1")]
+    [InlineData("switch", "branch 1 7")]
+    public void LabeledBreakResolvesThroughNestedLoop(string selection, string branch)
+    {
+        var program = Compile("push 1\n" + selection + "\n" + branch +
+            "\nloop\nt_int64 inner 42\nbreak 7\nend\nend\nend\nreturn 42");
+        var observed = program.RunObserved();
+        Assert.Equal(42, observed.Result.Bits);
+        var scopes = observed.Events.Where(e => e.Effect?.Kind ==
+            Ubytec.Language.Portable.PortableTemporalEffectKind.ScopeLeave).ToArray();
+        Assert.Equal(4, scopes.Length); // loop, branch, switch, root
+    }
+
+    [Fact]
+    public void NonlocalBreakCompletesOnlyDestinationContract()
+    {
+        var body = """
+            block checked 9 () -> t_int64
+                block checked () -> t_int16
+                    t_int64 inner 1
+                    push 65535
+                    break 9
+                end
+            end
+            return
+            """;
+        Assert.Equal(65535, Compile(body).Run().Bits);
+        Assert.Throws<SyntaxException>(() => Compile("block () -> t_void\ncontinue\nend\nreturn 42"));
+        Assert.Throws<SyntaxException>(() => Compile("loop\nbreak 999\nend\nreturn 42"));
+        Assert.Throws<SyntaxException>(() => Compile("block 9\nbreak 9\nend\nreturn 42"));
+    }
+
+    [Fact]
+    public void ContinueCanAbandonIntermediateContractWithoutCompletingIt()
+    {
+        var program = Compile("""
+            t_int64 count 0
+            while @count < 3
+                block checked () -> t_int16
+                    ++@count
+                    continue
+                end
+            end
+            return @count
+            """);
+        Assert.Equal(3, program.Run().Bits);
+    }
+
     [Fact]
     public void BlockContractChecksInputsResultsAndProtectedPrefix()
     {

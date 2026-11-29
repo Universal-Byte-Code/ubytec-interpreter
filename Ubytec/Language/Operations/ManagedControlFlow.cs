@@ -15,12 +15,14 @@ internal sealed class ManagedControlFlow
 {
     internal enum Kind { Next, Branch, Jump, Select }
     internal sealed record Edge(Kind Kind, int Target = -1,
-        ScalarExpressionFragment? Predicate = null, int? LoopOwner = null, RuntimeSelection? Selection = null,
+        ScalarExpressionFragment? Predicate = null, int? TransferOwner = null, RuntimeSelection? Selection = null,
         int? BlockExit = null);
-    private sealed class Scope(int start, byte opcode)
+    private sealed class Scope(int start, byte opcode, int? label = null, bool contract = false)
     {
         internal int Start = start;
         internal byte Opcode = opcode;
+        internal int? Label = label;
+        internal byte TargetKind => contract ? RuntimeControlTarget.ContractBlock : Opcode;
         internal bool Loop => Opcode is LOOP.OP or WHILE.OP;
         internal int Region = start;
         internal int? Else;
@@ -60,9 +62,9 @@ internal sealed class ManagedControlFlow
                     break;
                 case WHILE loop:
                     ValidateType(loop.BlockType);
-                    if (loop.LabelIDxs is { Length: > 0 })
-                        throw Invalid("Managed WHILE does not yet admit labeled transfers.");
-                    scopes.Push(new Scope(pc, WHILE.OP));
+                    if (loop.LabelIDxs is { Length: > 1 })
+                        throw Invalid("WHILE accepts at most one label.");
+                    scopes.Push(new Scope(pc, WHILE.OP, loop.LabelIDxs is { Length: 1 } ids ? ids[0] : null));
                     result[pc] = new(Kind.Branch, Predicate: Predicate(loop.Condition));
                     break;
                 case LOOP loop:
@@ -70,24 +72,22 @@ internal sealed class ManagedControlFlow
                     scopes.Push(new Scope(pc, LOOP.OP));
                     break;
                 case BLOCK block:
-                    if (block.LabelIDx is not null) throw Invalid("Labeled BLOCK is not yet admitted.");
                     _ = Contract(block);
-                    scopes.Push(new Scope(pc, BLOCK.OP));
+                    scopes.Push(new Scope(pc, BLOCK.OP, block.LabelIDx, block.InputTypes is not null));
                     break;
                 case SWITCH selection:
                     ValidateType(selection.BlockType);
-                    if (selection.TableIDx is not null) throw Invalid("Labeled SWITCH is not yet admitted.");
-                    scopes.Push(new Scope(pc, SWITCH.OP));
+                    scopes.Push(new Scope(pc, SWITCH.OP, selection.TableIDx));
                     result[pc] = new(Kind.Select, Predicate: selection.Expression);
                     break;
                 case BRANCH candidate:
                 {
                     ValidateType(candidate.BlockType);
-                    if (candidate.LabelIDx is not null || !scopes.TryPeek(out var parent) ||
+                    if (!scopes.TryPeek(out var parent) ||
                         parent.Opcode != SWITCH.OP || parent.Default is not null)
                         throw Invalid("BRANCH requires a directly enclosing SWITCH before DEFAULT.");
                     parent.Cases.Add((unchecked((ulong)FunctionCode.InitialValue(new(PrimitiveType.Int64), candidate.CaseValue)), pc + 1));
-                    scopes.Push(new Scope(pc, BRANCH.OP));
+                    scopes.Push(new Scope(pc, BRANCH.OP, candidate.LabelIDx));
                     break;
                 }
                 case DEFAULT when scopes.TryPeek(out var selectionScope) && selectionScope.Opcode == SWITCH.OP:
@@ -130,7 +130,7 @@ internal sealed class ManagedControlFlow
                         foreach (int exit in closed.BranchEnds)
                             result[exit] = new(Kind.Jump, pc + 1);
                         foreach (int exit in closed.Breaks)
-                            result[exit] = new(Kind.Jump, pc + 1, LoopOwner: closed.Start);
+                            result[exit] = new(Kind.Jump, pc + 1, TransferOwner: closed.Start);
                         break;
                     }
                     if (closed.Else is int alternate)
@@ -139,23 +139,27 @@ internal sealed class ManagedControlFlow
                         result[closed.Start] = result[closed.Start] with { Target = pc + 1 };
                     if (closed.Loop)
                     {
-                        result[pc] = new(Kind.Jump, closed.Start, LoopOwner: closed.Start);
+                        result[pc] = new(Kind.Jump, closed.Start, TransferOwner: closed.Start);
                         foreach (int exit in closed.Breaks)
-                            result[exit] = new(Kind.Jump, pc + 1, LoopOwner: closed.Start);
+                            result[exit] = new(Kind.Jump, pc + 1, TransferOwner: closed.Start);
                     }
                     break;
                 case BREAK or CONTINUE:
                 {
                     bool continuing = code[pc] is CONTINUE;
                     int? label = continuing ? ((CONTINUE)code[pc]).LabelIDx : ((BREAK)code[pc]).LabelIDx;
-                    var owner = scopes.FirstOrDefault(scope => scope.Loop || !continuing &&
-                        (scope.Opcode == SWITCH.OP || code[scope.Start] is BLOCK { InputTypes: not null }));
-                    if (label is not null || owner is null)
-                        throw Invalid("Managed control transfer requires an eligible unlabeled enclosing scope.");
-                    if (scopes.TakeWhile(scope => scope != owner)
-                        .Any(scope => code[scope.Start] is BLOCK { BlockType: not null }))
-                        throw Invalid("Transfer across an intermediate typed BLOCK is not yet admitted.");
-                    if (continuing) result[pc] = new(Kind.Jump, owner.Start, LoopOwner: owner.Start);
+                    var path = scopes.Reverse().ToArray();
+                    Scope owner;
+                    try
+                    {
+                        owner = path[RuntimeControlTarget.Resolve(
+                            path.Select(scope => (scope.TargetKind, scope.Label)).ToArray(), label, continuing)];
+                    }
+                    catch (InvalidDataException error) { throw Invalid(error.Message); }
+                    // A nonlocal transfer abandons intermediate result contracts.
+                    // Only the destination's contract is completed. Lexical
+                    // retirement still visits every exited scope in LIFO order.
+                    if (continuing) result[pc] = new(Kind.Jump, owner.Start, TransferOwner: owner.Start);
                     else owner.Breaks.Add(pc);
                     break;
                 }

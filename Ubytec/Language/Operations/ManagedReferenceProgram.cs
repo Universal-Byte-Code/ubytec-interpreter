@@ -266,11 +266,13 @@ internal sealed class ManagedReferenceProgram
                         throw Invalid("BLOCK exit has incompatible evaluation stack depth.");
                     if (resultCount != 0)
                     {
-                        RequireCell(Pop());
+                        // A nonlocal exit completes the destination, not a
+                        // stack operation in an abandoned intermediate block.
+                        RequireCell(stack.Pop());
                         stack.Push(EntityType.Of(contract.Result));
                     }
                 }
-                if (edge.LoopOwner is int owner)
+                if (edge.TransferOwner is int owner)
                 {
                     // WHILE consumes its predicate. A back edge must replenish
                     // it; an exit must preserve the post-consumption prefix.

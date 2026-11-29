@@ -67,7 +67,10 @@ evidence where multiple implementations exist.
 - [ ] Typed block inputs/results, checked conversions, SWITCH/BRANCH/DEFAULT,
   targeted BREAK/CONTINUE and implicit/void returns: native and restricted
   wire/self-hosted tests exist. Managed source reference still lacks several
-  forms (labeled/ordinal transfers, void functions, general scalar conversions).
+  forms (void functions, general scalar conversions).
+  Source labels and portable target ordinals now share lexical resolution;
+  nonlocal transfers complete only the destination block contract. Full
+  differential validation remains pending.
   Stack WHILE, explicit TRAP, SWITCH dispatch and scalar BLOCK boundary conversions now share the common core;
   validate the new tests before marking these dispositions closed.
 - [ ] Capability source syntax/lowering, separate compilation/linking, imports/

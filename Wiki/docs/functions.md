@@ -222,10 +222,13 @@ lifetime rules require a contract.
 The source profile supports named and computed LOAD/STORE, expression calls
 and return, typed scalar arithmetic and explicit integer scalar stack
 operations, IF/ELSE, both expression and stack WHILE, LOOP, explicit TRAP,
-SWITCH/BRANCH/DEFAULT and unlabeled BREAK/CONTINUE. Selection evaluates
+SWITCH/BRANCH/DEFAULT and resolved BREAK/CONTINUE. Selection evaluates
 once and dispatches directly to the first matching case or fallback.
 Managed source also admits scalar BLOCK contracts and protects their input prefix;
-labeled transfers and general scalar type admission remain pending.
+source labels resolve through the same lexical target resolver as UBCM encoding.
+A nonlocal transfer abandons intermediate block results and completes only
+the destination contract; all exited scopes still retire in LIFO order.
+General scalar type admission remains pending.
 The verified scalar profile additionally implements callable slots, extended word extraction and explicit
 scalar canonicalization. These are not all admitted by the source reference.
 Designations are not yet encoded in the executable wire profile. Mixed
