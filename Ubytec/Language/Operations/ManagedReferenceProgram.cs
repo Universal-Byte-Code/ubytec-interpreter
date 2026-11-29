@@ -487,7 +487,7 @@ internal sealed class ManagedReferenceProgram
             {
                 int level = frame.Regions.Count - 1;
                 int region = transition.Region;
-                coordinator.LeaveSourceScope(key, frame.ScopeInstances[level]);
+                coordinator.LeaveScope(key, frame.ScopeInstances[level]);
                 foreach (int index in frame.Owned.Keys.Where(index => frame.Plan.BindingRegions[index][^1] == region).ToArray())
                 {
                     Id id = frame.Owned[index];
@@ -502,13 +502,13 @@ internal sealed class ManagedReferenceProgram
             }
             if (transition.Change == RuntimeScopeChange.None) return false;
             int next = transition.Region;
-            var instance = coordinator.EnterSourceScope(key, frame.LiveActivation);
+            var instance = coordinator.EnterScope(key, frame.LiveActivation);
             frame.ScopeInstances.Add(instance);
             frame.Regions.Add(next);
             for (int i = 0; i < frame.Plan.Bindings.Length; i++)
             {
                 if (frame.Plan.BindingRegions[i][^1] != next) continue;
-                Id id = new(instance, checked((uint)i));
+                Id id = coordinator.Identity.ResolveScopedBindingIdentity(instance, checked((uint)i));
                 frame.Owned.Add(i, id);
                 live.Add(id);
                 storage.Declare(id, frame.Plan.Contents[i], frame.Plan.Bindings[i].ReadOnly);

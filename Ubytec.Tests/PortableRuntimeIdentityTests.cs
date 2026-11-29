@@ -78,6 +78,54 @@ public sealed class PortableRuntimeIdentityTests
     }
 
     [Fact]
+    public void VerifiedWireScopesUseTheSameTemporalIdentityAndLedgerAsSource()
+    {
+        var coordinator = new PortableTemporalCoordinator();
+        var runtime = coordinator.Identity;
+        var module = runtime.Load(BindingImage(), PortableExecutionProfile.DirectOnly);
+        var context = coordinator.CreateContext();
+        PortableActivationId activation = default;
+        PortableScopeInstanceId root = default, first = default, second = default;
+        void Commit(Action<PortableTurnKey> action) =>
+            coordinator.RunScalarRound(key => key, (key, _) => action(key), false);
+
+        Commit(key =>
+        {
+            var entry = runtime.EnterObserved(key.Context, module, 0);
+            activation = entry.Activation;
+            coordinator.Publication.PublishScalar(entry,
+                new(key.Round, PortableScalarBoundaryKind.Enter, 0, null, null));
+        });
+        Commit(key => root = coordinator.EnterScope(key, activation));
+        Commit(key => first = coordinator.EnterScope(key, activation));
+        var old = runtime.ResolveScopedBindingIdentity(first, 0);
+        Assert.Throws<ArgumentOutOfRangeException>(() => runtime.ResolveScopedBindingIdentity(first, 2));
+        Assert.Throws<InvalidOperationException>(() => runtime.CloseObserved(activation));
+        Assert.Throws<InvalidOperationException>(() => runtime.LeaveScope(root));
+        Commit(key => coordinator.LeaveScope(key, first));
+        Assert.Throws<InvalidOperationException>(() => runtime.ResolveScopedBindingIdentity(first, 0));
+        Commit(key => second = coordinator.EnterScope(key, activation));
+        Assert.NotEqual(old, runtime.ResolveScopedBindingIdentity(second, 0));
+        Assert.True(runtime.IsScopeLive(root));
+        Commit(key => coordinator.LeaveScope(key, second));
+        Commit(key => coordinator.LeaveScope(key, root));
+        Commit(key => coordinator.Publication.PublishScalar(runtime.CloseObserved(activation),
+            new(key.Round, PortableScalarBoundaryKind.Return, 0, null, 42)));
+        Commit(key => coordinator.TerminateScalar(key));
+        runtime.Unload(module);
+        var scopes = coordinator.Events.Where(e =>
+            e.Effect?.Kind is PortableTemporalEffectKind.ScopeEnter or PortableTemporalEffectKind.ScopeLeave).ToArray();
+        Assert.Equal(new ulong[] { 1, 2, 2, 3, 3, 1 }, scopes.Select(e => e.Effect!.Value));
+        Assert.All(scopes, e =>
+        {
+            Assert.Equal(context, e.Id.Context);
+            Assert.Equal(activation.Ordinal, e.Effect!.Auxiliary);
+            Assert.Equal(PortableEventDomain.Semantic, e.Domain);
+        });
+        Assert.Equal(0, coordinator.LiveCount);
+    }
+
+    [Fact]
     public void BindingIdentityIsActivationScopedAndIndependentOfEqualValues()
     {
         var runtime = new PortableRuntimeIdentity();

@@ -382,7 +382,8 @@ public sealed partial class PortableTemporalCoordinator
             key.Round, activation.Ordinal, [], exit.FunctionIndex));
     }
 
-    internal PortableScopeInstanceId EnterSourceScope(PortableTurnKey key, PortableActivationId activation)
+    // Both admitted execution representations share the same scope ledger.
+    internal PortableScopeInstanceId EnterScope(PortableTurnKey key, PortableActivationId activation)
     {
         RequireSourceTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign activation.");
@@ -391,7 +392,7 @@ public sealed partial class PortableTemporalCoordinator
         return scope;
     }
 
-    internal void LeaveSourceScope(PortableTurnKey key, PortableScopeInstanceId scope)
+    internal void LeaveScope(PortableTurnKey key, PortableScopeInstanceId scope)
     {
         RequireSourceTurn(key);
         if (scope.Activation.Context != key.Context) throw new InvalidOperationException("Foreign scope.");

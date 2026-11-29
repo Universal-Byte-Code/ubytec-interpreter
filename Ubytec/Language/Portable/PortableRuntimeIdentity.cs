@@ -128,10 +128,13 @@ public sealed class PortableRuntimeIdentity
             throw new ArgumentOutOfRangeException(nameof(statement));
     }
 
+    // Scope identity is independent of the representation of the executable.
+    // The admitted interpreter supplies the lexical owner and transition plan.
     internal PortableScopeInstanceId EnterScope(PortableActivationId id)
     {
-        RequireCurrentSource(id);
         var context = GetContext(id.Context);
+        if (!context.Stack.TryPeek(out var active) || active.Id != id)
+            throw new InvalidOperationException("Activation is not current.");
         var scope = new PortableScopeInstanceId(id, Next(ref context.LastScope));
         context.Scopes.Push(scope);
         return scope;
@@ -148,6 +151,22 @@ public sealed class PortableRuntimeIdentity
 
     internal bool IsScopeLive(PortableScopeInstanceId id) =>
         _contexts.TryGetValue(id.Activation.Context, out var context) && context.Scopes.Contains(id);
+
+    // Internal trusted adapter operation. This verifies dynamic liveness and
+    // admitted binding bounds, not lexical ownership or access authority.
+    // The execution plan must select the correct owner before resolving.
+    internal PortableScopedBindingInstanceId ResolveScopedBindingIdentity(
+        PortableScopeInstanceId scope, uint bindingIndex)
+    {
+        var context = GetContext(scope.Activation.Context);
+        if (!context.Scopes.Contains(scope))
+            throw new InvalidOperationException("Scope is not live.");
+        var active = context.Stack.FirstOrDefault(activation => activation.Id == scope.Activation)
+            ?? throw new InvalidOperationException("Activation is not live.");
+        if (bindingIndex >= Instance(active.Instance).BindingCounts[active.Function])
+            throw new ArgumentOutOfRangeException(nameof(bindingIndex));
+        return new(scope, bindingIndex);
+    }
 
     /// <summary>Associate a trusted loader's verified ELF bytes with an inactive loaded instance.
     /// Does not inspect process mappings or grant execution authority.</summary>
