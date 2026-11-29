@@ -57,7 +57,7 @@ internal sealed class ManagedReferenceProgram
     {
         // Deliberately narrow value domain until the shared scalar conversions
         // and aggregate storage contracts are integrated with this executor.
-        if (type.Type is not (PrimitiveType.Int64 or PrimitiveType.Bool) ||
+        if (type.Type is not (PrimitiveType.Int64 or PrimitiveType.UInt64 or PrimitiveType.Bool) ||
             (type.Modifiers & ~(TypeModifiers.Const | TypeModifiers.ReadOnly)) != 0)
             throw Invalid($"Type '{type}' is outside the managed reference profile.");
         return EntityType.FromDeclared(type);
@@ -84,6 +84,31 @@ internal sealed class ManagedReferenceProgram
     {
         var type = (EntityType.Ordinary)EntityExpressionTypes.ScalarLiteralType(text);
         return new Operand.Value(new CellValue(type.Type.Type, ScalarLiterals.Cell(text)));
+    }
+
+    private static CellValue Unary(string operation, CellValue value) => value with
+    {
+        Bits = operation switch
+        {
+            "positive" => value.Bits,
+            "negative" => unchecked(-value.Bits),
+            "pre++" or "post++" => unchecked(value.Bits + 1),
+            "pre--" or "post--" => unchecked(value.Bits - 1),
+            _ => throw Invalid("Unsupported unary operation.")
+        }
+    };
+
+    private static CellValue Binary(string operation, CellValue left, CellValue right)
+    {
+        ulong l = unchecked((ulong)left.Bits), r = unchecked((ulong)right.Bits);
+        ulong result;
+        if (operation == "^") result = ScalarCellOperations.Power(l, r);
+        else if (!ScalarCellOperations.TryBinary(
+            ScalarExpressions.BinaryOpcode(operation, () => left.Type == PrimitiveType.UInt64),
+            l, r, out result))
+            throw Invalid("Scalar arithmetic trap.");
+        return new CellValue(operation is "<" or "<=" or ">" or ">="
+            ? PrimitiveType.Bool : left.Type, unchecked((long)result));
     }
 
     private static Operand Initial(Plan plan, int index, VAR declaration)
@@ -114,7 +139,7 @@ internal sealed class ManagedReferenceProgram
                         _ = Initial(plan, index, declaration);
                     break;
                 }
-                case StackOperations.POP { Expression: { Operator: "=" } expression }:
+                case StackOperations.POP { Expression: { } expression } when ScalarExpressions.IsMutation(expression):
                     _ = types.Infer(expression);
                     break;
                 case StackOperations.PUSH { Expression: { } expression }:
@@ -224,7 +249,8 @@ internal sealed class ManagedReferenceProgram
                     text => ((Operand.Value)Literal(text)).Content,
                     b => new CellValue(PrimitiveType.Bool, b ? 1 : 0),
                     (a, b) => a == b, (a, b) => a == b,
-                    call: (name, args) => Invoke(program.Find(name), args, frame));
+                    call: (name, args) => Invoke(program.Find(name), args, frame),
+                    unary: Unary, binary: Binary, truth: value => value.Bits != 0);
 
                 var stack = new Stack<Operand>();
                 foreach (IOpCode operation in plan.Body)

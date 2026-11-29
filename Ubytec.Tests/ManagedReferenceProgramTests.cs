@@ -25,6 +25,64 @@ public class ManagedReferenceProgramTests
         Assert.Equal(73, program.Run().Bits);
     }
 
+    [Theory]
+    [InlineData("@@ref + 2 * 3", 48)]
+    [InlineData("(@@ref - 40) ^ 5", 32)]
+    [InlineData("@@ref / 5", 8)]
+    [InlineData("@@ref % 5", 2)]
+    [InlineData("@@ref & 15", 10)]
+    [InlineData("@@ref << 1", 84)]
+    [InlineData("@@ref >> 1", 21)]
+    [InlineData("-@@ref", -42)]
+    public void OrdinaryScalarOperationsComposeWithIndirectEvaluation(string expression, long expected)
+    {
+        var program = Compile("t_int64 x 42\nt_int64& ref = x\nreturn " + expression);
+        Assert.Equal(expected, program.Run().Bits);
+    }
+
+    [Fact]
+    public void IncrementAndDecrementConsumeComputedDesignationsOnce()
+    {
+        var program = Compile("""
+            t_int64 x 42
+            t_int64& ref = x
+            t_int64 before = (@ref)++
+            ++@ref
+            return @before + @@ref
+            """);
+        Assert.Equal(86, program.Run().Bits);
+    }
+
+    [Theory]
+    [InlineData("false && ((@ref = 1) == 1)", 42)]
+    [InlineData("true || ((@ref = 1) == 1)", 42)]
+    [InlineData("true && ((@ref = 1) == 1)", 1)]
+    public void LogicalOperatorsPreserveShortCircuitEffects(string expression, long expected)
+    {
+        var program = Compile("t_int64 x 42\nt_int64& ref = x\nt_bool flag = " +
+            expression + "\nreturn @x");
+        Assert.Equal(expected, program.Run().Bits);
+    }
+
+    [Fact]
+    public void UnsignedDivisionUsesTheSameCellArithmetic()
+    {
+        var program = Compile("""
+            t_uint64 x 18446744073709551615u
+            t_uint64& ref = x
+            return @@ref / 2u
+            """, result: "t_uint64");
+        Assert.Equal(long.MaxValue, program.Run().Bits);
+    }
+
+    [Fact]
+    public void IntegerTrapAndDesignationArithmeticAreRejected()
+    {
+        var trap = Compile("t_int64 x 42\nt_int64& ref = x\nreturn @@ref / 0");
+        Assert.Contains("arithmetic trap", Assert.Throws<SyntaxException>(() => trap.Run()).Message);
+        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 42\nreturn x + 1"));
+    }
+
     [Fact]
     public void ComputedMemoryOperandsExecuteThroughTheTypedStack()
     {

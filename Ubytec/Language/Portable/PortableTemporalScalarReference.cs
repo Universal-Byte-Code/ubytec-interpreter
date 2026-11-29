@@ -151,24 +151,7 @@ public static class PortableTemporalScalarReference
         }
 
         ulong right = stack[^1], left = stack[^2];
-        long l = unchecked((long)left), r = unchecked((long)right);
-        if ((op is 0x23 or 0x24 or 0x29 or 0x2A) && right == 0 ||
-            (op is 0x23 or 0x24) && l == long.MinValue && r == -1)
-            return false;
-        static ulong Bool(bool value) => value ? 1UL : 0UL;
-        ulong result = op switch
-        {
-            0x20 => unchecked(left + right), 0x21 => unchecked(left - right), 0x22 => unchecked(left * right),
-            0x23 => unchecked((ulong)(l / r)), 0x24 => unchecked((ulong)(l % r)),
-            0x29 => left / right, 0x2A => left % right,
-            0x30 => left & right, 0x31 => left | right, 0x32 => left ^ right,
-            0x34 => left << (int)(right & 63), 0x35 => unchecked((ulong)(l >> (int)(right & 63))),
-            0x36 => left >> (int)(right & 63),
-            0x40 => Bool(left == right), 0x41 => Bool(left != right),
-            0x42 => Bool(l < r), 0x43 => Bool(l <= r), 0x44 => Bool(l > r), 0x45 => Bool(l >= r),
-            0x46 => Bool(left < right), 0x47 => Bool(left <= right), 0x48 => Bool(left > right), 0x49 => Bool(left >= right),
-            _ => throw new InvalidDataException("Unsupported private operation.")
-        };
+        if (!Ubytec.Language.Operations.ScalarCellOperations.TryBinary(op, left, right, out ulong result)) return false;
         stack.RemoveAt(stack.Count - 1);
         stack[^1] = result;
         return true;

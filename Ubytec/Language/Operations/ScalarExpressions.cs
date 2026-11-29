@@ -478,26 +478,29 @@ internal static class ScalarExpressions
             }
             Value(node.Operands[1]);
             if (node.Operator == "^") { Power(); return; }
-            emit(node.Operator switch
-            {
-                "+" => ArithmeticOperations.ADD.OP, "-" => ArithmeticOperations.SUB.OP,
-                "*" => ArithmeticOperations.MUL.OP,
-                "/" => Unsigned(node) ? ArithmeticOperations.UDIV.OP : ArithmeticOperations.DIV.OP,
-                "%" => Unsigned(node) ? ArithmeticOperations.UMOD.OP : ArithmeticOperations.MOD.OP,
-                "&" => BitwiseOperations.AND.OP,
-                "<<" or "<<<" => BitwiseOperations.SHL.OP,
-                ">>" => BitwiseOperations.SHR.OP, ">>>" => BitwiseOperations.LSHR.OP,
-                "==" => ComparisonOperations.EQ.OP, "!=" => ComparisonOperations.NEQ.OP,
-                "<" => Unsigned(node) ? ComparisonOperations.ULT.OP : ComparisonOperations.LT.OP,
-                "<=" => Unsigned(node) ? ComparisonOperations.ULE.OP : ComparisonOperations.LE.OP,
-                ">" => Unsigned(node) ? ComparisonOperations.UGT.OP : ComparisonOperations.GT.OP,
-                ">=" => Unsigned(node) ? ComparisonOperations.UGE.OP : ComparisonOperations.GE.OP,
-                _ => throw Invalid($"Unsupported scalar operator '{node.Operator}'.")
-            });
+            emit(BinaryOpcode(node.Operator, () => Unsigned(node)));
         }
         Value(root);
         if (predicate) Normalize();
     }
+
+    internal static byte BinaryOpcode(string operation, Func<bool> unsigned) =>
+        operation switch
+            {
+                "+" => ArithmeticOperations.ADD.OP, "-" => ArithmeticOperations.SUB.OP,
+                "*" => ArithmeticOperations.MUL.OP,
+                "/" => unsigned() ? ArithmeticOperations.UDIV.OP : ArithmeticOperations.DIV.OP,
+                "%" => unsigned() ? ArithmeticOperations.UMOD.OP : ArithmeticOperations.MOD.OP,
+                "&" => BitwiseOperations.AND.OP,
+                "<<" or "<<<" => BitwiseOperations.SHL.OP,
+                ">>" => BitwiseOperations.SHR.OP, ">>>" => BitwiseOperations.LSHR.OP,
+                "==" => ComparisonOperations.EQ.OP, "!=" => ComparisonOperations.NEQ.OP,
+                "<" => unsigned() ? ComparisonOperations.ULT.OP : ComparisonOperations.LT.OP,
+                "<=" => unsigned() ? ComparisonOperations.ULE.OP : ComparisonOperations.LE.OP,
+                ">" => unsigned() ? ComparisonOperations.UGT.OP : ComparisonOperations.GT.OP,
+                ">=" => unsigned() ? ComparisonOperations.UGE.OP : ComparisonOperations.GE.OP,
+                _ => throw Invalid($"Unsupported scalar operator '{operation}'.")
+        };
 
     internal static string CompileNative(ScalarExpressionFragment scalar, UType? type,
         CompilationScopes scopes, bool predicate = false,

@@ -43,11 +43,18 @@ internal sealed class EntityEvaluation<TIdentity, TValue>(
     Func<TIdentity, string, TIdentity>? member = null,
     Func<TIdentity, EntityOperand<TIdentity, TValue>, TIdentity>? index = null,
     Func<string, IReadOnlyList<EntityOperand<TIdentity, TValue>>, EntityOperand<TIdentity, TValue>>? call = null,
-    EntityExpressionTypes? types = null)
+    EntityExpressionTypes? types = null,
+    Func<string, TValue, TValue>? unary = null,
+    Func<string, TValue, TValue, TValue>? binary = null,
+    Func<TValue, bool>? truth = null)
 {
     private static TIdentity Target(EntityOperand<TIdentity, TValue> operand) =>
         operand is EntityOperand<TIdentity, TValue>.Designation target ? target.Identity
             : throw Invalid("Operation requires a designation-valued operand.");
+
+    private static TValue Ordinary(EntityOperand<TIdentity, TValue> operand) =>
+        operand is EntityOperand<TIdentity, TValue>.Value value ? value.Content
+            : throw Invalid("Operation requires an ordinary value.");
 
     internal EntityOperand<TIdentity, TValue> Load(EntityOperand<TIdentity, TValue> operand) =>
         read(Target(operand));
@@ -102,6 +109,35 @@ internal sealed class EntityEvaluation<TIdentity, TValue>(
                         ((EntityOperand<TIdentity, TValue>.Value)right).Content);
                 return new EntityOperand<TIdentity, TValue>.Value(boolean(same == (node.Operator == "==")));
             }
+            case "pre++" or "pre--" or "post++" or "post--" when node.Operands.Length == 1:
+            {
+                var target = Target(EvaluateCore(node.Operands[0]));
+                var previous = read(target);
+                var result = new EntityOperand<TIdentity, TValue>.Value(
+                    (unary ?? throw Invalid("Missing unary operation."))(node.Operator, Ordinary(previous)));
+                var stored = write(target, result);
+                return node.Operator.StartsWith("post", StringComparison.Ordinal) ? previous : stored;
+            }
+            case "positive" or "negative" when node.Operands.Length == 1:
+                return new EntityOperand<TIdentity, TValue>.Value(
+                    (unary ?? throw Invalid("Missing unary operation."))(node.Operator, Ordinary(EvaluateCore(node.Operands[0]))));
+            case "!" when node.Operands.Length == 1:
+                return new EntityOperand<TIdentity, TValue>.Value(boolean(
+                    !(truth ?? throw Invalid("Missing truth operation."))(Ordinary(EvaluateCore(node.Operands[0])))));
+            case "&&" or "||" when node.Operands.Length == 2:
+            {
+                var predicate = truth ?? throw Invalid("Missing truth operation.");
+                bool first = predicate(Ordinary(EvaluateCore(node.Operands[0])));
+                bool result = node.Operator == "&&"
+                    ? first && predicate(Ordinary(EvaluateCore(node.Operands[1])))
+                    : first || predicate(Ordinary(EvaluateCore(node.Operands[1])));
+                return new EntityOperand<TIdentity, TValue>.Value(boolean(result));
+            }
+            case "+" or "-" or "*" or "/" or "%" or "^" or "&" or "<<" or "<<<" or ">>" or ">>>" or
+                "<" or "<=" or ">" or ">=" when node.Operands.Length == 2:
+                return new EntityOperand<TIdentity, TValue>.Value(
+                    (binary ?? throw Invalid("Missing binary operation."))(node.Operator,
+                        Ordinary(EvaluateCore(node.Operands[0])), Ordinary(EvaluateCore(node.Operands[1]))));
             default:
                 throw Invalid($"Operator '{node.Operator}' has no reference evaluation contract.");
         }

@@ -213,3 +213,10 @@ contain either ordinary values or designations. `load @ref` evaluates `ref`
 then loads the designated entity; `load @x` is ill-typed when x contains an
 ordinary integer. Raw address operands remain excluded. The older executable
 backends reject computed memory operands before lowering or encoding.
+
+Managed integer expressions share the temporal scalar interpreter's binary
+cell arithmetic and the native source emitter's operator-to-opcode mapping.
+The managed profile supports Int64/UInt64 arithmetic, comparisons, shifts,
+power, short-circuit logic and pre/post mutation of computed designations.
+Mixed integer types remain explicitly rejected in this profile. The remaining
+scalar widths, conversions, raw memory and structured flow are not yet admitted.

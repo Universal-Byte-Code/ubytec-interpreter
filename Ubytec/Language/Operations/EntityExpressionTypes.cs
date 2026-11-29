@@ -86,10 +86,39 @@ internal sealed class EntityExpressionTypes(
                     throw Invalid("Incompatible ordinary equality operand types.");
                 return EntityType.Of(PrimitiveType.Bool);
             }
+            case "pre++" or "pre--" or "post++" or "post--" when node.Operands.Length == 1:
+                return Integer(Load(Infer(node.Operands[0])));
+            case "positive" or "negative" when node.Operands.Length == 1:
+                return Integer(Infer(node.Operands[0]));
+            case "!" when node.Operands.Length == 1:
+                _ = Truth(Infer(node.Operands[0]));
+                return EntityType.Of(PrimitiveType.Bool);
+            case "&&" or "||" when node.Operands.Length == 2:
+                _ = Truth(Infer(node.Operands[0]));
+                _ = Truth(Infer(node.Operands[1]));
+                return EntityType.Of(PrimitiveType.Bool);
+            case "+" or "-" or "*" or "/" or "%" or "^" or "&" or "<<" or "<<<" or ">>" or ">>>" or
+                "<" or "<=" or ">" or ">=" when node.Operands.Length == 2:
+            {
+                var first = Integer(Infer(node.Operands[0]));
+                var second = Integer(Infer(node.Operands[1]));
+                RequireAssignable(first, second);
+                return node.Operator is "<" or "<=" or ">" or ">="
+                    ? EntityType.Of(PrimitiveType.Bool) : first;
+            }
             default:
                 throw Invalid($"Operator '{node.Operator}' has no reference typing contract.");
         }
     }
+
+    private static EntityType.Ordinary Integer(EntityType type) =>
+        type is EntityType.Ordinary ordinary &&
+            ordinary.Type.Type is PrimitiveType.Int64 or PrimitiveType.UInt64 &&
+            ordinary.Type.Modifiers == TypeModifiers.None
+            ? ordinary : throw Invalid("Operation requires an ordinary 64-bit integer.");
+
+    private static EntityType Truth(EntityType type) =>
+        type == EntityType.Of(PrimitiveType.Bool) ? type : Integer(type);
 
     internal static EntityType ScalarLiteralType(string text)
     {
