@@ -71,8 +71,13 @@ The identity key is an owned root in the current activation plus its logical
 component path. Lowering can use a preorder ordinal in the composition tree;
 this is not a byte offset, address, or globally persistent identity. Both
 designations' index expressions execute left to right with the same bounds
-checks used by storage access, even when the roots differ. First-class aliases,
-reference transfer and cross-activation identity require a separate contract.
+checks used by storage access, even when the roots differ. The portable runtime identity coordinator can resolve an owned scalar binding
+identity as (session, context, activation, binding index), using verified
+function metadata and live invocation membership. Recursion, return, abort,
+context retirement and fresh sessions cannot cause identity reuse. This is
+observation metadata, not memory authority or an executable reference value.
+First-class aliases, reference transfer and aggregate identity in the portable
+execution format still require a separate contract.
 
 ## Frame and value model
 

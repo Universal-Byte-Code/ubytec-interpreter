@@ -8,6 +8,8 @@ public readonly record struct PortableLoadedInstanceId(Guid Session, ulong Ordin
 public readonly record struct PortableRuntimeContextId(Guid Session, ulong Ordinal);
 /// <summary>Identity of one invocation, including recursive invocations.</summary>
 public readonly record struct PortableActivationId(PortableRuntimeContextId Context, ulong Ordinal);
+/// <summary>Identity of an owned binding in one invocation; not an address or access capability.</summary>
+public readonly record struct PortableBindingInstanceId(PortableActivationId Activation, uint BindingIndex);
 /// <summary>Context-local event identity; replay may compare ordinals without the session GUID.</summary>
 public readonly record struct PortableRuntimeEventId(PortableRuntimeContextId Context, ulong Sequence);
 /// <summary>Association between a dynamic event, activation, loaded instance and verified instruction.</summary>
@@ -58,7 +60,7 @@ public sealed class PortableRuntimeIdentity
     private readonly Dictionary<PortableLoadedInstanceId, Loaded> _instances = new();
     private readonly Dictionary<PortableRuntimeContextId, Context> _contexts = new();
 
-    private sealed record Loaded(int FunctionCount,
+    private sealed record Loaded(uint[] BindingCounts,
         IReadOnlyDictionary<(uint Function, uint Offset), PortableInstructionOccurrence> Sites,
         PortableElfProvenance? Native = null);
     private sealed record Activation(PortableActivationId Id, PortableLoadedInstanceId Instance, uint Function);
@@ -76,9 +78,11 @@ public sealed class PortableRuntimeIdentity
         byte[] snapshot = bytes.ToArray();
         var sites = PortableBinaryVerifier.IdentifyInstructions(snapshot, maxInstructions, profile)
             .ToDictionary(site => (site.FunctionIndex, site.InstructionOffset));
-        int count = PortableBinaryCodec.Decode(snapshot).Executable!.Functions.Count;
+        var bindingCounts = PortableBinaryCodec.Decode(snapshot).Executable!.Functions
+            .Select(function => checked((uint)function.ArgumentTypeIndices.Count + (uint)function.LocalTypeIndices.Count))
+            .ToArray();
         var id = new PortableLoadedInstanceId(Session, Next(ref _nextInstance));
-        _instances.Add(id, new Loaded(count, sites));
+        _instances.Add(id, new Loaded(bindingCounts, sites));
         return id;
     }
 
@@ -144,7 +148,7 @@ public sealed class PortableRuntimeIdentity
     {
         Context context = GetContext(id);
         Loaded loaded = Instance(instance);
-        if (function >= (uint)loaded.FunctionCount)
+        if (function >= (uint)loaded.BindingCounts.Length)
             throw new ArgumentOutOfRangeException(nameof(function));
         var activation = new PortableActivationId(id, Next(ref context.LastActivation));
         context.Stack.Push(new Activation(activation, instance, function));
@@ -171,6 +175,22 @@ public sealed class PortableRuntimeIdentity
         context.Stack.Pop();
         return new PortableLifecycleEvent(new PortableRuntimeEventId(id.Context, Next(ref context.LastEvent)),
             id, active.Instance, active.Function, aborted ? PortableLifecycleKind.Abort : PortableLifecycleKind.Leave);
+    }
+
+    /// <summary>
+    /// Resolve an owned binding identity against an admitted, still-live activation
+    /// and its verified function metadata. Ancestor activations may be observed
+    /// while a nested invocation is active. This grants no authority to access
+    /// their memory and records no execution event.
+    /// </summary>
+    public PortableBindingInstanceId ResolveBindingIdentity(PortableActivationId id, uint bindingIndex)
+    {
+        Context context = GetContext(id.Context);
+        var active = context.Stack.FirstOrDefault(activation => activation.Id == id)
+            ?? throw new InvalidOperationException("Activation is not live.");
+        if (bindingIndex >= Instance(active.Instance).BindingCounts[active.Function])
+            throw new ArgumentOutOfRangeException(nameof(bindingIndex));
+        return new PortableBindingInstanceId(id, bindingIndex);
     }
 
     /// <summary>Record invocation exit in strict LIFO order.</summary>

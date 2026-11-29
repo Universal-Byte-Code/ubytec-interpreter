@@ -23,6 +23,70 @@ public sealed class PortableRuntimeIdentityTests
             executionProfile: PortableExecutionProfile.DirectOnly);
     }
 
+    private static byte[] BindingImage()
+    {
+        var source = SourceCompiler.Compile("""
+            module (name:"binding-identity", version:"0.1", author:"Ubytec")
+            {
+                func Main() -> t_int64
+                {
+                    t_int64 a 42
+                    t_int64 b 42
+                    return @a
+                }
+            }
+            """, emitProcessEntryPoint: false);
+        return PortableModuleFormat.Encode(source.Module, contractManifest: null,
+            includeIndexedExecutable: true, portableContracts: source.PortableContracts,
+            executionProfile: PortableExecutionProfile.DirectOnly);
+    }
+
+    [Fact]
+    public void BindingIdentityIsActivationScopedAndIndependentOfEqualValues()
+    {
+        var runtime = new PortableRuntimeIdentity();
+        var module = runtime.Load(BindingImage(), PortableExecutionProfile.DirectOnly);
+        var context = runtime.CreateContext();
+        var outer = runtime.Enter(context, module, 0);
+        var a = runtime.ResolveBindingIdentity(outer, 0);
+        Assert.Equal(a, runtime.ResolveBindingIdentity(outer, 0));
+        Assert.NotEqual(a, runtime.ResolveBindingIdentity(outer, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => runtime.ResolveBindingIdentity(outer, 2));
+        var inner = runtime.Enter(context, module, 0);
+        var nestedA = runtime.ResolveBindingIdentity(inner, 0);
+        Assert.NotEqual(a, nestedA);
+        Assert.Equal(a, runtime.ResolveBindingIdentity(outer, 0));
+        runtime.Leave(inner);
+        Assert.Throws<InvalidOperationException>(() => runtime.ResolveBindingIdentity(inner, 0));
+        runtime.Leave(outer);
+        var later = runtime.Enter(context, module, 0);
+        Assert.NotEqual(a, runtime.ResolveBindingIdentity(later, 0));
+        Assert.Throws<InvalidOperationException>(() => runtime.ResolveBindingIdentity(outer, 0));
+        Assert.Equal(1UL, runtime.Record(later, 0).Id.Sequence);
+    }
+
+    [Fact]
+    public void BindingIdentitiesDistinguishContextsAndSessionsAndAbortInvalidatesResolution()
+    {
+        byte[] image = BindingImage();
+        var runtime = new PortableRuntimeIdentity();
+        var module = runtime.Load(image, PortableExecutionProfile.DirectOnly);
+        var c1 = runtime.CreateContext();
+        var c2 = runtime.CreateContext();
+        var a1 = runtime.Enter(c1, module, 0);
+        var a2 = runtime.Enter(c2, module, 0);
+        var first = runtime.ResolveBindingIdentity(a1, 0);
+        Assert.NotEqual(first, runtime.ResolveBindingIdentity(a2, 0));
+        var fresh = new PortableRuntimeIdentity();
+        var freshModule = fresh.Load(image, PortableExecutionProfile.DirectOnly);
+        var freshActivation = fresh.Enter(fresh.CreateContext(), freshModule, 0);
+        Assert.NotEqual(first, fresh.ResolveBindingIdentity(freshActivation, 0));
+        Assert.Throws<InvalidOperationException>(() => fresh.ResolveBindingIdentity(a1, 0));
+        runtime.CloseObserved(a1, aborted: true);
+        Assert.Throws<InvalidOperationException>(() => runtime.ResolveBindingIdentity(a1, 0));
+        Assert.Equal(a2, runtime.ResolveBindingIdentity(a2, 0).Activation);
+    }
+
     [Fact]
     public void RepeatedOccurrencesAndRecursionHaveDistinctEvents()
     {
