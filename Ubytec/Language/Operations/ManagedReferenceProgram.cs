@@ -328,7 +328,6 @@ internal sealed class ManagedReferenceProgram
         internal readonly Dictionary<Id, EntityAccess> Rights = [];
         internal EntityEvaluation<Id, CellValue> Evaluator = null!;
         internal EntityEvaluation<Id, CellValue>.Continuation? Pending;
-        internal Action<Operand>? Accept;
         internal Id IdAt(int index) => Owned.TryGetValue(index, out var id)
             ? id : throw Invalid("Binding has no live scope instance.");
         internal EntityAccess Access(Id id) => Rights.GetValueOrDefault(id);
@@ -446,19 +445,14 @@ internal sealed class ManagedReferenceProgram
                             });
                         return;
                     }
+                    var prepared = pending.Fork();
                     int steps = 0;
                     storage.RunUpdate(() =>
                     {
-                        steps = pending.Advance(quantum);
-                        if (pending.Complete)
-                        {
-                            var value = pending.Result;
-                            var accept = frame.Accept!;
-                            accept(value);
-                            frame.Pending = null;
-                            frame.Accept = null;
-                        }
+                        steps = prepared.Advance(frame.Evaluator, quantum);
+                        if (prepared.Complete) ApplyStatement(frame, prepared.Result);
                     });
+                    frame.Pending = prepared.Complete ? null : prepared;
                     coordinator.RecordSourceExpression(key, frame.LiveActivation, steps);
                     return;
                 }
@@ -544,42 +538,38 @@ internal sealed class ManagedReferenceProgram
                 caller => caller, () => execution.Complete(returned));
         }
 
-        private static void Begin(Frame frame, ScalarExpressionFragment expression, Action<Operand> accept)
-        {
-            frame.Pending = frame.Evaluator.Begin(expression);
-            frame.Accept = accept;
-        }
-
         private void Step(PortableTurnKey key, Frame frame)
         {
-            var plan = frame.Plan;
             int pc = frame.Pc;
-            if (pc >= plan.Body.Length) throw Invalid("Missing return.");
+            if (pc >= frame.Plan.Body.Length) throw Invalid("Missing return.");
             coordinator.AdmitSourceStatement(key, frame.LiveActivation, pc);
-            var instruction = plan.Core[pc];
-            var operation = instruction.Operation;
-            void Apply(Operand? operand)
-            {
-                var workspace = frame.OpenWorkspace();
-                var prepared = workspace.Execute(operation, pc + 1,
-                    input: operand is null ? null : () => operand,
-                    read: () => frame.Evaluator.Load(operand!),
-                    write: value =>
-                    {
-                        if (operation.Kind == CoreInstructionKind.Initialize)
-                            storage.Initialize(frame.IdAt(operation.Argument), value);
-                        else _ = frame.Evaluator.Store(operand!, value);
-                    },
-                    truth: predicate => predicate is Operand.Value value
-                        ? value.Content.Bits != 0 : throw Invalid("Predicate requires an ordinary value."));
-                frame.CommitWorkspace(workspace.Seal(prepared.Returning ? pc : prepared.NextPc));
-                if (prepared.Returning) frame.RequestReturn(prepared.Result);
-            }
+            var instruction = frame.Plan.Core[pc];
             if (instruction.Expression is { } expression)
-                Begin(frame, expression, Apply);
+                frame.Pending = frame.Evaluator.Begin(expression);
             else
-                Apply(instruction.Initial);
+                ApplyStatement(frame, instruction.Initial);
+        }
 
+        // The continuation's destination is the current admitted statement,
+        // not a closure over the frame, storage or mutable operand stack.
+        private void ApplyStatement(Frame frame, Operand? operand)
+        {
+            int pc = frame.Pc;
+            var operation = frame.Plan.Core[pc].Operation;
+            var workspace = frame.OpenWorkspace();
+            var prepared = workspace.Execute(operation, pc + 1,
+                input: operand is null ? null : () => operand,
+                read: () => frame.Evaluator.Load(operand!),
+                write: value =>
+                {
+                    if (operation.Kind == CoreInstructionKind.Initialize)
+                        storage.Initialize(frame.IdAt(operation.Argument), value);
+                    else _ = frame.Evaluator.Store(operand!, value);
+                },
+                truth: predicate => predicate is Operand.Value value
+                    ? value.Content.Bits != 0 : throw Invalid("Predicate requires an ordinary value."));
+            frame.CommitWorkspace(workspace.Seal(prepared.Returning ? pc : prepared.NextPc));
+            if (prepared.Returning) frame.RequestReturn(prepared.Result);
         }
 
     }

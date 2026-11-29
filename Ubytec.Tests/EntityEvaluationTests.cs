@@ -46,21 +46,53 @@ public class EntityEvaluationTests
         const string source = "@ref = Pick()";
         var pending = evaluator.Begin(ScalarExpressions.Parse(
             [new SyntaxToken(source, 1, 0, source.Length, [])]));
-        pending.Advance();
+        pending.Advance(evaluator);
         Assert.Equal("Pick", pending.PendingCall!.Function);
         Assert.Equal(new[] { 2 }, env.Reads);
         Assert.Empty(env.Writes);
         Assert.Equal(0, env.Calls);
-        Assert.Throws<SyntaxException>(() => pending.Advance());
+        Assert.Throws<SyntaxException>(() => pending.Advance(evaluator));
         env.Cells[2] = new Operand.Designation(3);
         pending.Resume(new Operand.Value(73));
-        pending.Advance();
+        pending.Advance(evaluator);
         Assert.True(pending.Complete);
         Assert.Equal(new Operand.Value(73), pending.Result);
         Assert.Equal(new Operand.Value(73), env.Cells[1]);
         Assert.Equal(new Operand.Value(42), env.Cells[3]);
         Assert.Equal(new[] { 2 }, env.Reads);
         Assert.Throws<SyntaxException>(() => pending.Resume(new Operand.Value(1)));
+    }
+
+    [Fact]
+    public void ForkedExpressionResumesInIndependentEnvironmentsWithoutReplayingTarget()
+    {
+        var original = new Environment();
+        const string source = "@ref = Pick()";
+        var pending = original.Evaluator.Begin(ScalarExpressions.Parse(
+            [new SyntaxToken(source, 1, 0, source.Length, [])]));
+        pending.Advance(original.Evaluator);
+        Assert.Equal("Pick", pending.PendingCall!.Function);
+        Assert.Equal(new[] { 2 }, original.Reads);
+        var left = pending.Fork();
+        var right = pending.Fork();
+        var a = new Environment();
+        var b = new Environment();
+        a.Cells[2] = new Operand.Designation(3);
+        b.Cells[2] = new Operand.Designation(3);
+        left.Resume(new Operand.Value(73));
+        right.Resume(new Operand.Value(91));
+        left.Advance(a.Evaluator);
+        right.Advance(b.Evaluator);
+        Assert.Equal(new Operand.Value(73), left.Result);
+        Assert.Equal(new Operand.Value(91), right.Result);
+        Assert.Equal(new Operand.Value(73), a.Cells[1]);
+        Assert.Equal(new Operand.Value(91), b.Cells[1]);
+        Assert.Equal(new Operand.Value(42), original.Cells[1]);
+        Assert.Empty(a.Reads);
+        Assert.Empty(b.Reads);
+        Assert.Empty(original.Writes);
+        Assert.Equal("Pick", pending.PendingCall!.Function);
+        Assert.False(pending.Complete);
     }
 
     [Fact]
