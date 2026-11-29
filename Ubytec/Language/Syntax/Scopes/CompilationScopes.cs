@@ -72,7 +72,7 @@ namespace Ubytec.Language.Syntax.Scopes
         {
             var frame = CurrentFrame
                 ?? throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD068, "Named LOAD/STORE requires a function frame.");
-            if (frame.Symbols.TryGetValue(name, out var binding)) return binding;
+            if (LexicalLookup.TryResolveExact(frame.Symbols, name, out var binding)) return binding;
             // A lexical ancestor is not the current activation. Detect this
             // separately rather than treating its storage as an ordinary symbol.
             if (All.SkipWhile(scope => scope != frame).Skip(1).Any(scope => scope.Symbols.ContainsKey(name)))

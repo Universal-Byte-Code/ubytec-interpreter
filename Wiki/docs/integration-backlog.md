@@ -76,7 +76,9 @@ evidence where multiple implementations exist.
     mediated dependency resolution against exact linked exports is implemented as a non-authorizing plan;
     nominal declaration catalog and pinned definition checks are implemented separately from execution;
     contextual module/class predeclaration, normalized local references and removal of the global name LUT are implemented;
-    qualified/imported type references, full visibility and nominal wire type identity/layout and aggregate ABI remain pending;
+    shared exact/nearest/unique-peer symbol lookup now serves nominal types, callable lookup,
+    fixed and linked opcode namespaces and frame binding lookup; domain-specific visibility stays separate.
+    Qualified/imported type references, full visibility and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,
     extension operand contracts and final UBCM integration,
     AST serialization, executable providers,

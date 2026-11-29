@@ -1,3 +1,4 @@
+using Ubytec.Language.Syntax.Scopes;
 using Ubytec.Language.HighLevel;
 using Ubytec.Language.Syntax.Model;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
@@ -81,14 +82,15 @@ public static partial class HighLevelParser
 
     private Guid ResolveType(string name)
     {
-        foreach (var scope in _types)
-            if (scope.Declarations.TryGetValue(name, out var declaration)) return declaration.Id;
+        if (LexicalLookup.TryResolve(_types.Select(scope =>
+            (IReadOnlyDictionary<string, (string Kind, Guid Id)>)scope.Declarations), name, out var declaration))
+            return declaration.Id;
         throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD06A, $"Unknown nominal type '{name}' in the current lexical context.");
     }
 
     private Guid DeclarationId(string name, string kind)
     {
-        if (!_types.Peek().Declarations.TryGetValue(name, out var declaration) || declaration.Kind != kind)
+        if (!LexicalLookup.TryResolveExact(_types.Peek().Declarations, name, out var declaration) || declaration.Kind != kind)
             throw new FormatException($"Nominal declaration '{name}' was not indexed in its lexical context.");
         return declaration.Id;
     }

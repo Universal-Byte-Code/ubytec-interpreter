@@ -1,3 +1,4 @@
+using Ubytec.Language.Syntax.Scopes;
 using System.Security.Cryptography;
 using System.Text;
 using System.Globalization;
@@ -50,7 +51,7 @@ public sealed class ExtensionOpcodeLink
     public IReadOnlyList<LinkedExtensionOpcode> Entries { get; }
 
     public LinkedExtensionOpcode Resolve(string opcodeNamespace, string mnemonic) =>
-        symbols.TryGetValue(opcodeNamespace, out var names) && names.TryGetValue(mnemonic, out var entry)
+        LexicalLookup.TryResolveQualified(symbols, opcodeNamespace, mnemonic, out var entry)
             ? entry : throw new KeyNotFoundException($"Unknown extension symbol '{opcodeNamespace}::{mnemonic}'.");
 
     public LinkedExtensionOpcode ResolveLocal(ExtensionPackageKey package, OpcodeId id) => local[(package, id)];
@@ -59,15 +60,12 @@ public sealed class ExtensionOpcodeLink
 
     public LinkedExtensionOpcode ResolveVisible(string mnemonic, IEnumerable<string> visibleNamespaces)
     {
-        LinkedExtensionOpcode? found = null;
-        foreach (string scope in visibleNamespaces.Distinct(StringComparer.Ordinal))
+        return LexicalLookup.ResolveUnique(symbols, visibleNamespaces, mnemonic, out var entry) switch
         {
-            if (!symbols.TryGetValue(scope, out var names) || !names.TryGetValue(mnemonic, out var entry)) continue;
-            if (found is not null)
-                throw new InvalidOperationException($"Ambiguous extension mnemonic '{mnemonic}'.");
-            found = entry;
-        }
-        return found ?? throw new KeyNotFoundException($"Unknown visible extension mnemonic '{mnemonic}'.");
+            SymbolResolutionStatus.Found => entry,
+            SymbolResolutionStatus.Ambiguous => throw new InvalidOperationException($"Ambiguous extension mnemonic '{mnemonic}'."),
+            _ => throw new KeyNotFoundException($"Unknown visible extension mnemonic '{mnemonic}'.")
+        };
     }
 }
 

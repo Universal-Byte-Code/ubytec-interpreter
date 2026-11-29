@@ -1000,7 +1000,7 @@ public static class IndexedExecutableFormat
     }
 
     private static uint BindingIndex(CallableInfo callable, string name) =>
-        callable.BindingIndices.TryGetValue(name, out uint index)
+        Ubytec.Language.Syntax.Scopes.LexicalLookup.TryResolveExact(callable.BindingIndices, name, out uint index)
             ? index
             : throw new InvalidDataException($"Unknown frame binding '{name}' in '{callable.Name}'.");
 

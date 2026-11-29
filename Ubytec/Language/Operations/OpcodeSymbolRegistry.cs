@@ -1,3 +1,4 @@
+using Ubytec.Language.Syntax.Scopes;
 using Ubytec.Language.Operations.Extended;
 
 namespace Ubytec.Language.Operations;
@@ -27,22 +28,14 @@ internal sealed class OpcodeSymbolRegistry
 
     internal bool TryResolveQualified(string opcodeNamespace, string mnemonic, out OpcodeId id)
     {
-        id = default;
-        return namespaces.TryGetValue(opcodeNamespace, out var symbols) &&
-            symbols.TryGetValue(mnemonic, out id);
+        return LexicalLookup.TryResolveQualified(namespaces, opcodeNamespace, mnemonic, out id);
     }
 
     internal bool TryResolve(string mnemonic, IEnumerable<string> visibleNamespaces, out OpcodeId id)
     {
-        id = default;
-        bool found = false;
-        foreach (string scope in visibleNamespaces.Distinct(StringComparer.Ordinal))
-        {
-            if (!TryResolveQualified(scope, mnemonic, out var candidate)) continue;
-            if (found) throw new InvalidOperationException($"Ambiguous opcode mnemonic '{mnemonic}'; qualify its namespace.");
-            id = candidate;
-            found = true;
-        }
-        return found;
+        var status = LexicalLookup.ResolveUnique(namespaces, visibleNamespaces, mnemonic, out id);
+        if (status == SymbolResolutionStatus.Ambiguous)
+            throw new InvalidOperationException($"Ambiguous opcode mnemonic '{mnemonic}'; qualify its namespace.");
+        return status == SymbolResolutionStatus.Found;
     }
 }
