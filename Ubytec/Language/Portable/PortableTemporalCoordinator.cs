@@ -76,7 +76,9 @@ public sealed partial class PortableTemporalCoordinator
     public Guid Session => Identity.Session;
     public PortableClockDomain ClockDomain { get; }
     public ulong Round { get; private set; }
+    /// <summary>Trusted-host ledger, including secret payloads.</summary>
     public IReadOnlyList<PortablePublishedEvent> Events => Publication.Events;
+    public IReadOnlyList<PortableOrderedEvent> ProjectPublicTimeline() => Publication.ProjectPublicTimeline();
     public IReadOnlyList<PortableClockObservation> Observations => _observations.AsReadOnly();
     public IReadOnlyList<PortableJournalEntry> Journal => _journal.AsReadOnly();
     public int LiveCount => _live.Count;
@@ -157,11 +159,15 @@ public sealed partial class PortableTemporalCoordinator
     }
 
     private PortablePublishedEvent Publish(ulong context, PortableTemporalEffectKind kind, ulong value,
-        ulong auxiliary = 0, params PortableRuntimeEventId[] dependencies)
+        ulong auxiliary = 0, params PortableRuntimeEventId[] dependencies) =>
+        PublishClassified(PortableEventVisibility.Public, context, kind, value, auxiliary, dependencies);
+
+    private PortablePublishedEvent PublishClassified(PortableEventVisibility visibility, ulong context,
+        PortableTemporalEffectKind kind, ulong value, ulong auxiliary = 0, params PortableRuntimeEventId[] dependencies)
     {
         Publication.RequireCapacity();
         return Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(Id(context)), kind,
-            Round, value, Array.AsReadOnly(dependencies), auxiliary));
+            Round, value, Array.AsReadOnly(dependencies), auxiliary), visibility);
     }
 
     private PortableRuntimeContextId Create(ulong parent, bool clock, bool timer)
@@ -184,11 +190,12 @@ public sealed partial class PortableTemporalCoordinator
         return Create(0, clock, timer);
     }
 
-    private void Terminate(ulong ordinal, bool cancelled, PortableRuntimeEventId[]? dependencies = null, ulong retainedSource = 0)
+    private void Terminate(ulong ordinal, bool cancelled, PortableRuntimeEventId[]? dependencies = null, ulong retainedSource = 0,
+        PortableEventVisibility visibility = PortableEventVisibility.Public)
     {
         Publication.RequireCapacity();
         Identity.RequireInactive(Id(ordinal));
-        Publish(ordinal, cancelled ? PortableTemporalEffectKind.ContextCancelled : PortableTemporalEffectKind.ContextTerminated,
+        PublishClassified(visibility, ordinal, cancelled ? PortableTemporalEffectKind.ContextCancelled : PortableTemporalEffectKind.ContextTerminated,
             retainedSource, 0, dependencies ?? Array.Empty<PortableRuntimeEventId>());
         Identity.RetireContext(Id(ordinal));
         _live.Remove(ordinal);
@@ -270,7 +277,7 @@ public sealed partial class PortableTemporalCoordinator
             if (_confidentialSlots?.Contains(slot) != true || _confidentialRevocations is null)
                 throw new InvalidDataException("Unknown confidential admission target.");
             // Record authority input before updating policy and preparing any turn.
-            Publish(0, PortableTemporalEffectKind.ConfidentialRevokeAdmission, entry.Value, entry.Ordinal);
+            PublishClassified(PortableEventVisibility.Secret, 0, PortableTemporalEffectKind.ConfidentialRevokeAdmission, entry.Value, entry.Ordinal);
             _confidentialRevocations.Apply(slot, Round, kind);
             return;
         }
@@ -379,13 +386,13 @@ public sealed partial class PortableTemporalCoordinator
     internal void RevokeConfidentialScalar(PortableTurnKey key, uint slot)
     {
         RequireCommitTurn(key);
-        Publish(key.Context.Ordinal, PortableTemporalEffectKind.ConfidentialRevocation, slot);
+        PublishClassified(PortableEventVisibility.Secret, key.Context.Ordinal, PortableTemporalEffectKind.ConfidentialRevocation, slot);
     }
 
-    internal void TerminateScalar(PortableTurnKey key)
+    internal void TerminateScalar(PortableTurnKey key, PortableEventVisibility visibility = PortableEventVisibility.Public)
     {
         RequireCommitTurn(key);
-        Terminate(key.Context.Ordinal, false);
+        Terminate(key.Context.Ordinal, false, visibility: visibility);
     }
 
     // Source execution is a trusted serial commit participant in the same
@@ -421,21 +428,23 @@ public sealed partial class PortableTemporalCoordinator
     }
 
     // Both admitted execution representations share the same scope ledger.
-    internal PortableScopeInstanceId EnterScope(PortableTurnKey key, PortableActivationId activation)
+    internal PortableScopeInstanceId EnterScope(PortableTurnKey key, PortableActivationId activation,
+        PortableEventVisibility visibility = PortableEventVisibility.Public)
     {
         RequireCommitTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign activation.");
         var scope = Identity.EnterScope(activation);
-        Publish(key.Context.Ordinal, PortableTemporalEffectKind.ScopeEnter, scope.Ordinal, activation.Ordinal);
+        PublishClassified(visibility, key.Context.Ordinal, PortableTemporalEffectKind.ScopeEnter, scope.Ordinal, activation.Ordinal);
         return scope;
     }
 
-    internal void LeaveScope(PortableTurnKey key, PortableScopeInstanceId scope)
+    internal void LeaveScope(PortableTurnKey key, PortableScopeInstanceId scope,
+        PortableEventVisibility visibility = PortableEventVisibility.Public)
     {
         RequireCommitTurn(key);
         if (scope.Activation.Context != key.Context) throw new InvalidOperationException("Foreign scope.");
         Identity.LeaveScope(scope);
-        Publish(key.Context.Ordinal, PortableTemporalEffectKind.ScopeLeave, scope.Ordinal, scope.Activation.Ordinal);
+        PublishClassified(visibility, key.Context.Ordinal, PortableTemporalEffectKind.ScopeLeave, scope.Ordinal, scope.Activation.Ordinal);
     }
 
     internal void AdmitSourceStatement(PortableTurnKey key, PortableActivationId activation, int pc)
@@ -519,12 +528,13 @@ public sealed partial class PortableTemporalCoordinator
         finally { _inRound = false; }
     }
 
+    /// <summary>Full trusted-host replay snapshot; not a public projection.</summary>
     public PortableTemporalSnapshot Capture()
     {
         RequireBoundary();
         var trace = Events.Select(e => JsonSerializer.Serialize(new
         {
-            e.CommitSequence, e.LogicalTime, Context = e.Id.Context.Ordinal, e.Id.Sequence,
+            e.CommitSequence, e.LogicalTime, Context = e.Id.Context.Ordinal, e.Id.Sequence, e.Visibility,
             Lifecycle = e.Lifecycle?.Kind, Activation = e.Lifecycle?.Activation.Ordinal ?? e.Instruction?.Activation.Ordinal,
             Instance = e.Lifecycle?.Instance.Ordinal ?? e.Instruction?.Instance.Ordinal,
             Function = e.Lifecycle?.FunctionIndex ?? e.Instruction?.Occurrence.FunctionIndex,

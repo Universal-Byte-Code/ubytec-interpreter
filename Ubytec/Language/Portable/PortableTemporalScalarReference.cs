@@ -19,7 +19,11 @@ public sealed record PortableScalarBoundary(ulong Round, PortableScalarBoundaryK
 
 /// <summary>Null result denotes a void or trapped context; lifecycle events distinguish the cases.</summary>
 public sealed record PortableScalarOutcome(IReadOnlyList<PortableScalarBoundary> Trace, IReadOnlyList<ulong?> Results,
-    PortableTemporalSnapshot SemanticState);
+    PortableTemporalSnapshot SemanticState)
+{
+    /// <summary>Payload-free placeholders for secret events, including context creation.</summary>
+    public IReadOnlyList<PortableOrderedEvent> PublicTimeline { get; internal init; } = Array.Empty<PortableOrderedEvent>();
+}
 
 /// <summary>Managed restricted temporal reference. Supports DirectOnly and explicitly
 /// selected CallableLocal profiles. Admission covers direct calls and all static CAP_BIND targets.
@@ -59,13 +63,14 @@ public static class PortableTemporalScalarReference
                 Bindings.Set(key, RuntimeCellOperand.Typed(Plan.Runtime.Bindings[index], RuntimeCellOperand.Bits(args[index])));
         }
 
-        internal void CommitScope(PortableTemporalCoordinator coordinator, PortableTurnKey turn, RuntimeScopeStep step)
+        internal void CommitScope(PortableTemporalCoordinator coordinator, PortableTurnKey turn, RuntimeScopeStep step,
+            PortableEventVisibility visibility)
         {
             ScopeStack.Commit(step,
-                _ => coordinator.EnterScope(turn, Activation!.Value),
+                _ => coordinator.EnterScope(turn, Activation!.Value, visibility),
                 (region, scope) =>
                 {
-                    coordinator.LeaveScope(turn, scope);
+                    coordinator.LeaveScope(turn, scope, visibility);
                     foreach (int index in Owned.Where(pair => pair.Value.Scope == scope).Select(pair => pair.Key).ToArray())
                     {
                         Bindings!.Remove(Owned[index]);
@@ -537,7 +542,8 @@ public static class PortableTemporalScalarReference
         Func<uint, (byte[] Image, ConfidentialPlaintextMemory Memory)>? openResident = null,
         ConfidentialRevocationSchedule? revocations = null,
         Func<ulong, IReadOnlyList<(uint Slot, ConfidentialRevocationKind Kind)>>? externalRevocations = null,
-        Func<int, uint, uint, uint, bool>? allowContextCall = null)
+        Func<int, uint, uint, uint, bool>? allowContextCall = null,
+        Func<uint, bool>? isSecretFunction = null)
     {
         if (externalRevocations is not null && revocations is null)
             throw new NotSupportedException("External revocation requires a configured authority domain.");
@@ -578,6 +584,11 @@ public static class PortableTemporalScalarReference
                 pending.Enqueue(bind.Second!.Value);
         }
 
+        // Classification follows the admitted declaration, not the choice of
+        // memory protection. A clear helper executing beneath a secret frame
+        // inherits secrecy for its events. This is not scalar information-flow tracking.
+        var secretFunctions = Enumerable.Range(0, module.Functions.Count).Select(i => (uint)i)
+            .Where(i => lazySlots?.Contains(i) == true || isSecretFunction?.Invoke(i) == true).ToHashSet();
         var coordinator = new PortableTemporalCoordinator(maxEvents);
         if (revocations is not null) coordinator.ConfigureConfidentialRevocations(revocations, lazySlots!);
         var identity = coordinator.Identity;
@@ -654,9 +665,9 @@ public static class PortableTemporalScalarReference
                 if (site.Payload.Instruction is PortablePushInstruction push)
                     CryptographicOperations.ZeroMemory(push.Immediate);
         }
-        void RetireFrame(Frame frame, bool aborted, PortableScalarEventData data)
+        void RetireFrame(Frame frame, bool aborted, PortableScalarEventData data, PortableEventVisibility visibility)
         {
-            publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data);
+            publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data, visibility);
             frame.DisposePrivateStorage();
             nativeFrames.Remove(frame);
             if (frame.ResidentInstance is not { } instance) return;
@@ -725,6 +736,11 @@ public static class PortableTemporalScalarReference
                         boundary.Fuel, null, null));
                     return;
                 }
+                var visibility = state.Frames.LiveFrames.Any(f => secretFunctions.Contains(f.Plan.Runtime.FunctionIndex)) ||
+                    secretFunctions.Contains(selected[state.Ordinal]) ||
+                    next.Invocation is { } invocation && secretFunctions.Contains(invocation.Target.Runtime.FunctionIndex) ||
+                    boundary.Fault == "ConfidentialInvocationDenied"
+                    ? PortableEventVisibility.Secret : PortableEventVisibility.Public;
                 var data = new PortableScalarEventData(coordinator.Round, boundary.Kind, boundary.Fuel,
                     boundary.Occurrence, RuntimeCellOperand.ProjectBits(next.Result), next.Invocation?.Target.Runtime.FunctionIndex, boundary.Fault);
                 state.Execution.CommitTurn(next, frame => frame, maxDepth,
@@ -735,9 +751,9 @@ public static class PortableTemporalScalarReference
                         frame.Activation = entry.Activation;
                         // Guarded frames are tracked already, even before Enter.
                         frame.AdmitBindings(maxStackCells);
-                        publication.PublishScalar(entry, data);
+                        publication.PublishScalar(entry, data, visibility);
                     },
-                    (frame, step) => frame.CommitScope(coordinator, key, step),
+                    (frame, step) => frame.CommitScope(coordinator, key, step, visibility),
                     frame =>
                     {
                         next.ApplyState(frame, update => update.Validate(frame.Bindings!),
@@ -745,7 +761,7 @@ public static class PortableTemporalScalarReference
                         if (boundary.Slots is not null) frame.Slots = boundary.Slots;
                         if (next.Decision.Kind == RuntimeTurnKind.Return) return;
                         publication.PublishScalar(identity.Record(frame.Activation!.Value,
-                            boundary.Occurrence!.Value.InstructionOffset), data);
+                            boundary.Occurrence!.Value.InstructionOffset), data, visibility);
                         if (next.Decision.Kind == RuntimeTurnKind.ScopeTransfer)
                             frame.Reenter = boundary.Reenter;
                     },
@@ -755,9 +771,9 @@ public static class PortableTemporalScalarReference
                     {
                         if (result is not null) caller.ReserveStack(1, maxStackCells);
                     },
-                    (frame, aborted) => RetireFrame(frame, aborted, data),
+                    (frame, aborted) => RetireFrame(frame, aborted, data, visibility),
                     () => throw new InvalidOperationException("Wire faults publish at the trap boundary."),
-                    () => coordinator.TerminateScalar(key));
+                    () => coordinator.TerminateScalar(key, visibility));
                 var published = coordinator.Events[^1];
                 trace.Add(new(coordinator.Round, boundary.Kind, published, boundary.Fuel, boundary.Occurrence,
                     RuntimeCellOperand.ProjectBits(next.Result)));
@@ -775,7 +791,10 @@ public static class PortableTemporalScalarReference
             });
         if (residents.Count != 0 || nativeFrames.Count != 0)
             throw new InvalidOperationException("Live confidential residency at normal termination.");
-        return new PortableScalarOutcome(trace.AsReadOnly(), session.Results, session.Snapshot);
+        return new PortableScalarOutcome(trace.AsReadOnly(), session.Results, session.Snapshot)
+        {
+            PublicTimeline = Array.AsReadOnly(session.Events.Select(e => e.ProjectPublic()).ToArray())
+        };
         }
         finally
         {

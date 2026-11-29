@@ -23,6 +23,38 @@ public sealed class PortableTemporalScalarReferenceTests
     }
 
     [Fact]
+    public void SecretEventsKeepOrderAndDependenciesWithoutPublicPayload()
+    {
+        byte[] image = Image("push 42\nreturn");
+        PortableScalarOutcome Run(bool parallel) => PortableTemporalScalarReference.RunCore(image,
+            [0, 0], 1, 1000, 1000, parallel, 32, 8, PortableExecutionProfile.DirectOnly, null,
+            isSecretFunction: slot => slot == 0);
+        var serial = Run(false);
+        var concurrent = Run(true);
+        Assert.Equal(new ulong?[] { 42, 42 }, serial.Results.ToArray());
+        Assert.Equal(serial.SemanticState.Trace.ToArray(), concurrent.SemanticState.Trace.ToArray());
+        Assert.All(serial.Trace, boundary => Assert.Equal(PortableEventVisibility.Secret, boundary.Event.Visibility));
+        Assert.Contains(serial.Trace, boundary => boundary.Event.Scalar?.Result == 42);
+        Assert.Equal(Enumerable.Range(1, serial.PublicTimeline.Count).Select(i => (ulong)i),
+            serial.PublicTimeline.Select(e => e.CommitSequence));
+        Assert.Equal(serial.Trace.Count + 2, serial.PublicTimeline.Count);
+        Assert.All(serial.PublicTimeline.Take(2), e => Assert.NotNull(e.PublicEvent));
+        foreach (var e in serial.PublicTimeline.Skip(2))
+        {
+            Assert.Equal(PortableEventVisibility.Secret, e.Visibility);
+            Assert.Null(e.PublicEvent);
+            var full = serial.Trace.Single(b => b.Event.Id == e.Id).Event;
+            Assert.Equal(full.CommitSequence, e.CommitSequence);
+            Assert.Equal(full.LogicalTime, e.LogicalTime);
+            foreach (var predecessor in e.Dependencies)
+                Assert.Contains(serial.PublicTimeline, cause => cause.Id == predecessor && cause.CommitSequence < e.CommitSequence);
+        }
+        Assert.NotEmpty(serial.PublicTimeline[2].Dependencies);
+        var clear = PortableTemporalScalarReference.Run(image, [0]);
+        Assert.All(clear.PublicTimeline, e => Assert.NotNull(e.PublicEvent));
+    }
+
+    [Fact]
     public void CommonCorePreservesResultsAcrossSourceAndVerifiedPortablePlans()
     {
         const string body = """

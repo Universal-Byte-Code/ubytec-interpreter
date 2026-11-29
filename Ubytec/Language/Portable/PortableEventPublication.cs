@@ -3,6 +3,7 @@ namespace Ubytec.Language.Portable;
 public enum PortableTemporalEffectKind { ClockSample, TimerSample, TimerRegister, TimerExpire, TimerCancel, ContextCreated, ContextTerminated, ContextCancelled, CancelAdmission, Yield, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, MessageSend, MessageReceive, ReceiveCancel, ClockRevokeAdmission, ClockGrantRevoked, SourceActivationEnter, SourceActivationLeave,
     SourceActivationAbort, ScopeEnter, ScopeLeave, SourceStatement, SourceExpression, SourceFault, ConfidentialRevocation, ConfidentialRevokeAdmission }
 public enum PortableEventDomain { Diagnostic, Semantic }
+public enum PortableEventVisibility { Public, Secret }
 
 /// <summary>Coordinator-owned effect; unlike an instruction event, it need not have an activation.</summary>
 public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableTemporalEffectKind Kind,
@@ -19,7 +20,23 @@ public sealed record PortablePublishedEvent(
     PortableLifecycleEvent? Lifecycle, PortableRuntimeEvent? Instruction, PortableRuntimeFault? Fault,
     PortableRuntimeEventId? Dependency, PortableTemporalEffect? Effect = null,
     PortableEventDomain Domain = PortableEventDomain.Diagnostic, PortableScalarEventData? Scalar = null,
-    PortableObservedScopeEvent? Scope = null);
+    PortableObservedScopeEvent? Scope = null)
+{
+    public PortableEventVisibility Visibility { get; init; } = PortableEventVisibility.Public;
+
+    // A secret event is still an event in the same order. The unprivileged
+    // projection includes causal identities, never its semantic payload.
+    public PortableOrderedEvent ProjectPublic() => new(CommitSequence, LogicalTime, Id, Visibility,
+        Array.AsReadOnly((Effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>())
+            .Concat(Dependency is { } cause ? new[] { cause } : Array.Empty<PortableRuntimeEventId>())
+            .Distinct().ToArray()), Visibility == PortableEventVisibility.Public ? this : null);
+}
+
+/// <summary>Public structural view, not authority to retrieve a secret event.
+/// Counts, identities, logical time and causal topology are intentionally visible.</summary>
+public sealed record PortableOrderedEvent(ulong CommitSequence, ulong LogicalTime, PortableRuntimeEventId Id,
+    PortableEventVisibility Visibility, IReadOnlyList<PortableRuntimeEventId> Dependencies,
+    PortablePublishedEvent? PublicEvent);
 
 /// <summary>
 /// Serial reference publication ledger. Caller supplies an already admitted order; this class is
@@ -42,7 +59,10 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         _creation.Add(context, cause);
     }
 
+    // Full events are trusted-host evidence. Never expose this collection to a guest.
     public IReadOnlyList<PortablePublishedEvent> Events => _events.AsReadOnly();
+    public IReadOnlyList<PortableOrderedEvent> ProjectPublicTimeline() =>
+        Array.AsReadOnly(_events.Select(e => e.ProjectPublic()).ToArray());
 
     public PortablePublishedEvent Publish(PortableLifecycleEvent value, PortableRuntimeEventId? dependency = null) =>
         Commit(value.Id, value, null, null, dependency);
@@ -54,13 +74,16 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     internal PortablePublishedEvent Publish(PortableObservedScopeEvent value) =>
         Commit(value.Id, null, null, null, null, scope: value);
 
-    internal PortablePublishedEvent PublishScalar(PortableLifecycleEvent value, PortableScalarEventData data) =>
-        Commit(value.Id, value, null, null, null, scalar: data);
-    internal PortablePublishedEvent PublishScalar(PortableRuntimeEvent value, PortableScalarEventData data) =>
-        Commit(value.Id, null, value, null, null, scalar: data);
+    internal PortablePublishedEvent PublishScalar(PortableLifecycleEvent value, PortableScalarEventData data,
+        PortableEventVisibility visibility = PortableEventVisibility.Public) =>
+        Commit(value.Id, value, null, null, null, scalar: data, visibility: visibility);
+    internal PortablePublishedEvent PublishScalar(PortableRuntimeEvent value, PortableScalarEventData data,
+        PortableEventVisibility visibility = PortableEventVisibility.Public) =>
+        Commit(value.Id, null, value, null, null, scalar: data, visibility: visibility);
 
-    internal PortablePublishedEvent Publish(PortableTemporalEffect value) =>
-        Commit(value.Id, null, null, null, null, value);
+    internal PortablePublishedEvent Publish(PortableTemporalEffect value,
+        PortableEventVisibility visibility = PortableEventVisibility.Public) =>
+        Commit(value.Id, null, null, null, null, value, visibility: visibility);
 
     internal void RequireCapacity(int count = 1)
     {
@@ -71,9 +94,11 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private PortablePublishedEvent Commit(PortableRuntimeEventId id, PortableLifecycleEvent? lifecycle,
         PortableRuntimeEvent? instruction, PortableRuntimeFault? fault, PortableRuntimeEventId? dependency,
         PortableTemporalEffect? effect = null, PortableScalarEventData? scalar = null,
-        PortableObservedScopeEvent? scope = null)
+        PortableObservedScopeEvent? scope = null, PortableEventVisibility visibility = PortableEventVisibility.Public)
     {
         RequireCapacity();
+        if (visibility is not (PortableEventVisibility.Public or PortableEventVisibility.Secret))
+            throw new InvalidDataException("Unknown event visibility.");
         if (domain == PortableEventDomain.Semantic && (fault is not null || scope is not null || effect is null && scalar is null))
             throw new InvalidDataException("Diagnostic observations require explicit semantic mediation.");
         if (domain == PortableEventDomain.Diagnostic && (effect is not null || scalar is not null))
@@ -113,7 +138,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 logical = Math.Max(logical, cause.LogicalTime);
             }
         var entry = new PortablePublishedEvent((ulong)_events.Count + 1, checked(logical + 1),
-            id, lifecycle, instruction, fault, dependency, effect, domain, scalar, scope);
+            id, lifecycle, instruction, fault, dependency, effect, domain, scalar, scope) { Visibility = visibility };
         _committed.Add(id, entry);
         _last[id.Context] = entry;
         _events.Add(entry);

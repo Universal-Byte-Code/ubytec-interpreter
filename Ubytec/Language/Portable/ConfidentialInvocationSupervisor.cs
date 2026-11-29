@@ -119,7 +119,7 @@ public sealed class ConfidentialInvocationSupervisor
                     quantum, maxEvents, maxInstructions, false, maxStackCells, maxDepth,
                     PortableExecutionProfile.DirectOnly, (caller, ordinal, target) =>
                         !module.IsProtected(target) || capability.Allows(new(caller, ordinal, target)) ||
-                        privateSites.Contains(new(caller, ordinal, target)));
+                        privateSites.Contains(new(caller, ordinal, target)), isSecretFunction: module.IsProtected);
                 if (outcome.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Trap))
                     return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Trapped, null);
                 return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, outcome.Results[0]);

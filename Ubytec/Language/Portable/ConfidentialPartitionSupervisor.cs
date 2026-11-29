@@ -150,7 +150,7 @@ public sealed class ConfidentialPartitionSupervisor
             throw new CryptographicException("Unknown partition invocation issuer.");
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Domain = "UBYTEC-CONFIDENTIAL-LAZY-REPLAY-V1",
+            Domain = "UBYTEC-CONFIDENTIAL-LAZY-REPLAY-V2",
             Authority = current?.ExportDigest(),
             Artifact = pin, Link = PortableCodeObject.ContextDigest(link),
             capability.Entry, capability.ProtectedEntry,
@@ -246,7 +246,7 @@ public sealed class ConfidentialPartitionSupervisor
         // Ordered list: never sort roots or union their grants.
         // Reuse the complete single-root configuration for each position.
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("UBYTEC-CONFIDENTIAL-BATCH-REPLAY-V0\0"u8);
+        hash.AppendData("UBYTEC-CONFIDENTIAL-BATCH-REPLAY-V1\0"u8);
         Span<byte> count = stackalloc byte[4];
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(count, (uint)capabilities.Count);
         hash.AppendData(count);
@@ -456,7 +456,8 @@ public sealed class ConfidentialPartitionSupervisor
             var result = PortableTemporalScalarReference.RunCore(image, [entry], quantum, maxEvents,
                 maxInstructions, false, maxStackCells, maxDepth, PortableExecutionProfile.DirectOnly,
                 (caller, ordinal, target) => !protectedSlots.Contains(target) ||
-                    selected.Contains(target) && sites.Contains(new(caller, ordinal, target)));
+                    selected.Contains(target) && sites.Contains(new(caller, ordinal, target)),
+                isSecretFunction: protectedSlots.Contains);
             return result.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Trap)
                 ? new ConfidentialInvocationResult(ConfidentialInvocationStatus.Trapped, null)
                 : new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, result.Results[0]);
