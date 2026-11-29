@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Ubytec.Language.Operations;
 
 namespace Ubytec.Language.Portable;
 
@@ -12,6 +13,12 @@ public sealed record PortableNativeTraceResult(IReadOnlyList<PortablePublishedEv
 /// </summary>
 public static class PortableNativeActivationTrace
 {
+    private sealed record Frame(PortableLifecycleEvent Entry, ulong Rsp)
+    {
+        internal List<int> Regions { get; } = [];
+        internal List<PortableScopeInstanceId> Scopes { get; } = [];
+    }
+
     public static PortableNativeTraceResult Consume(ReadOnlySpan<byte> ubcm, PortableExecutionProfile profile,
         PortableElfProvenance map, ReadOnlySpan<byte> elf, string observations)
     {
@@ -19,12 +26,32 @@ public static class PortableNativeActivationTrace
         if (observations.Length > 2_000_000 || map.ActivationMarkers.Count == 0)
             throw new InvalidDataException("Missing markers or oversized observation stream.");
         var markers = map.ActivationMarkers.ToDictionary(marker => marker.Offset);
+        var scopeMarkers = map.ScopeMarkers.ToDictionary(marker => marker.Offset);
         var identity = new PortableRuntimeIdentity();
         var instance = identity.Load(ubcm, profile);
         identity.BindNative(instance, map, elf);
         var context = identity.CreateContext();
         var publication = new PortableEventPublication(identity.Session);
-        var stack = new Stack<(PortableLifecycleEvent Entry, ulong Rsp)>();
+        var stack = new Stack<Frame>();
+        void Transition(Frame frame, IReadOnlyList<int> target, int? reenter = null)
+        {
+            foreach (var step in RuntimeScopePath.Plan(frame.Regions, target, reenter))
+            {
+                if (step.Change == RuntimeScopeChange.Leave)
+                {
+                    publication.Publish(identity.LeaveObservedScope(frame.Scopes[^1], step.Region));
+                    frame.Scopes.RemoveAt(frame.Scopes.Count - 1);
+                    frame.Regions.RemoveAt(frame.Regions.Count - 1);
+                }
+                else
+                {
+                    var entry = identity.EnterObservedScope(frame.Entry.Activation, step.Region);
+                    publication.Publish(entry);
+                    frame.Scopes.Add(entry.Scope);
+                    frame.Regions.Add(step.Region);
+                }
+            }
+        }
         bool terminal = false;
         int? exit = null;
         using var reader = new StringReader(observations);
@@ -40,21 +67,32 @@ public static class PortableNativeActivationTrace
                 case "activation":
                     ulong offset = row.GetProperty("image_offset").GetUInt64();
                     ulong rsp = row.GetProperty("rsp").GetUInt64();
+                    if (scopeMarkers.TryGetValue(offset, out var scopeMarker))
+                    {
+                        if (!stack.TryPeek(out var current) || current.Entry.FunctionIndex != scopeMarker.FunctionIndex ||
+                            rsp >= current.Rsp)
+                            throw new InvalidDataException("Scope marker conflicts with active invocation.");
+                        Transition(current, scopeMarker.Regions, scopeMarker.Reenter);
+                        break;
+                    }
                     if (!markers.TryGetValue(offset, out var marker))
-                        throw new InvalidDataException("Observed breakpoint has no verified activation marker.");
+                        throw new InvalidDataException("Observed breakpoint has no verified lifecycle marker.");
                     if (marker.Enter)
                     {
                         if (stack.TryPeek(out var parent) && rsp >= parent.Rsp)
                             throw new InvalidDataException("Nested invocation did not descend the native stack.");
                         var entry = identity.EnterObserved(context, instance, marker.FunctionIndex);
                         publication.Publish(entry);
-                        stack.Push((entry, rsp));
+                        var frame = new Frame(entry, rsp);
+                        stack.Push(frame);
+                        Transition(frame, new[] { -1 });
                     }
                     else
                     {
                         if (!stack.TryPeek(out var frame) || frame.Entry.FunctionIndex != marker.FunctionIndex ||
                             frame.Rsp != rsp)
                             throw new InvalidDataException("Native return conflicts with active invocation.");
+                        Transition(frame, Array.Empty<int>());
                         publication.Publish(identity.CloseObserved(frame.Entry.Activation));
                         stack.Pop();
                     }
@@ -70,7 +108,10 @@ public static class PortableNativeActivationTrace
                         pc.ValueKind == JsonValueKind.Null ? null : pc.GetUInt64(), signal, code);
                     publication.Publish(fault);
                     while (stack.TryPop(out var abandoned))
+                    {
+                        Transition(abandoned, Array.Empty<int>());
                         publication.Publish(identity.CloseObserved(abandoned.Entry.Activation, aborted: true));
+                    }
                     terminal = true;
                     break;
                 case "exit":

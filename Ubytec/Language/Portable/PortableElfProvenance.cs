@@ -15,6 +15,9 @@ public sealed record PortableElfSite(PortableInstructionOccurrence Occurrence,
 /// <summary>Resolved INT3 lifecycle marker, outside ordinary instruction provenance.</summary>
 public readonly record struct PortableElfActivationMarker(uint FunctionIndex, bool Enter, ulong Offset);
 
+public sealed record PortableElfScopeMarker(uint FunctionIndex, ulong Offset,
+    IReadOnlyList<int> Regions, int? Reenter);
+
 /// <summary>A resolved site is evidence of provenance, not proof of translation correctness or authority.</summary>
 public readonly record struct PortableElfAttribution(PortableInstructionOccurrence Occurrence, bool ExactUd2,
     PortableTrapKind TrapKind = PortableTrapKind.Unknown, int? InputIndex = null);
@@ -40,14 +43,17 @@ public sealed class PortableElfProvenance
 
     public IReadOnlyList<PortableElfActivationMarker> ActivationMarkers { get; }
 
+    public IReadOnlyList<PortableElfScopeMarker> ScopeMarkers { get; }
+
     private PortableElfProvenance(string artifactDigest, string assemblyDigest, ulong imageBase,
-        PortableElfSite[] sites, PortableElfActivationMarker[] markers)
+        PortableElfSite[] sites, PortableElfActivationMarker[] markers, PortableElfScopeMarker[] scopeMarkers)
     {
         ArtifactDigest = artifactDigest;
         AssemblyDigest = assemblyDigest;
         ImageBase = imageBase;
         Sites = Array.AsReadOnly(sites);
         ActivationMarkers = Array.AsReadOnly(markers);
+        ScopeMarkers = Array.AsReadOnly(scopeMarkers);
     }
 
     /// <summary>
@@ -109,6 +115,13 @@ public sealed class PortableElfProvenance
                 throw Invalid("Invalid or duplicate activation marker.");
         if (markerKeys.Count != 0 && markerKeys.Count != 2 * functionKeys.Count)
             throw Invalid("Incomplete activation marker set.");
+        foreach (var marker in provenance.ScopeMarkers)
+            if (!functionKeys.Contains(marker.FunctionIndex) || markerKeys.Count == 0 ||
+                !wanted.Add(marker.Label) || marker.Regions.Count == 0 || marker.Regions[0] != -1 ||
+                marker.Regions.Skip(1).Any(region => region < 0) ||
+                marker.Regions.Distinct().Count() != marker.Regions.Count ||
+                marker.Reenter is int region && !marker.Regions.Contains(region))
+                throw Invalid("Invalid lexical scope marker.");
         var found = new Dictionary<string, Symbol>(StringComparer.Ordinal);
         var utf8 = new UTF8Encoding(false, true);
         foreach (var table in sections.Where(s => s.Type == 2)) // SHT_SYMTAB
@@ -198,8 +211,28 @@ public sealed class PortableElfProvenance
                 throw Invalid("Activation marker is not a distinct INT3 outside instruction ranges.");
             lifecycle.Add(new PortableElfActivationMarker(marker.FunctionIndex, marker.Enter, offset));
         }
+        var scopeMarkers = new List<PortableElfScopeMarker>();
+        foreach (var marker in provenance.ScopeMarkers)
+        {
+            Symbol symbol = found[marker.Label];
+            Section section = sections[symbol.SectionIndex];
+            if (symbol.Address < imageBase || section.Type != 1 || (section.Flags & 6) != 6 ||
+                !Contains(section.Address, section.Size, symbol.Address, 1))
+                throw Invalid("Scope marker outside executable section.");
+            var matching = segments.Where(s => s.Executable &&
+                Contains(s.Address, s.FileSize, symbol.Address, 1)).ToArray();
+            if (matching.Length != 1) throw Invalid("Scope marker outside unique executable segment.");
+            Segment segment = matching[0];
+            ulong offset = symbol.Address - imageBase;
+            if (Range(elf, segment.FileOffset + (symbol.Address - segment.Address), 1)[0] != 0xCC ||
+                !markerOffsets.Add(offset) || !ordered.Any(s => s.Occurrence.FunctionIndex == marker.FunctionIndex &&
+                    offset >= s.Start && offset < s.End))
+                throw Invalid("Scope marker is not a distinct INT3 in its function's instruction range.");
+            scopeMarkers.Add(new(marker.FunctionIndex, offset, Array.AsReadOnly(marker.Regions.ToArray()), marker.Reenter));
+        }
         return new PortableElfProvenance(Convert.ToHexString(SHA256.HashData(elf)),
-            provenance.AssemblyDigest, imageBase, ordered, lifecycle.OrderBy(m => m.Offset).ToArray());
+            provenance.AssemblyDigest, imageBase, ordered, lifecycle.OrderBy(m => m.Offset).ToArray(),
+            scopeMarkers.OrderBy(m => m.Offset).ToArray());
     }
 
     /// <summary>Lookup using an already verified loaded artifact digest and image-relative instruction pointer.

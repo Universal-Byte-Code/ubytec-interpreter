@@ -18,7 +18,8 @@ public sealed record PortablePublishedEvent(
     ulong CommitSequence, ulong LogicalTime, PortableRuntimeEventId Id,
     PortableLifecycleEvent? Lifecycle, PortableRuntimeEvent? Instruction, PortableRuntimeFault? Fault,
     PortableRuntimeEventId? Dependency, PortableTemporalEffect? Effect = null,
-    PortableEventDomain Domain = PortableEventDomain.Diagnostic, PortableScalarEventData? Scalar = null);
+    PortableEventDomain Domain = PortableEventDomain.Diagnostic, PortableScalarEventData? Scalar = null,
+    PortableObservedScopeEvent? Scope = null);
 
 /// <summary>
 /// Serial reference publication ledger. Caller supplies an already admitted order; this class is
@@ -50,6 +51,9 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     public PortablePublishedEvent Publish(PortableRuntimeFault value, PortableRuntimeEventId? dependency = null) =>
         Commit(value.Id, null, null, value, dependency);
 
+    internal PortablePublishedEvent Publish(PortableObservedScopeEvent value) =>
+        Commit(value.Id, null, null, null, null, scope: value);
+
     internal PortablePublishedEvent PublishScalar(PortableLifecycleEvent value, PortableScalarEventData data) =>
         Commit(value.Id, value, null, null, null, scalar: data);
     internal PortablePublishedEvent PublishScalar(PortableRuntimeEvent value, PortableScalarEventData data) =>
@@ -66,10 +70,11 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
 
     private PortablePublishedEvent Commit(PortableRuntimeEventId id, PortableLifecycleEvent? lifecycle,
         PortableRuntimeEvent? instruction, PortableRuntimeFault? fault, PortableRuntimeEventId? dependency,
-        PortableTemporalEffect? effect = null, PortableScalarEventData? scalar = null)
+        PortableTemporalEffect? effect = null, PortableScalarEventData? scalar = null,
+        PortableObservedScopeEvent? scope = null)
     {
         RequireCapacity();
-        if (domain == PortableEventDomain.Semantic && (fault is not null || effect is null && scalar is null))
+        if (domain == PortableEventDomain.Semantic && (fault is not null || scope is not null || effect is null && scalar is null))
             throw new InvalidDataException("Diagnostic observations require explicit semantic mediation.");
         if (domain == PortableEventDomain.Diagnostic && (effect is not null || scalar is not null))
             throw new InvalidDataException("Semantic events cannot enter a diagnostic ledger.");
@@ -77,8 +82,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             throw new InvalidDataException("Event belongs to another session or invalid context.");
         if (effect is null)
         {
-            var activation = lifecycle?.Activation ?? instruction?.Activation ?? fault!.Value.Activation;
-            var instance = lifecycle?.Instance ?? instruction?.Instance ?? fault!.Value.Instance;
+            var activation = lifecycle?.Activation ?? instruction?.Activation ?? scope?.Activation ?? fault!.Value.Activation;
+            var instance = lifecycle?.Instance ?? instruction?.Instance ?? scope?.Instance ?? fault!.Value.Instance;
             if (activation.Context != id.Context || activation.Ordinal == 0 ||
                 instance.Session != session || instance.Ordinal == 0)
                 throw new InvalidDataException("Event identity domains disagree.");
@@ -108,7 +113,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 logical = Math.Max(logical, cause.LogicalTime);
             }
         var entry = new PortablePublishedEvent((ulong)_events.Count + 1, checked(logical + 1),
-            id, lifecycle, instruction, fault, dependency, effect, domain, scalar);
+            id, lifecycle, instruction, fault, dependency, effect, domain, scalar, scope);
         _committed.Add(id, entry);
         _last[id.Context] = entry;
         _events.Add(entry);

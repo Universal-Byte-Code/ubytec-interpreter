@@ -50,12 +50,18 @@ public sealed record PortableNativeSite(PortableInstructionOccurrence Occurrence
 /// <summary>Optional observer-only INT3 at the entry or normal exit of a portable function.</summary>
 public sealed record PortableNativeActivationMarker(uint FunctionIndex, bool Enter, string Label);
 
+/// <summary>Observed control edge admitting a lexical path, not a dynamic identity.</summary>
+public sealed record PortableNativeScopeMarker(uint FunctionIndex, string Label,
+    IReadOnlyList<int> Regions, int? Reenter = null);
+
 /// <summary>Provenance candidate for emitted NASM, not a resolved or authenticated ELF address map.</summary>
 public sealed record PortableX64Provenance(PortableX64Compilation Compilation,
     string AssemblyDigest, IReadOnlyList<PortableNativeSite> Sites)
 {
     public IReadOnlyList<PortableNativeActivationMarker> ActivationMarkers { get; init; } =
         Array.Empty<PortableNativeActivationMarker>();
+    public IReadOnlyList<PortableNativeScopeMarker> ScopeMarkers { get; init; } =
+        Array.Empty<PortableNativeScopeMarker>();
 }
 
 /// <summary>
@@ -78,7 +84,7 @@ public static class PortableX64Backend
 
     /// <summary>Compiles a typed portable module to Linux x86-64 NASM.</summary>
     public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false) =>
-        CompileCore(module, optimizeTailCalls, null, 0, null);
+        CompileCore(module, optimizeTailCalls, null, 0, null, null);
 
     /// <summary>Emit unoptimized NASM with object-local marker symbols for each verified instruction
     /// and each emitted UD2. The returned map must still be resolved and bound to the assembled artifact.</summary>
@@ -88,16 +94,19 @@ public static class PortableX64Backend
         PortableBinaryVerifier.Verify(bytes);
         var sites = new List<PortableNativeSite>();
         var markers = traceActivations ? new List<PortableNativeActivationMarker>() : null;
-        var compilation = CompileCore(PortableBinaryCodec.Decode(bytes), false, sites, maxInstructions, markers);
+        var scopeMarkers = traceActivations ? new List<PortableNativeScopeMarker>() : null;
+        var compilation = CompileCore(PortableBinaryCodec.Decode(bytes), false, sites, maxInstructions, markers, scopeMarkers);
         string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compilation.Assembly)));
         return new PortableX64Provenance(compilation, digest, sites.AsReadOnly())
         {
-            ActivationMarkers = markers is null ? Array.Empty<PortableNativeActivationMarker>() : markers.AsReadOnly()
+            ActivationMarkers = markers is null ? Array.Empty<PortableNativeActivationMarker>() : markers.AsReadOnly(),
+            ScopeMarkers = scopeMarkers is null ? Array.Empty<PortableNativeScopeMarker>() : scopeMarkers.AsReadOnly()
         };
     }
 
     private static PortableX64Compilation CompileCore(PortableBinaryModule module, bool optimizeTailCalls,
-        List<PortableNativeSite>? sites, int maxInstructions, List<PortableNativeActivationMarker>? markers)
+        List<PortableNativeSite>? sites, int maxInstructions, List<PortableNativeActivationMarker>? markers,
+        List<PortableNativeScopeMarker>? scopeMarkers)
     {
         ArgumentNullException.ThrowIfNull(module);
         if (module.Executable is not { } executable)
@@ -137,7 +146,7 @@ public static class PortableX64Backend
 
         for (int index = 0; index < executable.Functions.Count; index++)
             EmitFunction(output, executable, index, functionLabels, moduleScope, optimizeTailCalls, ref dispatchBudget,
-                occurrences?.GetValueOrDefault((uint)index) ?? Array.Empty<PortableInstructionOccurrence>(), sites, markers);
+                occurrences?.GetValueOrDefault((uint)index) ?? Array.Empty<PortableInstructionOccurrence>(), sites, markers, scopeMarkers);
 
         for (int index = 0; index < executable.Exports.Count; index++)
         {
@@ -206,7 +215,8 @@ public static class PortableX64Backend
         bool optimizeTailCalls,
         ref int dispatchBudget,
         IReadOnlyList<PortableInstructionOccurrence> occurrences,
-        List<PortableNativeSite>? sites, List<PortableNativeActivationMarker>? markers)
+        List<PortableNativeSite>? sites, List<PortableNativeActivationMarker>? markers,
+        List<PortableNativeScopeMarker>? scopeMarkers)
     {
         PortableExecutableFunction function = executable.Functions[functionIndex];
         UType returnType = ResolveType(executable, function.ReturnTypeIndex);
@@ -285,6 +295,7 @@ public static class PortableX64Backend
 
         if (sites is not null && occurrences.Count != function.Instructions.Count)
             throw new InvalidDataException("Verified instruction boundaries disagree with typed decoder.");
+        var lexical = new List<(int Region, byte Op)> { (-1, 0) };
         for (int index = 0; index < function.Instructions.Count; index++)
         {
             if (optimizeTailCalls &&
@@ -298,6 +309,9 @@ public static class PortableX64Backend
             string assembly = function.Instructions[index] is PortableCallableInstruction callable
                 ? CompileCallable(callable, executable, functionIndex, index, localCount, bindTargets, scopes, ref dispatchBudget)
                 : CompileInstruction(function.Instructions[index], executable, functionIndex, function, scopes, frame);
+            if (scopeMarkers is not null)
+                assembly = InstrumentScopeEdge(assembly, function.Instructions[index].OpCode,
+                    (uint)functionIndex, index, lexical, scopeMarkers);
             if (sites is null)
                 AppendIndented(output, assembly);
             else
@@ -315,6 +329,58 @@ public static class PortableX64Backend
         output.AppendLine("  pop rbp");
         if (markers is not null) EmitActivationMarker(output, markers, (uint)functionIndex, false);
         output.AppendLine("  ret");
+    }
+
+    // The lowering owns the real branch labels. A marker after a condition
+    // is reached only on its successful edge; an END marker is reached after
+    // any shared result guard. Unmatched SWITCH comparisons do not admit
+    // branch scopes. LOOP entry is also its back-edge destination.
+    private static string InstrumentScopeEdge(string assembly, byte op, uint function, int index,
+        List<(int Region, byte Op)> path, List<PortableNativeScopeMarker> markers)
+    {
+        string Marker(int? reenter = null)
+        {
+            string label = $"..@ubytec_prov_scope_{function}_{index}_{markers.Count}";
+            markers.Add(new(function, label, Array.AsReadOnly(path.Select(p => p.Region).ToArray()), reenter));
+            return label + ":\n  int3";
+        }
+
+        switch (op)
+        {
+            case WHILE.OP:
+                // Native back-edges reach the condition label, before the test.
+                int newline = assembly.IndexOf('\n');
+                if (newline < 0) throw new InvalidDataException("Missing WHILE condition lowering.");
+                assembly = assembly.Insert(newline + 1, Marker() + "\n");
+                path.Add((index, op));
+                return assembly + "\n" + Marker();
+            case LOOP.OP:
+                path.Add((index, op));
+                return assembly + "\n" + Marker(index);
+            case IF.OP: case BLOCK.OP: case BRANCH.OP:
+                path.Add((index, op));
+                return assembly + "\n" + Marker();
+            case SWITCH.OP:
+                path.Add((index, op));
+                return assembly;
+            case ELSE.OP:
+                path.RemoveAt(path.Count - 1);
+                path.Add((index, op));
+                return assembly + "\n" + Marker();
+            case DEFAULT.OP when path[^1].Op == SWITCH.OP:
+                path.RemoveAt(path.Count - 1);
+                path.Add((index, op));
+                return assembly + "\n" + Marker();
+            case END.OP:
+                byte closed = path[^1].Op;
+                path.RemoveAt(path.Count - 1);
+                // Successful BRANCH jumps over the remaining comparisons.
+                // The unmatched comparison reaches this label without having
+                // entered its branch. The common SWITCH exit owns retirement.
+                return closed == BRANCH.OP ? assembly : assembly + "\n" + Marker();
+            default:
+                return assembly;
+        }
     }
 
     private static void EmitActivationMarker(StringBuilder output,

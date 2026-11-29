@@ -40,7 +40,9 @@ public sealed class PortableNativeActivationTraceTests
         byte[] bytes = Image(fault);
         var native = PortableX64Backend.CompileWithProvenance(bytes, traceActivations: true);
         Assert.Equal(2, native.ActivationMarkers.Count);
+        Assert.NotEmpty(native.ScopeMarkers);
         Assert.Empty(PortableX64Backend.CompileWithProvenance(bytes).ActivationMarkers);
+        Assert.Empty(PortableX64Backend.CompileWithProvenance(bytes).ScopeMarkers);
         string dir = Path.Combine(Path.GetTempPath(), "ubytec-activation-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
@@ -63,21 +65,38 @@ public sealed class PortableNativeActivationTraceTests
             Assert.Equal(Enumerable.Range(1, events.Count).Select(i => (ulong)i), events.Select(e => e.CommitSequence));
             Assert.Equal(events.Select(e => e.CommitSequence), events.Select(e => e.LogicalTime));
             Assert.Equal(events.Select(e => e.CommitSequence), events.Select(e => e.Id.Sequence));
-            var entries = events.Take(3).Select(e => e.Lifecycle!.Value).ToArray();
+            var entries = events.Where(e => e.Lifecycle?.Kind == PortableLifecycleKind.Enter)
+                .Select(e => e.Lifecycle!.Value).ToArray();
+            var live = new Stack<PortableScopeInstanceId>();
+            var entered = new List<PortableScopeInstanceId>();
+            foreach (var e in events)
+            {
+                if (e.Scope is { } scope)
+                {
+                    if (scope.Enter) { entered.Add(scope.Scope); live.Push(scope.Scope); }
+                    else Assert.Equal(live.Pop(), scope.Scope);
+                }
+                if (e.Lifecycle is { } lifecycle && lifecycle.Kind != PortableLifecycleKind.Enter)
+                    Assert.DoesNotContain(live, scope => scope.Activation == lifecycle.Activation);
+            }
+            Assert.Empty(live);
+            Assert.Equal(entered.Count, entered.Distinct().Count());
+            Assert.Equal(3, events.Count(e => e.Scope is { Enter: true, Region: -1 }));
             Assert.All(entries, e => Assert.Equal(PortableLifecycleKind.Enter, e.Kind));
             Assert.Equal(new ulong[] { 1, 2, 3 }, entries.Select(e => e.Activation.Ordinal));
             Assert.All(entries, e => Assert.Equal(0U, e.FunctionIndex));
             if (fault)
             {
                 Assert.Null(trace.ExitCode);
-                var observed = events[3].Fault!.Value;
+                var observed = Assert.Single(events.Where(e => e.Fault is not null)).Fault!.Value;
                 Assert.Equal(entries[2].Activation, observed.Activation);
                 Assert.Equal(PortableFaultCategory.IntentionalTrap, observed.Category);
                 Assert.Equal(PortableTrapKind.ExplicitTrap, observed.Attribution!.Value.TrapKind);
             }
             else
                 Assert.Equal(7, trace.ExitCode);
-            var closed = events.Skip(fault ? 4 : 3).Select(e => e.Lifecycle!.Value).ToArray();
+            var closed = events.Where(e => e.Lifecycle is { Kind: not PortableLifecycleKind.Enter })
+                .Select(e => e.Lifecycle!.Value).ToArray();
             Assert.Equal(new ulong[] { 3, 2, 1 }, closed.Select(e => e.Activation.Ordinal));
             Assert.All(closed, e => Assert.Equal(fault ? PortableLifecycleKind.Abort : PortableLifecycleKind.Leave, e.Kind));
 
@@ -89,6 +108,66 @@ public sealed class PortableNativeActivationTraceTests
                 PortableExecutionProfile.DirectOnly, map, elf, observations + "{\"kind\":\"exit\",\"code\":0}\n"));
             Assert.Throws<InvalidDataException>(() => PortableNativeActivationTrace.Consume(bytes,
                 PortableExecutionProfile.DirectOnly, map, elf, "{\"kind\":\"activation\",\"image_offset\":0,\"rsp\":100}\n"));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
+    public void NativeLoopMarkersCreateFreshScopeForEveryIteration()
+    {
+        if (!OperatingSystem.IsLinux() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
+            != System.Runtime.InteropServices.Architecture.X64) return;
+        var source = SourceCompiler.Compile("""
+            module (name:"native-loop-scope", version:"0.1", author:"Ubytec")
+            {
+                func Main() -> t_int64
+                {
+                    t_int64 count 3
+                    loop
+                        t_int64 x 42
+                        load x
+                        pop
+                        load count
+                        dec
+                        dup
+                        store count
+                        if
+                            continue
+                        end
+                        break
+                    end
+                    push 7
+                    return
+                }
+            }
+            """, emitProcessEntryPoint: false);
+        byte[] bytes = PortableModuleFormat.Encode(source.Module, contractManifest: null,
+            includeIndexedExecutable: true, portableContracts: source.PortableContracts,
+            executionProfile: PortableExecutionProfile.DirectOnly);
+        var native = PortableX64Backend.CompileWithProvenance(bytes, traceActivations: true);
+        int region = Assert.Single(native.ScopeMarkers.Where(m => m.Reenter.HasValue)).Reenter!.Value;
+        string dir = Path.Combine(Path.GetTempPath(), "ubytec-scope-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string asm = Path.Combine(dir, "test.asm"), obj = Path.Combine(dir, "test.o");
+            string exe = Path.Combine(dir, "test"), observer = Path.Combine(dir, "observer");
+            File.WriteAllText(asm, native.Compilation.Assembly +
+                $"\nsection .text\nglobal _start\n_start:\n  call {native.Compilation.GetFunctionLabel(0)}\n  mov edi, eax\n  mov eax, 60\n  syscall\n");
+            Run("gcc", dir, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                Path.Combine(AppContext.BaseDirectory, "observe_native_fault.c"), "-o", observer);
+            Run(Environment.GetEnvironmentVariable("UBYTEC_NASM") ?? "nasm", dir, "-f", "elf64", "-o", obj, asm);
+            Run("ld", dir, "-o", exe, obj);
+            byte[] elf = File.ReadAllBytes(exe);
+            var map = PortableElfProvenance.Resolve(elf, native);
+            var trace = PortableNativeActivationTrace.Consume(bytes, PortableExecutionProfile.DirectOnly,
+                map, elf, Run(observer, dir, "--activations", exe));
+            Assert.Equal(7, trace.ExitCode);
+            var iterations = trace.Events.Where(e => e.Scope?.Region == region).Select(e => e.Scope!.Value).ToArray();
+            Assert.Equal(new[] { true, false, true, false, true, false }, iterations.Select(e => e.Enter));
+            Assert.Equal(3, iterations.Select(e => e.Scope).Distinct().Count());
+            for (int i = 0; i < iterations.Length; i += 2)
+                Assert.Equal(iterations[i].Scope, iterations[i + 1].Scope);
         }
         finally { Directory.Delete(dir, true); }
     }

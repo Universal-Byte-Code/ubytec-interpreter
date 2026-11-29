@@ -26,6 +26,13 @@ public readonly record struct PortableRuntimeEvent(
 /// <summary>Observed activation lifecycle transition. Leave denotes reaching the pre-RET marker,
 /// not independent proof that RET completed; Abort is coordinator cleanup, not a normal return.</summary>
 public enum PortableLifecycleKind { Enter, Leave, Abort }
+
+/// <summary>Diagnostic observation of a committed lexical lifetime transition.</summary>
+public readonly record struct PortableObservedScopeEvent(PortableRuntimeEventId Id,
+    PortableScopeInstanceId Scope, PortableLoadedInstanceId Instance, int Region, bool Enter)
+{
+    public PortableActivationId Activation => Scope.Activation;
+}
 public readonly record struct PortableLifecycleEvent(PortableRuntimeEventId Id, PortableActivationId Activation,
     PortableLoadedInstanceId Instance, uint FunctionIndex, PortableLifecycleKind Kind);
 
@@ -147,6 +154,24 @@ public sealed class PortableRuntimeIdentity
             !context.Scopes.TryPeek(out var scope) || scope != id)
             throw new InvalidOperationException("Scope is not the current dynamic scope.");
         context.Scopes.Pop();
+    }
+
+    internal PortableObservedScopeEvent EnterObservedScope(PortableActivationId activation, int region)
+    {
+        var context = GetContext(activation.Context);
+        EnsureAvailable(context.LastEvent);
+        var scope = EnterScope(activation);
+        return new(new(activation.Context, Next(ref context.LastEvent)), scope,
+            context.Stack.Peek().Instance, region, true);
+    }
+
+    internal PortableObservedScopeEvent LeaveObservedScope(PortableScopeInstanceId scope, int region)
+    {
+        var context = GetContext(scope.Activation.Context);
+        EnsureAvailable(context.LastEvent);
+        LeaveScope(scope);
+        return new(new(scope.Activation.Context, Next(ref context.LastEvent)), scope,
+            context.Stack.Peek().Instance, region, false);
     }
 
     internal bool IsScopeLive(PortableScopeInstanceId id) =>
