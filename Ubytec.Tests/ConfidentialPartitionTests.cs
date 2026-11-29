@@ -62,6 +62,26 @@ public class ConfidentialPartitionTests
                 return Policy(entry.Name == "A" ? first : second);
             }, sender);
         Assert.Equal(new uint[] {1,2}, package.ProtectedSlots.ToArray());
+        byte[] packagePin = package.ExportDigest();
+        byte[] wire = ConfidentialPartitionCodec.Encode(package);
+        var decoded = ConfidentialPartitionCodec.Decode(wire, packagePin);
+        Assert.Equal(packagePin, decoded.ExportDigest());
+        Assert.Equal(wire, ConfidentialPartitionCodec.Encode(decoded));
+        Assert.Equal(package.ExportDirectory(), decoded.ExportDirectory());
+        Assert.Equal(package.ExportEntity(1), decoded.ExportEntity(1));
+        Assert.Equal(package.ExportEntity(2), decoded.ExportEntity(2));
+        Assert.Throws<InvalidDataException>(() => ConfidentialPartitionCodec.Decode(wire[..^1], packagePin));
+        Assert.Throws<InvalidDataException>(() => ConfidentialPartitionCodec.Decode([.. wire, 0], packagePin));
+        Assert.Throws<CryptographicException>(() => ConfidentialPartitionCodec.Decode(wire, new byte[32]));
+        byte[] changed = wire.ToArray(); changed[^1] ^= 1;
+        Assert.Throws<CryptographicException>(() => ConfidentialPartitionCodec.Decode(changed, packagePin));
+        byte[] version = wire.ToArray(); version[4] = 1;
+        Assert.Throws<InvalidDataException>(() => ConfidentialPartitionCodec.Decode(version, packagePin));
+        byte[] length = wire.ToArray();
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(length.AsSpan(40), uint.MaxValue);
+        Assert.Throws<InvalidDataException>(() => ConfidentialPartitionCodec.Decode(length, packagePin));
+        // Construct all subsequent supervisors using the independently decoded package.
+        package = decoded;
         var main = Ubytec.Language.AST.SourceCompiler.ParseReferenceDeclarations(source)
             .Functions.Single(x => x.Name == "Main").ID;
         var firstGrant = new ConfidentialProtectedCallGrant(main, 0, identities["A"]);

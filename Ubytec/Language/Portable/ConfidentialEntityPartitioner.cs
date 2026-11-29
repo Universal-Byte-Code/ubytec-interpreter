@@ -162,6 +162,9 @@ public static class ConfidentialEntityPartitioner
             throw new CryptographicException("Partitioned artifact identity mismatch.");
         byte[] directory = package.ExportDirectory();
         byte[] pin = package.ExportSourcePin(), manifest = package.ExportManifest();
+        var publicManifest = ConfidentialPartitionCodec.ReadManifest(manifest);
+        if (!publicManifest.ProtectedSlots.SequenceEqual(package.ProtectedSlots))
+            throw new InvalidDataException("Manifest protected slots mismatch.");
         byte[] directoryDigest = SHA256.HashData(directory);
         byte[] plain = Open(directory, Context(pin, manifest, link, directoryPolicy.Policy, null, null), directoryPolicy);
         byte[]? template = null, rebuilt = null;
@@ -224,6 +227,7 @@ public static class ConfidentialEntityPartitioner
                     fn.ArgumentTypeIndices.Where((x,j) => !Matches(x,signature.Arguments[j])).Any())
                     throw new InvalidDataException("Partition signature mismatch.");
             }
+            ConfidentialPartitionCodec.RequireDirectoryMatch(publicManifest, catalog, executable);
             var entries = Array.AsReadOnly(catalog);
             var requests = select(entries).Take(catalog.Length + 1).ToArray();
             var selected = new HashSet<uint>();
