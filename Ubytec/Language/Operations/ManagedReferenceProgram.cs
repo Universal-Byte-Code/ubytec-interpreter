@@ -156,6 +156,8 @@ internal sealed class ManagedReferenceProgram
             return Site(new(CoreInstructionKind.BranchFalse, edge.Target), edge.Predicate);
         if (edge.Kind == ManagedControlFlow.Kind.Jump)
             return Site(new(CoreInstructionKind.Jump, edge.Target));
+        if (edge.Kind == ManagedControlFlow.Kind.Select)
+            return new(new CoreInstruction(CoreInstructionKind.Select), new(edge.Predicate), edge.Selection);
         return op switch
         {
             VAR declaration => Site(new(CoreInstructionKind.Initialize, BindingIndex(bindings, declaration.Variable.Name)),
@@ -173,7 +175,11 @@ internal sealed class ManagedReferenceProgram
                 MemoryOperations.DesignationOperand(store.VariableName, store.AccessType, store.TargetExpression)),
             RETURN ret => Site(new(CoreInstructionKind.Return), ret.Expression),
             TRAP => Site(new(CoreInstructionKind.Trap)),
-            LOOP or END or NOP => Site(new(CoreInstructionKind.Nop)),
+            LOOP or END or NOP or BRANCH => Site(new(CoreInstructionKind.Nop)),
+            DEFAULT when flow.Regions(pc).Count > 1 &&
+                flow[flow.Regions(pc)[^1]].Kind == ManagedControlFlow.Kind.Select =>
+                Site(new(CoreInstructionKind.Nop)),
+            DEFAULT => Site(new(CoreInstructionKind.Push), initial: RuntimeCellOperand.Typed(PrimitiveType.Int64, 1)),
             _ when CoreInstruction.IsStack(op.OpCode) => Site(new(CoreInstructionKind.Stack, op switch
             {
                 StackOperations.DROP drop => drop.stackIndex,
@@ -230,6 +236,12 @@ internal sealed class ManagedReferenceProgram
                 Reach(pc + 1, stack);
                 continue;
             }
+            if (edge.Kind == ManagedControlFlow.Kind.Select)
+            {
+                RequirePredicate(edge.Predicate is { } selector ? types.Infer(selector) : Pop());
+                foreach (int destination in edge.Selection!.Targets) Reach(destination, stack);
+                continue;
+            }
             if (edge.Kind == ManagedControlFlow.Kind.Jump)
             {
                 if (edge.LoopOwner is int owner)
@@ -237,7 +249,7 @@ internal sealed class ManagedReferenceProgram
                     // WHILE consumes its predicate. A back edge must replenish
                     // it; an exit must preserve the post-consumption prefix.
                     var expected = entries[owner];
-                    if (edge.Target != owner && plan.Body[owner] is WHILE { Condition: null })
+                    if (edge.Target != owner && plan.Body[owner] is (WHILE { Condition: null } or SWITCH { Expression: null }))
                         expected = expected[..^1];
                     if (!expected.SequenceEqual(stack.Reverse()))
                         throw Invalid("Loop transfer changes evaluation stack types.");
@@ -283,7 +295,11 @@ internal sealed class ManagedReferenceProgram
                     // A trap is terminal in the static control graph, not a
                     // RETURN and not a reachable fallthrough.
                     continue;
-                case LOOP or END or NOP:
+                case DEFAULT:
+                    if (plan.Runtime.Instructions[pc].Operation!.Value.Kind == CoreInstructionKind.Push)
+                        stack.Push(EntityType.Of(PrimitiveType.Int64));
+                    break;
+                case LOOP or END or NOP or BRANCH:
                     break;
                 case IOpCode scalar when RuntimeCellOperand.IsScalar(scalar.OpCode):
                 {
@@ -592,7 +608,8 @@ internal sealed class ManagedReferenceProgram
             EntityBindingStorage<Id, CellValue>.PreparedUpdate bindings, Operand? operand)
         {
             int pc = frame.Pc;
-            var operation = frame.Plan.Runtime.Instructions[pc].Operation!.Value;
+            var site = frame.Plan.Runtime.Instructions[pc];
+            var operation = site.Operation!.Value;
             PrimitiveType ResultType(byte opcode, Operand left, Operand right) =>
                 ScalarResult(opcode,
                     left is Operand.Value l ? EntityType.Of(l.Content.Type) : throw Invalid("Scalar opcode requires a value."),
@@ -613,7 +630,8 @@ internal sealed class ManagedReferenceProgram
                     var right = values[^1];
                     var left = RuntimeCellOperand.IsUnary(opcode) ? right : values[^2];
                     return RuntimeCellOperand.TryApplyScalar(values, opcode, ResultType(opcode, left, right));
-                });
+                },
+                select: value => site.Selection!.Resolve(RuntimeCellOperand.Bits(value)));
             if (result.Faulted)
                 throw Invalid(operation.Kind == CoreInstructionKind.Trap ? "Explicit trap." : "Scalar arithmetic trap.");
             return result;

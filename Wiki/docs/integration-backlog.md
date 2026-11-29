@@ -67,9 +67,9 @@ evidence where multiple implementations exist.
 - [ ] Typed block inputs/results, checked conversions, SWITCH/BRANCH/DEFAULT,
   targeted BREAK/CONTINUE and implicit/void returns: native and restricted
   wire/self-hosted tests exist. Managed source reference still lacks several
-  forms (typed contracts, switch, labeled/ordinal transfers, void).
-  Stack WHILE and explicit TRAP now share the common core; validate the
-  new tests before marking these dispositions closed.
+  forms (typed contracts, labeled/ordinal transfers, void).
+  Stack WHILE, explicit TRAP and SWITCH dispatch now share the common core;
+  validate the new tests before marking these dispositions closed.
 - [ ] Capability source syntax/lowering, separate compilation/linking, imports/
   exports, module ABI and delegated authority. CallableLocal wire, verifier,
   x64 and bounded self-hosted callable banks exist; source/general capability

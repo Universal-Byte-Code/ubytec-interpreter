@@ -221,10 +221,11 @@ lifetime rules require a contract.
 
 The source profile supports named and computed LOAD/STORE, expression calls
 and return, typed scalar arithmetic and explicit integer scalar stack
-operations, IF/ELSE, both expression and stack WHILE, LOOP, explicit TRAP
-and unlabeled BREAK/CONTINUE.
+operations, IF/ELSE, both expression and stack WHILE, LOOP, explicit TRAP,
+SWITCH/BRANCH/DEFAULT and unlabeled BREAK/CONTINUE. Selection evaluates
+once and dispatches directly to the first matching case or fallback.
 The verified scalar profile additionally implements bounded typed blocks,
-SWITCH dispatch, callable slots, extended word extraction and explicit
+callable slots, extended word extraction and explicit
 scalar canonicalization. These are not all admitted by the source reference.
 Designations are not yet encoded in the executable wire profile. Mixed
 integer types and unrestricted address operations remain inadmissible in the

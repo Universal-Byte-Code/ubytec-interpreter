@@ -26,7 +26,7 @@ public sealed record PortableScalarOutcome(IReadOnlyList<PortableScalarBoundary>
 public static class PortableTemporalScalarReference
 {
     private sealed record WireOperands(PortableInstruction Instruction, PortableInstructionOccurrence Occurrence,
-        int[] Cases, PortableInstruction? BlockExit);
+        PortableInstruction? BlockExit);
 
     private sealed record Plan(RuntimeFunctionPlan<WireOperands, PrimitiveType, PrimitiveType> Runtime,
         int CallableSlots);
@@ -115,9 +115,6 @@ public static class PortableTemporalScalarReference
         stack[index] = converted;
         return true;
     }
-
-    private static ulong PopBits(List<Operand> stack) =>
-        RuntimeCellOperand.Bits(CoreInstruction.Pop(stack));
 
     private static bool IsPrivate(byte op) => op is 0x0D or 0x0F or >= 0x12 and <= 0x17
         or >= 0x19 and <= 0x1C or >= 0x20 and <= 0x2A or >= 0x30 and <= 0x36 or >= 0x40 and <= 0x49;
@@ -230,7 +227,8 @@ public static class PortableTemporalScalarReference
                         common.Kind == CoreInstructionKind.Initialize ? RuntimeCellOperand.Bits(value)
                             : RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], RuntimeCellOperand.Bits(value)))),
                     truth: value => RuntimeCellOperand.Bits(value) != 0,
-                    scalar: (values, opcode) => RuntimeCellOperand.TryApplyScalar(values, opcode, PrimitiveType.Default));
+                    scalar: (values, opcode) => RuntimeCellOperand.TryApplyScalar(values, opcode, PrimitiveType.Default),
+                    select: value => admitted.Selection!.Resolve(RuntimeCellOperand.Bits(value)));
                 if (prepared.Faulted)
                     return Fault(common.Kind == CoreInstructionKind.Trap ? "ExplicitTrap" : "ArithmeticFault");
                 pc = prepared.NextPc;
@@ -247,16 +245,6 @@ public static class PortableTemporalScalarReference
                 case PortableOperandFreeInstruction op when op.OpCode is NOP.OP or LOOP.OP:
                     break;
 
-                case PortableOperandFreeInstruction op when op.OpCode == SWITCH.OP:
-                    ulong selector = PopBits(stack);
-                    pc = plan.Runtime.Lexical.Targets[site];
-                    foreach (int branch in admitted.Payload.Cases)
-                        if (((PortableBranchInstruction)plan.Runtime.Instructions[branch].Payload.Instruction).CaseCell == selector)
-                        {
-                            pc = branch + 1;
-                            break;
-                        }
-                    break;
                 case PortableOperandFreeInstruction op when op.OpCode == DEFAULT.OP:
                     Reserve(stack, 1, maxStackCells);
                     stack.Add(RuntimeCellOperand.Raw(1));
@@ -418,13 +406,16 @@ public static class PortableTemporalScalarReference
             if (code[site.Scope] is PortableContractBlockInstruction block) blockExit[site.Site] = block;
         }
         foreach (var branch in branchEnds) targets[branch.Site] = exits[branch.Scope];
-        int[][] dispatch = Enumerable.Range(0, code.Length)
-            .Select(i => cases.TryGetValue(i, out var entries) ? entries.ToArray() : Array.Empty<int>()).ToArray();
+
         int slots = module.CallableSlots?.Banks[(int)functionIndex].Count ?? 0;
         if (slots > maxStackCells) throw new InvalidOperationException("Callable slot limit.");
         var instructions = code.Select((instruction, site) => new RuntimeInstructionSite<WireOperands>(
             LowerCore(instruction, targets[site], blockExit[site]),
-            new(instruction, sites[site], dispatch[site], blockExit[site]))).ToArray();
+            new(instruction, sites[site], blockExit[site]),
+            cases.TryGetValue(site, out var entries)
+                ? new RuntimeSelection(targets[site], Array.AsReadOnly(entries.Select(branch =>
+                    (((PortableBranchInstruction)code[branch]).CaseCell, branch + 1)).ToArray()))
+                : null)).ToArray();
         var layout = new PortableLexicalScopeLayout(code);
         var declarations = Enumerable.Repeat(-1, bindingTypes.Length).ToArray();
         for (int pc = 0; pc < code.Length; pc++)
@@ -451,6 +442,7 @@ public static class PortableTemporalScalarReference
     {
         PortablePushInstruction => new(CoreInstructionKind.Push),
         PortableOperandFreeInstruction op when op.OpCode == TRAP.OP => new(CoreInstructionKind.Trap),
+        PortableOperandFreeInstruction op when op.OpCode == SWITCH.OP => new(CoreInstructionKind.Select),
         PortableVariableInstruction variable => new(CoreInstructionKind.Initialize, checked((int)variable.BindingIndex)),
         PortableMemoryInstruction memory when memory.Mode == PortableMemoryAccessMode.Binding =>
             new(memory.OpCode == 0x50 ? CoreInstructionKind.Load : CoreInstructionKind.Store,

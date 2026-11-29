@@ -338,6 +338,39 @@ public class ManagedReferenceProgramTests
         Assert.Throws<SyntaxException>(() => Compile("t_int64 x 1\npush x\nwhile\nbreak\nend\nreturn 42"));
     }
 
+    [Theory]
+    [InlineData(1, 10)]
+    [InlineData(2, 20)]
+    [InlineData(3, 30)]
+    public void SwitchSelectsFirstMatchingBranchOrDefault(int selector, int expected)
+    {
+        var body = "push " + selector + "\nswitch\nbranch 1\npush 10\nend\nbranch 2\npush 20\nend\n" +
+            "branch 2\npush 99\nend\ndefault\npush 30\nend\nreturn";
+        Assert.Equal(expected, Compile(body).Run().Bits);
+    }
+
+    [Fact]
+    public void SwitchEvaluatesSelectorOnceAndBreakRetiresCase()
+    {
+        var program = Compile("""
+            t_int64 x 0
+            switch (++x)
+                branch 1
+                    t_int64 localValue 42
+                    break
+                end
+                default
+                    trap
+            end
+            return @x
+            """);
+        Assert.Equal(1, program.Run().Bits);
+        Assert.Equal(42, Compile("push 42\npush 9\nswitch\nbranch 1\nnop\nend\nend\nreturn").Run().Bits);
+        Assert.Equal(1, Compile("default\nreturn").Run().Bits);
+        Assert.Throws<SyntaxException>(() => Compile("push 1\nswitch\nbranch 1\npush 2\nend\nend\nreturn 42"));
+        Assert.Throws<SyntaxException>(() => Compile("push 1\nswitch\ndefault\ndefault\nend\nreturn 42"));
+    }
+
     [Fact]
     public void ExplicitTrapIsTerminalAndUnwindsOnlyItsContext()
     {

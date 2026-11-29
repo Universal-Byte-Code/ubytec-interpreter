@@ -3,7 +3,7 @@ namespace Ubytec.Language.Operations;
 /// <summary>Internal execution vocabulary, not a wire encoding. Frontends
 /// resolve their own operands and control targets before applying these
 /// transitions. The kernel never inspects or encodes an operand's identity.</summary>
-internal enum CoreInstructionKind { Nop, Push, Load, Store, Initialize, Discard, BranchFalse, Jump, Stack, Scalar, Return, Trap }
+internal enum CoreInstructionKind { Nop, Push, Load, Store, Initialize, Discard, BranchFalse, Select, Jump, Stack, Scalar, Return, Trap }
 
 internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Argument = 0, byte Opcode = 0)
 {
@@ -27,7 +27,7 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
     // semantic stack types. All memory/authority policy belongs to the adapter.
     internal int Apply<T>(List<T> stack, int nextPc, int limit = int.MaxValue,
         Func<T>? input = null, Func<T>? read = null, Action<T>? write = null,
-        Func<T, bool>? truth = null)
+        Func<T, bool>? truth = null, Func<T, int>? select = null)
     {
         void Push(T value)
         {
@@ -58,6 +58,12 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
                 bool taken = truth!(stack[^1]);
                 stack.RemoveAt(stack.Count - 1);
                 return taken ? nextPc : Argument;
+            case CoreInstructionKind.Select:
+                if (input is not null) return select!(input());
+                if (stack.Count == 0) throw new InvalidOperationException("Evaluation stack underflow.");
+                int destination = select!(stack[^1]);
+                stack.RemoveAt(stack.Count - 1);
+                return destination;
             case CoreInstructionKind.Jump: return Argument;
             case CoreInstructionKind.Stack: ApplyStack(stack, Opcode, Argument, limit); break;
             default: throw new InvalidOperationException("Instruction requires an activation boundary.");
@@ -134,7 +140,7 @@ internal sealed class RuntimeInstructionWorkspace<T>(IReadOnlyList<T> stack, obj
         int limit = int.MaxValue, Func<T>? input = null, Func<T>? read = null,
         Action<T>? write = null, Func<T, bool>? truth = null,
         bool returnsValue = true, Func<T, T>? normalizeReturn = null,
-        Func<List<T>, byte, bool>? scalar = null)
+        Func<List<T>, byte, bool>? scalar = null, Func<T, int>? select = null)
     {
         var values = Stack;
         if (operation.Kind == CoreInstructionKind.Trap)
@@ -142,7 +148,7 @@ internal sealed class RuntimeInstructionWorkspace<T>(IReadOnlyList<T> stack, obj
         if (operation.Kind == CoreInstructionKind.Scalar)
             return new(nextPc, Faulted: !(scalar ?? throw new InvalidOperationException("Missing scalar policy."))(values, operation.Opcode));
         if (operation.Kind != CoreInstructionKind.Return)
-            return new(operation.Apply(values, nextPc, limit, input, write: write, read: read, truth: truth));
+            return new(operation.Apply(values, nextPc, limit, input, write: write, read: read, truth: truth, select: select));
         T? result = null;
         if (returnsValue)
         {

@@ -3,7 +3,22 @@ namespace Ubytec.Language.Operations;
 /// <summary>Representation-independent admitted instruction and function plan.
 /// Payloads carry frontend-specific operands and provenance, not another
 /// implementation of lexical binding ownership or core operations.</summary>
-internal sealed record RuntimeInstructionSite<TPayload>(CoreInstruction? Operation, TPayload Payload);
+internal sealed record RuntimeInstructionSite<TPayload>(CoreInstruction? Operation, TPayload Payload,
+    RuntimeSelection? Selection = null);
+
+/// <summary>Ordered case table with one fallback. Selectors are evaluated
+/// before this pure lookup; repeated values retain first-match semantics.</summary>
+internal sealed record RuntimeSelection(int Fallback, IReadOnlyList<(ulong Cell, int Target)> Cases)
+{
+    internal int Resolve(ulong cell)
+    {
+        foreach (var candidate in Cases)
+            if (candidate.Cell == cell) return candidate.Target;
+        return Fallback;
+    }
+
+    internal IEnumerable<int> Targets => Cases.Select(candidate => candidate.Target).Append(Fallback).Distinct();
+}
 
 internal sealed record RuntimeFunctionPlan<TPayload, TBinding, TResult>(
     uint FunctionIndex, RuntimeInstructionSite<TPayload>[] Instructions,
