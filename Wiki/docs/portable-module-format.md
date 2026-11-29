@@ -145,5 +145,15 @@ v0 binary contract is rejected rather than silently discarded. Extended opcode
 identities remain reserved by the recursive `0xFF` scheme but their profile-specific
 operand contracts must be defined before this lowerer accepts them.
 
+A local binding's static declaration and structured lexical owner constrain indexed
+LOAD/STORE admission: a local must have been declared earlier in the instruction
+stream, and its owner must still enclose the access (IF alternatives are distinct).
+Arguments belong to the invocation root. The independent wire verifier and the
+bounded self-hosted admission reconstruct this information from existing
+instructions; no additional wire fields are required. Native scalar storage may
+reuse the same physical slot because each admitted local access stays within
+its lexical lifetime. This does not yet publish dynamic scope identity events
+for portable execution or admit escaping designations.
+
 Unsafe raw memory operations remain unsafe. Structural verification establishes
 framing, reference and operand integrity; it does not claim memory safety.

@@ -36,6 +36,11 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
             load row
             load active
             call TemporalPlanSetContractLink
+            // VAR has no control-transfer parent field. Preserve the lexical
+            // owner for independent binding admission after all exits are linked.
+            if @op == 16
+                call TemporalPlanSetParentLink(@row, @top)
+            end
             if @active != 0
                 if @op == 13
                     // CLEAR cannot reset a protected prefix, even on dead paths.

@@ -636,6 +636,7 @@ public static class PortableBinaryVerifier
             var reader = new RawReader(body);
             ulong bindingCount = (ulong)function.ArgumentCount + function.LocalCount;
             var initializedLocals = new bool[checked((int)function.LocalCount)];
+            var localOwners = new ControlFrame?[initializedLocals.Length];
             var controls = new Stack<ControlFrame>();
             int stackDepth = 0;
             bool reachable = true;
@@ -768,6 +769,7 @@ public static class PortableBinaryVerifier
                             throw new InvalidDataException(
                                 $"FunctionIndex {functionIndex} local BindingIndex {binding} is initialized more than once.");
                         initializedLocals[localIndex] = true;
+                        localOwners[localIndex] = controls.TryPeek(out var owner) ? owner : null;
                         _ = reader.ReadUInt64("VAR initial cell");
                         break;
                     }
@@ -882,6 +884,14 @@ public static class PortableBinaryVerifier
                                 if (binding >= bindingCount)
                                     throw new InvalidDataException(
                                         "LOAD/STORE BindingIndex is outside the current function frame.");
+                                if (binding >= function.ArgumentCount)
+                                {
+                                    int local = checked((int)(binding - function.ArgumentCount));
+                                    if (!initializedLocals[local] ||
+                                        localOwners[local] is { } owner && !controls.Contains(owner))
+                                        throw new InvalidDataException(
+                                            $"FunctionIndex {functionIndex} BindingIndex {binding} is outside its lexical lifetime.");
+                                }
                                 if (opcode == MemoryOperations.STORE.OP &&
                                     IsReadOnly(BindingType(function, binding, types)))
                                     throw new InvalidDataException(

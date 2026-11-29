@@ -219,6 +219,24 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void LexicalBindingEscapeIsRejectedByBothIndependentAdmissions()
+    {
+        byte[] valid = Image("t_int64 root 42\npush 1\nif\nt_int64 nested 7\nload nested\npop\nend\nload root\nreturn");
+        var code = Find(valid, 0x0016);
+        var loads = PortableBinaryVerifier.IdentifyInstructions(valid, 4096)
+            .Where(site => valid[code + (int)site.InstructionOffset] == 0x50).ToArray();
+        Assert.Equal(2, loads.Length);
+        byte[] escaped = valid.ToArray();
+        BinaryPrimitives.WriteUInt32LittleEndian(
+            escaped.AsSpan(code + (int)loads[1].InstructionOffset + 2), 1);
+        Assert.Contains("lexical lifetime", Assert.Throws<InvalidDataException>(() =>
+            PortableBinaryVerifier.Verify(escaped)).Message);
+        Assert.Throws<InvalidDataException>(() => PortableX64Backend.Compile(escaped));
+        Assert.Empty(RunNative(escaped, 1, 2, 32, module: true, untouched: true));
+        Assert.Equal(42UL, Assert.Single(PortableTemporalScalarReference.Run(valid, [0]).Results));
+    }
+
+    [Fact]
     public void ModuleAdmissionRejectsMalformedFramingAndUnsupportedCodeBeforePublishing()
     {
         byte[] valid = Image("push 20\npush 22\nadd\nreturn");
