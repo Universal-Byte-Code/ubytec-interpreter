@@ -2,6 +2,14 @@
     "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/refs/heads/master/tmlanguage.json",
     "scopeName": "source.ubytec",
     "repository": {
+        "qualifiedOpcode": {
+            "patterns": [
+                {
+                    "name": "keyword.instruction.qualified.ubytec",
+                    "match": "(?<=^\\s*)[A-Za-z_][A-Za-z0-9_-]*(?:\\.[A-Za-z_][A-Za-z0-9_-]*)*::[A-Za-z0-9_]+\\b(?!::)"
+                }
+            ]
+        },
         "storageTypes": {
             "patterns": [
                 {
@@ -512,6 +520,9 @@
         }
     },
     "patterns": [
+        {
+            "include": "#qualifiedOpcode"
+        },
         {
             "include": "#storageTypes"
         },

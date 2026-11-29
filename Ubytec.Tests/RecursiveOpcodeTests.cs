@@ -1,3 +1,6 @@
+using Ubytec.Language.AST;
+using Ubytec.Language.Grammar;
+using Ubytec.Language.Exceptions;
 using Ubytec.Language.Operations;
 using Ubytec.Language.Operations.Extended;
 using Ubytec.Language.Operations.Interfaces;
@@ -53,6 +56,47 @@ public class RecursiveOpcodeTests
         registry.Register("vendor.a", "PLUS", a);
         Assert.True(registry.TryResolveQualified("vendor.a", "plus", out resolved));
         Assert.Equal(a, resolved);
+    }
+
+    [Fact]
+    public void QualifiedSourceHeadsPreserveOpcodeIdentityAndCoreExpressions()
+    {
+        LexicalAnalyst.InitializeGrammar();
+        var tokens = LexicalAnalyst.Tokenize("core::PUSH 2 + 3\ncore::ADD\nextended-stack::PUSH16 2");
+        Assert.Contains(tokens, token => token.Source == "extended-stack::PUSH16");
+        var instructions = ASTCompiler.Parse([.. tokens]);
+        Assert.Equal(3, instructions.Length);
+        Assert.NotNull(Assert.IsType<StackOperations.PUSH>(instructions[0]).Expression);
+        Assert.IsType<ArithmeticOperations.ADD>(instructions[1]);
+        var extended = Assert.IsType<ExtendedStackOperations.PUSH16>(instructions[2]);
+        Assert.Equal((ushort)2, extended.StackIndex);
+        Assert.Equal(new OpcodeId(1, 0x10, 0x11), ((IExtendedOpCode)extended).OpcodeId);
+    }
+
+    [Theory]
+    [InlineData("missing::ADD")]
+    [InlineData("core::PUSH16 2")]
+    [InlineData("extended-stack::ADD")]
+    public void UnknownQualifiedSourceNeverFallsBack(string source)
+    {
+        LexicalAnalyst.InitializeGrammar();
+        var error = Assert.Throws<SyntaxException>(() => ASTCompiler.Parse([.. LexicalAnalyst.Tokenize(source)]));
+        Assert.Contains(source.Split(' ')[0], error.Message);
+    }
+
+    [Fact]
+    public void QualifiedCoreReturnSurvivesModuleSemanticParsing()
+    {
+        const string source = """
+module (name:"qualified", version:"0.1", author:"Ubytec")
+{
+    func Main() -> t_int64
+    {
+        core::RETURN 2 + 3
+    }
+}
+""";
+        _ = SourceCompiler.CompileSemantic(source);
     }
 
     [Fact]

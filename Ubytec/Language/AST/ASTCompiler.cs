@@ -77,7 +77,33 @@ namespace Ubytec.Language.AST
                 y = lineEnd - 1;
                 // Preserve PUSH's legacy literal/byte-list syntax. Rich expressions
                 // use the same parser as IF/WHILE and retain the source fragment.
-                string statementKeyword = currToken.Source.ToLowerInvariant();
+                // Resolve the instruction head before choosing any core-only source form.
+                // A qualified spelling never falls back to an unrelated visible mnemonic.
+                string spelling = currToken.Source;
+                int separator = spelling.IndexOf("::", StringComparison.Ordinal);
+                OpcodeId opcodeId;
+                bool resolved;
+                if (separator >= 0)
+                {
+                    string opcodeNamespace = spelling[..separator];
+                    string mnemonic = spelling[(separator + 2)..];
+                    resolved = OpcodeFactory.TryResolveMnemonic(opcodeNamespace, mnemonic, out opcodeId);
+                    if (!resolved)
+                        throw new SyntaxException(0xBAD08C, $"Unknown qualified instruction '{spelling}'.");
+                    if (opcodeId.IsCore)
+                    {
+                        // Core constructors consume the mnemonic, while the original
+                        // source tokens passed to CompileSyntax retain the full spelling.
+                        currToken = new SyntaxToken(mnemonic, currToken.Line, currToken.StartColumn,
+                            currToken.EndColumn, currToken.Scopes.DataSource);
+                        currLine[0] = currToken;
+                    }
+                }
+                else
+                    resolved = OpcodeFactory.TryResolveMnemonic(spelling, out opcodeId);
+
+                string statementKeyword = resolved && !opcodeId.IsCore
+                    ? string.Empty : currToken.Source.ToLowerInvariant();
                 var tail = currLine.Skip(1).ToArray();
                 bool richPush = statementKeyword == "push" && (ScalarExpressions.RequiresExpression(tail) ||
                     tail.Length == 1 && (ScalarLiterals.IsBoolean(tail[0].Source) || ScalarLiterals.IsCharacter(tail[0].Source)));
@@ -92,7 +118,7 @@ namespace Ubytec.Language.AST
                     opCodes.Add(new RETURN { Expression = ScalarExpressions.Parse(tail) });
                     continue;
                 }
-                bool namedMutation = !OpcodeFactory.TryResolveMnemonic(currToken.Source.ToUpper(), out _) &&
+                bool namedMutation = !resolved &&
                     !currToken.Scopes.Helper.IsStorageType && !currToken.Scopes.Helper.IsModifier &&
                     EntityDesignation.StartsPathStatement(currLine);
                 if (namedMutation || statementKeyword.StartsWith('@') || statementKeyword is "++" or "--" || statementKeyword.StartsWith("++") || statementKeyword.StartsWith("--"))
@@ -115,8 +141,7 @@ namespace Ubytec.Language.AST
                      ScalarExpressions.RequiresExpression(currLine.Skip(initializerIndex)) ||
                      currLine.Count > initializerIndex + 2 ||
                      currLine.Count == initializerIndex + 2 && currLine[initializerIndex].Source is not ("+" or "-"));
-                bool conditionLine = (currToken.Source.Equals("if", StringComparison.OrdinalIgnoreCase) ||
-                    currToken.Source.Equals("while", StringComparison.OrdinalIgnoreCase)) &&
+                bool conditionLine = statementKeyword is "if" or "while" &&
                     ScalarExpressions.IsCondition(currLine.Skip(1));
                 bool selectorLine = statementKeyword == "switch" && SWITCH.HasSelector(tail);
                 for (int i = 1; !conditionLine && !selectorLine && !dynamicInitializer && statementKeyword != "call" && i + 1 < currLine.Count; i++)
@@ -156,7 +181,7 @@ namespace Ubytec.Language.AST
                     continue;
                 }
 
-                if (!OpcodeFactory.TryResolveMnemonic(currToken.Source, out var opcodeId))
+                if (!resolved)
                     throw new Exception($"Unknown instruction: {currToken}");
                 else
                 {

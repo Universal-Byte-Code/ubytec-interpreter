@@ -61,9 +61,13 @@ evidence where multiple implementations exist.
     alongside module imports, not as an ad hoc escape rule. The existing
     flat mnemonic table and parser-specific extended stack prefix switch are
     replaced by namespace-aware symbolic resolution to complete OpcodeId.
-    Built-in namespaces are core and extended-stack. Import syntax, external
-    package registration, AST serialization, codec, verifier and admission
-    remain to be integrated; exact-head CI pending. Preserve the existing recursive opcode encoding.
+    Built-in namespaces are core and extended-stack. Explicit source heads
+    `core::ADD` and `extended-stack::PUSH16` resolve through that registry;
+    qualified unknowns never fall back to an unqualified instruction.
+    Core-specific syntax dispatch is gated by the resolved identity.
+    Import syntax, external package registration, AST serialization, codec,
+    verifier and admission remain to be integrated; exact-head CI pending.
+    Preserve the existing recursive opcode encoding.
     Define package-to-registry binding, version/authority and unsupported
     extension behavior before admitting third-party execution. Package identity
     and opcode identity are distinct from a runtime instance or access authority.
