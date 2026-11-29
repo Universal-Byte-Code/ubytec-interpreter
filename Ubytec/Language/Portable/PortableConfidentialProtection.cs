@@ -44,7 +44,7 @@ public sealed class ConfidentialProtectionContext
         ArgumentNullException.ThrowIfNull(device);
         ArgumentNullException.ThrowIfNull(authority);
         if (entityContextDigest.Length != 32 || device.KeyId == authority.KeyId ||
-            !Enum.IsDefined(profile))
+            profile is not (ConfidentialProtectionProfile.SoftwareDual or ConfidentialProtectionProfile.TpmDual or ConfidentialProtectionProfile.AttestedTpmDual))
             throw new InvalidDataException("Invalid confidential protection context.");
         Profile = profile;
         Device = device;

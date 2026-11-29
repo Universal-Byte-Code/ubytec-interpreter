@@ -169,6 +169,8 @@ namespace Ubytec.Language.AST
 
                     var ubytecType = SourceTypeSyntax.Resolve(currLine[typeIndex], declarationModifiers, nominalResolver);
 
+                    if ((ubytecType.Modifiers & TypeModifiers.Secret) != 0)
+                        throw new SyntaxException(0xBAD06A, "Secret frame storage is not supported.");
                     var variableFragment = new VariableExpressionFragment(ubytecType, labelToken.Source, valueToken?.Source)
                     {
                         Tokens = [.. currLine]
