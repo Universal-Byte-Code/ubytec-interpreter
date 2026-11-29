@@ -148,12 +148,12 @@ public class ManagedReferenceProgramTests
     public void RecursionIsBounded()
     {
         const string helpers = """
-            func Loop(t_int64& target) -> t_int64
+            func Recur(t_int64& target) -> t_int64
             {
-                return Loop(@target)
+                return Recur(@target)
             }
             """;
-        var program = Compile("t_int64 x 42\nreturn Loop(x)", helpers);
+        var program = Compile("t_int64 x 42\nreturn Recur(x)", helpers);
         Assert.Throws<SyntaxException>(() => program.Run(maxDepth: 4));
         Assert.Throws<SyntaxException>(() => program.Run(fuel: 2));
     }

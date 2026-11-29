@@ -129,8 +129,8 @@ internal sealed class ManagedReferenceProgram
                         store.VariableName, store.AccessType, store.TargetExpression)), Pop());
                     break;
                 case RETURN { BlockType: null } ret:
-                    types.RequireAssignable(plan.Result, ret.Expression is { } expression
-                        ? types.Infer(expression) : Pop());
+                    types.RequireAssignable(plan.Result, ret.Expression is { } returned
+                        ? types.Infer(returned) : Pop());
                     if (stack.Count != 0) throw Invalid("Unbalanced evaluation stack at RETURN.");
                     returned = true;
                     break;
