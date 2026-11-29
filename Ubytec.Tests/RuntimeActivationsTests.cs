@@ -196,6 +196,33 @@ public sealed class RuntimeActivationsTests
 
     private sealed class TestFrame() : RuntimeFrame<string, string>("test", []) { }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CommonSessionAdmitsContextsInOrderAndRetiresEveryEntry(bool parallel)
+    {
+        var coordinator = new Ubytec.Language.Portable.PortableTemporalCoordinator();
+        var loaded = coordinator.Identity.RegisterManagedSource([0u], [1]);
+        var commits = new List<(ulong Context, int Value)>();
+        var result = RuntimeExecutionSession.Run(coordinator, loaded, new[] { 7, 3, 7 },
+            (context, entry) => (context, entry),
+            state => state.entry * 2,
+            (key, state, proposal) =>
+            {
+                Assert.Equal(state.context, key.Context);
+                commits.Add((key.Context.Ordinal, proposal));
+                coordinator.TerminateScalar(key);
+            },
+            state => state.entry, parallel);
+        Assert.Equal(new[] { 7, 3, 7 }, result.Results);
+        Assert.Equal(new[] { (1UL, 14), (2UL, 6), (3UL, 14) }, commits);
+        Assert.Equal(0, coordinator.LiveCount);
+        Assert.Equal(1UL, coordinator.Round);
+        Assert.Equal(coordinator.Events.Count, result.Events.Count);
+        Assert.Equal(coordinator.Capture().Trace, result.Snapshot.Trace);
+        Assert.Throws<InvalidOperationException>(() => coordinator.Identity.Unload(loaded));
+    }
+
     [Fact]
     public void CommonCommitDispatcherOrdersCallReturnFaultAndTermination()
     {

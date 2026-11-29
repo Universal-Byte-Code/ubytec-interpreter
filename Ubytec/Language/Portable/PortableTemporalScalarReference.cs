@@ -78,14 +78,9 @@ public static class PortableTemporalScalarReference
     }
     private sealed class State
     {
-        internal readonly PortableRuntimeContextId Context;
         internal readonly RuntimeExecutionContext<Frame, Operand> Execution = new();
         internal RuntimeActivations<Frame> Frames => Execution.Frames;
-        internal State(PortableRuntimeContextId context, Frame root)
-        {
-            Context = context;
-            Execution.Start(root, 1);
-        }
+        internal State(Frame root) => Execution.Start(root, 1);
         internal ulong Fuel;
     }
 
@@ -550,16 +545,13 @@ public static class PortableTemporalScalarReference
         var identity = coordinator.Identity;
         var loaded = identity.Load(bytes, profile, maxInstructions);
         var publication = coordinator.Publication;
-        var states = selected.Select(index => new State(coordinator.CreateContext(), new Frame(plans[index], []))).ToArray();
-        var byContext = states.ToDictionary(state => state.Context);
         var trace = new List<PortableScalarBoundary>();
-        while (coordinator.LiveCount != 0)
-        {
-            coordinator.RunScalarRound(key => Prepare(byContext[key.Context], plans, module.Types, quantum, maxStackCells, maxDepth),
-                (key, next) =>
+        var session = RuntimeExecutionSession.Run(coordinator, loaded, selected,
+            (_, index) => new State(new Frame(plans[index], [])),
+            state => Prepare(state, plans, module.Types, quantum, maxStackCells, maxDepth),
+            (key, state, next) =>
             {
                 publication.RequireCapacity();
-                var state = byContext[key.Context];
                 var boundary = next.Metadata;
                 state.Fuel = boundary.Fuel;
                 var data = new PortableScalarEventData(coordinator.Round, boundary.Kind, boundary.Fuel,
@@ -597,9 +589,7 @@ public static class PortableTemporalScalarReference
                 var published = coordinator.Events[^1];
                 trace.Add(new(coordinator.Round, boundary.Kind, published, boundary.Fuel, boundary.Occurrence,
                     RuntimeCellOperand.ProjectBits(next.Result)));
-            }, parallel);
-        }
-        identity.Unload(loaded);
-        return new PortableScalarOutcome(trace.AsReadOnly(), Array.AsReadOnly(states.Select(s => RuntimeCellOperand.ProjectBits(s.Execution.Result)).ToArray()), coordinator.Capture());
+            }, state => RuntimeCellOperand.ProjectBits(state.Execution.Result), parallel);
+        return new PortableScalarOutcome(trace.AsReadOnly(), session.Results, session.Snapshot);
     }
 }

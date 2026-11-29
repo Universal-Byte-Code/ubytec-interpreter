@@ -1,0 +1,45 @@
+using Ubytec.Language.Portable;
+
+namespace Ubytec.Language.Operations;
+
+/// <summary>Shared run-to-completion orchestration for admitted, non-blocking
+/// managed interpreters. The representation supplies its own preparation,
+/// commit policy and result projection. Only the coordinator orders turns.</summary>
+internal static class RuntimeExecutionSession
+{
+    internal sealed record Outcome<TResult>(IReadOnlyList<TResult> Results,
+        PortableTemporalSnapshot Snapshot, IReadOnlyList<PortablePublishedEvent> Events);
+
+    internal static Outcome<TResult> Run<TEntry, TState, TProposal, TResult>(
+        PortableTemporalCoordinator coordinator, PortableLoadedInstanceId loaded,
+        IReadOnlyList<TEntry> entries, Func<PortableRuntimeContextId, TEntry, TState> create,
+        Func<TState, TProposal> prepare, Action<PortableTurnKey, TState, TProposal> commit,
+        Func<TState, TResult> result, bool parallel)
+    {
+        if (entries.Count == 0 || coordinator.LiveCount != 0)
+            throw new InvalidOperationException("Session requires a fresh coordinator and at least one entry.");
+        // Admission order is also the external result order. Repeated entry
+        // points are distinct contexts, never deduplicated.
+        var states = new TState[entries.Count];
+        var byContext = new Dictionary<PortableRuntimeContextId, TState>();
+        for (int i = 0; i < states.Length; i++)
+        {
+            var context = coordinator.CreateContext();
+            states[i] = create(context, entries[i]);
+            byContext.Add(context, states[i]);
+        }
+        while (coordinator.LiveCount != 0)
+        {
+            var progress = coordinator.RunScalarRound(
+                key => prepare(byContext[key.Context]),
+                (key, proposal) => commit(key, byContext[key.Context], proposal), parallel);
+            if (progress == PortableRoundState.Quiescent)
+                throw new InvalidOperationException("Non-blocking managed execution unexpectedly quiesced.");
+        }
+        // Failed rounds deliberately do not unload live activations or publish
+        // a successful session outcome. Normal completion proves retirement.
+        coordinator.Identity.Unload(loaded);
+        return new(Array.AsReadOnly(states.Select(result).ToArray()), coordinator.Capture(),
+            Array.AsReadOnly(coordinator.Events.ToArray()));
+    }
+}

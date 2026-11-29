@@ -306,19 +306,11 @@ internal sealed class ManagedReferenceProgram
         var loaded = coordinator.Identity.RegisterManagedSource(
             ordered.Select(plan => checked((uint)plan.Bindings.Length)).ToArray(),
             ordered.Select(plan => plan.Body.Length).ToArray());
-        var executions = roots.Select(root => new Execution(this, coordinator, loaded,
-            coordinator.CreateContext(), root, fuel, maxDepth, quantum)).ToArray();
-        var contexts = executions.ToDictionary(execution => execution.Context);
-        while (coordinator.LiveCount != 0)
-        {
-            var progress = coordinator.RunScalarRound(key => contexts[key.Context].Prepare(),
-                (key, decision) => contexts[key.Context].Turn(key, decision), parallelPreparation);
-            if (progress == PortableRoundState.Quiescent)
-                throw Invalid("Managed source execution unexpectedly quiesced.");
-        }
-        coordinator.Identity.Unload(loaded);
-        return new(executions.Select(execution => execution.Outcome).ToArray(),
-            coordinator.Capture(), coordinator.Events.ToArray());
+        var session = RuntimeExecutionSession.Run(coordinator, loaded, roots,
+            (context, root) => new Execution(this, coordinator, loaded, context, root, fuel, maxDepth, quantum),
+            state => state.Prepare(), (key, state, proposal) => state.Turn(key, proposal),
+            state => state.Outcome, parallelPreparation);
+        return new(session.Results, session.Snapshot, session.Events);
     }
 
     private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan, arguments)
