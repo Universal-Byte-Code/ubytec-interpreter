@@ -87,26 +87,41 @@ namespace Ubytec.Language.Operations
                 { StackOperations.ROLL.OP, StackOperations.ROLL.CreateInstruction },
             };
 
-        // The factory registration is the source mnemonic registry as well.
-        private static readonly Dictionary<string, byte> Mnemonics = BuildMnemonics();
-        private static Dictionary<string, byte> BuildMnemonics()
+        private static readonly OpcodeSymbolRegistry Symbols = BuildSymbols();
+        // Current source profile admits these namespaces by default.
+        // Future module imports supply their own visibility set.
+        private static readonly string[] DefaultNamespaces = ["core", "extended-stack"];
+
+        private static OpcodeSymbolRegistry BuildSymbols()
         {
-            var names = new Dictionary<string, byte>(StringComparer.OrdinalIgnoreCase);
+            var symbols = new OpcodeSymbolRegistry();
             foreach (var entry in _factory)
             {
                 string name = entry.Value.Method.DeclaringType!.Name;
-                names.Add(name, (byte)entry.Key);
+                var id = OpcodeId.Core((byte)entry.Key);
+                symbols.Register("core", name, id);
                 if (name.StartsWith("Two", StringComparison.Ordinal))
-                    names.Add("2" + name[3..], (byte)entry.Key);
+                    symbols.Register("core", "2" + name[3..], id);
             }
-            foreach (string name in new[] { "PUSH16", "DROP16", "PICK16", "ROLL16" })
-                names.Add(name, OpcodeId.ESCAPE);
-            return names;
+            foreach (var entry in ExtendedOpcodeFactory.BuiltIns)
+                symbols.Register(entry.Namespace, entry.Mnemonic, entry.Id);
+            return symbols;
         }
 
-        /// <summary>Resolves a source mnemonic using the actual registered opcode factories.</summary>
-        public static bool TryResolveMnemonic(string name, out byte opcode) =>
-            Mnemonics.TryGetValue(name, out opcode);
+        /// <summary>Resolves an unqualified mnemonic within the built-in source profile.</summary>
+        public static bool TryResolveMnemonic(string name, out OpcodeId opcode) =>
+            Symbols.TryResolve(name, DefaultNamespaces, out opcode);
+
+        /// <summary>Resolves a mnemonic in an explicitly selected namespace.</summary>
+        public static bool TryResolveMnemonic(string opcodeNamespace, string name, out OpcodeId opcode) =>
+            Symbols.TryResolveQualified(opcodeNamespace, name, out opcode);
+
+        /// <summary>Instantiates an already resolved full opcode identity.</summary>
+        public static IOpCode Create(OpcodeId opcode, VariableExpressionFragment[] variables,
+            SyntaxToken[] tokens, params ValueType[] operands) =>
+            opcode.IsCore ? Create(opcode.ExtendedOpCode, variables, tokens, operands) :
+                ExtendedOpcodeFactory.Create(opcode.EscapeDepth, opcode.ExtensionGroup,
+                    opcode.ExtendedOpCode, variables, tokens, operands);
 
         /// <summary>
         /// Creates the concrete <see cref="IOpCode"/> represented by the supplied opcode and operands.

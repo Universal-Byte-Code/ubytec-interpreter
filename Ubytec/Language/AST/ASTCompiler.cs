@@ -3,6 +3,7 @@ using System.Numerics;
 using System.Text;
 using Ubytec.Language.Exceptions;
 using Ubytec.Language.Operations;
+using Ubytec.Language.Operations.Extended;
 using Ubytec.Language.Operations.Interfaces;
 using Ubytec.Language.Syntax.ExpressionFragments;
 using Ubytec.Language.Syntax.Model;
@@ -155,24 +156,13 @@ namespace Ubytec.Language.AST
                     continue;
                 }
 
-                if (!OpcodeFactory.TryResolveMnemonic(currToken.Source.ToUpper(), out byte byteCode))
+                if (!OpcodeFactory.TryResolveMnemonic(currToken.Source, out var opcodeId))
                     throw new Exception($"Unknown instruction: {currToken}");
                 else
                 {
                     var instructionAndOperands = new Queue<ValueType>();
-                    instructionAndOperands.Enqueue(byteCode);
-                    if (byteCode == 0xFF)
-                    {
-                        instructionAndOperands.Enqueue((byte)0x10);
-                        instructionAndOperands.Enqueue(currToken.Source.ToUpperInvariant() switch
-                        {
-                            "PUSH16" => (byte)0x11,
-                            "DROP16" => (byte)0x18,
-                            "PICK16" => (byte)0x1D,
-                            "ROLL16" => (byte)0x1E,
-                            _ => throw new InvalidOperationException("Unknown extended instruction.")
-                        });
-                    }
+                    // Core-specific syntax does not apply to extension IDs.
+                    byte byteCode = opcodeId.IsCore ? opcodeId.ExtendedOpCode : OpcodeId.ESCAPE;
 
                     bool namedInstruction = (byteCode == BLOCK.OP && currLine.Skip(1).Any(t =>
                         t.Source.Contains('(') || t.Source.Equals("checked", StringComparison.OrdinalIgnoreCase))) ||
@@ -207,10 +197,7 @@ namespace Ubytec.Language.AST
                         }
                     }
 
-                    var dequedByteCode = instructionAndOperands.Dequeue();
-
-                    // Actually create the IOpCode
-                    IOpCode op = OpcodeFactory.Create(dequedByteCode, [], [.. currLine], [.. instructionAndOperands]);
+                    IOpCode op = OpcodeFactory.Create(opcodeId, [], [.. currLine], [.. instructionAndOperands]);
                     // Now handle special constructs:
                     switch (op)
                     {

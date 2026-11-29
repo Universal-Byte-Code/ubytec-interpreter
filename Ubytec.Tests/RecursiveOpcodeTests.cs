@@ -17,6 +17,45 @@ public class RecursiveOpcodeTests
     }
 
     [Fact]
+    public void SourceResolutionPreservesCompleteOpcodeIdentity()
+    {
+        Assert.True(OpcodeFactory.TryResolveMnemonic("add", out var core));
+        Assert.Equal(OpcodeId.Core(0x20), core);
+        Assert.Equal(new byte[] { 0x20 }, core.Encode());
+        Assert.True(OpcodeFactory.TryResolveMnemonic("extended-stack", "push16", out var extended));
+        Assert.Equal(new OpcodeId(1, 0x10, 0x11), extended);
+        Assert.True(OpcodeFactory.TryResolveMnemonic("push16", out var unqualified));
+        Assert.Equal(extended, unqualified);
+        Assert.False(OpcodeFactory.TryResolveMnemonic("core", "push16", out _));
+        Assert.IsType<ExtendedStackOperations.PUSH16>(OpcodeFactory.Create(extended, [], [], (ushort)2));
+        Assert.Throws<ArgumentOutOfRangeException>(() => OpcodeId.Core(0xFF));
+    }
+
+    [Fact]
+    public void HomonymsResolveOnlyWithinTheVisibleNamespaceSet()
+    {
+        var registry = new OpcodeSymbolRegistry();
+        var core = OpcodeId.Core(0x20);
+        var a = new OpcodeId(1, 0x20, 0x01);
+        var b = new OpcodeId(2, 0x20, 0x01);
+        registry.Register("core", "ADD", core);
+        registry.Register("vendor.a", "ADD", a);
+        registry.Register("vendor.b", "ADD", b);
+        Assert.True(registry.TryResolveQualified("vendor.b", "add", out var resolved));
+        Assert.Equal(b, resolved);
+        Assert.True(registry.TryResolve("ADD", ["vendor.a"], out resolved));
+        Assert.Equal(a, resolved);
+        Assert.False(registry.TryResolve("ADD", ["missing"], out _));
+        Assert.Throws<InvalidOperationException>(() => registry.TryResolve("ADD", ["core", "vendor.a"], out _));
+        Assert.Throws<InvalidOperationException>(() => registry.TryResolve("ADD", ["vendor.a", "vendor.b"], out _));
+        Assert.Throws<InvalidOperationException>(() => registry.Register("vendor.a", "add", b));
+        Assert.Throws<InvalidOperationException>(() => registry.Register("vendor.c", "ADD", a));
+        registry.Register("vendor.a", "PLUS", a);
+        Assert.True(registry.TryResolveQualified("vendor.a", "plus", out resolved));
+        Assert.Equal(a, resolved);
+    }
+
+    [Fact]
     public void ExistingDepthOneEncodingRemainsCompatible()
     {
         var op = Assert.IsType<ExtendedStackOperations.PUSH16>(Ext(1, 0x10, 0x11, (ushort)2));

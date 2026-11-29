@@ -59,9 +59,11 @@ evidence where multiple implementations exist.
     provide unqualified lookup only when unambiguous; reject collisions rather
     than silently choosing an extension. Define source qualification syntax
     alongside module imports, not as an ad hoc escape rule. The existing
-    flat OpcodeFactory.Mnemonics maps names to bytes and cannot implement this
-    model yet; audit the parser, grammar, extension registration, codec, verifier
-    and package admission. Preserve the existing recursive opcode encoding.
+    flat mnemonic table and parser-specific extended stack prefix switch are
+    replaced by namespace-aware symbolic resolution to complete OpcodeId.
+    Built-in namespaces are core and extended-stack. Import syntax, external
+    package registration, AST serialization, codec, verifier and admission
+    remain to be integrated; exact-head CI pending. Preserve the existing recursive opcode encoding.
     Define package-to-registry binding, version/authority and unsupported
     extension behavior before admitting third-party execution. Package identity
     and opcode identity are distinct from a runtime instance or access authority.
