@@ -8,6 +8,12 @@ namespace Ubytec.Tests;
 
 public class ConfidentialPartitionTests
 {
+    private sealed class TestAuthorityStore(ConfidentialAuthorityCheckpoint current) : IConfidentialAuthorityStore
+    {
+        public ConfidentialAuthorityCheckpoint Current { get; set; } = current;
+        public ConfidentialAuthorityCheckpoint ReadCurrent() => Current;
+    }
+
     [Fact]
     public void IndependentlyProtectedBodiesValidateWithoutOtherEntityKeys()
     {
@@ -153,7 +159,31 @@ public class ConfidentialPartitionTests
         Assert.Throws<CryptographicException>(() => supervisor.Invoke(supervisor.Issue(main,
             [firstGrant with { InstructionOrdinal = 99 }])));
         Assert.Equal(new[] { identities["A"] }, requested.ToArray());
+        requested.Clear();
         byte[] pin = package.ExportDigest();
+        var authorityStore = new TestAuthorityStore(ConfidentialAuthorityCheckpoint.Create(pin));
+        ConfidentialPartitionSupervisor NewSupervisor() => new(package, pin, link, Open(directory), id =>
+        {
+            requested.Add(id);
+            return Open(id == identities["A"] ? first : second);
+        }, authorityStore);
+        var persistent = NewSupervisor();
+        var oldReceipt = persistent.RecordLazy(persistent.Issue(main, [firstGrant, secondGrant]));
+        Assert.Equal(ConfidentialInvocationStatus.Completed, oldReceipt.Result.Status);
+        requested.Clear();
+        var issuedBeforeRevocation = persistent.Issue(main, [firstGrant, secondGrant]);
+        var revokedCheckpoint = authorityStore.Current.Revoke(identities["A"], ConfidentialRevocationKind.NewResidences);
+        authorityStore.Current = ConfidentialAuthorityCheckpoint.Import(revokedCheckpoint.ExportCanonical(),
+            pin, revokedCheckpoint.ExportDigest());
+        Assert.Equal(ConfidentialInvocationStatus.Trapped, persistent.InvokeLazy(issuedBeforeRevocation).Status);
+        Assert.Empty(requested);
+        var restarted = NewSupervisor();
+        Assert.Equal(ConfidentialInvocationStatus.Trapped,
+            restarted.InvokeLazy(restarted.Issue(main, [firstGrant, secondGrant])).Status);
+        Assert.Throws<CryptographicException>(() => restarted.Invoke(restarted.Issue(main, [firstGrant, secondGrant])));
+        Assert.Throws<CryptographicException>(() => restarted.ReplayLazy(
+            restarted.Issue(main, [firstGrant, secondGrant]), oldReceipt.Receipt));
+        Assert.Empty(requested);
         authorizations = 0;
         ConfidentialEntityPartitioner.ValidateEntity(package, pin, 1, identities["A"], link,
             Open(directory), Open(first));

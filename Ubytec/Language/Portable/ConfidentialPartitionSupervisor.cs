@@ -35,10 +35,12 @@ public sealed class ConfidentialPartitionSupervisor
     private readonly ExtensionOpcodeLink link;
     private readonly ConfidentialEntityOpenPolicy directory;
     private readonly Func<Guid, ConfidentialEntityOpenPolicy> entityPolicy;
+    private readonly IConfidentialAuthorityStore? authorityStore;
 
     public ConfidentialPartitionSupervisor(ConfidentialPartitionedModule package,
         ReadOnlySpan<byte> expectedDigest, ExtensionOpcodeLink link,
-        ConfidentialEntityOpenPolicy directory, Func<Guid, ConfidentialEntityOpenPolicy> entityPolicy)
+        ConfidentialEntityOpenPolicy directory, Func<Guid, ConfidentialEntityOpenPolicy> entityPolicy,
+        IConfidentialAuthorityStore? authorityStore = null)
     {
         ArgumentNullException.ThrowIfNull(package);
         ArgumentNullException.ThrowIfNull(link);
@@ -48,7 +50,17 @@ public sealed class ConfidentialPartitionSupervisor
             !CryptographicOperations.FixedTimeEquals(expectedDigest, package.ExportDigest()))
             throw new CryptographicException("Partitioned artifact pin mismatch.");
         this.package = package; pin = expectedDigest.ToArray(); this.link = link;
-        this.directory = directory; this.entityPolicy = entityPolicy;
+        this.directory = directory; this.entityPolicy = entityPolicy; this.authorityStore = authorityStore;
+    }
+
+    private ConfidentialAuthorityCheckpoint? ReadAuthority()
+    {
+        if (authorityStore is null) return null;
+        var current = authorityStore.ReadCurrent()
+            ?? throw new CryptographicException("Missing current authority checkpoint.");
+        if (!CryptographicOperations.FixedTimeEquals(pin, current.ExportArtifactDigest()))
+            throw new CryptographicException("Authority checkpoint artifact mismatch.");
+        return current;
     }
 
     /// <summary>Only trusted host policy may call Issue. Grant targets and the
@@ -76,7 +88,7 @@ public sealed class ConfidentialPartitionSupervisor
         IEnumerable<ConfidentialRevocation>? revocations = null,
         Func<ulong, IReadOnlyList<ConfidentialRevocationRequest>>? externalRevocations = null) =>
         InvokeLazyCore(capability, quantum, maxEvents, maxInstructions, maxStackCells, maxDepth,
-            SnapshotRules(revocations), externalRevocations, null, null);
+            SnapshotRules(revocations), externalRevocations, null, null, ReadAuthority());
 
     /// <summary>Return an opaque replay receipt to trusted host code only.
     /// The receipt contains admitted authority inputs and a normalized outcome
@@ -89,11 +101,12 @@ public sealed class ConfidentialPartitionSupervisor
     {
         ArgumentNullException.ThrowIfNull(capability);
         var rules = SnapshotRules(revocations);
+        var current = ReadAuthority();
         byte[] configuration = ReplayConfiguration(capability, quantum, maxEvents, maxInstructions,
-            maxStackCells, maxDepth, rules);
+            maxStackCells, maxDepth, rules, current);
         PortableTemporalSnapshot? snapshot = null;
         var result = InvokeLazyCore(capability, quantum, maxEvents, maxInstructions, maxStackCells,
-            maxDepth, rules, externalRevocations, null, value => snapshot = value);
+            maxDepth, rules, externalRevocations, null, value => snapshot = value, current);
         return new(result, new ConfidentialReplayReceipt(configuration, snapshot, result));
     }
 
@@ -108,13 +121,14 @@ public sealed class ConfidentialPartitionSupervisor
         ArgumentNullException.ThrowIfNull(capability);
         ArgumentNullException.ThrowIfNull(receipt);
         var rules = SnapshotRules(revocations);
+        var current = ReadAuthority();
         byte[] configuration = ReplayConfiguration(capability, quantum, maxEvents, maxInstructions,
-            maxStackCells, maxDepth, rules);
+            maxStackCells, maxDepth, rules, current);
         if (!CryptographicOperations.FixedTimeEquals(configuration, receipt.Configuration))
             throw new CryptographicException("Replay invocation configuration mismatch.");
         PortableTemporalSnapshot? snapshot = null;
         var result = InvokeLazyCore(capability, quantum, maxEvents, maxInstructions, maxStackCells,
-            maxDepth, rules, null, receipt.Journal, value => snapshot = value);
+            maxDepth, rules, null, receipt.Journal, value => snapshot = value, current);
         if (!(snapshot?.Journal ?? Array.Empty<PortableJournalEntry>()).SequenceEqual(receipt.Journal) ||
             !CryptographicOperations.FixedTimeEquals(ConfidentialReplayReceipt.Digest(snapshot, result), receipt.OutcomeDigest))
             throw new CryptographicException("Replay journal or semantic outcome mismatch.");
@@ -129,13 +143,15 @@ public sealed class ConfidentialPartitionSupervisor
     }
 
     private byte[] ReplayConfiguration(ConfidentialPartitionInvocation capability, int quantum,
-        int maxEvents, int maxInstructions, int maxStackCells, int maxDepth, ConfidentialRevocation[] rules)
+        int maxEvents, int maxInstructions, int maxStackCells, int maxDepth, ConfidentialRevocation[] rules,
+        ConfidentialAuthorityCheckpoint? current)
     {
         if (!ReferenceEquals(capability.Issuer, this))
             throw new CryptographicException("Unknown partition invocation issuer.");
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Domain = "UBYTEC-CONFIDENTIAL-LAZY-REPLAY-V0",
+            Domain = "UBYTEC-CONFIDENTIAL-LAZY-REPLAY-V1",
+            Authority = current?.ExportDigest(),
             Artifact = pin, Link = PortableCodeObject.ContextDigest(link),
             capability.Entry, capability.ProtectedEntry,
             Grants = capability.Grants.OrderBy(x => x.CallerId).ThenBy(x => x.InstructionOrdinal).ThenBy(x => x.TargetId).ToArray(),
@@ -150,7 +166,8 @@ public sealed class ConfidentialPartitionSupervisor
         int quantum, int maxEvents, int maxInstructions, int maxStackCells, int maxDepth,
         ConfidentialRevocation[] rules,
         Func<ulong, IReadOnlyList<ConfidentialRevocationRequest>>? externalRevocations,
-        IReadOnlyList<PortableJournalEntry>? replayJournal, Action<PortableTemporalSnapshot?>? capture)
+        IReadOnlyList<PortableJournalEntry>? replayJournal, Action<PortableTemporalSnapshot?>? capture,
+        ConfidentialAuthorityCheckpoint? current)
     {
         ArgumentNullException.ThrowIfNull(capability);
         if (!ReferenceEquals(capability.Issuer, this) || !capability.Consume())
@@ -178,7 +195,7 @@ public sealed class ConfidentialPartitionSupervisor
                     throw new CryptographicException("Unknown partition grant identity.");
                 sites.Add(new(caller, grant.InstructionOrdinal, target));
             }
-            var schedule = new ConfidentialRevocationSchedule(rules, slots, protectedSlots);
+            var schedule = new ConfidentialRevocationSchedule(rules.Concat(current?.AtRoot() ?? []), slots, protectedSlots);
             if (schedule.BlocksActivation(entry, 0, false))
                 return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Revoked, null);
             int externalCount = 0, replayCursor = 0;
@@ -246,6 +263,7 @@ public sealed class ConfidentialPartitionSupervisor
             throw new CryptographicException("Unknown or consumed partition invocation.");
         if (quantum <= 0 || maxEvents <= 0 || maxInstructions <= 0 || maxStackCells <= 0 || maxDepth <= 0)
             throw new ArgumentOutOfRangeException(nameof(quantum));
+        var current = ReadAuthority();
         var slots = new Dictionary<Guid, uint>();
         var protectedSlots = package.ProtectedSlots.ToHashSet();
         uint entry = 0;
@@ -271,6 +289,15 @@ public sealed class ConfidentialPartitionSupervisor
                 uint caller = slots[grant.CallerId];
                 if (protectedSlots.Contains(caller) && !targets.Contains(caller))
                     throw new CryptographicException("Grant caller is not selected.");
+            }
+            // Eager mode must not bypass persistent policy. Validate every
+            // persisted declaration, then reject blocked selections before
+            // requesting any body policy or opening any body.
+            if (current is not null)
+            {
+                var schedule = new ConfidentialRevocationSchedule(current.AtRoot(), slots, protectedSlots);
+                if (targets.Any(slot => schedule.BlocksActivation(slot, 0, false)))
+                    throw new CryptographicException("Persistent authority prohibits eager admission.");
             }
             return targets.Select(slot =>
             {
