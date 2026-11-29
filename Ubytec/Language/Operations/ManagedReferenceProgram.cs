@@ -326,9 +326,6 @@ internal sealed class ManagedReferenceProgram
         internal PortableActivationId LiveActivation => Activation
             ?? throw Invalid("Activation has not entered.");
         internal readonly Dictionary<Id, EntityAccess> Rights = [];
-        internal readonly Dictionary<int, Id> Owned = [];
-        internal readonly List<int> Regions = [];
-        internal readonly List<PortableScopeInstanceId> ScopeInstances = [];
         internal EntityEvaluation<Id, CellValue> Evaluator = null!;
         internal EntityEvaluation<Id, CellValue>.Continuation? Pending;
         internal Action<Operand>? Accept;
@@ -482,38 +479,35 @@ internal sealed class ManagedReferenceProgram
         // Exactly one scope transition per turn, in lexical LIFO order.
         private bool Transition(PortableTurnKey key, Frame frame, IReadOnlyList<int> target)
         {
-            var transition = RuntimeScopePath.Next(frame.Regions, target);
-            if (transition.Change == RuntimeScopeChange.Leave)
-            {
-                int level = frame.Regions.Count - 1;
-                int region = transition.Region;
-                coordinator.LeaveScope(key, frame.ScopeInstances[level]);
-                foreach (int index in frame.Owned.Keys.Where(index => frame.Plan.BindingRegions[index][^1] == region).ToArray())
-                {
-                    Id id = frame.Owned[index];
-                    frame.Owned.Remove(index);
-                    frame.Rights.Remove(id);
-                    live.Remove(id);
-                    storage.Retire(id);
-                }
-                frame.ScopeInstances.RemoveAt(level);
-                frame.Regions.RemoveAt(level);
-                return true;
-            }
+            var transition = frame.ScopeStack.Next(target);
             if (transition.Change == RuntimeScopeChange.None) return false;
-            int next = transition.Region;
-            var instance = coordinator.EnterScope(key, frame.LiveActivation);
-            frame.ScopeInstances.Add(instance);
-            frame.Regions.Add(next);
-            for (int i = 0; i < frame.Plan.Bindings.Length; i++)
-            {
-                if (frame.Plan.BindingRegions[i][^1] != next) continue;
-                Id id = coordinator.Identity.ResolveScopedBindingIdentity(instance, checked((uint)i));
-                frame.Owned.Add(i, id);
-                live.Add(id);
-                storage.Declare(id, frame.Plan.Contents[i], frame.Plan.Bindings[i].ReadOnly);
-                frame.Rights.Add(id, EntityAccess.Read | EntityAccess.Write);
-            }
+            frame.ScopeStack.Commit(transition,
+                _ => coordinator.EnterScope(key, frame.LiveActivation),
+                (_, instance) =>
+                {
+                    coordinator.LeaveScope(key, instance);
+                    foreach (int index in frame.Owned.Where(pair => pair.Value.Scope == instance)
+                        .Select(pair => pair.Key).ToArray())
+                    {
+                        Id id = frame.Owned[index];
+                        frame.Owned.Remove(index);
+                        frame.Rights.Remove(id);
+                        live.Remove(id);
+                        storage.Retire(id);
+                    }
+                },
+                (region, instance) =>
+                {
+                    for (int i = 0; i < frame.Plan.Bindings.Length; i++)
+                    {
+                        if (frame.Plan.BindingRegions[i][^1] != region) continue;
+                        Id id = coordinator.Identity.ResolveScopedBindingIdentity(instance, checked((uint)i));
+                        frame.Owned.Add(i, id);
+                        live.Add(id);
+                        storage.Declare(id, frame.Plan.Contents[i], frame.Plan.Bindings[i].ReadOnly);
+                        frame.Rights.Add(id, EntityAccess.Read | EntityAccess.Write);
+                    }
+                });
             return true;
         }
 

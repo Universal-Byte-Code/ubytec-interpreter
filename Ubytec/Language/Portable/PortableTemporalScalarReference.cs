@@ -36,9 +36,6 @@ public static class PortableTemporalScalarReference
         internal BindingBank? Bindings;
         internal IReadOnlyList<Operand>? Arguments = arguments;
         internal uint?[] Slots = new uint?[plan.CallableSlots];
-        internal readonly Dictionary<int, PortableScopedBindingInstanceId> Owned = new();
-        internal readonly List<int> Regions = [];
-        internal readonly List<PortableScopeInstanceId> Scopes = [];
         internal int? Reenter;
         internal bool Returning;
         internal Operand? Returned;
@@ -52,34 +49,27 @@ public static class PortableTemporalScalarReference
                 Bindings.Set(key, RuntimeCellOperand.Typed(Plan.Bindings[index], RuntimeCellOperand.Bits(args[index])));
         }
 
-        internal void EnterScope(PortableTemporalCoordinator coordinator, PortableTurnKey turn, int region)
+        internal void CommitScope(PortableTemporalCoordinator coordinator, PortableTurnKey turn, RuntimeScopeStep step)
         {
-            var scope = coordinator.EnterScope(turn, Activation!.Value);
-            Regions.Add(region);
-            Scopes.Add(scope);
-            for (int i = 0; i < Plan.Bindings.Length; i++)
-                if (Plan.Lexical.Owner(i)[^1] == region)
+            ScopeStack.Commit(step,
+                _ => coordinator.EnterScope(turn, Activation!.Value),
+                (region, scope) =>
                 {
-                    var id = coordinator.Identity.ResolveScopedBindingIdentity(scope, checked((uint)i));
-                    Declare(i, id);
-                }
-            if (region == -1) Arguments = null;
-        }
-
-        internal void LeaveScope(PortableTemporalCoordinator coordinator, PortableTurnKey turn, int region)
-        {
-            if (Regions.Count == 0 || Regions[^1] != region)
-                throw new InvalidOperationException("Non-LIFO lexical retirement.");
-            var scope = Scopes[^1];
-            coordinator.LeaveScope(turn, scope);
-            foreach (int index in Owned.Where(pair => pair.Value.Scope == scope).Select(pair => pair.Key).ToArray())
-            {
-                Bindings!.Remove(Owned[index]);
-                Owned.Remove(index);
-            }
-            Scopes.RemoveAt(Scopes.Count - 1);
-            Regions.RemoveAt(Regions.Count - 1);
-            if (Reenter == region) Reenter = null;
+                    coordinator.LeaveScope(turn, scope);
+                    foreach (int index in Owned.Where(pair => pair.Value.Scope == scope).Select(pair => pair.Key).ToArray())
+                    {
+                        Bindings!.Remove(Owned[index]);
+                        Owned.Remove(index);
+                    }
+                    if (Reenter == region) Reenter = null;
+                },
+                (region, scope) =>
+                {
+                    for (int i = 0; i < Plan.Bindings.Length; i++)
+                        if (Plan.Lexical.Owner(i)[^1] == region)
+                            Declare(i, coordinator.Identity.ResolveScopedBindingIdentity(scope, checked((uint)i)));
+                    if (region == -1) Arguments = null;
+                });
         }
 
         internal void AdmitBindings()
@@ -162,9 +152,7 @@ public static class PortableTemporalScalarReference
             bool closing = state.AbortPending || frame.Returning || frame.Pc == plan.Code.Length;
             IReadOnlyList<int> target = closing ? Array.Empty<int>() : lexical.Regions[frame.Pc];
             if (frame.Arguments is not null && !state.AbortPending) target = new[] { -1 };
-            var step = !closing && frame.Reenter is int region && frame.Regions.Contains(region)
-                ? new RuntimeScopeStep(RuntimeScopeChange.Leave, frame.Regions[^1])
-                : RuntimeScopePath.Next(frame.Regions, target);
+            var step = frame.ScopeStack.Next(target, closing ? null : frame.Reenter);
             if (step.Change != RuntimeScopeChange.None)
                 return new(step.Change == RuntimeScopeChange.Enter ? PortableScalarBoundaryKind.ScopeEnter :
                     PortableScalarBoundaryKind.ScopeLeave, frame.Pc, state.Fuel, null, null, null, null, Scope: step);
@@ -574,11 +562,8 @@ public static class PortableTemporalScalarReference
                             published = publication.PublishScalar(entry, data);
                             break;
                         case PortableScalarBoundaryKind.ScopeEnter:
-                            frame.EnterScope(coordinator, key, next.Scope.Region);
-                            published = coordinator.Events[^1];
-                            break;
                         case PortableScalarBoundaryKind.ScopeLeave:
-                            frame.LeaveScope(coordinator, key, next.Scope.Region);
+                            frame.CommitScope(coordinator, key, next.Scope);
                             published = coordinator.Events[^1];
                             break;
                         case PortableScalarBoundaryKind.Return:

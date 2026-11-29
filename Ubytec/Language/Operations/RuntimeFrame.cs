@@ -12,6 +12,8 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan) where TOperand
     internal int Pc;
     internal PortableActivationId? Activation;
     internal readonly RuntimeReturnContinuation<TOperand> ReturnContinuation = new();
+    internal readonly RuntimeScopeStack ScopeStack = new();
+    internal readonly Dictionary<int, PortableScopedBindingInstanceId> Owned = [];
 }
 
 /// <summary>One suspended call per activation. The adapter validates the result

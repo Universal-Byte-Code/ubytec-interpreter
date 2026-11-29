@@ -15,8 +15,7 @@ public static class PortableNativeActivationTrace
 {
     private sealed record Frame(PortableLifecycleEvent Entry, ulong Rsp)
     {
-        internal List<int> Regions { get; } = [];
-        internal List<PortableScopeInstanceId> Scopes { get; } = [];
+        internal RuntimeScopeStack ScopeStack { get; } = new();
     }
 
     public static PortableNativeTraceResult Consume(ReadOnlySpan<byte> ubcm, PortableExecutionProfile profile,
@@ -35,22 +34,15 @@ public static class PortableNativeActivationTrace
         var stack = new Stack<Frame>();
         void Transition(Frame frame, IReadOnlyList<int> target, int? reenter = null)
         {
-            foreach (var step in RuntimeScopePath.Plan(frame.Regions, target, reenter))
-            {
-                if (step.Change == RuntimeScopeChange.Leave)
-                {
-                    publication.Publish(identity.LeaveObservedScope(frame.Scopes[^1], step.Region));
-                    frame.Scopes.RemoveAt(frame.Scopes.Count - 1);
-                    frame.Regions.RemoveAt(frame.Regions.Count - 1);
-                }
-                else
-                {
-                    var entry = identity.EnterObservedScope(frame.Entry.Activation, step.Region);
-                    publication.Publish(entry);
-                    frame.Scopes.Add(entry.Scope);
-                    frame.Regions.Add(step.Region);
-                }
-            }
+            foreach (var step in frame.ScopeStack.Plan(target, reenter))
+                frame.ScopeStack.Commit(step,
+                    region =>
+                    {
+                        var entry = identity.EnterObservedScope(frame.Entry.Activation, region);
+                        publication.Publish(entry);
+                        return entry.Scope;
+                    },
+                    (region, scope) => publication.Publish(identity.LeaveObservedScope(scope, region)));
         }
         bool terminal = false;
         int? exit = null;

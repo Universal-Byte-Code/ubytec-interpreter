@@ -1,3 +1,5 @@
+using Ubytec.Language.Portable;
+
 namespace Ubytec.Language.Operations;
 
 /// <summary>A lexical region is a static template, not a dynamic scope identity.
@@ -27,9 +29,9 @@ internal static class RuntimeScopePath
         return common;
     }
 
-    internal static RuntimeScopeStep Next(IReadOnlyList<int> current, IReadOnlyList<int> target)
+    internal static RuntimeScopeStep Next(IReadOnlyList<int> current, IReadOnlyList<int> target, int? reenter = null)
     {
-        int common = CommonDepth(current, target);
+        int common = RetainedDepth(current, target, reenter);
         if (current.Count > common) return new(RuntimeScopeChange.Leave, current[^1]);
         if (target.Count > common) return new(RuntimeScopeChange.Enter, target[common]);
         return default;
@@ -44,5 +46,41 @@ internal static class RuntimeScopePath
         for (int i = retained; i < target.Count; i++)
             steps.Add(new(RuntimeScopeChange.Enter, target[i]));
         return steps.ToArray();
+    }
+}
+
+/// <summary>One activation's live lexical frontier. Scope identity and region
+/// are paired, never independently mutated by adapters. Planning is read-only;
+/// only commit invokes the identity publisher and storage lifetime callbacks.</summary>
+internal sealed class RuntimeScopeStack
+{
+    private readonly List<(int Region, PortableScopeInstanceId Identity)> live = [];
+    internal int Count => live.Count;
+    private int[] Path() => live.Select(scope => scope.Region).ToArray();
+
+    internal RuntimeScopeStep Next(IReadOnlyList<int> target, int? reenter = null) =>
+        RuntimeScopePath.Next(Path(), target, reenter);
+
+    internal RuntimeScopeStep[] Plan(IReadOnlyList<int> target, int? reenter = null) =>
+        RuntimeScopePath.Plan(Path(), target, reenter);
+
+    internal void Commit(RuntimeScopeStep step, Func<int, PortableScopeInstanceId> admit,
+        Action<int, PortableScopeInstanceId> retire, Action<int, PortableScopeInstanceId>? declared = null)
+    {
+        if (step.Change == RuntimeScopeChange.None) return;
+        if (step.Change == RuntimeScopeChange.Leave)
+        {
+            if (live.Count == 0 || live[^1].Region != step.Region)
+                throw new InvalidOperationException("Non-LIFO lexical retirement.");
+            var scope = live[^1];
+            retire(scope.Region, scope.Identity);
+            live.RemoveAt(live.Count - 1);
+            return;
+        }
+        if (step.Change != RuntimeScopeChange.Enter || live.Any(scope => scope.Region == step.Region))
+            throw new InvalidOperationException("Invalid lexical admission.");
+        var identity = admit(step.Region);
+        live.Add((step.Region, identity));
+        declared?.Invoke(step.Region, identity);
     }
 }

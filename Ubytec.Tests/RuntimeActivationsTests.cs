@@ -132,6 +132,41 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void LiveScopeFrontierSeparatesPlanningFromCommitAndReentry()
+    {
+        var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new Ubytec.Language.Portable.PortableActivationId(context, 1);
+        var scopes = new RuntimeScopeStack();
+        ulong ordinal = 0;
+        var retired = new List<ulong>();
+        Ubytec.Language.Portable.PortableScopeInstanceId Admit(int _) => new(activation, ++ordinal);
+        void Retire(int _, Ubytec.Language.Portable.PortableScopeInstanceId scope) => retired.Add(scope.Ordinal);
+
+        int[] path = [-1, 10, 20];
+        var steps = scopes.Plan(path);
+        Assert.Equal(0, scopes.Count);
+        Assert.Equal(0UL, ordinal);
+        foreach (var step in steps) scopes.Commit(step, Admit, Retire);
+        Assert.Equal(3, scopes.Count);
+        Assert.Equal(3UL, ordinal);
+        var reentry = scopes.Plan(path, 10);
+        Assert.Equal(new[] { 20, 10, 10, 20 }, reentry.Select(step => step.Region));
+        Assert.Throws<InvalidOperationException>(() =>
+            scopes.Commit(new(RuntimeScopeChange.Leave, 10), Admit, Retire));
+        Assert.Throws<InvalidOperationException>(() =>
+            scopes.Commit(reentry[0], Admit, (_, _) => throw new InvalidOperationException()));
+        Assert.Equal(3, scopes.Count);
+        Assert.Empty(retired);
+        foreach (var step in reentry) scopes.Commit(step, Admit, Retire);
+        Assert.Equal(new ulong[] { 3, 2 }, retired);
+        Assert.Equal(5UL, ordinal);
+        Assert.Equal(RuntimeScopeChange.None, scopes.Next(path).Change);
+        foreach (var step in scopes.Plan([])) scopes.Commit(step, Admit, Retire);
+        Assert.Equal(new ulong[] { 3, 2, 5, 4, 1 }, retired);
+        Assert.Equal(0, scopes.Count);
+    }
+
+    [Fact]
     public void RetirementObservationPrecedesRemovalAndContinuation()
     {
         var frames = new RuntimeActivations<object>();
