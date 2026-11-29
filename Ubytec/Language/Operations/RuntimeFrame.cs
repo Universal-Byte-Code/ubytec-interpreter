@@ -2,6 +2,16 @@ using Ubytec.Language.Portable;
 
 namespace Ubytec.Language.Operations;
 
+/// <summary>Optional commit-owned evaluation storage. Snapshot produces a
+/// private turn workspace, never an alias of live storage.</summary>
+internal interface IRuntimeStackBacking<T> where T : class
+{
+    int Count { get; }
+    List<T> Snapshot();
+    void Replace(IReadOnlyList<T> values);
+    void Append(T value);
+}
+
 /// <summary>State common to every admitted managed activation. Backend-specific
 /// storage and continuations are separate from the program counter and operand
 /// stack. An unentered frame is a pending call, not a live identity.</summary>
@@ -9,6 +19,27 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
 {
     internal readonly TPlan Plan = plan;
     internal List<TOperand> Stack = [];
+    private IRuntimeStackBacking<TOperand>? stackBacking;
+
+    internal void AttachStackBacking(IRuntimeStackBacking<TOperand> backing)
+    {
+        ArgumentNullException.ThrowIfNull(backing);
+        if (stackBacking is not null || Stack.Count != 0 || backing.Count != 0)
+            throw new InvalidOperationException("Stack backing requires a fresh empty activation.");
+        stackBacking = backing;
+    }
+
+    internal void ReserveStack(int count, int limit)
+    {
+        if (count < 0 || count > limit - (stackBacking?.Count ?? Stack.Count))
+            throw new InvalidOperationException("Evaluation stack limit.");
+    }
+
+    internal void AppendStack(TOperand value)
+    {
+        if (stackBacking is null) Stack.Add(value);
+        else stackBacking.Append(value);
+    }
     internal int Pc;
     internal PortableActivationId? Activation;
     internal readonly RuntimeReturnContinuation<TOperand> ReturnContinuation = new();
@@ -35,13 +66,19 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
     internal RuntimeInstructionWorkspace<TOperand> OpenWorkspace()
     {
         RequireExecutable();
-        return new(Stack, this, Pc);
+        return new(stackBacking?.Snapshot() ?? Stack, this, Pc);
     }
 
     internal void CommitWorkspace(RuntimePreparedFrame<TOperand> prepared)
     {
         RequireExecutable();
-        Stack = prepared.Take(this, Pc);
+        var values = prepared.Take(this, Pc);
+        if (stackBacking is null) Stack = values;
+        else
+        {
+            stackBacking.Replace(values);
+            values.Clear();
+        }
         Pc = prepared.NextPc;
     }
 

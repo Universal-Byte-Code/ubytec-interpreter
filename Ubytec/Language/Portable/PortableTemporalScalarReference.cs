@@ -35,6 +35,7 @@ public static class PortableTemporalScalarReference
         internal PortableLoadedInstanceId? ResidentInstance;
         internal BindingBank? Bindings;
         internal ConfidentialBindingStorage? NativeBindings;
+        internal ConfidentialStackStorage? NativeStack;
         internal uint?[] Slots = new uint?[plan.CallableSlots];
         internal int? Reenter;
 
@@ -70,17 +71,24 @@ public static class PortableTemporalScalarReference
                 });
         }
 
-        internal void AdmitBindings()
+        internal void AdmitBindings(int maxStackCells)
         {
             if (Activation is null || Bindings is not null)
                 throw new InvalidOperationException("Invalid binding admission.");
-            if (Plan.ResidentCode is { } resident && Plan.Runtime.Bindings.Length != 0)
-                NativeBindings = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Length, resident.Memory);
+            if (Plan.ResidentCode is { } resident)
+            {
+                if (Plan.Runtime.Bindings.Length != 0)
+                    NativeBindings = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Length, resident.Memory);
+                NativeStack = new ConfidentialStackStorage(maxStackCells, resident.Memory);
+                AttachStackBacking(NativeStack);
+            }
             Bindings = new BindingBank(NativeBindings);
         }
 
-        internal void DisposeBindings()
+        internal void DisposePrivateStorage()
         {
+            NativeStack?.Dispose();
+            NativeStack = null;
             NativeBindings?.Dispose();
             NativeBindings = null;
         }
@@ -603,7 +611,7 @@ public static class PortableTemporalScalarReference
         void RetireFrame(Frame frame, bool aborted, PortableScalarEventData data)
         {
             publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data);
-            frame.DisposeBindings();
+            frame.DisposePrivateStorage();
             nativeFrames.Remove(frame);
             if (frame.ResidentInstance is not { } instance) return;
             uint index = frame.Plan.Runtime.FunctionIndex;
@@ -682,7 +690,7 @@ public static class PortableTemporalScalarReference
                         // Track before allocation so failed admission also erases
                         // every successfully allocated native frame in finally.
                         if (frame.Plan.ResidentCode is not null) nativeFrames.Add(frame);
-                        frame.AdmitBindings();
+                        frame.AdmitBindings(maxStackCells);
                         publication.PublishScalar(entry, data);
                     },
                     (frame, step) => frame.CommitScope(coordinator, key, step),
@@ -698,10 +706,10 @@ public static class PortableTemporalScalarReference
                             frame.Reenter = boundary.Reenter;
                     },
                     call => CreateFrame(call.Target.Runtime.FunctionIndex, call.Arguments),
-                    (caller, result) => { if (result is not null) caller.Stack.Add(result); },
+                    (caller, result) => { if (result is not null) caller.AppendStack(result); },
                     (caller, result) =>
                     {
-                        if (result is not null) CoreInstruction.Reserve(caller.Stack, 1, maxStackCells);
+                        if (result is not null) caller.ReserveStack(1, maxStackCells);
                     },
                     (frame, aborted) => RetireFrame(frame, aborted, data),
                     () => throw new InvalidOperationException("Wire faults publish at the trap boundary."),
@@ -729,7 +737,7 @@ public static class PortableTemporalScalarReference
         {
             // Failed commit aborts this entire trusted session. Do not publish a
             // successful unwind or attempt to unload still-live identities.
-            foreach (var frame in nativeFrames) frame.DisposeBindings();
+            foreach (var frame in nativeFrames) frame.DisposePrivateStorage();
             nativeFrames.Clear();
             foreach (var live in residents.Values) ForgetPlan(live.Plan);
             residents.Clear();
