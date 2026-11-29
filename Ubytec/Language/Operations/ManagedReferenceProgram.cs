@@ -247,6 +247,12 @@ internal sealed class ManagedReferenceProgram
         internal readonly Dictionary<int, Id> Owned = [];
         internal readonly List<int> Regions = [];
         internal readonly List<PortableScopeInstanceId> ScopeInstances = [];
+        internal readonly Stack<Operand> Stack = new();
+        internal int Pc;
+        internal EntityEvaluation<Id, CellValue> Evaluator = null!;
+        internal EntityEvaluation<Id, CellValue>.Continuation? Pending;
+        internal Action<Operand>? Accept;
+        internal Operand? Result;
         internal Id IdAt(int index) => Owned.TryGetValue(index, out var id)
             ? id : throw Invalid("Binding has no live scope instance.");
         internal EntityAccess Access(Id id) => Rights.GetValueOrDefault(id);
@@ -262,7 +268,7 @@ internal sealed class ManagedReferenceProgram
         private readonly EntityBindingStorage<Id, CellValue> storage;
         private int fuel;
         private readonly int maxDepth;
-        private int depth;
+        private readonly Stack<Frame> frames = new();
 
         internal Execution(ManagedReferenceProgram program, int fuel, int maxDepth)
         {
@@ -288,11 +294,44 @@ internal sealed class ManagedReferenceProgram
             CellValue result;
             try
             {
-                result = ((Operand.Value)Invoke(plan, [], null)).Content;
+                Enter(plan, [], null);
+                Operand? completed = null;
+                while (frames.TryPeek(out var frame))
+                {
+                    if (frame.Result is { } returned)
+                    {
+                        if (returned is Operand.Designation target &&
+                            (!live.Contains(target.Identity) || target.Identity.Activation == frame.Activation))
+                            throw Invalid("Cannot return a retired or activation-owned designation.");
+                        Close(frame, false);
+                        if (frames.TryPeek(out var caller))
+                            caller.Pending!.Resume(returned);
+                        else completed = returned;
+                        continue;
+                    }
+                    if (frame.Pending is { } pending)
+                    {
+                        pending.Advance();
+                        if (pending.PendingCall is { } request)
+                        {
+                            Enter(program.Find(request.Function), request.Arguments, frame);
+                            continue;
+                        }
+                        var value = pending.Result;
+                        var accept = frame.Accept!;
+                        frame.Pending = null;
+                        frame.Accept = null;
+                        accept(value);
+                        continue;
+                    }
+                    Step(frame);
+                }
+                result = ((Operand.Value)(completed ?? throw Invalid("Missing return."))).Content;
                 aborted = false;
             }
             finally
             {
+                while (frames.TryPeek(out var frame)) Close(frame, true);
                 coordinator.TerminateSource(context, aborted);
                 coordinator.Identity.Unload(loaded);
             }
@@ -343,114 +382,120 @@ internal sealed class ManagedReferenceProgram
             }
         }
 
-        internal Operand Invoke(Plan plan, IReadOnlyList<Operand> arguments, Frame? caller)
+        private void Enter(Plan plan, IReadOnlyList<Operand> arguments, Frame? caller)
         {
             Charge();
-            if (depth >= maxDepth || arguments.Count != plan.ArgumentCount)
+            if (frames.Count >= maxDepth || arguments.Count != plan.ArgumentCount)
                 throw Invalid("Invocation depth or argument count exceeds the admitted contract.");
             var frame = new Frame(coordinator.EnterSource(context, loaded, plan.FunctionIndex), plan);
-            depth++;
-            bool aborted = true;
-            try
+            frames.Push(frame);
+            Transition(frame, [-1]);
+            for (int i = 0; i < arguments.Count; i++)
             {
-                Transition(frame, [-1]);
-
-                for (int i = 0; i < arguments.Count; i++)
-                {
-                    var value = arguments[i];
-                    // Explicit passing of a designation makes a scoped loan of
-                    // the caller's existing authority to that exact target.
-                    // Reading a stored designation does not transitively grant rights.
-                    if (value is Operand.Designation designation && caller is not null)
-                        frame.Rights[designation.Identity] = caller.Access(designation.Identity);
-                    storage.Initialize(frame.IdAt(i), value);
-                }
-
-                int currentPc = 0;
-                var evaluator = new EntityEvaluation<Id, CellValue>(
-                    name => frame.IdAt(VisibleBinding(plan, name, currentPc)),
-                    id => storage.Read(id, frame.Access),
-                    (id, value) => storage.Write(id, value, frame.Access),
-                    text => ((Operand.Value)Literal(text)).Content,
-                    b => new CellValue(PrimitiveType.Bool, b ? 1 : 0),
-                    (a, b) => a == b, (a, b) => a == b,
-                    call: (name, args) => Invoke(program.Find(name), args, frame),
-                    unary: Unary, binary: Binary, truth: value => value.Bits != 0);
-
-                var stack = new Stack<Operand>();
-                for (int pc = 0; pc < plan.Body.Length;)
-                {
-                    Charge();
-                    currentPc = pc;
-                    Transition(frame, plan.Flow.Regions(pc));
-                    coordinator.AdmitSourceStatement(frame.Activation, pc);
-                    IOpCode operation = plan.Body[pc];
-                    var edge = plan.Flow[pc];
-                    if (edge.Kind == ManagedControlFlow.Kind.Branch)
-                    {
-                        var predicate = edge.Predicate is { } condition
-                            ? evaluator.Evaluate(condition) : stack.Pop();
-                        if (predicate is not Operand.Value value)
-                            throw Invalid("Predicate requires an ordinary value.");
-                        pc = value.Content.Bits != 0 ? pc + 1 : edge.Target;
-                        continue;
-                    }
-                    if (edge.Kind == ManagedControlFlow.Kind.Jump)
-                    {
-                        pc = edge.Target;
-                        continue;
-                    }
-                    pc++;
-                    switch (operation)
-                    {
-                        case VAR declaration:
-                        {
-                            int index = BindingIndex(plan, declaration.Variable.Name);
-                            Operand value = declaration.Expression is { } expr
-                                ? evaluator.Evaluate(expr) : Initial(plan, index, declaration);
-                            storage.Initialize(frame.IdAt(index), value);
-                            break;
-                        }
-                        case StackOperations.POP { Expression: { } expression }:
-                            _ = evaluator.Evaluate(expression);
-                            break;
-                        case StackOperations.PUSH { Expression: { } pushed }:
-                            stack.Push(evaluator.Evaluate(pushed));
-                            break;
-                        case MemoryOperations.LOAD load:
-                            stack.Push(evaluator.Load(evaluator.Evaluate(MemoryOperations.DesignationOperand(
-                                load.VariableName, load.AccessType, load.TargetExpression))));
-                            break;
-                        case MemoryOperations.STORE store:
-                            _ = evaluator.Store(evaluator.Evaluate(MemoryOperations.DesignationOperand(
-                                store.VariableName, store.AccessType, store.TargetExpression)), stack.Pop());
-                            break;
-                        case RETURN ret:
-                        {
-                            var result = ret.Expression is { } returned
-                                ? evaluator.Evaluate(returned) : stack.Pop();
-                            if (result is Operand.Designation target &&
-                                (!live.Contains(target.Identity) || target.Identity.Activation == frame.Activation))
-                                throw Invalid("Cannot return a retired or activation-owned designation.");
-                            // A returned designation transfers identity, not authority.
-                            aborted = false;
-                            return result;
-                        }
-                        case LOOP or END or NOP:
-                            break;
-                        default:
-                            throw Invalid("Unadmitted instruction.");
-                    }
-                }
-                throw Invalid("Missing return.");
+                var value = arguments[i];
+                if (value is Operand.Designation designation && caller is not null)
+                    frame.Rights[designation.Identity] = caller.Access(designation.Identity);
+                storage.Initialize(frame.IdAt(i), value);
             }
-            finally
+            frame.Evaluator = new EntityEvaluation<Id, CellValue>(
+                name => frame.IdAt(VisibleBinding(plan, name, frame.Pc)),
+                id => storage.Read(id, frame.Access),
+                (id, value) => storage.Write(id, value, frame.Access),
+                text => ((Operand.Value)Literal(text)).Content,
+                b => new CellValue(PrimitiveType.Bool, b ? 1 : 0),
+                (a, b) => a == b, (a, b) => a == b,
+                unary: Unary, binary: Binary, truth: value => value.Bits != 0);
+        }
+
+        private void Close(Frame frame, bool aborted)
+        {
+            Transition(frame, []);
+            coordinator.LeaveSource(frame.Activation, aborted);
+            frames.Pop();
+        }
+
+        private static void Begin(Frame frame, ScalarExpressionFragment expression, Action<Operand> accept)
+        {
+            frame.Pending = frame.Evaluator.Begin(expression);
+            frame.Accept = accept;
+        }
+
+        private void Step(Frame frame)
+        {
+            var plan = frame.Plan;
+            int pc = frame.Pc;
+            if (pc >= plan.Body.Length) throw Invalid("Missing return.");
+            Charge();
+            Transition(frame, plan.Flow.Regions(pc));
+            coordinator.AdmitSourceStatement(frame.Activation, pc);
+            IOpCode operation = plan.Body[pc];
+            var edge = plan.Flow[pc];
+            void Advance() => frame.Pc = pc + 1;
+            void Branch(Operand predicate)
             {
-                Transition(frame, []);
-                coordinator.LeaveSource(frame.Activation, aborted);
-                depth--;
+                if (predicate is not Operand.Value value)
+                    throw Invalid("Predicate requires an ordinary value.");
+                frame.Pc = value.Content.Bits != 0 ? pc + 1 : edge.Target;
+            }
+            if (edge.Kind == ManagedControlFlow.Kind.Branch)
+            {
+                if (edge.Predicate is { } condition) Begin(frame, condition, Branch);
+                else Branch(frame.Stack.Pop());
+                return;
+            }
+            if (edge.Kind == ManagedControlFlow.Kind.Jump)
+            {
+                frame.Pc = edge.Target;
+                return;
+            }
+            switch (operation)
+            {
+                case VAR declaration:
+                {
+                    int index = BindingIndex(plan, declaration.Variable.Name);
+                    void Initialize(Operand value)
+                    {
+                        storage.Initialize(frame.IdAt(index), value);
+                        Advance();
+                    }
+                    if (declaration.Expression is { } expr) Begin(frame, expr, Initialize);
+                    else Initialize(Initial(plan, index, declaration));
+                    break;
+                }
+                case StackOperations.POP { Expression: { } expression }:
+                    Begin(frame, expression, _ => Advance());
+                    break;
+                case StackOperations.PUSH { Expression: { } pushed }:
+                    Begin(frame, pushed, value => { frame.Stack.Push(value); Advance(); });
+                    break;
+                case MemoryOperations.LOAD load:
+                    Begin(frame, MemoryOperations.DesignationOperand(load.VariableName, load.AccessType,
+                        load.TargetExpression), target =>
+                    {
+                        frame.Stack.Push(frame.Evaluator.Load(target));
+                        Advance();
+                    });
+                    break;
+                case MemoryOperations.STORE store:
+                    Begin(frame, MemoryOperations.DesignationOperand(store.VariableName, store.AccessType,
+                        store.TargetExpression), target =>
+                    {
+                        _ = frame.Evaluator.Store(target, frame.Stack.Pop());
+                        Advance();
+                    });
+                    break;
+                case RETURN ret:
+                    if (ret.Expression is { } returned) Begin(frame, returned, value => frame.Result = value);
+                    else frame.Result = frame.Stack.Pop();
+                    break;
+                case LOOP or END or NOP:
+                    Advance();
+                    break;
+                default:
+                    throw Invalid("Unadmitted instruction.");
             }
         }
+
     }
 
     private static SyntaxException Invalid(string message) => new(0xBAD08C, message);

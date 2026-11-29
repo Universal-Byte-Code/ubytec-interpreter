@@ -258,3 +258,11 @@ parallel preparation and cross-context effects remain to be unified.
 Expression evaluation now has an explicit continuation with an operand stack,
 pending operations and a call request/result boundary. The synchronous adapter
 uses the same continuation; no expression evaluation semantics are duplicated.
+
+Managed source invocation now uses an explicit stack of activation frames.
+Each frame holds its statement position, evaluation stack, pending expression
+continuation and result consumer. A call suspends that frame; a callee return
+resumes the pending expression without replaying earlier operands or preparing
+a mutation destination again. All exits unwind scope and activation lifetimes.
+The driver is still synchronous and single-context; continuations do not yet
+constitute portable instructions or independently scheduled quantum steps.

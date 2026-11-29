@@ -39,6 +39,31 @@ public class EntityEvaluationTests
     }
 
     [Fact]
+    public void ContinuationSuspendsAndResumesWithoutReplayingPreparedTarget()
+    {
+        var env = new Environment();
+        var evaluator = env.Evaluator;
+        const string source = "@ref = Pick()";
+        var pending = evaluator.Begin(ScalarExpressions.Parse(
+            [new SyntaxToken(source, 1, 0, source.Length, [])]));
+        pending.Advance();
+        Assert.Equal("Pick", pending.PendingCall!.Function);
+        Assert.Equal(new[] { 2 }, env.Reads);
+        Assert.Empty(env.Writes);
+        Assert.Equal(0, env.Calls);
+        Assert.Throws<SyntaxException>(() => pending.Advance());
+        env.Cells[2] = new Operand.Designation(3);
+        pending.Resume(new Operand.Value(73));
+        pending.Advance();
+        Assert.True(pending.Complete);
+        Assert.Equal(new Operand.Value(73), pending.Result);
+        Assert.Equal(new Operand.Value(73), env.Cells[1]);
+        Assert.Equal(new Operand.Value(42), env.Cells[3]);
+        Assert.Equal(new[] { 2 }, env.Reads);
+        Assert.Throws<SyntaxException>(() => pending.Resume(new Operand.Value(1)));
+    }
+
+    [Fact]
     public void EvaluationCanProduceAnotherDesignation()
     {
         var env = new Environment();

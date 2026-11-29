@@ -213,6 +213,42 @@ public class ManagedReferenceProgramTests
     }
 
     [Fact]
+    public void SuspendedExpressionRetainsDestinationAndEffectsAcrossCalls()
+    {
+        var program = Compile("""
+            t_int64 x 10
+            t_int64 y 20
+            t_int64& ref = x
+            @ref = Redirect(ref, y) + 2
+            return @x * 100 + @y
+            """, """
+            func Redirect(t_int64&& slot, t_int64& target) -> t_int64
+            {
+                @slot = @target
+                return 40
+            }
+            """);
+        Assert.Equal(4220, program.Run().Bits);
+    }
+
+    [Fact]
+    public void ResumableCallsDoNotRepeatEarlierOperands()
+    {
+        var program = Compile("""
+            t_int64 x 1
+            t_int64 result = Bump(x) * 10 + Bump(x)
+            return @result * 10 + @x
+            """, """
+            func Bump(t_int64& target) -> t_int64
+            {
+                ++@target
+                return @@target
+            }
+            """);
+        Assert.Equal(233, program.Run().Bits);
+    }
+
+    [Fact]
     public void NestedCallsPublishScopesBeforeReturningToCaller()
     {
         var program = Compile("t_int64 x 42\nreturn ReadTarget(x)", """
