@@ -261,12 +261,28 @@
                     "match": "\\b(?i)(try|catch|throw|finally|halt|assert|try_finally|log_error)\\b"
                 },
                 {
+                    "name": "keyword.vector.ubytec",
+                    "match": "\\b(?i)(vadd|vsub|vmul|vdot|vcross|vneg|vnorm|vlerp|vmatrix_mul|vmatrix_inv|vmatrix_transpose)\\b"
+                },
+                {
+                    "name": "keyword.audio.ubytec",
+                    "match": "\\b(?i)(play_sound|stop_sound|set_volume|fft|mix_audio)\\b"
+                },
+                {
                     "name": "keyword.system.ubytec",
                     "match": "\\b(?i)(get_system_time|get_cpu_usage|get_ram_usage|log_event)\\b"
                 },
                 {
+                    "name": "keyword.ml.ubytec",
+                    "match": "\\b(?i)(tensor_add|tensor_mul|activation_func|matrix_inv|neural_predict|ml_forward_pass|ml_backward_pass|ml_optimize|ml_load_model|ml_gradient_descent)\\b"
+                },
+                {
                     "name": "keyword.power.ubytec",
                     "match": "\\b(?i)(sleep|wake|low_power_mode|battery_status|cpu_throttle)\\b"
+                },
+                {
+                    "name": "keyword.quantum.ubytec",
+                    "match": "\\b(?i)(qinit|qhadamard|qmeasure|qfourier|qgrover|qentangle|qswap|qphase|qmeasure_all)\\b"
                 }
             ]
         },

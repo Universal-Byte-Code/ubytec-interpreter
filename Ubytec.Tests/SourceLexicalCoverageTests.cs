@@ -34,35 +34,14 @@ public class SourceLexicalCoverageTests
             thread_create thread_join thread_exit lock unlock atomic_inc
             hash encrypt decrypt sign gen_random_bytes hmac verify_signature
             try catch throw finally halt assert try_finally log_error
+            vadd vsub vmul vdot vcross vneg vnorm vlerp vmatrix_mul vmatrix_inv vmatrix_transpose
+            play_sound stop_sound set_volume fft mix_audio
             get_system_time get_cpu_usage get_ram_usage log_event
+            tensor_add tensor_mul activation_func matrix_inv neural_predict ml_forward_pass ml_backward_pass ml_optimize ml_load_model ml_gradient_descent
             sleep wake low_power_mode battery_status cpu_throttle
+            qinit qhadamard qmeasure qfourier qgrover qentangle qswap qphase qmeasure_all
             """.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
         Assert.Equal(reserved.OrderBy(x => x, StringComparer.Ordinal), pending.OrderBy(x => x, StringComparer.Ordinal));
-    }
-
-    [Theory]
-    [InlineData("vadd")]
-    [InlineData("fft")]
-    [InlineData("neural_predict")]
-    [InlineData("qmeasure")]
-    public void LibraryVocabularyIsAvailableToOrdinaryCallables(string name)
-    {
-        Assert.False(OpcodeFactory.TryResolveMnemonic(name, out _));
-        string source = $$"""
-            module (name:"library-vocabulary", version:"0.1", author:"Ubytec")
-            {
-                func {{name}}() -> t_int64
-                {
-                    return 42
-                }
-                func Main() -> t_int64
-                {
-                    return {{name}}()
-                }
-            }
-            """;
-        _ = SourceCompiler.CompileSemantic(source);
-        Assert.Equal(42L, ManagedReferenceProgram.Compile(source).Run().Bits);
     }
 
     [Fact]

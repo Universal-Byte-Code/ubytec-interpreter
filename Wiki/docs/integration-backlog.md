@@ -25,7 +25,7 @@ evidence where multiple implementations exist.
   PR #55 and schema PR #15 as the stacked temporal baseline. Do not merge or
   close based only on stale historical CI. Review CLI/build/ABI from clean checkout.
 - [ ] Finish lexical reservation dispositions. SourceLexicalCoverageTests
-  explicitly classifies eight operators and 48 remaining instruction words; it is not a
+  explicitly classifies eight operators and 83 instruction words; it is not a
   promise that every reserved mnemonic belongs in the ISA.
   - Process relations: `<->`, `<-<`, `>->`. Define endpoint identities,
     direction, creation/retirement, causality, delivery and authority.
@@ -39,14 +39,14 @@ evidence where multiple implementations exist.
     nullable/aggregate semantics first.
   - Declaration words `namespace`, `using`, `new`, `is`, `as`, `this`,
     `base`, `var`: audit actual parser and type/runtime support individually.
-  - Remaining reserved mnemonic groups: allocation/memory, jumps/call aliases,
-    runtime I/O, threading, security, exceptions, system/power.
-    Decide primitive versus library versus reservation/removal.
-  - [x] Release 35 unimplemented vector/audio/ML/quantum mnemonic reservations
-    as ordinary identifiers. Their functionality is not removed: no opcode
-    was assigned. A future extension requires its own explicit semantic
-    contract, not a speculative core keyword. Callable-name regression
-    fixtures cover one representative from each group; exact-head CI pending.
+  - Reserved mnemonic groups: allocation/memory, jumps/call aliases,
+    runtime I/O, threading, security, exceptions, vector/audio/ML/system/power/
+    quantum. Retain all reserved instruction families in the ISA backlog. Define semantic
+    contracts and opcode encodings incrementally, including extension namespaces
+    where appropriate. Software fallback, native acceleration and optional
+    backend capability are implementation choices, not reasons to remove
+    an intended instruction. Do not delete reservations without an explicit
+    design decision.
 - [ ] Complete general literal and expression coverage: floating point,
   128-bit values, string/aggregate values, mixed-type rules, explicit
   conversions, unsigned/signed shifts and overflow policy. Inline return,
