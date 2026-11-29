@@ -295,7 +295,7 @@ public static class PortableX64Backend
 
         if (sites is not null && occurrences.Count != function.Instructions.Count)
             throw new InvalidDataException("Verified instruction boundaries disagree with typed decoder.");
-        var lexical = new List<(int Region, byte Op)> { (-1, 0) };
+        var lexical = scopeMarkers is null ? null : new PortableLexicalScopeLayout(function.Instructions);
         for (int index = 0; index < function.Instructions.Count; index++)
         {
             if (optimizeTailCalls &&
@@ -310,8 +310,8 @@ public static class PortableX64Backend
                 ? CompileCallable(callable, executable, functionIndex, index, localCount, bindTargets, scopes, ref dispatchBudget)
                 : CompileInstruction(function.Instructions[index], executable, functionIndex, function, scopes, frame);
             if (scopeMarkers is not null)
-                assembly = InstrumentScopeEdge(assembly, function.Instructions[index].OpCode,
-                    (uint)functionIndex, index, lexical, scopeMarkers);
+                assembly = InstrumentScopeEdge(assembly, function.Instructions,
+                    (uint)functionIndex, index, lexical!, scopeMarkers);
             if (sites is null)
                 AppendIndented(output, assembly);
             else
@@ -335,49 +335,35 @@ public static class PortableX64Backend
     // is reached only on its successful edge; an END marker is reached after
     // any shared result guard. Unmatched SWITCH comparisons do not admit
     // branch scopes. LOOP entry is also its back-edge destination.
-    private static string InstrumentScopeEdge(string assembly, byte op, uint function, int index,
-        List<(int Region, byte Op)> path, List<PortableNativeScopeMarker> markers)
+    private static string InstrumentScopeEdge(string assembly, IReadOnlyList<PortableInstruction> code,
+        uint function, int index, PortableLexicalScopeLayout layout, List<PortableNativeScopeMarker> markers)
     {
-        string Marker(int? reenter = null)
+        int[] before = layout.Before[index], after = layout.After[index];
+        string Marker(int[] path, int? reenter = null)
         {
             string label = $"..@ubytec_prov_scope_{function}_{index}_{markers.Count}";
-            markers.Add(new(function, label, Array.AsReadOnly(path.Select(p => p.Region).ToArray()), reenter));
+            markers.Add(new(function, label, Array.AsReadOnly(path), reenter));
             return label + ":\n  int3";
         }
 
-        switch (op)
+        // Placement is backend-specific; the target lexical path is not.
+        switch (code[index].OpCode)
         {
             case WHILE.OP:
-                // Native back-edges reach the condition label, before the test.
                 int newline = assembly.IndexOf('\n');
                 if (newline < 0) throw new InvalidDataException("Missing WHILE condition lowering.");
-                assembly = assembly.Insert(newline + 1, Marker() + "\n");
-                path.Add((index, op));
-                return assembly + "\n" + Marker();
+                return assembly.Insert(newline + 1, Marker(before) + "\n") + "\n" + Marker(after);
             case LOOP.OP:
-                path.Add((index, op));
-                return assembly + "\n" + Marker(index);
-            case IF.OP: case BLOCK.OP: case BRANCH.OP:
-                path.Add((index, op));
-                return assembly + "\n" + Marker();
-            case SWITCH.OP:
-                path.Add((index, op));
-                return assembly;
-            case ELSE.OP:
-                path.RemoveAt(path.Count - 1);
-                path.Add((index, op));
-                return assembly + "\n" + Marker();
-            case DEFAULT.OP when path[^1].Op == SWITCH.OP:
-                path.RemoveAt(path.Count - 1);
-                path.Add((index, op));
-                return assembly + "\n" + Marker();
+                return assembly + "\n" + Marker(after, index);
+            case IF.OP: case BLOCK.OP: case BRANCH.OP: case ELSE.OP:
+                return assembly + "\n" + Marker(after);
+            case DEFAULT.OP when !before.SequenceEqual(after):
+                return assembly + "\n" + Marker(after);
             case END.OP:
-                byte closed = path[^1].Op;
-                path.RemoveAt(path.Count - 1);
-                // Successful BRANCH jumps over the remaining comparisons.
-                // The unmatched comparison reaches this label without having
-                // entered its branch. The common SWITCH exit owns retirement.
-                return closed == BRANCH.OP ? assembly : assembly + "\n" + Marker();
+                // A matched BRANCH jumps over remaining comparisons; an
+                // unmatched comparison reaches its END without admitting it.
+                // Retirement occurs at the common SWITCH exit.
+                return code[before[^1]].OpCode == BRANCH.OP ? assembly : assembly + "\n" + Marker(after);
             default:
                 return assembly;
         }

@@ -470,56 +470,12 @@ public static class PortableTemporalScalarReference
 
     private static LexicalScopes AnalyzeLexicalScopes(Plan plan)
     {
-        var regions = new int[plan.Code.Length][];
+        var layout = new PortableLexicalScopeLayout(plan.Code);
         var declarations = Enumerable.Repeat(-1, plan.Bindings.Length).ToArray();
-        var reentries = new int?[plan.Code.Length];
-        var scopes = new Stack<(int Start, int Region)>();
-
         for (int pc = 0; pc < plan.Code.Length; pc++)
-        {
-            regions[pc] = [-1, .. scopes.Reverse().Select(scope => scope.Region)];
-            var instruction = plan.Code[pc];
-            if (instruction is PortableVariableInstruction variable)
+            if (plan.Code[pc] is PortableVariableInstruction variable)
                 declarations[checked((int)variable.BindingIndex)] = pc;
-
-            switch (instruction.OpCode)
-            {
-                case IF.OP: case WHILE.OP: case LOOP.OP: case BLOCK.OP:
-                case SWITCH.OP: case BRANCH.OP:
-                    scopes.Push((pc, pc));
-                    break;
-                case ELSE.OP:
-                {
-                    var scope = scopes.Pop();
-                    scopes.Push((scope.Start, pc));
-                    break;
-                }
-                case DEFAULT.OP when scopes.TryPeek(out var selection) &&
-                    plan.Code[selection.Start].OpCode == SWITCH.OP:
-                    scopes.Pop();
-                    scopes.Push((selection.Start, pc));
-                    break;
-                case END.OP:
-                {
-                    var scope = scopes.Pop();
-                    if (plan.Code[scope.Start].OpCode == LOOP.OP)
-                        reentries[pc] = scope.Region;
-                    break;
-                }
-                case CONTINUE.OP:
-                {
-                    // LOOP jumps directly to its body; WHILE goes to the
-                    // condition outside its body, so its ordinary path exits.
-                    var transfer = (PortableControlTransferInstruction)instruction;
-                    var owner = scopes.Where(scope => plan.Code[scope.Start].OpCode is LOOP.OP or WHILE.OP)
-                        .ElementAt(checked((int)transfer.TargetOrdinal));
-                    if (plan.Code[owner.Start].OpCode == LOOP.OP)
-                        reentries[pc] = owner.Region;
-                    break;
-                }
-            }
-        }
-        return new(regions, declarations, plan.Targets, reentries);
+        return new(layout.Before, declarations, plan.Targets, layout.Reentries);
     }
 
     private static CoreInstruction? LowerCore(PortableInstruction instruction, int target,

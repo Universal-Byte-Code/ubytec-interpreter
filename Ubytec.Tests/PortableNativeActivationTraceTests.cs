@@ -2,6 +2,7 @@ using System.Diagnostics;
 using Ubytec.Language.AST;
 using Ubytec.Language.Portable;
 using Xunit;
+using static Ubytec.Language.Operations.CoreOperations;
 
 namespace Ubytec.Tests;
 
@@ -168,6 +169,79 @@ public sealed class PortableNativeActivationTraceTests
             Assert.Equal(3, iterations.Select(e => e.Scope).Distinct().Count());
             for (int i = 0; i < iterations.Length; i += 2)
                 Assert.Equal(iterations[i].Scope, iterations[i + 1].Scope);
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Theory]
+    [InlineData("push 1\nswitch 7\nbranch 1\nloop\nbreak 7\nend\nend\nend\npush 42\nreturn", 42, false)]
+    [InlineData("t_int64 n 3\nloop\nload n\ndec\ndup\nstore n\nif\nloop\ncontinue\nend\nend\nbreak\nend\npush 42\nreturn", 42, true)]
+    [InlineData("push 2\nswitch\nbranch 2\npush 3\nswitch\nbranch 1\npush 7\nend\ndefault\npush 42\nend\nend\ndefault\npush 99\nend\nreturn", 42, false)]
+    [InlineData("push 9\nswitch\nbranch 2\npush 7\nend\ndefault\npush 1\nswitch\nbranch 1\npush 42\nend\ndefault\npush 99\nend\nend\nreturn", 42, false)]
+    [InlineData("push 42\npush 9\nswitch\nbranch 1\nnop\nend\nend\nreturn", 42, false)]
+    [InlineData("default\nreturn", 1, false)]
+    [InlineData("t_int64 n 3\nwhile @n > 0\nload n\ndec\nstore n\ncontinue\nend\npush 42\nreturn", 42, false)]
+    [InlineData("t_int64 n 0\nwhile @n > 0\ntrap\nend\npush 42\nreturn", 42, false)]
+    public void NativeControlEdgesMatchManagedScopeLifetimes(string body, int result, bool outerContinue)
+    {
+        if (!OperatingSystem.IsLinux() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
+            != System.Runtime.InteropServices.Architecture.X64) return;
+        var source = SourceCompiler.Compile($"""
+            module (name:"scope-edges", version:"0.1", author:"Ubytec")
+            {
+                func Main() -> t_int64
+                {
+                    {{body}}
+                }
+            }
+            """, emitProcessEntryPoint: false);
+        byte[] bytes = PortableModuleFormat.Encode(source.Module, contractManifest: null,
+            includeIndexedExecutable: true, portableContracts: source.PortableContracts,
+            executionProfile: PortableExecutionProfile.DirectOnly);
+        if (outerContinue)
+        {
+            // The wire encodes target ordinals, not source label names.
+            var module = PortableBinaryCodec.Decode(bytes);
+            var executable = module.Executable!;
+            var functions = executable.Functions.ToArray();
+            Assert.Single(functions[0].Instructions.OfType<PortableControlTransferInstruction>()
+                .Where(i => i.Operation == CONTINUE.OP));
+            functions[0] = functions[0] with
+            {
+                Instructions = functions[0].Instructions.Select(i =>
+                    i is PortableControlTransferInstruction { Operation: CONTINUE.OP } transfer
+                        ? transfer with { TargetOrdinal = 1 } : i).ToArray()
+            };
+            bytes = PortableBinaryCodec.Encode(module with { Executable = executable with { Functions = functions } });
+        }
+
+        var managed = PortableTemporalScalarReference.Run(bytes, [0], quantum: 2, maxEvents: 512);
+        Assert.Equal((ulong)result, Assert.Single(managed.Results));
+        var native = PortableX64Backend.CompileWithProvenance(bytes, traceActivations: true);
+        string dir = Path.Combine(Path.GetTempPath(), "ubytec-control-scope-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(dir);
+        try
+        {
+            string asm = Path.Combine(dir, "test.asm"), obj = Path.Combine(dir, "test.o");
+            string exe = Path.Combine(dir, "test"), observer = Path.Combine(dir, "observer");
+            File.WriteAllText(asm, native.Compilation.Assembly +
+                $"\nsection .text\nglobal _start\n_start:\n  call {native.Compilation.GetFunctionLabel(0)}\n  mov edi, eax\n  mov eax, 60\n  syscall\n");
+            Run("gcc", dir, "-std=c11", "-Wall", "-Wextra", "-Werror", "-O2",
+                Path.Combine(AppContext.BaseDirectory, "observe_native_fault.c"), "-o", observer);
+            Run(Environment.GetEnvironmentVariable("UBYTEC_NASM") ?? "nasm", dir, "-f", "elf64", "-o", obj, asm);
+            Run("ld", dir, "-o", exe, obj);
+            byte[] elf = File.ReadAllBytes(exe);
+            var map = PortableElfProvenance.Resolve(elf, native);
+            var trace = PortableNativeActivationTrace.Consume(bytes, PortableExecutionProfile.DirectOnly,
+                map, elf, Run(observer, dir, "--activations", exe));
+            Assert.Equal(result, trace.ExitCode);
+            // Compare only lifetime order and replay-local identity. Diagnostic
+            // clocks and semantic scheduling rounds are deliberately distinct.
+            var expected = managed.Trace.Where(e => e.Kind is PortableScalarBoundaryKind.ScopeEnter or PortableScalarBoundaryKind.ScopeLeave)
+                .Select(e => (e.Kind == PortableScalarBoundaryKind.ScopeEnter, e.Event.Effect!.Auxiliary, e.Event.Effect.Value));
+            var actual = trace.Events.Where(e => e.Scope.HasValue).Select(e =>
+                (e.Scope!.Value.Enter, e.Scope.Value.Activation.Ordinal, e.Scope.Value.Scope.Ordinal));
+            Assert.Equal(expected.ToArray(), actual.ToArray());
         }
         finally { Directory.Delete(dir, true); }
     }
