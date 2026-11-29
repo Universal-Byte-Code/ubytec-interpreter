@@ -383,8 +383,9 @@ internal static class ScalarExpressions
             if (node.Operator is not ("==" or "!=") || node.Operands.Length != 2) return false;
             bool l = EntityDesignation.TryResolve(node.Operands[0], out left) && !left.Evaluated;
             bool r = EntityDesignation.TryResolve(node.Operands[1], out right) && !right.Evaluated;
-            if (l != r) throw Invalid("Cannot compare a designation with an evaluated value.");
-            return l && r;
+            return EntityOperandContract.Compare(
+                l ? EntityOperandKind.Designation : EntityOperandKind.Value,
+                r ? EntityOperandKind.Designation : EntityOperandKind.Value) == EntityOperandKind.Designation;
         }
         void Value(ScalarExpressionFragment node)
         {

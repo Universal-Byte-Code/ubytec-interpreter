@@ -62,14 +62,19 @@ silently treating an integer as a reference. The currently executable
 expression subset produces integer cells; a bare designation is not implicitly
 read as an integer and aggregate values are not yet executable as a whole.
 
-Assignment and increment/decrement consume an unevaluated writable designation:
-`x = 42`, `x++`, `++x`. Evaluated targets such as `@x = 42` are invalid.
+Assignment and increment/decrement consume a writable designation:
+`x = 42`, `x++`, `++x`. A scalar-valued target such as `@x = 42` is invalid when x contains an integer.
+A designation-valued target, such as `@ref = 42` when ref contains a writable
+reference, is valid in the reference semantics, not yet in the scalar backend.
 An assignment produces the stored value; postfix mutation produces the preceding
-value. Named LOAD/STORE consume unevaluated designations, not expressions.
+value. Named LOAD/STORE currently lower direct designations only. The reference
+semantics consume a designation-valued expression, including `load @ref` if
+ref evaluates to a designation. Equality dispatches by result category, not
+syntax; `x == @ref` compares identities when ref contains a designation.
 
 Equality distinguishes two contracts: `a == b` compares entity identity,
 while `@a == @b` compares evaluated values. Inequality is their respective
-negation. Mixing designations and evaluated values in one comparison is invalid.
+negation. Mixing designation-valued and ordinary-valued operands in one comparison is invalid.
 Identity comparison is executable for owned scalar bindings and, internally
 in the native backend, their fixed inline aggregate counterparts and components.
 The identity key is an owned root in the current activation plus its logical
