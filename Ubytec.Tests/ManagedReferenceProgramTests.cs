@@ -1,0 +1,117 @@
+using Ubytec.Language.Exceptions;
+using Ubytec.Language.Operations;
+using Xunit;
+
+namespace Ubytec.Tests;
+
+public class ManagedReferenceProgramTests
+{
+    private static ManagedReferenceProgram Compile(string body, string helpers = "", string result = "t_int64") =>
+        ManagedReferenceProgram.Compile(
+            "module (name:\"managed-refs\",version:\"0.1\",author:\"Ubytec\")\n{\n" +
+            helpers + "\nfunc Main() -> " + result + "\n{\n" + body + "\n}\n}");
+
+    [Fact]
+    public void SourceDeclarationsAndRepeatedEvaluationExecute()
+    {
+        var program = Compile("""
+            t_int64 x 42
+            t_int64& ref = x
+            t_int64&& outer = ref
+            @@outer = 73
+            return @@@outer
+            """);
+        Assert.Equal(73, program.Run().Bits);
+        Assert.Equal(73, program.Run().Bits);
+    }
+
+    [Fact]
+    public void ExplicitReferenceArgumentLendsExistingAuthority()
+    {
+        const string helpers = """
+            func Change(t_int64& target) -> t_int64&
+            {
+                @target = 55
+                return @target
+            }
+            """;
+        var program = Compile("""
+            t_int64 x 42
+            t_int64& ref = Change(x)
+            return @@ref
+            """, helpers);
+        Assert.Equal(55, program.Run().Bits);
+    }
+
+    [Theory]
+    [InlineData("x == @ref", 1)]
+    [InlineData("x == y", 0)]
+    [InlineData("@x == @y", 1)]
+    public void IdentityAndOrdinaryEqualityRemainDistinct(string expression, int expected)
+    {
+        var program = Compile("t_int64 x 42\nt_int64 y 42\nt_int64& ref = x\nreturn " + expression,
+            result: "t_bool");
+        Assert.Equal(expected, program.Run().Bits);
+    }
+
+    [Fact]
+    public void LoanDoesNotTransitivelyGrantAuthorityToReferencedEntity()
+    {
+        const string helpers = """
+            func Inspect(t_int64&& target) -> t_int64
+            {
+                return @@@target
+            }
+            """;
+        var program = Compile("t_int64 x 42\nt_int64& ref = x\nreturn Inspect(ref)", helpers);
+        Assert.Contains("not authorized", Assert.Throws<SyntaxException>(() => program.Run()).Message);
+    }
+
+    [Fact]
+    public void OwnedDesignationCannotEscapeThroughReturn()
+    {
+        const string helpers = """
+            func Escape() -> t_int64&
+            {
+                t_int64 x 42
+                return x
+            }
+            """;
+        var program = Compile("t_int64& ref = Escape()\nreturn @@ref", helpers);
+        Assert.Contains("activation-owned", Assert.Throws<SyntaxException>(() => program.Run()).Message);
+    }
+
+    [Fact]
+    public void InvalidUnusedFunctionIsRejectedBeforeExecution()
+    {
+        const string helpers = """
+            func Bad(t_int64 x) -> t_int64&
+            {
+                return @x
+            }
+            """;
+        Assert.Throws<SyntaxException>(() => Compile("return 1", helpers));
+    }
+
+    [Theory]
+    [InlineData("t_int64& ref\nreturn 1")]
+    [InlineData("t_int64 x 42\nt_int64& ref = @x\nreturn 1")]
+    [InlineData("t_int64 x 42\nreturn @@x")]
+    [InlineData("push 1\nreturn 1")]
+    public void UnsupportedOrIllTypedProgramsFailAdmission(string body) =>
+        Assert.Throws<SyntaxException>(() => Compile(body));
+
+    [Fact]
+    public void RecursionIsBounded()
+    {
+        const string helpers = """
+            func Loop(t_int64& target) -> t_int64
+            {
+                return Loop(@target)
+            }
+            """;
+        var program = Compile("t_int64 x 42\nreturn Loop(x)", helpers);
+        Assert.Throws<SyntaxException>(() => program.Run(maxDepth: 4));
+        Assert.Throws<SyntaxException>(() => program.Run(fuel: 2));
+    }
+}

@@ -193,3 +193,16 @@ layers and maps them to recursive `EntityType` constructors. Declaration
 parsing does not make these types executable: the current source compiler,
 cell backend and indexed wire type encoder reject unsupported designation
 types explicitly. No primitive code or wire flag has been assigned.
+
+### Managed source reference profile
+
+The internal `ManagedReferenceProgram` compiles complete UBC source through
+the shared declaration parser, frame binding layout and recursive expression
+type checker. It admits straight-line functions, Int64/Bool and their outer
+designation layers, explicit initializers, assignments, expression calls and
+returns. It validates every function before running, uses fresh invocation
+identities, and bounds call depth and instruction fuel. Passing a designation
+as an argument lends the caller's existing rights to that exact target for the
+call; no transitive or returned authority is granted. Returning a designation
+of the current activation is rejected. This is a conservative managed profile,
+not the final cross-process authority model or an executable UBCM extension.

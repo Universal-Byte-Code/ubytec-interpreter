@@ -54,9 +54,9 @@ public class DesignationDeclarationTests
             module (name:"refs",version:"0.1",author:"Ubytec")
             {
                 field [t_int64]?& values
-                func Forward(t_int64&& input) -> t_int64&
+                func Forward(t_int64&& sourceRef) -> t_int64&
                 {
-                    t_int64& localRef = @input
+                    t_int64& localRef = @sourceRef
                     return @localRef
                 }
             }

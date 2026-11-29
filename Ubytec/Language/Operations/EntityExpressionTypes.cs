@@ -91,7 +91,7 @@ internal sealed class EntityExpressionTypes(
         }
     }
 
-    private static EntityType ScalarLiteralType(string text)
+    internal static EntityType ScalarLiteralType(string text)
     {
         long cell = ScalarLiterals.Cell(text);
         return EntityType.Of(ScalarLiterals.IsBoolean(text) ? PrimitiveType.Bool :

@@ -1,0 +1,259 @@
+using Ubytec.Language.AST;
+using Ubytec.Language.Exceptions;
+using Ubytec.Language.Operations.Interfaces;
+using Ubytec.Language.Portable;
+using Ubytec.Language.Syntax.ExpressionFragments;
+using Ubytec.Language.Syntax.TypeSystem;
+using static Ubytec.Language.Operations.CoreOperations;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+using SourceFunction = Ubytec.Language.HighLevel.Func;
+using Id = Ubytec.Language.Portable.PortableBindingInstanceId;
+using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableBindingInstanceId, Ubytec.Language.Operations.ManagedReferenceProgram.CellValue>;
+
+namespace Ubytec.Language.Operations;
+
+/// <summary>
+/// Restricted source-level reference executor. It does not admit UBCM, expose
+/// native addresses, or replace the scalar execution profiles. All functions
+/// are type checked before any invocation. Only straight-line typed expression
+/// bodies are admitted. Invocation identities are local to a fresh run.
+/// </summary>
+internal sealed class ManagedReferenceProgram
+{
+    internal sealed record CellValue(PrimitiveType Type, long Bits);
+    private sealed record Plan(string Name, EntityType Result, FrameBindingLayout.Binding[] Bindings,
+        EntityType[] Contents, int ArgumentCount, IOpCode[] Body);
+    private readonly Dictionary<string, Plan> plans;
+    private ManagedReferenceProgram(Dictionary<string, Plan> plans) => this.plans = plans;
+
+    internal static ManagedReferenceProgram Compile(string source)
+    {
+        var module = SourceCompiler.ParseReferenceDeclarations(source);
+        if (module.Fields.Length != 0 || module.Properties.Length != 0 || module.Actions.Length != 0 ||
+            module.Classes.Length != 0 || module.Structs.Length != 0 || module.Records.Length != 0 ||
+            module.Enums.Length != 0 || module.Interfaces.Length != 0 || module.SubModules.Length != 0 ||
+            module.LocalContext is not null || module.GlobalContext is not null ||
+            (module.Requires?.Length ?? 0) != 0)
+            throw Invalid("Managed reference profile admits module-level functions only.");
+
+        var plans = new Dictionary<string, Plan>(StringComparer.Ordinal);
+        foreach (SourceFunction function in module.Functions)
+        {
+            if (function.Definition is null || function.Locals is not null)
+                throw Invalid("Managed reference profile requires a body without nested contexts.");
+            var bindings = FrameBindingLayout.Collect(function.Arguments, function.Locals, function.Definition);
+            var plan = new Plan(function.Name, Declared(function.ReturnType), bindings,
+                bindings.Select(binding => Declared(binding.Type)).ToArray(),
+                function.Arguments.Length, FunctionEmitter.Instructions(function.Definition).ToArray());
+            if (!plans.TryAdd(function.Name, plan))
+                throw Invalid($"Duplicate function '{function.Name}'.");
+        }
+        var program = new ManagedReferenceProgram(plans);
+        foreach (Plan plan in plans.Values) program.Validate(plan);
+        return program;
+    }
+
+    private static EntityType Declared(UType type)
+    {
+        // Deliberately narrow value domain until the shared scalar conversions
+        // and aggregate storage contracts are integrated with this executor.
+        if (type.Type is not (PrimitiveType.Int64 or PrimitiveType.Bool) ||
+            (type.Modifiers & ~(TypeModifiers.Const | TypeModifiers.ReadOnly)) != 0)
+            throw Invalid($"Type '{type}' is outside the managed reference profile.");
+        return EntityType.FromDeclared(type);
+    }
+
+    private Plan Find(string name) => plans.TryGetValue(name, out var plan)
+        ? plan : throw Invalid($"Unknown function '{name}'.");
+
+    private static int BindingIndex(Plan plan, string name)
+    {
+        int index = Array.FindIndex(plan.Bindings, binding => binding.Name == name);
+        return index >= 0 ? index : throw Invalid($"Unknown binding '{name}'.");
+    }
+
+    private EntityExpressionTypes Types(Plan plan) => new(
+        name => plan.Contents[BindingIndex(plan, name)],
+        callable: name =>
+        {
+            var target = Find(name);
+            return new(target.Contents[..target.ArgumentCount], target.Result);
+        });
+
+    private static Operand Literal(string text)
+    {
+        var type = (EntityType.Ordinary)EntityExpressionTypes.ScalarLiteralType(text);
+        return new Operand.Value(new CellValue(type.Type.Type, ScalarLiterals.Cell(text)));
+    }
+
+    private static Operand Initial(Plan plan, int index, VAR declaration)
+    {
+        if (plan.Contents[index] is not EntityType.Ordinary ordinary)
+            throw Invalid("A designation binding requires an explicit typed initializer.");
+        return new Operand.Value(new CellValue(ordinary.Type.Type,
+            FunctionCode.InitialValue(ordinary.Type, declaration.Variable.Value)));
+    }
+
+    private void Validate(Plan plan)
+    {
+        var types = Types(plan);
+        bool returned = false;
+        foreach (IOpCode operation in plan.Body)
+        {
+            if (returned) throw Invalid("Unreachable instruction after RETURN in managed reference profile.");
+            switch (operation)
+            {
+                case VAR declaration:
+                {
+                    int index = BindingIndex(plan, declaration.Variable.Name);
+                    if (declaration.Expression is { } expression)
+                        types.RequireAssignable(plan.Contents[index], types.Infer(expression));
+                    else
+                        _ = Initial(plan, index, declaration);
+                    break;
+                }
+                case StackOperations.POP { Expression: { Operator: "=" } expression }:
+                    _ = types.Infer(expression);
+                    break;
+                case RETURN { Expression: { } expression, BlockType: null }:
+                    types.RequireAssignable(plan.Result, types.Infer(expression));
+                    returned = true;
+                    break;
+                default:
+                    throw Invalid($"Instruction '{operation.GetType().Name}' is outside the managed reference profile.");
+            }
+        }
+        if (!returned) throw Invalid($"Function '{plan.Name}' requires an explicit return expression.");
+    }
+
+    internal CellValue Run(string entry = "Main", int fuel = 100_000, int maxDepth = 128)
+    {
+        if (fuel <= 0 || maxDepth is <= 0 or > 128)
+            throw new ArgumentOutOfRangeException(nameof(fuel));
+        var plan = Find(entry);
+        if (plan.ArgumentCount != 0 || plan.Result is not EntityType.Ordinary)
+            throw Invalid("Entry requires zero arguments and an ordinary result.");
+        var execution = new Execution(this, fuel, maxDepth);
+        return InvokeEntry(execution, plan);
+    }
+
+    private static CellValue InvokeEntry(Execution execution, Plan plan) =>
+        ((Operand.Value)execution.Invoke(plan, [], null)).Content;
+
+    private sealed class Frame(PortableActivationId activation, Plan plan)
+    {
+        internal readonly PortableActivationId Activation = activation;
+        internal readonly Plan Plan = plan;
+        internal readonly Dictionary<Id, EntityAccess> Rights = [];
+        internal Id IdAt(int index) => new(Activation, checked((uint)index));
+        internal EntityAccess Access(Id id) => Rights.GetValueOrDefault(id);
+    }
+
+    private sealed class Execution
+    {
+        private readonly ManagedReferenceProgram program;
+        private readonly PortableRuntimeContextId context = new(Guid.NewGuid(), 1);
+        private readonly HashSet<Id> live = [];
+        private readonly EntityBindingStorage<Id, CellValue> storage;
+        private ulong ordinal;
+        private int fuel;
+        private readonly int maxDepth;
+        private int depth;
+
+        internal Execution(ManagedReferenceProgram program, int fuel, int maxDepth)
+        {
+            this.program = program;
+            this.fuel = fuel;
+            this.maxDepth = maxDepth;
+            storage = new(live.Contains, value => EntityType.Of(value.Type));
+        }
+
+        private void Charge()
+        {
+            if (fuel <= 0) throw Invalid("Managed reference execution fuel exhausted.");
+            fuel--;
+        }
+
+        internal Operand Invoke(Plan plan, IReadOnlyList<Operand> arguments, Frame? caller)
+        {
+            Charge();
+            if (depth >= maxDepth || arguments.Count != plan.ArgumentCount)
+                throw Invalid("Invocation depth or argument count exceeds the admitted contract.");
+            var frame = new Frame(new PortableActivationId(context, checked(++ordinal)), plan);
+            depth++;
+            try
+            {
+                for (int i = 0; i < plan.Bindings.Length; i++)
+                {
+                    Id id = frame.IdAt(i);
+                    live.Add(id);
+                    storage.Declare(id, plan.Contents[i], plan.Bindings[i].ReadOnly);
+                    frame.Rights.Add(id, EntityAccess.Read | EntityAccess.Write);
+                }
+
+                for (int i = 0; i < arguments.Count; i++)
+                {
+                    var value = arguments[i];
+                    // Explicit passing of a designation makes a scoped loan of
+                    // the caller's existing authority to that exact target.
+                    // Reading a stored designation does not transitively grant rights.
+                    if (value is Operand.Designation designation && caller is not null)
+                        frame.Rights[designation.Identity] = caller.Access(designation.Identity);
+                    storage.Initialize(frame.IdAt(i), value);
+                }
+
+                var evaluator = new EntityEvaluation<Id, CellValue>(
+                    name => frame.IdAt(BindingIndex(plan, name)),
+                    id => storage.Read(id, frame.Access),
+                    (id, value) => storage.Write(id, value, frame.Access),
+                    text => ((Operand.Value)Literal(text)).Content,
+                    b => new CellValue(PrimitiveType.Bool, b ? 1 : 0),
+                    (a, b) => a == b, (a, b) => a == b,
+                    call: (name, args) => Invoke(program.Find(name), args, frame));
+
+                foreach (IOpCode operation in plan.Body)
+                {
+                    Charge();
+                    switch (operation)
+                    {
+                        case VAR declaration:
+                        {
+                            int index = BindingIndex(plan, declaration.Variable.Name);
+                            Operand value = declaration.Expression is { } expr
+                                ? evaluator.Evaluate(expr) : Initial(plan, index, declaration);
+                            storage.Initialize(frame.IdAt(index), value);
+                            break;
+                        }
+                        case StackOperations.POP { Expression: { } expression }:
+                            _ = evaluator.Evaluate(expression);
+                            break;
+                        case RETURN { Expression: { } expression }:
+                        {
+                            var result = evaluator.Evaluate(expression);
+                            if (result is Operand.Designation target &&
+                                (!live.Contains(target.Identity) || target.Identity.Activation == frame.Activation))
+                                throw Invalid("Cannot return a retired or activation-owned designation.");
+                            // A returned designation transfers identity, not authority.
+                            return result;
+                        }
+                        default:
+                            throw Invalid("Unadmitted instruction.");
+                    }
+                }
+                throw Invalid("Missing return.");
+            }
+            finally
+            {
+                for (int i = 0; i < plan.Bindings.Length; i++)
+                {
+                    Id id = frame.IdAt(i);
+                    live.Remove(id);
+                    storage.Retire(id);
+                }
+                depth--;
+            }
+        }
+    }
+
+    private static SyntaxException Invalid(string message) => new(0xBAD08C, message);
+}
