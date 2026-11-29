@@ -20,7 +20,7 @@ the argument cells after the call, and the target restores its frame and returns
 its result in RAX. For example:
 
 ```text
-load @content
+load content
 fnaddr Visit
 calli 1 t_void
 ```

@@ -14,9 +14,9 @@ func Main() -> t_int64
 {
 t_int64 n 0
 while @n < 2
-load @n
+load n
 inc
-store @n
+store n
 end
 if @n == 2
 push 42

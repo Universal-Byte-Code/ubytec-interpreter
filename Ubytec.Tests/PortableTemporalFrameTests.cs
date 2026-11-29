@@ -35,7 +35,7 @@ public sealed class PortableTemporalFrameTests
                 if @n <= 0
                     {{leaf}}
                 end
-                load @n
+                load n
                 dec
                 call Recur
                 return
@@ -113,10 +113,10 @@ public sealed class PortableTemporalFrameTests
         byte[] image = Image("""
             func Main() -> t_int64 {
                 local { t_int64 count 2 }
-                load @count
+                load count
                 dec
-                store @count
-                load @count
+                store count
+                load count
                 if
                     push 42
                 else

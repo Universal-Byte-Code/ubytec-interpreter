@@ -108,7 +108,8 @@ public static class MemoryOperations
     private static string? Symbol(SyntaxToken[] tokens) => tokens.Length switch
     {
         0 or 1 => null,
-        2 => FunctionCode.Identifier(tokens[1].Source),
+        2 when !tokens[1].Source.StartsWith('@') => FunctionCode.Identifier(tokens[1].Source),
+        2 => throw new SyntaxException(0xBAD066, "Named LOAD/STORE require an unevaluated designation; remove '@'."),
         _ => throw new SyntaxException(0xBAD066, "LOAD/STORE expect at most one symbol name.")
     };
 }

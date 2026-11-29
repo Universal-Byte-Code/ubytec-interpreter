@@ -89,7 +89,7 @@ public class PortableSourceX64PipelineTests
             {
                 func Main(t_int64 value) -> t_int64
                 {
-                    load @value
+                    load value
                     return
                 }
             }

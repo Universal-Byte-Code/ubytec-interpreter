@@ -9,32 +9,32 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
             t_uint64 cursor 0 t_uint64 ordinal 0 t_uint64 active 0
         }
         while @pc < @length
-            load @plan
-            load @site
+            load plan
+            load site
             call TemporalPlanRow
-            store @row
-            load @row
-            load @pc
+            store row
+            load row
+            load pc
             call TemporalPlanSetWireOffset
-            load @code
-            load @length
-            load @pc
-            load @row
-            load @site
+            load code
+            load length
+            load pc
+            load row
+            load site
             call TemporalDecode
-            store @pc
+            store pc
             if @pc == 0
                 push 0
                 return
             end
-            load @row
+            load row
             call TemporalPlanOpcode
-            store @op
-            load @row
+            store op
+            load row
             call TemporalPlanOperand
-            store @idx
-            load @row
-            load @active
+            store idx
+            load row
+            load active
             call TemporalPlanSetContractLink
             if @active != 0
                 if @op == 13
@@ -47,29 +47,29 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
             // Link case records in source order. Target is the unmatched path;
             // ElseLink is first case, Operand is the last case during admission.
             if @top != 0
-                load @plan
-                load @top
+                load plan
+                load top
                 dec
                 call TemporalPlanRow
-                store @scope
-                load @scope
+                store scope
+                load scope
                 call TemporalPlanOpcode
-                store @kind
+                store kind
                 if @kind == 11
-                    load @scope
+                    load scope
                     call TemporalPlanTarget
-                    load @scope
+                    load scope
                     call TemporalPlanNext
                     eq
                     if
-                        load @op
+                        load op
                         push 10
                         eq
-                        load @op
+                        load op
                         push 14
                         eq
                         or
-                        load @op
+                        load op
                         push 6
                         eq
                         or
@@ -81,67 +81,67 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                     end
                 end
             end
-            load @op
+            load op
             push 10
             eq
-            load @op
+            load op
             push 14
             eq
             or
             if
-                load @plan
-                load @top
-                load @row
-                load @site
-                load @op
+                load plan
+                load top
+                load row
+                load site
+                load op
                 call TemporalLinkCase
-                store @op
+                store op
                 if @op == 0
                     push 0
                     return
                 end
             end
-            load @op
+            load op
             push 2
             eq
-            load @op
+            load op
             push 3
             eq
             or
-            load @op
+            load op
             push 4
             eq
             or
-            load @op
+            load op
             push 12
             eq
             or
-            load @op
+            load op
             push 10
             eq
             or
-            load @op
+            load op
             push 11
             eq
             or
-            load @op
+            load op
             push 258
             eq
             or
-            load @op
+            load op
             push 514
             eq
             or
             if
-                load @row
-                load @top
+                load row
+                load top
                 call TemporalPlanSetParentLink
-                load @site
+                load site
                 inc
-                store @top
+                store top
                 if @op == 514
-                    load @top
-                    store @active
+                    load top
+                    store active
                 end
             else
                 if @op == 5
@@ -149,12 +149,12 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                         push 0
                         return
                     end
-                    load @plan
-                    load @top
+                    load plan
+                    load top
                     dec
                     call TemporalPlanRow
-                    store @scope
-                    load @scope
+                    store scope
+                    load scope
                     call TemporalPlanOpcode
                     push 4
                     neq
@@ -162,18 +162,18 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                         push 0
                         return
                     end
-                    load @scope
+                    load scope
                     call TemporalPlanElseLink
                     if
                         push 0
                         return
                     end
-                    load @scope
-                    load @site
+                    load scope
+                    load site
                     inc
                     call TemporalPlanSetElseLink
-                    load @scope
-                    load @site
+                    load scope
+                    load site
                     inc
                     call TemporalPlanSetTarget
                 else
@@ -182,139 +182,139 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                             push 0
                             return
                         end
-                        load @plan
-                        load @top
+                        load plan
+                        load top
                         dec
                         call TemporalPlanRow
-                        store @scope
-                        load @scope
+                        store scope
+                        load scope
                         call TemporalPlanOpcode
-                        store @kind
-                        load @scope
+                        store kind
+                        load scope
                         call TemporalPlanParentLink
-                        store @top
-                        load @scope
-                        load @site
+                        store top
+                        load scope
+                        load site
                         inc
                         call TemporalPlanSetExit
-                        load @kind
+                        load kind
                         push 258
                         eq
-                        load @kind
+                        load kind
                         push 514
                         eq
                         or
                         if
-                            load @row
-                            load @scope
-                            load @plan
+                            load row
+                            load scope
+                            load plan
                             call TemporalPlanOrdinal
                             inc
                             call TemporalPlanSetElseLink
                             if @kind == 514
-                                load @scope
+                                load scope
                                 call TemporalPlanContractLink
-                                store @active
+                                store active
                             end
                         end
                         if @kind == 10
                             // Resolve BRANCH END against its owning SWITCH later.
-                            load @row
-                            load @top
+                            load row
+                            load top
                             call TemporalPlanSetParentLink
                         end
                         if @kind == 11
-                            load @scope
+                            load scope
                             call TemporalPlanTarget
-                            load @scope
+                            load scope
                             call TemporalPlanNext
                             eq
                             if
-                                load @scope
-                                load @site
+                                load scope
+                                load site
                                 inc
                                 call TemporalPlanSetTarget
                             end
                         end
                         if @kind == 3
-                            load @row
-                            load @scope
+                            load row
+                            load scope
                             call TemporalPlanNext
                             call TemporalPlanSetTarget
                         end
                         if @kind == 12
-                            load @row
-                            load @scope
-                            load @plan
+                            load row
+                            load scope
+                            load plan
                             call TemporalPlanOrdinal
                             call TemporalPlanSetTarget
-                            load @scope
-                            load @site
+                            load scope
+                            load site
                             inc
                             call TemporalPlanSetTarget
                         end
                         if @kind == 4
-                            load @scope
+                            load scope
                             call TemporalPlanElseLink
-                            store @alternate
+                            store alternate
                             if @alternate == 0
-                                load @scope
-                                load @site
+                                load scope
+                                load site
                                 inc
                                 call TemporalPlanSetTarget
                             else
-                                load @plan
-                                load @alternate
+                                load plan
+                                load alternate
                                 dec
                                 call TemporalPlanRow
-                                store @scope
-                                load @scope
-                                load @site
+                                store scope
+                                load scope
+                                load site
                                 inc
                                 call TemporalPlanSetTarget
                             end
                         end
                     else
-                        load @op
+                        load op
                         push 7
                         eq
-                        load @op
+                        load op
                         push 8
                         eq
                         or
                         if
-                            load @top
-                            store @cursor
-                            load @idx
-                            store @ordinal
+                            load top
+                            store cursor
+                            load idx
+                            store ordinal
                             loop
                                 if @cursor == 0
                                     push 0
                                     return
                                 end
-                                load @plan
-                                load @cursor
+                                load plan
+                                load cursor
                                 dec
                                 call TemporalPlanRow
-                                store @scope
-                                load @scope
+                                store scope
+                                load scope
                                 call TemporalPlanOpcode
-                                store @kind
-                                load @kind
+                                store kind
+                                load kind
                                 push 3
                                 eq
-                                load @kind
+                                load kind
                                 push 12
                                 eq
                                 or
-                                load @kind
+                                load kind
                                 push 11
                                 eq
-                                load @kind
+                                load kind
                                 push 514
                                 eq
                                 or
-                                load @op
+                                load op
                                 push 7
                                 eq
                                 and
@@ -323,55 +323,55 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                                     if @ordinal == 0
                                         break
                                     end
-                                    load @ordinal
+                                    load ordinal
                                     dec
-                                    store @ordinal
+                                    store ordinal
                                 end
-                                load @scope
+                                load scope
                                 call TemporalPlanParentLink
-                                store @cursor
+                                store cursor
                             end
-                            load @row
-                            load @cursor
+                            load row
+                            load cursor
                             call TemporalPlanSetParentLink
                             if @op == 8
                                 if @kind == 3
-                                    load @row
-                                    load @scope
+                                    load row
+                                    load scope
                                     call TemporalPlanNext
                                     call TemporalPlanSetTarget
                                 else
-                                    load @row
-                                    load @cursor
+                                    load row
+                                    load cursor
                                     dec
                                     call TemporalPlanSetTarget
                                 end
                             end
                         else
-                            load @op
+                            load op
                             push 0
                             eq
-                            load @op
+                            load op
                             push 1
                             eq
                             or
-                            load @op
+                            load op
                             push 9
                             eq
                             or
-                            load @op
+                            load op
                             push 17
                             eq
                             or
-                            load @op
+                            load op
                             push 14
                             eq
                             or
-                            load @op
+                            load op
                             push 270
                             eq
                             or
-                            load @op
+                            load op
                             push 96
                             eq
                             or
@@ -380,8 +380,8 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                             if
                             else
                                 // Reject unsupported private forms even on unreachable paths.
-                                load @op
-                                load @idx
+                                load op
+                                load idx
                                 push 65536
                                 push 65538
                                 call TemporalPrivateDepth
@@ -395,16 +395,16 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                     end
                 end
             end
-            load @site
+            load site
             inc
-            store @site
+            store site
         end
         if @top != 0
             push 0
             return
         end
-        load @plan
-        load @site
+        load plan
+        load site
         call TemporalPlanSetCount
         push 1
         return
@@ -426,12 +426,12 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @plan
-        load @top
+        load plan
+        load top
         dec
         call TemporalPlanRow
-        store @selection
-        load @selection
+        store selection
+        load selection
         call TemporalPlanOpcode
         push 11
         neq
@@ -443,9 +443,9 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @selection
+        load selection
         call TemporalPlanTarget
-        load @selection
+        load selection
         call TemporalPlanNext
         neq
         if
@@ -454,35 +454,35 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
             return
         end
         if @op == 14
-            load @selection
-            load @site
+            load selection
+            load site
             inc
             call TemporalPlanSetTarget
-            load @row
+            load row
             push 270
             call TemporalPlanSetOpcode
             push 270
             return
         end
-        load @selection
+        load selection
         call TemporalPlanOperand
-        store @last
+        store last
         if @last == 0
-            load @selection
-            load @site
+            load selection
+            load site
             inc
             call TemporalPlanSetElseLink
         else
-            load @plan
-            load @last
+            load plan
+            load last
             dec
             call TemporalPlanRow
-            load @site
+            load site
             inc
             call TemporalPlanSetElseLink
         end
-        load @selection
-        load @site
+        load selection
+        load site
         inc
         call TemporalPlanSetOperand
         push 10
@@ -497,52 +497,52 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
         }
         // Resolve forward BREAK destinations now that all scopes have closed.
         push 0
-        store @pc
+        store pc
         while @pc < @length
-            load @plan
-            load @pc
+            load plan
+            load pc
             call TemporalPlanRow
-            store @row
-            load @row
+            store row
+            load row
             call TemporalPlanOpcode
-            store @op
-            load @op
+            store op
+            load op
             push 7
             eq
-            load @op
+            load op
             push 6
             eq
-            load @row
+            load row
             call TemporalPlanParentLink
             push 0
             neq
             and
             or
             if
-                load @plan
-                load @row
+                load plan
+                load row
                 call TemporalPlanParentLink
                 dec
                 call TemporalPlanRow
-                store @scope
-                load @row
-                load @scope
+                store scope
+                load row
+                load scope
                 call TemporalPlanExit
                 call TemporalPlanSetTarget
-                load @scope
+                load scope
                 call TemporalPlanOpcode
                 push 514
                 eq
                 if
-                    load @row
-                    load @row
+                    load row
+                    load row
                     call TemporalPlanParentLink
                     call TemporalPlanSetElseLink
                 end
             end
-            load @row
+            load row
             call TemporalPlanNext
-            store @pc
+            store pc
         end
         push 1
         return
@@ -556,25 +556,25 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
         }
         // Match portable BREAK/CONTINUE entry-depth constraints, not merely graph joins.
         push 0
-        store @pc
+        store pc
         while @pc < @length
-            load @plan
-            load @pc
+            load plan
+            load pc
             call TemporalPlanRow
-            store @row
-            load @row
+            store row
+            load row
             call TemporalPlanOpcode
-            store @op
-            load @op
+            store op
+            load op
             push 6
             eq
-            load @op
+            load op
             push 7
             eq
             or
             if
-                load @plan
-                load @row
+                load plan
+                load row
                 call TemporalValidateBlockExit
                 if
                 else
@@ -582,48 +582,48 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                     return
                 end
             end
-            load @op
+            load op
             push 7
             eq
-            load @op
+            load op
             push 8
             eq
             or
             if
-                load @row
+                load row
                 call TemporalPlanDepthMark
-                store @depth
+                store depth
                 if @depth != 0
-                    load @plan
-                    load @row
+                    load plan
+                    load row
                     call TemporalPlanParentLink
                     dec
                     call TemporalPlanRow
-                    store @scope
-                    load @scope
+                    store scope
+                    load scope
                     call TemporalPlanDepthMark
-                    store @shape
-                    load @scope
+                    store shape
+                    load scope
                     call TemporalPlanOpcode
-                    store @kind
-                    load @kind
+                    store kind
+                    load kind
                     push 12
                     eq
-                    load @kind
+                    load kind
                     push 11
                     eq
                     or
                     if
                         if @op == 7
-                            load @shape
+                            load shape
                             dec
-                            store @shape
+                            store shape
                         end
                     end
                     // Contracted BLOCK exits have their own result-depth rule.
                     if @kind != 514
-                        load @depth
-                        load @shape
+                        load depth
+                        load shape
                         neq
                         if
                             push 0
@@ -632,9 +632,9 @@ module (name:"temporal_control",version:"0.1",author:"Ubytec")
                     end
                 end
             end
-            load @row
+            load row
             call TemporalPlanNext
-            store @pc
+            store pc
         end
         push 1
         return

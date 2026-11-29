@@ -8,35 +8,35 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
         {
             t_uint64 typeRow 0 t_uint64 primitive 0 t_uint64 modifiers 0
         }
-        load @index
-        load @types
+        load index
+        load types
         load t_uint32
         uge
         if
             push 0
             return
         end
-        load @types
+        load types
         push 4
         add
-        load @index
+        load index
         push 25
         mul
         add
-        store @typeRow
-        load @typeRow
+        store typeRow
+        load typeRow
         load t_byte
-        store @primitive
+        store primitive
         if @primitive > 11
             push 0
             return
         end
-        load @typeRow
+        load typeRow
         push 1
         add
         load t_uint32
-        store @modifiers
-        load @modifiers
+        store modifiers
+        load modifiers
         push 1536
         not
         and
@@ -54,7 +54,7 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
                 return
             end
         end
-        load @typeRow
+        load typeRow
         push 5
         add
         load t_uint64
@@ -64,7 +64,7 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @typeRow
+        load typeRow
         push 13
         add
         load t_uint32
@@ -74,7 +74,7 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @typeRow
+        load typeRow
         push 17
         add
         load t_uint64
@@ -82,7 +82,7 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @primitive
+        load primitive
         inc
         return
     }
@@ -98,27 +98,27 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
             t_uint64 cursor 0 t_uint64 descriptor 0 t_uint64 wire 0
             t_uint64 inputs 0 t_uint64 policy 0 t_uint64 index 0 t_uint64 primitive 0
         }
-        load @plan
+        load plan
         call TemporalPlanCount
-        store @count
-        load @count
+        store count
+        load count
         push 30
         mul
         push 8
         add
-        store @cursor
+        store cursor
         while @site < @count
-            load @plan
-            load @site
+            load plan
+            load site
             call TemporalPlanRow
-            store @row
-            load @row
+            store row
+            load row
             call TemporalPlanOpcode
-            store @op
-            load @op
+            store op
+            load op
             push 258
             eq
-            load @op
+            load op
             push 514
             eq
             or
@@ -128,96 +128,96 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
                     push 0
                     return
                 end
-                load @row
+                load row
                 call TemporalPlanInputs
-                store @inputs
-                load @code
-                load @row
+                store inputs
+                load code
+                load row
                 call TemporalPlanWireOffset
                 add
                 push 2
                 add
-                store @wire
+                store wire
                 push 0
-                store @policy
+                store policy
                 if @op == 514
-                    load @wire
+                    load wire
                     load t_byte
-                    store @policy
-                    load @wire
+                    store policy
+                    load wire
                     push 5
                     add
-                    store @wire
+                    store wire
                 end
-                load @plan
-                load @cursor
+                load plan
+                load cursor
                 add
-                store @descriptor
-                load @row
-                load @cursor
+                store descriptor
+                load row
+                load cursor
                 call TemporalPlanSetOperand
-                load @descriptor
+                load descriptor
                 push 1
                 add
-                load @policy
+                load policy
                 store t_byte
                 push 0
-                store @index
+                store index
                 while @index < @inputs
-                    load @types
-                    load @wire
-                    load @index
+                    load types
+                    load wire
+                    load index
                     push 4
                     mul
                     add
                     load t_uint32
                     push 0
                     call TemporalResolveBlockType
-                    store @primitive
+                    store primitive
                     if @primitive == 0
                         push 0
                         return
                     end
-                    load @descriptor
+                    load descriptor
                     push 2
                     add
-                    load @index
+                    load index
                     add
-                    load @primitive
+                    load primitive
                     dec
                     store t_byte
-                    load @index
+                    load index
                     inc
-                    store @index
+                    store index
                 end
-                load @types
-                load @wire
-                load @inputs
+                load types
+                load wire
+                load inputs
                 push 4
                 mul
                 add
                 load t_uint32
                 push 1
                 call TemporalResolveBlockType
-                store @primitive
+                store primitive
                 if @primitive == 0
                     push 0
                     return
                 end
-                load @descriptor
-                load @primitive
+                load descriptor
+                load primitive
                 dec
                 store t_byte
-                load @cursor
-                load @inputs
+                load cursor
+                load inputs
                 add
                 push 2
                 add
-                store @cursor
+                store cursor
             end
-            load @site
+            load site
             inc
-            store @site
+            store site
         end
         push 1
         return
@@ -230,33 +230,33 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
         {
             t_uint64 link 0 t_uint64 opener 0 t_uint64 mark 0 t_uint64 inputs 0
         }
-        load @row
+        load row
         call TemporalPlanContractLink
-        store @link
+        store link
         if @link == 0
             push 1
             return
         end
-        load @plan
-        load @link
+        load plan
+        load link
         dec
         call TemporalPlanRow
-        store @opener
-        load @opener
+        store opener
+        load opener
         call TemporalPlanDepthMark
-        store @mark
-        load @opener
+        store mark
+        load opener
         call TemporalPlanInputs
-        store @inputs
-        load @mark
-        load @inputs
+        store inputs
+        load mark
+        load inputs
         ule
         if
             push 0
             return
         end
-        load @mark
-        load @inputs
+        load mark
+        load inputs
         sub
         return
     }
@@ -268,16 +268,16 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
         {
             t_uint64 link 0 t_uint64 opener 0 t_uint64 mark 0 t_uint64 expected 0
         }
-        load @row
+        load row
         call TemporalPlanElseLink
-        store @link
-        load @row
+        store link
+        load row
         call TemporalPlanDepthMark
-        store @mark
-        load @link
+        store mark
+        load link
         push 0
         eq
-        load @mark
+        load mark
         push 0
         eq
         or
@@ -285,29 +285,29 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
             push 1
             return
         end
-        load @plan
-        load @link
+        load plan
+        load link
         dec
         call TemporalPlanRow
-        store @opener
-        load @opener
+        store opener
+        load opener
         call TemporalPlanDepthMark
-        load @opener
+        load opener
         call TemporalPlanInputs
         sub
-        store @expected
-        load @plan
-        load @opener
+        store expected
+        load plan
+        load opener
         call TemporalPlanOperand
         add
         load t_byte
         if
-            load @expected
+            load expected
             inc
-            store @expected
+            store expected
         end
-        load @mark
-        load @expected
+        load mark
+        load expected
         eq
         return
     }
@@ -315,40 +315,40 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
     // Integer canonicalization is defined over complete 64-bit cell patterns.
     func TemporalCanonicalCell(t_uint64 value,t_uint64 primitive) -> t_uint64
     {
-        load @primitive
+        load primitive
         switch
             branch 1
-                load @value
+                load value
                 push 0
                 neq
                 return
             end
             branch 2
-                load @value
+                load value
                 push 255
                 and
                 return
             end
             branch 4
-                load @value
+                load value
                 push 255
                 and
                 return
             end
             branch 3
-                load @value
+                load value
                 push 65535
                 and
                 return
             end
             branch 6
-                load @value
+                load value
                 push 65535
                 and
                 return
             end
             branch 5
-                load @value
+                load value
                 push 56
                 shl
                 push 56
@@ -356,7 +356,7 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
                 return
             end
             branch 7
-                load @value
+                load value
                 push 48
                 shl
                 push 48
@@ -364,13 +364,13 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
                 return
             end
             branch 8
-                load @value
+                load value
                 push 4294967295
                 and
                 return
             end
             branch 9
-                load @value
+                load value
                 push 32
                 shl
                 push 32
@@ -379,7 +379,7 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
             end
             default
                 // UInt64/Int64 preserve all bits.
-                load @value
+                load value
                 return
         end
     }
@@ -390,26 +390,26 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
         {
             t_uint64 original 0 t_uint64 canonical 0
         }
-        load @cells
-        load @index
+        load cells
+        load index
         call TemporalCellGet
-        store @original
-        load @original
-        load @primitive
+        store original
+        load original
+        load primitive
         call TemporalCanonicalCell
-        store @canonical
+        store canonical
         if @policy != 0
-            load @original
-            load @canonical
+            load original
+            load canonical
             neq
             if
                 push 0
                 return
             end
         else
-            load @cells
-            load @index
-            load @canonical
+            load cells
+            load index
+            load canonical
             call TemporalCellSet
         end
         push 1
@@ -422,44 +422,44 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
         {
             t_uint64 descriptor 0 t_uint64 inputs 0 t_uint64 index 0 t_uint64 policy 0 t_uint64 first 0
         }
-        load @plan
-        load @row
+        load plan
+        load row
         call TemporalPlanOperand
         add
-        store @descriptor
-        load @row
+        store descriptor
+        load row
         call TemporalPlanInputs
-        store @inputs
-        load @depth
-        load @inputs
+        store inputs
+        load depth
+        load inputs
         sub
-        store @first
-        load @descriptor
+        store first
+        load descriptor
         push 1
         add
         load t_byte
-        store @policy
+        store policy
         while @index < @inputs
-            load @cells
-            load @first
-            load @index
+            load cells
+            load first
+            load index
             add
-            load @descriptor
+            load descriptor
             push 2
             add
-            load @index
+            load index
             add
             load t_byte
-            load @policy
+            load policy
             call TemporalConvertBlockCell
             if
             else
                 push 0
                 return
             end
-            load @index
+            load index
             inc
-            store @index
+            store index
         end
         push 1
         return
@@ -471,33 +471,33 @@ module (name:"temporal_blocks",version:"0.1",author:"Ubytec")
         {
             t_uint64 link 0 t_uint64 descriptor 0 t_uint64 primitive 0
         }
-        load @row
+        load row
         call TemporalPlanElseLink
-        store @link
+        store link
         if @link == 0
             push 1
             return
         end
-        load @plan
-        load @plan
-        load @link
+        load plan
+        load plan
+        load link
         dec
         call TemporalPlanRow
         call TemporalPlanOperand
         add
-        store @descriptor
-        load @descriptor
+        store descriptor
+        load descriptor
         load t_byte
-        store @primitive
+        store primitive
         if @primitive == 0
             push 1
             return
         end
-        load @cells
-        load @depth
+        load cells
+        load depth
         dec
-        load @primitive
-        load @descriptor
+        load primitive
+        load descriptor
         push 1
         add
         load t_byte

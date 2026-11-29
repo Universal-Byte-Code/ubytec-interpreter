@@ -22,7 +22,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @image
+        load image
         push 0
         add
         load t_uint32
@@ -32,7 +32,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @image
+        load image
         push 4
         add
         load t_uint32
@@ -42,11 +42,11 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @image
+        load image
         push 8
         add
         load t_uint32
-        store @count
+        store count
         if @count == 0
             push 0
             return
@@ -56,8 +56,8 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             return
         end
         while @index < @count
-            load @length
-            load @cursor
+            load length
+            load cursor
             sub
             push 12
             ult
@@ -65,56 +65,56 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                 push 0
                 return
             end
-            load @image
-            load @cursor
+            load image
+            load cursor
             add
-            store @header
-            load @header
+            store header
+            load header
             push 0
             add
             load t_uint16
-            store @kind
-            load @header
+            store kind
+            load header
             push 2
             add
             load t_uint16
-            store @flags
-            load @header
+            store flags
+            load header
             push 4
             add
             load t_uint64
-            store @size
+            store size
             if @kind <= @previous
                 push 0
                 return
             end
-            load @kind
-            store @previous
+            load kind
+            store previous
             if @flags > 1
                 push 0
                 return
             end
-            load @cursor
+            load cursor
             push 12
             add
-            store @cursor
-            load @size
-            load @length
-            load @cursor
+            store cursor
+            load size
+            load length
+            load cursor
             sub
             ugt
             if
                 push 0
                 return
             end
-            load @image
-            load @cursor
+            load image
+            load cursor
             add
-            store @payload
-            load @kind
-            load @flags
-            load @payload
-            load @size
+            store payload
+            load kind
+            load flags
+            load payload
+            load size
             call TemporalValidateSection
             if
             else
@@ -122,60 +122,60 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                 return
             end
             // Collect only the tables needed by the current execution profile.
-            load @kind
+            load kind
             switch
                 branch 1
-                    load @seen
+                    load seen
                     push 1
                     or
-                    store @seen
+                    store seen
                 end
                 branch 17
-                    load @payload
-                    store @types
-                    load @size
-                    store @typesize
+                    load payload
+                    store types
+                    load size
+                    store typesize
                 end
                 branch 18
-                    load @payload
-                    store @functions
+                    load payload
+                    store functions
                 end
                 branch 22
-                    load @payload
-                    store @code
-                    load @size
-                    store @codesize
+                    load payload
+                    store code
+                    load size
+                    store codesize
                 end
                 branch 24
-                    load @payload
-                    store @contextTable
+                    load payload
+                    store contextTable
                 end
                 branch 25
-                    load @payload
-                    store @callableTable
-                    load @size
-                    store @callableSize
+                    load payload
+                    store callableTable
+                    load size
+                    store callableSize
                 end
             end
-            load @kind
+            load kind
             call TemporalIndexedSection
             if
-                load @seen
+                load seen
                 push 1
-                load @kind
+                load kind
                 push 15
                 sub
                 shl
                 or
-                store @seen
+                store seen
             end
-            load @cursor
-            load @size
+            load cursor
+            load size
             add
-            store @cursor
-            load @index
+            store cursor
+            load index
             inc
-            store @index
+            store index
         end
         if @cursor != @length
             push 0
@@ -186,18 +186,18 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @contextTable
+        load contextTable
         push 8
         call TemporalReadU32
-        load @functions
+        load functions
         load t_uint32
         neq
         if
             push 0
             return
         end
-        load @types
-        load @typesize
+        load types
+        load typesize
         call TemporalValidateTypeExtent
         if
         else
@@ -205,7 +205,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             return
         end
         call TemporalReadU32(@contextTable, 4)
-        store @profile
+        store profile
         if @profile == 2
             if @callableTable == 0
                 return 0
@@ -220,30 +220,30 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                 return 0
             end
         end
-        load @functions
+        load functions
         load t_uint32
         push 1
         eq
-        load @profile
+        load profile
         push 1
         eq
         and
         if
-            load @types
-            load @functions
-            load @codesize
+            load types
+            load functions
+            load codesize
             call TemporalValidateRootSignature
             if
             else
                 push 0
                 return
             end
-            load @code
-            load @codesize
-            load @capacity
-            load @plan
-            load @types
-            load @functions
+            load code
+            load codesize
+            load capacity
+            load plan
+            load types
+            load functions
             push 0
             push 0
             push 0
@@ -251,13 +251,13 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             if
             else
                 // A single function may call itself; retry using the bundle profile.
-                load @code
-                load @codesize
-                load @capacity
-                load @plan
-                load @types
-                load @functions
-                load @callableTable
+                load code
+                load codesize
+                load capacity
+                load plan
+                load types
+                load functions
+                load callableTable
                 call TemporalPrepareFunctionBundle
                 if
                 else
@@ -266,13 +266,13 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                 end
             end
         else
-            load @code
-            load @codesize
-            load @capacity
-            load @plan
-            load @types
-            load @functions
-            load @callableTable
+            load code
+            load codesize
+            load capacity
+            load plan
+            load types
+            load functions
+            load callableTable
             call TemporalPrepareFunctionBundle
             if
             else
@@ -280,13 +280,13 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                 return
             end
         end
-        load @view
-        load @code
+        load view
+        load code
         store t_uint64
-        load @view
+        load view
         push 8
         add
-        load @codesize
+        load codesize
         store t_uint64
         push 1
         return
@@ -295,14 +295,14 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
     // Section framing is checked by the caller before any of these payload reads.
     func TemporalIndexedSection(t_uint64 kind) -> t_uint64
     {
-        load @kind
+        load kind
         push 16
         uge
-        load @kind
+        load kind
         push 22
         ule
         and
-        load @kind
+        load kind
         push 24
         eq
         or
@@ -311,8 +311,8 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
 
     func TemporalReadU32(t_uint64 address,t_uint64 offset) -> t_uint64
     {
-        load @address
-        load @offset
+        load address
+        load offset
         add
         load t_uint32
         return
@@ -324,7 +324,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @payload
+        load payload
         push 0
         call TemporalReadU32
         push 0
@@ -343,9 +343,9 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @payload
+        load payload
         load t_uint32
-        store @count
+        store count
         if @count == 0
             push 0
             return
@@ -355,8 +355,8 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             return
         end
         while @i < @count
-            load @size
-            load @cursor
+            load size
+            load cursor
             sub
             push 24
             ult
@@ -364,62 +364,62 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                 push 0
                 return
             end
-            load @payload
-            load @cursor
+            load payload
+            load cursor
             add
-            store @rowAddr
-            load @rowAddr
+            store rowAddr
+            load rowAddr
             push 4
             call TemporalReadU32
-            store @args
+            store args
             if @i == 0 && @args != 0
                 push 0
                 return
             end
-            load @rowAddr
+            load rowAddr
             push 20
             call TemporalReadU32
             if
                 push 0
                 return
             end
-            load @rowAddr
+            load rowAddr
             push 8
             call TemporalReadU32
-            load @args
+            load args
             add
-            store @bindings
+            store bindings
             if @bindings > 2047
                 push 0
                 return
             end
-            load @cursor
+            load cursor
             push 24
             add
-            store @cursor
-            load @bindings
+            store cursor
+            load bindings
             push 4
             mul
-            load @size
-            load @cursor
+            load size
+            load cursor
             sub
             ugt
             if
                 push 0
                 return
             end
-            load @cursor
-            load @bindings
+            load cursor
+            load bindings
             push 4
             mul
             add
-            store @cursor
-            load @i
+            store cursor
+            load i
             inc
-            store @i
+            store i
         end
-        load @cursor
-        load @size
+        load cursor
+        load size
         eq
         return
     }
@@ -434,7 +434,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @payload
+        load payload
         push 0
         call TemporalReadU32
         push 3
@@ -443,7 +443,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @payload
+        load payload
         push 4
         call TemporalReadU32
         dup
@@ -457,10 +457,10 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @payload
+        load payload
         push 8
         call TemporalReadU32
-        store @count
+        store count
         if @count == 0
             push 0
             return
@@ -469,20 +469,20 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @count
+        load count
         push 4
         mul
         push 12
         add
-        load @size
+        load size
         neq
         if
             push 0
             return
         end
         while @i < @count
-            load @payload
-            load @i
+            load payload
+            load i
             push 4
             mul
             push 12
@@ -494,9 +494,9 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                 push 0
                 return
             end
-            load @i
+            load i
             inc
-            store @i
+            store i
         end
         push 1
         return
@@ -508,7 +508,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @payload
+        load payload
         push 0
         call TemporalReadU32
         dup
@@ -524,7 +524,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
     // Apply the restricted execution profile without mixing it with PMF traversal.
     func TemporalValidateSection(t_uint64 kind,t_uint64 flags,t_uint64 payload,t_uint64 size) -> t_uint64
     {
-        load @kind
+        load kind
         call TemporalIndexedSection
         if
             if @flags != 1
@@ -532,14 +532,14 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                 return
             end
         end
-        load @kind
+        load kind
         switch
             branch 1
                 // Opaque, nonempty critical AST.
-                load @flags
+                load flags
                 push 1
                 eq
-                load @size
+                load size
                 push 0
                 neq
                 and
@@ -557,42 +557,42 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             end
             branch 16
                 // String table.
-                load @payload
-                load @size
+                load payload
+                load size
                 call TemporalEmptyTable
                 return
             end
             branch 17
                 // Type table: full root signature checked after traversal.
-                load @size
+                load size
                 push 29
                 uge
                 return
             end
             branch 18
-                load @payload
-                load @size
+                load payload
+                load size
                 call TemporalValidateFunctionTable
                 return
             end
             branch 19
                 // Imports.
-                load @payload
-                load @size
+                load payload
+                load size
                 call TemporalEmptyTable
                 return
             end
             branch 20
                 // Exports.
-                load @payload
-                load @size
+                load payload
+                load size
                 call TemporalEmptyTable
                 return
             end
             branch 21
                 // Constants.
-                load @payload
-                load @size
+                load payload
+                load size
                 call TemporalEmptyTable
                 return
             end
@@ -606,14 +606,14 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
                     push 0
                     return
                 end
-                load @payload
-                load @size
+                load payload
+                load size
                 call TemporalValidateEntry
                 return
             end
             branch 24
-                load @payload
-                load @size
+                load payload
+                load size
                 call TemporalValidateContextTable
                 return
             end
@@ -623,7 +623,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             end
             default
                 // Unknown sections are accepted only when noncritical.
-                load @flags
+                load flags
                 push 0
                 eq
                 return
@@ -636,21 +636,21 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
         {
             t_uint64 typecount 0
         }
-        load @types
+        load types
         push 0
         add
         load t_uint32
-        store @typecount
+        store typecount
         if @typecount == 0
             push 0
             return
         end
-        load @typecount
+        load typecount
         push 25
         mul
         push 4
         add
-        load @typesize
+        load typesize
         neq
         if
             push 0
@@ -666,27 +666,27 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
         {
             t_uint64 resulttype 0 t_uint64 typecount 0 t_uint64 typeptr 0
         }
-        load @types
+        load types
         load t_uint32
-        store @typecount
-        load @functions
+        store typecount
+        load functions
         push 4
         add
         load t_uint32
-        store @resulttype
+        store resulttype
         if @resulttype >= @typecount
             push 0
             return
         end
-        load @types
+        load types
         push 4
         add
-        load @resulttype
+        load resulttype
         push 25
         mul
         add
-        store @typeptr
-        load @typeptr
+        store typeptr
+        load typeptr
         push 0
         add
         load t_byte
@@ -696,7 +696,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @typeptr
+        load typeptr
         push 1
         add
         load t_uint32
@@ -706,7 +706,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @typeptr
+        load typeptr
         push 5
         add
         load t_uint64
@@ -716,7 +716,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @typeptr
+        load typeptr
         push 13
         add
         load t_uint32
@@ -726,7 +726,7 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @typeptr
+        load typeptr
         push 17
         add
         load t_uint64
@@ -736,18 +736,18 @@ module (name:"temporal_admission",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @functions
+        load functions
         push 16
         call TemporalReadU32
         if
             push 0
             return
         end
-        load @functions
+        load functions
         push 20
         add
         load t_uint32
-        load @codesize
+        load codesize
         neq
         if
             push 0

@@ -24,10 +24,10 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
             return 0
         end
         call TemporalReadU32(@table, 4)
-        store @count
-        load @functions
+        store count
+        load functions
         load t_uint32
-        load @count
+        load count
         neq
         if
             return 0
@@ -37,7 +37,7 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
                 return 0
             end
             call TemporalReadU32(@table, @cursor)
-            store @slots
+            store slots
             cursor = @cursor + 4
             total = @total + @slots
             if @slots > 4096 || @total > 65536
@@ -49,14 +49,14 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
                     return 0
                 end
                 call TemporalReadU32(@table, @cursor)
-                store @typeIndex
+                store typeIndex
                 call TemporalResolveBlockType(@types, @typeIndex, 0)
                 if
                 else
                     return 0
                 end
                 call TemporalReadU32(@table, @cursor + 4)
-                store @args
+                store args
                 cursor = @cursor + 8
                 if @args > 1024 || @args * 4 > @size - @cursor
                     return 0
@@ -64,7 +64,7 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
                 a = 0
                 while @a < @args
                     call TemporalReadU32(@table, @cursor)
-                    store @typeIndex
+                    store typeIndex
                     call TemporalResolveBlockType(@types, @typeIndex, 0)
                     if
                     else
@@ -94,14 +94,14 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
         end
         bank = @table + 8
         while @i < @index
-            load @bank
+            load bank
             load t_uint32
-            store @count
+            store count
             bank = @bank + 4
             j = 0
             while @j < @count
                 call TemporalCallableNextSignature(@bank)
-                store @bank
+                store bank
                 j++
             end
             i++
@@ -117,16 +117,16 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
         if @bank == 0
             return 0
         end
-        load @bank
+        load bank
         load t_uint32
-        store @count
+        store count
         if @slot >= @count
             return 0
         end
         sig = @bank + 4
         while @i < @slot
             call TemporalCallableNextSignature(@sig)
-            store @sig
+            store sig
             i++
         end
         return @sig
@@ -139,18 +139,18 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
         local t_uint64 args 0
         local t_uint64 localsCount 0
         local t_uint64 i 0
-        load @functions
+        load functions
         load t_uint32
-        store @count
+        store count
         if @target >= @count
             return 0
         end
         rowAddr = @functions + 4
         while @i < @target
             call TemporalReadU32(@rowAddr, 4)
-            store @args
+            store args
             call TemporalReadU32(@rowAddr, 8)
-            store @localsCount
+            store localsCount
             rowAddr = @rowAddr + 24 + 4 * (@args + @localsCount)
             i++
         end
@@ -172,18 +172,18 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
             return 0
         end
         call TemporalReadU32(@sig, 4)
-        store @args
+        store args
         call TemporalReadU32(@other, 4)
-        load @args
+        load args
         neq
         if
             return 0
         end
         while @a < @args
             call TemporalReadU32(@sig, 8 + @a * 4)
-            store @left
+            store left
             call TemporalReadU32(@other, @offset + @a * 4)
-            store @right
+            store right
             if @left != @right
                 return 0
             end
@@ -206,34 +206,34 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
         local t_uint64 sig 0
         local t_uint64 other 0
         if @bank != 0
-            load @bank
+            load bank
             load t_uint32
-            store @count
+            store count
             call TemporalPlanSetSlotCount(@plan, @count)
         end
         call TemporalPlanCount(@plan)
-        store @count
+        store count
         while @i < @count
             call TemporalPlanRow(@plan, @i)
-            store @rowAddr
+            store rowAddr
             call TemporalPlanOpcode(@rowAddr)
-            store @op
+            store op
             if @op >= 768 && @op <= 771
                 if @bank == 0
                     return 0
                 end
                 call TemporalPlanOperand(@rowAddr)
-                store @packed
+                store packed
                 slot = @packed & 4294967295
                 second = @packed >>> 32
                 call TemporalCallableSignature(@bank, @slot)
-                store @sig
+                store sig
                 if @sig == 0
                     return 0
                 end
                 if @op == 768
                     call TemporalCallableTargetRow(@functions, @second)
-                    store @other
+                    store other
                     if @other == 0
                         return 0
                     end
@@ -245,7 +245,7 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
                 end
                 if @op == 769
                     call TemporalCallableSignature(@bank, @second)
-                    store @other
+                    store other
                     if @other == 0
                         return 0
                     end
@@ -257,7 +257,7 @@ module (name:"temporal_callables",version:"0.1",author:"Ubytec")
                 end
                 if @op == 771
                     call TemporalReadU32(@sig, 4)
-                    store @second
+                    store second
                     call TemporalPlanSetInputs(@rowAddr, @second)
                 end
             end

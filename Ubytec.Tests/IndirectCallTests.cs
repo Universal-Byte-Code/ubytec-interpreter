@@ -24,15 +24,15 @@ public class IndirectCallTests
     {
         const string funcs = """
         func Apply(t_uint64 target,t_int64 left,t_int64 right) -> t_int64 {
-        load @left
-        load @right
-        load @target
+        load left
+        load right
+        load target
         calli 2 t_int64
         return
         }
         func Difference(t_int64 left,t_int64 right) -> t_int64 {
-        load @left
-        load @right
+        load left
+        load right
         sub
         return
         }
@@ -51,7 +51,7 @@ public class IndirectCallTests
     }
     [Fact]
     public void VoidCallbackPreservesLowerCellsAndCleansArguments() =>
-        Assert.Equal(42,Execute(Source("push 42\npush 1\npush 2\nfnaddr Consume\ncalli 2 t_void\nreturn", "func Consume(t_uint64 a,t_uint64 b) -> t_void { load @a\nload @b\nadd\npop\nreturn\n}")));
+        Assert.Equal(42,Execute(Source("push 42\npush 1\npush 2\nfnaddr Consume\ncalli 2 t_void\nreturn", "func Consume(t_uint64 a,t_uint64 b) -> t_void { load a\nload @b\nadd\npop\nreturn\n}")));
     [Fact]
     public void RecursiveCallbackUsesIndependentFramesWithTailOptimizationEnabled()
     {
@@ -61,8 +61,8 @@ public class IndirectCallTests
         push 0
         return
         end
-        load @n
-        load @n
+        load n
+        load n
         push 1
         sub
         fnaddr Sum
@@ -77,7 +77,7 @@ public class IndirectCallTests
     public void MoreThanSixArgumentsUseTheInternalStackAbi()
     {
         string args=string.Join(',',Enumerable.Range(0,8).Select(i=>$"t_uint64 a{i}"));
-        string body=string.Join('\n',Enumerable.Range(0,8).Select(i=>$"load @a{i}\n"+(i==0?"":"add\n")));
+        string body=string.Join('\n',Enumerable.Range(0,8).Select(i=>$"load a{i}\n"+(i==0?"":"add\n")));
         Assert.Equal(36,Execute(Source(string.Join('\n',Enumerable.Range(1,8).Select(i=>$"push {i}"))+"\nfnaddr Eight\ncalli 8 t_uint64\nreturn",$"func Eight({args}) -> t_uint64 {{\n{body}\nreturn\n}}")));
     }
     [Theory]

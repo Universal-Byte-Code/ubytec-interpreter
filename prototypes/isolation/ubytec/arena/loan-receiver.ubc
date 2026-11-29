@@ -8,41 +8,41 @@ module (name:"arena_receiver",version:"0.1",author:"Ubytec")
 {
     func Touch(t_uint64 pointer,t_uint64 count) -> t_int64
     {
-        load @pointer
+        load pointer
         push 34
         store t_byte
-        load @count
+        load count
         return
     }
     func HeaderAttack(t_uint64 pointer,t_uint64 count) -> t_int64
     {
-        load @pointer
+        load pointer
         push 34
         store t_byte
-        load @pointer
+        load pointer
         push 32
         sub
         push 255
         store t_byte
-        load @count
+        load count
         return
     }
     func Escape(t_uint64 pointer,t_uint64 count) -> t_int64
     {
-        load @pointer
+        load pointer
         push 34
         store t_byte
-        load @pointer
+        load pointer
         push 65536
         add
         push 255
         store t_byte
-        load @count
+        load count
         return
     }
     func Spin(t_uint64 pointer,t_uint64 count) -> t_int64
     {
-        load @pointer
+        load pointer
         push 34
         store t_byte
         loop
@@ -50,7 +50,7 @@ module (name:"arena_receiver",version:"0.1",author:"Ubytec")
     }
     func Negative(t_uint64 pointer,t_uint64 count) -> t_int64
     {
-        load @pointer
+        load pointer
         push 51
         store t_byte
         push -77
@@ -58,10 +58,10 @@ module (name:"arena_receiver",version:"0.1",author:"Ubytec")
     }
     func ReadOnly(t_uint64 pointer,t_uint64 count) -> t_int64
     {
-        load @pointer
+        load pointer
         push 34
         store t_byte
-        load @count
+        load count
         return
     }
 }

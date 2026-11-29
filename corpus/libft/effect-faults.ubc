@@ -12,7 +12,7 @@ module (name:"effect_faults",version:"0.1",author:"Ubytec")
         pop
         pop
         pop
-        load @pointer
+        load pointer
         load t_uint64
         return
     }
@@ -29,14 +29,14 @@ module (name:"effect_faults",version:"0.1",author:"Ubytec")
             pop
             pop
             pop
-            load @pointer
-            load @value
+            load pointer
+            load value
             store t_uint64
-            load @i
+            load i
             inc
-            store @i
+            store i
         end
-        load @value
+        load value
         return
     }
     func EffectFault(t_uint64 pointer,t_uint64 count,t_uint64 mode,t_uint64 unused) -> t_uint64
@@ -46,12 +46,12 @@ module (name:"effect_faults",version:"0.1",author:"Ubytec")
             t_uint64 i 0 t_uint64 value 7 t_uint64 seen 0 t_uint64 address 0
         }
         while @i < @count
-            load @pointer
-            load @i
+            load pointer
+            load i
             push 8
             mul
             add
-            store @address
+            store address
             push 24
             push 25
             push 26
@@ -59,26 +59,26 @@ module (name:"effect_faults",version:"0.1",author:"Ubytec")
             pop
             pop
             if @mode == 0
-                load @address
-                load @value
+                load address
+                load value
                 store t_uint64
             else
                 if @mode == 1
-                    load @address
+                    load address
                     call EffectRead
                     pop
                 else
-                    load @address
+                    load address
                     fnaddr EffectWrite
                     calli 1 t_uint64
                     pop
                 end
             end
-            load @i
+            load i
             inc
-            store @i
+            store i
         end
-        load @i
+        load i
         return
     }
 }

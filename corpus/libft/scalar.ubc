@@ -38,13 +38,13 @@ module (name:"libft_scalar", version:"0.1", author:"Ubytec")
 
     func ft_isalnum(t_int32 c) -> t_int32
     {
-        load @c
+        load c
         call ft_isalpha
         if
             push 1
             return
         end
-        load @c
+        load c
         call ft_isdigit
         return
     }
@@ -80,14 +80,14 @@ module (name:"libft_scalar", version:"0.1", author:"Ubytec")
     func ft_toupper(t_int32 c) -> t_int32
     {
         if @c < 97
-            load @c
+            load c
             return
         end
         if @c > 122
-            load @c
+            load c
             return
         end
-        load @c
+        load c
         push 32
         sub
         return
@@ -96,14 +96,14 @@ module (name:"libft_scalar", version:"0.1", author:"Ubytec")
     func ft_tolower(t_int32 c) -> t_int32
     {
         if @c < 65
-            load @c
+            load c
             return
         end
         if @c > 90
-            load @c
+            load c
             return
         end
-        load @c
+        load c
         push 32
         add
         return
@@ -135,61 +135,61 @@ module (name:"libft_scalar", version:"0.1", author:"Ubytec")
             t_int64 polarity 1
             t_int32 current 0
         }
-        load @text
+        load text
         load t_byte
-        store @current
+        store current
 
-        load @current
+        load current
         call ft_isspace
         while
-            load @text
+            load text
             inc
-            store @text
-            load @text
+            store text
+            load text
             load t_byte
-            store @current
-            load @current
+            store current
+            load current
             call ft_isspace
         end
 
         if @current == 45
             push -1
-            store @polarity
-            load @text
+            store polarity
+            load text
             inc
-            store @text
+            store text
         end
         if @current == 43
-            load @text
+            load text
             inc
-            store @text
+            store text
         end
 
-        load @text
+        load text
         load t_byte
-        store @current
-        load @current
+        store current
+        load current
         call ft_isdigit
         while
-            load @result
+            load result
             push 10
             mul
-            load @current
+            load current
             push 48
             sub
             add
-            store @result
-            load @text
+            store result
+            load text
             inc
-            store @text
-            load @text
+            store text
+            load text
             load t_byte
-            store @current
-            load @current
+            store current
+            load current
             call ft_isdigit
         end
-        load @result
-        load @polarity
+        load result
+        load polarity
         mul
         return
     }

@@ -24,11 +24,11 @@ status before a NASM file is written.
 ## Instruction forms
 
     push 20
-    load @counter
+    load counter
     push 1
     add
-    store @counter
-    load @counter
+    store counter
+    load counter
     call Twice
     return
 
@@ -38,8 +38,7 @@ declaration order; the caller removes them after the call. A non-void result is
 pushed back onto the evaluation stack.
 
 LOAD/STORE retain their 0x50/0x51 raw-address forms. With a symbol name they address
-the current function's argument or local binding instead. The @ prefix is
-optional. This symbolic form is carried by the instruction's JSON VariableName;
+the current function's argument or local binding instead. The @ prefix is not permitted. This symbolic form is carried by the instruction's JSON VariableName;
 CALL carries FunctionName. These forms do not define a new binary symbol-table
 wire format.
 
@@ -61,8 +60,7 @@ read as an integer and aggregate values are not yet executable as a whole.
 Assignment and increment/decrement consume an unevaluated writable designation:
 `x = 42`, `x++`, `++x`. Evaluated targets such as `@x = 42` are invalid.
 An assignment produces the stored value; postfix mutation produces the preceding
-value. Named LOAD/STORE still accept their existing instruction operand spelling;
-this is not expression evaluation.
+value. Named LOAD/STORE consume unevaluated designations, not expressions.
 
 Equality distinguishes two contracts: `a == b` compares entity identity,
 while `@a == @b` compares evaluated values. Inequality is their respective

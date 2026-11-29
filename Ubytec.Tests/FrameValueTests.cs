@@ -64,7 +64,7 @@ public class FrameValueTests
         func Main() -> t_uint64 {
         local { t_uint64 n 18446744073709551615 }
         if @n == 18446744073709551615
-        load @n
+        load n
         return
         else
         push 0

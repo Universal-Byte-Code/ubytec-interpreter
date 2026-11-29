@@ -13,7 +13,7 @@ public class PortableX64BackendTests
         {
             func Twice(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 push 2
                 mul
                 return
@@ -21,7 +21,7 @@ public class PortableX64BackendTests
 
             func Main(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 call Twice
                 push 1
                 add
@@ -37,7 +37,7 @@ public class PortableX64BackendTests
         {
             func Main(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 push 1000
                 push 16384
                 call Remote
@@ -160,8 +160,8 @@ public class PortableX64BackendTests
             {
                 func Difference(t_int64 left, t_int64 right) -> t_int64
                 {
-                    load @left
-                    load @right
+                    load left
+                    load right
                     sub
                     return
                 }

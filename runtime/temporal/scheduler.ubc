@@ -14,7 +14,7 @@ module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @contexts
+        load contexts
         push 128
         ugt
         if
@@ -25,7 +25,7 @@ module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @capacity
+        load capacity
         push 4096
         ugt
         if
@@ -36,97 +36,97 @@ module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
             push 0
             return
         end
-        load @limit
+        load limit
         push 1000000
         ugt
         if
             push 0
             return
         end
-        load @contexts
-        load @limit
+        load contexts
+        load limit
         ugt
         if
             push 0
             return
         end
-        load @plan
+        load plan
         call TemporalPlanCount
-        store @instructionCount
+        store instructionCount
         if @instructionCount == 0
             push 1
-            store @bundleMode
+            store bundleMode
         end
         // Initial admissions, round zero.
         while @i < @contexts
-            load @states
-            load @i
+            load states
+            load i
             call TemporalContextRow
-            store @state
+            store state
             push 0
-            store @j
+            store j
             while @j < 8
-                load @state
-                load @j
+                load state
+                load j
                 push 0
                 call TemporalCellSet
-                load @j
+                load j
                 inc
-                store @j
+                store j
             end
-            load @state
-            load @i
+            load state
+            load i
             inc
             call TemporalStateSetClock
-            load @ledger
-            load @commit
-            load @bundleMode
+            load ledger
+            load commit
+            load bundleMode
             call TemporalProjectionRow
-            store @row
-            load @row
-            load @round
+            store row
+            load row
+            load round
             push 0
-            load @commit
+            load commit
             inc
             dup
             dup
             push 7
             push 0
             push 4294967295
-            load @i
+            load i
             inc
             call TemporalLedgerWrite
             if @bundleMode != 0
-                load @row
+                load row
                 push 0
                 push 4294967295
                 call TemporalWriteActivationProjection
             end
-            load @commit
+            load commit
             inc
-            store @commit
-            load @i
+            store commit
+            load i
             inc
-            store @i
+            store i
         end
-        load @contexts
-        store @live
+        load contexts
+        store live
         loop
             if @live == 0
-                load @commit
+                load commit
                 return
             end
-            load @round
+            load round
             inc
-            store @round
+            store round
             push 0
-            store @i
+            store i
             while @i < @contexts
-                load @states
-                load @i
+                load states
+                load i
                 call TemporalContextRow
-                store @state
-                load @state
+                store state
+                load state
                 call TemporalStatePhase
                 push 5
                 neq
@@ -135,29 +135,29 @@ module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
                         push 0
                         return
                     end
-                    load @stacks
-                    load @i
-                    load @capacity
+                    load stacks
+                    load i
+                    load capacity
                     mul
                     call TemporalCellAddress
-                    store @cells
+                    store cells
                     if @bundleMode != 0
-                        load @state
-                        load @cells
-                        load @capacity
-                        load @quantum
-                        load @plan
+                        load state
+                        load cells
+                        load capacity
+                        load quantum
+                        load plan
                         call TemporalActivationTurn
-                        store @kind
+                        store kind
                     else
-                        load @instructionCount
-                        load @state
-                        load @cells
-                        load @capacity
-                        load @quantum
-                        load @plan
+                        load instructionCount
+                        load state
+                        load cells
+                        load capacity
+                        load quantum
+                        load plan
                         call TemporalTurn
-                        store @kind
+                        store kind
                     end
                     if @kind == 6
                         push 0
@@ -165,84 +165,84 @@ module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
                     end
                     if @kind == 8
                         push 6
-                        store @kind
+                        store kind
                     end
                     if @kind == 5
-                        load @live
+                        load live
                         dec
-                        store @live
+                        store live
                     end
-                    load @state
+                    load state
                     call TemporalStateSequence
                     inc
-                    store @seq
-                    load @state
+                    store seq
+                    load state
                     call TemporalStateClock
                     inc
-                    store @logical
-                    load @state
-                    load @seq
+                    store logical
+                    load state
+                    load seq
                     call TemporalStateSetSequence
-                    load @state
-                    load @logical
+                    load state
+                    load logical
                     call TemporalStateSetClock
-                    load @state
+                    load state
                     call TemporalStateFuel
-                    store @fuel
+                    store fuel
                     push 4294967295
-                    store @site
+                    store site
                     if @kind > 0
                         if @kind < 4
-                            load @state
+                            load state
                             call TemporalStateSite
-                            store @site
+                            store site
                         end
                     end
                     if @kind == 6
-                        load @state
+                        load state
                         call TemporalStateSite
-                        store @site
+                        store site
                     end
                     push 0
-                    store @result
+                    store result
                     if @kind == 2
-                        load @state
+                        load state
                         call TemporalStateResult
-                        store @result
+                        store result
                     end
-                    load @ledger
-                    load @commit
-                    load @bundleMode
+                    load ledger
+                    load commit
+                    load bundleMode
                     call TemporalProjectionRow
-                    store @row
-                    load @row
-                    load @round
-                    load @i
+                    store row
+                    load row
+                    load round
+                    load i
                     inc
-                    load @seq
-                    load @logical
-                    load @commit
+                    load seq
+                    load logical
+                    load commit
                     inc
-                    load @kind
-                    load @fuel
-                    load @site
-                    load @result
+                    load kind
+                    load fuel
+                    load site
+                    load result
                     call TemporalLedgerWrite
                     if @bundleMode != 0
-                        load @row
-                        load @cells
+                        load row
+                        load cells
                         call TemporalActivationEventOrdinal
-                        load @cells
+                        load cells
                         call TemporalActivationEventFunction
                         call TemporalWriteActivationProjection
                     end
-                    load @commit
+                    load commit
                     inc
-                    store @commit
+                    store commit
                 end
-                load @i
+                load i
                 inc
-                store @i
+                store i
             end
         end
     }

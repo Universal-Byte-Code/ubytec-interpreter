@@ -18,7 +18,7 @@ public sealed class PortableNativeActivationTraceTests
                     if @n <= 0
                         {{leaf}}
                     end
-                    load @n
+                    load n
                     dec
                     call Recur
                     return

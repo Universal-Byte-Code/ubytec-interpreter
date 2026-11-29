@@ -29,8 +29,8 @@ public class FunctionCompilationTests
         string functions = """
             func Subtract(t_int64 left, t_int64 right) -> t_int64
             {
-                load @left
-                load @right
+                load left
+                load right
                 sub
                 return
             }
@@ -48,14 +48,14 @@ public class FunctionCompilationTests
                 {
                     t_int64 temporary 2
                 }
-                load @value
-                load @temporary
+                load value
+                load temporary
                 mul
                 return
             }
             func FourTimes(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 call Twice
                 call Twice
                 return
@@ -70,7 +70,7 @@ public class FunctionCompilationTests
         string functions = """
             func Consume(t_int64 value) -> t_void
             {
-                load @value
+                load value
                 pop
                 return
             }
@@ -122,8 +122,8 @@ public class FunctionCompilationTests
             func Replace(t_int64 value) -> t_int64
             {
                 push 5
-                store @value
-                load @value
+                store value
+                load value
                 return
             }
             """;
@@ -162,7 +162,7 @@ public class FunctionCompilationTests
 
     [Theory]
     [InlineData("push 1\ncall Missing\nreturn")]
-    [InlineData("load @missing\nreturn")]
+    [InlineData("load missing\nreturn")]
     [InlineData("push 1\nstore @missing\npush 42\nreturn")]
     [InlineData("push 1")]
     [InlineData("push 1\nreturn t_int32")]

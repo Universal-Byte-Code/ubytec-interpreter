@@ -19,24 +19,24 @@ public class PortableStructuredControlTests
                 }
 
                 while @value > 0
-                    load @total
-                    load @value
+                    load total
+                    load value
                     add
-                    store @total
-                    load @value
+                    store total
+                    load value
                     dec
-                    store @value
+                    store value
                 end
 
-                load @total
+                load total
                 push 3
                 gt
                 if
-                    load @total
+                    load total
                     push 10
                     add
                 else
-                    load @total
+                    load total
                     push 20
                     add
                 end

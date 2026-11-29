@@ -20,14 +20,14 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
     func ft_toupper(t_int32 c) -> t_int32
     {
         if @c < 97
-            load @c
+            load c
             return
         end
         if @c > 122
-            load @c
+            load c
             return
         end
-        load @c
+        load c
         push 32
         sub
         return
@@ -39,19 +39,19 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
             t_uint64 index 0
         }
         while @index < @count
-            load @destination
-            load @index
+            load destination
+            load index
             add
-            load @source
-            load @index
+            load source
+            load index
             add
             load t_byte
             store t_byte
-            load @index
+            load index
             inc
-            store @index
+            store index
         end
-        load @destination
+        load destination
         return
     }
     func ScanFields(t_uint64 state,t_uint64 source,t_uint64 length,t_uint64 capacity,t_uint64 writing) -> t_int64
@@ -64,55 +64,55 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
             if @cursor >= @length
                 break
             end
-            load @cursor
-            store @first
+            load cursor
+            store first
             while @cursor < @length
-                load @source
-                load @cursor
+                load source
+                load cursor
                 add
                 load t_byte
-                store @character
+                store character
                 if @character == 44
                     break
                 end
-                load @cursor
+                load cursor
                 inc
-                store @cursor
+                store cursor
             end
-            load @cursor
-            store @last
-            load @cursor
+            load cursor
+            store last
+            load cursor
             inc
-            store @cursor
+            store cursor
             while @first < @last
-                load @source
-                load @first
+                load source
+                load first
                 add
                 load t_byte
                 call ft_isspace
-                store @whitespace
+                store whitespace
                 if @whitespace == 0
                     break
                 end
-                load @first
+                load first
                 inc
-                store @first
+                store first
             end
             while @first < @last
-                load @source
-                load @last
+                load source
+                load last
                 add
                 push 1
                 sub
                 load t_byte
                 call ft_isspace
-                store @whitespace
+                store whitespace
                 if @whitespace == 0
                     break
                 end
-                load @last
+                load last
                 dec
-                store @last
+                store last
             end
             if @first < @last
                 if @count >= @capacity
@@ -120,38 +120,38 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
                     return
                 end
                 if @writing != 0
-                    load @state
+                    load state
                     push 32
                     add
-                    load @count
+                    load count
                     push 16
                     mul
                     add
-                    load @first
+                    load first
                     store t_uint64
-                    load @state
+                    load state
                     push 40
                     add
-                    load @count
+                    load count
                     push 16
                     mul
                     add
-                    load @last
-                    load @first
+                    load last
+                    load first
                     sub
                     store t_uint64
                 end
-                load @count
+                load count
                 inc
-                store @count
+                store count
             end
         end
         if @writing != 0
-            load @state
-            load @count
+            load state
+            load count
             store t_uint64
         end
-        load @count
+        load count
         return
     }
     func ParseFields(t_uint64 state,t_uint64 source,t_uint64 length,t_uint64 capacity) -> t_int64
@@ -160,21 +160,21 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
         {
             t_int64 count 0
         }
-        load @state
-        load @source
-        load @length
-        load @capacity
+        load state
+        load source
+        load length
+        load capacity
         push 0
         call ScanFields
-        store @count
+        store count
         if @count < 0
-            load @count
+            load count
             return
         end
-        load @state
-        load @source
-        load @length
-        load @capacity
+        load state
+        load source
+        load length
+        load capacity
         push 1
         call ScanFields
         return
@@ -186,20 +186,20 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
             t_uint64 index 0
         }
         while @index < @length
-            load @destination
-            load @index
+            load destination
+            load index
             add
-            load @source
-            load @index
+            load source
+            load index
             add
             load t_byte
             call ft_toupper
             store t_byte
-            load @index
+            load index
             inc
-            store @index
+            store index
         end
-        load @length
+        load length
         return
     }
     func BuildText(t_uint64 destination,t_uint64 workspace,t_uint64 workspace_length,t_uint64 output_capacity) -> t_int64
@@ -212,24 +212,24 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
             push -13
             return
         end
-        load @workspace
+        load workspace
         load t_uint64
-        store @count
-        load @workspace
+        store count
+        load workspace
         push 8
         add
         load t_uint64
-        store @capacity
-        load @workspace
+        store capacity
+        load workspace
         push 16
         add
         load t_uint64
-        store @length
-        load @workspace
+        store length
+        load workspace
         push 24
         add
         load t_uint64
-        store @bytes
+        store bytes
         if @capacity > 256
             push -13
             return
@@ -246,28 +246,28 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
             push -13
             return
         end
-        load @capacity
+        load capacity
         push 16
         mul
         push 32
         add
-        store @table
+        store table
         if @table > @workspace_length
             push -13
             return
         end
-        load @workspace_length
-        load @table
+        load workspace_length
+        load table
         sub
-        store @text
+        store text
         if @bytes > @text
             push -13
             return
         end
-        load @workspace
-        load @table
+        load workspace
+        load table
         add
-        store @text
+        store text
         if @output_capacity == 0
             push -12
             return
@@ -277,109 +277,109 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
             return
         end
         if @count != 0
-            load @count
+            load count
             dec
-            store @needed
+            store needed
         end
         while @index < @count
-            load @workspace
+            load workspace
             push 32
             add
-            load @index
+            load index
             push 16
             mul
             add
             load t_uint64
-            store @offset
-            load @workspace
+            store offset
+            load workspace
             push 40
             add
-            load @index
+            load index
             push 16
             mul
             add
             load t_uint64
-            store @size
+            store size
             if @offset > @length
                 push -13
                 return
             end
-            load @length
-            load @offset
+            load length
+            load offset
             sub
-            store @position
+            store position
             if @size > @position
                 push -13
                 return
             end
-            load @needed
-            load @size
+            load needed
+            load size
             add
-            store @needed
-            load @index
+            store needed
+            load index
             inc
-            store @index
+            store index
         end
         if @needed >= @output_capacity
             push -12
             return
         end
         push 0
-        store @index
+        store index
         push 0
-        store @position
+        store position
         while @index < @count
             if @index != 0
-                load @destination
-                load @position
+                load destination
+                load position
                 add
                 push 124
                 store t_byte
-                load @position
+                load position
                 inc
-                store @position
+                store position
             end
-            load @workspace
+            load workspace
             push 32
             add
-            load @index
+            load index
             push 16
             mul
             add
             load t_uint64
-            store @offset
-            load @workspace
+            store offset
+            load workspace
             push 40
             add
-            load @index
+            load index
             push 16
             mul
             add
             load t_uint64
-            store @size
-            load @destination
-            load @position
+            store size
+            load destination
+            load position
             add
-            load @text
-            load @offset
+            load text
+            load offset
             add
-            load @size
+            load size
             call ft_memcpy
             drop 0
-            load @position
-            load @size
+            load position
+            load size
             add
-            store @position
-            load @index
+            store position
+            load index
             inc
-            store @index
+            store index
         end
-        load @destination
-        load @position
+        load destination
+        load position
         add
         push 0
         store t_byte
-        load @needed
+        load needed
         return
     }
     func RunText(t_uint64 workspace,t_uint64 source,t_uint64 length,t_uint64 fields,t_uint64 output_capacity,t_uint64 corrupt) -> t_int64
@@ -388,38 +388,38 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
         {
             t_uint64 work 0 t_uint64 output 0 t_uint64 workspace_length 0 t_int64 result 0
         }
-        load @workspace
+        load workspace
         push 32
         add
-        load @fields
+        load fields
         push 16
         mul
         add
-        store @work
-        load @work
-        load @workspace
+        store work
+        load work
+        load workspace
         push 24
         add
         load t_uint64
         add
-        store @output
-        load @output
-        load @workspace
+        store output
+        load output
+        load workspace
         sub
-        store @workspace_length
-        load @workspace
-        load @source
-        load @length
-        load @fields
+        store workspace_length
+        load workspace
+        load source
+        load length
+        load fields
         call ParseFields
-        store @result
+        store result
         if @result < 0
-            load @result
+            load result
             return
         end
-        load @work
-        load @source
-        load @length
+        load work
+        load source
+        load length
         call UpperText
         drop 0
         if @corrupt != 0
@@ -427,17 +427,17 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
                 push -13
                 return
             end
-            load @workspace
+            load workspace
             push 32
             add
-            load @length
+            load length
             inc
             store t_uint64
         end
-        load @output
-        load @workspace
-        load @workspace_length
-        load @output_capacity
+        load output
+        load workspace
+        load workspace_length
+        load output_capacity
         call BuildText
         return
     }
@@ -451,24 +451,24 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
             push -10
             return
         end
-        load @buffer
+        load buffer
         load t_uint64
-        store @count
-        load @buffer
+        store count
+        load buffer
         push 8
         add
         load t_uint64
-        store @capacity
-        load @buffer
+        store capacity
+        load buffer
         push 16
         add
         load t_uint64
-        store @fields
-        load @buffer
+        store fields
+        load buffer
         push 24
         add
         load t_uint64
-        store @output
+        store output
         if @capacity > 65536
             push -10
             return
@@ -485,53 +485,53 @@ module (name:"libft_text", version:"0.1", author:"Ubytec")
             push -10
             return
         end
-        load @capacity
+        load capacity
         push 2
         mul
-        load @fields
+        load fields
         push 16
         mul
         add
-        load @output
+        load output
         add
         push 112
         add
-        store @total
+        store total
         if @total != @length
             push -10
             return
         end
-        load @buffer
+        load buffer
         push 64
         add
-        load @capacity
+        load capacity
         add
-        store @state
-        load @state
+        store state
+        load state
         push 8
         add
         load t_uint64
-        load @fields
+        load fields
         sub
         if
             push -10
             return
         end
-        load @state
+        load state
         push 16
         add
         load t_uint64
-        load @count
+        load count
         sub
         if
             push -10
             return
         end
-        load @state
+        load state
         push 24
         add
         load t_uint64
-        load @capacity
+        load capacity
         sub
         if
             push -10

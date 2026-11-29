@@ -516,7 +516,7 @@ public sealed class PortableSelfHostedTemporalTests
                     if @n <= 0
                         LEAF_BODY
                     end
-                    load @n
+                    load n
                     dec
                     call Recur
                     return

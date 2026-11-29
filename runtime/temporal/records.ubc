@@ -3,8 +3,8 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     // Internal typed cell abstraction. Addresses never originate in guest cells.
     func TemporalCellAddress(t_uint64 address,t_uint64 index) -> t_uint64
     {
-        load @address
-        load @index
+        load address
+        load index
         block (t_uint64,t_uint64) -> t_uint64
             push 8
             mul
@@ -23,7 +23,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalCellSet(t_uint64 address,t_uint64 index,t_uint64 value) -> t_void
     {
         call TemporalCellAddress(@address, @index)
-        load @value
+        load value
         store t_uint64
         return
     }
@@ -56,15 +56,15 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     // Named instruction fields: the compact physical layout is local to this module.
     func TemporalPlanOpcode(t_uint64 row) -> t_uint64
     {
-        load @row
+        load row
         load t_uint16
         return
     }
 
     func TemporalPlanSetOpcode(t_uint64 row,t_uint64 value) -> t_void
     {
-        load @row
-        load @value
+        load row
+        load value
         store t_uint16
         return
     }
@@ -79,7 +79,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetNext(t_uint64 row,t_uint64 value) -> t_void
     {
         push @row + 2
-        load @value
+        load value
         store t_uint16
         return
     }
@@ -94,7 +94,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetTarget(t_uint64 row,t_uint64 value) -> t_void
     {
         push @row + 4
-        load @value
+        load value
         store t_uint16
         return
     }
@@ -109,7 +109,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetParentLink(t_uint64 row,t_uint64 value) -> t_void
     {
         push @row + 6
-        load @value
+        load value
         store t_uint16
         return
     }
@@ -124,7 +124,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetElseLink(t_uint64 row,t_uint64 value) -> t_void
     {
         push @row + 8
-        load @value
+        load value
         store t_uint16
         return
     }
@@ -139,7 +139,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetDepthMark(t_uint64 row,t_uint64 value) -> t_void
     {
         push @row + 10
-        load @value
+        load value
         store t_uint16
         return
     }
@@ -154,7 +154,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetOperand(t_uint64 row,t_uint64 value) -> t_void
     {
         push @row + 16
-        load @value
+        load value
         store t_uint64
         return
     }
@@ -169,7 +169,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetExit(t_uint64 row,t_uint64 value) -> t_void
     {
         push @row + 12
-        load @value
+        load value
         store t_uint16
         return
     }
@@ -184,7 +184,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetWireOffset(t_uint64 row,t_uint64 value) -> t_void
     {
         push @row + 14
-        load @value
+        load value
         store t_uint16
         return
     }
@@ -199,7 +199,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetContractLink(t_uint64 row,t_uint64 value) -> t_void
     {
         push @row + 24
-        load @value
+        load value
         store t_uint16
         return
     }
@@ -214,22 +214,22 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetInputs(t_uint64 row,t_uint64 value) -> t_void
     {
         push @row + 26
-        load @value
+        load value
         store t_uint16
         return
     }
 
     func TemporalPlanCount(t_uint64 plan) -> t_uint64
     {
-        load @plan
+        load plan
         load t_uint32
         return
     }
 
     func TemporalPlanSetCount(t_uint64 plan,t_uint64 count) -> t_void
     {
-        load @plan
-        load @count
+        load plan
+        load count
         store t_uint32
         return
     }
@@ -251,7 +251,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetSlotCount(t_uint64 plan,t_uint64 count) -> t_void
     {
         push @plan + 6
-        load @count
+        load count
         store t_uint16
         return
     }
@@ -261,7 +261,7 @@ module (name:"temporal_records",version:"0.1",author:"Ubytec")
     func TemporalPlanSetBindingCount(t_uint64 plan,t_uint64 count) -> t_void
     {
         push @plan + 4
-        load @count
+        load count
         store t_uint32
         return
     }

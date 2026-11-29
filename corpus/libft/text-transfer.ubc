@@ -11,11 +11,11 @@ module (name:"text_transfer_benchmark",version:"0.1",author:"Ubytec")
             push -1
             return
         end
-        load @buffer
+        load buffer
         push 40
         add
         load t_uint64
-        store @chunk
+        store chunk
         if @chunk == 0
             push -1
             return
@@ -24,62 +24,62 @@ module (name:"text_transfer_benchmark",version:"0.1",author:"Ubytec")
             push -1
             return
         end
-        load @buffer
+        load buffer
         push 272
         add
-        store @io
-        load @buffer
+        store io
+        load buffer
         push 72
         add
-        store @resultcell
-        load @buffer
+        store resultcell
+        load buffer
         push 24
         add
-        store @offsetcell
+        store offsetcell
         loop
             push 257
-            load @cursor
-            load @io
-            load @chunk
-            load @resultcell
+            load cursor
+            load io
+            load chunk
+            load resultcell
             call HostRead
             if
                 push -3
                 return
             end
-            load @resultcell
+            load resultcell
             load t_uint64
-            store @count
+            store count
             if @count == 0
                 break
             end
-            load @count
-            load @chunk
+            load count
+            load chunk
             ugt
             if
                 push -3
                 return
             end
-            load @buffer
-            load @cursor
-            load @count
+            load buffer
+            load cursor
+            load count
             add
             store t_uint64
             push 258
-            load @io
-            load @count
-            load @resultcell
-            load @offsetcell
+            load io
+            load count
+            load resultcell
+            load offsetcell
             call TextWrite
             if
             else
                 push -5
                 return
             end
-            load @cursor
-            load @count
+            load cursor
+            load count
             add
-            store @cursor
+            store cursor
         end
         push 0
         return

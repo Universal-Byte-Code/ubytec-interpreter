@@ -13,65 +13,65 @@ module (name:"typed_memory", version:"0.1", author:"Ubytec")
             t_uint64 index 0
         }
         while @index < @count
-            load @destination
-            load @index
+            load destination
+            load index
             add
-            load @source
-            load @index
+            load source
+            load index
             add
             load t_byte
             store t_byte
-            load @index
+            load index
             inc
-            store @index
+            store index
         end
-        load @destination
+        load destination
         return
     }
 
     func Copy(t_uint64 destination,t_uint64 source,t_uint64 count) -> t_int64
     {
-        load @destination
-        load @source
-        load @count
+        load destination
+        load source
+        load count
         call ft_memcpy
         drop 0
-        load @count
+        load count
         return
     }
     func SourceWrite(t_uint64 destination,t_uint64 source,t_uint64 count) -> t_int64
     {
-        load @source
+        load source
         push 255
         store t_byte
-        load @count
+        load count
         return
     }
     func Escape(t_uint64 destination,t_uint64 source,t_uint64 count) -> t_int64
     {
-        load @destination
+        load destination
         push 65536
         add
         push 255
         store t_byte
-        load @count
+        load count
         return
     }
     func Partial(t_uint64 destination,t_uint64 source,t_uint64 count) -> t_int64
     {
-        load @destination
+        load destination
         push 255
         store t_byte
-        load @source
+        load source
         push 255
         store t_byte
-        load @count
+        load count
         return
     }
     func SumValues(t_int64 first,t_uint64 second) -> t_int64
     {
-        load @first
-        load @second
+        load first
+        load second
         add
         return
     }

@@ -17,7 +17,7 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
             push 6
             return
         end
-        load @capacity
+        load capacity
         push 4096
         ugt
         if
@@ -25,35 +25,35 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
             return
         end
         call TemporalPlanReservedCells(@plan)
-        store @reserveCells
-        load @reserveCells
-        load @capacity
+        store reserveCells
+        load reserveCells
+        load capacity
         uge
         if
             push 6
             return
         end
-        load @capacity
-        load @reserveCells
+        load capacity
+        load reserveCells
         sub
-        store @evalCapacity
+        store evalCapacity
         call TemporalCellAddress(@cells, @evalCapacity)
-        store @slotsBase
+        store slotsBase
         call TemporalPlanSlotCount(@plan)
-        store @second
+        store second
         call TemporalCellAddress(@slotsBase, @second)
-        store @bindingsBase
-        load @state
+        store bindingsBase
+        load state
         call TemporalStatePhase
-        store @phase
-        load @phase
+        store phase
+        load phase
         switch
             branch 0
                 // Pending entry becomes runnable; entry itself costs no fuel.
-                load @slotsBase
-                load @reserveCells
+                load slotsBase
+                load reserveCells
                 call TemporalResetBindings
-                load @state
+                load state
                 push 1
                 push 0
                 call TemporalSetPhase
@@ -61,28 +61,28 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
             end
             branch 8
                 // Bundle entry: the activation constructor already initialized bindings.
-                load @state
+                load state
                 push 1
                 push 0
                 call TemporalSetPhase
                 return
             end
             branch 2
-                load @state
+                load state
                 push 5
                 push 5
                 call TemporalSetPhase
                 return
             end
             branch 3
-                load @state
+                load state
                 push 4
                 push 4
                 call TemporalSetPhase
                 return
             end
             branch 4
-                load @state
+                load state
                 push 5
                 push 5
                 call TemporalSetPhase
@@ -96,80 +96,80 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                 push 6
                 return
         end
-        load @state
+        load state
         call TemporalStatePc
-        store @pc
-        load @state
+        store pc
+        load state
         call TemporalStateDepth
-        store @depth
-        load @state
+        store depth
+        load state
         call TemporalStateFuel
-        store @fuel
+        store fuel
         loop
-            load @pc
-            load @count
+            load pc
+            load count
             uge
             if
-                load @state
+                load state
                 call TemporalFail
                 return
             end
-            load @fuel
+            load fuel
             inc
             if
             else
-                load @state
+                load state
                 call TemporalFail
                 return
             end
-            load @pc
-            store @site
-            load @plan
-            load @site
+            load pc
+            store site
+            load plan
+            load site
             call TemporalPlanRow
-            store @row
+            store row
             // PC is an internal ordinal; ledger identity is the wire offset.
-            load @row
+            load row
             call TemporalPlanWireOffset
-            store @site
+            store site
             // The admitted stack depth is a cheap runtime invariant.
-            load @row
+            load row
             call TemporalPlanDepthMark
-            load @depth
+            load depth
             inc
             neq
             if
-                load @state
+                load state
                 call TemporalFail
                 return
             end
-            load @row
+            load row
             call TemporalPlanOpcode
-            store @op
-            load @row
+            store op
+            load row
             call TemporalPlanNext
-            store @pc
-            load @row
+            store pc
+            load row
             call TemporalPlanTarget
-            store @target
-            load @row
+            store target
+            load row
             call TemporalPlanOperand
-            store @operand
-            load @fuel
+            store operand
+            load fuel
             inc
-            store @fuel
-            load @charged
+            store fuel
+            load charged
             inc
-            store @charged
-            load @op
+            store charged
+            load op
             switch
                 branch 0
                     // TRAP
-                    load @state
-                    load @pc
-                    load @depth
-                    load @fuel
-                    load @site
+                    load state
+                    load pc
+                    load depth
+                    load fuel
+                    load site
                     push 3
                     call TemporalSaveBoundary
                     return
@@ -187,18 +187,18 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     nop
                 end
                 branch 514
-                    load @plan
-                    load @row
-                    load @cells
-                    load @depth
+                    load plan
+                    load row
+                    load cells
+                    load depth
                     call TemporalConvertBlockInputs
                     if
                     else
-                        load @state
-                        load @pc
-                        load @depth
-                        load @fuel
-                        load @site
+                        load state
+                        load pc
+                        load depth
+                        load fuel
+                        load site
                         push 3
                         call TemporalSaveBoundary
                         return
@@ -210,196 +210,196 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                 end
                 branch 4
                     // IF
-                    load @cells
-                    load @depth
+                    load cells
+                    load depth
                     call TemporalCondition
                     if
                     else
-                        load @target
-                        store @pc
+                        load target
+                        store pc
                     end
-                    load @depth
+                    load depth
                     dec
-                    store @depth
+                    store depth
                 end
                 branch 5
                     // ELSE
-                    load @target
-                    store @pc
+                    load target
+                    store pc
                 end
                 branch 6
                     // END: apply a typed result only for its own contract.
-                    load @plan
-                    load @row
-                    load @cells
-                    load @depth
+                    load plan
+                    load row
+                    load cells
+                    load depth
                     call TemporalConvertBlockExit
                     if
                     else
-                        load @state
-                        load @pc
-                        load @depth
-                        load @fuel
-                        load @site
+                        load state
+                        load pc
+                        load depth
+                        load fuel
+                        load site
                         push 3
                         call TemporalSaveBoundary
                         return
                     end
-                    load @target
-                    store @pc
+                    load target
+                    store pc
                 end
                 branch 7
                     // BREAK: apply a typed result only for its own contract.
-                    load @plan
-                    load @row
-                    load @cells
-                    load @depth
+                    load plan
+                    load row
+                    load cells
+                    load depth
                     call TemporalConvertBlockExit
                     if
                     else
-                        load @state
-                        load @pc
-                        load @depth
-                        load @fuel
-                        load @site
+                        load state
+                        load pc
+                        load depth
+                        load fuel
+                        load site
                         push 3
                         call TemporalSaveBoundary
                         return
                     end
-                    load @target
-                    store @pc
+                    load target
+                    store pc
                 end
                 branch 8
                     // CONTINUE
-                    load @target
-                    store @pc
+                    load target
+                    store pc
                 end
                 branch 9
                     // RETURN
-                    load @depth
+                    load depth
                     dec
-                    store @depth
-                    load @state
-                    load @cells
-                    load @depth
+                    store depth
+                    load state
+                    load cells
+                    load depth
                     call TemporalCellGet
                     call TemporalStateSetResult
-                    load @state
-                    load @pc
-                    load @depth
-                    load @fuel
-                    load @site
+                    load state
+                    load pc
+                    load depth
+                    load fuel
+                    load site
                     push 2
                     call TemporalSaveBoundary
                     return
                 end
                 branch 11
                     // SWITCH: selection markers are dispatch metadata, not attempts.
-                    load @cells
-                    load @depth
+                    load cells
+                    load depth
                     call TemporalCondition
-                    store @selector
-                    load @depth
+                    store selector
+                    load depth
                     dec
-                    store @depth
-                    load @target
-                    store @pc
-                    load @row
+                    store depth
+                    load target
+                    store pc
+                    load row
                     call TemporalPlanElseLink
-                    store @link
+                    store link
                     while @link != 0
-                        load @plan
-                        load @link
+                        load plan
+                        load link
                         dec
                         call TemporalPlanRow
-                        store @caseRow
-                        load @caseRow
+                        store caseRow
+                        load caseRow
                         call TemporalPlanOperand
-                        load @selector
+                        load selector
                         eq
                         if
-                            load @caseRow
+                            load caseRow
                             call TemporalPlanNext
-                            store @pc
+                            store pc
                             break
                         end
-                        load @caseRow
+                        load caseRow
                         call TemporalPlanElseLink
-                        store @link
+                        store link
                     end
                 end
                 branch 12
                     // WHILE
-                    load @cells
-                    load @depth
+                    load cells
+                    load depth
                     call TemporalCondition
                     if
                     else
-                        load @target
-                        store @pc
+                        load target
+                        store pc
                     end
-                    load @depth
+                    load depth
                     dec
-                    store @depth
+                    store depth
                 end
                 branch 14
                     // DEFAULT outside a directly enclosing SWITCH pushes one.
-                    load @cells
-                    load @depth
+                    load cells
+                    load depth
                     push 1
                     call TemporalCellSet
-                    load @depth
+                    load depth
                     inc
-                    store @depth
+                    store depth
                 end
                 branch 16
-                    load @bindingsBase
-                    load @row
+                    load bindingsBase
+                    load row
                     call TemporalPlanInputs
-                    load @operand
+                    load operand
                     call TemporalBindingSet
                 end
                 branch 80
-                    load @row
+                    load row
                     call TemporalPlanInputs
-                    store @bindIndex
-                    load @bindingsBase
-                    load @bindIndex
+                    store bindIndex
+                    load bindingsBase
+                    load bindIndex
                     call TemporalBindingInitialized
                     if
                     else
-                        load @state
-                        load @pc
-                        load @depth
-                        load @fuel
-                        load @site
+                        load state
+                        load pc
+                        load depth
+                        load fuel
+                        load site
                         push 3
                         call TemporalSaveBoundary
                         return
                     end
-                    load @cells
-                    load @depth
-                    load @bindingsBase
-                    load @bindIndex
+                    load cells
+                    load depth
+                    load bindingsBase
+                    load bindIndex
                     call TemporalBindingGet
-                    load @operand
+                    load operand
                     call TemporalCanonicalCell
                     call TemporalCellSet
-                    load @depth
+                    load depth
                     inc
-                    store @depth
+                    store depth
                 end
                 branch 81
-                    load @depth
+                    load depth
                     dec
-                    store @depth
-                    load @bindingsBase
-                    load @row
+                    store depth
+                    load bindingsBase
+                    load row
                     call TemporalPlanInputs
-                    load @cells
-                    load @depth
+                    load cells
+                    load depth
                     call TemporalCellGet
-                    load @operand
+                    load operand
                     call TemporalCanonicalCell
                     call TemporalBindingSet
                 end
@@ -413,7 +413,7 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                     slot = @operand & 4294967295
                     second = @operand >>> 32
                     call TemporalCellGet(@slotsBase, @second)
-                    store @second
+                    store second
                     call TemporalCellSet(@slotsBase, @slot, @second)
                 end
                 branch 770
@@ -421,7 +421,7 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                 end
                 branch 771
                     call TemporalCellGet(@slotsBase, @operand)
-                    store @second
+                    store second
                     if @second == 0
                         call TemporalSaveBoundary(@state, @pc, @depth, @fuel, @site, 3)
                         return
@@ -432,71 +432,71 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
                 end
                 branch 96
                     // CALL: internal boundary 8; the activation layer owns transfer.
-                    load @state
-                    load @operand
+                    load state
+                    load operand
                     call TemporalStateSetResult
-                    load @state
-                    load @pc
-                    load @depth
-                    load @fuel
-                    load @site
+                    load state
+                    load pc
+                    load depth
+                    load fuel
+                    load site
                     push 8
                     call TemporalSaveBoundary
                     return
                 end
                 branch 17
                     // PUSH: immediate already decoded by admission.
-                    load @cells
-                    load @depth
-                    load @operand
+                    load cells
+                    load depth
+                    load operand
                     call TemporalCellSet
-                    load @depth
+                    load depth
                     inc
-                    store @depth
+                    store depth
                 end
                 default
-                    load @op
-                    load @operand
-                    load @depth
-                    load @evalCapacity
+                    load op
+                    load operand
+                    load depth
+                    load evalCapacity
                     call TemporalPrivateDepth
-                    store @shape
+                    store shape
                     if @shape == 0
-                        load @state
+                        load state
                         call TemporalFail
                         return
                     end
-                    load @cells
-                    load @depth
-                    load @op
-                    load @operand
+                    load cells
+                    load depth
+                    load op
+                    load operand
                     call TemporalPrivateApply
-                    store @status
+                    store status
                     if @status == 2
-                        load @state
-                        load @pc
-                        load @depth
-                        load @fuel
-                        load @site
+                        load state
+                        load pc
+                        load depth
+                        load fuel
+                        load site
                         push 3
                         call TemporalSaveBoundary
                         return
                     end
                     if @status != 1
-                        load @state
+                        load state
                         call TemporalFail
                         return
                     end
-                    load @shape
+                    load shape
                     dec
-                    store @depth
+                    store depth
             end
             if @charged == @quantum
-                load @state
-                load @pc
-                load @depth
-                load @fuel
-                load @site
+                load state
+                load pc
+                load depth
+                load fuel
+                load site
                 push 1
                 call TemporalSaveBoundary
                 return
@@ -506,8 +506,8 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
 
     func TemporalCondition(t_uint64 cells,t_uint64 depth) -> t_uint64
     {
-        load @cells
-        load @depth
+        load cells
+        load depth
         dec
         call TemporalCellGet
         return
@@ -517,16 +517,16 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
     // Phase changes and boundary snapshots have one implementation.
     func TemporalSetPhase(t_uint64 state,t_uint64 phase,t_uint64 boundary) -> t_uint64
     {
-        load @state
-        load @phase
+        load state
+        load phase
         call TemporalStateSetPhase
-        load @boundary
+        load boundary
         return
     }
 
     func TemporalFail(t_uint64 state) -> t_uint64
     {
-        load @state
+        load state
         push 6
         push 6
         call TemporalSetPhase
@@ -535,21 +535,21 @@ module (name:"temporal_interpreter",version:"0.1",author:"Ubytec")
 
     func TemporalSaveBoundary(t_uint64 state,t_uint64 pc,t_uint64 depth,t_uint64 fuel,t_uint64 site,t_uint64 kind) -> t_uint64
     {
-        load @state
-        load @pc
+        load state
+        load pc
         call TemporalStateSetPc
-        load @state
-        load @depth
+        load state
+        load depth
         call TemporalStateSetDepth
-        load @state
-        load @fuel
+        load state
+        load fuel
         call TemporalStateSetFuel
-        load @state
-        load @site
+        load state
+        load site
         call TemporalStateSetSite
-        load @state
-        load @kind
-        load @kind
+        load state
+        load kind
+        load kind
         call TemporalSetPhase
         return
     }

@@ -43,7 +43,7 @@ public class StackTransferTests
     {
         const string source="""
         module (name:"stack_transfers",version:"0.1",author:"Ubytec") {
-        func Twice(t_uint64 x) -> t_uint64 { load @x
+        func Twice(t_uint64 x) -> t_uint64 { load x
         push 2
         mul
         return
@@ -51,16 +51,16 @@ public class StackTransferTests
         func Main() -> t_uint64 {
         local { t_uint64 i 0 t_uint64 total 0 }
         while @i < 20
-        load @total
-        load @i
+        load total
+        load i
         call Twice
         add
-        store @total
-        load @i
+        store total
+        load i
         inc
-        store @i
+        store i
         end
-        load @total
+        load total
         return
         }
         }

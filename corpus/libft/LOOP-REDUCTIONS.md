@@ -8,18 +8,18 @@ El compilador reconoce una secuencia de operaciones en la IR de efectos, antes d
 func Fold(t_uint64 data,t_uint64 length) -> t_uint64 {
 local { t_uint64 i 0 t_uint64 sum 0 }
 while @i < @length
-load @sum
-load @data
-load @i
+load sum
+load data
+load i
 add
 load t_byte
 add
-store @sum
-load @i
+store sum
+load i
 inc
-store @i
+store i
 end
-load @sum
+load sum
 return
 }
 ```

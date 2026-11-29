@@ -49,7 +49,7 @@ public static class ArenaImportGenerator
                 foreach (int i in (acquired ?? []).Reverse())
                 {
                     Load($"a{i}_arena"); Load($"a{i}_pointer");
-                    body.AddRange(["call ArenaUnpin", "store @ignored"]);
+                    body.AddRange(["call ArenaUnpin", "store ignored"]);
                 }
                 body.AddRange(["push 1", "return"]);
             }
@@ -69,17 +69,17 @@ public static class ArenaImportGenerator
             foreach (int i in loans)
             {
                 Load($"a{i}_arena"); Load($"a{i}_pointer");
-                body.AddRange(["call ArenaFind", $"store @node{i}", $"if @node{i} == 0"]); Reject(); body.Add("end");
-                Load($"node{i}"); body.AddRange(["push 8", "add", "load t_uint64", $"store @size{i}", $"if @a{i}_offset > @size{i}"]);
+                body.AddRange(["call ArenaFind", $"store node{i}", $"if @node{i} == 0"]); Reject(); body.Add("end");
+                Load($"node{i}"); body.AddRange(["push 8", "add", "load t_uint64", $"store size{i}", $"if @a{i}_offset > @size{i}"]);
                 Reject(); body.Add("end");
                 Load($"size{i}"); Load($"a{i}_offset");
-                body.AddRange(["sub", $"store @size{i}", $"if @a{i}_length > @size{i}"]); Reject(); body.Add("end");
+                body.AddRange(["sub", $"store size{i}", $"if @a{i}_length > @size{i}"]); Reject(); body.Add("end");
             }
             var pinned = new List<int>();
             foreach (int i in loans)
             {
                 Load($"a{i}_arena"); Load($"a{i}_pointer");
-                body.AddRange(["call ArenaPin", "store @ignored", "if @ignored == 0"]);
+                body.AddRange(["call ArenaPin", "store ignored", "if @ignored == 0"]);
                 Reject(pinned); body.Add("end"); pinned.Add(i);
             }
             for (int i = 0; i < args.Length; i++)
@@ -90,10 +90,10 @@ public static class ArenaImportGenerator
                 }
                 else Load($"a{i}");
             }
-            Load("budget"); Load("resultcell"); body.AddRange(["call " + import.Alias, "store @status"]);
+            Load("budget"); Load("resultcell"); body.AddRange(["call " + import.Alias, "store status"]);
             foreach (int i in loans.Reverse())
             {
-                Load($"a{i}_arena"); Load($"a{i}_pointer"); body.AddRange(["call ArenaUnpin", "store @ignored"]);
+                Load($"a{i}_arena"); Load($"a{i}_pointer"); body.AddRange(["call ArenaUnpin", "store ignored"]);
             }
             Load("status"); body.Add("return");
             wrappers.Add($"func {name}({string.Join(',', parameters)}) -> t_int64 {{\nlocal {{ {string.Join(' ', locals)} }}\n{string.Join('\n', body)}\n}}\n");

@@ -6,23 +6,23 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
         {
             t_uint64 op 0 t_uint64 idx 0 t_uint64 n 0 t_uint64 bindIndex 0
         }
-        load @code
-        load @pc
+        load code
+        load pc
         add
         push 0
         add
         load t_byte
-        store @op
-        load @pc
+        store op
+        load pc
         push 1
         add
-        store @pc
+        store pc
         push 0
-        store @idx
+        store idx
         // Decode operand-bearing instructions and only the admitted BLOCK mode.
         if @op == 17
-            load @length
-            load @pc
+            load length
+            load pc
             sub
             push 1
             ult
@@ -30,17 +30,17 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                 push 0
                 return
             end
-            load @code
-            load @pc
+            load code
+            load pc
             add
             push 0
             add
             load t_byte
-            store @idx
-            load @pc
+            store idx
+            load pc
             push 1
             add
-            store @pc
+            store pc
             if @idx == 0
                 push 0
                 return
@@ -49,72 +49,72 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                 push 0
                 return
             end
-            load @idx
-            load @length
-            load @pc
+            load idx
+            load length
+            load pc
             sub
             ugt
             if
                 push 0
                 return
             end
-            load @code
-            load @pc
+            load code
+            load pc
             add
-            load @idx
+            load idx
             call TemporalReadImmediate
-            store @n
-            load @pc
-            load @idx
+            store n
+            load pc
+            load idx
             add
-            store @pc
-            load @n
-            store @idx
+            store pc
+            load n
+            store idx
         else
             if @op == 255
                 if @length - @pc < 2
                     return 0
                 end
-                load @code
-                load @pc
+                load code
+                load pc
                 add
                 load t_byte
-                store @n
+                store n
                 if @n == 19
                     // FF 13 operation slot[:second]; pack indices in the plan operand.
                     if @length - @pc < 6
                         return 0
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     inc
                     load t_byte
-                    store @op
+                    store op
                     if @op > 3
                         return 0
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     push 2
                     add
                     load t_uint32
-                    store @idx
+                    store idx
                     pc = @pc + 6
                     if @op <= 1
                         if @length - @pc < 4
                             return 0
                         end
-                        load @code
-                        load @pc
+                        load code
+                        load pc
                         add
                         load t_uint32
                         push 32
                         shl
-                        load @idx
+                        load idx
                         or
-                        store @idx
+                        store idx
                         pc = @pc + 4
                     end
                     op = @op + 768
@@ -122,25 +122,25 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                     if @n != 16 || @length - @pc < 4
                         return 0
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     push 1
                     add
                     load t_byte
-                    store @op
+                    store op
                     if @op == 17
                         push 273
-                        store @op
+                        store op
                     else
-                        load @op
+                        load op
                         push 24
                         eq
-                        load @op
+                        load op
                         push 29
                         eq
                         or
-                        load @op
+                        load op
                         push 30
                         eq
                         or
@@ -150,33 +150,33 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                             return
                         end
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     push 2
                     add
                     load t_uint16
-                    store @idx
-                    load @pc
+                    store idx
+                    load pc
                     push 4
                     add
-                    store @pc
+                    store pc
                 end
             else
-                load @op
+                load op
                 push 24
                 eq
-                load @op
+                load op
                 push 29
                 eq
                 or
-                load @op
+                load op
                 push 30
                 eq
                 or
                 if
-                    load @length
-                    load @pc
+                    load length
+                    load pc
                     sub
                     push 1
                     ult
@@ -184,28 +184,28 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                         push 0
                         return
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     push 0
                     add
                     load t_byte
-                    store @idx
-                    load @pc
+                    store idx
+                    load pc
                     push 1
                     add
-                    store @pc
+                    store pc
                 end
-                load @op
+                load op
                 push 2
                 eq
-                load @op
+                load op
                 push 9
                 eq
                 or
                 if
-                    load @length
-                    load @pc
+                    load length
+                    load pc
                     sub
                     push 1
                     ult
@@ -213,22 +213,22 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                         push 0
                         return
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     load t_byte
-                    store @n
-                    load @pc
+                    store n
+                    load pc
                     inc
-                    store @pc
+                    store pc
                     if @n != 0
                         if @op == 9
                             if @n != 1
                                 push 0
                                 return
                             end
-                            load @length
-                            load @pc
+                            load length
+                            load pc
                             sub
                             push 4
                             ult
@@ -236,20 +236,20 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                                 push 0
                                 return
                             end
-                            load @code
-                            load @pc
+                            load code
+                            load pc
                             add
                             load t_uint32
                             inc
-                            store @idx
-                            load @pc
+                            store idx
+                            load pc
                             push 4
                             add
-                            store @pc
+                            store pc
                         else
                             if @n == 1
-                                load @length
-                                load @pc
+                                load length
+                                load pc
                                 sub
                                 push 4
                                 ult
@@ -257,19 +257,19 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                                     push 0
                                     return
                                 end
-                                load @pc
+                                load pc
                                 push 4
                                 add
-                                store @pc
+                                store pc
                                 push 258
-                                store @op
+                                store op
                             else
                                 if @n != 2
                                     push 0
                                     return
                                 end
-                                load @length
-                                load @pc
+                                load length
+                                load pc
                                 sub
                                 push 5
                                 ult
@@ -277,8 +277,8 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                                     push 0
                                     return
                                 end
-                                load @code
-                                load @pc
+                                load code
+                                load pc
                                 add
                                 load t_byte
                                 push 1
@@ -287,49 +287,49 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                                     push 0
                                     return
                                 end
-                                load @code
-                                load @pc
+                                load code
+                                load pc
                                 add
                                 push 1
                                 add
                                 load t_uint32
-                                store @idx
+                                store idx
                                 if @idx > 1024
                                     push 0
                                     return
                                 end
-                                load @pc
+                                load pc
                                 push 5
                                 add
-                                store @pc
-                                load @idx
+                                store pc
+                                load idx
                                 inc
                                 push 4
                                 mul
-                                store @n
-                                load @length
-                                load @pc
+                                store n
+                                load length
+                                load pc
                                 sub
-                                load @n
+                                load n
                                 ult
                                 if
                                     push 0
                                     return
                                 end
-                                load @pc
-                                load @n
+                                load pc
+                                load n
                                 add
-                                store @pc
+                                store pc
                                 push 514
-                                store @op
+                                store op
                             end
                         end
                     end
                 end
                 // VAR: binding index and complete initial cell.
                 if @op == 16
-                    load @length
-                    load @pc
+                    load length
+                    load pc
                     sub
                     push 12
                     ult
@@ -337,35 +337,35 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                         push 0
                         return
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     load t_uint32
-                    store @bindIndex
-                    load @code
-                    load @pc
+                    store bindIndex
+                    load code
+                    load pc
                     add
                     push 4
                     add
                     push 8
                     call TemporalReadImmediate
-                    store @idx
-                    load @pc
+                    store idx
+                    load pc
                     push 12
                     add
-                    store @pc
+                    store pc
                 end
                 // Only indexed binding memory access is admitted.
-                load @op
+                load op
                 push 80
                 eq
-                load @op
+                load op
                 push 81
                 eq
                 or
                 if
-                    load @length
-                    load @pc
+                    load length
+                    load pc
                     sub
                     push 5
                     ult
@@ -373,8 +373,8 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                         push 0
                         return
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     load t_byte
                     push 2
@@ -383,24 +383,24 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                         push 0
                         return
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     inc
                     load t_uint32
-                    store @bindIndex
-                    load @pc
+                    store bindIndex
+                    load pc
                     push 5
                     add
-                    store @pc
+                    store pc
                 end
                 if @bindIndex > 2047
                     push 0
                     return
                 end
                 if @op == 96
-                    load @length
-                    load @pc
+                    load length
+                    load pc
                     sub
                     push 5
                     ult
@@ -408,28 +408,28 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                         push 0
                         return
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     load t_byte
                     if
                         push 0
                         return
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     inc
                     load t_uint32
-                    store @idx
-                    load @pc
+                    store idx
+                    load pc
                     push 5
                     add
-                    store @pc
+                    store pc
                 end
                 if @op == 10
-                    load @length
-                    load @pc
+                    load length
+                    load pc
                     sub
                     push 8
                     ult
@@ -437,27 +437,27 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                         push 0
                         return
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     push 8
                     call TemporalReadImmediate
-                    store @idx
-                    load @pc
+                    store idx
+                    load pc
                     push 8
                     add
-                    store @pc
+                    store pc
                 end
-                load @op
+                load op
                 push 7
                 eq
-                load @op
+                load op
                 push 8
                 eq
                 or
                 if
-                    load @length
-                    load @pc
+                    load length
+                    load pc
                     sub
                     push 4
                     ult
@@ -465,75 +465,75 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
                         push 0
                         return
                     end
-                    load @code
-                    load @pc
+                    load code
+                    load pc
                     add
                     push 0
                     add
                     load t_uint32
-                    store @idx
-                    load @pc
+                    store idx
+                    load pc
                     push 4
                     add
-                    store @pc
+                    store pc
                 end
             end
         end
         // Record the normalized operation and ordinal successor.
-        load @row
-        load @op
+        load row
+        load op
         call TemporalPlanSetOpcode
-        load @row
-        load @site
+        load row
+        load site
         inc
         call TemporalPlanSetNext
-        load @row
-        load @site
+        load row
+        load site
         inc
         call TemporalPlanSetTarget
-        load @row
+        load row
         push 0
         call TemporalPlanSetParentLink
-        load @row
+        load row
         push 0
         call TemporalPlanSetElseLink
-        load @row
+        load row
         push 0
         call TemporalPlanSetDepthMark
-        load @row
-        load @idx
+        load row
+        load idx
         call TemporalPlanSetOperand
-        load @row
+        load row
         push 0
         call TemporalPlanSetExit
-        load @row
+        load row
         push 0
         call TemporalPlanSetContractLink
-        load @row
+        load row
         push 0
         call TemporalPlanSetInputs
-        load @op
+        load op
         push 16
         eq
-        load @op
+        load op
         push 80
         eq
         or
-        load @op
+        load op
         push 81
         eq
         or
         if
-            load @row
-            load @bindIndex
+            load row
+            load bindIndex
             call TemporalPlanSetInputs
         end
         if @op == 514
-            load @row
-            load @idx
+            load row
+            load idx
             call TemporalPlanSetInputs
         end
-        load @pc
+        load pc
         return
     }
 
@@ -546,22 +546,22 @@ module (name:"temporal_decoder",version:"0.1",author:"Ubytec")
             t_uint64 i 0
         }
         while @i < @length
-            load @bytes
-            load @i
+            load bytes
+            load i
             add
             load t_byte
-            load @i
+            load i
             push 8
             mul
             shl
-            load @value
+            load value
             or
-            store @value
-            load @i
+            store value
+            load i
             inc
-            store @i
+            store i
         end
-        load @value
+        load value
         return
     }
 }

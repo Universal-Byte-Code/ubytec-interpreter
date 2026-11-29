@@ -9,21 +9,21 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
             t_uint64 produced 0
         }
         // Scalar operators consume one or two cells and produce one.
-        load @op
+        load op
         call TemporalIsUnary
         if
-            load @depth
-            load @capacity
+            load depth
+            load capacity
             push 1
             push 1
             call TemporalDepthShape
             return
         end
-        load @op
+        load op
         call TemporalIsBinary
         if
-            load @depth
-            load @capacity
+            load depth
+            load capacity
             push 2
             push 1
             call TemporalDepthShape
@@ -31,7 +31,7 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
         end
         // Stack contracts describe a top window: how many cells are needed
         // and how many occupy that window after the operation.
-        load @op
+        load op
         switch
             branch 16
                 // VAR has no evaluation-stack effect.
@@ -39,11 +39,11 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
             end
             branch 80
                 push 1
-                store @produced
+                store produced
             end
             branch 81
                 push 1
-                store @required
+                store required
             end
             branch 13
                 // CLEAR
@@ -53,121 +53,121 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
             branch 15
                 // NULL: 0 -> 1
                 push 1
-                store @produced
+                store produced
             end
             branch 18
                 // POP: 1 -> 0
                 push 1
-                store @required
+                store required
             end
             branch 19
                 // DUP: 1 -> 2
                 push 1
-                store @required
+                store required
                 push 2
-                store @produced
+                store produced
             end
             branch 20
                 // SWAP: 2 -> 2
                 push 2
                 dup
-                store @required
-                store @produced
+                store required
+                store produced
             end
             branch 21
                 // ROT: 3 -> 3
                 push 3
                 dup
-                store @required
-                store @produced
+                store required
+                store produced
             end
             branch 22
                 // OVER: 2 -> 3
                 push 2
-                store @required
+                store required
                 push 3
-                store @produced
+                store produced
             end
             branch 23
                 // NIP: 2 -> 1
                 push 2
-                store @required
+                store required
                 push 1
-                store @produced
+                store produced
             end
             branch 24
                 // DROP / DROP16
-                load @idx
+                load idx
                 inc
-                store @required
-                load @idx
-                store @produced
+                store required
+                load idx
+                store produced
             end
             branch 25
                 // 2DUP: 2 -> 4
                 push 2
-                store @required
+                store required
                 push 4
-                store @produced
+                store produced
             end
             branch 26
                 // 2SWAP: 4 -> 4
                 push 4
                 dup
-                store @required
-                store @produced
+                store required
+                store produced
             end
             branch 27
                 // 2ROT: 6 -> 6
                 push 6
                 dup
-                store @required
-                store @produced
+                store required
+                store produced
             end
             branch 28
                 // 2OVER: 4 -> 6
                 push 4
-                store @required
+                store required
                 push 6
-                store @produced
+                store produced
             end
             branch 29
                 // PICK / PICK16
-                load @idx
+                load idx
                 inc
                 dup
-                store @required
+                store required
                 inc
-                store @produced
+                store produced
             end
             branch 30
                 // ROLL / ROLL16
-                load @idx
+                load idx
                 inc
                 dup
-                store @required
-                store @produced
+                store required
+                store produced
             end
             branch 273
                 // PUSH16 reads two bytes, potentially across a cell boundary.
-                load @idx
+                load idx
                 inc
                 push 8
                 udiv
                 inc
                 dup
-                store @required
+                store required
                 inc
-                store @produced
+                store produced
             end
             default
                 push 0
                 return
         end
-        load @depth
-        load @capacity
-        load @required
-        load @produced
+        load depth
+        load capacity
+        load required
+        load produced
         call TemporalDepthShape
         return
     }
@@ -180,29 +180,29 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
         {
             t_uint64 nextdepth 0
         }
-        load @depth
-        load @required
+        load depth
+        load required
         ult
         if
             push 0
             return
         end
-        load @produced
-        load @depth
-        load @required
+        load produced
+        load depth
+        load required
         block (t_uint64,t_uint64,t_uint64) -> t_uint64
             sub
             add
         end
-        store @nextdepth
-        load @nextdepth
-        load @capacity
+        store nextdepth
+        load nextdepth
+        load capacity
         ugt
         if
             push 0
             return
         end
-        load @nextdepth
+        load nextdepth
         inc
         return
     }
@@ -215,7 +215,7 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
         {
             t_uint64 lhs 0 t_uint64 rhs 0
         }
-        load @op
+        load op
         switch
             branch 13
                 // CLEAR changes depth only.
@@ -223,8 +223,8 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
             end
             branch 15
                 // NULL
-                load @cells
-                load @depth
+                load cells
+                load depth
                 push 0
                 call TemporalCellSet
             end
@@ -234,142 +234,142 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
             end
             branch 19
                 // DUP
-                load @cells
-                load @depth
+                load cells
+                load depth
                 push 0
                 call TemporalPick
             end
             branch 20
                 // SWAP
-                load @cells
-                load @depth
+                load cells
+                load depth
                 push 2
                 push 1
                 call TemporalRotate
             end
             branch 21
                 // ROT
-                load @cells
-                load @depth
+                load cells
+                load depth
                 push 3
                 push 1
                 call TemporalRotate
             end
             branch 22
                 // OVER
-                load @cells
-                load @depth
+                load cells
+                load depth
                 push 1
                 call TemporalPick
             end
             branch 23
                 // NIP
-                load @cells
-                load @depth
+                load cells
+                load depth
                 push 1
                 call TemporalRemove
             end
             branch 24
                 // DROP / DROP16
-                load @cells
-                load @depth
-                load @idx
+                load cells
+                load depth
+                load idx
                 call TemporalRemove
             end
             branch 25
                 // 2DUP
-                load @cells
-                load @depth
+                load cells
+                load depth
                 push 2
                 call TemporalCopyPair
             end
             branch 26
                 // 2SWAP
-                load @cells
-                load @depth
+                load cells
+                load depth
                 push 4
                 push 2
                 call TemporalRotate
             end
             branch 27
                 // 2ROT
-                load @cells
-                load @depth
+                load cells
+                load depth
                 push 6
                 push 2
                 call TemporalRotate
             end
             branch 28
                 // 2OVER
-                load @cells
-                load @depth
+                load cells
+                load depth
                 push 4
                 call TemporalCopyPair
             end
             branch 29
                 // PICK / PICK16
-                load @cells
-                load @depth
-                load @idx
+                load cells
+                load depth
+                load idx
                 call TemporalPick
             end
             branch 30
                 // ROLL / ROLL16
-                load @cells
-                load @depth
-                load @idx
+                load cells
+                load depth
+                load idx
                 inc
                 push 1
                 call TemporalRotate
             end
             branch 273
                 // PUSH16: word at byte offset in top-first stack representation.
-                load @cells
-                load @depth
-                load @cells
-                load @depth
-                load @idx
+                load cells
+                load depth
+                load cells
+                load depth
+                load idx
                 call TemporalStackWord
                 call TemporalCellSet
             end
             default
-                load @cells
-                load @depth
+                load cells
+                load depth
                 push 0
                 call TemporalStackGet
-                store @rhs
-                load @op
+                store rhs
+                load op
                 call TemporalIsUnary
                 if
-                    load @cells
-                    load @depth
+                    load cells
+                    load depth
                     dec
-                    load @op
-                    load @rhs
+                    load op
+                    load rhs
                     call TemporalUnary
                     call TemporalCellSet
                 else
-                    load @cells
-                    load @depth
+                    load cells
+                    load depth
                     push 1
                     call TemporalStackGet
-                    store @lhs
-                    load @op
-                    load @lhs
-                    load @rhs
+                    store lhs
+                    load op
+                    load lhs
+                    load rhs
                     call TemporalArithmeticSafe
                     if
                     else
                         push 2
                         return
                     end
-                    load @cells
-                    load @depth
+                    load cells
+                    load depth
                     push 2
                     sub
-                    load @op
-                    load @lhs
-                    load @rhs
+                    load op
+                    load lhs
+                    load rhs
                     call TemporalBinary
                     call TemporalCellSet
                 end
@@ -381,10 +381,10 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
     // Stack indices are top-relative; cell indices are bottom-relative.
     func TemporalStackGet(t_uint64 cells,t_uint64 depth,t_uint64 index) -> t_uint64
     {
-        load @cells
-        load @depth
+        load cells
+        load depth
         dec
-        load @index
+        load index
         sub
         call TemporalCellGet
         return
@@ -392,11 +392,11 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
 
     func TemporalPick(t_uint64 cells,t_uint64 depth,t_uint64 index) -> t_void
     {
-        load @cells
-        load @depth
-        load @cells
-        load @depth
-        load @index
+        load cells
+        load depth
+        load cells
+        load depth
+        load index
         call TemporalStackGet
         call TemporalCellSet
         return
@@ -408,24 +408,24 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
         {
             t_uint64 pos 0 t_uint64 last 0
         }
-        load @depth
+        load depth
         dec
-        store @last
-        load @last
-        load @index
+        store last
+        load last
+        load index
         sub
-        store @pos
+        store pos
         while @pos < @last
-            load @cells
-            load @pos
-            load @cells
-            load @pos
+            load cells
+            load pos
+            load cells
+            load pos
             inc
             call TemporalCellGet
             call TemporalCellSet
-            load @pos
+            load pos
             inc
-            store @pos
+            store pos
         end
         return
     }
@@ -437,40 +437,40 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
             t_uint64 i 0 t_uint64 value 0
         }
         while @i < @count
-            load @cells
-            load @depth
-            load @span
+            load cells
+            load depth
+            load span
             dec
             call TemporalStackGet
-            store @value
-            load @cells
-            load @depth
-            load @span
+            store value
+            load cells
+            load depth
+            load span
             dec
             call TemporalRemove
-            load @cells
-            load @depth
+            load cells
+            load depth
             dec
-            load @value
+            load value
             call TemporalCellSet
-            load @i
+            load i
             inc
-            store @i
+            store i
         end
         return
     }
 
     func TemporalCopyPair(t_uint64 cells,t_uint64 depth,t_uint64 span) -> t_void
     {
-        load @cells
-        load @depth
-        load @span
+        load cells
+        load depth
+        load span
         dec
         call TemporalPick
-        load @cells
-        load @depth
+        load cells
+        load depth
         inc
-        load @span
+        load span
         dec
         call TemporalPick
         return
@@ -478,13 +478,13 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
 
     func TemporalStackByte(t_uint64 cells,t_uint64 depth,t_uint64 offset) -> t_uint64
     {
-        load @cells
-        load @depth
-        load @offset
+        load cells
+        load depth
+        load offset
         push 8
         udiv
         call TemporalStackGet
-        load @offset
+        load offset
         push 8
         umod
         push 8
@@ -497,13 +497,13 @@ module (name:"temporal_stack",version:"0.1",author:"Ubytec")
 
     func TemporalStackWord(t_uint64 cells,t_uint64 depth,t_uint64 offset) -> t_uint64
     {
-        load @cells
-        load @depth
-        load @offset
+        load cells
+        load depth
+        load offset
         call TemporalStackByte
-        load @cells
-        load @depth
-        load @offset
+        load cells
+        load depth
+        load offset
         inc
         call TemporalStackByte
         block (t_uint64,t_uint64) -> t_uint64

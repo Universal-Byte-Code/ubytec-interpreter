@@ -15,7 +15,7 @@ public class PortableBinaryVerifierTests
         {
             func Local(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 push 1
                 add
                 return
@@ -23,7 +23,7 @@ public class PortableBinaryVerifierTests
 
             func Main(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 call Local
                 push 1000
                 push 16384
@@ -151,8 +151,8 @@ public class PortableBinaryVerifierTests
             {
                 func Pair(t_int64 left, t_int64 right) -> t_int64
                 {
-                    load @left
-                    load @right
+                    load left
+                    load right
                     add
                     return
                 }
@@ -219,7 +219,7 @@ public class PortableBinaryVerifierTests
                         readonly t_int64 value 1
                     }
                     push 2
-                    load @value
+                    load value
                     add
                     return
                 }
@@ -304,7 +304,7 @@ public class PortableBinaryVerifierTests
                     {
                         t_int64 value 1
                     }
-                    load @value
+                    load value
                     return
                 }
 
