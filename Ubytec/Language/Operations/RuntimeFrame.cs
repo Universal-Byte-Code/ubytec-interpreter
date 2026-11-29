@@ -5,7 +5,7 @@ namespace Ubytec.Language.Operations;
 /// <summary>State common to every admitted managed activation. Backend-specific
 /// storage and continuations are separate from the program counter and operand
 /// stack. An unentered frame is a pending call, not a live identity.</summary>
-internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan) where TOperand : class
+internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<TOperand> arguments) where TOperand : class
 {
     internal readonly TPlan Plan = plan;
     internal List<TOperand> Stack = [];
@@ -14,6 +14,72 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan) where TOperand
     internal readonly RuntimeReturnContinuation<TOperand> ReturnContinuation = new();
     internal readonly RuntimeScopeStack ScopeStack = new();
     internal readonly Dictionary<int, PortableScopedBindingInstanceId> Owned = [];
+    internal IReadOnlyList<TOperand>? Arguments { get; private set; } =
+        Array.AsReadOnly(arguments.ToArray());
+    internal bool Returning { get; private set; }
+    internal TOperand? Returned { get; private set; }
+
+    internal void CompleteEntry()
+    {
+        if (Activation is null || Arguments is null || ScopeStack.Count == 0)
+            throw new InvalidOperationException("Activation root has not been admitted or entry already completed.");
+        Arguments = null;
+    }
+
+    internal void RequestReturn(TOperand? result)
+    {
+        if (Activation is null || Arguments is not null || Returning || ReturnContinuation.IsSuspended)
+            throw new InvalidOperationException("Activation cannot return in its current state.");
+        Returned = result;
+        Returning = true;
+    }
+}
+
+/// <summary>Execution-level lifecycle shared by adapters. The adapter owns
+/// publication of the fault/termination boundary, not the state transition
+/// rules. A fault is pending until it has actually been published.</summary>
+internal enum RuntimeExecutionPhase { Pending, Running, FaultPending, Aborting, TerminationPending, Terminated }
+
+internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : class where TOperand : class
+{
+    internal readonly RuntimeActivations<TFrame> Frames = new();
+    internal RuntimeExecutionPhase Phase { get; private set; }
+    internal TOperand? Result { get; private set; }
+
+    internal void Start(TFrame root, int maxDepth)
+    {
+        if (Phase != RuntimeExecutionPhase.Pending) throw new InvalidOperationException("Context already started.");
+        Frames.Enter(root, maxDepth);
+        Phase = RuntimeExecutionPhase.Running;
+    }
+
+    internal void RequestFault()
+    {
+        if (Phase is not (RuntimeExecutionPhase.Pending or RuntimeExecutionPhase.Running))
+            throw new InvalidOperationException("Context cannot fault in its current state.");
+        Phase = RuntimeExecutionPhase.FaultPending;
+    }
+
+    internal void CommitFault()
+    {
+        if (Phase != RuntimeExecutionPhase.FaultPending) throw new InvalidOperationException("No pending fault.");
+        Phase = Frames.Count == 0 ? RuntimeExecutionPhase.TerminationPending : RuntimeExecutionPhase.Aborting;
+    }
+
+    internal void Complete(TOperand? result)
+    {
+        if (Frames.Count != 0 || Phase is not (RuntimeExecutionPhase.Running or RuntimeExecutionPhase.Aborting))
+            throw new InvalidOperationException("Context cannot complete with live activations.");
+        Result = Phase == RuntimeExecutionPhase.Aborting ? null : result;
+        Phase = RuntimeExecutionPhase.TerminationPending;
+    }
+
+    internal void Terminate()
+    {
+        if (Phase != RuntimeExecutionPhase.TerminationPending || Frames.Count != 0)
+            throw new InvalidOperationException("Context termination requires retirement of every activation.");
+        Phase = RuntimeExecutionPhase.Terminated;
+    }
 }
 
 /// <summary>One suspended call per activation. The adapter validates the result
@@ -112,6 +178,22 @@ internal sealed class RuntimeActivations<TFrame> where TFrame : class
 
     internal void Close(TFrame frame, bool aborted, Action<TFrame>? resume, Action complete) =>
         CloseObserved(frame, aborted, () => true, resume, complete);
+
+    internal TObservation CloseInvocation<TPlan, TOperand, TObservation>(
+        TFrame frame, bool aborted, TOperand? result, Func<TObservation> observe,
+        Func<TFrame, RuntimeFrame<TPlan, TOperand>> runtime, Action complete)
+        where TOperand : class
+    {
+        if (Count == 0 || !ReferenceEquals(frame, Peek()))
+            throw new InvalidOperationException("Activation is not the current frame.");
+        var active = runtime(frame);
+        if (active.ScopeStack.Count != 0 || active.Owned.Count != 0)
+            throw new InvalidOperationException("Activation still owns live lexical state.");
+        if (!aborted && Count > 1) runtime(Caller).ReturnContinuation.Validate(result);
+        return CloseObserved(frame, aborted, observe,
+            caller => runtime(caller).ReturnContinuation.Resume(result), complete,
+            caller => runtime(caller).ReturnContinuation.Cancel());
+    }
 
     // Check LIFO before publishing retirement. If observation fails, keep the
     // frame and its suspended caller intact; never deliver an aborted result.

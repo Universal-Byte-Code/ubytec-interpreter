@@ -31,14 +31,11 @@ public static class PortableTemporalScalarReference
     {
         internal LexicalScopes Lexical { get; init; } = null!;
     }
-    private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan)
+    private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan, arguments)
     {
         internal BindingBank? Bindings;
-        internal IReadOnlyList<Operand>? Arguments = arguments;
         internal uint?[] Slots = new uint?[plan.CallableSlots];
         internal int? Reenter;
-        internal bool Returning;
-        internal Operand? Returned;
 
         private void Declare(int index, PortableScopedBindingInstanceId key)
         {
@@ -68,7 +65,7 @@ public static class PortableTemporalScalarReference
                     for (int i = 0; i < Plan.Bindings.Length; i++)
                         if (Plan.Lexical.Owner(i)[^1] == region)
                             Declare(i, coordinator.Identity.ResolveScopedBindingIdentity(scope, checked((uint)i)));
-                    if (region == -1) Arguments = null;
+                    if (region == -1) CompleteEntry();
                 });
         }
 
@@ -82,16 +79,14 @@ public static class PortableTemporalScalarReference
     private sealed class State
     {
         internal readonly PortableRuntimeContextId Context;
-        internal readonly RuntimeActivations<Frame> Frames = new();
+        internal readonly RuntimeExecutionContext<Frame, Operand> Execution = new();
+        internal RuntimeActivations<Frame> Frames => Execution.Frames;
         internal State(PortableRuntimeContextId context, Frame root)
         {
             Context = context;
-            Frames.Enter(root, 1);
+            Execution.Start(root, 1);
         }
         internal ulong Fuel;
-        internal bool AbortPending;
-        internal bool TerminationPending;
-        internal Operand? Result;
     }
 
     private sealed record Prepared(PortableScalarBoundaryKind Kind, int Pc, ulong Fuel,
@@ -140,8 +135,8 @@ public static class PortableTemporalScalarReference
     private static Prepared Prepare(State state, IReadOnlyDictionary<uint, Plan> plans,
         IReadOnlyList<PortableExecutableType> types, int quantum, int maxStackCells, int maxDepth)
     {
-        if (state.TerminationPending)
-            return new(PortableScalarBoundaryKind.Terminate, 0, state.Fuel, null, null, null, state.Result);
+        if (state.Execution.Phase == RuntimeExecutionPhase.TerminationPending)
+            return new(PortableScalarBoundaryKind.Terminate, 0, state.Fuel, null, null, null, state.Execution.Result);
         Frame frame = state.Frames.Peek();
         if (frame.Activation is null)
             return new(PortableScalarBoundaryKind.Enter, frame.Pc, state.Fuel, null, null, null, null);
@@ -149,17 +144,17 @@ public static class PortableTemporalScalarReference
         var plan = frame.Plan;
         {
             var lexical = plan.Lexical;
-            bool closing = state.AbortPending || frame.Returning || frame.Pc == plan.Code.Length;
+            bool closing = (state.Execution.Phase == RuntimeExecutionPhase.Aborting) || frame.Returning || frame.Pc == plan.Code.Length;
             IReadOnlyList<int> target = closing ? Array.Empty<int>() : lexical.Regions[frame.Pc];
-            if (frame.Arguments is not null && !state.AbortPending) target = new[] { -1 };
+            if (frame.Arguments is not null && !(state.Execution.Phase == RuntimeExecutionPhase.Aborting)) target = new[] { -1 };
             var step = frame.ScopeStack.Next(target, closing ? null : frame.Reenter);
             if (step.Change != RuntimeScopeChange.None)
                 return new(step.Change == RuntimeScopeChange.Enter ? PortableScalarBoundaryKind.ScopeEnter :
                     PortableScalarBoundaryKind.ScopeLeave, frame.Pc, state.Fuel, null, null, null, null, Scope: step);
-            if (frame.Returning && !state.AbortPending)
+            if (frame.Returning && !(state.Execution.Phase == RuntimeExecutionPhase.Aborting))
                 return new(PortableScalarBoundaryKind.Return, frame.Pc, state.Fuel, null, null, null, frame.Returned);
         }
-        if (state.AbortPending)
+        if ((state.Execution.Phase == RuntimeExecutionPhase.Aborting))
             return new(PortableScalarBoundaryKind.Abort, frame.Pc, state.Fuel, null, null, null, null);
         var stack = new List<Operand>(frame.Stack);
         var bindings = frame.Bindings!.Fork();
@@ -544,6 +539,7 @@ public static class PortableTemporalScalarReference
                 if (next.Kind == PortableScalarBoundaryKind.Terminate)
                 {
                     coordinator.TerminateScalar(key);
+                    state.Execution.Terminate();
                     published = coordinator.Events[^1];
                 }
                 else
@@ -569,17 +565,10 @@ public static class PortableTemporalScalarReference
                         case PortableScalarBoundaryKind.Return:
                         case PortableScalarBoundaryKind.Abort:
                             bool aborted = next.Kind == PortableScalarBoundaryKind.Abort;
-                            if (!aborted && state.Frames.Count > 1)
-                                state.Frames.Caller.ReturnContinuation.Validate(next.Result);
-                            published = state.Frames.CloseObserved(frame, aborted,
+                            published = state.Frames.CloseInvocation<Plan, Operand, PortablePublishedEvent>(
+                                frame, aborted, next.Result,
                                 () => publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data),
-                                caller => caller.ReturnContinuation.Resume(next.Result),
-                                () =>
-                                {
-                                    state.Result = next.Result;
-                                    state.TerminationPending = true;
-                                },
-                                caller => caller.ReturnContinuation.Cancel());
+                                caller => caller, () => state.Execution.Complete(next.Result));
                             break;
                         case PortableScalarBoundaryKind.ReturnPending:
                         case PortableScalarBoundaryKind.ScopeTransfer:
@@ -590,8 +579,7 @@ public static class PortableTemporalScalarReference
                                 next.Occurrence!.Value.InstructionOffset), data);
                             if (next.Kind == PortableScalarBoundaryKind.ReturnPending)
                             {
-                                frame.Returned = next.Result;
-                                frame.Returning = true;
+                                frame.RequestReturn(next.Result);
                             }
                             if (next.Kind == PortableScalarBoundaryKind.ScopeTransfer)
                                 frame.Reenter = next.Reenter;
@@ -606,7 +594,11 @@ public static class PortableTemporalScalarReference
                                     });
                                 state.Frames.Enter(new Frame(next.Invocation!.Target, next.Invocation.Arguments), maxDepth);
                             }
-                            if (next.Kind == PortableScalarBoundaryKind.Trap) state.AbortPending = true;
+                            if (next.Kind == PortableScalarBoundaryKind.Trap)
+                            {
+                                state.Execution.RequestFault();
+                                state.Execution.CommitFault();
+                            }
                             break;
                         default: throw new InvalidOperationException("Unknown boundary.");
                     }
@@ -616,6 +608,6 @@ public static class PortableTemporalScalarReference
             }, parallel);
         }
         identity.Unload(loaded);
-        return new PortableScalarOutcome(trace.AsReadOnly(), Array.AsReadOnly(states.Select(s => RuntimeCellOperand.ProjectBits(s.Result)).ToArray()), coordinator.Capture());
+        return new PortableScalarOutcome(trace.AsReadOnly(), Array.AsReadOnly(states.Select(s => RuntimeCellOperand.ProjectBits(s.Execution.Result)).ToArray()), coordinator.Capture());
     }
 }

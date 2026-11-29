@@ -132,6 +132,34 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void ContextLifecycleRejectsPrematureTerminationAndPreservesFaultUnwind()
+    {
+        var execution = new RuntimeExecutionContext<object, string>();
+        var root = new object();
+        Assert.Equal(RuntimeExecutionPhase.Pending, execution.Phase);
+        Assert.Throws<InvalidOperationException>(execution.Terminate);
+        execution.Start(root, 2);
+        Assert.Equal(RuntimeExecutionPhase.Running, execution.Phase);
+        Assert.Throws<InvalidOperationException>(() => execution.Complete("early"));
+        execution.RequestFault();
+        Assert.Equal(RuntimeExecutionPhase.FaultPending, execution.Phase);
+        execution.CommitFault();
+        Assert.Equal(RuntimeExecutionPhase.Aborting, execution.Phase);
+        execution.Frames.Close(root, true, null, () => execution.Complete("not delivered"));
+        Assert.Null(execution.Result);
+        Assert.Equal(RuntimeExecutionPhase.TerminationPending, execution.Phase);
+        execution.Terminate();
+        Assert.Equal(RuntimeExecutionPhase.Terminated, execution.Phase);
+        Assert.Throws<InvalidOperationException>(() => execution.Start(root, 2));
+
+        var normal = new RuntimeExecutionContext<object, string>();
+        normal.Start(root, 1);
+        normal.Frames.Close(root, false, null, () => normal.Complete("42"));
+        Assert.Equal("42", normal.Result);
+        normal.Terminate();
+    }
+
+    [Fact]
     public void LiveScopeFrontierSeparatesPlanningFromCommitAndReentry()
     {
         var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
