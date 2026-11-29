@@ -15,7 +15,8 @@ internal sealed class ManagedControlFlow
 {
     internal enum Kind { Next, Branch, Jump, Select }
     internal sealed record Edge(Kind Kind, int Target = -1,
-        ScalarExpressionFragment? Predicate = null, int? LoopOwner = null, RuntimeSelection? Selection = null);
+        ScalarExpressionFragment? Predicate = null, int? LoopOwner = null, RuntimeSelection? Selection = null,
+        int? BlockExit = null);
     private sealed class Scope(int start, byte opcode)
     {
         internal int Start = start;
@@ -68,6 +69,11 @@ internal sealed class ManagedControlFlow
                     ValidateType(loop.BlockType);
                     scopes.Push(new Scope(pc, LOOP.OP));
                     break;
+                case BLOCK block:
+                    if (block.LabelIDx is not null) throw Invalid("Labeled BLOCK is not yet admitted.");
+                    _ = Contract(block);
+                    scopes.Push(new Scope(pc, BLOCK.OP));
+                    break;
                 case SWITCH selection:
                     ValidateType(selection.BlockType);
                     if (selection.TableIDx is not null) throw Invalid("Labeled SWITCH is not yet admitted.");
@@ -100,6 +106,14 @@ internal sealed class ManagedControlFlow
                     break;
                 case END:
                     if (!scopes.TryPop(out var closed)) throw Invalid("END has no enclosing scope.");
+                    if (closed.Opcode == BLOCK.OP)
+                    {
+                        if (Contract((BLOCK)code[closed.Start]) is not null)
+                            result[pc] = new(Kind.Jump, pc + 1, BlockExit: closed.Start);
+                        foreach (int exit in closed.Breaks)
+                            result[exit] = new(Kind.Jump, pc + 1, BlockExit: closed.Start);
+                        break;
+                    }
                     if (closed.Opcode == BRANCH.OP)
                     {
                         scopes.Peek().BranchEnds.Add(pc);
@@ -134,9 +148,13 @@ internal sealed class ManagedControlFlow
                 {
                     bool continuing = code[pc] is CONTINUE;
                     int? label = continuing ? ((CONTINUE)code[pc]).LabelIDx : ((BREAK)code[pc]).LabelIDx;
-                    var owner = scopes.FirstOrDefault(scope => scope.Loop || !continuing && scope.Opcode == SWITCH.OP);
+                    var owner = scopes.FirstOrDefault(scope => scope.Loop || !continuing &&
+                        (scope.Opcode == SWITCH.OP || code[scope.Start] is BLOCK { InputTypes: not null }));
                     if (label is not null || owner is null)
                         throw Invalid("Managed control transfer requires an eligible unlabeled enclosing scope.");
+                    if (scopes.TakeWhile(scope => scope != owner)
+                        .Any(scope => code[scope.Start] is BLOCK { BlockType: not null }))
+                        throw Invalid("Transfer across an intermediate typed BLOCK is not yet admitted.");
                     if (continuing) result[pc] = new(Kind.Jump, owner.Start, LoopOwner: owner.Start);
                     else owner.Breaks.Add(pc);
                     break;
@@ -152,6 +170,22 @@ internal sealed class ManagedControlFlow
         }
         if (scopes.Count != 0) throw Invalid("Unclosed managed control scope.");
         return new(result, regions);
+    }
+
+    internal static RuntimeBlockContract? Contract(BLOCK block)
+    {
+        if (block.BlockType is not { } result)
+        {
+            if (block.InputTypes is not null || block.Checked)
+                throw Invalid("BLOCK contract requires a result type.");
+            return null;
+        }
+        if (!(result.Type == PrimitiveType.Void && result.DesignationDepth == 0 &&
+            result.Modifiers == TypeModifiers.None) && !FunctionCode.IsCellType(result))
+            throw Invalid("BLOCK result must be an ordinary scalar or void.");
+        if (block.InputTypes?.Any(type => !FunctionCode.IsCellType(type)) == true)
+            throw Invalid("BLOCK inputs must be ordinary scalars.");
+        return new(block.InputTypes?.Select(type => type.Type).ToArray(), result.Type, block.Checked);
     }
 
     private static void ValidateType(UType? type)

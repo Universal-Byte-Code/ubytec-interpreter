@@ -109,13 +109,6 @@ public static class PortableTemporalScalarReference
             workspace, bindings, result, invocation);
     }
 
-    private static bool ConvertAt(List<Operand> stack, int index, PrimitiveType type, bool check)
-    {
-        if (!RuntimeCellOperand.TryConvert(stack[index], type, check, out var converted)) return false;
-        stack[index] = converted;
-        return true;
-    }
-
     private static bool IsPrivate(byte op) => op is 0x0D or 0x0F or >= 0x12 and <= 0x17
         or >= 0x19 and <= 0x1C or >= 0x20 and <= 0x2A or >= 0x30 and <= 0x36 or >= 0x40 and <= 0x49;
 
@@ -192,19 +185,6 @@ public static class PortableTemporalScalarReference
                 return Proposal(PortableScalarBoundaryKind.Call, pc, fuel, workspace.Seal(pc), bindings, occurrence,
                     null, call, Slots: slots);
             }
-            bool ExitBlock(PortableInstruction? block)
-            {
-                uint? result = block switch
-                {
-                    PortableContractBlockInstruction c => c.ResultTypeIndex,
-                    PortableBlockInstruction b => b.ResultTypeIndex,
-                    _ => null
-                };
-                return result is not uint index || types[(int)index].Primitive == PrimitiveType.Void ||
-                    ConvertAt(stack, stack.Count - 1, types[(int)index].Primitive,
-                        block is PortableContractBlockInstruction { Checked: true });
-            }
-
             if (admitted.Operation is { } common)
             {
                 int index = common.Argument;
@@ -235,11 +215,9 @@ public static class PortableTemporalScalarReference
             }
             else switch (instruction)
             {
-                case PortableContractBlockInstruction contract:
-                    int first = stack.Count - contract.InputTypeIndices.Count;
-                    for (int i = 0; i < contract.InputTypeIndices.Count; i++)
-                        if (!ConvertAt(stack, first + i, types[(int)contract.InputTypeIndices[i]].Primitive, contract.Checked))
-                            return Fault("CheckedBlockInput");
+                case PortableContractBlockInstruction:
+                    if (!RuntimeCellOperand.TryEnterBlock(stack, admitted.EnterContract!))
+                        return Fault("CheckedBlockInput");
                     break;
                 case PortableBlockInstruction:
                 case PortableOperandFreeInstruction op when op.OpCode is NOP.OP or LOOP.OP:
@@ -252,7 +230,8 @@ public static class PortableTemporalScalarReference
 
                 case PortableOperandFreeInstruction op when op.OpCode == END.OP:
                 case PortableControlTransferInstruction:
-                    if (!ExitBlock(admitted.Payload.BlockExit)) return Fault("CheckedBlockResult");
+                    if (admitted.ExitContract is { } contract && !RuntimeCellOperand.TryExitBlock(stack, contract))
+                        return Fault("CheckedBlockResult");
                     pc = plan.Runtime.Lexical.Targets[site];
                     break;
                 case PortableStackIndexInstruction indexed:
@@ -409,13 +388,20 @@ public static class PortableTemporalScalarReference
 
         int slots = module.CallableSlots?.Banks[(int)functionIndex].Count ?? 0;
         if (slots > maxStackCells) throw new InvalidOperationException("Callable slot limit.");
+        RuntimeBlockContract? Contract(PortableInstruction? instruction) => instruction switch
+        {
+            PortableContractBlockInstruction c => new(c.InputTypeIndices.Select(index => module.Types[(int)index].Primitive).ToArray(),
+                module.Types[(int)c.ResultTypeIndex].Primitive, c.Checked),
+            PortableBlockInstruction { ResultTypeIndex: uint result } => new(null, module.Types[(int)result].Primitive, false),
+            _ => null
+        };
         var instructions = code.Select((instruction, site) => new RuntimeInstructionSite<WireOperands>(
             LowerCore(instruction, targets[site], blockExit[site]),
             new(instruction, sites[site], blockExit[site]),
             cases.TryGetValue(site, out var entries)
                 ? new RuntimeSelection(targets[site], Array.AsReadOnly(entries.Select(branch =>
                     (((PortableBranchInstruction)code[branch]).CaseCell, branch + 1)).ToArray()))
-                : null)).ToArray();
+                : null, Contract(instruction), Contract(blockExit[site]))).ToArray();
         var layout = new PortableLexicalScopeLayout(code);
         var declarations = Enumerable.Repeat(-1, bindingTypes.Length).ToArray();
         for (int pc = 0; pc < code.Length; pc++)

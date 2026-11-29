@@ -1,10 +1,17 @@
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+
 namespace Ubytec.Language.Operations;
 
 /// <summary>Representation-independent admitted instruction and function plan.
 /// Payloads carry frontend-specific operands and provenance, not another
 /// implementation of lexical binding ownership or core operations.</summary>
 internal sealed record RuntimeInstructionSite<TPayload>(CoreInstruction? Operation, TPayload Payload,
-    RuntimeSelection? Selection = null);
+    RuntimeSelection? Selection = null, RuntimeBlockContract? EnterContract = null,
+    RuntimeBlockContract? ExitContract = null);
+
+/// <summary>A scalar block boundary independent of its source or wire encoding.
+/// Null inputs denote a result-only block, not an explicit zero-input contract.</summary>
+internal sealed record RuntimeBlockContract(IReadOnlyList<PrimitiveType>? Inputs, PrimitiveType Result, bool Checked);
 
 /// <summary>Ordered case table with one fallback. Selectors are evaluated
 /// before this pure lookup; repeated values retain first-match semantics.</summary>

@@ -55,7 +55,7 @@ internal sealed class ManagedReferenceProgram
                 sites, Enumerable.Range(0, body.Length).Select(pc =>
                     flow[pc].Kind == ManagedControlFlow.Kind.Next ? pc + 1 : flow[pc].Target).ToArray(),
                 new int?[body.Length]);
-            var instructions = body.Select((op, pc) => LowerCore(bindings, contents, flow, op, pc)).ToArray();
+            var instructions = body.Select((op, pc) => LowerCore(bindings, contents, flow, body, op, pc)).ToArray();
             var runtime = new RuntimeFunctionPlan<SourceOperands, EntityType, EntityType>(
                 checked((uint)plans.Count), instructions, contents, function.Arguments.Length,
                 Declared(function.ReturnType), lexical);
@@ -146,7 +146,7 @@ internal sealed class ManagedReferenceProgram
     }
 
     private static RuntimeInstructionSite<SourceOperands> LowerCore(FrameBindingLayout.Binding[] bindings,
-        EntityType[] contents, ManagedControlFlow flow, IOpCode op, int pc)
+        EntityType[] contents, ManagedControlFlow flow, IOpCode[] body, IOpCode op, int pc)
     {
         RuntimeInstructionSite<SourceOperands> Site(CoreInstruction operation,
             ScalarExpressionFragment? expression = null, Operand? initial = null) =>
@@ -155,7 +155,8 @@ internal sealed class ManagedReferenceProgram
         if (edge.Kind == ManagedControlFlow.Kind.Branch)
             return Site(new(CoreInstructionKind.BranchFalse, edge.Target), edge.Predicate);
         if (edge.Kind == ManagedControlFlow.Kind.Jump)
-            return Site(new(CoreInstructionKind.Jump, edge.Target));
+            return new(new CoreInstruction(CoreInstructionKind.Jump, edge.Target), new(),
+                ExitContract: edge.BlockExit is int blockExit ? ManagedControlFlow.Contract((BLOCK)body[blockExit]) : null);
         if (edge.Kind == ManagedControlFlow.Kind.Select)
             return new(new CoreInstruction(CoreInstructionKind.Select), new(edge.Predicate), edge.Selection);
         return op switch
@@ -175,6 +176,8 @@ internal sealed class ManagedReferenceProgram
                 MemoryOperations.DesignationOperand(store.VariableName, store.AccessType, store.TargetExpression)),
             RETURN ret => Site(new(CoreInstructionKind.Return), ret.Expression),
             TRAP => Site(new(CoreInstructionKind.Trap)),
+            BLOCK block => new(new CoreInstruction(CoreInstructionKind.Nop), new(),
+                EnterContract: ManagedControlFlow.Contract(block)),
             LOOP or END or NOP or BRANCH => Site(new(CoreInstructionKind.Nop)),
             DEFAULT when flow.Regions(pc).Count > 1 &&
                 flow[flow.Regions(pc)[^1]].Kind == ManagedControlFlow.Kind.Select =>
@@ -226,7 +229,17 @@ internal sealed class ManagedReferenceProgram
         {
             var types = Types(plan, pc);
             var stack = new Stack<EntityType>(entries[pc]);
-            EntityType Pop() => stack.TryPop(out var type) ? type : throw Invalid("Evaluation stack underflow.");
+            int floor = 0;
+            foreach (int region in plan.Flow.Regions(pc))
+                if (region >= 0 && plan.Body[region] is BLOCK { InputTypes: { } inputs })
+                    floor = Math.Max(floor, entries[region].Length - inputs.Length);
+            EntityType Pop() => stack.Count > floor ? stack.Pop() :
+                throw Invalid("Evaluation stack underflow or protected BLOCK prefix.");
+            static void RequireCell(EntityType type)
+            {
+                if (type is not EntityType.Ordinary ordinary || !FunctionCode.IsCellType(ordinary.Type))
+                    throw Invalid("BLOCK conversion requires an ordinary scalar.");
+            }
             IOpCode operation = plan.Body[pc];
             var edge = plan.Flow[pc];
             if (edge.Kind == ManagedControlFlow.Kind.Branch)
@@ -244,6 +257,19 @@ internal sealed class ManagedReferenceProgram
             }
             if (edge.Kind == ManagedControlFlow.Kind.Jump)
             {
+                if (edge.BlockExit is int blockExit)
+                {
+                    var contract = plan.Runtime.Instructions[pc].ExitContract!;
+                    int prefix = entries[blockExit].Length - (contract.Inputs?.Count ?? 0);
+                    int resultCount = contract.Result == PrimitiveType.Void ? 0 : 1;
+                    if (stack.Count != prefix + resultCount)
+                        throw Invalid("BLOCK exit has incompatible evaluation stack depth.");
+                    if (resultCount != 0)
+                    {
+                        RequireCell(Pop());
+                        stack.Push(EntityType.Of(contract.Result));
+                    }
+                }
                 if (edge.LoopOwner is int owner)
                 {
                     // WHILE consumes its predicate. A back edge must replenish
@@ -259,6 +285,15 @@ internal sealed class ManagedReferenceProgram
             }
             switch (operation)
             {
+                case BLOCK:
+                {
+                    var contract = plan.Runtime.Instructions[pc].EnterContract;
+                    if (contract?.Inputs is not { } inputs) break;
+                    if (stack.Count - floor < inputs.Count) throw Invalid("BLOCK input underflow.");
+                    for (int i = inputs.Count - 1; i >= 0; i--) RequireCell(Pop());
+                    foreach (var type in inputs) stack.Push(EntityType.Of(type));
+                    break;
+                }
                 case VAR declaration:
                 {
                     int index = BindingIndex(plan.Bindings, declaration.Variable.Name);
@@ -310,10 +345,13 @@ internal sealed class ManagedReferenceProgram
                 }
                 case IOpCode op when CoreInstruction.IsStack(op.OpCode):
                 {
-                    var values = stack.Reverse().ToList();
+                    var prefix = stack.Reverse().Take(floor).ToArray();
+                    var values = stack.Reverse().Skip(floor).ToList();
+                    if (floor != 0 && op.OpCode == 0x0D)
+                        throw Invalid("CLEAR cannot discard a protected BLOCK prefix.");
                     try { _ = plan.Runtime.Instructions[pc].Operation!.Value.Apply(values, pc + 1); }
                     catch (InvalidOperationException error) { throw Invalid(error.Message); }
-                    stack = new Stack<EntityType>(values);
+                    stack = new Stack<EntityType>(prefix.Concat(values));
                     break;
                 }
                 default:
@@ -614,6 +652,10 @@ internal sealed class ManagedReferenceProgram
                 ScalarResult(opcode,
                     left is Operand.Value l ? EntityType.Of(l.Content.Type) : throw Invalid("Scalar opcode requires a value."),
                     right is Operand.Value r ? EntityType.Of(r.Content.Type) : throw Invalid("Scalar opcode requires a value."));
+            if (site.EnterContract is { } enter && !RuntimeCellOperand.TryEnterBlock(workspace.Stack, enter))
+                throw Invalid("Checked BLOCK input conversion failed.");
+            if (site.ExitContract is { } exit && !RuntimeCellOperand.TryExitBlock(workspace.Stack, exit))
+                throw Invalid("Checked BLOCK result conversion failed.");
             var result = workspace.Execute(operation, pc + 1,
                 input: operand is null ? null : () => operand,
                 read: () => evaluator.Load(operand!),

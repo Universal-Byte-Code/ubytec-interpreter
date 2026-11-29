@@ -371,6 +371,32 @@ public class ManagedReferenceProgramTests
         Assert.Throws<SyntaxException>(() => Compile("push 1\nswitch\ndefault\ndefault\nend\nreturn 42"));
     }
 
+    [Theory]
+    [InlineData("end", "")]
+    [InlineData("break", "end")]
+    public void BlockContractsConvertAndPreservePrefix(string exit, string suffix)
+    {
+        var body = "push 100\npush 2\npush 40\nblock checked (t_int64, t_int64) -> t_int16\nadd\n" +
+            exit + "\n" + suffix + "\nblock (t_int16) -> t_int64\nend\nadd\nreturn";
+        Assert.Equal(142, Compile(body).Run().Bits);
+    }
+
+    [Fact]
+    public void BlockContractChecksInputsResultsAndProtectedPrefix()
+    {
+        Assert.Equal(-1, Compile("block t_int16\npush 65535\nend\nblock (t_int16) -> t_int64\nend\nreturn").Run().Bits);
+        Assert.Equal(42, Compile("push 42\nblock () -> t_void\npush 1\npop\nend\nreturn").Run().Bits);
+        Assert.Equal(42, Compile("block\npush 42\nend\nreturn").Run().Bits);
+        Assert.Contains("input conversion", Assert.Throws<SyntaxException>(() =>
+            Compile("push 65535\nblock checked (t_int16) -> t_void\npop\nend\nreturn 42").Run()).Message);
+        Assert.Contains("result conversion", Assert.Throws<SyntaxException>(() =>
+            Compile("block checked () -> t_int16\npush 65535\nend\npop\nreturn 42").Run()).Message);
+        foreach (string op in new[] { "pop\npop", "pick 1", "clear", "add" })
+            Assert.Throws<SyntaxException>(() => Compile("push 100\npush 42\nblock (t_int64) -> t_void\n" +
+                op + "\nend\nreturn"));
+        Assert.Throws<SyntaxException>(() => Compile("t_int64 x 1\npush x\nblock (t_int64) -> t_void\npop\nend\nreturn 42"));
+    }
+
     [Fact]
     public void ExplicitTrapIsTerminalAndUnwindsOnlyItsContext()
     {

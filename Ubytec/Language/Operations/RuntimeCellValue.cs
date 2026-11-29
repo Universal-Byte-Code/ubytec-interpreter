@@ -90,6 +90,30 @@ internal static class RuntimeCellOperand
         _ => throw new InvalidDataException("Not a scalar cell type.")
     };
 
+    internal static bool TryEnterBlock(List<Operand> stack, RuntimeBlockContract contract)
+    {
+        if (contract.Inputs is not { } inputs) return true;
+        int first = stack.Count - inputs.Count;
+        if (first < 0) throw new InvalidOperationException("Block input underflow.");
+        // Preserve the admitted wire conversion order. The surrounding turn
+        // owns publication; no conversion touches live storage.
+        for (int i = 0; i < inputs.Count; i++)
+        {
+            if (!TryConvert(stack[first + i], inputs[i], contract.Checked, out var value)) return false;
+            stack[first + i] = value;
+        }
+        return true;
+    }
+
+    internal static bool TryExitBlock(List<Operand> stack, RuntimeBlockContract contract)
+    {
+        if (contract.Result == PrimitiveType.Void) return true;
+        if (stack.Count == 0) throw new InvalidOperationException("Block result underflow.");
+        if (!TryConvert(stack[^1], contract.Result, contract.Checked, out var value)) return false;
+        stack[^1] = value;
+        return true;
+    }
+
     internal static bool TryConvert(Operand operand, PrimitiveType type, bool check, out Operand converted)
     {
         ulong original = Bits(operand);
