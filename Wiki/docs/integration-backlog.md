@@ -82,7 +82,8 @@ evidence where multiple implementations exist.
     public/internal/private/protected visibility decision rules and independent secret confidentiality axis are defined;
     clear source/native/managed/UBCM paths reject secret content pending protected packaging and admission.
     UBCE v0 non-executable symmetric envelope, dual KEM contribution combiner and exact artifact pinning implemented;
-    actual ML-KEM/TPM providers, authenticated interface metadata, protected UBCO integration and admission remain pending.
+    provider facade with pinned key identities, explicit dual policy digest and trusted-host pre-decapsulation authorization implemented;
+    actual ML-KEM/TPM providers, attestation verification, authenticated interface metadata, protected UBCO integration and admission remain pending.
     Qualified/imported type references, end-to-end modifier enforcement,
     module/activation authority and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,
