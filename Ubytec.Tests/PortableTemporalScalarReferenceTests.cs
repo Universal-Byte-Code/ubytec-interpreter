@@ -54,19 +54,19 @@ public sealed class PortableTemporalScalarReferenceTests
         byte[] image = Image("push 20\npush 22\nadd\nreturn");
         var outcome = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 2);
         Assert.Equal(new ulong?[] { 42, 42 }, outcome.Results.ToArray());
-        Assert.Equal(new ulong[] { 1, 1, 2, 2, 3, 3, 4, 4 }, outcome.Trace.Select(e => e.Round));
-        Assert.Equal(new[] { PortableScalarBoundaryKind.Enter, PortableScalarBoundaryKind.Enter,
-            PortableScalarBoundaryKind.Budget, PortableScalarBoundaryKind.Budget,
-            PortableScalarBoundaryKind.Return, PortableScalarBoundaryKind.Return,
-            PortableScalarBoundaryKind.Terminate, PortableScalarBoundaryKind.Terminate },
-            outcome.Trace.Select(e => e.Kind));
-        Assert.Equal(new ulong[] { 0, 0, 2, 2, 4, 4, 4, 4 }, outcome.Trace.Select(e => e.Fuel));
-        Assert.Equal(new ulong[] { 1, 2, 1, 2, 1, 2, 1, 2 }, outcome.Trace.Select(e => e.Event.Id.Context.Ordinal));
-        Assert.Equal(new ulong[] { 3, 4, 5, 6, 7, 8, 9, 10 }, outcome.Trace.Select(e => e.Event.CommitSequence));
-        Assert.Equal(new ulong[] { 2, 3, 3, 4, 4, 5, 5, 6 }, outcome.Trace.Select(e => e.Event.LogicalTime));
-        Assert.Equal(PortableBinaryVerifier.IdentifyInstruction(image, 0, 10), outcome.Trace[2].Occurrence);
-        Assert.Equal(outcome.Trace[2].Occurrence, outcome.Trace[3].Occurrence);
-        Assert.NotEqual(outcome.Trace[2].Event.Id, outcome.Trace[3].Event.Id);
+        var kinds = new[] { PortableScalarBoundaryKind.Enter, PortableScalarBoundaryKind.ScopeEnter,
+            PortableScalarBoundaryKind.Budget, PortableScalarBoundaryKind.ReturnPending,
+            PortableScalarBoundaryKind.ScopeLeave, PortableScalarBoundaryKind.Return,
+            PortableScalarBoundaryKind.Terminate };
+        Assert.Equal(Enumerable.Range(1, 7).SelectMany(round => new[] { (ulong)round, (ulong)round }), outcome.Trace.Select(e => e.Round));
+        Assert.Equal(kinds.SelectMany(kind => new[] { kind, kind }), outcome.Trace.Select(e => e.Kind));
+        Assert.Equal(new ulong[] { 0, 0, 0, 0, 2, 2, 4, 4, 4, 4, 4, 4, 4, 4 }, outcome.Trace.Select(e => e.Fuel));
+        Assert.Equal(Enumerable.Range(0, 7).SelectMany(_ => new ulong[] { 1, 2 }), outcome.Trace.Select(e => e.Event.Id.Context.Ordinal));
+        Assert.Equal(Enumerable.Range(3, 14).Select(i => (ulong)i), outcome.Trace.Select(e => e.Event.CommitSequence));
+        Assert.Equal(Enumerable.Range(2, 7).SelectMany(i => new[] { (ulong)i, (ulong)i + 1 }), outcome.Trace.Select(e => e.Event.LogicalTime));
+        Assert.Equal(PortableBinaryVerifier.IdentifyInstruction(image, 0, 10), outcome.Trace[4].Occurrence);
+        Assert.Equal(outcome.Trace[4].Occurrence, outcome.Trace[5].Occurrence);
+        Assert.NotEqual(outcome.Trace[4].Event.Id, outcome.Trace[5].Event.Id);
         var again = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 2, parallel: true);
         Assert.Equal(Normalize(outcome), Normalize(again));
         Assert.Equal(outcome.SemanticState.Trace.ToArray(), again.SemanticState.Trace.ToArray());
@@ -83,11 +83,12 @@ public sealed class PortableTemporalScalarReferenceTests
     {
         var outcome = PortableTemporalScalarReference.Run(Image("trap"), [0], quantum: 1);
         Assert.Null(Assert.Single(outcome.Results));
-        Assert.Equal(new[] { PortableScalarBoundaryKind.Enter, PortableScalarBoundaryKind.Trap,
+        Assert.Equal(new[] { PortableScalarBoundaryKind.Enter, PortableScalarBoundaryKind.ScopeEnter,
+            PortableScalarBoundaryKind.Trap, PortableScalarBoundaryKind.ScopeLeave,
             PortableScalarBoundaryKind.Abort, PortableScalarBoundaryKind.Terminate }, outcome.Trace.Select(e => e.Kind));
-        Assert.Equal(new ulong[] { 0, 1, 1, 1 }, outcome.Trace.Select(e => e.Fuel));
-        Assert.Equal(0U, outcome.Trace[1].Occurrence!.Value.InstructionOffset);
-        Assert.Equal(PortableLifecycleKind.Abort, outcome.Trace[2].Event.Lifecycle!.Value.Kind);
+        Assert.Equal(new ulong[] { 0, 0, 1, 1, 1, 1 }, outcome.Trace.Select(e => e.Fuel));
+        Assert.Equal(0U, outcome.Trace[2].Occurrence!.Value.InstructionOffset);
+        Assert.Equal(PortableLifecycleKind.Abort, outcome.Trace[4].Event.Lifecycle!.Value.Kind);
     }
 
     [Fact]
@@ -96,10 +97,12 @@ public sealed class PortableTemporalScalarReferenceTests
         var outcome = PortableTemporalScalarReference.Run(
             Image("loop\nnop\nbreak\nend\npush 42\nreturn"), [0], quantum: 2);
         Assert.Equal(42UL, Assert.Single(outcome.Results));
-        Assert.Equal(new[] { PortableScalarBoundaryKind.Enter, PortableScalarBoundaryKind.Budget,
-            PortableScalarBoundaryKind.Budget, PortableScalarBoundaryKind.Return, PortableScalarBoundaryKind.Terminate },
-            outcome.Trace.Select(e => e.Kind));
-        Assert.Equal(new ulong[] { 0, 2, 4, 5, 5 }, outcome.Trace.Select(e => e.Fuel));
+        Assert.Equal(new[] { PortableScalarBoundaryKind.Enter, PortableScalarBoundaryKind.ScopeEnter,
+            PortableScalarBoundaryKind.ScopeTransfer, PortableScalarBoundaryKind.ScopeEnter,
+            PortableScalarBoundaryKind.ScopeTransfer, PortableScalarBoundaryKind.ScopeLeave,
+            PortableScalarBoundaryKind.ReturnPending, PortableScalarBoundaryKind.ScopeLeave,
+            PortableScalarBoundaryKind.Return, PortableScalarBoundaryKind.Terminate }, outcome.Trace.Select(e => e.Kind));
+        Assert.Equal(new ulong[] { 0, 0, 1, 1, 3, 3, 5, 5, 5, 5 }, outcome.Trace.Select(e => e.Fuel));
 
         var exact = PortableTemporalScalarReference.Run(Image("nop\npush 42\nreturn"), [0], quantum: 3);
         Assert.DoesNotContain(exact.Trace, e => e.Kind == PortableScalarBoundaryKind.Budget);
@@ -168,9 +171,9 @@ public sealed class PortableTemporalScalarReferenceTests
         string transfer = useContinue ? "continue" : "nop";
         byte[] image = Image("t_int64 count 3\nloop\nt_int64 x 42\nload x\npop\nload count\ndec\ndup\nstore count\nif\n" +
             transfer + "\nelse\nbreak\nend\nend\npush 42\nreturn");
-        var baseline = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 3);
-        var scoped = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 3, scopedBindings: true);
-        var parallel = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 3, parallel: true, scopedBindings: true);
+        var baseline = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 1);
+        var scoped = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 3);
+        var parallel = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 3, parallel: true);
         Assert.Equal(new ulong?[] { 42, 42 }, scoped.Results.ToArray());
         Assert.Equal(scoped.SemanticState.Trace.ToArray(), parallel.SemanticState.Trace.ToArray());
         foreach (var context in scoped.Trace.GroupBy(e => e.Event.Id.Context.Ordinal))
@@ -204,8 +207,7 @@ public sealed class PortableTemporalScalarReferenceTests
     [Fact]
     public void ScopedTrapRetiresAllScopesBeforeAborting()
     {
-        var outcome = PortableTemporalScalarReference.Run(Image("loop\nt_int64 x 42\ntrap\nend"), [0],
-            scopedBindings: true);
+        var outcome = PortableTemporalScalarReference.Run(Image("loop\nt_int64 x 42\ntrap\nend"), [0]);
         Assert.Null(Assert.Single(outcome.Results));
         Assert.Equal(new[] { PortableScalarBoundaryKind.Trap, PortableScalarBoundaryKind.ScopeLeave,
             PortableScalarBoundaryKind.ScopeLeave, PortableScalarBoundaryKind.Abort, PortableScalarBoundaryKind.Terminate },

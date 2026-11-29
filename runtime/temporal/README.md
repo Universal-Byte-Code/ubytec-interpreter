@@ -2,6 +2,18 @@
  
 The implementation language of the runtime is Ubytec. The existing C# temporal reference is retained as an executable oracle, not a dependency of the native scheduler. Compose the files in `sources.txt` with `TemporalRuntimeSource.Compose`, then compile the resulting source via the normal semantic source -> indexed UBCM -> x64 pipeline. No Python, additional opcode encoding, or C# turn callback is involved in native execution.
 
+## Migration status
+
+The managed reference now has one mandatory binding lifetime model: dynamic
+lexical scopes. There is no activation-only compatibility switch. This
+self-hosted bootstrap still lacks committed scope transitions and identity
+ordinals; scalar results, activation boundaries, instruction offsets and fuel
+are differentially tested, but exact temporal ledger parity is not established.
+The next implementation must extend the scheduler and its projection to
+ScopeEnter, ScopeLeave, ScopeTransfer and ReturnPending, then restore complete
+row parity tests. This is an implementation gap, not a second supported
+lifetime contract.
+
 ## Admission and ABI (internal, not frozen)
  
 This slice consumes the exact Code bytes of one zero-argument Int64 function with bounded scalar locals. The supported wire forms are TRAP, NOP, CLEAR, NULL, PUSH (1–8 byte little-endian immediate), indexed VAR, LOAD and STORE, all core stack operations 0x12–0x1E, arithmetic 0x20–0x2A, bitwise 0x30–0x36, comparisons 0x40–0x49, inferred RETURN (09 00), and the four extended-stack forms (FF 10 op u16). Structured control adds BLOCK (modes 0, 1 and 2), LOOP, IF, ELSE, END, BREAK, CONTINUE, SWITCH/BRANCH/DEFAULT and WHILE. Typed BLOCK requires complete PMF; raw Code has no TypeIndex namespace. No new wire opcode is allocated. The public module entry now performs bounded admission of complete PMF bytes for this restricted executable projection; it is not a general PMF verifier. The caller must supply valid, non-overlapping native buffers with the documented extents and an immutable code slice; the runtime itself uses UnsafeCells because it operates on these trusted host buffers. Guest stack cells are not host pointers. Unknown/truncated instructions, resource exhaustion and invalid stack depths produce infrastructure failure, not a successful guest event.

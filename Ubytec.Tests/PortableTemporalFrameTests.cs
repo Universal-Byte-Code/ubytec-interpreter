@@ -44,9 +44,7 @@ public sealed class PortableTemporalFrameTests
         var serial = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 2);
         var parallel = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 2, parallel: true);
         Assert.Equal(serial.SemanticState.Trace.ToArray(), parallel.SemanticState.Trace.ToArray());
-        var scoped = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 2, scopedBindings: true);
-        Assert.Equal(serial.Results.ToArray(), scoped.Results.ToArray());
-        foreach (var context in scoped.Trace.GroupBy(e => e.Event.Id.Context.Ordinal))
+        foreach (var context in serial.Trace.GroupBy(e => e.Event.Id.Context.Ordinal))
         {
             var live = new Stack<(ulong Activation, ulong Scope)>();
             foreach (var e in context)
