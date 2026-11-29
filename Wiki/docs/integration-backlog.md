@@ -85,7 +85,9 @@ evidence where multiple implementations exist.
     provider facade with pinned key identities, explicit dual policy digest and trusted-host pre-decapsulation authorization implemented;
     optional real ML-KEM-768 software adapter (separate project, Bouncy Castle) and real-key round-trip tests implemented;
     optional TPM device adapter and trusted transport contract, capability checks and independent key/policy enrollment implemented;
-    concrete platform TPM command transport, physical hardware tests, attestation verification, authenticated interface metadata, protected UBCO integration and admission remain pending.
+    strict SHA-256 PCR quote verification with pinned P-256 AK and session-bound fresh challenge, attested device adapter implemented;
+    concrete platform TPM command transport, authenticated AK/key enrollment and live policy enforcement, physical hardware tests,
+    authenticated interface metadata, protected UBCO integration and admission remain pending.
     Qualified/imported type references, end-to-end modifier enforcement,
     module/activation authority and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,
