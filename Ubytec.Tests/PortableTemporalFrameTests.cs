@@ -44,6 +44,22 @@ public sealed class PortableTemporalFrameTests
         var serial = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 2);
         var parallel = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 2, parallel: true);
         Assert.Equal(serial.SemanticState.Trace.ToArray(), parallel.SemanticState.Trace.ToArray());
+        var scoped = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 2, scopedBindings: true);
+        Assert.Equal(serial.Results.ToArray(), scoped.Results.ToArray());
+        foreach (var context in scoped.Trace.GroupBy(e => e.Event.Id.Context.Ordinal))
+        {
+            var live = new Stack<(ulong Activation, ulong Scope)>();
+            foreach (var e in context)
+            {
+                if (e.Kind == PortableScalarBoundaryKind.ScopeEnter)
+                    live.Push((e.Event.Effect!.Auxiliary, e.Event.Effect.Value));
+                if (e.Kind == PortableScalarBoundaryKind.ScopeLeave)
+                    Assert.Equal(live.Pop(), (e.Event.Effect!.Auxiliary, e.Event.Effect.Value));
+                if (e.Kind is PortableScalarBoundaryKind.Return or PortableScalarBoundaryKind.Abort)
+                    Assert.DoesNotContain(live, scope => scope.Activation == e.Event.Lifecycle!.Value.Activation.Ordinal);
+            }
+            Assert.Empty(live);
+        }
         Assert.Equal(new ulong?[] { fault ? null : 7UL, fault ? null : 7UL }, serial.Results.ToArray());
         foreach (var context in serial.Trace.GroupBy(e => e.Event.Id.Context))
         {

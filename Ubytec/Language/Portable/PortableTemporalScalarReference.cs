@@ -1,12 +1,21 @@
 using Ubytec.Language.Operations;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
-using BindingBank = Ubytec.Language.Operations.RuntimeBindingBank<Ubytec.Language.Portable.PortableBindingInstanceId, Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType, Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>>;
+using BindingBank = Ubytec.Language.Operations.RuntimeBindingBank<Ubytec.Language.Portable.PortableManagedBindingKey, Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType, Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>>;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using static Ubytec.Language.Operations.CoreOperations;
 
 namespace Ubytec.Language.Portable;
 
-public enum PortableScalarBoundaryKind { Enter, Budget, Return, Trap, Abort, Terminate, Call }
+public enum PortableScalarBoundaryKind
+{
+    Enter, Budget, Return, Trap, Abort, Terminate, Call,
+    ScopeEnter, ScopeLeave, ScopeTransfer, ReturnPending
+}
+
+// Internal storage key distinguishes the existing activation-only profile
+// from a dynamically individuated scope. No key is a memory address.
+internal readonly record struct PortableManagedBindingKey(PortableActivationId Activation, uint Index,
+    PortableScopeInstanceId? Scope = null);
 
 /// <summary>One admitted semantic boundary; fuel counts attempted verified instructions.</summary>
 public sealed record PortableScalarBoundary(ulong Round, PortableScalarBoundaryKind Kind,
@@ -23,26 +32,72 @@ public static class PortableTemporalScalarReference
 {
     private sealed record Plan(uint Function, PortableInstruction[] Code, PortableInstructionOccurrence[] Sites,
         int[] Targets, int[][] Cases, PortableInstruction?[] BlockExit, PrimitiveType ReturnType,
-        PrimitiveType[] Bindings, int Arguments, int CallableSlots, CoreInstruction?[] Core);
+        PrimitiveType[] Bindings, int Arguments, int CallableSlots, CoreInstruction?[] Core)
+    {
+        internal LexicalScopes? Lexical { get; init; }
+    }
     private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan)
     {
         internal BindingBank? Bindings;
         internal IReadOnlyList<Operand>? Arguments = arguments;
         internal uint?[] Slots = new uint?[plan.CallableSlots];
+        internal readonly Dictionary<int, PortableManagedBindingKey> Owned = new();
+        internal readonly List<int> Regions = [];
+        internal readonly List<PortableScopeInstanceId> Scopes = [];
+        internal int? Reenter;
+        internal bool Returning;
+        internal Operand? Returned;
+
+        private void Declare(int index, PortableManagedBindingKey key)
+        {
+            if (!Bindings!.TryDeclare(key, Plan.Bindings[index]))
+                throw new InvalidOperationException("Duplicate live binding.");
+            Owned.Add(index, key);
+            if (Arguments is { } args && index < args.Count)
+                Bindings.Set(key, RuntimeCellOperand.Typed(Plan.Bindings[index], RuntimeCellOperand.Bits(args[index])));
+        }
+
+        internal void EnterScope(PortableTemporalCoordinator coordinator, PortableTurnKey turn, int region)
+        {
+            var scope = coordinator.EnterScope(turn, Activation!.Value);
+            Regions.Add(region);
+            Scopes.Add(scope);
+            for (int i = 0; i < Plan.Bindings.Length; i++)
+                if (Plan.Lexical!.Owner(i)[^1] == region)
+                {
+                    var id = coordinator.Identity.ResolveScopedBindingIdentity(scope, checked((uint)i));
+                    Declare(i, new(id.Activation, id.BindingIndex, id.Scope));
+                }
+            if (region == -1) Arguments = null;
+        }
+
+        internal void LeaveScope(PortableTemporalCoordinator coordinator, PortableTurnKey turn, int region)
+        {
+            if (Regions.Count == 0 || Regions[^1] != region)
+                throw new InvalidOperationException("Non-LIFO lexical retirement.");
+            var scope = Scopes[^1];
+            coordinator.LeaveScope(turn, scope);
+            foreach (int index in Owned.Where(pair => pair.Value.Scope == scope).Select(pair => pair.Key).ToArray())
+            {
+                Bindings!.Remove(Owned[index]);
+                Owned.Remove(index);
+            }
+            Scopes.RemoveAt(Scopes.Count - 1);
+            Regions.RemoveAt(Regions.Count - 1);
+            if (Reenter == region) Reenter = null;
+        }
 
         internal void AdmitBindings(PortableRuntimeIdentity identity)
         {
             var activation = Activation ?? throw new InvalidOperationException("Activation is not admitted.");
-            var args = Arguments ?? throw new InvalidOperationException("Bindings already admitted.");
-            var values = new BindingBank();
+            if (Bindings is not null) throw new InvalidOperationException("Bindings already admitted.");
+            Bindings = new BindingBank();
+            if (Plan.Lexical is not null) return; // Root scope has its own commit.
             for (int i = 0; i < Plan.Bindings.Length; i++)
             {
                 var id = identity.ResolveBindingIdentity(activation, checked((uint)i));
-                values.TryDeclare(id, Plan.Bindings[i]);
-                if (i < args.Count)
-                    values.Set(id, RuntimeCellOperand.Typed(Plan.Bindings[i], RuntimeCellOperand.Bits(args[i])));
+                Declare(i, new(id.Activation, id.BindingIndex));
             }
-            Bindings = values;
             Arguments = null;
         }
     }
@@ -64,7 +119,7 @@ public static class PortableTemporalScalarReference
     private sealed record Prepared(PortableScalarBoundaryKind Kind, int Pc, ulong Fuel,
         List<Operand>? Stack, BindingBank? Bindings, PortableInstructionOccurrence? Occurrence,
         Operand? Result, RuntimeCall<Plan, Operand>? Invocation = null, string? Fault = null,
-        uint?[]? Slots = null);
+        uint?[]? Slots = null, RuntimeScopeStep Scope = default, int? Reenter = null);
 
     private static bool ConvertAt(List<Operand> stack, int index, PrimitiveType type, bool check)
     {
@@ -110,16 +165,28 @@ public static class PortableTemporalScalarReference
         if (state.TerminationPending)
             return new(PortableScalarBoundaryKind.Terminate, 0, state.Fuel, null, null, null, state.Result);
         Frame frame = state.Frames.Peek();
-        if (state.AbortPending)
-            return new(PortableScalarBoundaryKind.Abort, frame.Pc, state.Fuel, null, null, null, null);
         if (frame.Activation is null)
             return new(PortableScalarBoundaryKind.Enter, frame.Pc, state.Fuel, null, null, null, null);
 
         var plan = frame.Plan;
+        if (plan.Lexical is { } lexical)
+        {
+            bool closing = state.AbortPending || frame.Returning || frame.Pc == plan.Code.Length;
+            IReadOnlyList<int> target = closing ? Array.Empty<int>() : lexical.Regions[frame.Pc];
+            var step = !closing && frame.Reenter is int region && frame.Regions.Contains(region)
+                ? new RuntimeScopeStep(RuntimeScopeChange.Leave, frame.Regions[^1])
+                : RuntimeScopePath.Next(frame.Regions, target);
+            if (step.Change != RuntimeScopeChange.None)
+                return new(step.Change == RuntimeScopeChange.Enter ? PortableScalarBoundaryKind.ScopeEnter :
+                    PortableScalarBoundaryKind.ScopeLeave, frame.Pc, state.Fuel, null, null, null, null, Scope: step);
+            if (frame.Returning && !state.AbortPending)
+                return new(PortableScalarBoundaryKind.Return, frame.Pc, state.Fuel, null, null, null, frame.Returned);
+        }
+        if (state.AbortPending)
+            return new(PortableScalarBoundaryKind.Abort, frame.Pc, state.Fuel, null, null, null, null);
         var stack = new List<Operand>(frame.Stack);
         var bindings = frame.Bindings!.Fork();
-        var activation = frame.Activation.Value;
-        PortableBindingInstanceId Binding(int index) => new(activation, checked((uint)index));
+        PortableManagedBindingKey Binding(int index) => frame.Owned[index];
         var slots = (uint?[])frame.Slots.Clone();
         int pc = frame.Pc;
         ulong fuel = state.Fuel;
@@ -161,6 +228,9 @@ public static class PortableTemporalScalarReference
                 int index = common.Argument;
                 if (common.Kind == CoreInstructionKind.Load && !bindings.Get(Binding(index)).Slot.Initialized)
                     return Fault("UninitializedBinding");
+                if (plan.Lexical is not null && common.Kind == CoreInstructionKind.Initialize &&
+                    bindings.Get(Binding(index)).Slot.Initialized)
+                    throw new InvalidDataException("Scoped binding initialized twice.");
                 pc = common.Apply(stack, pc, maxStackCells,
                     input: instruction switch
                     {
@@ -239,7 +309,8 @@ public static class PortableTemporalScalarReference
                     }
                     break;
                 case PortableReturnInstruction:
-                    return new(PortableScalarBoundaryKind.Return, pc, fuel, stack, bindings, occurrence,
+                    return new(plan.Lexical is null ? PortableScalarBoundaryKind.Return : PortableScalarBoundaryKind.ReturnPending,
+                        pc, fuel, stack, bindings, occurrence,
                         plan.ReturnType == PrimitiveType.Void ? null : RuntimeCellOperand.Typed(plan.ReturnType,
                             RuntimeCellOperand.Canonical(plan.ReturnType, PopBits(stack))), Slots: slots);
                 case PortableOperandFreeInstruction op when op.OpCode == TRAP.OP:
@@ -247,6 +318,11 @@ public static class PortableTemporalScalarReference
                 default:
                     throw new InvalidDataException("Unexpected admitted instruction.");
             }
+            // End preparation at an edge that changes lifetimes. No worker
+            // allocates identities or mutates the live scope stack.
+            if (plan.Lexical is { } scopes && scopes.Transfer(site, pc).Length != 0)
+                return new(PortableScalarBoundaryKind.ScopeTransfer, pc, fuel, stack, bindings, occurrence, null,
+                    Slots: slots, Reenter: pc == scopes.Targets[site] ? scopes.Reentries[site] : null);
             if (charged + 1 == quantum)
                 return new(PortableScalarBoundaryKind.Budget, pc, fuel, stack, bindings, occurrence, null, Slots: slots);
         }
@@ -360,9 +436,7 @@ public static class PortableTemporalScalarReference
             module.Types[(int)function.ReturnTypeIndex].Primitive, bindingTypes, function.ArgumentTypeIndices.Count, slots, common);
     }
 
-    // Lexical lifetime analysis for a future explicitly admitted scoped wire
-    // profile. V0 storage remains activation-owned: inspection must not alter
-    // native/self-hosted parity, fuel, or publication order.
+    // Lexical lifetime analysis of verified structured wire code.
     internal sealed class LexicalScopes
     {
         internal readonly int[][] Regions;
@@ -401,7 +475,11 @@ public static class PortableTemporalScalarReference
         var module = PortableBinaryCodec.Decode(image).Executable!;
         if (functionIndex >= (uint)module.Functions.Count)
             throw new ArgumentOutOfRangeException(nameof(functionIndex));
-        var plan = BuildPlan(module, functionIndex, occurrences, 4096);
+        return AnalyzeLexicalScopes(BuildPlan(module, functionIndex, occurrences, 4096));
+    }
+
+    private static LexicalScopes AnalyzeLexicalScopes(Plan plan)
+    {
         var regions = new int[plan.Code.Length][];
         var declarations = Enumerable.Repeat(-1, plan.Bindings.Length).ToArray();
         var reentries = new int?[plan.Code.Length];
@@ -442,9 +520,11 @@ public static class PortableTemporalScalarReference
                 {
                     // LOOP jumps directly to its body; WHILE goes to the
                     // condition outside its body, so its ordinary path exits.
-                    int target = plan.Targets[pc];
-                    if (target > 0 && plan.Code[target - 1].OpCode == LOOP.OP)
-                        reentries[pc] = target - 1;
+                    var transfer = (PortableControlTransferInstruction)instruction;
+                    var owner = scopes.Where(scope => plan.Code[scope.Start].OpCode is LOOP.OP or WHILE.OP)
+                        .ElementAt(checked((int)transfer.TargetOrdinal));
+                    if (plan.Code[owner.Start].OpCode == LOOP.OP)
+                        reentries[pc] = owner.Region;
                     break;
                 }
             }
@@ -473,10 +553,13 @@ public static class PortableTemporalScalarReference
         _ => null
     };
 
+    /// <summary>Execute verified scalar code. Scoped bindings are explicitly
+    /// selected until the self-hosted and native ledgers support the same
+    /// lifecycle boundaries. Both modes use the same wire contract.</summary>
     public static PortableScalarOutcome Run(ReadOnlySpan<byte> image, IReadOnlyList<uint> functions,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000, bool parallel = false,
         int maxStackCells = 4096, int maxDepth = 128,
-        PortableExecutionProfile profile = PortableExecutionProfile.DirectOnly)
+        PortableExecutionProfile profile = PortableExecutionProfile.DirectOnly, bool scopedBindings = false)
     {
         ArgumentNullException.ThrowIfNull(functions);
         if (profile is not (PortableExecutionProfile.DirectOnly or PortableExecutionProfile.CallableLocal))
@@ -501,6 +584,7 @@ public static class PortableTemporalScalarReference
         {
             if (plans.ContainsKey(index)) continue;
             var plan = BuildPlan(module, index, byFunction.GetValueOrDefault(index) ?? [], maxStackCells);
+            if (scopedBindings) plan = plan with { Lexical = AnalyzeLexicalScopes(plan) };
             plans.Add(index, plan);
             foreach (var call in plan.Code.OfType<PortableCallInstruction>()) pending.Enqueue(call.TargetIndex);
             foreach (var bind in plan.Code.OfType<PortableCallableInstruction>().Where(cap => cap.Operation == 0))
@@ -545,6 +629,14 @@ public static class PortableTemporalScalarReference
                             frame.AdmitBindings(identity);
                             published = publication.PublishScalar(entry, data);
                             break;
+                        case PortableScalarBoundaryKind.ScopeEnter:
+                            frame.EnterScope(coordinator, key, next.Scope.Region);
+                            published = coordinator.Events[^1];
+                            break;
+                        case PortableScalarBoundaryKind.ScopeLeave:
+                            frame.LeaveScope(coordinator, key, next.Scope.Region);
+                            published = coordinator.Events[^1];
+                            break;
                         case PortableScalarBoundaryKind.Return:
                         case PortableScalarBoundaryKind.Abort:
                             bool aborted = next.Kind == PortableScalarBoundaryKind.Abort;
@@ -560,11 +652,20 @@ public static class PortableTemporalScalarReference
                                 },
                                 caller => caller.ReturnContinuation.Cancel());
                             break;
+                        case PortableScalarBoundaryKind.ReturnPending:
+                        case PortableScalarBoundaryKind.ScopeTransfer:
                         case PortableScalarBoundaryKind.Call:
                         case PortableScalarBoundaryKind.Trap:
                         case PortableScalarBoundaryKind.Budget:
                             published = publication.PublishScalar(identity.Record(frame.Activation!.Value,
                                 next.Occurrence!.Value.InstructionOffset), data);
+                            if (next.Kind == PortableScalarBoundaryKind.ReturnPending)
+                            {
+                                frame.Returned = next.Result;
+                                frame.Returning = true;
+                            }
+                            if (next.Kind == PortableScalarBoundaryKind.ScopeTransfer)
+                                frame.Reenter = next.Reenter;
                             if (next.Kind == PortableScalarBoundaryKind.Call)
                             {
                                 frame.ReturnContinuation.Suspend(

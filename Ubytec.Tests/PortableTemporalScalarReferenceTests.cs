@@ -160,6 +160,59 @@ public sealed class PortableTemporalScalarReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ScopedLoopCommitsFreshInstancesWithoutChargingScopeFuel(bool useContinue)
+    {
+        string transfer = useContinue ? "continue" : "nop";
+        byte[] image = Image("t_int64 count 3\nloop\nt_int64 x 42\nload x\npop\nload count\ndec\ndup\nstore count\nif\n" +
+            transfer + "\nelse\nbreak\nend\nend\npush 42\nreturn");
+        var baseline = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 3);
+        var scoped = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 3, scopedBindings: true);
+        var parallel = PortableTemporalScalarReference.Run(image, [0, 0], quantum: 3, parallel: true, scopedBindings: true);
+        Assert.Equal(new ulong?[] { 42, 42 }, scoped.Results.ToArray());
+        Assert.Equal(scoped.SemanticState.Trace.ToArray(), parallel.SemanticState.Trace.ToArray());
+        foreach (var context in scoped.Trace.GroupBy(e => e.Event.Id.Context.Ordinal))
+        {
+            var scopes = new Stack<ulong>();
+            var iterations = new List<ulong>();
+            ulong fuel = 0;
+            foreach (var e in context)
+            {
+                if (e.Kind == PortableScalarBoundaryKind.ScopeEnter)
+                {
+                    Assert.Equal(fuel, e.Fuel);
+                    ulong id = e.Event.Effect!.Value;
+                    if (scopes.Count == 1) iterations.Add(id);
+                    scopes.Push(id);
+                }
+                else if (e.Kind == PortableScalarBoundaryKind.ScopeLeave)
+                {
+                    Assert.Equal(fuel, e.Fuel);
+                    Assert.Equal(scopes.Pop(), e.Event.Effect!.Value);
+                }
+                fuel = e.Fuel;
+            }
+            Assert.Empty(scopes);
+            Assert.Equal(3, iterations.Count);
+            Assert.Equal(3, iterations.Distinct().Count());
+            Assert.Equal(baseline.Trace.Last(e => e.Event.Id.Context.Ordinal == context.Key).Fuel, fuel);
+        }
+    }
+
+    [Fact]
+    public void ScopedTrapRetiresAllScopesBeforeAborting()
+    {
+        var outcome = PortableTemporalScalarReference.Run(Image("loop\nt_int64 x 42\ntrap\nend"), [0],
+            scopedBindings: true);
+        Assert.Null(Assert.Single(outcome.Results));
+        Assert.Equal(new[] { PortableScalarBoundaryKind.Trap, PortableScalarBoundaryKind.ScopeLeave,
+            PortableScalarBoundaryKind.ScopeLeave, PortableScalarBoundaryKind.Abort, PortableScalarBoundaryKind.Terminate },
+            outcome.Trace.TakeLast(5).Select(e => e.Kind));
+        Assert.Equal(3UL, outcome.Trace[^1].Fuel);
+    }
+
     [Fact]
     public void ScopePathReentryRetiresNestedRegionsInLifoOrder()
     {
