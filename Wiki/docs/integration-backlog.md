@@ -89,7 +89,8 @@ evidence where multiple implementations exist.
     concrete platform TPM command transport, authenticated AK/key enrollment and live policy enforcement, physical hardware tests,
     protected UBCO identity/interface/table digest pins, context validation and encrypted opcode rebinding implemented;
     restricted source producer for independent public secret scalar callables, canonical public signature and private UBCS (UBCO + indexed tables), raw DirectOnly verification implemented;
-    nonpublic confidential declarations, mixed source modules, general interface/table contracts, protected module composition and runtime admission remain pending.
+    flat mixed source composition with private/internal/protected secret top-level callables, opaque slots, authenticated clear-code manifest and single protected UBCG group implemented;
+    per-entity key grouping, public package wire codec, general visibility/nominal contracts, capability-mediated dispatch and protected runtime admission remain pending.
     Qualified/imported type references, end-to-end modifier enforcement,
     module/activation authority and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,
