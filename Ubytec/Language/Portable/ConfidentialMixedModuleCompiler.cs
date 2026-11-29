@@ -71,13 +71,13 @@ public static class ConfidentialMixedModuleCompiler
             try
             {
                 var hidden = executable.Functions.Where((_, i) => clear[i].Length == 0)
-                        .Select(fn => (IReadOnlyList<RelocatableInstruction>)fn.Instructions
-                            .Select(x => (RelocatableInstruction)new FixedRelocatableInstruction(x)).ToArray()).ToArray();
-                    objectBytes = PortableCodeObject.Encode(hidden, link);
+                    .Select(fn => (IReadOnlyList<RelocatableInstruction>)fn.Instructions
+                        .Select(x => (RelocatableInstruction)new FixedRelocatableInstruction(x)).ToArray()).ToArray();
+                objectBytes = PortableCodeObject.Encode(hidden, link);
                 using var stream = new MemoryStream();
                 using var writer = new BinaryWriter(stream);
                 writer.Write("UBCG"u8); writer.Write(1u);
-                writer.Write((uint)catalog.Count);
+                writer.Write((uint)catalog.Length);
                 foreach (var entry in catalog)
                 {
                     writer.Write((uint)entry.Modifiers);
