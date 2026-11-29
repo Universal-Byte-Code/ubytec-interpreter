@@ -273,8 +273,10 @@ internal sealed class ManagedReferenceProgram
             // Reserve enough publication capacity for all exits and termination,
             // including fuel exhaustion and failure during nested invocation.
             coordinator = new PortableTemporalCoordinator(maxEvents: checked(8 * fuel + 8), maxContexts: 1);
-            loaded = coordinator.Identity.RegisterManagedSource(program.plans.Values
-                .OrderBy(plan => plan.FunctionIndex).Select(plan => checked((uint)plan.Bindings.Length)).ToArray());
+            var ordered = program.plans.Values.OrderBy(plan => plan.FunctionIndex).ToArray();
+            loaded = coordinator.Identity.RegisterManagedSource(
+                ordered.Select(plan => checked((uint)plan.Bindings.Length)).ToArray(),
+                ordered.Select(plan => plan.Body.Length).ToArray());
             context = coordinator.CreateContext();
             storage = new(id => live.Contains(id) && coordinator.Identity.IsScopeLive(id.Scope),
                 value => EntityType.Of(value.Type));

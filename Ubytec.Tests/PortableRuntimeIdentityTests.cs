@@ -42,6 +42,42 @@ public sealed class PortableRuntimeIdentityTests
     }
 
     [Fact]
+    public void SourceScopesShareIdentityDomainButCannotMasqueradeAsVerifiedInstructions()
+    {
+        var runtime = new PortableRuntimeIdentity();
+        var module = runtime.RegisterManagedSource([2], [5]);
+        var context = runtime.CreateContext();
+        var outer = runtime.Enter(context, module, 0);
+        var root = runtime.EnterScope(outer);
+        var first = runtime.EnterScope(outer);
+        Assert.Throws<InvalidOperationException>(() => runtime.LeaveScope(root));
+        Assert.Throws<InvalidOperationException>(() => runtime.Leave(outer));
+        Assert.Throws<InvalidOperationException>(() => runtime.ResolveBindingIdentity(outer, 0));
+        Assert.Throws<InvalidDataException>(() => runtime.Record(outer, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => runtime.RequireCurrentSource(outer, 5));
+        runtime.RequireCurrentSource(outer, 4);
+        var inner = runtime.Enter(context, module, 0);
+        Assert.Throws<InvalidOperationException>(() => runtime.RequireCurrentSource(outer, 0));
+        Assert.Throws<InvalidOperationException>(() => runtime.LeaveScope(first));
+        var nested = runtime.EnterScope(inner);
+        Assert.True(runtime.IsScopeLive(first));
+        runtime.LeaveScope(nested);
+        runtime.Leave(inner);
+        Assert.False(runtime.IsScopeLive(nested));
+        runtime.LeaveScope(first);
+        Assert.False(runtime.IsScopeLive(first));
+        var second = runtime.EnterScope(outer);
+        Assert.NotEqual(first, second);
+        Assert.NotEqual(new PortableScopedBindingInstanceId(first, 0),
+            new PortableScopedBindingInstanceId(second, 0));
+        runtime.LeaveScope(second);
+        runtime.LeaveScope(root);
+        runtime.Leave(outer);
+        runtime.RetireContext(context);
+        runtime.Unload(module);
+    }
+
+    [Fact]
     public void BindingIdentityIsActivationScopedAndIndependentOfEqualValues()
     {
         var runtime = new PortableRuntimeIdentity();

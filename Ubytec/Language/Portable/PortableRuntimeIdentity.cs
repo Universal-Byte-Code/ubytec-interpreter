@@ -68,7 +68,10 @@ public sealed class PortableRuntimeIdentity
 
     private sealed record Loaded(uint[] BindingCounts,
         IReadOnlyDictionary<(uint Function, uint Offset), PortableInstructionOccurrence> Sites,
-        PortableElfProvenance? Native = null, bool ManagedSource = false);
+        PortableElfProvenance? Native = null, int[]? SourceStatementCounts = null)
+    {
+        internal bool ManagedSource => SourceStatementCounts is not null;
+    }
     private sealed record Activation(PortableActivationId Id, PortableLoadedInstanceId Instance, uint Function);
     private sealed class Context
     {
@@ -96,20 +99,39 @@ public sealed class PortableRuntimeIdentity
 
     // Internal registration of an already admitted managed source plan.
     // This is not binary verification, and exposes no instruction sites.
-    internal PortableLoadedInstanceId RegisterManagedSource(uint[] bindingCounts)
+    internal PortableLoadedInstanceId RegisterManagedSource(uint[] bindingCounts, int[] statementCounts)
     {
-        if (bindingCounts.Length == 0) throw new ArgumentException("Empty source plan.");
+        if (bindingCounts.Length == 0 || bindingCounts.Length != statementCounts.Length ||
+            statementCounts.Any(count => count <= 0))
+            throw new ArgumentException("Invalid source plan metadata.");
         var id = new PortableLoadedInstanceId(Session, Next(ref _nextInstance));
         _instances.Add(id, new Loaded((uint[])bindingCounts.Clone(),
-            new Dictionary<(uint, uint), PortableInstructionOccurrence>(), ManagedSource: true));
+            new Dictionary<(uint, uint), PortableInstructionOccurrence>(),
+            SourceStatementCounts: (int[])statementCounts.Clone()));
         return id;
+    }
+
+    internal void RequireManagedSource(PortableLoadedInstanceId id)
+    {
+        if (!Instance(id).ManagedSource)
+            throw new InvalidOperationException("Loaded instance is not an admitted source plan.");
+    }
+
+    internal void RequireCurrentSource(PortableActivationId id, int? statement = null)
+    {
+        var context = GetContext(id.Context);
+        if (!context.Stack.TryPeek(out var active) || active.Id != id)
+            throw new InvalidOperationException("Activation is not current.");
+        var counts = Instance(active.Instance).SourceStatementCounts
+            ?? throw new InvalidOperationException("Activation is not a managed source invocation.");
+        if (statement is int pc && (pc < 0 || pc >= counts[active.Function]))
+            throw new ArgumentOutOfRangeException(nameof(statement));
     }
 
     internal PortableScopeInstanceId EnterScope(PortableActivationId id)
     {
+        RequireCurrentSource(id);
         var context = GetContext(id.Context);
-        if (!context.Stack.TryPeek(out var active) || active.Id != id || !Instance(active.Instance).ManagedSource)
-            throw new InvalidOperationException("Scope requires the current managed source activation.");
         var scope = new PortableScopeInstanceId(id, Next(ref context.LastScope));
         context.Scopes.Push(scope);
         return scope;

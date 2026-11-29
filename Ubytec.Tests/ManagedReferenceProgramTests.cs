@@ -213,6 +213,32 @@ public class ManagedReferenceProgramTests
     }
 
     [Fact]
+    public void NestedCallsPublishScopesBeforeReturningToCaller()
+    {
+        var program = Compile("t_int64 x 42\nreturn ReadTarget(x)", """
+            func ReadTarget(t_int64& target) -> t_int64
+            {
+                return @@target
+            }
+            """);
+        var observed = program.RunObserved();
+        Assert.Equal(42, observed.Result.Bits);
+        var lifecycle = observed.Events.Where(e => e.Effect?.Kind is
+            Ubytec.Language.Portable.PortableTemporalEffectKind.SourceActivationEnter or
+            Ubytec.Language.Portable.PortableTemporalEffectKind.SourceActivationLeave or
+            Ubytec.Language.Portable.PortableTemporalEffectKind.ScopeEnter or
+            Ubytec.Language.Portable.PortableTemporalEffectKind.ScopeLeave)
+            .Select(e => (e.Effect!.Kind.ToString(), e.Effect.Value)).ToArray();
+        Assert.Equal(new (string, ulong)[]
+        {
+            ("SourceActivationEnter", 1), ("ScopeEnter", 1),
+            ("SourceActivationEnter", 2), ("ScopeEnter", 2),
+            ("ScopeLeave", 2), ("SourceActivationLeave", 2),
+            ("ScopeLeave", 1), ("SourceActivationLeave", 1)
+        }, lifecycle);
+    }
+
+    [Fact]
     public void SourceScopesShareTheTemporalLedgerAndReplayLocalOrder()
     {
         var program = Compile("""

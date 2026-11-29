@@ -370,6 +370,7 @@ public sealed partial class PortableTemporalCoordinator
         PortableLoadedInstanceId instance, uint function) =>
         CommitSourceBoundary(context, key =>
         {
+            Identity.RequireManagedSource(instance);
             var entry = Identity.EnterObserved(context, instance, function);
             Publication.Publish(new PortableTemporalEffect(entry.Id, PortableTemporalEffectKind.SourceActivationEnter,
                 key.Round, entry.Activation.Ordinal, [], function));
@@ -379,6 +380,7 @@ public sealed partial class PortableTemporalCoordinator
     internal void LeaveSource(PortableActivationId activation, bool aborted) =>
         CommitSourceBoundary(activation.Context, key =>
         {
+            Identity.RequireCurrentSource(activation);
             var exit = Identity.CloseObserved(activation, aborted);
             Publication.Publish(new PortableTemporalEffect(exit.Id, aborted
                 ? PortableTemporalEffectKind.SourceActivationAbort : PortableTemporalEffectKind.SourceActivationLeave,
@@ -406,6 +408,7 @@ public sealed partial class PortableTemporalCoordinator
     internal void AdmitSourceStatement(PortableActivationId activation, int pc) =>
         CommitSourceBoundary(activation.Context, key =>
         {
+            Identity.RequireCurrentSource(activation, pc);
             Publish(key.Context.Ordinal, PortableTemporalEffectKind.SourceStatement, checked((ulong)pc), activation.Ordinal);
             return true;
         });
