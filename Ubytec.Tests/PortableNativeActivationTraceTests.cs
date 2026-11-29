@@ -186,7 +186,7 @@ public sealed class PortableNativeActivationTraceTests
     {
         if (!OperatingSystem.IsLinux() || System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture
             != System.Runtime.InteropServices.Architecture.X64) return;
-        var source = SourceCompiler.Compile($"""
+        var source = SourceCompiler.Compile($$"""
             module (name:"scope-edges", version:"0.1", author:"Ubytec")
             {
                 func Main() -> t_int64
