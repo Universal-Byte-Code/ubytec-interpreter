@@ -147,6 +147,17 @@ public class ConfidentialPartitionTests
                 Guarded(directory), id => Guarded(id == identities["A"] ? first : second));
             Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
                 literalSupervisor.InvokeLazy(literalSupervisor.Issue(main, [firstGrant, secondGrant])));
+            var literalBatch = literalSupervisor.RecordBatchLazy([
+                literalSupervisor.Issue(main, [firstGrant, secondGrant]),
+                literalSupervisor.Issue(main, [firstGrant, secondGrant])], parallel: true);
+            Assert.All(literalBatch.Results, result =>
+                Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42), result));
+            var managedLiteral = new ConfidentialPartitionSupervisor(literalPackage, literalPackage.ExportDigest(), link,
+                Open(directory), id => Open(id == identities["A"] ? first : second));
+            Assert.Equal(literalBatch.Results.ToArray(), managedLiteral.ReplayBatchLazy([
+                managedLiteral.Issue(main, [firstGrant, secondGrant]),
+                managedLiteral.Issue(main, [firstGrant, secondGrant])], literalBatch.Receipt,
+                parallel: false).ToArray());
         }
         var localSource = source.Replace("push 42", "t_int64 hidden 42\n                    load hidden", StringComparison.Ordinal);
         var withLocal = ConfidentialEntityPartitioner.Compile(localSource, "vendor", link, Policy(directory),

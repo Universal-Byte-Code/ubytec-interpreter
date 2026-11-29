@@ -34,6 +34,7 @@ public static class PortableTemporalScalarReference
     {
         internal PortableLoadedInstanceId? ResidentInstance;
         internal BindingBank? Bindings;
+        internal ConfidentialBindingStorage? NativeBindings;
         internal uint?[] Slots = new uint?[plan.CallableSlots];
         internal int? Reenter;
 
@@ -73,7 +74,15 @@ public static class PortableTemporalScalarReference
         {
             if (Activation is null || Bindings is not null)
                 throw new InvalidOperationException("Invalid binding admission.");
-            Bindings = new BindingBank();
+            if (Plan.ResidentCode is { } resident && Plan.Runtime.Bindings.Length != 0)
+                NativeBindings = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Length, resident.Memory);
+            Bindings = new BindingBank(NativeBindings);
+        }
+
+        internal void DisposeBindings()
+        {
+            NativeBindings?.Dispose();
+            NativeBindings = null;
         }
     }
     private sealed class State
@@ -536,6 +545,7 @@ public static class PortableTemporalScalarReference
         // Only the serial admission/commit path acquires or retires residence.
         // Prepare uses directory signatures and immutable call permissions.
         var residents = new Dictionary<uint, (Plan Plan, PortableLoadedInstanceId Instance, int Count)>();
+        var nativeFrames = new HashSet<Frame>();
         Frame CreateFrame(uint index, IReadOnlyList<Operand> arguments)
         {
             if (lazySlots?.Contains(index) != true) return new Frame(plans[index], arguments);
@@ -593,6 +603,8 @@ public static class PortableTemporalScalarReference
         void RetireFrame(Frame frame, bool aborted, PortableScalarEventData data)
         {
             publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data);
+            frame.DisposeBindings();
+            nativeFrames.Remove(frame);
             if (frame.ResidentInstance is not { } instance) return;
             uint index = frame.Plan.Runtime.FunctionIndex;
             var live = residents[index];
@@ -667,6 +679,9 @@ public static class PortableTemporalScalarReference
                     {
                         var entry = identity.EnterObserved(key.Context, frame.ResidentInstance ?? loaded, frame.Plan.Runtime.FunctionIndex);
                         frame.Activation = entry.Activation;
+                        // Track before allocation so failed admission also erases
+                        // every successfully allocated native frame in finally.
+                        if (frame.Plan.ResidentCode is not null) nativeFrames.Add(frame);
                         frame.AdmitBindings();
                         publication.PublishScalar(entry, data);
                     },
@@ -706,13 +721,16 @@ public static class PortableTemporalScalarReference
                     c.QueueAdmission(new(checked(++ordinal), next, PortableAdmissionKind.RevokeConfidential,
                         ConfidentialRevocationSchedule.Encode(request.Slot, request.Kind)));
             });
-        if (residents.Count != 0) throw new InvalidOperationException("Live confidential residency at normal termination.");
+        if (residents.Count != 0 || nativeFrames.Count != 0)
+            throw new InvalidOperationException("Live confidential residency at normal termination.");
         return new PortableScalarOutcome(trace.AsReadOnly(), session.Results, session.Snapshot);
         }
         finally
         {
             // Failed commit aborts this entire trusted session. Do not publish a
             // successful unwind or attempt to unload still-live identities.
+            foreach (var frame in nativeFrames) frame.DisposeBindings();
+            nativeFrames.Clear();
             foreach (var live in residents.Values) ForgetPlan(live.Plan);
             residents.Clear();
             if (lazySlots is not null) CryptographicOperations.ZeroMemory(bytes);

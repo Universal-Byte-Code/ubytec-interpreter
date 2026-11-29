@@ -12,6 +12,7 @@ internal sealed class ConfidentialResidentInstructions : IDisposable
 {
     private readonly ConfidentialPlaintextBuffer bytes;
     private readonly int[] offsets;
+    internal ConfidentialPlaintextMemory Memory { get; }
 
     internal ConfidentialResidentInstructions(ReadOnlySpan<byte> code,
         IReadOnlyList<PortableInstructionOccurrence> sites, ConfidentialPlaintextMemory memory)
@@ -20,6 +21,7 @@ internal sealed class ConfidentialResidentInstructions : IDisposable
             throw new ArgumentOutOfRangeException(nameof(memory));
         if (sites.Count == 0 || code.IsEmpty || sites[0].InstructionOffset != 0)
             throw new InvalidDataException("Invalid resident instruction boundaries.");
+        Memory = memory;
         offsets = new int[sites.Count + 1];
         for (int i = 0; i < sites.Count; i++)
         {

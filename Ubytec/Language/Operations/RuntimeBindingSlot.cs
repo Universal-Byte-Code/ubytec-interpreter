@@ -15,6 +15,14 @@ internal struct RuntimeBindingSlot<T>
         return Initialized;
     }
 
+    // Metadata-only initialized slot for externally backed banks. The bank
+    // must materialize a value before returning a cell to an adapter.
+    internal void MarkExternallyInitialized()
+    {
+        value = default!;
+        Initialized = true;
+    }
+
     internal void Set(T next)
     {
         ArgumentNullException.ThrowIfNull(next);
@@ -32,15 +40,31 @@ internal struct RuntimeBindingCell<TContent, TValue>(TContent content, bool read
     internal RuntimeBindingSlot<TValue> Slot;
 }
 
+/// <summary>Optional commit-owned value storage. The bank retains identity,
+/// content and initialization metadata; reads materialize a private snapshot.
+/// Validate must not mutate storage, and Write must accept validated values.
+/// The activation owns disposal; updates never own or release the backing.</summary>
+internal interface IRuntimeBindingBacking<TIdentity, TContent, TValue>
+{
+    void Validate(TIdentity identity, TContent content, TValue value);
+    void Write(TIdentity identity, TContent content, TValue value);
+    TValue Read(TIdentity identity, TContent content);
+    void Erase(TIdentity identity);
+}
+
 /// <summary>Identity-keyed operand storage. Turn updates contain only
 /// changed cells. Lifetime changes are always applied directly by the
 /// authorized scope transition, never by an instruction workspace.</summary>
-internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue> where TIdentity : notnull
+internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
+    IRuntimeBindingBacking<TIdentity, TContent, TValue>? backing = null) where TIdentity : notnull
 {
     private readonly Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>> cells = new();
     private ulong version;
 
     internal Update BeginUpdate() => new(this);
+
+    private void ValidateBacking(TIdentity identity, TContent content, TValue value) =>
+        backing?.Validate(identity, content, value);
 
     internal bool TryDeclare(TIdentity identity, TContent content, bool readOnly = false)
     {
@@ -51,19 +75,35 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue> where TIde
         return true;
     }
 
-    internal bool TryGet(TIdentity identity, out RuntimeBindingCell<TContent, TValue> cell) =>
-        cells.TryGetValue(identity, out cell);
+    internal bool TryGet(TIdentity identity, out RuntimeBindingCell<TContent, TValue> cell)
+    {
+        if (!cells.TryGetValue(identity, out cell)) return false;
+        if (backing is not null && cell.Slot.Initialized)
+            cell.Slot.Set(backing.Read(identity, cell.Content));
+        return true;
+    }
 
     internal RuntimeBindingCell<TContent, TValue> Get(TIdentity identity) =>
-        cells.TryGetValue(identity, out var cell) ? cell :
+        TryGet(identity, out var cell) ? cell :
             throw new InvalidOperationException("Binding storage is not declared.");
+
+    private void Publish(TIdentity identity, RuntimeBindingCell<TContent, TValue> cell)
+    {
+        if (backing is not null && cell.Slot.TryRead(out var value))
+        {
+            backing.Write(identity, cell.Content, value);
+            cell.Slot.MarkExternallyInitialized();
+        }
+        cells[identity] = cell;
+    }
 
     internal void Set(TIdentity identity, TValue value)
     {
         var cell = Get(identity);
         cell.Slot.Set(value);
+        backing?.Validate(identity, cell.Content, value);
         ulong next = checked(version + 1);
-        cells[identity] = cell;
+        Publish(identity, cell);
         version = next;
     }
 
@@ -71,6 +111,7 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue> where TIde
     {
         if (!cells.ContainsKey(identity)) return false;
         ulong next = checked(version + 1);
+        backing?.Erase(identity);
         cells.Remove(identity);
         version = next;
         return true;
@@ -107,6 +148,7 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue> where TIde
         {
             var cell = Get(identity);
             cell.Slot.Set(value);
+            owner.ValidateBacking(identity, cell.Content, value);
             changed[identity] = cell;
         }
 
@@ -123,8 +165,9 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue> where TIde
             Validate(target);
             consumed = true;
             if (changed.Count == 0) return;
-            foreach (var pair in changed) owner.cells[pair.Key] = pair.Value;
+            foreach (var pair in changed) owner.Publish(pair.Key, pair.Value);
             owner.version++;
+            changed.Clear();
         }
     }
 }
