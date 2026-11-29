@@ -95,8 +95,7 @@ internal sealed class ManagedReferenceProgram
         int index = BindingIndex(plan, name);
         var owner = plan.BindingRegions[index];
         var current = plan.Flow.Regions(pc);
-        if (plan.DeclarationSites[index] >= pc || owner.Length > current.Count ||
-            !owner.SequenceEqual(current.Take(owner.Length)))
+        if (plan.DeclarationSites[index] >= pc || RuntimeScopePath.CommonDepth(owner, current) != owner.Length)
             throw Invalid($"Binding '{name}' is not visible at this statement.");
         return index;
     }
@@ -483,13 +482,11 @@ internal sealed class ManagedReferenceProgram
         // Exactly one scope transition per turn, in lexical LIFO order.
         private bool Transition(PortableTurnKey key, Frame frame, IReadOnlyList<int> target)
         {
-            int common = 0;
-            while (common < frame.Regions.Count && common < target.Count &&
-                frame.Regions[common] == target[common]) common++;
-            if (frame.Regions.Count > common)
+            var transition = RuntimeScopePath.Next(frame.Regions, target);
+            if (transition.Change == RuntimeScopeChange.Leave)
             {
                 int level = frame.Regions.Count - 1;
-                int region = frame.Regions[level];
+                int region = transition.Region;
                 coordinator.LeaveSourceScope(key, frame.ScopeInstances[level]);
                 foreach (int index in frame.Owned.Keys.Where(index => frame.Plan.BindingRegions[index][^1] == region).ToArray())
                 {
@@ -503,8 +500,8 @@ internal sealed class ManagedReferenceProgram
                 frame.Regions.RemoveAt(level);
                 return true;
             }
-            if (target.Count <= common) return false;
-            int next = target[common];
+            if (transition.Change == RuntimeScopeChange.None) return false;
+            int next = transition.Region;
             var instance = coordinator.EnterSourceScope(key, frame.LiveActivation);
             frame.ScopeInstances.Add(instance);
             frame.Regions.Add(next);

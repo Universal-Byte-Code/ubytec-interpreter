@@ -360,6 +360,98 @@ public static class PortableTemporalScalarReference
             module.Types[(int)function.ReturnTypeIndex].Primitive, bindingTypes, function.ArgumentTypeIndices.Count, slots, common);
     }
 
+    // Lexical lifetime analysis for a future explicitly admitted scoped wire
+    // profile. V0 storage remains activation-owned: inspection must not alter
+    // native/self-hosted parity, fuel, or publication order.
+    internal sealed class LexicalScopes
+    {
+        internal readonly int[][] Regions;
+        internal readonly int[] DeclarationSites;
+        internal readonly int[] Targets;
+        internal readonly int?[] Reentries;
+
+        internal LexicalScopes(int[][] regions, int[] declarations, int[] targets, int?[] reentries)
+        {
+            Regions = regions;
+            DeclarationSites = declarations;
+            Targets = targets;
+            Reentries = reentries;
+        }
+
+        internal IReadOnlyList<int> Owner(int binding) =>
+            DeclarationSites[binding] < 0 ? new[] { -1 } : Regions[DeclarationSites[binding]];
+
+        internal bool IsVisible(int binding, int pc)
+        {
+            var owner = Owner(binding);
+            return DeclarationSites[binding] < pc &&
+                RuntimeScopePath.CommonDepth(owner, Regions[pc]) == owner.Count;
+        }
+
+        internal RuntimeScopeStep[] Transfer(int from, int to) =>
+            RuntimeScopePath.Plan(Regions[from], to == Regions.Length ? Array.Empty<int>() : Regions[to],
+                to == Targets[from] ? Reentries[from] : null);
+    }
+
+    internal static LexicalScopes InspectLexicalScopes(ReadOnlySpan<byte> image, uint functionIndex,
+        PortableExecutionProfile profile = PortableExecutionProfile.DirectOnly)
+    {
+        var occurrences = PortableBinaryVerifier.IdentifyInstructions(image, 1_000_000, profile)
+            .Where(site => site.FunctionIndex == functionIndex).ToArray();
+        var module = PortableBinaryCodec.Decode(image).Executable!;
+        if (functionIndex >= (uint)module.Functions.Count)
+            throw new ArgumentOutOfRangeException(nameof(functionIndex));
+        var plan = BuildPlan(module, functionIndex, occurrences, 4096);
+        var regions = new int[plan.Code.Length][];
+        var declarations = Enumerable.Repeat(-1, plan.Bindings.Length).ToArray();
+        var reentries = new int?[plan.Code.Length];
+        var scopes = new Stack<(int Start, int Region)>();
+
+        for (int pc = 0; pc < plan.Code.Length; pc++)
+        {
+            regions[pc] = [-1, .. scopes.Reverse().Select(scope => scope.Region)];
+            var instruction = plan.Code[pc];
+            if (instruction is PortableVariableInstruction variable)
+                declarations[checked((int)variable.BindingIndex)] = pc;
+
+            switch (instruction.OpCode)
+            {
+                case IF.OP: case WHILE.OP: case LOOP.OP: case BLOCK.OP:
+                case SWITCH.OP: case BRANCH.OP:
+                    scopes.Push((pc, pc));
+                    break;
+                case ELSE.OP:
+                {
+                    var scope = scopes.Pop();
+                    scopes.Push((scope.Start, pc));
+                    break;
+                }
+                case DEFAULT.OP when scopes.TryPeek(out var selection) &&
+                    plan.Code[selection.Start].OpCode == SWITCH.OP:
+                    scopes.Pop();
+                    scopes.Push((selection.Start, pc));
+                    break;
+                case END.OP:
+                {
+                    var scope = scopes.Pop();
+                    if (plan.Code[scope.Start].OpCode == LOOP.OP)
+                        reentries[pc] = scope.Region;
+                    break;
+                }
+                case CONTINUE.OP:
+                {
+                    // LOOP jumps directly to its body; WHILE goes to the
+                    // condition outside its body, so its ordinary path exits.
+                    int target = plan.Targets[pc];
+                    if (target > 0 && plan.Code[target - 1].OpCode == LOOP.OP)
+                        reentries[pc] = target - 1;
+                    break;
+                }
+            }
+        }
+        return new(regions, declarations, plan.Targets, reentries);
+    }
+
     private static CoreInstruction? LowerCore(PortableInstruction instruction, int target,
         PortableInstruction? blockExit) => instruction switch
     {

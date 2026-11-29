@@ -136,6 +136,44 @@ public sealed class PortableTemporalScalarReferenceTests
     }
 
     [Fact]
+    public void LexicalInspectionDistinguishesLoopTemplateFromIteration()
+    {
+        var image = Image("loop\nt_int64 x 42\nload x\npop\ncontinue\nend\npush 42\nreturn");
+        var plan = PortableTemporalScalarReference.InspectLexicalScopes(image, 0);
+        int declaration = Assert.Single(plan.DeclarationSites);
+        int region = plan.Owner(0)[^1];
+        Assert.NotEqual(-1, region);
+        Assert.False(plan.IsVisible(0, declaration));
+        Assert.True(plan.IsVisible(0, declaration + 1));
+        Assert.False(plan.IsVisible(0, plan.Regions.Length - 1));
+        int[] backEdges = Enumerable.Range(0, plan.Reentries.Length)
+            .Where(i => plan.Reentries[i] == region).ToArray();
+        Assert.Equal(2, backEdges.Length);
+        foreach (int edge in backEdges)
+        {
+            var steps = plan.Transfer(edge, plan.Targets[edge]);
+            Assert.Equal(new[]
+            {
+                new Ubytec.Language.Operations.RuntimeScopeStep(Ubytec.Language.Operations.RuntimeScopeChange.Leave, region),
+                new Ubytec.Language.Operations.RuntimeScopeStep(Ubytec.Language.Operations.RuntimeScopeChange.Enter, region)
+            }, steps);
+        }
+    }
+
+    [Fact]
+    public void ScopePathReentryRetiresNestedRegionsInLifoOrder()
+    {
+        var steps = Ubytec.Language.Operations.RuntimeScopePath.Plan(
+            new[] { -1, 2, 5 }, new[] { -1, 2 }, reenter: 2);
+        Assert.Equal(new[]
+        {
+            new Ubytec.Language.Operations.RuntimeScopeStep(Ubytec.Language.Operations.RuntimeScopeChange.Leave, 5),
+            new Ubytec.Language.Operations.RuntimeScopeStep(Ubytec.Language.Operations.RuntimeScopeChange.Leave, 2),
+            new Ubytec.Language.Operations.RuntimeScopeStep(Ubytec.Language.Operations.RuntimeScopeChange.Enter, 2)
+        }, steps);
+    }
+
+    [Fact]
     public void UnsupportedAndInvalidImagesFailClosed()
     {
         Assert.Equal(1UL, Assert.Single(PortableTemporalScalarReference.Run(Image("push 3\npush 2\nsub\nreturn"), [0]).Results));
