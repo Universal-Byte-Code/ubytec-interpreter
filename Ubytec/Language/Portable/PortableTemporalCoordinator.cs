@@ -79,6 +79,14 @@ public sealed partial class PortableTemporalCoordinator
     /// <summary>Trusted-host ledger, including secret payloads.</summary>
     public IReadOnlyList<PortablePublishedEvent> Events => Publication.Events;
     public IReadOnlyList<PortableOrderedEvent> ProjectPublicTimeline() => Publication.ProjectPublicTimeline();
+
+    /// <summary>Trusted-host issuance authority over the committed prefix at this boundary.
+    /// Never hand the authority itself to an observer; hand out only its capabilities.</summary>
+    public PortableEventObservationAuthority CreateObservationAuthority()
+    {
+        RequireBoundary();
+        return new PortableEventObservationAuthority(Events);
+    }
     public IReadOnlyList<PortableClockObservation> Observations => _observations.AsReadOnly();
     public IReadOnlyList<PortableJournalEntry> Journal => _journal.AsReadOnly();
     public int LiveCount => _live.Count;

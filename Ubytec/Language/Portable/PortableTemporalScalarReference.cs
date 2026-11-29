@@ -23,6 +23,13 @@ public sealed record PortableScalarOutcome(IReadOnlyList<PortableScalarBoundary>
 {
     /// <summary>Payload-free placeholders for secret events, including context creation.</summary>
     public IReadOnlyList<PortableOrderedEvent> PublicTimeline { get; internal init; } = Array.Empty<PortableOrderedEvent>();
+
+    // The outcome itself is a trusted-host object; Trace and SemanticState
+    // are not safe to send to an observer without full ledger authority.
+    internal PortableEventObservationAuthority? ObservationAuthority { get; init; }
+
+    public PortableEventObservationAuthority CreateObservationAuthority() => ObservationAuthority ??
+        throw new InvalidOperationException("Outcome was not produced by an admitted execution.");
 }
 
 /// <summary>Managed restricted temporal reference. Supports DirectOnly and explicitly
@@ -793,7 +800,8 @@ public static class PortableTemporalScalarReference
             throw new InvalidOperationException("Live confidential residency at normal termination.");
         return new PortableScalarOutcome(trace.AsReadOnly(), session.Results, session.Snapshot)
         {
-            PublicTimeline = Array.AsReadOnly(session.Events.Select(e => e.ProjectPublic()).ToArray())
+            PublicTimeline = Array.AsReadOnly(session.Events.Select(e => e.ProjectPublic()).ToArray()),
+            ObservationAuthority = new PortableEventObservationAuthority(session.Events)
         };
         }
         finally

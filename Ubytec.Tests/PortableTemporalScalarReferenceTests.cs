@@ -23,6 +23,53 @@ public sealed class PortableTemporalScalarReferenceTests
     }
 
     [Fact]
+    public void ObservationCapabilitiesRevealOnlyExactGrantedEventsAndPreserveOrder()
+    {
+        byte[] image = Image("push 42\nreturn");
+        PortableScalarOutcome Run() => PortableTemporalScalarReference.RunCore(image,
+            [0, 0], 1, 1000, 1000, true, 32, 8, PortableExecutionProfile.DirectOnly, null,
+            isSecretFunction: _ => true);
+        var outcome = Run();
+        var issuer = outcome.CreateObservationAuthority();
+        var other = Run().CreateObservationAuthority();
+        var secret = outcome.Trace.First(b => b.Event.Scalar?.Result == 42).Event;
+        var hidden = outcome.Trace.First(b => b.Event.Id != secret.Id).Event;
+        var publicId = issuer.PublicTimeline.First(e => e.PublicEvent is not null).Id;
+        var read = issuer.Issue([secret.Id]);
+        var independent = issuer.Issue([hidden.Id]);
+        var unprivileged = issuer.Issue([]);
+        Assert.Same(secret, read.Read(secret.Id));
+        Assert.NotNull(read.Read(publicId));
+        Assert.Throws<System.Security.SecurityException>(() => read.Read(hidden.Id));
+        Assert.Throws<System.Security.SecurityException>(() => unprivileged.Read(secret.Id));
+        Assert.Throws<System.Security.SecurityException>(() => other.Issue([secret.Id]));
+        Assert.Throws<System.Security.SecurityException>(() => issuer.Issue([publicId]));
+        Assert.Throws<System.Security.SecurityException>(() => issuer.Issue([secret.Id, secret.Id]));
+        Assert.Throws<System.Security.SecurityException>(() => other.Revoke(read));
+
+        var projection = read.ProjectTimeline();
+        Assert.Equal(issuer.PublicTimeline.Select(e => e.Id), projection.Select(e => e.Order.Id));
+        Assert.Equal(issuer.PublicTimeline.Select(e => e.CommitSequence), projection.Select(e => e.Order.CommitSequence));
+        Assert.Equal(issuer.PublicTimeline.Select(e => e.LogicalTime), projection.Select(e => e.Order.LogicalTime));
+        Assert.All(projection.Where(e => e.Order.Visibility == PortableEventVisibility.Secret &&
+            e.Order.Id != secret.Id), e => Assert.Null(e.Payload));
+        var disclosed = Assert.Single(projection.Where(e => e.Order.Id == secret.Id));
+        Assert.Null(disclosed.Order.PublicEvent);
+        Assert.Same(secret, disclosed.Payload);
+        Assert.All(unprivileged.ProjectTimeline().Where(e => e.Order.Visibility == PortableEventVisibility.Secret),
+            e => Assert.Null(e.Payload));
+
+        issuer.Revoke(read);
+        issuer.Revoke(read);
+        Assert.Throws<System.Security.SecurityException>(() => read.Read(secret.Id));
+        Assert.Throws<System.Security.SecurityException>(() => read.ProjectTimeline());
+        Assert.Same(hidden, independent.Read(hidden.Id));
+        Assert.Same(secret, disclosed.Payload); // prior disclosure cannot be withdrawn
+        Assert.All(issuer.PublicTimeline.Where(e => e.Visibility == PortableEventVisibility.Secret),
+            e => Assert.Null(e.PublicEvent));
+    }
+
+    [Fact]
     public void SecretEventsKeepOrderAndDependenciesWithoutPublicPayload()
     {
         byte[] image = Image("push 42\nreturn");
