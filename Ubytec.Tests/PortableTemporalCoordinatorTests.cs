@@ -55,6 +55,29 @@ public sealed class PortableTemporalCoordinatorTests
     }
 
     [Fact]
+    public void InterpreterPublicationRequiresExactCommitTurnNotPreparation()
+    {
+        var coordinator = new PortableTemporalCoordinator();
+        var first = coordinator.CreateContext();
+        var second = coordinator.CreateContext();
+        int before = coordinator.Events.Count;
+        coordinator.RunScalarRound(key =>
+        {
+            Assert.Throws<InvalidOperationException>(() => coordinator.RecordSourceFault(key));
+            Assert.Throws<InvalidOperationException>(() => coordinator.TerminateScalar(key));
+            Assert.Equal(before, coordinator.Events.Count);
+            return key;
+        }, (key, _) =>
+        {
+            var other = new PortableTurnKey(key.Round, key.Context == first ? second : first);
+            Assert.Throws<InvalidOperationException>(() => coordinator.RecordSourceFault(other));
+            coordinator.TerminateScalar(key);
+        }, false);
+        Assert.Equal(0, coordinator.LiveCount);
+        Assert.Equal(before + 2, coordinator.Events.Count);
+    }
+
+    [Fact]
     public void ParallelProposalsCommitInOrdinalOrderAndRejectWrongKeys()
     {
         static PortableTemporalSnapshot Run(bool parallel)

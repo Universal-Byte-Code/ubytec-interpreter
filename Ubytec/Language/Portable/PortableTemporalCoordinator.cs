@@ -58,6 +58,7 @@ public sealed partial class PortableTemporalCoordinator
     private readonly int _owner = Environment.CurrentManagedThreadId;
     private ulong? _lastSample;
     private bool _inRound, _failed, _started;
+    private PortableTurnKey? _committing;
 
     internal PortableRuntimeIdentity Identity { get; } = new();
     internal PortableEventPublication Publication { get; }
@@ -348,22 +349,26 @@ public sealed partial class PortableTemporalCoordinator
                 throw new InvalidDataException("Interpreter must commit exactly one primary boundary.");
         }, parallel);
 
-    internal void TerminateScalar(PortableTurnKey key) => Terminate(key.Context.Ordinal, false);
+    internal void TerminateScalar(PortableTurnKey key)
+    {
+        RequireCommitTurn(key);
+        Terminate(key.Context.Ordinal, false);
+    }
 
     // Source execution is a trusted serial commit participant in the same
     // ordered frontier as scalar execution. It never invokes nested rounds.
-    private void RequireSourceTurn(PortableTurnKey key)
+    private void RequireCommitTurn(PortableTurnKey key)
     {
-        if (!_inRound || Environment.CurrentManagedThreadId != _owner ||
+        if (!_inRound || Environment.CurrentManagedThreadId != _owner || _committing != key ||
             key.Round != Round || key.Context.Session != Session || !_live.Contains(key.Context.Ordinal))
-            throw new InvalidOperationException("Source transition requires a current coordinator turn.");
+            throw new InvalidOperationException("Transition requires the current committed coordinator turn.");
         Publication.RequireCapacity();
     }
 
     internal PortableActivationId EnterSource(PortableTurnKey key,
         PortableLoadedInstanceId instance, uint function)
     {
-        RequireSourceTurn(key);
+        RequireCommitTurn(key);
         Identity.RequireManagedSource(instance);
         var entry = Identity.EnterObserved(key.Context, instance, function);
         Publication.Publish(new PortableTemporalEffect(entry.Id, PortableTemporalEffectKind.SourceActivationEnter,
@@ -373,7 +378,7 @@ public sealed partial class PortableTemporalCoordinator
 
     internal void LeaveSource(PortableTurnKey key, PortableActivationId activation, bool aborted)
     {
-        RequireSourceTurn(key);
+        RequireCommitTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign activation.");
         Identity.RequireCurrentSource(activation);
         var exit = Identity.CloseObserved(activation, aborted);
@@ -385,7 +390,7 @@ public sealed partial class PortableTemporalCoordinator
     // Both admitted execution representations share the same scope ledger.
     internal PortableScopeInstanceId EnterScope(PortableTurnKey key, PortableActivationId activation)
     {
-        RequireSourceTurn(key);
+        RequireCommitTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign activation.");
         var scope = Identity.EnterScope(activation);
         Publish(key.Context.Ordinal, PortableTemporalEffectKind.ScopeEnter, scope.Ordinal, activation.Ordinal);
@@ -394,7 +399,7 @@ public sealed partial class PortableTemporalCoordinator
 
     internal void LeaveScope(PortableTurnKey key, PortableScopeInstanceId scope)
     {
-        RequireSourceTurn(key);
+        RequireCommitTurn(key);
         if (scope.Activation.Context != key.Context) throw new InvalidOperationException("Foreign scope.");
         Identity.LeaveScope(scope);
         Publish(key.Context.Ordinal, PortableTemporalEffectKind.ScopeLeave, scope.Ordinal, scope.Activation.Ordinal);
@@ -402,7 +407,7 @@ public sealed partial class PortableTemporalCoordinator
 
     internal void AdmitSourceStatement(PortableTurnKey key, PortableActivationId activation, int pc)
     {
-        RequireSourceTurn(key);
+        RequireCommitTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign activation.");
         Identity.RequireCurrentSource(activation, pc);
         Publish(key.Context.Ordinal, PortableTemporalEffectKind.SourceStatement, checked((ulong)pc), activation.Ordinal);
@@ -410,7 +415,7 @@ public sealed partial class PortableTemporalCoordinator
 
     internal void RecordSourceExpression(PortableTurnKey key, PortableActivationId activation, int steps)
     {
-        RequireSourceTurn(key);
+        RequireCommitTurn(key);
         if (activation.Context != key.Context || steps < 0) throw new InvalidOperationException("Invalid expression boundary.");
         Identity.RequireCurrentSource(activation);
         Publish(key.Context.Ordinal, PortableTemporalEffectKind.SourceExpression, checked((ulong)steps), activation.Ordinal);
@@ -418,13 +423,13 @@ public sealed partial class PortableTemporalCoordinator
 
     internal void RecordSourceFault(PortableTurnKey key)
     {
-        RequireSourceTurn(key);
+        RequireCommitTurn(key);
         Publish(key.Context.Ordinal, PortableTemporalEffectKind.SourceFault, 0);
     }
 
     internal void TerminateSource(PortableTurnKey key, bool aborted)
     {
-        RequireSourceTurn(key);
+        RequireCommitTurn(key);
         Terminate(key.Context.Ordinal, aborted);
     }
 
@@ -464,7 +469,12 @@ public sealed partial class PortableTemporalCoordinator
             var ordered = PortableTurnFrontier.OrderCore(frontier, arrivals.ToArray(), item => item.Key);
             // Validate all worker identities before committing any primary turn.
             foreach (var item in ordered) validate?.Invoke(item.Key, item.Proposal);
-            foreach (var item in ordered) commit(item.Key, item.Proposal);
+            foreach (var item in ordered)
+            {
+                _committing = item.Key;
+                try { commit(item.Key, item.Proposal); }
+                finally { _committing = null; }
+            }
             if (_live.Count == 0)
             {
                 if (_pending.Count != 0) throw new InvalidDataException("Unused journal after termination.");

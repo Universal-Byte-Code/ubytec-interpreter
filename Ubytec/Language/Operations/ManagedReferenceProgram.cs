@@ -311,8 +311,8 @@ internal sealed class ManagedReferenceProgram
         var contexts = executions.ToDictionary(execution => execution.Context);
         while (coordinator.LiveCount != 0)
         {
-            var progress = coordinator.RunScalarRound(key => key,
-                (key, _) => contexts[key.Context].Turn(key), parallelPreparation);
+            var progress = coordinator.RunScalarRound(key => contexts[key.Context].Prepare(),
+                (key, decision) => contexts[key.Context].Turn(key, decision), parallelPreparation);
             if (progress == PortableRoundState.Quiescent)
                 throw Invalid("Managed source execution unexpectedly quiesced.");
         }
@@ -367,58 +367,70 @@ internal sealed class ManagedReferenceProgram
                 value => EntityType.Of(value.Type));
         }
 
-        internal void Turn(PortableTurnKey key)
+        internal RuntimeTurnDecision Prepare() => execution.PlanTurn<Plan>(frame => frame,
+            frame => new(frame.Pending is null && frame.Pc < frame.Plan.Body.Length
+                ? frame.Plan.Flow.Regions(frame.Pc) : null));
+
+        internal void Turn(PortableTurnKey key, RuntimeTurnDecision decision)
         {
-            switch (execution.Phase)
+            if (decision.Kind == RuntimeTurnKind.Fault)
             {
-                case RuntimeExecutionPhase.FaultPending:
-                    coordinator.RecordSourceFault(key);
-                    execution.CommitFault();
-                    return;
-                case RuntimeExecutionPhase.Aborting:
-                    var failed = frames.Peek();
-                    if (!Transition(key, failed, [])) Close(key, failed, true);
-                    return;
-                case RuntimeExecutionPhase.TerminationPending:
-                    coordinator.TerminateSource(key, fault is not null);
-                    execution.Terminate();
-                    return;
+                coordinator.RecordSourceFault(key);
+                execution.CommitFault();
+                return;
+            }
+            if (decision.Kind == RuntimeTurnKind.Terminate)
+            {
+                coordinator.TerminateSource(key, fault is not null);
+                execution.Terminate();
+                return;
+            }
+            if (execution.Phase == RuntimeExecutionPhase.Aborting)
+            {
+                var failed = frames.Peek();
+                if (decision.Kind == RuntimeTurnKind.Scope) CommitScope(key, failed, decision.Scope);
+                else if (decision.Kind == RuntimeTurnKind.Abort) Close(key, failed, true);
+                else throw Invalid("Unexpected abort boundary.");
+                return;
             }
 
             int before = coordinator.Events.Count;
             try
             {
                 Charge();
-                if (execution.Phase == RuntimeExecutionPhase.Pending)
+                if (decision.Kind == RuntimeTurnKind.Start)
                 {
                     Enter(key, new RuntimeCall<Plan, Operand>(root, []));
                     return;
                 }
                 var frame = frames.Peek();
-                if (frame.Arguments is { } args)
+                if (frame.Returning && frame.Returned is Operand.Designation target &&
+                    (!live.Contains(target.Identity) || target.Identity.Activation == frame.LiveActivation))
+                    throw Invalid("Cannot return a retired or activation-owned designation.");
+
+                if (decision.Kind == RuntimeTurnKind.Scope)
                 {
-                    if (!Transition(key, frame, [-1]))
-                        throw Invalid("Missing root scope transition.");
-                    for (int i = 0; i < args.Count; i++)
+                    CommitScope(key, frame, decision.Scope);
+                    if (frame.Arguments is { } args)
                     {
-                        var value = args[i];
-                        if (value is Operand.Designation designation && frames.Count > 1)
-                            frame.Rights[designation.Identity] = frames.Caller.Access(designation.Identity);
-                        storage.Initialize(frame.IdAt(i), value);
+                        for (int i = 0; i < args.Count; i++)
+                        {
+                            var value = args[i];
+                            if (value is Operand.Designation designation && frames.Count > 1)
+                                frame.Rights[designation.Identity] = frames.Caller.Access(designation.Identity);
+                            storage.Initialize(frame.IdAt(i), value);
+                        }
+                        frame.CompleteEntry();
                     }
-                    frame.CompleteEntry();
                     return;
                 }
-                if (frame.Returning)
+                if (decision.Kind == RuntimeTurnKind.Return)
                 {
-                    var returned = frame.Returned;
-                    if (returned is Operand.Designation target &&
-                        (!live.Contains(target.Identity) || target.Identity.Activation == frame.LiveActivation))
-                        throw Invalid("Cannot return a retired or activation-owned designation.");
-                    if (Transition(key, frame, [])) return;
-                    Close(key, frame, false, returned);
+                    Close(key, frame, false, frame.Returned);
                     return;
                 }
+                if (decision.Kind != RuntimeTurnKind.Execute)
+                    throw Invalid("Unexpected source execution boundary.");
                 if (frame.Pending is { } pending)
                 {
                     if (pending.PendingCall is { } request)
@@ -446,7 +458,6 @@ internal sealed class ManagedReferenceProgram
                     coordinator.RecordSourceExpression(key, frame.LiveActivation, steps);
                     return;
                 }
-                if (Transition(key, frame, frame.Plan.Flow.Regions(frame.Pc))) return;
                 Step(key, frame);
             }
             catch (SyntaxException error)
@@ -470,10 +481,8 @@ internal sealed class ManagedReferenceProgram
         }
 
         // Exactly one scope transition per turn, in lexical LIFO order.
-        private bool Transition(PortableTurnKey key, Frame frame, IReadOnlyList<int> target)
+        private void CommitScope(PortableTurnKey key, Frame frame, RuntimeScopeStep transition)
         {
-            var transition = frame.ScopeStack.Next(target);
-            if (transition.Change == RuntimeScopeChange.None) return false;
             frame.ScopeStack.Commit(transition,
                 _ => coordinator.EnterScope(key, frame.LiveActivation),
                 (_, instance) =>
@@ -501,7 +510,6 @@ internal sealed class ManagedReferenceProgram
                         frame.Rights.Add(id, EntityAccess.Read | EntityAccess.Write);
                     }
                 });
-            return true;
         }
 
         private void Enter(PortableTurnKey key, RuntimeCall<Plan, Operand> call)

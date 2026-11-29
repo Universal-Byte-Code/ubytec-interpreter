@@ -40,11 +40,47 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
 /// rules. A fault is pending until it has actually been published.</summary>
 internal enum RuntimeExecutionPhase { Pending, Running, FaultPending, Aborting, TerminationPending, Terminated }
 
+internal enum RuntimeTurnKind { Start, Enter, Scope, Execute, Return, Fault, Abort, Terminate }
+
+internal readonly record struct RuntimeTurnDecision(RuntimeTurnKind Kind, RuntimeScopeStep Scope = default);
+internal readonly record struct RuntimeFrameIntent(IReadOnlyList<int>? Target, bool ImplicitReturn = false, int? Reenter = null);
+
 internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : class where TOperand : class
 {
     internal readonly RuntimeActivations<TFrame> Frames = new();
     internal RuntimeExecutionPhase Phase { get; private set; }
     internal TOperand? Result { get; private set; }
+
+    // Read-only frontier selection. No identity, storage or continuation
+    // mutation is permitted here, even for a serial preparation worker.
+    internal RuntimeTurnDecision PlanTurn<TPlan>(Func<TFrame, RuntimeFrame<TPlan, TOperand>> view,
+        Func<TFrame, RuntimeFrameIntent> intent)
+    {
+        switch (Phase)
+        {
+            case RuntimeExecutionPhase.Pending: return new(RuntimeTurnKind.Start);
+            case RuntimeExecutionPhase.FaultPending: return new(RuntimeTurnKind.Fault);
+            case RuntimeExecutionPhase.TerminationPending: return new(RuntimeTurnKind.Terminate);
+            case RuntimeExecutionPhase.Terminated: throw new InvalidOperationException("Context already terminated.");
+        }
+        var active = Frames.Peek();
+        var frame = view(active);
+        if (frame.Activation is null) return new(RuntimeTurnKind.Enter);
+        bool aborting = Phase == RuntimeExecutionPhase.Aborting;
+        RuntimeFrameIntent next = aborting || frame.Returning || frame.Arguments is not null
+            ? default : intent(active);
+        bool closing = aborting || frame.Returning || next.ImplicitReturn;
+        IReadOnlyList<int>? target = aborting ? [] : frame.Arguments is not null ? [-1] :
+            closing ? [] : next.Target;
+        if (target is not null)
+        {
+            var step = frame.ScopeStack.Next(target, closing ? null : next.Reenter);
+            if (step.Change != RuntimeScopeChange.None) return new(RuntimeTurnKind.Scope, step);
+        }
+        if (aborting) return new(RuntimeTurnKind.Abort);
+        if (frame.Returning || next.ImplicitReturn) return new(RuntimeTurnKind.Return);
+        return new(RuntimeTurnKind.Execute);
+    }
 
     internal void Start(TFrame root, int maxDepth)
     {

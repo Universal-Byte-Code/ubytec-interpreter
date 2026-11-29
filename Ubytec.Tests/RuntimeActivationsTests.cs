@@ -131,6 +131,39 @@ public sealed class RuntimeActivationsTests
         Assert.Equal(99, Assert.Single(stack));
     }
 
+    private sealed class TestFrame() : RuntimeFrame<string, string>("test", []) { }
+
+    [Fact]
+    public void CommonTurnPlanningAdmitsRootBeforeExecutionAndRetiresBeforeReturn()
+    {
+        var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new Ubytec.Language.Portable.PortableActivationId(context, 1);
+        var execution = new RuntimeExecutionContext<TestFrame, string>();
+        var frame = new TestFrame();
+        RuntimeTurnDecision Plan() => execution.PlanTurn<string>(f => f, _ => new([-1, 7]));
+        Assert.Equal(RuntimeTurnKind.Start, Plan().Kind);
+        execution.Start(frame, 1);
+        Assert.Equal(RuntimeTurnKind.Enter, Plan().Kind);
+        frame.Activation = activation;
+        ulong ordinal = 0;
+        void Commit(RuntimeTurnDecision decision) =>
+            frame.ScopeStack.Commit(decision.Scope, _ => new(activation, ++ordinal), (_, _) => { });
+        var root = Plan();
+        Assert.Equal(new RuntimeScopeStep(RuntimeScopeChange.Enter, -1), root.Scope);
+        Assert.Equal(0UL, ordinal);
+        Commit(root);
+        frame.CompleteEntry();
+        Commit(Plan());
+        Assert.Equal(RuntimeTurnKind.Execute, Plan().Kind);
+        frame.RequestReturn(null);
+        var leave = Plan();
+        Assert.Equal(new RuntimeScopeStep(RuntimeScopeChange.Leave, 7), leave.Scope);
+        Commit(leave);
+        Commit(Plan());
+        Assert.Equal(RuntimeTurnKind.Return, Plan().Kind);
+        Assert.Equal(2UL, ordinal);
+    }
+
     [Fact]
     public void ContextLifecycleRejectsPrematureTerminationAndPreservesFaultUnwind()
     {

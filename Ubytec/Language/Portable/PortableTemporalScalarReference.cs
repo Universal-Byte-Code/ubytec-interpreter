@@ -135,27 +135,30 @@ public static class PortableTemporalScalarReference
     private static Prepared Prepare(State state, IReadOnlyDictionary<uint, Plan> plans,
         IReadOnlyList<PortableExecutableType> types, int quantum, int maxStackCells, int maxDepth)
     {
-        if (state.Execution.Phase == RuntimeExecutionPhase.TerminationPending)
+        var decision = state.Execution.PlanTurn<Plan>(frame => frame, frame =>
+            frame.Pc == frame.Plan.Code.Length
+                ? new(null, ImplicitReturn: frame.Plan.ReturnType == PrimitiveType.Void)
+                : new(frame.Plan.Lexical.Regions[frame.Pc], Reenter: frame.Reenter));
+        if (decision.Kind == RuntimeTurnKind.Terminate)
             return new(PortableScalarBoundaryKind.Terminate, 0, state.Fuel, null, null, null, state.Execution.Result);
         Frame frame = state.Frames.Peek();
-        if (frame.Activation is null)
-            return new(PortableScalarBoundaryKind.Enter, frame.Pc, state.Fuel, null, null, null, null);
-
         var plan = frame.Plan;
+        switch (decision.Kind)
         {
-            var lexical = plan.Lexical;
-            bool closing = (state.Execution.Phase == RuntimeExecutionPhase.Aborting) || frame.Returning || frame.Pc == plan.Code.Length;
-            IReadOnlyList<int> target = closing ? Array.Empty<int>() : lexical.Regions[frame.Pc];
-            if (frame.Arguments is not null && !(state.Execution.Phase == RuntimeExecutionPhase.Aborting)) target = new[] { -1 };
-            var step = frame.ScopeStack.Next(target, closing ? null : frame.Reenter);
-            if (step.Change != RuntimeScopeChange.None)
-                return new(step.Change == RuntimeScopeChange.Enter ? PortableScalarBoundaryKind.ScopeEnter :
-                    PortableScalarBoundaryKind.ScopeLeave, frame.Pc, state.Fuel, null, null, null, null, Scope: step);
-            if (frame.Returning && !(state.Execution.Phase == RuntimeExecutionPhase.Aborting))
+            case RuntimeTurnKind.Enter:
+                return new(PortableScalarBoundaryKind.Enter, frame.Pc, state.Fuel, null, null, null, null);
+            case RuntimeTurnKind.Scope:
+                return new(decision.Scope.Change == RuntimeScopeChange.Enter ? PortableScalarBoundaryKind.ScopeEnter :
+                    PortableScalarBoundaryKind.ScopeLeave, frame.Pc, state.Fuel, null, null, null, null, Scope: decision.Scope);
+            case RuntimeTurnKind.Return:
                 return new(PortableScalarBoundaryKind.Return, frame.Pc, state.Fuel, null, null, null, frame.Returned);
+            case RuntimeTurnKind.Abort:
+                return new(PortableScalarBoundaryKind.Abort, frame.Pc, state.Fuel, null, null, null, null);
+            case RuntimeTurnKind.Execute:
+                break;
+            default:
+                throw new InvalidOperationException("Unexpected wire execution boundary.");
         }
-        if ((state.Execution.Phase == RuntimeExecutionPhase.Aborting))
-            return new(PortableScalarBoundaryKind.Abort, frame.Pc, state.Fuel, null, null, null, null);
         var stack = new List<Operand>(frame.Stack);
         var bindings = frame.Bindings!.Fork();
         PortableScopedBindingInstanceId Binding(int index) => frame.Owned[index];
