@@ -206,8 +206,7 @@ public static class SourceCompiler
 
     private static Module ParseModuleSyntax(string source, string? grammarJson, bool allowDesignations)
     {
-        LexicalAnalyst.InitializeGrammar(grammarJson);
-        var tokens = LexicalAnalyst.Tokenize(source);
+        var tokens = LexicalAnalyst.TokenizeWithGrammar(source, grammarJson);
         // No executable backend may silently project a designation type onto its base primitive.
         if (!allowDesignations && tokens.Any(token => token.Scopes.Helper.IsStorageType && token.Source.EndsWith('&')))
             throw new SyntaxException(0xBAD06A, "Designation declarations require a reference-capable execution profile; the cell ABI cannot represent them.");

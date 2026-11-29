@@ -1,165 +1,152 @@
-﻿using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
-using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 
-namespace Ubytec.Language.Syntax.Fast.Metadata
+namespace Ubytec.Language.Syntax.Fast.Metadata;
+
+/// <summary>
+/// Value-shaped alias of an owned native metadata buffer. Copies share the same
+/// owner, count and lifetime. Dispose invalidates every alias; abandoned owners
+/// are reclaimed by SafeHandle finalization. Mutation and disposal require
+/// external synchronization.
+/// </summary>
+[CLSCompliant(false)]
+public unsafe struct MetadataRegistry : IDisposable
 {
-    /// <summary>
-    /// A high-performance registry of metadata entries, stored in unmanaged memory.
-    /// Each entry is a fixed-size key/value pair, serialized to UTF-8.
-    /// </summary>
-    [SkipLocalsInit]
-    [StructLayout(LayoutKind.Auto)]
-    [CLSCompliant(false)]
-    public unsafe struct MetadataRegistry : IDisposable
+    private Owner? owner;
+
+    private sealed class Owner : SafeHandleZeroOrMinusOneIsInvalid
     {
-        private MetadataEntry* _entries;
-        private uint _count;
-        private uint _capacity;
-
-        /// <summary>
-        /// Gets the number of metadata entries currently stored.
-        /// </summary>
-        public readonly uint Count => _count;
-
-        /// <summary>
-        /// Initializes a new <see cref="MetadataRegistry"/> with the specified initial capacity.
-        /// </summary>
-        /// <param name="capacity">
-        /// The initial number of entries to allocate space for. 
-        /// If less than 1, it will be rounded up to 1.
-        /// </param>
-        public MetadataRegistry(uint capacity)
+        internal uint Count;
+        internal uint Capacity;
+        private long pressure;
+        internal Owner(uint capacity) : base(true)
         {
-            if (capacity < 1) capacity = 1;
-            _capacity = capacity;
-            _count    = 0;
-
-            nuint totalBytes = capacity * (nuint)sizeof(MetadataEntry);
-            _entries = (MetadataEntry*)NativeMemory.Alloc(totalBytes, (nuint)sizeof(MetadataEntry));
-            Unsafe.InitBlock(_entries, 0, (uint)totalBytes);
+            Capacity = Math.Max(1u, capacity);
+            Allocate(Capacity);
         }
 
-        /// <summary>
-        /// Adds a new metadata entry with the given key and value.
-        /// </summary>
-        /// <param name="key">The metadata key (string).</param>
-        /// <param name="value">The metadata value (object); will be converted to string.</param>
-        /// <exception cref="InvalidOperationException">
-        /// Thrown if the <paramref name="value"/> cannot be serialized to JSON.
-        /// </exception>
-        /// <exception cref="ArgumentException">
-        /// Thrown if the <paramref name="key"/> or the stringified <paramref name="value"/> exceed
-        /// the fixed buffer size (<see cref="MetadataEntry.KEY_SIZE"/> or <see cref="MetadataEntry.VALUE_SIZE"/>).
-        /// </exception>
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public void Add(string key, object value)
+        private void Allocate(uint capacity)
         {
-            string str = value?.ToString() ?? string.Empty;
-            // Validate JSON-serializable
-            try { _ = JsonSerializer.SerializeToElement(str); }
-            catch (Exception ex)
+            nuint bytes = checked((nuint)capacity * (nuint)sizeof(MetadataEntry));
+            long newPressure = checked((long)bytes);
+            // The two-argument overload takes element COUNT and element SIZE.
+            var pointer = NativeMemory.AllocZeroed((nuint)capacity, (nuint)sizeof(MetadataEntry));
+            try { GC.AddMemoryPressure(newPressure); }
+            catch { NativeMemory.Free(pointer); throw; }
+            if (!IsInvalid)
             {
-                throw new InvalidOperationException($"Value '{str}' cannot be JSON-serialized.", ex);
+                Buffer.MemoryCopy((void*)handle, pointer, newPressure,
+                    checked((long)Count * sizeof(MetadataEntry)));
+                NativeMemory.Free((void*)handle);
+                GC.RemoveMemoryPressure(pressure);
             }
-
-            if (_count >= _capacity)
-                Expand(_capacity * 2);
-
-            var entry = _entries + _count;
-            if (!entry->TrySetKey(key))
-                throw new ArgumentException($"Key '{key}' too long for {MetadataEntry.KEY_SIZE}-byte buffer.");
-            if (!entry->TrySetValue(str))
-                throw new ArgumentException($"Value '{str}' too long for {MetadataEntry.VALUE_SIZE}-byte buffer.");
-
-            _count++;
+            SetHandle((IntPtr)pointer);
+            pressure = newPressure;
+            Capacity = capacity;
         }
 
-        /// <summary>
-        /// Attempts to retrieve the string value associated with the given key.
-        /// </summary>
-        /// <param name="key">The metadata key to look up.</param>
-        /// <param name="value">
-        /// When this method returns, contains the metadata value if found; otherwise, <c>null</c>.
-        /// </param>
-        /// <returns>
-        /// <c>true</c> if an entry with the specified key was found; otherwise, <c>false</c>.
-        /// </returns>
-        public readonly bool TryGetValue(string key, out string? value)
+        internal MetadataEntry* Entries
         {
-            for (int i = 0; i < _count; i++)
+            get
             {
-                var e = _entries + i;
-                if (MetadataEntry.KeyEquals(e, key))
-                {
-                    byte* pVal = MetadataEntry.GetValuePointer(e);
-                    int len = 0;
-                    while (len < MetadataEntry.VALUE_SIZE && pVal[len] != 0) len++;
-
-                    value = Encoding.UTF8.GetString(pVal, len);
-                    return true;
-                }
-            }
-
-            value = null;
-            return false;
-        }
-
-        /// <summary>
-        /// Gets a pointer to the <see cref="MetadataEntry"/> at the specified index.
-        /// </summary>
-        /// <param name="index">The zero-based index of the entry.</param>
-        /// <returns>A pointer to the entry.</returns>
-        /// <exception cref="IndexOutOfRangeException">
-        /// Thrown if <paramref name="index"/> is outside the range of stored entries (0..Count-1).
-        /// </exception>
-        public readonly MetadataEntry* GetEntryPointer(uint index)
-        {
-            if (index >= _count)
-                throw new IndexOutOfRangeException($"Index {index} is out of range (0..{_count - 1}).");
-            return _entries + index;
-        }
-
-        /// <summary>
-        /// Releases all unmanaged memory held by this registry.
-        /// </summary>
-        /// <remarks>
-        /// After calling <see cref="Dispose"/>, this instance must not be used again.
-        /// </remarks>
-        public void Dispose()
-        {
-            if (_entries != null)
-            {
-                NativeMemory.Free(_entries);
-                _entries  = null;
-                _count    = 0;
-                _capacity = 0;
+                if (IsClosed || IsInvalid) throw new ObjectDisposedException(nameof(MetadataRegistry));
+                return (MetadataEntry*)handle;
             }
         }
 
-        /// <summary>
-        /// Doubles (or sets) the internal capacity and re-allocates the unmanaged buffer,
-        /// copying existing entries into the new block.
-        /// </summary>
-        /// <param name="newCap">The new capacity; must be strictly greater than the current capacity.</param>
-        /// <exception cref="InvalidOperationException">
-        /// Thrown if <paramref name="newCap"/> is not larger than the existing capacity.
-        /// </exception>
-        [MethodImpl(MethodImplOptions.NoInlining)]
-        private void Expand(uint newCap)
+        internal void Grow()
         {
-            if (newCap <= _capacity)
-                throw new InvalidOperationException("New capacity must be larger.");
+            _ = Entries;
+            Allocate(checked(Capacity * 2));
+        }
 
-            nuint newSize = newCap * (nuint)sizeof(MetadataEntry);
-            var newBuf = (MetadataEntry*)NativeMemory.Alloc(newSize, (nuint)sizeof(MetadataEntry));
-            Unsafe.InitBlockUnaligned(newBuf, 0, (uint)newSize);
-            Buffer.MemoryCopy(_entries, newBuf, newSize, _count * (nuint)sizeof(MetadataEntry));
-
-            NativeMemory.Free(_entries);
-            _entries  = newBuf;
-            _capacity = newCap;
+        protected override bool ReleaseHandle()
+        {
+            NativeMemory.Free((void*)handle);
+            if (pressure != 0) GC.RemoveMemoryPressure(pressure);
+            pressure = 0;
+            return true;
         }
     }
+
+    public readonly uint Count => owner is { IsClosed: false } value ? value.Count : 0;
+
+    public MetadataRegistry(uint capacity) => owner = new Owner(capacity);
+
+    private readonly Owner RequireOwner() => owner is { IsClosed: false } value
+        ? value : throw new ObjectDisposedException(nameof(MetadataRegistry));
+
+    /// <summary>Append a metadata entry. As before, lookup returns the first matching key.</summary>
+    public void Add(string key, object value)
+    {
+        var storage = RequireOwner();
+        string str = value?.ToString() ?? string.Empty;
+        if (Encoding.UTF8.GetByteCount(key) >= MetadataEntry.KEY_SIZE)
+            throw new ArgumentException($"Key '{key}' too long for {MetadataEntry.KEY_SIZE}-byte buffer.");
+        if (Encoding.UTF8.GetByteCount(str) >= MetadataEntry.VALUE_SIZE)
+            throw new ArgumentException($"Value '{str}' too long for {MetadataEntry.VALUE_SIZE}-byte buffer.");
+        try
+        {
+            if (storage.Count == storage.Capacity) storage.Grow();
+            MetadataEntry* entry = storage.Entries + storage.Count;
+            if (!entry->TrySetKey(key) || !entry->TrySetValue(str))
+                throw new InvalidOperationException("Metadata encoding changed unexpectedly.");
+            storage.Count++;
+        }
+        finally { GC.KeepAlive(storage); }
+    }
+
+    public readonly bool TryGetValue(string key, out string? value)
+    {
+        value = null;
+        if (Count == 0 || Encoding.UTF8.GetByteCount(key) >= MetadataEntry.KEY_SIZE) return false;
+        var storage = RequireOwner();
+        try
+        {
+            for (uint i = 0; i < storage.Count; i++)
+            {
+                var entry = storage.Entries + i;
+                if (!MetadataEntry.KeyEquals(entry, key)) continue;
+                value = Decode(MetadataEntry.GetValuePointer(entry), MetadataEntry.VALUE_SIZE);
+                return true;
+            }
+            return false;
+        }
+        finally { GC.KeepAlive(storage); }
+    }
+
+    internal readonly bool TryReadEntry(uint index, out string key, out object? value)
+    {
+        key = string.Empty; value = null;
+        if (index >= Count) return false;
+        var storage = RequireOwner();
+        try
+        {
+            var entry = storage.Entries + index;
+            key = Decode(entry->Key, MetadataEntry.KEY_SIZE);
+            value = Decode(entry->Value, MetadataEntry.VALUE_SIZE);
+            return true;
+        }
+        finally { GC.KeepAlive(storage); }
+    }
+
+    private static string Decode(byte* pointer, int capacity)
+    {
+        var bytes = new ReadOnlySpan<byte>(pointer, capacity);
+        int length = bytes.IndexOf((byte)0);
+        return Encoding.UTF8.GetString(length < 0 ? bytes : bytes[..length]);
+    }
+
+    /// <summary>Borrow a pointer. Valid only while the owner is strongly rooted
+    /// and no alias grows or disposes the buffer. Prefer TryGetByIndex.
+    /// Call GC.KeepAlive(registry) after the final pointer access.</summary>
+    public readonly MetadataEntry* GetEntryPointer(uint index)
+    {
+        var storage = RequireOwner();
+        if (index >= storage.Count) throw new IndexOutOfRangeException();
+        return storage.Entries + index;
+    }
+
+    public void Dispose() => owner?.Dispose();
 }

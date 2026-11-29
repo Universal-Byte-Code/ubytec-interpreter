@@ -13,7 +13,26 @@ public static class LexicalAnalyst
     private static readonly object GrammarGate = new();
     private static IGrammar? _grammar;
     private static TextMateSharp.Registry.Registry? _registry;
-    private static readonly UbytecRegistryOptions _options = new();
+    private static UbytecRegistryOptions _options = new();
+    private static string? _loadedJson;
+    private static readonly Lazy<string> BundledGrammar = new(() =>
+    {
+        using var stream = typeof(LexicalAnalyst).Assembly.GetManifestResourceStream("Ubytec.Language.Grammar.ubytec.tmLanguage.json")
+            ?? throw new InvalidOperationException("Bundled Ubytec grammar is missing.");
+        using var reader = new StreamReader(stream);
+        return reader.ReadToEnd();
+    });
+
+    // Keep initialization and tokenization under the same lock, including
+    // callers that supply a different local grammar.
+    internal static List<SyntaxToken> TokenizeWithGrammar(string code, string? grammarJson)
+    {
+        lock (GrammarGate)
+        {
+            InitializeCore(grammarJson);
+            return TokenizeCore(code);
+        }
+    }
 
     /// <summary>
     /// Initializes the bundled Ubytec grammar or an explicitly supplied JSON grammar.
@@ -29,16 +48,19 @@ public static class LexicalAnalyst
     {
         try
         {
-            if (grammarJson is null)
-            {
-                using var stream = typeof(LexicalAnalyst).Assembly.GetManifestResourceStream("Ubytec.Language.Grammar.ubytec.tmLanguage.json")
-                    ?? throw new InvalidOperationException("Bundled Ubytec grammar is missing.");
-                using var reader = new StreamReader(stream);
-                grammarJson = reader.ReadToEnd();
-            }
-            _options.GrammarJson = grammarJson;
-            _registry = new TextMateSharp.Registry.Registry(_options);
-            _grammar = _registry.LoadGrammar(UBYTEC_SOURCE) ?? throw new FetchLexiconException(0x9E1B2DAEBFC4E73B, "Ubytec lexicon was not correctly loaded.");
+            grammarJson ??= BundledGrammar.Value;
+            if (_grammar is not null && string.Equals(_loadedJson, grammarJson, StringComparison.Ordinal))
+                return;
+            // Construct the replacement first. A failed grammar load must not
+            // poison the previously admitted grammar or mutate its options.
+            var options = new UbytecRegistryOptions { GrammarJson = grammarJson };
+            var registry = new TextMateSharp.Registry.Registry(options);
+            var grammar = registry.LoadGrammar(UBYTEC_SOURCE)
+                ?? throw new FetchLexiconException(0x9E1B2DAEBFC4E73B, "Ubytec lexicon was not correctly loaded.");
+            _options = options;
+            _registry = registry;
+            _grammar = grammar;
+            _loadedJson = grammarJson;
         }
         catch (Exception ex)
         {

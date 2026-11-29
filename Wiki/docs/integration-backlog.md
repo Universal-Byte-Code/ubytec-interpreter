@@ -239,3 +239,7 @@ designation encoding, guest effects and autonomous void admission remain
 open. Keep the broader per-profile tests, including malformed-wire rejection.
 The differential baseline at 4dd921e passed .NET on both OSes (46291603133)
 and isolation (46291603101). Broader profile gaps above remain open.
+
+### Compiler resource ownership
+
+- Windows CI intermittent native allocation exhaustion: corrected metadata allocation count/size, shared finalizable owner and grammar reuse; added regression tests. Full Windows CI verification and allocation profiling remain required.
