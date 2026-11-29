@@ -666,7 +666,7 @@ public static class PortableBinaryCodec
         return stream.ToArray();
     }
 
-    private static byte[] EncodeInstructions(IReadOnlyList<PortableInstruction> instructions)
+    internal static byte[] EncodeInstructions(IReadOnlyList<PortableInstruction> instructions)
     {
         using var stream = new MemoryStream();
         foreach (PortableInstruction instruction in instructions)

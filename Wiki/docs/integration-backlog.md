@@ -70,7 +70,9 @@ evidence where multiple implementations exist.
     consume the pinned registry/manifest resources. Relocatable source
     imports, package content authentication, critical UBCM binding persistence (0x001A, opt-in fixed canonical profile) is implemented;
     relocatable executable admission, package implementation authentication,
-    relocation-aware re-encoding, AST serialization, executable providers,
+    structured prefix re-encoding and function/site layout mapping are implemented;
+    package object framing, operand-specific relocations, final UBCM integration,
+    AST serialization, executable providers,
     codec, verifier and admission remain to be integrated; exact-head CI pending.
     Preserve the existing recursive opcode encoding.
     Define package-to-registry binding, version/authority and unsupported
