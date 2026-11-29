@@ -228,15 +228,47 @@ internal sealed class ManagedReferenceProgram
     internal CellValue Run(string entry = "Main", int fuel = 100_000, int maxDepth = 128) =>
         RunObserved(entry, fuel, maxDepth).Result;
 
+    internal sealed record ContextResult(PortableRuntimeContextId Context, CellValue? Result, SyntaxException? Fault);
+    internal sealed record ObservedSession(IReadOnlyList<ContextResult> Results,
+        PortableTemporalSnapshot Snapshot, IReadOnlyList<PortablePublishedEvent> Events);
+
     internal ObservedResult RunObserved(string entry = "Main", int fuel = 100_000, int maxDepth = 128)
     {
-        if (fuel <= 0 || maxDepth is <= 0 or > 128)
+        var session = RunContexts([entry], fuel, maxDepth);
+        var result = session.Results[0];
+        if (result.Fault is { } fault) throw fault;
+        return new(result.Result!, session.Snapshot, session.Events);
+    }
+
+    internal ObservedSession RunContexts(IReadOnlyList<string> entries, int fuel = 100_000,
+        int maxDepth = 128, int quantum = 16, bool parallelPreparation = false)
+    {
+        if (fuel <= 0 || maxDepth is <= 0 or > 128 || quantum <= 0 || entries.Count is <= 0 or > 128)
             throw new ArgumentOutOfRangeException(nameof(fuel));
-        var plan = Find(entry);
-        if (plan.ArgumentCount != 0 || plan.Result is not EntityType.Ordinary)
+        var roots = entries.Select(Find).ToArray();
+        if (roots.Any(plan => plan.ArgumentCount != 0 || plan.Result is not EntityType.Ordinary))
             throw Invalid("Entry requires zero arguments and an ordinary result.");
-        var execution = new Execution(this, fuel, maxDepth);
-        return execution.Run(plan);
+        // A charged turn creates at most one scope or activation. Cleanup
+        // consumes at most one further turn per such creation, plus fault and termination.
+        var coordinator = new PortableTemporalCoordinator(
+            maxEvents: checked(entries.Count * (3 * fuel + 8)), maxContexts: entries.Count);
+        var ordered = plans.Values.OrderBy(plan => plan.FunctionIndex).ToArray();
+        var loaded = coordinator.Identity.RegisterManagedSource(
+            ordered.Select(plan => checked((uint)plan.Bindings.Length)).ToArray(),
+            ordered.Select(plan => plan.Body.Length).ToArray());
+        var executions = roots.Select(root => new Execution(this, coordinator, loaded,
+            coordinator.CreateContext(), root, fuel, maxDepth, quantum)).ToArray();
+        var contexts = executions.ToDictionary(execution => execution.Context);
+        while (coordinator.LiveCount != 0)
+        {
+            var progress = coordinator.RunScalarRound(key => key,
+                (key, _) => contexts[key.Context].Turn(key), parallelPreparation);
+            if (progress == PortableRoundState.Quiescent)
+                throw Invalid("Managed source execution unexpectedly quiesced.");
+        }
+        coordinator.Identity.Unload(loaded);
+        return new(executions.Select(execution => execution.Outcome).ToArray(),
+            coordinator.Capture(), coordinator.Events.ToArray());
     }
 
     private sealed class Frame(PortableActivationId activation, Plan plan)
@@ -253,6 +285,8 @@ internal sealed class ManagedReferenceProgram
         internal EntityEvaluation<Id, CellValue>.Continuation? Pending;
         internal Action<Operand>? Accept;
         internal Operand? Result;
+        internal IReadOnlyList<Operand>? Arguments;
+        internal Frame? Caller;
         internal Id IdAt(int index) => Owned.TryGetValue(index, out var id)
             ? id : throw Invalid("Binding has no live scope instance.");
         internal EntityAccess Access(Id id) => Rights.GetValueOrDefault(id);
@@ -262,80 +296,128 @@ internal sealed class ManagedReferenceProgram
     {
         private readonly ManagedReferenceProgram program;
         private readonly PortableTemporalCoordinator coordinator;
-        private readonly PortableRuntimeContextId context;
         private readonly PortableLoadedInstanceId loaded;
+        private readonly Plan root;
         private readonly HashSet<Id> live = [];
         private readonly EntityBindingStorage<Id, CellValue> storage;
         private int fuel;
         private readonly int maxDepth;
+        private readonly int quantum;
         private readonly Stack<Frame> frames = new();
+        private bool started, faultPublished;
+        private Operand? completed;
+        private SyntaxException? fault;
+        internal PortableRuntimeContextId Context { get; }
+        internal ContextResult Outcome => new(Context, (completed as Operand.Value)?.Content, fault);
 
-        internal Execution(ManagedReferenceProgram program, int fuel, int maxDepth)
+        internal Execution(ManagedReferenceProgram program, PortableTemporalCoordinator coordinator,
+            PortableLoadedInstanceId loaded, PortableRuntimeContextId context, Plan root,
+            int fuel, int maxDepth, int quantum)
         {
             this.program = program;
+            this.coordinator = coordinator;
+            this.loaded = loaded;
+            Context = context;
+            this.root = root;
             this.fuel = fuel;
             this.maxDepth = maxDepth;
-            // Each charged statement/activation enters at most one new scope.
-            // Reserve enough publication capacity for all exits and termination,
-            // including fuel exhaustion and failure during nested invocation.
-            coordinator = new PortableTemporalCoordinator(maxEvents: checked(8 * fuel + 8), maxContexts: 1);
-            var ordered = program.plans.Values.OrderBy(plan => plan.FunctionIndex).ToArray();
-            loaded = coordinator.Identity.RegisterManagedSource(
-                ordered.Select(plan => checked((uint)plan.Bindings.Length)).ToArray(),
-                ordered.Select(plan => plan.Body.Length).ToArray());
-            context = coordinator.CreateContext();
+            this.quantum = quantum;
             storage = new(id => live.Contains(id) && coordinator.Identity.IsScopeLive(id.Scope),
                 value => EntityType.Of(value.Type));
         }
 
-        internal ObservedResult Run(Plan plan)
+        internal void Turn(PortableTurnKey key)
         {
-            bool aborted = true;
-            CellValue result;
+            if (fault is not null)
+            {
+                if (!faultPublished)
+                {
+                    coordinator.RecordSourceFault(key);
+                    faultPublished = true;
+                }
+                else if (frames.TryPeek(out var failed))
+                {
+                    if (!Transition(key, failed, [])) Close(key, failed, true);
+                }
+                else coordinator.TerminateSource(key, true);
+                return;
+            }
+            if (started && frames.Count == 0)
+            {
+                coordinator.TerminateSource(key, false);
+                return;
+            }
+
+            int before = coordinator.Events.Count;
             try
             {
-                Enter(plan, [], null);
-                Operand? completed = null;
-                while (frames.TryPeek(out var frame))
+                Charge();
+                if (!started)
                 {
-                    if (frame.Result is { } returned)
+                    Enter(key, root, [], null);
+                    started = true;
+                    return;
+                }
+                var frame = frames.Peek();
+                if (frame.Arguments is { } args)
+                {
+                    if (!Transition(key, frame, [-1]))
+                        throw Invalid("Missing root scope transition.");
+                    for (int i = 0; i < args.Count; i++)
                     {
-                        if (returned is Operand.Designation target &&
-                            (!live.Contains(target.Identity) || target.Identity.Activation == frame.Activation))
-                            throw Invalid("Cannot return a retired or activation-owned designation.");
-                        Close(frame, false);
-                        if (frames.TryPeek(out var caller))
-                            caller.Pending!.Resume(returned);
-                        else completed = returned;
-                        continue;
+                        var value = args[i];
+                        if (value is Operand.Designation designation && frame.Caller is { } caller)
+                            frame.Rights[designation.Identity] = caller.Access(designation.Identity);
+                        storage.Initialize(frame.IdAt(i), value);
                     }
-                    if (frame.Pending is { } pending)
+                    frame.Arguments = null;
+                    frame.Caller = null;
+                    return;
+                }
+                if (frame.Result is { } returned)
+                {
+                    if (returned is Operand.Designation target &&
+                        (!live.Contains(target.Identity) || target.Identity.Activation == frame.Activation))
+                        throw Invalid("Cannot return a retired or activation-owned designation.");
+                    if (Transition(key, frame, [])) return;
+                    Close(key, frame, false);
+                    if (frames.TryPeek(out var caller)) caller.Pending!.Resume(returned);
+                    else completed = returned;
+                    return;
+                }
+                if (frame.Pending is { } pending)
+                {
+                    if (pending.PendingCall is { } request)
                     {
-                        pending.Advance();
-                        if (pending.PendingCall is { } request)
-                        {
-                            Enter(program.Find(request.Function), request.Arguments, frame);
-                            continue;
-                        }
+                        Enter(key, program.Find(request.Function), request.Arguments, frame);
+                        return;
+                    }
+                    int steps = pending.Advance(quantum);
+                    if (pending.Complete)
+                    {
                         var value = pending.Result;
                         var accept = frame.Accept!;
                         frame.Pending = null;
                         frame.Accept = null;
                         accept(value);
-                        continue;
                     }
-                    Step(frame);
+                    coordinator.RecordSourceExpression(key, frame.Activation, steps);
+                    return;
                 }
-                result = ((Operand.Value)(completed ?? throw Invalid("Missing return."))).Content;
-                aborted = false;
+                if (Transition(key, frame, frame.Plan.Flow.Regions(frame.Pc))) return;
+                Step(key, frame);
             }
-            finally
+            catch (SyntaxException error)
             {
-                while (frames.TryPeek(out var frame)) Close(frame, true);
-                coordinator.TerminateSource(context, aborted);
-                coordinator.Identity.Unload(loaded);
+                // A statement/entry may have already published its boundary.
+                // Publish a distinct fault on the next turn in that case.
+                fault = error;
+                if (coordinator.Events.Count == before)
+                {
+                    coordinator.RecordSourceFault(key);
+                    faultPublished = true;
+                }
             }
-            return new(result, coordinator.Capture(), coordinator.Events.ToArray());
         }
 
         private void Charge()
@@ -344,14 +426,17 @@ internal sealed class ManagedReferenceProgram
             fuel--;
         }
 
-        private void Transition(Frame frame, IReadOnlyList<int> target)
+        // Exactly one scope transition per turn, in lexical LIFO order.
+        private bool Transition(PortableTurnKey key, Frame frame, IReadOnlyList<int> target)
         {
             int common = 0;
             while (common < frame.Regions.Count && common < target.Count &&
                 frame.Regions[common] == target[common]) common++;
-            for (int level = frame.Regions.Count - 1; level >= common; level--)
+            if (frame.Regions.Count > common)
             {
+                int level = frame.Regions.Count - 1;
                 int region = frame.Regions[level];
+                coordinator.LeaveSourceScope(key, frame.ScopeInstances[level]);
                 foreach (int index in frame.Owned.Keys.Where(index => frame.Plan.BindingRegions[index][^1] == region).ToArray())
                 {
                     Id id = frame.Owned[index];
@@ -360,43 +445,34 @@ internal sealed class ManagedReferenceProgram
                     live.Remove(id);
                     storage.Retire(id);
                 }
-                coordinator.LeaveSourceScope(frame.ScopeInstances[level]);
                 frame.ScopeInstances.RemoveAt(level);
                 frame.Regions.RemoveAt(level);
+                return true;
             }
-            for (int level = common; level < target.Count; level++)
+            if (target.Count <= common) return false;
+            int next = target[common];
+            var instance = coordinator.EnterSourceScope(key, frame.Activation);
+            frame.ScopeInstances.Add(instance);
+            frame.Regions.Add(next);
+            for (int i = 0; i < frame.Plan.Bindings.Length; i++)
             {
-                int region = target[level];
-                var instance = coordinator.EnterSourceScope(frame.Activation);
-                frame.ScopeInstances.Add(instance);
-                frame.Regions.Add(region);
-                for (int i = 0; i < frame.Plan.Bindings.Length; i++)
-                {
-                    if (frame.Plan.BindingRegions[i][^1] != region) continue;
-                    Id id = new(instance, checked((uint)i));
-                    frame.Owned.Add(i, id);
-                    live.Add(id);
-                    storage.Declare(id, frame.Plan.Contents[i], frame.Plan.Bindings[i].ReadOnly);
-                    frame.Rights.Add(id, EntityAccess.Read | EntityAccess.Write);
-                }
+                if (frame.Plan.BindingRegions[i][^1] != next) continue;
+                Id id = new(instance, checked((uint)i));
+                frame.Owned.Add(i, id);
+                live.Add(id);
+                storage.Declare(id, frame.Plan.Contents[i], frame.Plan.Bindings[i].ReadOnly);
+                frame.Rights.Add(id, EntityAccess.Read | EntityAccess.Write);
             }
+            return true;
         }
 
-        private void Enter(Plan plan, IReadOnlyList<Operand> arguments, Frame? caller)
+        private void Enter(PortableTurnKey key, Plan plan, IReadOnlyList<Operand> arguments, Frame? caller)
         {
-            Charge();
             if (frames.Count >= maxDepth || arguments.Count != plan.ArgumentCount)
                 throw Invalid("Invocation depth or argument count exceeds the admitted contract.");
-            var frame = new Frame(coordinator.EnterSource(context, loaded, plan.FunctionIndex), plan);
+            var frame = new Frame(coordinator.EnterSource(key, loaded, plan.FunctionIndex), plan)
+                { Arguments = arguments, Caller = caller };
             frames.Push(frame);
-            Transition(frame, [-1]);
-            for (int i = 0; i < arguments.Count; i++)
-            {
-                var value = arguments[i];
-                if (value is Operand.Designation designation && caller is not null)
-                    frame.Rights[designation.Identity] = caller.Access(designation.Identity);
-                storage.Initialize(frame.IdAt(i), value);
-            }
             frame.Evaluator = new EntityEvaluation<Id, CellValue>(
                 name => frame.IdAt(VisibleBinding(plan, name, frame.Pc)),
                 id => storage.Read(id, frame.Access),
@@ -407,10 +483,9 @@ internal sealed class ManagedReferenceProgram
                 unary: Unary, binary: Binary, truth: value => value.Bits != 0);
         }
 
-        private void Close(Frame frame, bool aborted)
+        private void Close(PortableTurnKey key, Frame frame, bool aborted)
         {
-            Transition(frame, []);
-            coordinator.LeaveSource(frame.Activation, aborted);
+            coordinator.LeaveSource(key, frame.Activation, aborted);
             frames.Pop();
         }
 
@@ -420,14 +495,12 @@ internal sealed class ManagedReferenceProgram
             frame.Accept = accept;
         }
 
-        private void Step(Frame frame)
+        private void Step(PortableTurnKey key, Frame frame)
         {
             var plan = frame.Plan;
             int pc = frame.Pc;
             if (pc >= plan.Body.Length) throw Invalid("Missing return.");
-            Charge();
-            Transition(frame, plan.Flow.Regions(pc));
-            coordinator.AdmitSourceStatement(frame.Activation, pc);
+            coordinator.AdmitSourceStatement(key, frame.Activation, pc);
             IOpCode operation = plan.Body[pc];
             var edge = plan.Flow[pc];
             void Advance() => frame.Pc = pc + 1;

@@ -249,6 +249,52 @@ public class ManagedReferenceProgramTests
     }
 
     [Fact]
+    public void ContextsAdvanceInSharedRoundsWithoutSharingPrivateBindings()
+    {
+        var program = Compile("""
+            t_int64 x 0
+            t_int64& ref = x
+            while @x < 3
+                ++@ref
+            end
+            return @@ref
+            """);
+        var first = program.RunContexts(["Main", "Main"], quantum: 1);
+        var second = program.RunContexts(["Main", "Main"], quantum: 1, parallelPreparation: true);
+        Assert.All(first.Results, result => { Assert.Null(result.Fault); Assert.Equal(3, result.Result!.Bits); });
+        Assert.Equal(first.Snapshot.Trace, second.Snapshot.Trace);
+        var events = first.Events.Where(e => e.Id.Context.Ordinal != 0).ToArray();
+        Assert.All(events.GroupBy(e => e.Effect!.Round), round =>
+        {
+            Assert.Equal(round.Count(), round.Select(e => e.Id.Context).Distinct().Count());
+            Assert.Equal(round.Select(e => e.Id.Context.Ordinal).Order(), round.Select(e => e.Id.Context.Ordinal));
+        });
+        Assert.Contains(events, e => e.Effect!.Kind ==
+            Ubytec.Language.Portable.PortableTemporalEffectKind.SourceExpression && e.Effect.Value == 1);
+    }
+
+    [Fact]
+    public void FaultUnwindsOneContextWithoutStoppingAnother()
+    {
+        var program = Compile("return 42", """
+            func Faulty() -> t_int64
+            {
+                loop
+                    t_int64 inner 1
+                    return @inner / 0
+                end
+            }
+            """);
+        var session = program.RunContexts(["Faulty", "Main"], quantum: 2);
+        Assert.Contains("arithmetic trap", session.Results[0].Fault!.Message);
+        Assert.Equal(42, session.Results[1].Result!.Bits);
+        var failed = session.Events.Where(e => e.Id.Context == session.Results[0].Context)
+            .Select(e => e.Effect!.Kind.ToString()).ToArray();
+        Assert.Equal(new[] { "SourceFault", "ScopeLeave", "ScopeLeave", "SourceActivationAbort", "ContextCancelled" },
+            failed.TakeLast(5));
+    }
+
+    [Fact]
     public void NestedCallsPublishScopesBeforeReturningToCaller()
     {
         var program = Compile("t_int64 x 42\nreturn ReadTarget(x)", """

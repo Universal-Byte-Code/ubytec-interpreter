@@ -83,10 +83,17 @@ internal sealed class EntityEvaluation<TIdentity, TValue>(
             for (int i = arity - 1; i >= 0; i--) arguments[i] = Take();
             PendingCall = new(function, Array.AsReadOnly(arguments));
         }
-        internal void Advance()
+        internal int Advance(int quantum = int.MaxValue)
         {
+            if (quantum <= 0) throw new ArgumentOutOfRangeException(nameof(quantum));
             if (PendingCall is not null) throw Invalid("Expression awaits a call result.");
-            while (PendingCall is null && work.TryPop(out var action)) action();
+            int steps = 0;
+            while (steps < quantum && PendingCall is null && work.TryPop(out var action))
+            {
+                action();
+                steps++;
+            }
+            return steps;
         }
         internal void Resume(EntityOperand<TIdentity, TValue> result)
         {

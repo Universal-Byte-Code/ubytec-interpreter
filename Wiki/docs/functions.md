@@ -266,3 +266,13 @@ resumes the pending expression without replaying earlier operands or preparing
 a mutation destination again. All exits unwind scope and activation lifetimes.
 The driver is still synchronous and single-context; continuations do not yet
 constitute portable instructions or independently scheduled quantum steps.
+
+Source execution is now a serial commit participant in the temporal frontier.
+Each live context contributes exactly one boundary per round: activation,
+scope transition, statement admission, bounded expression continuation,
+fault or termination. The source driver does not invoke nested coordinator
+rounds. Each context has independent private storage and a fuel budget charged
+per normal turn; fault cleanup uses reserved capacity and proceeds in LIFO
+order without stopping another context. Parallel preparation currently prepares
+only turn keys, not speculative source expression effects. Source and verified
+scalar instruction execution still have distinct instruction representations.
