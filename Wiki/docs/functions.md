@@ -196,8 +196,8 @@ types explicitly. No primitive code or wire flag has been assigned.
 
 ### Managed execution profiles
 
-The managed source reference admits module-level functions, ordinary Int64,
-UInt64 and Bool values and explicit designation layers. It checks all
+The managed source reference admits module-level functions, ordinary integer-cell scalar values (Bool, character and signed/unsigned
+8-, 16-, 32- and 64-bit integers) and explicit designation layers. It checks all
 functions before execution, resolves lexical visibility, preserves operand
 types and grants only the caller's existing rights to explicitly passed
 designations. It rejects access to retired storage and return of an
@@ -232,7 +232,11 @@ Void functions terminate explicitly or by reaching the end with an empty
 evaluation stack. Direct calls accept stack arguments or explicit arguments
 and use the same continuation and activation machinery as expression calls.
 A void result is absence of an operand; it cannot satisfy an expression.
-General scalar type admission remains pending.
+All existing scalar cell types are admitted for source bindings, arguments,
+results, and designation contents. Intermediate arithmetic stays in the
+64-bit cell domain; storage and return canonicalize to the declared width.
+Mixed ordinary types still require explicit conversion via BLOCK contracts;
+no implicit reference conversion is admitted.
 The verified scalar profile additionally implements callable slots, extended word extraction and explicit
 scalar canonicalization. These are not all admitted by the source reference.
 Designations are not yet encoded in the executable wire profile. Mixed

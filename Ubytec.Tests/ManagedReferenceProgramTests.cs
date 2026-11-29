@@ -718,16 +718,53 @@ public class ManagedReferenceProgramTests
     }
 
     [Theory]
-    [InlineData("call Add(2, 40)")]
-    [InlineData("push 2\npush 40\ncall Add")]
+    [InlineData("call SumPair(2, 40)")]
+    [InlineData("push 2\npush 40\ncall SumPair")]
     public void DirectValueCallsUseTheSameContinuationAndArgumentOrder(string call)
     {
         Assert.Equal(42, Compile(call + "\nreturn", """
-            func Add(t_int64 a, t_int64 b) -> t_int64
+            func SumPair(t_int64 a, t_int64 b) -> t_int64
             {
                 return @a + @b
             }
             """).Run().Bits);
+    }
+
+    [Theory]
+    [InlineData("t_byte", "256", 0L)]
+    [InlineData("t_sbyte", "255", -1L)]
+    [InlineData("t_int16", "65535", -1L)]
+    [InlineData("t_uint16", "65536", 0L)]
+    [InlineData("t_int32", "4294967295", -1L)]
+    [InlineData("t_uint32", "4294967296", 0L)]
+    [InlineData("t_char8", "257", 1L)]
+    [InlineData("t_char16", "65537", 1L)]
+    public void NarrowScalarBindingsCanonicalizeAtStorage(string type, string literal, long expected)
+    {
+        Assert.Equal(expected, Compile(type + " x " + literal + "\nreturn @x", result: type).Run().Bits);
+    }
+
+    [Fact]
+    public void NarrowScalarsPreserveDesignationsAndCanonicalizeMutationAndReturn()
+    {
+        Assert.Equal(-128, Compile("t_sbyte x 127\nt_sbyte& ref = x\n++@ref\nreturn @@ref",
+            result: "t_sbyte").Run().Bits);
+        Assert.Equal(-128, Compile("t_sbyte x 127\nt_sbyte y 1\nreturn @x + @y",
+            result: "t_sbyte").Run().Bits);
+        Assert.Equal(1, Compile("t_uint32 a 4294967295\nt_uint32 b 1\nreturn @a > @b",
+            result: "t_bool").Run().Bits);
+        Assert.Equal(42, Compile("t_byte x 42\nload x\nblock (t_byte) -> t_int64\nend\nreturn").Run().Bits);
+        Assert.Throws<SyntaxException>(() => Compile("t_int16 x 1\nt_int64& ref = x\nreturn 42"));
+    }
+
+    [Fact]
+    public void SourceLiteralProvenanceSurvivesImmediatePush()
+    {
+        var unsigned = Compile("push 1u\nreturn", result: "t_uint64").Run();
+        Assert.Equal(1, unsigned.Bits);
+        Assert.Equal(Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64, unsigned.Type);
+        Assert.Equal(1, Compile("push true\nreturn", result: "t_bool").Run().Bits);
+        Assert.Equal(65, Compile("push 'A'\nreturn", result: "t_char16").Run().Bits);
     }
 
     [Fact]

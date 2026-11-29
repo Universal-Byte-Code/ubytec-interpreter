@@ -75,9 +75,8 @@ internal sealed class ManagedReferenceProgram
 
     private static EntityType Declared(UType type)
     {
-        // Deliberately narrow value domain until the shared scalar conversions
-        // and aggregate storage contracts are integrated with this executor.
-        if (type.Type is not (PrimitiveType.Int64 or PrimitiveType.UInt64 or PrimitiveType.Bool) ||
+        // Underlying scalar type is independent of designation depth.
+        if (!FunctionCode.IsCellType(new UType(type.Type)) ||
             (type.Modifiers & ~(TypeModifiers.Const | TypeModifiers.ReadOnly)) != 0)
             throw Invalid($"Type '{type}' is outside the managed reference profile.");
         return EntityType.FromDeclared(type);
@@ -137,7 +136,7 @@ internal sealed class ManagedReferenceProgram
         if (operation == "^")
             return ((Operand.Value)RuntimeCellOperand.Power(l, r, resultType)).Content;
         if (!RuntimeCellOperand.TryBinary(
-            ScalarExpressions.BinaryOpcode(operation, () => left.Type == PrimitiveType.UInt64),
+            ScalarExpressions.BinaryOpcode(operation, () => RuntimeCellOperand.IsUnsignedInteger(left.Type)),
             l, r, resultType, out var result))
             throw Invalid("Scalar arithmetic trap.");
         return ((Operand.Value)result).Content;
@@ -147,8 +146,8 @@ internal sealed class ManagedReferenceProgram
     {
         if (contents[index] is not EntityType.Ordinary ordinary)
             throw Invalid("A designation binding requires an explicit typed initializer.");
-        return new Operand.Value(new CellValue(ordinary.Type.Type,
-            FunctionCode.InitialValue(ordinary.Type, declaration.Variable.Value)));
+        return RuntimeCellOperand.CanonicalizeTyped(RuntimeCellOperand.Typed(ordinary.Type.Type,
+            unchecked((ulong)FunctionCode.InitialValue(ordinary.Type, declaration.Variable.Value))));
     }
 
     private static RuntimeInstructionSite<SourceOperands> LowerCore(FrameBindingLayout.Binding[] bindings,
@@ -171,11 +170,11 @@ internal sealed class ManagedReferenceProgram
                 declaration.Expression, declaration.Expression is null ? Initial(contents, BindingIndex(bindings, declaration.Variable.Name), declaration) : null),
             StackOperations.POP { Expression: { } expr } => Site(new(CoreInstructionKind.Discard), expr),
             StackOperations.PUSH { Expression: { } expr } => Site(new(CoreInstructionKind.Push), expr),
-            // A byte payload carries no source type. The typed source profile
-            // admits it as an Int64 cell; explicit typed expressions retain
-            // their inferred type instead. Do not infer signedness from bits.
+            // Raw byte lists have no source type. Single literal provenance
+            // is retained without adding any wire metadata.
             StackOperations.PUSH push => Site(new(CoreInstructionKind.Push),
-                initial: RuntimeCellOperand.Typed(PrimitiveType.Int64, StackCode.DecodeImmediate(push.operands))),
+                initial: RuntimeCellOperand.Typed(push.SourceType ?? PrimitiveType.Int64,
+                    StackCode.DecodeImmediate(push.operands))),
             MemoryOperations.LOAD load => Site(new(CoreInstructionKind.Load),
                 MemoryOperations.DesignationOperand(load.VariableName, load.AccessType, load.TargetExpression)),
             MemoryOperations.STORE store => Site(new(CoreInstructionKind.Store),
@@ -211,7 +210,7 @@ internal sealed class ManagedReferenceProgram
     {
         if (left is not EntityType.Ordinary l || right is not EntityType.Ordinary r ||
             l.Type.Type != r.Type.Type ||
-            (l.Type.Type is not (PrimitiveType.Int64 or PrimitiveType.UInt64) &&
+            (!RuntimeCellOperand.IsInteger(l.Type.Type) &&
                 !(l.Type.Type == PrimitiveType.Bool && opcode is 0x40 or 0x41)))
             throw Invalid("Scalar opcode requires compatible ordinary operands.");
         return opcode is >= 0x40 and <= 0x49 ? PrimitiveType.Bool : l.Type.Type;
@@ -353,9 +352,9 @@ internal sealed class ManagedReferenceProgram
                     if (target.Runtime.Result is { } result) stack.Push(result);
                     break;
                 }
-                case RETURN ret when ret.BlockType is null ||
-                    plan.Runtime.Result is null && ret.BlockType is { Type: PrimitiveType.Void,
-                        DesignationDepth: 0, Modifiers: TypeModifiers.None }:
+                case RETURN ret:
+                    if (ret.BlockType is { } explicitType && ResultType(explicitType) != plan.Runtime.Result)
+                        throw Invalid("RETURN type differs from function result contract.");
                     if (plan.Runtime.Result is { } expectedResult)
                         types.RequireAssignable(expectedResult, ret.Expression is { } returnExpression
                             ? types.Infer(returnExpression) : Pop());
@@ -399,8 +398,9 @@ internal sealed class ManagedReferenceProgram
 
     private static void RequirePredicate(EntityType type)
     {
-        if (type != EntityType.Of(PrimitiveType.Bool) && type != EntityType.Of(PrimitiveType.Int64) &&
-            type != EntityType.Of(PrimitiveType.UInt64))
+        if (type is not EntityType.Ordinary ordinary ||
+            ordinary.Type.Modifiers != TypeModifiers.None ||
+            !(ordinary.Type.Type == PrimitiveType.Bool || RuntimeCellOperand.IsInteger(ordinary.Type.Type)))
             throw Invalid("Predicate requires an ordinary boolean or integer.");
     }
 
@@ -593,7 +593,7 @@ internal sealed class ManagedReferenceProgram
                                 var value = args[i];
                                 if (value is Operand.Designation designation && frames.Count > 1)
                                     frame.Rights[designation.Identity] = frames.Caller.Access(designation.Identity);
-                                storage.Initialize(frame.IdAt(i), value);
+                                storage.Initialize(frame.IdAt(i), RuntimeCellOperand.CanonicalizeTyped(value));
                             }
                             frame.CompleteEntry();
                         }
@@ -698,7 +698,7 @@ internal sealed class ManagedReferenceProgram
             EntityBindingStorage<Id, CellValue>.PreparedUpdate bindings) => new(
                 name => frame.IdAt(VisibleBinding(frame.Plan, name, frame.Pc)),
                 id => bindings.Read(id, frame.Access),
-                (id, value) => bindings.Write(id, value, frame.Access),
+                (id, value) => bindings.Write(id, RuntimeCellOperand.CanonicalizeTyped(value), frame.Access),
                 text => ((Operand.Value)Literal(text)).Content,
                 b => new CellValue(PrimitiveType.Bool, b ? 1 : 0),
                 (a, b) => a == b, (a, b) => a == b,
@@ -726,11 +726,12 @@ internal sealed class ManagedReferenceProgram
             var result = workspace.Execute(operation, pc + 1,
                 input: operand is null ? null : () => operand,
                 returnsValue: frame.Plan.Runtime.Result is not null,
+                normalizeReturn: RuntimeCellOperand.CanonicalizeTyped,
                 read: () => evaluator.Load(operand!),
                 write: value =>
                 {
                     if (operation.Kind == CoreInstructionKind.Initialize)
-                        bindings.Initialize(frame.IdAt(operation.Argument), value);
+                        bindings.Initialize(frame.IdAt(operation.Argument), RuntimeCellOperand.CanonicalizeTyped(value));
                     else _ = evaluator.Store(operand!, value);
                 },
                 truth: predicate => predicate is Operand.Value value

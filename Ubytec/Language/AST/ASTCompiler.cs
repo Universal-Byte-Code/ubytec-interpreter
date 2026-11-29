@@ -78,7 +78,8 @@ namespace Ubytec.Language.AST
                 // use the same parser as IF/WHILE and retain the source fragment.
                 string statementKeyword = currToken.Source.ToLowerInvariant();
                 var tail = currLine.Skip(1).ToArray();
-                bool richPush = statementKeyword == "push" && ScalarExpressions.RequiresExpression(tail);
+                bool richPush = statementKeyword == "push" && (ScalarExpressions.RequiresExpression(tail) ||
+                    tail.Length == 1 && (ScalarLiterals.IsBoolean(tail[0].Source) || ScalarLiterals.IsCharacter(tail[0].Source)));
                 if (richPush)
                 {
                     opCodes.Add(new PUSH([]) { Expression = ScalarExpressions.Parse(tail) });

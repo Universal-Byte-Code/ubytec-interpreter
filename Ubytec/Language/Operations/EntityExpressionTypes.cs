@@ -113,9 +113,9 @@ internal sealed class EntityExpressionTypes(
 
     private static EntityType.Ordinary Integer(EntityType type) =>
         type is EntityType.Ordinary ordinary &&
-            ordinary.Type.Type is PrimitiveType.Int64 or PrimitiveType.UInt64 &&
+            RuntimeCellOperand.IsInteger(ordinary.Type.Type) &&
             ordinary.Type.Modifiers == TypeModifiers.None
-            ? ordinary : throw Invalid("Operation requires an ordinary 64-bit integer.");
+            ? ordinary : throw Invalid("Operation requires an ordinary integer scalar.");
 
     private static EntityType Truth(EntityType type) =>
         type == EntityType.Of(PrimitiveType.Bool) ? type : Integer(type);

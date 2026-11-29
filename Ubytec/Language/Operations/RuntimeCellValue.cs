@@ -18,6 +18,21 @@ internal static class RuntimeCellOperand
     internal static Operand Typed(PrimitiveType type, ulong bits) =>
         new Operand.Value(new RuntimeCellValue(type, unchecked((long)bits)));
 
+    internal static bool IsInteger(PrimitiveType type) => type is
+        PrimitiveType.SByte or PrimitiveType.Byte or PrimitiveType.Char8 or PrimitiveType.Char16 or
+        PrimitiveType.Int16 or PrimitiveType.UInt16 or PrimitiveType.Int32 or PrimitiveType.UInt32 or
+        PrimitiveType.Int64 or PrimitiveType.UInt64;
+
+    internal static bool IsUnsignedInteger(PrimitiveType type) => type is
+        PrimitiveType.Byte or PrimitiveType.Char8 or PrimitiveType.Char16 or PrimitiveType.UInt16 or
+        PrimitiveType.UInt32 or PrimitiveType.UInt64;
+
+    // Intermediate arithmetic remains in the 64-bit cell domain; declared
+    // storage and return boundaries canonicalize. Designations pass unchanged.
+    internal static Operand CanonicalizeTyped(Operand operand) => operand is Operand.Value value
+        ? Typed(value.Content.Type, Canonical(value.Content.Type, value.Content.UnsignedBits))
+        : operand;
+
     internal static ulong Bits(Operand operand) => operand is Operand.Value value
         ? value.Content.UnsignedBits
         : throw new InvalidOperationException("Scalar cell operation requires an ordinary value, not a designation.");

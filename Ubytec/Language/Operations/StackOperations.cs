@@ -2,6 +2,7 @@ using Ubytec.Language.Operations.Interfaces;
 using Ubytec.Language.Syntax.ExpressionFragments;
 using Ubytec.Language.Syntax.Model;
 using Ubytec.Language.Syntax.Scopes;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Operations
 {
@@ -15,6 +16,9 @@ namespace Ubytec.Language.Operations
             /// <summary>Source-only value expression, lowered to existing opcodes.</summary>
             [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
             public ScalarExpressionFragment? Expression { get; init; }
+            /// <summary>Type provenance of a single source literal, not wire metadata.</summary>
+            [System.Text.Json.Serialization.JsonIgnore]
+            internal PrimitiveType? SourceType { get; init; }
             /// <summary>Encoded opcode byte.</summary>
             public const byte OP = 0x11;
             /// <inheritdoc/>
@@ -25,7 +29,12 @@ namespace Ubytec.Language.Operations
             {
                 if (variables.Length != 0)
                     StackCode.Validate(nameof(PUSH), variables, operands, operands.Length);
-                return new PUSH(StackCode.Immediate(operands));
+                string literal = tokens.Length == 2 ? tokens[1].Source :
+                    tokens.Length == 3 && tokens[1].Source is "+" or "-" ? tokens[1].Source + tokens[2].Source : "";
+                PrimitiveType? sourceType = ScalarLiterals.IsInteger(literal)
+                    ? ((Ubytec.Language.Syntax.TypeSystem.EntityType.Ordinary)EntityExpressionTypes.ScalarLiteralType(literal)).Type.Type
+                    : null;
+                return new PUSH(StackCode.Immediate(operands)) { SourceType = sourceType };
             }
 
             /// <inheritdoc/>
