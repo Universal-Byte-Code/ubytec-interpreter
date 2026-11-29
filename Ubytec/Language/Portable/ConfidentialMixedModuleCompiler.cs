@@ -359,7 +359,7 @@ public static class ConfidentialMixedModuleCompiler
         return sites.ToArray();
     }
 
-    private static byte[] Manifest(byte[][] clear, IReadOnlyList<ConfidentialPublicEntry> entries)
+    internal static byte[] Manifest(byte[][] clear, IReadOnlyList<ConfidentialPublicEntry> entries)
     {
         using var stream = new MemoryStream();
         using var writer = new BinaryWriter(stream);

@@ -91,18 +91,13 @@ public static class ConfidentialEntityPartitioner
         return ConfidentialMixedModuleCompiler.WithSourceProjection(source, authority,
             (image, executable, catalog, clear, entries, sites, manifest, tables) =>
             {
-                using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-                hash.AppendData("UBYTEC-DIRECT-PARTITION-ORIGIN-V0\0"u8);
-                hash.AppendData(RandomNumberGenerator.GetBytes(32));
-                hash.AppendData(SHA256.HashData(manifest));
-                hash.AppendData(PortableCodeObject.ContextDigest(link));
-                return SealProjection(image, catalog, hash.GetHashAndReset(), manifest, link,
+                return SealProjection(image, catalog, null, manifest, link,
                     directoryPolicy, selectEntityPolicy, sender);
             });
     }
 
     private static ConfidentialPartitionedModule SealProjection(byte[] image,
-        IReadOnlyList<ConfidentialCatalogEntry> catalog, byte[] pin, byte[] manifest,
+        IReadOnlyList<ConfidentialCatalogEntry> catalog, byte[]? pin, byte[] manifest,
         ExtensionOpcodeLink link, ConfidentialEntityPolicy directoryPolicy,
         Func<ConfidentialCallableInterface, ConfidentialEntityPolicy> selectEntityPolicy,
         IConfidentialKemEncapsulator sender)
@@ -112,6 +107,26 @@ public static class ConfidentialEntityPartitioner
         var slots = Enumerable.Range(0, catalog.Count).Where(i => (catalog[i].Modifiers & TypeModifiers.Secret) != 0).ToArray();
         var publicManifest = ConfidentialPartitionCodec.ReadManifest(manifest);
         ConfidentialPartitionCodec.RequireDirectoryMatch(publicManifest, catalog, executable);
+        executable = ConfidentialEntityLayout.Normalize(executable);
+        decoded = decoded with { Executable = executable };
+        byte[] normalizedImage = PortableBinaryCodec.Encode(decoded);
+        try { PortableBinaryVerifier.Verify(normalizedImage, PortableExecutionProfile.DirectOnly); }
+        finally { CryptographicOperations.ZeroMemory(normalizedImage); }
+        var clear = executable.Functions.Select((fn, i) => slots.Contains(i)
+            ? Array.Empty<byte>() : PortableBinaryCodec.EncodeInstructions(fn.Instructions)).ToArray();
+        manifest = ConfidentialMixedModuleCompiler.Manifest(clear,
+            catalog.Select((entry, i) => (entry, i))
+                .Where(x => (x.entry.Modifiers & DeclarationModifiers.Visibility) == TypeModifiers.Public)
+                .Select(x => new ConfidentialPublicEntry((uint)x.i, x.entry.Interface)).ToArray());
+        if (pin is null)
+        {
+            using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+            hash.AppendData("UBYTEC-DIRECT-PARTITION-ORIGIN-V0\0"u8);
+            hash.AppendData(RandomNumberGenerator.GetBytes(32));
+            hash.AppendData(SHA256.HashData(manifest));
+            hash.AppendData(PortableCodeObject.ContextDigest(link));
+            pin = hash.GetHashAndReset();
+        }
         var policies = new Dictionary<uint, ConfidentialEntityPolicy>();
         var authorityIds = new HashSet<string>(StringComparer.Ordinal) { directoryPolicy.Authority.KeyId };
         // Prevent an authority key from appearing as any device key, too.
@@ -128,7 +143,7 @@ public static class ConfidentialEntityPartitioner
         if (authorityIds.Overlaps(deviceIds))
             throw new InvalidDataException("Device and authority key roles must be disjoint.");
         var stubs = executable.Functions.Select((fn, i) => (catalog[i].Modifiers & TypeModifiers.Secret) != 0
-            ? fn with { Instructions = [new PortableOperandFreeInstruction(TRAP.OP)] } : fn).ToArray();
+            ? fn with { LocalTypeIndices = [], Instructions = [new PortableOperandFreeInstruction(TRAP.OP)] } : fn).ToArray();
         byte[] template = PortableBinaryCodec.Encode(decoded with
             { Executable = executable with { Functions = stubs } });
         byte[]? directoryPlain = null;
@@ -137,7 +152,7 @@ public static class ConfidentialEntityPartitioner
             PortableBinaryVerifier.Verify(template, PortableExecutionProfile.DirectOnly);
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
-            writer.Write("UBCD"u8); writer.Write(0u);
+            writer.Write("UBCD"u8); writer.Write(1u);
             writer.Write((uint)catalog.Count);
             foreach (var entry in catalog)
             {
@@ -157,9 +172,7 @@ public static class ConfidentialEntityPartitioner
                 throw new InvalidDataException("Partition exceeds package size limit.");
             foreach (int i in slots)
             {
-                var instructions = executable.Functions[i].Instructions
-                    .Select(x => (RelocatableInstruction)new FixedRelocatableInstruction(x)).ToArray();
-                byte[] obj = PortableCodeObject.Encode([instructions], link);
+                byte[] obj = ConfidentialEntityLayout.Encode(executable.Functions[i], link);
                 try
                 {
                     byte[] sealedBody = PortableConfidentialProtection.Seal(obj,
@@ -189,7 +202,7 @@ public static class ConfidentialEntityPartitioner
     {
         _ = WithSelectedImage(package, expectedDigest, link, directoryPolicy,
             _ => [new ConfidentialEntitySelection(slot, expectedDeclarationId, entityPolicy)],
-            (_, _, _) => true);
+            (_, _, _, _) => true);
     }
 
     // Trusted host only. Selections are made after verifying the directory,
@@ -198,7 +211,7 @@ public static class ConfidentialEntityPartitioner
         ReadOnlySpan<byte> expectedDigest, ExtensionOpcodeLink link,
         ConfidentialEntityOpenPolicy directoryPolicy,
         Func<IReadOnlyList<ConfidentialCatalogEntry>, IReadOnlyList<ConfidentialEntitySelection>> select,
-        Func<byte[], IReadOnlyList<ConfidentialCatalogEntry>, IReadOnlySet<uint>, T> useImage)
+        Func<byte[], IReadOnlyList<ConfidentialCatalogEntry>, IReadOnlySet<uint>, uint, T> useImage)
     {
         if (expectedDigest.Length != 32 ||
             !CryptographicOperations.FixedTimeEquals(expectedDigest, package.ExportDigest()))
@@ -214,8 +227,10 @@ public static class ConfidentialEntityPartitioner
         try
         {
             var reader = new Reader(plain);
-            if (!reader.Take(4).SequenceEqual("UBCD"u8) || reader.U32() != 0)
+            if (!reader.Take(4).SequenceEqual("UBCD"u8))
                 throw new InvalidDataException("Invalid partition directory.");
+            uint directoryVersion = reader.U32();
+            if (directoryVersion > 1) throw new InvalidDataException("Unsupported directory revision.");
             uint count = reader.U32();
             if (count is < 2 or > 4096)
                 throw new InvalidDataException("Invalid partition catalog count.");
@@ -270,6 +285,7 @@ public static class ConfidentialEntityPartitioner
                     fn.ArgumentTypeIndices.Where((x,j) => !Matches(x,signature.Arguments[j])).Any())
                     throw new InvalidDataException("Partition signature mismatch.");
             }
+            if (directoryVersion == 1) ConfidentialEntityLayout.RequireDirectory(executable, package.ProtectedSlots);
             ConfidentialPartitionCodec.RequireDirectoryMatch(publicManifest, catalog, executable);
             var entries = Array.AsReadOnly(catalog);
             var requests = select(entries).Take(catalog.Length + 1).ToArray();
@@ -288,17 +304,14 @@ public static class ConfidentialEntityPartitioner
                     request.Slot, directoryDigest), request.Policy);
                 try
                 {
-                    var functions = PortableCodeObject.Decode(obj, link);
-                    if (functions.Count != 1 || functions[0].Any(x => x is not FixedRelocatableInstruction))
-                        throw new InvalidDataException("Invalid partition code object.");
-                    restored[(int)request.Slot] = restored[(int)request.Slot] with
-                    { Instructions = functions[0].Cast<FixedRelocatableInstruction>().Select(x => x.Instruction).ToArray() };
+                    restored[(int)request.Slot] = ConfidentialEntityLayout.Restore(restored[(int)request.Slot],
+                        obj, link, directoryVersion);
                 }
                 finally { CryptographicOperations.ZeroMemory(obj); }
             }
             rebuilt = PortableBinaryCodec.Encode(decoded with { Executable = executable with { Functions = restored } });
             PortableBinaryVerifier.Verify(rebuilt, PortableExecutionProfile.DirectOnly);
-            return useImage(rebuilt, entries, selected);
+            return useImage(rebuilt, entries, selected, directoryVersion);
         }
         finally
         {
@@ -311,7 +324,7 @@ public static class ConfidentialEntityPartitioner
     // Called only by trusted lazy admission after the directory and package
     // have been authenticated. Return a fresh verifier image for one body.
     internal static byte[] OpenResidentImage(ConfidentialPartitionedModule package, byte[] directoryImage,
-        uint slot, ExtensionOpcodeLink link, ConfidentialEntityOpenPolicy policy)
+        uint slot, ExtensionOpcodeLink link, ConfidentialEntityOpenPolicy policy, uint directoryVersion)
     {
         var decoded = PortableBinaryCodec.Decode(directoryImage);
         var executable = decoded.Executable!;
@@ -327,12 +340,8 @@ public static class ConfidentialEntityPartitioner
         byte[]? image = null;
         try
         {
-            var functions = PortableCodeObject.Decode(obj, link);
-            if (functions.Count != 1 || functions[0].Any(x => x is not FixedRelocatableInstruction))
-                throw new InvalidDataException("Invalid resident code object.");
             var restored = executable.Functions.ToArray();
-            restored[(int)slot] = stub with { Instructions = functions[0].Cast<FixedRelocatableInstruction>()
-                .Select(x => x.Instruction).ToArray() };
+            restored[(int)slot] = ConfidentialEntityLayout.Restore(stub, obj, link, directoryVersion);
             image = PortableBinaryCodec.Encode(decoded with { Executable = executable with { Functions = restored } });
             PortableBinaryVerifier.Verify(image, PortableExecutionProfile.DirectOnly);
             var result = image;

@@ -178,7 +178,7 @@ public sealed class ConfidentialPartitionSupervisor
             throw new InvalidOperationException("Live authority input and replay are mutually exclusive.");
         var protectedSlots = package.ProtectedSlots.ToHashSet();
         return ConfidentialEntityPartitioner.WithSelectedImage(package, pin, link, directory,
-            _ => Array.Empty<ConfidentialEntitySelection>(), (image, catalog, _) =>
+            _ => Array.Empty<ConfidentialEntitySelection>(), (image, catalog, _, directoryVersion) =>
         {
             var slots = catalog.Select((x, i) => (Id: x.Interface.DeclarationId, Slot: (uint)i))
                 .ToDictionary(x => x.Id, x => x.Slot);
@@ -241,7 +241,7 @@ public sealed class ConfidentialPartitionSupervisor
                 (caller, ordinal, target) => !protectedSlots.Contains(target) ||
                     sites.Contains(new(caller, ordinal, target)),
                 protectedSlots, slot => ConfidentialEntityPartitioner.OpenResidentImage(package, image,
-                    slot, link, entityPolicy(catalog[(int)slot].Interface.DeclarationId)), schedule,
+                    slot, link, entityPolicy(catalog[(int)slot].Interface.DeclarationId), directoryVersion), schedule,
                 externalRevocations is null && replayJournal is null ? null : Poll);
             if (replayJournal is not null && replayCursor != replayJournal.Count)
                 throw new CryptographicException("Replay has unused authority inputs.");
@@ -304,7 +304,7 @@ public sealed class ConfidentialPartitionSupervisor
                 Guid id = catalog[(int)slot].Interface.DeclarationId;
                 return new ConfidentialEntitySelection(slot, id, entityPolicy(id));
             }).ToArray();
-        }, (image, catalog, selected) =>
+        }, (image, catalog, selected, _) =>
         {
             var module = PortableBinaryCodec.Decode(image).Executable!;
             var sites = new HashSet<ConfidentialCallSite>();

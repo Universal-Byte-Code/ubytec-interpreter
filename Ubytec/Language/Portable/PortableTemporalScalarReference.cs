@@ -536,8 +536,9 @@ public static class PortableTemporalScalarReference
                 var plan = BuildPlan(bodyModule, index, bodySites, maxStackCells);
                 if (plan.Runtime.ArgumentCount != plans[index].Runtime.ArgumentCount ||
                     plan.Runtime.Result != plans[index].Runtime.Result ||
-                    !plan.Runtime.Bindings.SequenceEqual(plans[index].Runtime.Bindings))
-                    throw new InvalidDataException("Resident plan differs from directory signature or bindings.");
+                    !plan.Runtime.Bindings.Take(plan.Runtime.ArgumentCount).SequenceEqual(
+                        plans[index].Runtime.Bindings.Take(plans[index].Runtime.ArgumentCount)))
+                    throw new InvalidDataException("Resident plan differs from directory callable signature.");
                 var instance = identity.Load(bodyImage, profile, maxInstructions);
                 residents.Add(index, (plan, instance, 1));
                 return new Frame(plan, arguments) { ResidentInstance = instance };

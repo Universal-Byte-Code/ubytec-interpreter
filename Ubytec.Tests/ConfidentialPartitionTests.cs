@@ -104,6 +104,36 @@ public class ConfidentialPartitionTests
             directSupervisor.InvokeLazy(directSupervisor.Issue(main, [firstGrant, secondGrant])));
         Assert.Throws<InvalidDataException>(() => ConfidentialEntityPartitioner.Compile(source, "vendor", link,
             Policy(directory), _ => Policy(first), sender));
+        var localSource = source.Replace("push 42", "local t_int64 hidden 42\n                    load hidden", StringComparison.Ordinal);
+        var withLocal = ConfidentialEntityPartitioner.Compile(localSource, "vendor", link, Policy(directory),
+            entry => Policy(entry.Name == "A" ? first : second), sender);
+        // Inspect only the directory through the trusted internal verification path.
+        ConfidentialEntityPartitioner.WithSelectedImage(withLocal, withLocal.ExportDigest(), link, Open(directory),
+            _ => Array.Empty<ConfidentialEntitySelection>(), (image, catalog, _, revision) =>
+            {
+                Assert.Equal(1u, revision);
+                var template = PortableBinaryCodec.Decode(image).Executable!;
+                Assert.Empty(template.Functions[2].LocalTypeIndices);
+                Assert.Empty(template.Strings);
+                Assert.Empty(template.Constants);
+                byte[] restored = ConfidentialEntityPartitioner.OpenResidentImage(withLocal, image, 2, link,
+                    Open(second), revision);
+                try
+                {
+                    var actual = PortableBinaryCodec.Decode(restored).Executable!;
+                    Assert.Single(actual.Functions[2].LocalTypeIndices);
+                    Assert.Empty(actual.Functions[1].LocalTypeIndices);
+                    Assert.Equal(template.Types.ToArray(), actual.Types.ToArray());
+                }
+                finally { CryptographicOperations.ZeroMemory(restored); }
+                return true;
+            });
+        var localSupervisor = new ConfidentialPartitionSupervisor(withLocal, withLocal.ExportDigest(), link,
+            Open(directory), id => Open(id == identities["A"] ? first : second));
+        Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+            localSupervisor.InvokeLazy(localSupervisor.Issue(main, [firstGrant, secondGrant])));
+        Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+            localSupervisor.Invoke(localSupervisor.Issue(main, [firstGrant, secondGrant])));
         var requested = new List<Guid>();
         var supervisor = new ConfidentialPartitionSupervisor(package, package.ExportDigest(), link,
             Open(directory), id =>
