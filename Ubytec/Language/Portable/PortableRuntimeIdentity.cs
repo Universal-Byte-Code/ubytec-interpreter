@@ -10,6 +10,12 @@ public readonly record struct PortableRuntimeContextId(Guid Session, ulong Ordin
 public readonly record struct PortableActivationId(PortableRuntimeContextId Context, ulong Ordinal);
 /// <summary>Identity of an owned binding in one invocation; not an address or access capability.</summary>
 public readonly record struct PortableBindingInstanceId(PortableActivationId Activation, uint BindingIndex);
+/// <summary>Dynamic lexical scope identity, distinct from its source region.</summary>
+public readonly record struct PortableScopeInstanceId(PortableActivationId Activation, ulong Ordinal);
+public readonly record struct PortableScopedBindingInstanceId(PortableScopeInstanceId Scope, uint BindingIndex)
+{
+    public PortableActivationId Activation => Scope.Activation;
+}
 /// <summary>Context-local event identity; replay may compare ordinals without the session GUID.</summary>
 public readonly record struct PortableRuntimeEventId(PortableRuntimeContextId Context, ulong Sequence);
 /// <summary>Association between a dynamic event, activation, loaded instance and verified instruction.</summary>
@@ -62,12 +68,14 @@ public sealed class PortableRuntimeIdentity
 
     private sealed record Loaded(uint[] BindingCounts,
         IReadOnlyDictionary<(uint Function, uint Offset), PortableInstructionOccurrence> Sites,
-        PortableElfProvenance? Native = null);
+        PortableElfProvenance? Native = null, bool ManagedSource = false);
     private sealed record Activation(PortableActivationId Id, PortableLoadedInstanceId Instance, uint Function);
     private sealed class Context
     {
         internal ulong LastActivation;
+        internal ulong LastScope;
         internal ulong LastEvent;
+        internal readonly Stack<PortableScopeInstanceId> Scopes = new();
         internal readonly Stack<Activation> Stack = new();
     }
 
@@ -86,12 +94,46 @@ public sealed class PortableRuntimeIdentity
         return id;
     }
 
+    // Internal registration of an already admitted managed source plan.
+    // This is not binary verification, and exposes no instruction sites.
+    internal PortableLoadedInstanceId RegisterManagedSource(uint[] bindingCounts)
+    {
+        if (bindingCounts.Length == 0) throw new ArgumentException("Empty source plan.");
+        var id = new PortableLoadedInstanceId(Session, Next(ref _nextInstance));
+        _instances.Add(id, new Loaded((uint[])bindingCounts.Clone(),
+            new Dictionary<(uint, uint), PortableInstructionOccurrence>(), ManagedSource: true));
+        return id;
+    }
+
+    internal PortableScopeInstanceId EnterScope(PortableActivationId id)
+    {
+        var context = GetContext(id.Context);
+        if (!context.Stack.TryPeek(out var active) || active.Id != id || !Instance(active.Instance).ManagedSource)
+            throw new InvalidOperationException("Scope requires the current managed source activation.");
+        var scope = new PortableScopeInstanceId(id, Next(ref context.LastScope));
+        context.Scopes.Push(scope);
+        return scope;
+    }
+
+    internal void LeaveScope(PortableScopeInstanceId id)
+    {
+        var context = GetContext(id.Activation.Context);
+        if (!context.Stack.TryPeek(out var active) || active.Id != id.Activation ||
+            !context.Scopes.TryPeek(out var scope) || scope != id)
+            throw new InvalidOperationException("Scope is not the current dynamic scope.");
+        context.Scopes.Pop();
+    }
+
+    internal bool IsScopeLive(PortableScopeInstanceId id) =>
+        _contexts.TryGetValue(id.Activation.Context, out var context) && context.Scopes.Contains(id);
+
     /// <summary>Associate a trusted loader's verified ELF bytes with an inactive loaded instance.
     /// Does not inspect process mappings or grant execution authority.</summary>
     public void BindNative(PortableLoadedInstanceId id, PortableElfProvenance map, ReadOnlySpan<byte> elf)
     {
         ArgumentNullException.ThrowIfNull(map);
         Loaded loaded = Instance(id);
+        if (loaded.ManagedSource) throw new InvalidOperationException("Managed source has no native provenance.");
         if (loaded.Native is not null)
             throw new InvalidOperationException("Native artifact already bound.");
         if (_contexts.Values.Any(context => context.Stack.Any(activation => activation.Instance == id)))
@@ -171,6 +213,8 @@ public sealed class PortableRuntimeIdentity
         Context context = GetContext(id.Context);
         if (!context.Stack.TryPeek(out var active) || active.Id != id)
             throw new InvalidOperationException("Activation is not the current invocation.");
+        if (context.Scopes.TryPeek(out var scope) && scope.Activation == id)
+            throw new InvalidOperationException("Activation still owns live scopes.");
         EnsureAvailable(context.LastEvent);
         context.Stack.Pop();
         return new PortableLifecycleEvent(new PortableRuntimeEventId(id.Context, Next(ref context.LastEvent)),
@@ -188,6 +232,8 @@ public sealed class PortableRuntimeIdentity
         Context context = GetContext(id.Context);
         var active = context.Stack.FirstOrDefault(activation => activation.Id == id)
             ?? throw new InvalidOperationException("Activation is not live.");
+        if (Instance(active.Instance).ManagedSource)
+            throw new InvalidOperationException("Managed source binding requires a dynamic scope identity.");
         if (bindingIndex >= Instance(active.Instance).BindingCounts[active.Function])
             throw new ArgumentOutOfRangeException(nameof(bindingIndex));
         return new PortableBindingInstanceId(id, bindingIndex);
@@ -199,6 +245,8 @@ public sealed class PortableRuntimeIdentity
         Context context = GetContext(id.Context);
         if (!context.Stack.TryPeek(out var active) || active.Id != id)
             throw new InvalidOperationException("Activation is not the current invocation.");
+        if (context.Scopes.TryPeek(out var scope) && scope.Activation == id)
+            throw new InvalidOperationException("Activation still owns live scopes.");
         context.Stack.Pop();
     }
 

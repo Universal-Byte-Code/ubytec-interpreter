@@ -7,15 +7,10 @@ using Ubytec.Language.Syntax.TypeSystem;
 using static Ubytec.Language.Operations.CoreOperations;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using SourceFunction = Ubytec.Language.HighLevel.Func;
-using Id = Ubytec.Language.Operations.ManagedEntityInstanceId;
-using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Operations.ManagedEntityInstanceId, Ubytec.Language.Operations.ManagedReferenceProgram.CellValue>;
+using Id = Ubytec.Language.Portable.PortableScopedBindingInstanceId;
+using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.ManagedReferenceProgram.CellValue>;
 
 namespace Ubytec.Language.Operations;
-
-/// <summary>Identity of a declared entity in one dynamic scope instance.
-/// The declaration index is not a storage address; the scope ordinal is never reused.</summary>
-internal readonly record struct ManagedEntityInstanceId(PortableActivationId Activation,
-    ulong ScopeOrdinal, uint BindingIndex);
 
 /// <summary>
 /// Restricted source-level reference executor. It does not admit UBCM, expose
@@ -26,7 +21,7 @@ internal readonly record struct ManagedEntityInstanceId(PortableActivationId Act
 internal sealed class ManagedReferenceProgram
 {
     internal sealed record CellValue(PrimitiveType Type, long Bits);
-    private sealed record Plan(string Name, EntityType Result, FrameBindingLayout.Binding[] Bindings,
+    private sealed record Plan(string Name, uint FunctionIndex, EntityType Result, FrameBindingLayout.Binding[] Bindings,
         EntityType[] Contents, int ArgumentCount, IOpCode[] Body, ManagedControlFlow Flow,
         int[] DeclarationSites, int[][] BindingRegions);
     private readonly Dictionary<string, Plan> plans;
@@ -55,7 +50,7 @@ internal sealed class ManagedReferenceProgram
                 : -1).ToArray();
             int[][] regions = sites.Select(site => site < 0
                 ? new[] { -1 } : flow.Regions(site).ToArray()).ToArray();
-            var plan = new Plan(function.Name, Declared(function.ReturnType), bindings,
+            var plan = new Plan(function.Name, checked((uint)plans.Count), Declared(function.ReturnType), bindings,
                 bindings.Select(binding => Declared(binding.Type)).ToArray(),
                 function.Arguments.Length, body, flow, sites, regions);
             if (!plans.TryAdd(function.Name, plan))
@@ -227,7 +222,13 @@ internal sealed class ManagedReferenceProgram
             throw Invalid("Predicate requires an ordinary boolean or integer.");
     }
 
-    internal CellValue Run(string entry = "Main", int fuel = 100_000, int maxDepth = 128)
+    internal sealed record ObservedResult(CellValue Result, PortableTemporalSnapshot Snapshot,
+        IReadOnlyList<PortablePublishedEvent> Events);
+
+    internal CellValue Run(string entry = "Main", int fuel = 100_000, int maxDepth = 128) =>
+        RunObserved(entry, fuel, maxDepth).Result;
+
+    internal ObservedResult RunObserved(string entry = "Main", int fuel = 100_000, int maxDepth = 128)
     {
         if (fuel <= 0 || maxDepth is <= 0 or > 128)
             throw new ArgumentOutOfRangeException(nameof(fuel));
@@ -235,11 +236,8 @@ internal sealed class ManagedReferenceProgram
         if (plan.ArgumentCount != 0 || plan.Result is not EntityType.Ordinary)
             throw Invalid("Entry requires zero arguments and an ordinary result.");
         var execution = new Execution(this, fuel, maxDepth);
-        return InvokeEntry(execution, plan);
+        return execution.Run(plan);
     }
-
-    private static CellValue InvokeEntry(Execution execution, Plan plan) =>
-        ((Operand.Value)execution.Invoke(plan, [], null)).Content;
 
     private sealed class Frame(PortableActivationId activation, Plan plan)
     {
@@ -248,6 +246,7 @@ internal sealed class ManagedReferenceProgram
         internal readonly Dictionary<Id, EntityAccess> Rights = [];
         internal readonly Dictionary<int, Id> Owned = [];
         internal readonly List<int> Regions = [];
+        internal readonly List<PortableScopeInstanceId> ScopeInstances = [];
         internal Id IdAt(int index) => Owned.TryGetValue(index, out var id)
             ? id : throw Invalid("Binding has no live scope instance.");
         internal EntityAccess Access(Id id) => Rights.GetValueOrDefault(id);
@@ -256,11 +255,11 @@ internal sealed class ManagedReferenceProgram
     private sealed class Execution
     {
         private readonly ManagedReferenceProgram program;
-        private readonly PortableRuntimeContextId context = new(Guid.NewGuid(), 1);
+        private readonly PortableTemporalCoordinator coordinator;
+        private readonly PortableRuntimeContextId context;
+        private readonly PortableLoadedInstanceId loaded;
         private readonly HashSet<Id> live = [];
         private readonly EntityBindingStorage<Id, CellValue> storage;
-        private ulong ordinal;
-        private ulong scopeOrdinal;
         private int fuel;
         private readonly int maxDepth;
         private int depth;
@@ -270,7 +269,32 @@ internal sealed class ManagedReferenceProgram
             this.program = program;
             this.fuel = fuel;
             this.maxDepth = maxDepth;
-            storage = new(live.Contains, value => EntityType.Of(value.Type));
+            // Each charged statement/activation enters at most one new scope.
+            // Reserve enough publication capacity for all exits and termination,
+            // including fuel exhaustion and failure during nested invocation.
+            coordinator = new PortableTemporalCoordinator(maxEvents: checked(8 * fuel + 8), maxContexts: 1);
+            loaded = coordinator.Identity.RegisterManagedSource(program.plans.Values
+                .OrderBy(plan => plan.FunctionIndex).Select(plan => checked((uint)plan.Bindings.Length)).ToArray());
+            context = coordinator.CreateContext();
+            storage = new(id => live.Contains(id) && coordinator.Identity.IsScopeLive(id.Scope),
+                value => EntityType.Of(value.Type));
+        }
+
+        internal ObservedResult Run(Plan plan)
+        {
+            bool aborted = true;
+            CellValue result;
+            try
+            {
+                result = ((Operand.Value)Invoke(plan, [], null)).Content;
+                aborted = false;
+            }
+            finally
+            {
+                coordinator.TerminateSource(context, aborted);
+                coordinator.Identity.Unload(loaded);
+            }
+            return new(result, coordinator.Capture(), coordinator.Events.ToArray());
         }
 
         private void Charge()
@@ -295,17 +319,20 @@ internal sealed class ManagedReferenceProgram
                     live.Remove(id);
                     storage.Retire(id);
                 }
+                coordinator.LeaveSourceScope(frame.ScopeInstances[level]);
+                frame.ScopeInstances.RemoveAt(level);
                 frame.Regions.RemoveAt(level);
             }
             for (int level = common; level < target.Count; level++)
             {
                 int region = target[level];
-                ulong instance = checked(++scopeOrdinal);
+                var instance = coordinator.EnterSourceScope(frame.Activation);
+                frame.ScopeInstances.Add(instance);
                 frame.Regions.Add(region);
                 for (int i = 0; i < frame.Plan.Bindings.Length; i++)
                 {
                     if (frame.Plan.BindingRegions[i][^1] != region) continue;
-                    Id id = new(frame.Activation, instance, checked((uint)i));
+                    Id id = new(instance, checked((uint)i));
                     frame.Owned.Add(i, id);
                     live.Add(id);
                     storage.Declare(id, frame.Plan.Contents[i], frame.Plan.Bindings[i].ReadOnly);
@@ -319,8 +346,9 @@ internal sealed class ManagedReferenceProgram
             Charge();
             if (depth >= maxDepth || arguments.Count != plan.ArgumentCount)
                 throw Invalid("Invocation depth or argument count exceeds the admitted contract.");
-            var frame = new Frame(new PortableActivationId(context, checked(++ordinal)), plan);
+            var frame = new Frame(coordinator.EnterSource(context, loaded, plan.FunctionIndex), plan);
             depth++;
+            bool aborted = true;
             try
             {
                 Transition(frame, [-1]);
@@ -353,6 +381,7 @@ internal sealed class ManagedReferenceProgram
                     Charge();
                     currentPc = pc;
                     Transition(frame, plan.Flow.Regions(pc));
+                    coordinator.AdmitSourceStatement(frame.Activation, pc);
                     IOpCode operation = plan.Body[pc];
                     var edge = plan.Flow[pc];
                     if (edge.Kind == ManagedControlFlow.Kind.Branch)
@@ -402,6 +431,7 @@ internal sealed class ManagedReferenceProgram
                                 (!live.Contains(target.Identity) || target.Identity.Activation == frame.Activation))
                                 throw Invalid("Cannot return a retired or activation-owned designation.");
                             // A returned designation transfers identity, not authority.
+                            aborted = false;
                             return result;
                         }
                         case LOOP or END or NOP:
@@ -415,6 +445,7 @@ internal sealed class ManagedReferenceProgram
             finally
             {
                 Transition(frame, []);
+                coordinator.LeaveSource(frame.Activation, aborted);
                 depth--;
             }
         }

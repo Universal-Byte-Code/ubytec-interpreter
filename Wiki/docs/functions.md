@@ -241,3 +241,16 @@ cannot access retired storage. Visibility requires the owning lexical region and
 an earlier declaration. The managed frontend still requires unique binding names
 within a function; shadowing and portable/native scope lifetime lowering are not
 yet admitted. Existing cell backends retain their previous activation model.
+
+### Temporal integration of the managed source profile
+
+The managed source runner now registers its admitted plans with the temporal
+coordinator's identity domain (distinct from verified binary admission). All
+activation and scope transitions and source statement admissions use the same
+coordinator rounds, semantic ledger, logical clocks and event namespace as
+portable scalar execution. Source statement events identify source plan positions,
+not verified UBCM instruction boundaries or successful completion. Scope identities
+are allocated by the shared coordinator and retired in LIFO order. The source
+bridge currently admits exactly one context; expression evaluation remains
+synchronous between boundaries. A resumable typed execution core, binary encoding,
+parallel preparation and cross-context effects remain to be unified.

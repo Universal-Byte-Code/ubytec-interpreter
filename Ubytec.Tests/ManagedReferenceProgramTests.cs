@@ -213,6 +213,39 @@ public class ManagedReferenceProgramTests
     }
 
     [Fact]
+    public void SourceScopesShareTheTemporalLedgerAndReplayLocalOrder()
+    {
+        var program = Compile("""
+            t_int64 x 0
+            while @x < 2
+                t_int64 inner 42
+                ++x
+            end
+            return @x
+            """);
+        var first = program.RunObserved();
+        var second = program.RunObserved();
+        Assert.Equal(2, first.Result.Bits);
+        Assert.Equal(first.Snapshot.Trace, second.Snapshot.Trace);
+        Assert.Equal(first.Snapshot.Round, second.Snapshot.Round);
+        Assert.NotEqual(first.Events[0].Id.Context.Session, second.Events[0].Id.Context.Session);
+        var enters = first.Events.Where(e => e.Effect?.Kind ==
+            Ubytec.Language.Portable.PortableTemporalEffectKind.ScopeEnter).ToArray();
+        var exits = first.Events.Where(e => e.Effect?.Kind ==
+            Ubytec.Language.Portable.PortableTemporalEffectKind.ScopeLeave).ToArray();
+        Assert.Equal(3, enters.Length);
+        Assert.Equal(3, exits.Length);
+        Assert.Equal(new ulong[] { 1, 2, 3 }, enters.Select(e => e.Effect!.Value));
+        Assert.Equal(new ulong[] { 2, 3, 1 }, exits.Select(e => e.Effect!.Value));
+        Assert.All(first.Events, e => Assert.Equal(Ubytec.Language.Portable.PortableEventDomain.Semantic, e.Domain));
+        Assert.All(first.Events, e => Assert.Null(e.Instruction));
+        Assert.Equal(Ubytec.Language.Portable.PortableTemporalEffectKind.ContextTerminated, first.Events[^1].Effect!.Kind);
+        var local = first.Events.Where(e => e.Id.Context.Ordinal != 0).ToArray();
+        Assert.Equal(Enumerable.Range(1, local.Length).Select(i => (ulong)i), local.Select(e => e.Id.Sequence));
+        Assert.True(local.Zip(local.Skip(1)).All(pair => pair.First.LogicalTime < pair.Second.LogicalTime));
+    }
+
+    [Fact]
     public void InfiniteControlFlowConsumesFuel()
     {
         var program = Compile("loop\nnop\nend");

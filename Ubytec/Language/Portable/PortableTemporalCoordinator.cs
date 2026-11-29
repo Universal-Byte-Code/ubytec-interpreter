@@ -350,6 +350,73 @@ public sealed partial class PortableTemporalCoordinator
 
     internal void TerminateScalar(PortableTurnKey key) => Terminate(key.Context.Ordinal, false);
 
+    // Serial source interpreter bridge. The admitted plan owns expression
+    // evaluation between boundaries; no user callback is exposed and no source
+    // statement is represented as a verified portable instruction occurrence.
+    internal T CommitSourceBoundary<T>(PortableRuntimeContextId context, Func<PortableTurnKey, T> commit)
+    {
+        if (_live.Count != 1 || !_live.Contains(context.Ordinal) || context.Session != Session)
+            throw new InvalidOperationException("Managed source bridge requires one live context.");
+        T result = default!;
+        RunScalarRound(key => key, (key, _) =>
+        {
+            Publication.RequireCapacity();
+            result = commit(key);
+        }, parallel: false);
+        return result;
+    }
+
+    internal PortableActivationId EnterSource(PortableRuntimeContextId context,
+        PortableLoadedInstanceId instance, uint function) =>
+        CommitSourceBoundary(context, key =>
+        {
+            var entry = Identity.EnterObserved(context, instance, function);
+            Publication.Publish(new PortableTemporalEffect(entry.Id, PortableTemporalEffectKind.SourceActivationEnter,
+                key.Round, entry.Activation.Ordinal, [], function));
+            return entry.Activation;
+        });
+
+    internal void LeaveSource(PortableActivationId activation, bool aborted) =>
+        CommitSourceBoundary(activation.Context, key =>
+        {
+            var exit = Identity.CloseObserved(activation, aborted);
+            Publication.Publish(new PortableTemporalEffect(exit.Id, aborted
+                ? PortableTemporalEffectKind.SourceActivationAbort : PortableTemporalEffectKind.SourceActivationLeave,
+                key.Round, activation.Ordinal, [], exit.FunctionIndex));
+            return true;
+        });
+
+    internal PortableScopeInstanceId EnterSourceScope(PortableActivationId activation) =>
+        CommitSourceBoundary(activation.Context, key =>
+        {
+            var scope = Identity.EnterScope(activation);
+            Publish(key.Context.Ordinal, PortableTemporalEffectKind.ScopeEnter, scope.Ordinal, activation.Ordinal);
+            return scope;
+        });
+
+    internal void LeaveSourceScope(PortableScopeInstanceId scope) =>
+        CommitSourceBoundary(scope.Activation.Context, key =>
+        {
+            Identity.LeaveScope(scope);
+            Publish(key.Context.Ordinal, PortableTemporalEffectKind.ScopeLeave, scope.Ordinal, scope.Activation.Ordinal);
+            return true;
+        });
+
+    // Admission of a source statement, NOT proof of its completion.
+    internal void AdmitSourceStatement(PortableActivationId activation, int pc) =>
+        CommitSourceBoundary(activation.Context, key =>
+        {
+            Publish(key.Context.Ordinal, PortableTemporalEffectKind.SourceStatement, checked((ulong)pc), activation.Ordinal);
+            return true;
+        });
+
+    internal void TerminateSource(PortableRuntimeContextId context, bool aborted) =>
+        CommitSourceBoundary(context, key =>
+        {
+            Terminate(key.Context.Ordinal, aborted);
+            return true;
+        });
+
     private PortableRoundState RunCore<T>(Func<PortableTurnKey, T> prepare, Action<PortableTurnKey, T> commit, bool parallel,
         Action<PortableTurnKey, T>? validate = null)
     {
