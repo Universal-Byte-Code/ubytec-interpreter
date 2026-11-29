@@ -254,3 +254,7 @@ are allocated by the shared coordinator and retired in LIFO order. The source
 bridge currently admits exactly one context; expression evaluation remains
 synchronous between boundaries. A resumable typed execution core, binary encoding,
 parallel preparation and cross-context effects remain to be unified.
+
+Expression evaluation now has an explicit continuation with an operand stack,
+pending operations and a call request/result boundary. The synchronous adapter
+uses the same continuation; no expression evaluation semantics are duplicated.

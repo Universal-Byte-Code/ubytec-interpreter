@@ -62,82 +62,171 @@ internal sealed class EntityEvaluation<TIdentity, TValue>(
     internal EntityOperand<TIdentity, TValue> Store(EntityOperand<TIdentity, TValue> target,
         EntityOperand<TIdentity, TValue> value) => write(Target(target), value);
 
-    internal EntityOperand<TIdentity, TValue> Evaluate(ScalarExpressionFragment node)
+    internal sealed record CallRequest(string Function, IReadOnlyList<EntityOperand<TIdentity, TValue>> Arguments);
+
+    /// <summary>Explicit expression continuation. No host call stack is retained
+    /// while an invocation is pending. Resume supplies exactly one result.</summary>
+    internal sealed class Continuation
     {
-        // Type resolution is pure and completes before any runtime effects.
-        _ = types?.Infer(node);
-        return EvaluateCore(node);
+        private readonly Stack<Action> work = new();
+        private readonly Stack<EntityOperand<TIdentity, TValue>> values = new();
+        internal CallRequest? PendingCall { get; private set; }
+        internal bool Complete => work.Count == 0 && PendingCall is null;
+        internal EntityOperand<TIdentity, TValue> Result =>
+            Complete && values.Count == 1 ? values.Peek() : throw Invalid("Expression is not complete.");
+        internal void Push(Action action) => work.Push(action);
+        internal void Put(EntityOperand<TIdentity, TValue> value) => values.Push(value);
+        internal EntityOperand<TIdentity, TValue> Take() => values.Pop();
+        internal void Request(string function, int arity)
+        {
+            var arguments = new EntityOperand<TIdentity, TValue>[arity];
+            for (int i = arity - 1; i >= 0; i--) arguments[i] = Take();
+            PendingCall = new(function, Array.AsReadOnly(arguments));
+        }
+        internal void Advance()
+        {
+            if (PendingCall is not null) throw Invalid("Expression awaits a call result.");
+            while (PendingCall is null && work.TryPop(out var action)) action();
+        }
+        internal void Resume(EntityOperand<TIdentity, TValue> result)
+        {
+            if (PendingCall is null) throw Invalid("Expression has no pending call.");
+            ArgumentNullException.ThrowIfNull(result);
+            PendingCall = null;
+            Put(result);
+        }
     }
 
-    private EntityOperand<TIdentity, TValue> EvaluateCore(ScalarExpressionFragment node)
+    internal Continuation Begin(ScalarExpressionFragment node)
     {
-        // Old source-fragment leaf format is supported only as a projection.
+        _ = types?.Infer(node);
+        var continuation = new Continuation();
+        continuation.Push(() => Schedule(node, continuation));
+        return continuation;
+    }
+
+    // Synchronous adapter for clients that do not require resumable calls.
+    internal EntityOperand<TIdentity, TValue> Evaluate(ScalarExpressionFragment node)
+    {
+        var continuation = Begin(node);
+        while (!continuation.Complete)
+        {
+            continuation.Advance();
+            if (continuation.PendingCall is { } request)
+                continuation.Resume((call ?? throw Invalid("Missing callable resolver."))(
+                    request.Function, request.Arguments));
+        }
+        return continuation.Result;
+    }
+
+    private void Schedule(ScalarExpressionFragment node, Continuation state)
+    {
+        void Child(int index) => state.Push(() => Schedule(node.Operands[index], state));
+        void PutValue(TValue value) => state.Put(new EntityOperand<TIdentity, TValue>.Value(value));
         if (EntityDesignation.TryRoot(node, out string name, out bool evaluated))
         {
             var designation = new EntityOperand<TIdentity, TValue>.Designation(resolve(name));
-            return evaluated ? Load(designation) : designation;
+            state.Put(evaluated ? Load(designation) : designation);
+            return;
         }
         switch (node.Operator)
         {
             case "value" when node.Value is { } text && node.Operands.Length == 0:
-                return new EntityOperand<TIdentity, TValue>.Value(literal(text));
+                PutValue(literal(text));
+                return;
             case "evaluate" when node.Operands.Length == 1:
-                return Load(EvaluateCore(node.Operands[0]));
+                state.Push(() => state.Put(Load(state.Take())));
+                Child(0);
+                return;
             case "member" when node.Operands.Length == 1 && node.Value is { } field:
-                return new EntityOperand<TIdentity, TValue>.Designation(
-                    (member ?? throw Invalid("Missing member resolver."))(Target(EvaluateCore(node.Operands[0])), field));
+                state.Push(() => state.Put(new EntityOperand<TIdentity, TValue>.Designation(
+                    (member ?? throw Invalid("Missing member resolver."))(Target(state.Take()), field))));
+                Child(0);
+                return;
             case "index" when node.Operands.Length == 2:
-                return new EntityOperand<TIdentity, TValue>.Designation(
-                    (index ?? throw Invalid("Missing index resolver."))(Target(EvaluateCore(node.Operands[0])),
-                        EvaluateCore(node.Operands[1])));
+                state.Push(() =>
+                {
+                    var target = Target(state.Take());
+                    state.Push(() => state.Put(new EntityOperand<TIdentity, TValue>.Designation(
+                        (index ?? throw Invalid("Missing index resolver."))(target, state.Take()))));
+                    Child(1);
+                });
+                Child(0);
+                return;
             case "call" when node.Value is { } function:
-                return (call ?? throw Invalid("Missing callable resolver."))(function,
-                    node.Operands.Select(EvaluateCore).ToArray());
+                state.Push(() => state.Request(function, node.Operands.Length));
+                for (int i = node.Operands.Length - 1; i >= 0; i--) Child(i);
+                return;
             case "=" when node.Operands.Length == 2:
-            {
-                // Prepare the designation once before evaluating the right side.
-                var target = Target(EvaluateCore(node.Operands[0]));
-                return write(target, EvaluateCore(node.Operands[1]));
-            }
+                state.Push(() =>
+                {
+                    var target = Target(state.Take());
+                    state.Push(() => state.Put(write(target, state.Take())));
+                    Child(1);
+                });
+                Child(0);
+                return;
             case "==" or "!=" when node.Operands.Length == 2:
-            {
-                var left = EvaluateCore(node.Operands[0]);
-                var right = EvaluateCore(node.Operands[1]);
-                bool same = EntityOperandContract.Compare(left.Kind, right.Kind) == EntityOperandKind.Designation
-                    ? sameIdentity(Target(left), Target(right))
-                    : equalValues(((EntityOperand<TIdentity, TValue>.Value)left).Content,
-                        ((EntityOperand<TIdentity, TValue>.Value)right).Content);
-                return new EntityOperand<TIdentity, TValue>.Value(boolean(same == (node.Operator == "==")));
-            }
+                state.Push(() =>
+                {
+                    var right = state.Take();
+                    var left = state.Take();
+                    bool same = EntityOperandContract.Compare(left.Kind, right.Kind) == EntityOperandKind.Designation
+                        ? sameIdentity(Target(left), Target(right))
+                        : equalValues(Ordinary(left), Ordinary(right));
+                    PutValue(boolean(same == (node.Operator == "==")));
+                });
+                Child(1);
+                Child(0);
+                return;
             case "pre++" or "pre--" or "post++" or "post--" when node.Operands.Length == 1:
-            {
-                var target = Target(EvaluateCore(node.Operands[0]));
-                var previous = read(target);
-                var result = new EntityOperand<TIdentity, TValue>.Value(
-                    (unary ?? throw Invalid("Missing unary operation."))(node.Operator, Ordinary(previous)));
-                var stored = write(target, result);
-                return node.Operator.StartsWith("post", StringComparison.Ordinal) ? previous : stored;
-            }
+                state.Push(() =>
+                {
+                    var target = Target(state.Take());
+                    var previous = read(target);
+                    var result = new EntityOperand<TIdentity, TValue>.Value(
+                        (unary ?? throw Invalid("Missing unary operation."))(node.Operator, Ordinary(previous)));
+                    var stored = write(target, result);
+                    state.Put(node.Operator.StartsWith("post", StringComparison.Ordinal) ? previous : stored);
+                });
+                Child(0);
+                return;
             case "positive" or "negative" when node.Operands.Length == 1:
-                return new EntityOperand<TIdentity, TValue>.Value(
-                    (unary ?? throw Invalid("Missing unary operation."))(node.Operator, Ordinary(EvaluateCore(node.Operands[0]))));
+                state.Push(() => PutValue((unary ?? throw Invalid("Missing unary operation."))(
+                    node.Operator, Ordinary(state.Take()))));
+                Child(0);
+                return;
             case "!" when node.Operands.Length == 1:
-                return new EntityOperand<TIdentity, TValue>.Value(boolean(
-                    !(truth ?? throw Invalid("Missing truth operation."))(Ordinary(EvaluateCore(node.Operands[0])))));
+                state.Push(() => PutValue(boolean(
+                    !(truth ?? throw Invalid("Missing truth operation."))(Ordinary(state.Take())))));
+                Child(0);
+                return;
             case "&&" or "||" when node.Operands.Length == 2:
-            {
-                var predicate = truth ?? throw Invalid("Missing truth operation.");
-                bool first = predicate(Ordinary(EvaluateCore(node.Operands[0])));
-                bool result = node.Operator == "&&"
-                    ? first && predicate(Ordinary(EvaluateCore(node.Operands[1])))
-                    : first || predicate(Ordinary(EvaluateCore(node.Operands[1])));
-                return new EntityOperand<TIdentity, TValue>.Value(boolean(result));
-            }
+                state.Push(() =>
+                {
+                    var predicate = truth ?? throw Invalid("Missing truth operation.");
+                    bool first = predicate(Ordinary(state.Take()));
+                    if (node.Operator == "&&" ? !first : first)
+                        PutValue(boolean(first));
+                    else
+                    {
+                        state.Push(() => PutValue(boolean(predicate(Ordinary(state.Take())))));
+                        Child(1);
+                    }
+                });
+                Child(0);
+                return;
             case "+" or "-" or "*" or "/" or "%" or "^" or "&" or "<<" or "<<<" or ">>" or ">>>" or
                 "<" or "<=" or ">" or ">=" when node.Operands.Length == 2:
-                return new EntityOperand<TIdentity, TValue>.Value(
-                    (binary ?? throw Invalid("Missing binary operation."))(node.Operator,
-                        Ordinary(EvaluateCore(node.Operands[0])), Ordinary(EvaluateCore(node.Operands[1]))));
+                state.Push(() =>
+                {
+                    var left = Ordinary(state.Take());
+                    state.Push(() => PutValue((binary ?? throw Invalid("Missing binary operation."))(
+                        node.Operator, left, Ordinary(state.Take()))));
+                    Child(1);
+                });
+                Child(0);
+                return;
             default:
                 throw Invalid($"Operator '{node.Operator}' has no reference evaluation contract.");
         }
