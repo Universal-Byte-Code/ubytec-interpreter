@@ -15,7 +15,7 @@ internal static class ScalarExpressions
 {
     // TextMate may split an operator or @ reference into multiple scopes.
     // Rejoin the original adjacent token text, preserving columns and source provenance.
-    private static readonly Regex Lexeme = new(@"\G\s*(?<value>@\s*[A-Za-z_]\w*|" + ScalarLiterals.IntegerPattern + "|" + ScalarLiterals.CharacterPattern + @"|[A-Za-z_]\w*|<<<|>>>|<<|>>|==|!=|<=|>=|&&|\|\||\+\+|--|[(),.\[\]+*/%&!<>=^-])",
+    private static readonly Regex Lexeme = new(@"\G\s*(?<value>" + ScalarLiterals.IntegerPattern + "|" + ScalarLiterals.CharacterPattern + @"|[A-Za-z_]\w*|<<<|>>>|<<|>>|==|!=|<=|>=|&&|\|\||\+\+|--|[(),.@\[\]+*/%&!<>=^-])",
         RegexOptions.CultureInvariant);
     private readonly record struct Part(string Text, int Start, int End);
 
@@ -96,7 +96,7 @@ internal static class ScalarExpressions
             if (!match.Success || match.Index != position)
                 throw Invalid($"Unsupported scalar expression near '{text[position..]}'.");
             var value = match.Groups["value"];
-            parts.Add(new(value.Value.StartsWith('@') ? value.Value.Replace(" ", "").Replace("\t", "") : value.Value,
+            parts.Add(new(value.Value,
                 value.Index, value.Index + value.Length));
             position += match.Length;
             if (parts.Count > 512) throw Invalid("Scalar expression exceeds 512 lexical parts.");
@@ -120,6 +120,12 @@ internal static class ScalarExpressions
                 if (Peek() != ")") throw Invalid("Unclosed expression group.");
                 cursor++;
             }
+            else if (first == "@")
+            {
+                // Member/index selectors bind tighter than evaluation, which
+                // binds tighter than postfix mutation and arithmetic.
+                left = Node("evaluate", null, start, Read(11, depth + 1));
+            }
             else if (first is "+" or "-" or "!" or "++" or "--")
             {
                 var operand = Read(10, depth + 1);
@@ -129,7 +135,7 @@ internal static class ScalarExpressions
                     ? Node("value", "-" + v, start)
                     : Node(first switch { "+" => "positive", "-" => "negative", "++" => "pre++", "--" => "pre--", _ => "!" }, null, start, operand);
             }
-            else if (first.StartsWith('@') || ScalarLiterals.IsBoolean(first) ||
+            else if (ScalarLiterals.IsBoolean(first) ||
                 ScalarLiterals.IsInteger(first) || ScalarLiterals.IsCharacter(first))
             {
                 left = Node("value", first, start);
@@ -182,6 +188,7 @@ internal static class ScalarExpressions
                 }
                 if (Peek() is "++" or "--")
                 {
+                    if (minimum > 10) break;
                     string postfix = parts[cursor++].Text;
                     left = Node("post" + postfix, null, start, left);
                     continue;
@@ -198,7 +205,7 @@ internal static class ScalarExpressions
         if (cursor != parts.Count) throw Invalid($"Unexpected scalar operator '{Peek()}'.");
         void ValidateLiterals(ScalarExpressionFragment node)
         {
-            if (node.Operator == "value" && node.Value is { } value && !value.StartsWith('@'))
+            if (node.Operator == "value" && node.Value is { } value)
                 _ = ScalarLiterals.Cell(value);
             foreach (var child in node.Operands) ValidateLiterals(child);
         }
@@ -224,11 +231,24 @@ internal static class ScalarExpressions
             return [new DisjunctionExpressionFragment(
                 [ConditionFragments(node.Operands[0]), ConditionFragments(node.Operands[1])]) { Tokens = node.Tokens }];
         if (node.Operator is "==" or "!=" or "<" or "<=" or ">" or ">=" &&
-            node.Operands.All(x => x.Operator == "value" && x.Value is { } value &&
-                ScalarLiterals.ExplicitIntegerType(value) is null))
-            return [new ConditionExpressionFragment(node.Operands[0].Value, node.Operator, node.Operands[1].Value)
+            node.Operands.Length == 2 &&
+            LegacyConditionOperand(node.Operands[0]) is { } left &&
+            LegacyConditionOperand(node.Operands[1]) is { } right)
+            return [new ConditionExpressionFragment(left, node.Operator, right)
                 { Tokens = node.Tokens }];
         return [node];
+    }
+
+    // Existing optimized simple condition IR has a narrower scalar contract.
+    // Project only direct evaluation of a named binding, never indirect evaluation.
+    private static string? LegacyConditionOperand(ScalarExpressionFragment node)
+    {
+        if (node.Operator == "value" && node.Value is { } value &&
+            ScalarLiterals.ExplicitIntegerType(value) is null) return value;
+        if (node.Operator == "evaluate" && node.Operands.Length == 1 &&
+            node.Operands[0] is { Operator: "symbol", Value: { } name })
+            return "@" + name;
+        return null;
     }
 
     internal static IEnumerable<string> References(ScalarExpressionFragment node)
@@ -391,6 +411,8 @@ internal static class ScalarExpressions
                 push(unchecked((ulong)FunctionCode.InitialValue(new UType(PrimitiveType.Int64), v)));
                 return;
             }
+            if (node.Operator == "evaluate")
+                throw Invalid("Evaluation requires a designation-valued operand; indirect reference execution is not supported by the scalar backend.");
             if (node.Operator is "member" or "index" or "symbol")
                 throw Invalid("Unsupported designation path.");
             if (node.Operator == "call")

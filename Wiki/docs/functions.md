@@ -51,9 +51,14 @@ may fall through.
 
 A symbol names an entity, not its storage address. Member and index selectors
 compose a designation: `buffer.items[2]` designates a component of a binding.
-The `@` prefix requests evaluation of the complete selected path:
+The unary `@` operator requests evaluation of the complete selected path:
 `@buffer.items[2]` reads that component's value. Evaluation does not imply
-conversion to an address or to an eight-byte integer. The currently executable
+conversion to an address or to an eight-byte integer. The parser represents
+evaluation as its own node, including grouped and repeated evaluation
+(`@(x.items[2])`, `@@ref`). Selectors bind before evaluation, so
+`@x.items[2]` means `@(x.items[2])`. Repeated evaluation requires a
+designation-valued intermediate; the scalar backend rejects it rather than
+silently treating an integer as a reference. The currently executable
 expression subset produces integer cells; a bare designation is not implicitly
 read as an integer and aggregate values are not yet executable as a whole.
 

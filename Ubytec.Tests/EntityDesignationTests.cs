@@ -12,6 +12,20 @@ public class EntityDesignationTests
     private static ScalarExpressionFragment Parse(string source) =>
         ScalarExpressions.Parse([new SyntaxToken(source, 1, 0, source.Length, [])]);
 
+    [Fact]
+    public void EvaluationIsAComposableOperator()
+    {
+        var expression = Parse("@@buffer.items[Next()]");
+        Assert.Equal("evaluate", expression.Operator);
+        Assert.Equal("evaluate", expression.Operands[0].Operator);
+        Assert.Equal("index", expression.Operands[0].Operands[0].Operator);
+        Assert.Equal("evaluate", Parse("@(buffer.items[1])").Operator);
+        Assert.Equal("post++", Parse("@buffer++").Operator);
+        Assert.Equal("evaluate", Parse("@buffer++").Operands[0].Operator);
+        Assert.Throws<SyntaxException>(() => ScalarExpressions.EmitValue(Parse("@@x"), null,
+            _ => PrimitiveType.Int64, _ => { }, _ => { }, _ => { }, _ => { }));
+    }
+
     [Theory]
     [InlineData("buffer", false)]
     [InlineData("@buffer", true)]

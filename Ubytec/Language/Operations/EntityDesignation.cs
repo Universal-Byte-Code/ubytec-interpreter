@@ -31,9 +31,15 @@ internal sealed record EntityDesignation(string RootName, ScalarExpressionFragme
             designation = new(name, node with { Operator = "symbol", Value = name }, evaluated);
             return true;
         }
+        if (node.Operator == "evaluate" && node.Operands.Length == 1 &&
+            TryResolve(node.Operands[0], out var operand) && !operand.Evaluated)
+        {
+            designation = operand with { Evaluated = true };
+            return true;
+        }
         if ((node.Operator == "member" && node.Operands.Length == 1 ||
              node.Operator == "index" && node.Operands.Length == 2) &&
-            TryResolve(node.Operands[0], out var parent))
+            TryResolve(node.Operands[0], out var parent) && !parent.Evaluated)
         {
             designation = new(parent.RootName,
                 node with { Operands = [parent.Path, .. node.Operands.Skip(1)] }, parent.Evaluated);
