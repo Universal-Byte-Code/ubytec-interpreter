@@ -11,7 +11,7 @@ namespace Ubytec.Language.Portable;
 /// The private layout is a type byte and eight little-endian payload bytes.
 /// It is neither a guest address space nor a portable binary format.
 /// Individual operand reads still materialize temporary managed objects.</summary>
-internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, IDisposable
+internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, IReadOnlyList<Operand>, IDisposable
 {
     private const int Width = 9;
     private readonly ConfidentialPlaintextBuffer bytes;

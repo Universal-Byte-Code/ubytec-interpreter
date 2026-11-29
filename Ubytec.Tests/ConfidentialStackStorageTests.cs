@@ -8,7 +8,7 @@ namespace Ubytec.Tests;
 
 public class ConfidentialStackStorageTests
 {
-    private sealed class Frame() : RuntimeFrame<int, Operand>(0, Array.Empty<Operand>());
+    private sealed class Frame(IReadOnlyList<Operand>? args = null) : RuntimeFrame<int, Operand>(0, args ?? Array.Empty<Operand>());
 
     [Fact]
     public void CommittedStackPreservesTypesAndSnapshotIndependence()
@@ -85,5 +85,49 @@ public class ConfidentialStackStorageTests
         scratch.Clear();
         Assert.Empty(scratch);
         Assert.Equal(new ulong[] { 1, 2, 3, 3 }, live.Select(RuntimeCellOperand.Bits).ToArray());
+    }
+
+    [Fact]
+    public void PendingTransferSeparatesArgumentsFromReturnAndRejectsAliasing()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        var input = new[] { RuntimeCellOperand.Raw(17), RuntimeCellOperand.Typed(PrimitiveType.Int16, 42) };
+        using var transfer = new ConfidentialStackStorage(2, ConfidentialPlaintextMemory.Guarded);
+        var frame = new Frame(input);
+        frame.AttachTransferBacking(transfer);
+        Assert.Same(transfer, frame.Arguments);
+        input[0] = RuntimeCellOperand.Raw(99);
+        Assert.Equal(17UL, RuntimeCellOperand.Bits(frame.Arguments![0]));
+        Assert.Null(frame.Returned);
+        Assert.Throws<InvalidOperationException>(() => frame.AttachStackBacking(transfer));
+        var activation = new PortableActivationId(new PortableRuntimeContextId(Guid.NewGuid(), 1), 1);
+        frame.Activation = activation;
+        frame.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1), _ => new(activation, 1), (_, _) => { });
+        frame.CompleteEntry();
+        Assert.Null(frame.Arguments);
+        Assert.Empty(transfer);
+        Assert.Null(frame.Returned);
+        frame.RequestReturn(RuntimeCellOperand.Typed(PrimitiveType.Int64, 59));
+        Assert.True(frame.Returning);
+        Assert.Equal(59UL, RuntimeCellOperand.Bits(frame.Returned!));
+        Assert.Equal(59UL, RuntimeCellOperand.Bits(Assert.Single(transfer)));
+        Assert.Throws<InvalidOperationException>(() => frame.RequestReturn(null));
+    }
+
+    [Fact]
+    public void GuardedVoidReturnLeavesTransferEmpty()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        using var transfer = new ConfidentialStackStorage(1, ConfidentialPlaintextMemory.Guarded);
+        var frame = new Frame();
+        frame.AttachTransferBacking(transfer);
+        var activation = new PortableActivationId(new PortableRuntimeContextId(Guid.NewGuid(), 1), 1);
+        frame.Activation = activation;
+        frame.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1), _ => new(activation, 1), (_, _) => { });
+        frame.CompleteEntry();
+        frame.RequestReturn(null);
+        Assert.True(frame.Returning);
+        Assert.Null(frame.Returned);
+        Assert.Empty(transfer);
     }
 }

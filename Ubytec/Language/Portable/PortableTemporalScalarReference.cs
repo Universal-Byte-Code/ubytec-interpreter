@@ -39,6 +39,14 @@ public static class PortableTemporalScalarReference
         private BindingBank.Update? pendingOverlay;
         internal ConfidentialStackStorage? NativeStack;
         private ConfidentialStackStorage? nativeStackScratch;
+        private ConfidentialStackStorage? nativeTransfer;
+
+        internal void ProtectPendingTransfer()
+        {
+            if (Plan.ResidentCode is not { } resident) return;
+            nativeTransfer = new ConfidentialStackStorage(Math.Max(1, Plan.Runtime.ArgumentCount), resident.Memory);
+            AttachTransferBacking(nativeTransfer);
+        }
         internal uint?[] Slots = new uint?[plan.CallableSlots];
         internal int? Reenter;
 
@@ -106,6 +114,8 @@ public static class PortableTemporalScalarReference
         {
             // Whole-buffer disposal also erases failed/abandoned preparation,
             // without attempting to publish it or depend on its version.
+            nativeTransfer?.Dispose();
+            nativeTransfer = null;
             nativeOverlay?.Dispose();
             nativeOverlay = null;
             pendingOverlay = null;
@@ -578,15 +588,27 @@ public static class PortableTemporalScalarReference
         // Prepare uses directory signatures and immutable call permissions.
         var residents = new Dictionary<uint, (Plan Plan, PortableLoadedInstanceId Instance, int Count)>();
         var nativeFrames = new HashSet<Frame>();
+        Frame NewFrame(Plan plan, IReadOnlyList<Operand> arguments, PortableLoadedInstanceId? instance = null)
+        {
+            var frame = new Frame(plan, arguments) { ResidentInstance = instance };
+            if (plan.ResidentCode is not null)
+            {
+                // Track before the frame becomes visible or acquires native
+                // argument storage; failed admission shares session cleanup.
+                nativeFrames.Add(frame);
+                frame.ProtectPendingTransfer();
+            }
+            return frame;
+        }
         Frame CreateFrame(uint index, IReadOnlyList<Operand> arguments)
         {
-            if (lazySlots?.Contains(index) != true) return new Frame(plans[index], arguments);
+            if (lazySlots?.Contains(index) != true) return NewFrame(plans[index], arguments);
             if (revocations?.BlocksActivation(index, coordinator.Round, residents.ContainsKey(index)) == true)
                 throw new System.Security.Cryptography.CryptographicException("Confidential admission revoked.");
             if (residents.TryGetValue(index, out var live))
             {
                 residents[index] = (live.Plan, live.Instance, checked(live.Count + 1));
-                return new Frame(live.Plan, arguments) { ResidentInstance = live.Instance };
+                return NewFrame(live.Plan, arguments, live.Instance);
             }
             var opened = openResident!(index);
             byte[] bodyImage = opened.Image;
@@ -610,7 +632,7 @@ public static class PortableTemporalScalarReference
                 var instance = identity.Load(bodyImage, profile, maxInstructions);
                 residents.Add(index, (plan, instance, 1));
                 transferred = true;
-                return new Frame(plan, arguments) { ResidentInstance = instance };
+                return NewFrame(plan, arguments, instance);
             }
             finally
             {
@@ -711,9 +733,7 @@ public static class PortableTemporalScalarReference
                     {
                         var entry = identity.EnterObserved(key.Context, frame.ResidentInstance ?? loaded, frame.Plan.Runtime.FunctionIndex);
                         frame.Activation = entry.Activation;
-                        // Track before allocation so failed admission also erases
-                        // every successfully allocated native frame in finally.
-                        if (frame.Plan.ResidentCode is not null) nativeFrames.Add(frame);
+                        // Guarded frames are tracked already, even before Enter.
                         frame.AdmitBindings(maxStackCells);
                         publication.PublishScalar(entry, data);
                     },

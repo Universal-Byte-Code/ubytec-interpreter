@@ -27,9 +27,9 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
         IRuntimeStackBacking<TOperand>? scratch = null)
     {
         ArgumentNullException.ThrowIfNull(backing);
-        if (stackBacking is not null || Stack.Count != 0 || backing.Count != 0)
+        if (stackBacking is not null || Stack.Count != 0 || backing.Count != 0 || ReferenceEquals(backing, transferBacking))
             throw new InvalidOperationException("Stack backing requires a fresh empty activation.");
-        if (scratch is not null && (ReferenceEquals(backing, scratch) || scratch.Count != 0))
+        if (scratch is not null && (ReferenceEquals(backing, scratch) || ReferenceEquals(scratch, transferBacking) || scratch.Count != 0))
             throw new InvalidOperationException("Scratch must be empty and independent.");
         stackBacking = backing;
         stackScratch = scratch;
@@ -54,12 +54,30 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
     internal IReadOnlyList<TOperand>? Arguments { get; private set; } =
         Array.AsReadOnly(arguments.ToArray());
     internal bool Returning { get; private set; }
-    internal TOperand? Returned { get; private set; }
+    private TOperand? returned;
+    private IRuntimeStackBacking<TOperand>? transferBacking;
+    internal TOperand? Returned => transferBacking is null ? returned :
+        Returning && transferBacking.Count != 0 ? transferBacking[0] : null;
+
+    // The adapter owns this backing. Only pending arguments or a pending
+    // return occupy it, never both; entry clears the argument payload.
+    internal void AttachTransferBacking(IRuntimeStackBacking<TOperand> backing)
+    {
+        ArgumentNullException.ThrowIfNull(backing);
+        if (Activation is not null || Arguments is null || transferBacking is not null ||
+            backing.Count != 0 || ReferenceEquals(backing, stackBacking) || ReferenceEquals(backing, stackScratch) ||
+            backing is not IReadOnlyList<TOperand> readOnly)
+            throw new InvalidOperationException("Transfer backing requires a fresh pending activation.");
+        backing.Replace(Arguments);
+        transferBacking = backing;
+        Arguments = readOnly;
+    }
 
     internal void CompleteEntry()
     {
         if (Activation is null || Arguments is null || ScopeStack.Count == 0)
             throw new InvalidOperationException("Activation root has not been admitted or entry already completed.");
+        transferBacking?.Clear();
         Arguments = null;
     }
 
@@ -102,7 +120,12 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
     {
         if (Activation is null || Arguments is not null || Returning || ReturnContinuation.IsSuspended)
             throw new InvalidOperationException("Activation cannot return in its current state.");
-        Returned = result;
+        if (transferBacking is null) returned = result;
+        else
+        {
+            if (transferBacking.Count != 0) throw new InvalidOperationException("Pending transfer was not erased.");
+            if (result is not null) transferBacking.Append(result);
+        }
         Returning = true;
     }
 }
