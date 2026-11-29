@@ -82,9 +82,12 @@ public static partial class HighLevelParser
 
     private Guid ResolveType(string name)
     {
-        if (LexicalLookup.TryResolve(_types.Select(scope =>
-            (IReadOnlyDictionary<string, (string Kind, Guid Id)>)scope.Declarations), name, out var declaration))
-            return declaration.Id;
+        if (LexicalLookup.TryResolveOwned(_types,
+            scope => (IReadOnlyDictionary<string, (string Kind, Guid Id)>)scope.Declarations,
+            name, out var resolved) &&
+            ContextualAccess.Allows(ContextAccessRule.LexicalDeclaration,
+                new(InLexicalOwner: _types.Contains(resolved.Owner))))
+            return resolved.Target.Id;
         throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD06A, $"Unknown nominal type '{name}' in the current lexical context.");
     }
 

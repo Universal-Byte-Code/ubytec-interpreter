@@ -3,6 +3,9 @@ namespace Ubytec.Language.Syntax.Scopes;
 /// <summary>Lookup outcome. Ambiguity is distinct from absence and never returns a candidate.</summary>
 internal enum SymbolResolutionStatus { Missing, Found, Ambiguous }
 
+/// <summary>Identity and declaring owner of a selected symbol. Not an access grant.</summary>
+internal readonly record struct OwnedSymbol<TOwner, T>(TOwner Owner, T Target);
+
 /// <summary>Shared name lookup mechanics. Callers select owner visibility, name comparers,
 /// identity representation, and resolution policy. No operation grants authority.</summary>
 internal static class LexicalLookup
@@ -26,6 +29,22 @@ internal static class LexicalLookup
             if (TryResolveExact(owner, name, out target))
                 return true;
         target = default!;
+        return false;
+    }
+
+    /// <summary>Nearest owner lookup retaining declaration provenance. Selection does not
+    /// evaluate access; a denied selected declaration must not fall back to an ancestor.</summary>
+    internal static bool TryResolveOwned<TOwner, T>(
+        IEnumerable<TOwner> owners, Func<TOwner, IReadOnlyDictionary<string, T>> symbols,
+        string name, out OwnedSymbol<TOwner, T> result)
+    {
+        foreach (var owner in owners)
+            if (TryResolveExact(symbols(owner), name, out var target))
+            {
+                result = new(owner, target);
+                return true;
+            }
+        result = default;
         return false;
     }
 

@@ -61,9 +61,13 @@ namespace Ubytec.Language.Syntax.Scopes
         /// <summary>Resolves a callable from the innermost enclosing scope.</summary>
         public Ubytec.Language.Operations.CallableBinding ResolveCallable(string name)
         {
-            if (LexicalLookup.TryResolve(All.Select(scope =>
-                (IReadOnlyDictionary<string, Ubytec.Language.Operations.CallableBinding>)scope.Callables), name, out var binding))
-                return binding;
+            var visible = All;
+            if (LexicalLookup.TryResolveOwned(visible,
+                scope => (IReadOnlyDictionary<string, Ubytec.Language.Operations.CallableBinding>)scope.Callables,
+                name, out var resolved) &&
+                ContextualAccess.Allows(ContextAccessRule.LexicalDeclaration,
+                    new(InLexicalOwner: visible.Contains(resolved.Owner))))
+                return resolved.Target;
             throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD067, $"Unknown function '{name}'.");
         }
 
@@ -72,12 +76,18 @@ namespace Ubytec.Language.Syntax.Scopes
         {
             var frame = CurrentFrame
                 ?? throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD068, "Named LOAD/STORE requires a function frame.");
-            if (LexicalLookup.TryResolveExact(frame.Symbols, name, out var binding)) return binding;
-            // A lexical ancestor is not the current activation. Detect this
-            // separately rather than treating its storage as an ordinary symbol.
-            if (All.SkipWhile(scope => scope != frame).Skip(1).Any(scope => scope.Symbols.ContainsKey(name)))
+            // The declaration can be found in an enclosing frame without permitting
+            // capture. Only the selected current frame owns the supported storage.
+            if (LexicalLookup.TryResolveOwned(All.SkipWhile(scope => scope != frame),
+                scope => (IReadOnlyDictionary<string, Ubytec.Language.Operations.StackBinding>)scope.Symbols,
+                name, out var resolved))
+            {
+                if (ContextualAccess.Allows(ContextAccessRule.OwnFrame,
+                    new(SameFrame: ReferenceEquals(frame, resolved.Owner))))
+                    return resolved.Target;
                 throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD069,
                     $"Variable or argument '{name}' belongs to an enclosing frame; captures are not supported.");
+            }
             throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD069, $"Unknown variable or argument '{name}'.");
         }
 

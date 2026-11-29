@@ -78,7 +78,8 @@ evidence where multiple implementations exist.
     contextual module/class predeclaration, normalized local references and removal of the global name LUT are implemented;
     shared exact/nearest/unique-peer symbol lookup now serves nominal types, callable lookup,
     fixed and linked opcode namespaces and frame binding lookup; domain-specific visibility stays separate.
-    Qualified/imported type references, full visibility and nominal wire type identity/layout and aggregate ABI remain pending;
+    Owner-preserving lexical resolution and separate static context access decisions are implemented;
+    qualified/imported type references, modifier-specific access rules, module/activation authority and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,
     extension operand contracts and final UBCM integration,
     AST serialization, executable providers,
