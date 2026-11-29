@@ -23,6 +23,32 @@ public sealed class PortableTemporalScalarReferenceTests
     }
 
     [Fact]
+    public void CommonCorePreservesResultsAcrossSourceAndVerifiedPortablePlans()
+    {
+        const string body = """
+            t_int64 x 42
+            t_int64 y 73
+            load x
+            dup
+            swap
+            pop
+            store x
+            if @x == 42
+                load x
+            else
+                load y
+            end
+            return
+            """;
+        var source = Ubytec.Language.Operations.ManagedReferenceProgram.Compile(
+            "module (name:\"common-core\", version:\"0.1\", author:\"Ubytec\")\n{\nfunc Main() -> t_int64\n{\n" +
+            body + "\n}\n}");
+        var portable = PortableTemporalScalarReference.Run(Image(body), [0], quantum: 1);
+        Assert.Equal(42, source.Run().Bits);
+        Assert.Equal(42UL, Assert.Single(portable.Results));
+    }
+
+    [Fact]
     public void ActualPortableInstructionsConsumeFuelAndShareStaticNotDynamicIdentity()
     {
         byte[] image = Image("push 20\npush 22\nadd\nreturn");

@@ -10,6 +10,7 @@ namespace Ubytec.Language.Grammar;
 public static class LexicalAnalyst
 {
     private const string UBYTEC_SOURCE = "source.ubytec";
+    private static readonly object GrammarGate = new();
     private static IGrammar? _grammar;
     private static TextMateSharp.Registry.Registry? _registry;
     private static readonly UbytecRegistryOptions _options = new();
@@ -20,6 +21,11 @@ public static class LexicalAnalyst
     /// <param name="grammarJson">Optional local TextMate grammar JSON.</param>
     /// <exception cref="FetchLexiconException">Thrown when the grammar could not be loaded.</exception>
     public static void InitializeGrammar(string? grammarJson = null)
+    {
+        lock (GrammarGate) InitializeCore(grammarJson);
+    }
+
+    private static void InitializeCore(string? grammarJson)
     {
         try
         {
@@ -48,6 +54,13 @@ public static class LexicalAnalyst
     /// <exception cref="TokenizationOperationException">Thrown when tokenization fails or the grammar is uninitialized.</exception>
     /// <exception cref="AggregateException">Wraps internal exceptions during tokenization.</exception>
     public static List<SyntaxToken> Tokenize(string code)
+    {
+        // TextMate's grammar and registry may contain mutable rule caches.
+        // Never swap the grammar while another caller is tokenizing a document.
+        lock (GrammarGate) return TokenizeCore(code);
+    }
+
+    private static List<SyntaxToken> TokenizeCore(string code)
     {
         try
         {

@@ -71,6 +71,17 @@ public sealed class ContextGrammarTests
     }
 
     [Fact]
+    public void ConcurrentBundledInitializationAndTokenizationRemainConsistent()
+    {
+        Parallel.For(0, 12, _ =>
+        {
+            LexicalAnalyst.InitializeGrammar();
+            var tokens = LexicalAnalyst.Tokenize("t_int64? x 0");
+            Assert.Contains(tokens, token => token.Source == "t_int64?");
+        });
+    }
+
+    [Fact]
     public void DuplicateContextMemberIsRejected() =>
         Assert.ThrowsAny<Exception>(() => Parse("local t_int64 x 0\nlocal { t_int64 x 1 }"));
 }
