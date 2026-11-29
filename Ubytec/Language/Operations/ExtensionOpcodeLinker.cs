@@ -39,7 +39,7 @@ public sealed class ExtensionOpcodeLink
         symbols.TryGetValue(opcodeNamespace, out var names) && names.TryGetValue(mnemonic, out var entry)
             ? entry : throw new KeyNotFoundException($"Unknown extension symbol '{opcodeNamespace}::{mnemonic}'.");
 
-    public LinkedExtensionOpcode ResolveLocal(ExtensionPackageKey package, OpcodeId id) => local[id];
+    public LinkedExtensionOpcode ResolveLocal(ExtensionPackageKey package, OpcodeId id) => local[(package, id)];
 
     public LinkedExtensionOpcode ResolveEffective(OpcodeId id) => effective[id];
 
