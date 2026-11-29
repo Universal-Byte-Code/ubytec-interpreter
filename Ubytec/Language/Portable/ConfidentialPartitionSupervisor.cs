@@ -357,8 +357,12 @@ public sealed class ConfidentialPartitionSupervisor
             }
             var result = PortableTemporalScalarReference.RunCore(image, entries, quantum, maxEvents,
                 maxInstructions, parallel, maxStackCells, maxDepth, PortableExecutionProfile.DirectOnly,
-                null, protectedSlots, slot => ConfidentialEntityPartitioner.OpenResidentImage(package, image,
-                    slot, link, entityPolicy(catalog[(int)slot].Interface.DeclarationId), directoryVersion, directoryDigest), schedule,
+                null, protectedSlots, slot =>
+                {
+                    var policy = entityPolicy(catalog[(int)slot].Interface.DeclarationId);
+                    return (ConfidentialEntityPartitioner.OpenResidentImage(package, image,
+                        slot, link, policy, directoryVersion, directoryDigest), policy.PlaintextMemory);
+                }, schedule,
                 externalRevocations is null && replayJournal is null ? null : Poll,
                 (context, caller, ordinal, target) => !protectedSlots.Contains(target) ||
                     sites[context].Contains(new(caller, ordinal, target)));

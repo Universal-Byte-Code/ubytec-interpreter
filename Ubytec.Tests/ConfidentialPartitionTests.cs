@@ -114,6 +114,39 @@ public class ConfidentialPartitionTests
                 guardedSupervisor.InvokeLazy(guardedSupervisor.Issue(main, [firstGrant, secondGrant])));
             Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
                 guardedSupervisor.Invoke(guardedSupervisor.Issue(main, [firstGrant, secondGrant])));
+            var guardedBatch = guardedSupervisor.RecordBatchLazy([
+                guardedSupervisor.Issue(main, [firstGrant, secondGrant]),
+                guardedSupervisor.Issue(main, [firstGrant, secondGrant])], parallel: true);
+            Assert.All(guardedBatch.Results, result =>
+                Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42), result));
+            Assert.Equal(guardedBatch.Results.ToArray(), directSupervisor.ReplayBatchLazy([
+                directSupervisor.Issue(main, [firstGrant, secondGrant]),
+                directSupervisor.Issue(main, [firstGrant, secondGrant])], guardedBatch.Receipt,
+                parallel: false).ToArray());
+
+            const string guardedBody = """
+                t_int64 hidden 2
+                load hidden
+                switch
+                branch 1
+                    push 7
+                end
+                branch 2
+                    push 42
+                end
+                default
+                    push 9
+                end
+                return
+                """;
+            var literalSource = source.Replace("push 42", guardedBody[..guardedBody.LastIndexOf("return", StringComparison.Ordinal)],
+                StringComparison.Ordinal);
+            var literalPackage = ConfidentialEntityPartitioner.Compile(literalSource, "vendor", link, Policy(directory),
+                entry => Policy(entry.Name == "A" ? first : second), sender);
+            var literalSupervisor = new ConfidentialPartitionSupervisor(literalPackage, literalPackage.ExportDigest(), link,
+                Guarded(directory), id => Guarded(id == identities["A"] ? first : second));
+            Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+                literalSupervisor.InvokeLazy(literalSupervisor.Issue(main, [firstGrant, secondGrant])));
         }
         var localSource = source.Replace("push 42", "t_int64 hidden 42\n                    load hidden", StringComparison.Ordinal);
         var withLocal = ConfidentialEntityPartitioner.Compile(localSource, "vendor", link, Policy(directory),

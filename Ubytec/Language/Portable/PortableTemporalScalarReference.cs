@@ -26,11 +26,10 @@ public sealed record PortableScalarOutcome(IReadOnlyList<PortableScalarBoundary>
 /// Callable slots are private activation state, never evaluation cells or native addresses.</summary>
 public static class PortableTemporalScalarReference
 {
-    private sealed record WireOperands(PortableInstruction Instruction, PortableInstructionOccurrence Occurrence,
-        PortableInstruction? BlockExit);
+    private sealed record WireOperands(PortableInstruction? Instruction, PortableInstructionOccurrence Occurrence);
 
     private sealed record Plan(RuntimeFunctionPlan<WireOperands, PrimitiveType, PrimitiveType> Runtime,
-        int CallableSlots);
+        int CallableSlots, ConfidentialResidentInstructions? ResidentCode = null);
     private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan, arguments)
     {
         internal PortableLoadedInstanceId? ResidentInstance;
@@ -180,7 +179,6 @@ public static class PortableTemporalScalarReference
             if ((uint)pc >= (uint)plan.Runtime.Instructions.Length) throw new InvalidDataException("Missing terminal instruction.");
             int site = pc++;
             var admitted = plan.Runtime.Instructions[site];
-            var instruction = admitted.Payload.Instruction;
             var occurrence = admitted.Payload.Occurrence;
             fuel = checked(fuel + 1);
             RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Fault(string reason) => Proposal(PortableScalarBoundaryKind.Trap, pc, fuel, workspace.Seal(pc),
@@ -206,10 +204,14 @@ public static class PortableTemporalScalarReference
                     bindings.Get(Binding(index)).Slot.Initialized)
                     throw new InvalidDataException("Scoped binding initialized twice.");
                 var prepared = workspace.Execute(common, pc, maxStackCells,
-                    input: instruction switch
+                    input: common.Kind switch
                     {
-                        PortablePushInstruction push => () => RuntimeCellOperand.Raw(StackCode.DecodeImmediate(push.Immediate)),
-                        PortableVariableInstruction variable => () => RuntimeCellOperand.Raw(variable.InitialCell),
+                        CoreInstructionKind.Push => () => RuntimeCellOperand.Raw(plan.ResidentCode is { } resident
+                            ? resident.ReadPush(site)
+                            : StackCode.DecodeImmediate(((PortablePushInstruction)admitted.Payload.Instruction!).Immediate)),
+                        CoreInstructionKind.Initialize => () => RuntimeCellOperand.Raw(plan.ResidentCode is { } resident
+                            ? resident.ReadInitializer(site)
+                            : ((PortableVariableInstruction)admitted.Payload.Instruction!).InitialCell),
                         _ => null
                     },
                     read: () => bindings.Get(Binding(index)).Slot.TryRead(out Operand value)
@@ -220,12 +222,21 @@ public static class PortableTemporalScalarReference
                             : RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], RuntimeCellOperand.Bits(value)))),
                     truth: value => RuntimeCellOperand.Bits(value) != 0,
                     scalar: (values, opcode) => RuntimeCellOperand.TryApplyScalar(values, opcode, PrimitiveType.Default),
-                    select: value => admitted.Selection!.Resolve(RuntimeCellOperand.Bits(value)));
+                    select: value =>
+                    {
+                        ulong cell = RuntimeCellOperand.Bits(value);
+                        var selection = admitted.Selection!;
+                        if (plan.ResidentCode is not { } resident) return selection.Resolve(cell);
+                        foreach (var candidate in selection.Cases)
+                            if (resident.ReadBranch(candidate.Target - 1) == cell) return candidate.Target;
+                        return selection.Fallback;
+                    });
                 if (prepared.Faulted)
                     return Fault(common.Kind == CoreInstructionKind.Trap ? "ExplicitTrap" : "ArithmeticFault");
                 pc = prepared.NextPc;
             }
-            else switch (instruction)
+            else switch (plan.ResidentCode is { } residentCode
+                ? residentCode.Decode(site) : admitted.Payload.Instruction!)
             {
                 case PortableContractBlockInstruction:
                     if (!RuntimeCellOperand.TryEnterBlock(stack, admitted.EnterContract!))
@@ -300,7 +311,8 @@ public static class PortableTemporalScalarReference
     }
 
     private static Plan BuildPlan(PortableExecutableModule module, uint functionIndex,
-        PortableInstructionOccurrence[] sites, int maxStackCells)
+        PortableInstructionOccurrence[] sites, int maxStackCells,
+        ConfidentialResidentInstructions? residentCode = null)
     {
         var function = module.Functions[(int)functionIndex];
         var code = function.Instructions.ToArray();
@@ -409,10 +421,10 @@ public static class PortableTemporalScalarReference
         };
         var instructions = code.Select((instruction, site) => new RuntimeInstructionSite<WireOperands>(
             LowerCore(instruction, targets[site], blockExit[site]),
-            new(instruction, sites[site], blockExit[site]),
+            new(residentCode is null ? instruction : null, sites[site]),
             cases.TryGetValue(site, out var entries)
                 ? new RuntimeSelection(targets[site], Array.AsReadOnly(entries.Select(branch =>
-                    (((PortableBranchInstruction)code[branch]).CaseCell, branch + 1)).ToArray()))
+                    (residentCode is null ? ((PortableBranchInstruction)code[branch]).CaseCell : 0UL, branch + 1)).ToArray()))
                 : null, Contract(instruction), Contract(blockExit[site]))).ToArray();
         var layout = new PortableLexicalScopeLayout(code);
         var declarations = Enumerable.Repeat(-1, bindingTypes.Length).ToArray();
@@ -421,7 +433,7 @@ public static class PortableTemporalScalarReference
                 declarations[checked((int)variable.BindingIndex)] = pc;
         var lexical = new RuntimeLexicalPlan(layout.Before, declarations, targets, layout.Reentries);
         return new(new(functionIndex, instructions, bindingTypes, function.ArgumentTypeIndices.Count,
-            module.Types[(int)function.ReturnTypeIndex].Primitive, lexical), slots);
+            module.Types[(int)function.ReturnTypeIndex].Primitive, lexical), slots, residentCode);
     }
 
     internal static RuntimeLexicalPlan InspectLexicalScopes(ReadOnlySpan<byte> image, uint functionIndex,
@@ -470,7 +482,8 @@ public static class PortableTemporalScalarReference
     internal static PortableScalarOutcome RunCore(ReadOnlySpan<byte> image, IReadOnlyList<uint> functions,
         int quantum, int maxEvents, int maxInstructions, bool parallel, int maxStackCells, int maxDepth,
         PortableExecutionProfile profile, Func<uint, uint, uint, bool>? allowCall,
-        IReadOnlySet<uint>? lazySlots = null, Func<uint, byte[]>? openResident = null,
+        IReadOnlySet<uint>? lazySlots = null,
+        Func<uint, (byte[] Image, ConfidentialPlaintextMemory Memory)>? openResident = null,
         ConfidentialRevocationSchedule? revocations = null,
         Func<ulong, IReadOnlyList<(uint Slot, ConfidentialRevocationKind Kind)>>? externalRevocations = null,
         Func<int, uint, uint, uint, bool>? allowContextCall = null)
@@ -533,13 +546,20 @@ public static class PortableTemporalScalarReference
                 residents[index] = (live.Plan, live.Instance, checked(live.Count + 1));
                 return new Frame(live.Plan, arguments) { ResidentInstance = live.Instance };
             }
-            byte[] bodyImage = openResident!(index);
+            var opened = openResident!(index);
+            byte[] bodyImage = opened.Image;
+            ConfidentialResidentInstructions? residentCode = null;
+            PortableExecutableModule? bodyModule = null;
+            bool transferred = false;
             try
             {
                 var bodySites = PortableBinaryVerifier.IdentifyInstructions(bodyImage, maxInstructions, profile)
                     .Where(x => x.FunctionIndex == index).ToArray();
-                var bodyModule = PortableBinaryCodec.Decode(bodyImage).Executable!;
-                var plan = BuildPlan(bodyModule, index, bodySites, maxStackCells);
+                bodyModule = PortableBinaryCodec.Decode(bodyImage).Executable!;
+                if (opened.Memory != ConfidentialPlaintextMemory.Managed)
+                    residentCode = new ConfidentialResidentInstructions(
+                        PortableBinaryCodec.BorrowVerifiedFunctionCode(bodyImage, index), bodySites, opened.Memory);
+                var plan = BuildPlan(bodyModule, index, bodySites, maxStackCells, residentCode);
                 if (plan.Runtime.ArgumentCount != plans[index].Runtime.ArgumentCount ||
                     plan.Runtime.Result != plans[index].Runtime.Result ||
                     !plan.Runtime.Bindings.Take(plan.Runtime.ArgumentCount).SequenceEqual(
@@ -547,12 +567,25 @@ public static class PortableTemporalScalarReference
                     throw new InvalidDataException("Resident plan differs from directory callable signature.");
                 var instance = identity.Load(bodyImage, profile, maxInstructions);
                 residents.Add(index, (plan, instance, 1));
+                transferred = true;
                 return new Frame(plan, arguments) { ResidentInstance = instance };
             }
-            finally { CryptographicOperations.ZeroMemory(bodyImage); }
+            finally
+            {
+                // In guarded mode decoded PUSH arrays are temporary; in the
+                // managed mode the selected plan owns them until retirement.
+                if (bodyModule is not null)
+                    for (int i = 0; i < bodyModule.Functions.Count; i++)
+                        if (!transferred || residentCode is not null || (uint)i != index)
+                            foreach (var push in bodyModule.Functions[i].Instructions.OfType<PortablePushInstruction>())
+                                CryptographicOperations.ZeroMemory(push.Immediate);
+                if (!transferred) residentCode?.Dispose();
+                CryptographicOperations.ZeroMemory(bodyImage);
+            }
         }
         void ForgetPlan(Plan plan)
         {
+            plan.ResidentCode?.Dispose();
             foreach (var site in plan.Runtime.Instructions)
                 if (site.Payload.Instruction is PortablePushInstruction push)
                     CryptographicOperations.ZeroMemory(push.Immediate);

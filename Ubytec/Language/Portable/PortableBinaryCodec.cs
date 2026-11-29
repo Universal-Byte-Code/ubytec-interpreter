@@ -227,6 +227,50 @@ public static class PortableBinaryCodec
         return output;
     }
 
+    // Trusted internal adapter: input must already pass the independent verifier.
+    // Only borrow the requested function's exact instruction extent, never own
+    // a second serialized copy of the confidential code section.
+    internal static ReadOnlySpan<byte> BorrowVerifiedFunctionCode(ReadOnlySpan<byte> image, uint functionIndex)
+    {
+        if (image.Length < HeaderSize || !image[..4].SequenceEqual(Magic))
+            throw new InvalidDataException("Invalid verified image.");
+        uint sections = BinaryPrimitives.ReadUInt32LittleEndian(image[8..]);
+        int offset = HeaderSize;
+        ReadOnlySpan<byte> table = default, code = default;
+        for (uint i = 0; i < sections; i++)
+        {
+            if (image.Length - offset < SectionHeaderSize)
+                throw new InvalidDataException("Truncated verified section.");
+            ushort kind = BinaryPrimitives.ReadUInt16LittleEndian(image[offset..]);
+            ulong length = BinaryPrimitives.ReadUInt64LittleEndian(image[(offset + 4)..]);
+            offset += SectionHeaderSize;
+            if (length > (ulong)(image.Length - offset))
+                throw new InvalidDataException("Invalid verified section length.");
+            var payload = image.Slice(offset, (int)length);
+            if (kind == (ushort)PortableModuleSectionKind.IndexedFunctionTable) table = payload;
+            if (kind == (ushort)PortableModuleSectionKind.IndexedCode) code = payload;
+            offset += (int)length;
+        }
+        var reader = new Reader(table);
+        uint count = reader.ReadUInt32();
+        if (functionIndex >= count) throw new InvalidDataException("Unknown verified function.");
+        for (uint i = 0; i < count; i++)
+        {
+            _ = reader.ReadUInt32();
+            uint args = reader.ReadUInt32(), locals = reader.ReadUInt32();
+            uint start = reader.ReadUInt32(), length = reader.ReadUInt32();
+            _ = reader.ReadUInt32();
+            if (i == functionIndex)
+            {
+                if ((ulong)start + length > (ulong)code.Length)
+                    throw new InvalidDataException("Invalid verified function extent.");
+                return code.Slice((int)start, (int)length);
+            }
+            _ = reader.ReadBytes(checked((int)(((ulong)args + locals) * 4)));
+        }
+        throw new InvalidDataException("Unknown verified function.");
+    }
+
     private static PortableExecutableModule DecodeExecutable(PortableModuleImage image)
     {
         List<string> strings = DecodeStringTable(Required(image, PortableModuleSectionKind.IndexedStringTable));
