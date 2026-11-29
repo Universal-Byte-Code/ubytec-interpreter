@@ -276,3 +276,13 @@ per normal turn; fault cleanup uses reserved capacity and proceeds in LIFO
 order without stopping another context. Parallel preparation currently prepares
 only turn keys, not speculative source expression effects. Source and verified
 scalar instruction execution still have distinct instruction representations.
+
+The internal `CoreInstruction` vocabulary and generic transition kernel are
+shared by source and verified portable plans for ordinary push, binding
+load/store/initialization, local control edges and stack manipulation. Source
+expressions supply operands after their continuation completes; binary plans
+supply decoded immediates and binding indices. Stack permutations operate on
+whole operands, and the source verifier applies them to semantic types using
+the same kernel. Portable checked conversions, switch dispatch, callable slots,
+raw word extraction, and activation boundaries retain their specialized
+admitted contracts. No wire representation of designations is assigned here.

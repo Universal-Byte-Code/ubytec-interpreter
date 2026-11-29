@@ -1,3 +1,4 @@
+using Ubytec.Language.Operations;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using static Ubytec.Language.Operations.CoreOperations;
 
@@ -20,7 +21,7 @@ public static class PortableTemporalScalarReference
 {
     private sealed record Plan(uint Function, PortableInstruction[] Code, PortableInstructionOccurrence[] Sites,
         int[] Targets, int[][] Cases, PortableInstruction?[] BlockExit, PrimitiveType ReturnType,
-        PrimitiveType[] Bindings, int Arguments, int CallableSlots);
+        PrimitiveType[] Bindings, int Arguments, int CallableSlots, CoreInstruction?[] Core);
     private sealed class Frame(Plan plan, ulong[] arguments)
     {
         internal readonly Plan Plan = plan;
@@ -103,46 +104,16 @@ public static class PortableTemporalScalarReference
             stack.Add(ReadByte(index) | (ReadByte(index + 1) << 8));
             return;
         }
-        int position = stack.Count - 1 - index;
-        ulong value = stack[position];
-        if (op == 0x1D) { Reserve(stack, 1, limit); stack.Add(value); }
-        else
-        {
-            stack.RemoveAt(position);
-            if (op == 0x1E) stack.Add(value);
-        }
+        _ = new CoreInstruction(CoreInstructionKind.Stack, index, op).Apply(stack, 0, limit);
     }
 
     // Full private scalar core. A false result denotes an attempted arithmetic trap;
     // do not execute division in the host on zero or signed quotient overflow.
     private static bool ApplyPrivate(List<ulong> stack, byte op, int limit)
     {
-        void Copy(int depth, int count)
-        {
-            Reserve(stack, count, limit);
-            stack.AddRange(stack.GetRange(stack.Count - depth, count));
-        }
-        void Rotate(int depth, int count)
-        {
-            int start = stack.Count - depth;
-            var prefix = stack.GetRange(start, count);
-            stack.RemoveRange(start, count);
-            stack.AddRange(prefix);
-        }
         switch (op)
         {
-            case 0x0D: stack.Clear(); return true;
             case 0x0F: Reserve(stack, 1, limit); stack.Add(0); return true;
-            case 0x12: Pop(stack); return true;
-            case 0x13: Copy(1, 1); return true;
-            case 0x14: Rotate(2, 1); return true;
-            case 0x15: Rotate(3, 1); return true;
-            case 0x16: Copy(2, 1); return true;
-            case 0x17: stack.RemoveAt(stack.Count - 2); return true;
-            case 0x19: Copy(2, 2); return true;
-            case 0x1A: Rotate(4, 2); return true;
-            case 0x1B: Rotate(6, 2); return true;
-            case 0x1C: Copy(4, 2); return true;
             case 0x25: stack[^1] = unchecked(stack[^1] + 1); return true;
             case 0x26: stack[^1] = unchecked(stack[^1] - 1); return true;
             case 0x27: stack[^1] = unchecked(0UL - stack[^1]); return true;
@@ -208,25 +179,25 @@ public static class PortableTemporalScalarReference
                         block is PortableContractBlockInstruction { Checked: true });
             }
 
-            switch (instruction)
+            if (plan.Core[site] is { } common)
             {
-                case PortablePushInstruction push:
-                    if (stack.Count >= maxStackCells) throw new InvalidOperationException("Evaluation stack limit.");
-                    stack.Add(Immediate(push.Immediate));
-                    break;
-                case PortableVariableInstruction variable:
-                    bindings[(int)variable.BindingIndex] = variable.InitialCell;
-                    break;
-                case PortableMemoryInstruction memory when memory.Mode == PortableMemoryAccessMode.Binding:
-                    int index = checked((int)memory.BindingIndex!.Value);
-                    if (memory.OpCode == 0x50)
+                int index = common.Argument;
+                if (common.Kind == CoreInstructionKind.Load && bindings[index] is null)
+                    return Fault("UninitializedBinding");
+                pc = common.Apply(stack, pc, maxStackCells,
+                    input: instruction switch
                     {
-                        if (bindings[index] is not ulong value) return Fault("UninitializedBinding");
-                        if (stack.Count >= maxStackCells) throw new InvalidOperationException("Evaluation stack limit.");
-                        stack.Add(Canonical(plan.Bindings[index], value));
-                    }
-                    else bindings[index] = Canonical(plan.Bindings[index], Pop(stack));
-                    break;
+                        PortablePushInstruction push => () => Immediate(push.Immediate),
+                        PortableVariableInstruction variable => () => variable.InitialCell,
+                        _ => null
+                    },
+                    read: () => Canonical(plan.Bindings[index], bindings[index]!.Value),
+                    write: value => bindings[index] = common.Kind == CoreInstructionKind.Initialize
+                        ? value : Canonical(plan.Bindings[index], value),
+                    truth: value => value != 0);
+            }
+            else switch (instruction)
+            {
                 case PortableContractBlockInstruction contract:
                     int first = stack.Count - contract.InputTypeIndices.Count;
                     for (int i = 0; i < contract.InputTypeIndices.Count; i++)
@@ -236,9 +207,7 @@ public static class PortableTemporalScalarReference
                 case PortableBlockInstruction:
                 case PortableOperandFreeInstruction op when op.OpCode is NOP.OP or LOOP.OP:
                     break;
-                case PortableOperandFreeInstruction op when op.OpCode is IF.OP or WHILE.OP:
-                    if (Pop(stack) == 0) pc = plan.Targets[site];
-                    break;
+
                 case PortableOperandFreeInstruction op when op.OpCode == SWITCH.OP:
                     ulong selector = Pop(stack);
                     pc = plan.Targets[site];
@@ -253,9 +222,7 @@ public static class PortableTemporalScalarReference
                     Reserve(stack, 1, maxStackCells);
                     stack.Add(1);
                     break;
-                case PortableOperandFreeInstruction op when op.OpCode == ELSE.OP:
-                    pc = plan.Targets[site];
-                    break;
+
                 case PortableOperandFreeInstruction op when op.OpCode == END.OP:
                 case PortableControlTransferInstruction:
                     if (!ExitBlock(plan.BlockExit[site])) return Fault("CheckedBlockResult");
@@ -407,9 +374,31 @@ public static class PortableTemporalScalarReference
             .Select(i => cases.TryGetValue(i, out var entries) ? entries.ToArray() : Array.Empty<int>()).ToArray();
         int slots = module.CallableSlots?.Banks[(int)functionIndex].Count ?? 0;
         if (slots > maxStackCells) throw new InvalidOperationException("Callable slot limit.");
+        CoreInstruction?[] common = code.Select((instruction, site) => LowerCore(instruction, targets[site], blockExit[site])).ToArray();
         return new(functionIndex, code, sites, targets, dispatch, blockExit,
-            module.Types[(int)function.ReturnTypeIndex].Primitive, bindingTypes, function.ArgumentTypeIndices.Count, slots);
+            module.Types[(int)function.ReturnTypeIndex].Primitive, bindingTypes, function.ArgumentTypeIndices.Count, slots, common);
     }
+
+    private static CoreInstruction? LowerCore(PortableInstruction instruction, int target,
+        PortableInstruction? blockExit) => instruction switch
+    {
+        PortablePushInstruction => new(CoreInstructionKind.Push),
+        PortableVariableInstruction variable => new(CoreInstructionKind.Initialize, checked((int)variable.BindingIndex)),
+        PortableMemoryInstruction memory when memory.Mode == PortableMemoryAccessMode.Binding =>
+            new(memory.OpCode == 0x50 ? CoreInstructionKind.Load : CoreInstructionKind.Store,
+                checked((int)memory.BindingIndex!.Value)),
+        PortableOperandFreeInstruction op when op.OpCode is IF.OP or WHILE.OP =>
+            new(CoreInstructionKind.BranchFalse, target),
+        PortableOperandFreeInstruction op when op.OpCode == ELSE.OP => new(CoreInstructionKind.Jump, target),
+        PortableOperandFreeInstruction op when op.OpCode == END.OP && blockExit is null => new(CoreInstructionKind.Jump, target),
+        PortableControlTransferInstruction when blockExit is null => new(CoreInstructionKind.Jump, target),
+        PortableOperandFreeInstruction op when CoreInstruction.IsStack(op.OpCode) =>
+            new(CoreInstructionKind.Stack, Opcode: op.OpCode),
+        PortableStackIndexInstruction indexed => new(CoreInstructionKind.Stack, indexed.Index, indexed.StackOpCode),
+        PortableExtendedStackInstruction extended when extended.Operation != 0x11 =>
+            new(CoreInstructionKind.Stack, extended.Index, extended.Operation),
+        _ => null
+    };
 
     public static PortableScalarOutcome Run(ReadOnlySpan<byte> image, IReadOnlyList<uint> functions,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000, bool parallel = false,

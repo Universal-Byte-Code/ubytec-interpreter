@@ -23,7 +23,13 @@ internal sealed class ManagedReferenceProgram
     internal sealed record CellValue(PrimitiveType Type, long Bits);
     private sealed record Plan(string Name, uint FunctionIndex, EntityType Result, FrameBindingLayout.Binding[] Bindings,
         EntityType[] Contents, int ArgumentCount, IOpCode[] Body, ManagedControlFlow Flow,
-        int[] DeclarationSites, int[][] BindingRegions);
+        int[] DeclarationSites, int[][] BindingRegions)
+    {
+        internal SourceInstruction[] Core { get; set; } = [];
+    }
+
+    private sealed record SourceInstruction(CoreInstruction Operation, ScalarExpressionFragment? Expression = null,
+        Operand? Initial = null);
     private readonly Dictionary<string, Plan> plans;
     private ManagedReferenceProgram(Dictionary<string, Plan> plans) => this.plans = plans;
 
@@ -57,7 +63,11 @@ internal sealed class ManagedReferenceProgram
                 throw Invalid($"Duplicate function '{function.Name}'.");
         }
         var program = new ManagedReferenceProgram(plans);
-        foreach (Plan plan in plans.Values) program.Validate(plan);
+        foreach (Plan plan in plans.Values)
+        {
+            program.Validate(plan);
+            plan.Core = plan.Body.Select((op, pc) => LowerCore(plan, op, pc)).ToArray();
+        }
         return program;
     }
 
@@ -138,6 +148,36 @@ internal sealed class ManagedReferenceProgram
             FunctionCode.InitialValue(ordinary.Type, declaration.Variable.Value)));
     }
 
+    private static SourceInstruction LowerCore(Plan plan, IOpCode op, int pc)
+    {
+        var edge = plan.Flow[pc];
+        if (edge.Kind == ManagedControlFlow.Kind.Branch)
+            return new(new(CoreInstructionKind.BranchFalse, edge.Target), edge.Predicate);
+        if (edge.Kind == ManagedControlFlow.Kind.Jump)
+            return new(new(CoreInstructionKind.Jump, edge.Target));
+        return op switch
+        {
+            VAR declaration => new(new(CoreInstructionKind.Initialize, BindingIndex(plan, declaration.Variable.Name)),
+                declaration.Expression, declaration.Expression is null ? Initial(plan, BindingIndex(plan, declaration.Variable.Name), declaration) : null),
+            StackOperations.POP { Expression: { } expr } => new(new(CoreInstructionKind.Discard), expr),
+            StackOperations.PUSH { Expression: { } expr } => new(new(CoreInstructionKind.Push), expr),
+            MemoryOperations.LOAD load => new(new(CoreInstructionKind.Load),
+                MemoryOperations.DesignationOperand(load.VariableName, load.AccessType, load.TargetExpression)),
+            MemoryOperations.STORE store => new(new(CoreInstructionKind.Store),
+                MemoryOperations.DesignationOperand(store.VariableName, store.AccessType, store.TargetExpression)),
+            RETURN ret => new(new(CoreInstructionKind.Return), ret.Expression),
+            LOOP or END or NOP => new(new(CoreInstructionKind.Nop)),
+            _ when CoreInstruction.IsStack(op.OpCode) => new(new(CoreInstructionKind.Stack, op switch
+            {
+                StackOperations.DROP drop => drop.stackIndex,
+                StackOperations.PICK pick => pick.n,
+                StackOperations.ROLL roll => roll.n,
+                _ => 0
+            }, op.OpCode)),
+            _ => throw Invalid($"Instruction '{op.GetType().Name}' is outside the managed reference profile.")
+        };
+    }
+
     private void Validate(Plan plan)
     {
         var entries = new Dictionary<int, EntityType[]>();
@@ -208,6 +248,14 @@ internal sealed class ManagedReferenceProgram
                     continue;
                 case LOOP or END or NOP:
                     break;
+                case IOpCode op when CoreInstruction.IsStack(op.OpCode):
+                {
+                    var values = stack.Reverse().ToList();
+                    try { _ = LowerCore(plan, op, pc).Operation.Apply(values, pc + 1); }
+                    catch (InvalidOperationException error) { throw Invalid(error.Message); }
+                    stack = new Stack<EntityType>(values);
+                    break;
+                }
                 default:
                     throw Invalid($"Instruction '{operation.GetType().Name}' is outside the managed reference profile.");
             }
@@ -279,7 +327,7 @@ internal sealed class ManagedReferenceProgram
         internal readonly Dictionary<int, Id> Owned = [];
         internal readonly List<int> Regions = [];
         internal readonly List<PortableScopeInstanceId> ScopeInstances = [];
-        internal readonly Stack<Operand> Stack = new();
+        internal readonly List<Operand> Stack = [];
         internal int Pc;
         internal EntityEvaluation<Id, CellValue> Evaluator = null!;
         internal EntityEvaluation<Id, CellValue>.Continuation? Pending;
@@ -501,72 +549,32 @@ internal sealed class ManagedReferenceProgram
             int pc = frame.Pc;
             if (pc >= plan.Body.Length) throw Invalid("Missing return.");
             coordinator.AdmitSourceStatement(key, frame.Activation, pc);
-            IOpCode operation = plan.Body[pc];
-            var edge = plan.Flow[pc];
-            void Advance() => frame.Pc = pc + 1;
-            void Branch(Operand predicate)
+            var instruction = plan.Core[pc];
+            var operation = instruction.Operation;
+            void Apply(Operand? operand)
             {
-                if (predicate is not Operand.Value value)
-                    throw Invalid("Predicate requires an ordinary value.");
-                frame.Pc = value.Content.Bits != 0 ? pc + 1 : edge.Target;
-            }
-            if (edge.Kind == ManagedControlFlow.Kind.Branch)
-            {
-                if (edge.Predicate is { } condition) Begin(frame, condition, Branch);
-                else Branch(frame.Stack.Pop());
-                return;
-            }
-            if (edge.Kind == ManagedControlFlow.Kind.Jump)
-            {
-                frame.Pc = edge.Target;
-                return;
-            }
-            switch (operation)
-            {
-                case VAR declaration:
+                if (operation.Kind == CoreInstructionKind.Return)
                 {
-                    int index = BindingIndex(plan, declaration.Variable.Name);
-                    void Initialize(Operand value)
-                    {
-                        storage.Initialize(frame.IdAt(index), value);
-                        Advance();
-                    }
-                    if (declaration.Expression is { } expr) Begin(frame, expr, Initialize);
-                    else Initialize(Initial(plan, index, declaration));
-                    break;
+                    frame.Result = operand ?? CoreInstruction.Pop(frame.Stack);
+                    return;
                 }
-                case StackOperations.POP { Expression: { } expression }:
-                    Begin(frame, expression, _ => Advance());
-                    break;
-                case StackOperations.PUSH { Expression: { } pushed }:
-                    Begin(frame, pushed, value => { frame.Stack.Push(value); Advance(); });
-                    break;
-                case MemoryOperations.LOAD load:
-                    Begin(frame, MemoryOperations.DesignationOperand(load.VariableName, load.AccessType,
-                        load.TargetExpression), target =>
+                frame.Pc = operation.Apply(frame.Stack, pc + 1,
+                    input: operand is null ? null : () => operand,
+                    read: () => frame.Evaluator.Load(operand!),
+                    write: value =>
                     {
-                        frame.Stack.Push(frame.Evaluator.Load(target));
-                        Advance();
-                    });
-                    break;
-                case MemoryOperations.STORE store:
-                    Begin(frame, MemoryOperations.DesignationOperand(store.VariableName, store.AccessType,
-                        store.TargetExpression), target =>
-                    {
-                        _ = frame.Evaluator.Store(target, frame.Stack.Pop());
-                        Advance();
-                    });
-                    break;
-                case RETURN ret:
-                    if (ret.Expression is { } returned) Begin(frame, returned, value => frame.Result = value);
-                    else frame.Result = frame.Stack.Pop();
-                    break;
-                case LOOP or END or NOP:
-                    Advance();
-                    break;
-                default:
-                    throw Invalid("Unadmitted instruction.");
+                        if (operation.Kind == CoreInstructionKind.Initialize)
+                            storage.Initialize(frame.IdAt(operation.Argument), value);
+                        else _ = frame.Evaluator.Store(operand!, value);
+                    },
+                    truth: predicate => predicate is Operand.Value value
+                        ? value.Content.Bits != 0 : throw Invalid("Predicate requires an ordinary value."));
             }
+            if (instruction.Expression is { } expression)
+                Begin(frame, expression, Apply);
+            else
+                Apply(instruction.Initial);
+
         }
 
     }

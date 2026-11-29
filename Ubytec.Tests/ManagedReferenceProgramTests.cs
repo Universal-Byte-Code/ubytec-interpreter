@@ -249,6 +249,26 @@ public class ManagedReferenceProgramTests
     }
 
     [Fact]
+    public void GenericStackInstructionsPreserveDesignationIdentityAndType()
+    {
+        var program = Compile("""
+            t_int64 x 42
+            t_int64 y 73
+            t_int64& ref = y
+            push x
+            dup
+            push y
+            swap
+            store ref
+            pop
+            pop
+            return @@ref
+            """);
+        Assert.Equal(42, program.Run().Bits);
+        Assert.Throws<SyntaxException>(() => Compile("dup\nreturn 1"));
+    }
+
+    [Fact]
     public void ContextsAdvanceInSharedRoundsWithoutSharingPrivateBindings()
     {
         var program = Compile("""
