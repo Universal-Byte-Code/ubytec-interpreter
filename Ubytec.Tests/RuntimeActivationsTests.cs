@@ -66,39 +66,57 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
-    public void PreparedInstructionsDeferWritesAndIsolateStackAndReturn()
+    public void TurnWorkspaceReusesPrivateStackAndSealsExactlyOnce()
     {
-        var stack = new List<string> { "prefix", "value" };
+        var owner = new object();
+        var live = new List<string> { "prefix", "value" };
         var writes = new List<string>();
-        var store = new CoreInstruction(CoreInstructionKind.Store).Prepare(stack, 7);
-        Assert.Equal(new[] { "prefix", "value" }, stack);
-        Assert.Empty(writes);
-        Assert.Throws<InvalidOperationException>(() => store.Apply());
-        var after = store.Apply(writes.Add);
-        Assert.Equal("prefix", Assert.Single(after));
+        var workspace = new RuntimeInstructionWorkspace<string>(live, owner, 6);
+        var privateStack = workspace.Stack;
+        var store = new CoreInstruction(CoreInstructionKind.Store);
+        Assert.Throws<InvalidOperationException>(() =>
+            workspace.Execute(store, 7, write: _ => throw new InvalidOperationException()));
+        Assert.Equal(live, workspace.Stack);
+        Assert.Equal(7, workspace.Execute(store, 7, write: writes.Add).NextPc);
         Assert.Equal("value", Assert.Single(writes));
-        Assert.Equal(7, store.NextPc);
-        Assert.Throws<InvalidOperationException>(() => store.Apply(writes.Add));
+        Assert.Equal("prefix", Assert.Single(workspace.Stack));
+        var push = new CoreInstruction(CoreInstructionKind.Push);
+        workspace.Execute(push, 8, input: () => "value");
+        var branch = new CoreInstruction(CoreInstructionKind.BranchFalse, 99);
+        Assert.Throws<InvalidOperationException>(() =>
+            workspace.Execute(branch, 9, truth: _ => throw new InvalidOperationException()));
+        Assert.Equal(2, workspace.Stack.Count);
+        Assert.Equal(99, workspace.Execute(branch, 9, truth: _ => false).NextPc);
+        Assert.Same(privateStack, workspace.Stack);
+        Assert.Equal(new[] { "prefix", "value" }, live);
 
-        var failed = new CoreInstruction(CoreInstructionKind.Store).Prepare(stack, 8);
-        Assert.Throws<InvalidOperationException>(() => failed.Apply(_ => throw new InvalidOperationException()));
-        Assert.Equal(new[] { "prefix", "value" }, stack);
-        Assert.Throws<InvalidOperationException>(() => failed.Apply(writes.Add));
+        var prepared = workspace.Seal(99);
+        Assert.Throws<InvalidOperationException>(() => workspace.Execute(push, 100, input: () => "late"));
+        Assert.Throws<InvalidOperationException>(() => prepared.Take(new object(), 6));
+        Assert.Throws<InvalidOperationException>(() => prepared.Take(owner, 7));
+        Assert.Equal(99, prepared.NextPc);
+        Assert.Same(privateStack, prepared.Take(owner, 6));
+        Assert.Throws<InvalidOperationException>(() => prepared.Take(owner, 6));
+    }
 
-        var branch = new CoreInstruction(CoreInstructionKind.BranchFalse, 99)
-            .Prepare(stack, 8, truth: _ => false);
-        Assert.Equal(99, branch.NextPc);
-        Assert.Equal("prefix", Assert.Single(branch.Apply()));
-        var ret = new CoreInstruction(CoreInstructionKind.Return).Prepare(stack, 9,
-            normalizeReturn: value => value.ToUpperInvariant());
-        Assert.True(ret.Returning);
-        Assert.Equal("VALUE", ret.Result);
-        Assert.Equal("prefix", Assert.Single(ret.Apply()));
-        var voidRet = new CoreInstruction(CoreInstructionKind.Return).Prepare(stack, 9, returnsValue: false);
-        Assert.True(voidRet.Returning);
-        Assert.Null(voidRet.Result);
-        Assert.Equal(stack, voidRet.Apply());
-        Assert.Equal(new[] { "prefix", "value" }, stack);
+    [Fact]
+    public void WorkspaceReturnNormalizesBeforeRemovingOperandAndDistinguishesVoid()
+    {
+        var live = new List<string> { "prefix", "value" };
+        var workspace = new RuntimeInstructionWorkspace<string>(live, new object(), 0);
+        var ret = new CoreInstruction(CoreInstructionKind.Return);
+        Assert.Throws<InvalidOperationException>(() =>
+            workspace.Execute(ret, 1, normalizeReturn: _ => throw new InvalidOperationException()));
+        Assert.Equal(live, workspace.Stack);
+        var returned = workspace.Execute(ret, 1, normalizeReturn: value => value.ToUpperInvariant());
+        Assert.True(returned.Returning);
+        Assert.Equal("VALUE", returned.Result);
+        Assert.Equal("prefix", Assert.Single(workspace.Stack));
+        var voidReturn = workspace.Execute(ret, 2, returnsValue: false);
+        Assert.True(voidReturn.Returning);
+        Assert.Null(voidReturn.Result);
+        Assert.Equal("prefix", Assert.Single(workspace.Stack));
+        Assert.Equal(new[] { "prefix", "value" }, live);
     }
 
     [Fact]

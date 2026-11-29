@@ -23,28 +23,6 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
             throw new InvalidOperationException("Evaluation stack limit.");
     }
 
-    // Build a private instruction transition from already resolved operands.
-    // Reads are observational. A write is captured, never performed here.
-    // An adapter may apply the result to a private quantum workspace or to
-    // a committed frame, but preparation itself does not mutate either.
-    internal RuntimePreparedInstruction<T> Prepare<T>(IReadOnlyList<T> stack, int nextPc,
-        int limit = int.MaxValue, Func<T>? input = null, Func<T>? read = null,
-        Func<T, bool>? truth = null, bool returnsValue = true, Func<T, T>? normalizeReturn = null)
-        where T : class
-    {
-        var working = new List<T>(stack);
-        if (Kind == CoreInstructionKind.Return)
-        {
-            T? result = returnsValue ? (input is null ? Pop(working) : input()) : null;
-            if (result is not null && normalizeReturn is not null) result = normalizeReturn(result);
-            return new(nextPc, working, null, true, result);
-        }
-        T? written = null;
-        int target = Apply(working, nextPc, limit, input, read,
-            value => written = value, truth);
-        return new(target, working, written, false, null);
-    }
-
     // The same transition operates on ordinary cells, typed operands or
     // semantic stack types. All memory/authority policy belongs to the adapter.
     internal int Apply<T>(List<T> stack, int nextPc, int limit = int.MaxValue,
@@ -65,13 +43,21 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
                 stack.Add(read!());
                 break;
             case CoreInstructionKind.Initialize: write!(input!()); break;
-            case CoreInstructionKind.Store: write!(Pop(stack)); break;
+            case CoreInstructionKind.Store:
+                if (stack.Count == 0) throw new InvalidOperationException("Evaluation stack underflow.");
+                write!(stack[^1]);
+                stack.RemoveAt(stack.Count - 1);
+                break;
             case CoreInstructionKind.Discard:
                 if (input is not null) _ = input();
                 else _ = Pop(stack);
                 break;
             case CoreInstructionKind.BranchFalse:
-                return truth!(input is null ? Pop(stack) : input()) ? nextPc : Argument;
+                if (input is not null) return truth!(input()) ? nextPc : Argument;
+                if (stack.Count == 0) throw new InvalidOperationException("Evaluation stack underflow.");
+                bool taken = truth!(stack[^1]);
+                stack.RemoveAt(stack.Count - 1);
+                return taken ? nextPc : Argument;
             case CoreInstructionKind.Jump: return Argument;
             case CoreInstructionKind.Stack: ApplyStack(stack, Opcode, Argument, limit); break;
             default: throw new InvalidOperationException("Instruction requires an activation boundary.");
@@ -130,25 +116,63 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
     }
 }
 
-/// <summary>A resolved stack/control transition and at most one binding write.
-/// The destination and authority policy remain the adapter's responsibility.
-/// A failed write cannot publish the replacement operand stack. Void return
-/// is distinct from an ordinary transition. A transition is single-use.</summary>
-internal sealed class RuntimePreparedInstruction<T>(int nextPc, List<T> stack,
-    T? written, bool returning, T? result) where T : class
-{
-    private bool applied;
-    internal int NextPc { get; } = nextPc;
-    internal bool Returning { get; } = returning;
-    internal T? Result { get; } = result;
+/// <summary>Result of one core operation in a private turn workspace.</summary>
+internal readonly record struct RuntimeInstructionResult<T>(int NextPc, bool Returning = false, T? Result = null)
+    where T : class;
 
-    internal List<T> Apply(Action<T>? write = null)
+/// <summary>One private operand stack per turn, independent of the instruction count.
+/// Adapters resolve reads and writes against their own admitted workspace.
+/// Source execution uses this inside its authorized commit; wire preparation
+/// uses only its forked binding bank. A sealed workspace cannot be reused.</summary>
+internal sealed class RuntimeInstructionWorkspace<T>(IReadOnlyList<T> stack, object owner, int startPc)
+    where T : class
+{
+    private List<T>? working = new(stack);
+    internal List<T> Stack => working ?? throw new InvalidOperationException("Workspace already sealed.");
+
+    internal RuntimeInstructionResult<T> Execute(CoreInstruction operation, int nextPc,
+        int limit = int.MaxValue, Func<T>? input = null, Func<T>? read = null,
+        Action<T>? write = null, Func<T, bool>? truth = null,
+        bool returnsValue = true, Func<T, T>? normalizeReturn = null)
     {
-        if (applied) throw new InvalidOperationException("Instruction transition already applied.");
-        if (written is not null && write is null)
-            throw new InvalidOperationException("Prepared binding write has no destination.");
-        applied = true;
-        if (written is not null) write!(written);
-        return stack;
+        var values = Stack;
+        if (operation.Kind != CoreInstructionKind.Return)
+            return new(operation.Apply(values, nextPc, limit, input, write: write, read: read, truth: truth));
+        T? result = null;
+        if (returnsValue)
+        {
+            if (input is null && values.Count == 0)
+                throw new InvalidOperationException("Evaluation stack underflow.");
+            result = input is null ? values[^1] : input();
+            if (normalizeReturn is not null) result = normalizeReturn(result);
+            if (input is null) values.RemoveAt(values.Count - 1);
+        }
+        return new(nextPc, true, result);
+    }
+
+    internal RuntimePreparedFrame<T> Seal(int nextPc)
+    {
+        var values = Stack;
+        working = null;
+        return new(owner, startPc, nextPc, values);
+    }
+}
+
+/// <summary>Single-use transfer of a prepared operand stack to its originating frame.
+/// The original program counter guards against accidental stale or foreign commits.
+/// The coordinator additionally authorizes the exact logical turn.</summary>
+internal sealed class RuntimePreparedFrame<T>(object owner, int startPc, int nextPc, List<T> stack)
+    where T : class
+{
+    private List<T>? working = stack;
+    internal int NextPc { get; } = nextPc;
+
+    internal List<T> Take(object target, int currentPc)
+    {
+        if (!ReferenceEquals(owner, target) || currentPc != startPc)
+            throw new InvalidOperationException("Prepared frame is stale or foreign.");
+        var values = working ?? throw new InvalidOperationException("Prepared frame already committed.");
+        working = null;
+        return values;
     }
 }

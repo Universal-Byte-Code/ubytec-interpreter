@@ -90,7 +90,7 @@ public static class PortableTemporalScalarReference
     }
 
     private sealed record Prepared(PortableScalarBoundaryKind Kind, int Pc, ulong Fuel,
-        List<Operand>? Stack, BindingBank? Bindings, PortableInstructionOccurrence? Occurrence,
+        RuntimePreparedFrame<Operand>? Workspace, BindingBank? Bindings, PortableInstructionOccurrence? Occurrence,
         Operand? Result, RuntimeCall<Plan, Operand>? Invocation = null, string? Fault = null,
         uint?[]? Slots = null, RuntimeScopeStep Scope = default, int? Reenter = null);
 
@@ -159,7 +159,8 @@ public static class PortableTemporalScalarReference
             default:
                 throw new InvalidOperationException("Unexpected wire execution boundary.");
         }
-        var stack = new List<Operand>(frame.Stack);
+        var workspace = frame.OpenWorkspace();
+        var stack = workspace.Stack;
         var bindings = frame.Bindings!.Fork();
         PortableScopedBindingInstanceId Binding(int index) => frame.Owned[index];
         var slots = (uint?[])frame.Slots.Clone();
@@ -168,13 +169,13 @@ public static class PortableTemporalScalarReference
         for (int charged = 0; charged < quantum; charged++)
         {
             if (pc == plan.Code.Length && plan.ReturnType == PrimitiveType.Void)
-                return new(PortableScalarBoundaryKind.Return, pc, fuel, stack, bindings, null, null, Slots: slots);
+                return new(PortableScalarBoundaryKind.Return, pc, fuel, workspace.Seal(pc), bindings, null, null, Slots: slots);
             if ((uint)pc >= (uint)plan.Code.Length) throw new InvalidDataException("Missing terminal instruction.");
             int site = pc++;
             var instruction = plan.Code[site];
             var occurrence = plan.Sites[site];
             fuel = checked(fuel + 1);
-            Prepared Fault(string reason) => new(PortableScalarBoundaryKind.Trap, pc, fuel, stack,
+            Prepared Fault(string reason) => new(PortableScalarBoundaryKind.Trap, pc, fuel, workspace.Seal(pc),
                 bindings, occurrence, null, Fault: reason, Slots: slots);
             Prepared Call(uint targetIndex)
             {
@@ -182,7 +183,7 @@ public static class PortableTemporalScalarReference
                 frame.ReturnContinuation.RequireAvailable();
                 var target = plans[targetIndex];
                 var call = RuntimeCall<Plan, Operand>.FromStack(target, stack, target.Arguments);
-                return new(PortableScalarBoundaryKind.Call, pc, fuel, stack, bindings, occurrence,
+                return new(PortableScalarBoundaryKind.Call, pc, fuel, workspace.Seal(pc), bindings, occurrence,
                     null, call, Slots: slots);
             }
             bool ExitBlock(PortableInstruction? block)
@@ -206,7 +207,7 @@ public static class PortableTemporalScalarReference
                 if (common.Kind == CoreInstructionKind.Initialize &&
                     bindings.Get(Binding(index)).Slot.Initialized)
                     throw new InvalidDataException("Scoped binding initialized twice.");
-                var prepared = common.Prepare(stack, pc, maxStackCells,
+                var prepared = workspace.Execute(common, pc, maxStackCells,
                     input: instruction switch
                     {
                         PortablePushInstruction push => () => RuntimeCellOperand.Raw(Immediate(push.Immediate)),
@@ -216,11 +217,10 @@ public static class PortableTemporalScalarReference
                     read: () => bindings.Get(Binding(index)).Slot.TryRead(out Operand value)
                         ? RuntimeCellOperand.Typed(plan.Bindings[index], RuntimeCellOperand.Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))
                         : throw new InvalidOperationException("Uninitialized binding."),
+                    write: value => bindings.Set(Binding(index), RuntimeCellOperand.Typed(plan.Bindings[index],
+                        common.Kind == CoreInstructionKind.Initialize ? RuntimeCellOperand.Bits(value)
+                            : RuntimeCellOperand.Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))),
                     truth: value => RuntimeCellOperand.Bits(value) != 0);
-                // Both replacements are still private to this prepared quantum.
-                stack = prepared.Apply(value => bindings.Set(Binding(index), RuntimeCellOperand.Typed(plan.Bindings[index],
-                    common.Kind == CoreInstructionKind.Initialize ? RuntimeCellOperand.Bits(value)
-                        : RuntimeCellOperand.Canonical(plan.Bindings[index], RuntimeCellOperand.Bits(value)))));
                 pc = prepared.NextPc;
             }
             else switch (instruction)
@@ -286,12 +286,12 @@ public static class PortableTemporalScalarReference
                     }
                     break;
                 case PortableReturnInstruction:
-                    var returning = new CoreInstruction(CoreInstructionKind.Return).Prepare(stack, pc, maxStackCells,
+                    var returning = workspace.Execute(new CoreInstruction(CoreInstructionKind.Return), pc, maxStackCells,
                         returnsValue: plan.ReturnType != PrimitiveType.Void,
                         normalizeReturn: value => RuntimeCellOperand.Typed(plan.ReturnType,
                             RuntimeCellOperand.Canonical(plan.ReturnType, RuntimeCellOperand.Bits(value))));
                     return new(PortableScalarBoundaryKind.ReturnPending, returning.NextPc, fuel,
-                        returning.Apply(), bindings, occurrence, returning.Result, Slots: slots);
+                        workspace.Seal(returning.NextPc), bindings, occurrence, returning.Result, Slots: slots);
                 case PortableOperandFreeInstruction op when op.OpCode == TRAP.OP:
                     return Fault("ExplicitTrap");
                 default:
@@ -301,10 +301,10 @@ public static class PortableTemporalScalarReference
             // allocates identities or mutates the live scope stack.
             var scopes = plan.Lexical;
             if (scopes.Transfer(site, pc).Length != 0)
-                return new(PortableScalarBoundaryKind.ScopeTransfer, pc, fuel, stack, bindings, occurrence, null,
+                return new(PortableScalarBoundaryKind.ScopeTransfer, pc, fuel, workspace.Seal(pc), bindings, occurrence, null,
                     Slots: slots, Reenter: pc == scopes.Targets[site] ? scopes.Reentries[site] : null);
             if (charged + 1 == quantum)
-                return new(PortableScalarBoundaryKind.Budget, pc, fuel, stack, bindings, occurrence, null, Slots: slots);
+                return new(PortableScalarBoundaryKind.Budget, pc, fuel, workspace.Seal(pc), bindings, occurrence, null, Slots: slots);
         }
         throw new InvalidOperationException("Invalid quantum.");
     }
@@ -552,8 +552,8 @@ public static class PortableTemporalScalarReference
                 else
                 {
                     var frame = state.Frames.Peek();
-                    frame.Pc = next.Pc;
-                    if (next.Stack is not null) frame.Stack = next.Stack;
+                    if (next.Workspace is { } workspace) frame.CommitWorkspace(workspace);
+                    else if (frame.Pc != next.Pc) throw new InvalidOperationException("Lifecycle turn changed the program counter.");
                     if (next.Bindings is not null) frame.Bindings = next.Bindings;
                     if (next.Slots is not null) frame.Slots = next.Slots;
                     switch (next.Kind)
