@@ -194,124 +194,42 @@ parsing does not make these types executable: the current source compiler,
 cell backend and indexed wire type encoder reject unsupported designation
 types explicitly. No primitive code or wire flag has been assigned.
 
-### Managed source reference profile
+### Managed execution profiles
 
-The internal `ManagedReferenceProgram` compiles complete UBC source through
-the shared declaration parser, frame binding layout and recursive expression
-type checker. It admits straight-line functions, Int64/Bool and their outer
-designation layers, explicit initializers, assignments, expression calls and
-returns. It validates every function before running, uses fresh invocation
-identities, and bounds call depth and instruction fuel. Passing a designation
-as an argument lends the caller's existing rights to that exact target for the
-call; no transitive or returned authority is granted. Returning a designation
-of the current activation is rejected. This is a conservative managed profile,
-not the final cross-process authority model or an executable UBCM extension.
+The managed source reference admits module-level functions, ordinary Int64,
+UInt64 and Bool values and explicit designation layers. It checks all
+functions before execution, resolves lexical visibility, preserves operand
+types and grants only the caller's existing rights to explicitly passed
+designations. It rejects access to retired storage and return of an
+activation-owned designation. Raw guest addresses are excluded.
 
-The managed profile also admits named and computed `LOAD`/`STORE` designation
-operands, expression `PUSH` and stack-return. The typed evaluation stack can
-contain either ordinary values or designations. `load @ref` evaluates `ref`
-then loads the designated entity; `load @x` is ill-typed when x contains an
-ordinary integer. Raw address operands remain excluded. The older executable
-backends reject computed memory operands before lowering or encoding.
+UBC and verified indexed UBCM share the managed execution session, canonical
+function-plan structure, lexical ownership rules, core instruction vocabulary,
+operand representation, activation and scope lifecycles, prepared turns,
+versioned binding updates and commit dispatcher. The source payload contains
+expression continuations and typed designation operands; the wire payload
+contains verified occurrences and profile-specific decoded operands.
+Preparation may run in parallel; only the coordinator authorizes publication
+and lifetime transitions. Source statements and wire instruction occurrences
+retain their distinct provenance and fuel granularity.
 
-Managed integer expressions share the temporal scalar interpreter's binary
-cell arithmetic and the native source emitter's operator-to-opcode mapping.
-The managed profile supports Int64/UInt64 arithmetic, comparisons, shifts,
-power, short-circuit logic and pre/post mutation of computed designations.
-Mixed integer types remain explicitly rejected in this profile. The remaining
-scalar widths, conversions, raw memory and structured flow are not yet admitted.
+Each iteration admits a fresh scope instance. A binding identity includes its
+activation, scope and binding index. Leaving the scope retires its storage;
+designation equality is not ordinary value equality. The source frontend still
+rejects duplicate names within a function. General shadowing and aggregate
+lifetime rules require a contract.
 
-The managed profile resolves IF/ELSE/END, expression WHILE, LOOP and unlabeled
-BREAK/CONTINUE into local control edges from the existing source AST. Admission
-propagates exact semantic stack types over reachable edges, rejecting mismatched
-joins, loop transfers, nonordinary predicates and reachable fallthrough. Control
-and back edges consume execution fuel. Declarations within control scopes remain
-excluded until their repeated-initialization and identity lifetime contract is
-specified. Explicit typed blocks, labeled transfers and stack WHILE remain
-outside this profile.
+The source profile supports named and computed LOAD/STORE, expression calls
+and return, typed scalar arithmetic and explicit integer scalar stack
+operations, IF/ELSE, expression WHILE, LOOP and unlabeled BREAK/CONTINUE.
+The verified scalar profile additionally implements bounded typed blocks,
+SWITCH dispatch, callable slots, extended word extraction and explicit
+scalar canonicalization. These are not all admitted by the source reference.
+Designations are not yet encoded in the executable wire profile. Mixed
+integer types and unrestricted address operations remain inadmissible in the
+source reference.
 
-### Dynamic scope instances
-
-Every entry into a managed lexical control region creates a fresh scope ordinal.
-Its bindings are declared in that instance and initialized at their declaration
-statements; ordinary exits, loop back edges, BREAK, CONTINUE, RETURN and faults
-retire the exited instances. An identity contains activation, scope instance and
-binding index. A surviving designation does not keep the referent alive and
-cannot access retired storage. Visibility requires the owning lexical region and
-an earlier declaration. The managed frontend still requires unique binding names
-within a function; shadowing and portable/native scope lifetime lowering are not
-yet admitted. Existing cell backends retain their previous activation model.
-
-### Temporal integration of the managed source profile
-
-The managed source runner now registers its admitted plans with the temporal
-coordinator's identity domain (distinct from verified binary admission). All
-activation and scope transitions and source statement admissions use the same
-coordinator rounds, semantic ledger, logical clocks and event namespace as
-portable scalar execution. Source statement events identify source plan positions,
-not verified UBCM instruction boundaries or successful completion. Scope identities
-are allocated by the shared coordinator and retired in LIFO order. The source
-bridge currently admits exactly one context; expression evaluation remains
-synchronous between boundaries. A resumable typed execution core, binary encoding,
-parallel preparation and cross-context effects remain to be unified.
-
-Expression evaluation now has an explicit continuation with an operand stack,
-pending operations and a call request/result boundary. The synchronous adapter
-uses the same continuation; no expression evaluation semantics are duplicated.
-
-Managed source invocation now uses an explicit stack of activation frames.
-Each frame holds its statement position, evaluation stack, pending expression
-continuation and result consumer. A call suspends that frame; a callee return
-resumes the pending expression without replaying earlier operands or preparing
-a mutation destination again. All exits unwind scope and activation lifetimes.
-The driver is still synchronous and single-context; continuations do not yet
-constitute portable instructions or independently scheduled quantum steps.
-
-Source execution is now a serial commit participant in the temporal frontier.
-Each live context contributes exactly one boundary per round: activation,
-scope transition, statement admission, bounded expression continuation,
-fault or termination. The source driver does not invoke nested coordinator
-rounds. Each context has independent private storage and a fuel budget charged
-per normal turn; fault cleanup uses reserved capacity and proceeds in LIFO
-order without stopping another context. Parallel preparation currently prepares
-only turn keys, not speculative source expression effects. Source and verified
-scalar instruction execution still have distinct instruction representations.
-
-The internal `CoreInstruction` vocabulary and generic transition kernel are
-shared by source and verified portable plans for ordinary push, binding
-load/store/initialization, local control edges and stack manipulation. Source
-expressions supply operands after their continuation completes; binary plans
-supply decoded immediates and binding indices. Stack permutations operate on
-whole operands, and the source verifier applies them to semantic types using
-the same kernel. Portable checked conversions, switch dispatch, callable slots,
-raw word extraction, and activation boundaries retain their specialized
-admitted contracts. No wire representation of designations is assigned here.
-
-Both managed execution profiles now use `RuntimeFrame<TPlan, TOperand>` for
-the program counter, evaluation stack and activation identity, and
-`RuntimeActivations<TFrame>` for ordered invocation entry, caller suspension,
-return-result delivery and abort unwinding. Source continuations and portable
-speculative snapshots retain their specialized state. The shared activation
-stack is mutated only in commit; portable preparation does not publish or
-allocate dynamic identities. This is not yet shared binding storage.
-
-`RuntimeBindingSlot<T>` supplies shared initialized/empty operand storage.
-The portable scalar adapter clones its slot array during preparation; the
-source adapter wraps slots with semantic types, liveness and rights checks.
-Existing portable scalar assignment and reinitialization rules are preserved;
-identity-aware storage policy and operand representation are not yet unified.
-
-Both managed profiles now carry the same `EntityOperand<PortableScopedBindingInstanceId,
-RuntimeCellValue>` in evaluation stacks and binding slots. Legacy verified cell
-immediates and arithmetic results use an explicit Default (untyped wire cell)
-marker; binding and conversion boundaries retain their declared scalar types.
-The portable scalar adapter extracts bits only from ordinary operands and
-rejects designations rather than treating identities as integers. The verified
-wire format and public numeric result/trace contracts remain unchanged. This
-migration does not admit reference instructions or types into UBCM.
-
-Portable calls, returns and completed context results retain the common operand
-representation until the public scalar trace/result projection. Checked and
-unchecked scalar canonicalization are explicit ordinary-operand operations;
-failed checked conversions preserve the input operand, and designation-to-cell
-conversion remains inadmissible.
+See [integration backlog](integration-backlog.md) for open contracts and
+coverage gaps. The UBC implementation remains the autonomous runtime target;
+an optional self-contained managed runtime is also acceptable, subject to
+the same semantic contracts and differential validation.

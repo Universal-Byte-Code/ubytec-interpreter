@@ -1,0 +1,138 @@
+# Integration backlog — 2026-11-29
+
+This is a closure inventory, not a new feature proposal or a claim of full
+conformance. Status is based on the integration branch and its tests. A lexical
+reservation is not an implemented operator or an allocated wire opcode.
+
+## Architecture and closure rules
+
+UBC is source; UBCM is the portable binary representation. Ubytec has one
+abstract semantic, temporal and dynamic identity contract. The autonomous
+runtime is written in UBC; a managed C# implementation may remain as an optional
+self-contained distribution and executable oracle. Self-contained packaging
+removes the requirement for an installed .NET runtime, not the need to verify
+native prerequisites or semantic parity. Native code generation is a backend,
+not an independent normative temporal runtime.
+
+No compatibility mode without an actual compatibility obligation. Do not add
+wire encodings before defining semantic operands, verification and lifecycle.
+Close work with exact-head CI, positive/negative tests, and differential
+evidence where multiple implementations exist.
+
+## P0: consolidation and language
+
+- [ ] Review interpreter PR #54 and schema PR #14 together; review interpreter
+  PR #55 and schema PR #15 as the stacked temporal baseline. Do not merge or
+  close based only on stale historical CI. Review CLI/build/ABI from clean checkout.
+- [ ] Finish lexical reservation dispositions. SourceLexicalCoverageTests
+  explicitly classifies eight operators and 83 instruction words; it is not a
+  promise that every reserved mnemonic belongs in the ISA.
+  - Process relations: `<->`, `<-<`, `>->`. Define endpoint identities,
+    direction, creation/retirement, causality, delivery and authority.
+    Reuse the temporal identity model; no independent process namespace.
+  - `#`: hash; specify input domain, output type, identity versus content
+    hashing and algorithm selection before lowering.
+  - `~~`: candidate structural serialization in a Ubytec-defined format.
+    Define type/schema, canonical encoding, graph identity, cycles, decoding
+    and trust boundaries; not a committed operator contract yet.
+  - `?.`, `??`, `..`: optional access, coalescence and spread; define
+    nullable/aggregate semantics first.
+  - Declaration words `namespace`, `using`, `new`, `is`, `as`, `this`,
+    `base`, `var`: audit actual parser and type/runtime support individually.
+  - Reserved mnemonic groups: allocation/memory, jumps/call aliases,
+    runtime I/O, threading, security, exceptions, vector/audio/ML/system/power/
+    quantum. Decide primitive versus library versus reservation/removal.
+- [ ] Complete general literal and expression coverage: floating point,
+  128-bit values, string/aggregate values, mixed-type rules, explicit
+  conversions, unsigned/signed shifts and overflow policy. Inline return,
+  scalar literals, scalar precedence and expression calls have tests; do not
+  reopen them without a concrete defect.
+- [ ] Generalize declaration and context semantics: local/global contexts,
+  modifiers, nested functions/actions, modules, fields/properties, types and
+  member resolution. Parser support for context/member/type shapes is not
+  executable lowering. Define shadowing and lexical symbol identity.
+- [ ] Finish aggregate and addressable place contract: member/index paths,
+  arrays/nullable shapes, layout, bounds, mutability, lifetime, single
+  evaluation of selectors, whole aggregate values. Static place lowering and
+  managed designation typing/evaluation are partial foundations.
+- [ ] Finish designations across portable/native/self-hosted: typed reference
+  values, arbitrary evaluation depth, computed LOAD/STORE, equality of
+  designations vs ordinary values, stale references, argument authority,
+  return/escape rules, aggregate component identities. Managed source tests
+  exist; executable UBCM has no general reference representation yet.
+- [ ] Audit all implemented opcode/operand forms independently at lexer,
+  parser, semantic checking, encoder, verifier, managed and self-hosted
+  execution, native lowering. PortableIsaCoverageTests covers assigned
+  legacy identities in codec/verifier/x64, not all temporal runtime profiles.
+- [ ] Typed block inputs/results, checked conversions, SWITCH/BRANCH/DEFAULT,
+  targeted BREAK/CONTINUE and implicit/void returns: native and restricted
+  wire/self-hosted tests exist. Managed source reference still lacks several
+  forms (typed contracts, switch, labeled/ordinal transfers, void, stack WHILE).
+- [ ] Capability source syntax/lowering, separate compilation/linking, imports/
+  exports, module ABI and delegated authority. CallableLocal wire, verifier,
+  x64 and bounded self-hosted callable banks exist; source/general capability
+  semantics and protected authority are not complete.
+
+## P1: temporal and identity contracts
+
+- [ ] Complete stable template/occurrence/instance identity through source,
+  normalized plan, UBCM, native code and ledger. Scope and activation identity
+  are implemented and tested in several profiles; instruction/trap observation
+  is not identical to normative temporal execution. Prove mapping and
+  distinguish observed from committed events.
+- [ ] Audit source/wire prepared-turn fault semantics (rollback policy, partial
+  effects before trap, fuel/event granularity) and scope transfer contracts.
+  Shared managed plans and dispatcher are foundations, not full trace equivalence.
+- [ ] Extend mediated shared memory, messages/FIFO, process creation, timer/
+  clock, cancellation, journal/replay and protected effects from existing
+  coordinator/contracts into actual guest instructions and self-hosted
+  execution. Per-turn publication and deterministic commit ordering exist;
+  cross-context guest effects and isolation must be integrated.
+- [ ] Formalize logical precedence versus physical time; clock source,
+  deterministic fixed steps, external observations and scheduling policies.
+  Periodic/topological domains, cyclic order and reversible-time research
+  remain research, not normative runtime features. Do not infer temporal
+  order solely from linear instruction indices.
+- [ ] Full native authority and fault/activation/scope observability;
+  audit optimizations (including frame reuse) against identity contracts.
+  Protected Linux modules and isolation fixtures exist; they do not prove
+  complete temporal-runtime isolation.
+
+## P2: autonomous UBC runtime and optional managed distribution
+
+- [ ] Keep a bounded, independently verified executable subset as the
+  differential baseline. Current self-hosted runtime has scalar operations,
+  typed blocks, structured control, private binding arenas, direct scalar
+  calls/recursion, callable slots and dynamic scope ledger tests.
+- [ ] Unify raw/module/bundle internal admission and ledger projection;
+  currently 9-cell and 11-cell rows coexist. Document one identity-aware
+  projection and justify any distinct entry contracts; no gratuitous
+  compatibility modes.
+- [ ] Broaden PMF admission beyond bounded scalar top-level profiles (void,
+  arbitrary modules, imports/exports, aggregates, reference types, capability
+  manifests, nested contexts). Distinguish trusted host buffer contract
+  from actual guest authority.
+- [ ] Port semantic type, binding/authority and continuation capabilities
+  from managed source to portable encoding and UBC runtime, not C# callbacks.
+  Decide the common normalized plan contract and guest resource limits.
+- [ ] Integrate effects, replay, clocks, parallel preparation/commit and
+  process relationships in UBC, using a minimal native capability interface.
+- [ ] Separate runtime, compiler, native primitives, packaging and development
+  tools; verify clean standalone self-hosted execution and optional managed
+  self-contained packaging per target RID. No installed .NET dependency for
+  the managed package; test actual runtime dependencies and size.
+- [ ] Revisit Python reference/tooling migration (interpreter #53 and paired
+  schema callable model) after equivalent coverage, without removing useful
+  test or benchmark evidence prematurely.
+- [ ] Refresh stale wiki/runtime documentation and PR descriptions as
+  contracts stabilize. Run complete differential tests and CI on both OSes.
+
+## Immediate baseline work
+
+Shared managed function-plan structure and typed scalar opcode transitions
+are implemented on the integration branch; verify exact-head CI. Remaining
+source-versus-wire semantic gaps listed above are real profile differences,
+not solved by moving records into the same file. Stabilize Windows tests:
+latest logs show tokenization OutOfMemoryException and NASM paging-file
+failures. Limit test concurrency without dropping tests, then inspect any
+remaining failures and profile memory if needed.

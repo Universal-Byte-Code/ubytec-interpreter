@@ -70,10 +70,10 @@ public sealed class RuntimeActivationsTests
         var stack = new List<EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId,
             RuntimeCellValue>> { left, RuntimeCellOperand.Raw(0) };
         var before = stack.ToArray();
-        Assert.False(RuntimeCellOperand.TryApplyWireScalar(stack, 0x23, 10));
+        Assert.False(RuntimeCellOperand.TryApplyScalar(stack, 0x23, Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Default));
         Assert.Equal(before, stack.ToArray());
         stack[1] = right;
-        Assert.True(RuntimeCellOperand.TryApplyWireScalar(stack, 0x20, 10));
+        Assert.True(RuntimeCellOperand.TryApplyScalar(stack, 0x20, Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Default));
         Assert.Equal(RuntimeCellOperand.Raw(1), Assert.Single(stack));
 
         var designation = new EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId,
