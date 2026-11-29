@@ -466,8 +466,11 @@ public static class PortableTemporalScalarReference
         int quantum, int maxEvents, int maxInstructions, bool parallel, int maxStackCells, int maxDepth,
         PortableExecutionProfile profile, Func<uint, uint, uint, bool>? allowCall,
         IReadOnlySet<uint>? lazySlots = null, Func<uint, byte[]>? openResident = null,
-        ConfidentialRevocationSchedule? revocations = null)
+        ConfidentialRevocationSchedule? revocations = null,
+        Func<ulong, IReadOnlyList<(uint Slot, ConfidentialRevocationKind Kind)>>? externalRevocations = null)
     {
+        if (externalRevocations is not null && revocations is null)
+            throw new NotSupportedException("External revocation requires a configured authority domain.");
         if (revocations is not null && lazySlots is null)
             throw new NotSupportedException("Temporal revocation requires lazy protected execution.");
         if ((lazySlots is null) != (openResident is null) ||
@@ -506,6 +509,7 @@ public static class PortableTemporalScalarReference
         }
 
         var coordinator = new PortableTemporalCoordinator(maxEvents);
+        if (revocations is not null) coordinator.ConfigureConfidentialRevocations(revocations, lazySlots!);
         var identity = coordinator.Identity;
         var loaded = identity.Load(bytes, profile, maxInstructions);
         var publication = coordinator.Publication;
@@ -634,7 +638,18 @@ public static class PortableTemporalScalarReference
                 var published = coordinator.Events[^1];
                 trace.Add(new(coordinator.Round, boundary.Kind, published, boundary.Fuel, boundary.Occurrence,
                     RuntimeCellOperand.ProjectBits(next.Result)));
-            }, state => RuntimeCellOperand.ProjectBits(state.Execution.Result), parallel);
+            }, state => RuntimeCellOperand.ProjectBits(state.Execution.Result), parallel,
+            externalRevocations is null ? null : c =>
+            {
+                // Poll trusted host only between committed rounds. No worker can
+                // add an event or arbitrate input by arrival order.
+                ulong next = checked(c.Round + 1);
+                var requests = externalRevocations(next);
+                ulong ordinal = (ulong)c.Journal.Count;
+                foreach (var request in requests)
+                    c.QueueAdmission(new(checked(++ordinal), next, PortableAdmissionKind.RevokeConfidential,
+                        ConfidentialRevocationSchedule.Encode(request.Slot, request.Kind)));
+            });
         if (residents.Count != 0) throw new InvalidOperationException("Live confidential residency at normal termination.");
         return new PortableScalarOutcome(trace.AsReadOnly(), session.Results, session.Snapshot);
         }

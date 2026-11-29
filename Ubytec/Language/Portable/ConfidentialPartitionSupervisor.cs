@@ -72,7 +72,8 @@ public sealed class ConfidentialPartitionSupervisor
     public ConfidentialInvocationResult InvokeLazy(ConfidentialPartitionInvocation capability,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
         int maxStackCells = 4096, int maxDepth = 128,
-        IEnumerable<ConfidentialRevocation>? revocations = null)
+        IEnumerable<ConfidentialRevocation>? revocations = null,
+        Func<ulong, IReadOnlyList<ConfidentialRevocationRequest>>? externalRevocations = null)
     {
         ArgumentNullException.ThrowIfNull(capability);
         if (!ReferenceEquals(capability.Issuer, this) || !capability.Consume())
@@ -103,12 +104,34 @@ public sealed class ConfidentialPartitionSupervisor
             var schedule = new ConfidentialRevocationSchedule(rules, slots, protectedSlots);
             if (schedule.BlocksActivation(entry, 0, false))
                 return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Revoked, null);
+            int externalCount = 0;
+            IReadOnlyList<(uint Slot, ConfidentialRevocationKind Kind)> Poll(ulong round)
+            {
+                var requests = externalRevocations!(round)
+                    ?? throw new CryptographicException("Missing revocation batch.");
+                if (requests.Count > 4096 - externalCount)
+                    throw new CryptographicException("Excessive external revocations.");
+                var copy = requests.Take(4097 - externalCount).ToArray();
+                if (copy.Length > 4096 - externalCount)
+                    throw new CryptographicException("Excessive external revocations.");
+                var batch = new List<(uint, ConfidentialRevocationKind)>(copy.Length);
+                foreach (var request in copy)
+                {
+                    if (!slots.TryGetValue(request.DeclarationId, out uint slot) ||
+                        !protectedSlots.Contains(slot) || !ConfidentialRevocationSchedule.ValidKind(request.Kind))
+                        throw new CryptographicException("Invalid external revocation target or kind.");
+                    batch.Add((slot, request.Kind));
+                }
+                externalCount += copy.Length;
+                return batch.AsReadOnly();
+            }
             var result = PortableTemporalScalarReference.RunCore(image, [entry], quantum, maxEvents,
                 maxInstructions, false, maxStackCells, maxDepth, PortableExecutionProfile.DirectOnly,
                 (caller, ordinal, target) => !protectedSlots.Contains(target) ||
                     sites.Contains(new(caller, ordinal, target)),
                 protectedSlots, slot => ConfidentialEntityPartitioner.OpenResidentImage(package, image,
-                    slot, link, entityPolicy(catalog[(int)slot].Interface.DeclarationId)), schedule);
+                    slot, link, entityPolicy(catalog[(int)slot].Interface.DeclarationId)), schedule,
+                externalRevocations is null ? null : Poll);
             if (result.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Revoked))
                 return new ConfidentialInvocationResult(ConfidentialInvocationStatus.Revoked, null);
             return result.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Trap)

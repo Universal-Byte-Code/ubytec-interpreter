@@ -14,6 +14,9 @@ public enum ConfidentialRevocationKind : byte
 public readonly record struct ConfidentialRevocation(Guid DeclarationId, ulong EffectiveRound,
     ConfidentialRevocationKind Kind);
 
+/// <summary>Host request polled at a committed round boundary, effective at the next round.</summary>
+public readonly record struct ConfidentialRevocationRequest(Guid DeclarationId, ConfidentialRevocationKind Kind);
+
 internal sealed class ConfidentialRevocationSchedule
 {
     private readonly Dictionary<uint, (ulong? Activations, ulong? Residences, ulong? Abort)> rules = new();
@@ -28,14 +31,34 @@ internal sealed class ConfidentialRevocationSchedule
                 (rule.Kind & ~(ConfidentialRevocationKind.NewActivations |
                     ConfidentialRevocationKind.NewResidences | ConfidentialRevocationKind.AbortActive)) != 0)
                 throw new System.Security.Cryptography.CryptographicException("Invalid temporal revocation.");
-            var prior = rules.GetValueOrDefault(slot);
-            ulong? Earlier(ulong? current, ConfidentialRevocationKind flag) =>
-                (rule.Kind & flag) == 0 ? current :
-                current is ulong old ? Math.Min(old, rule.EffectiveRound) : rule.EffectiveRound;
-            rules[slot] = (Earlier(prior.Activations, ConfidentialRevocationKind.NewActivations),
-                Earlier(prior.Residences, ConfidentialRevocationKind.NewResidences),
-                Earlier(prior.Abort, ConfidentialRevocationKind.AbortActive));
+            Apply(slot, rule.EffectiveRound, rule.Kind);
         }
+    }
+
+    internal static bool ValidKind(ConfidentialRevocationKind kind) =>
+        kind != ConfidentialRevocationKind.None &&
+        (kind & ~(ConfidentialRevocationKind.NewActivations | ConfidentialRevocationKind.NewResidences |
+            ConfidentialRevocationKind.AbortActive)) == 0;
+
+    // Only the coordinator's admission path mutates the live schedule.
+    internal void Apply(uint slot, ulong round, ConfidentialRevocationKind kind)
+    {
+        if (!ValidKind(kind)) throw new InvalidDataException("Invalid revocation flags.");
+        var prior = rules.GetValueOrDefault(slot);
+        ulong? Earlier(ulong? current, ConfidentialRevocationKind flag) =>
+            (kind & flag) == 0 ? current : current is ulong old ? Math.Min(old, round) : round;
+        rules[slot] = (Earlier(prior.Activations, ConfidentialRevocationKind.NewActivations),
+            Earlier(prior.Residences, ConfidentialRevocationKind.NewResidences),
+            Earlier(prior.Abort, ConfidentialRevocationKind.AbortActive));
+    }
+
+    internal static ulong Encode(uint slot, ConfidentialRevocationKind kind) =>
+        ((ulong)kind << 32) | slot;
+    internal static (uint Slot, ConfidentialRevocationKind Kind) Decode(ulong value)
+    {
+        if (value >> 40 != 0 || !ValidKind((ConfidentialRevocationKind)(value >> 32)))
+            throw new InvalidDataException("Invalid confidential admission encoding.");
+        return (unchecked((uint)value), (ConfidentialRevocationKind)(value >> 32));
     }
 
     internal bool BlocksActivation(uint slot, ulong round, bool resident)

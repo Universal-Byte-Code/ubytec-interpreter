@@ -11,7 +11,7 @@ public readonly record struct PortableTurnProposal(PortableTurnKey Key, Portable
     ulong Value = 0, bool ClockGrant = false, bool TimerGrant = false,
     PortableSharedRequest? Shared = null, PortableMessageRequest? Message = null);
 public enum PortableRoundState { Progressed, Quiescent, Terminated }
-public enum PortableAdmissionKind { TimerSample, CancelWait, CancelContext, RevokeClock }
+public enum PortableAdmissionKind { TimerSample, CancelWait, CancelContext, RevokeClock, RevokeConfidential }
 public readonly record struct PortableJournalEntry(ulong Ordinal, ulong Round, PortableAdmissionKind Kind, ulong Value);
 public readonly record struct PortableClockObservation(ulong Round, ulong ContextOrdinal, ulong Nanoseconds, ulong RequestOrdinal);
 public readonly record struct PortableClockInstant(Guid Domain, ulong Nanoseconds);
@@ -59,6 +59,17 @@ public sealed partial class PortableTemporalCoordinator
     private ulong? _lastSample;
     private bool _inRound, _failed, _started;
     private PortableTurnKey? _committing;
+    private ConfidentialRevocationSchedule? _confidentialRevocations;
+    private IReadOnlySet<uint>? _confidentialSlots;
+
+    internal void ConfigureConfidentialRevocations(ConfidentialRevocationSchedule schedule, IReadOnlySet<uint> slots)
+    {
+        RequireBoundary();
+        if (_started || _confidentialRevocations is not null)
+            throw new InvalidOperationException("Confidential authority domain already configured or started.");
+        _confidentialRevocations = schedule;
+        _confidentialSlots = slots.ToHashSet();
+    }
 
     internal PortableRuntimeIdentity Identity { get; } = new();
     internal PortableEventPublication Publication { get; }
@@ -195,6 +206,12 @@ public sealed partial class PortableTemporalCoordinator
         if (count >= _maxEvents || entry.Ordinal != (ulong)count + 1 || entry.Round <= Round ||
             (_pending.TryPeek(out _) && entry.Round < _pending.Last().Round) || !Enum.IsDefined(typeof(PortableAdmissionKind), entry.Kind))
             throw new InvalidDataException("Invalid journal order, boundary or limit.");
+        if (entry.Kind == PortableAdmissionKind.RevokeConfidential)
+        {
+            var (slot, _) = ConfidentialRevocationSchedule.Decode(entry.Value);
+            if (_confidentialSlots?.Contains(slot) != true)
+                throw new InvalidDataException("Unknown confidential admission domain or target.");
+        }
         _pending.Enqueue(entry);
     }
 
@@ -247,6 +264,16 @@ public sealed partial class PortableTemporalCoordinator
     private void Admit(PortableJournalEntry entry)
     {
         if (_live.Count == 0) throw new InvalidDataException("No admissions after termination.");
+        if (entry.Kind == PortableAdmissionKind.RevokeConfidential)
+        {
+            var (slot, kind) = ConfidentialRevocationSchedule.Decode(entry.Value);
+            if (_confidentialSlots?.Contains(slot) != true || _confidentialRevocations is null)
+                throw new InvalidDataException("Unknown confidential admission target.");
+            // Record authority input before updating policy and preparing any turn.
+            Publish(0, PortableTemporalEffectKind.ConfidentialRevokeAdmission, entry.Value, entry.Ordinal);
+            _confidentialRevocations.Apply(slot, Round, kind);
+            return;
+        }
         if (entry.Kind == PortableAdmissionKind.TimerSample)
         {
             Observe(0, PortableTemporalEffectKind.TimerSample, entry.Value, entry.Ordinal);

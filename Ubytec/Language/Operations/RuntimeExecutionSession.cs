@@ -14,7 +14,7 @@ internal static class RuntimeExecutionSession
         PortableTemporalCoordinator coordinator, PortableLoadedInstanceId loaded,
         IReadOnlyList<TEntry> entries, Func<PortableRuntimeContextId, TEntry, TState> create,
         Func<TState, TProposal> prepare, Action<PortableTurnKey, TState, TProposal> commit,
-        Func<TState, TResult> result, bool parallel)
+        Func<TState, TResult> result, bool parallel, Action<PortableTemporalCoordinator>? beforeRound = null)
     {
         if (entries.Count == 0 || coordinator.LiveCount != 0)
             throw new InvalidOperationException("Session requires a fresh coordinator and at least one entry.");
@@ -30,6 +30,7 @@ internal static class RuntimeExecutionSession
         }
         while (coordinator.LiveCount != 0)
         {
+            beforeRound?.Invoke(coordinator);
             var progress = coordinator.RunScalarRound(
                 key => prepare(byContext[key.Context]),
                 (key, proposal) => commit(key, byContext[key.Context], proposal), parallel);

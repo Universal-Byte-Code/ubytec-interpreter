@@ -110,6 +110,21 @@ public class ConfidentialPartitionTests
             [new(identities["A"], 5, ConfidentialRevocationKind.NewActivations)]));
         Assert.Equal(new[] { identities["A"], identities["B"] }, requested.ToArray());
         requested.Clear();
+        // Live host input is polled only between rounds, before the next turn.
+        Assert.Equal(ConfidentialInvocationStatus.Revoked, supervisor.InvokeLazy(
+            supervisor.Issue(main, [firstGrant, secondGrant]), externalRevocations: round =>
+                round == 5 ? [new(identities["A"], ConfidentialRevocationKind.AbortActive)] : []).Status);
+        Assert.Equal(new[] { identities["A"] }, requested.ToArray());
+        requested.Clear();
+        Assert.Equal(ConfidentialInvocationStatus.Trapped, supervisor.InvokeLazy(
+            supervisor.Issue(main, [firstGrant, secondGrant]), externalRevocations: round =>
+                round == 1 ? [new(identities["A"], ConfidentialRevocationKind.NewActivations),
+                    new(identities["B"], ConfidentialRevocationKind.NewResidences)] : []).Status);
+        Assert.Empty(requested);
+        Assert.Throws<CryptographicException>(() => supervisor.InvokeLazy(
+            supervisor.Issue(main, [firstGrant]), externalRevocations: _ =>
+                [new(Guid.Empty, ConfidentialRevocationKind.AbortActive)]));
+        Assert.Empty(requested);
         // Re-enter after retirement: A and B must both open again.
         Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
             supervisor.InvokeLazy(supervisor.Issue(main, [firstGrant, secondGrant])));

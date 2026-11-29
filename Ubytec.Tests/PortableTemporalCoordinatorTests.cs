@@ -9,6 +9,41 @@ public sealed class PortableTemporalCoordinatorTests
         new(key, kind, value);
 
     [Fact]
+    public void ConfidentialRevocationsAdmitInJournalOrderBeforePreparation()
+    {
+        Guid declaration = Guid.NewGuid();
+        var c = new PortableTemporalCoordinator();
+        var schedule = new ConfidentialRevocationSchedule([], new Dictionary<Guid, uint> { [declaration] = 7 },
+            new HashSet<uint> { 7 });
+        c.ConfigureConfidentialRevocations(schedule, new HashSet<uint> { 7 });
+        c.CreateContext();
+        ulong a = ConfidentialRevocationSchedule.Encode(7, ConfidentialRevocationKind.NewResidences);
+        ulong b = ConfidentialRevocationSchedule.Encode(7, ConfidentialRevocationKind.AbortActive);
+        Assert.Throws<InvalidDataException>(() => c.QueueAdmission(new(1, 1,
+            PortableAdmissionKind.RevokeConfidential, ConfidentialRevocationSchedule.Encode(8, ConfidentialRevocationKind.NewResidences))));
+        c.QueueAdmission(new(1, 1, PortableAdmissionKind.RevokeConfidential, a));
+        c.QueueAdmission(new(2, 2, PortableAdmissionKind.RevokeConfidential, b));
+        Assert.False(schedule.BlocksActivation(7, 0, false));
+        c.RunRound(k =>
+        {
+            Assert.True(schedule.BlocksActivation(7, k.Round, false));
+            Assert.False(schedule.BlocksActivation(7, k.Round, true));
+            Assert.Single(c.Journal);
+            return Turn(k, PortableTurnKind.Yield);
+        });
+        c.RunRound(k =>
+        {
+            Assert.True(schedule.Aborts(7, k.Round));
+            Assert.True(schedule.BlocksActivation(7, k.Round, true));
+            return Turn(k, PortableTurnKind.Terminate);
+        });
+        Assert.Equal(new[] { a, b }, c.Events.Where(e =>
+            e.Effect?.Kind == PortableTemporalEffectKind.ConfidentialRevokeAdmission)
+            .Select(e => e.Effect!.Value).ToArray());
+        Assert.Equal(2, c.Capture().Journal.Count);
+    }
+
+    [Fact]
     public void JournalTimersCreationAndClockReplayShareOneSemanticLedger()
     {
         var live = new PortableTemporalCoordinator(source: () => 10);
