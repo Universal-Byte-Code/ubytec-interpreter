@@ -54,7 +54,7 @@ def emit_wrappers(source):
         name='Arena_'+alias
         if name in names:raise ValueError('Wrapper name collision: '+name)
         names.add(name);params=[];locals=[];body=[]
-        def load(v):body.append('load @'+v)
+        def load(v):body.append('load '+v)
         def zero_result():load('resultcell');body.extend(('push 0','store t_int64'))
         def rejected(clean=()):
             for j in reversed(tuple(clean)):

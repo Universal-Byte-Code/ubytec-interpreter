@@ -43,7 +43,7 @@ public static class ArenaImportGenerator
             var parameters = new List<string>();
             var locals = new List<string>();
             var body = new List<string>();
-            void Load(string value) => body.Add("load @" + value);
+            void Load(string value) => body.Add("load " + value);
             void Reject(IEnumerable<int>? acquired = null)
             {
                 foreach (int i in (acquired ?? []).Reverse())
