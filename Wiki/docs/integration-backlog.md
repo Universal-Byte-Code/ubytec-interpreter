@@ -94,7 +94,7 @@ evidence where multiple implementations exist.
     encrypted per-slot declaration catalog with private identities/signatures/visibility, verified protected-to-protected site grants by semantic identity implemented;
     offline partitioning into independently protected entity UBCO envelopes and encrypted common directory, selective verification with TRAP placeholders implemented;
     invocation-scoped selective temporal admission using a one-shot semantic grant, opening only explicitly selected bodies, immutable call-site gate implemented;
-    direct partitioned source output, per-entity local table isolation, activation-bound lazy loading/release, public package wire codec, general visibility/nominal contracts, guest-facing capability transport, protected memory and hardware execution remain pending.
+    direct partitioned source output, per-entity local table isolation, serial activation-lazy code residence with per-slot verified loaded-instance identity and last-activation release implemented; dynamic revocation, independent secure memory, public package wire codec, general visibility/nominal contracts, guest-facing capability transport, protected memory and hardware execution remain pending.
     Qualified/imported type references, end-to-end modifier enforcement,
     module/activation authority and nominal wire type identity/layout and aggregate ABI remain pending;
     merged semantic AST, UBCO module metadata, provider admission and mediated dispatch,

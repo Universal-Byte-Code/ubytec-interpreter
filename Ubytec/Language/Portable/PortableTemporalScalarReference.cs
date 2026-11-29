@@ -1,3 +1,4 @@
+using System.Security.Cryptography;
 using Ubytec.Language.Operations;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 using BindingBank = Ubytec.Language.Operations.RuntimeBindingBank<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType, Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>>;
@@ -32,6 +33,7 @@ public static class PortableTemporalScalarReference
         int CallableSlots);
     private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan, arguments)
     {
+        internal PortableLoadedInstanceId? ResidentInstance;
         internal BindingBank? Bindings;
         internal uint?[] Slots = new uint?[plan.CallableSlots];
         internal int? Reenter;
@@ -461,8 +463,12 @@ public static class PortableTemporalScalarReference
 
     internal static PortableScalarOutcome RunCore(ReadOnlySpan<byte> image, IReadOnlyList<uint> functions,
         int quantum, int maxEvents, int maxInstructions, bool parallel, int maxStackCells, int maxDepth,
-        PortableExecutionProfile profile, Func<uint, uint, uint, bool>? allowCall)
+        PortableExecutionProfile profile, Func<uint, uint, uint, bool>? allowCall,
+        IReadOnlySet<uint>? lazySlots = null, Func<uint, byte[]>? openResident = null)
     {
+        if ((lazySlots is null) != (openResident is null) ||
+            lazySlots is not null && (parallel || profile != PortableExecutionProfile.DirectOnly || allowCall is null))
+            throw new NotSupportedException("Lazy protected execution requires serial DirectOnly admission and a call gate.");
         ArgumentNullException.ThrowIfNull(functions);
         if (profile is not (PortableExecutionProfile.DirectOnly or PortableExecutionProfile.CallableLocal))
             throw new NotSupportedException("Temporal execution requires a restricted profile.");
@@ -481,7 +487,9 @@ public static class PortableTemporalScalarReference
             if (module.Functions[(int)index].ArgumentTypeIndices.Count != 0)
                 throw new NotSupportedException("Initial contexts require zero-argument functions.");
         }
-        var pending = new Queue<uint>(selected.Distinct());
+        // Lazy plans may call any declared slot. Only placeholder plans are built here.
+        var pending = new Queue<uint>(lazySlots is null ? selected.Distinct() :
+            Enumerable.Range(0, module.Functions.Count).Select(i => (uint)i));
         while (pending.TryDequeue(out uint index))
         {
             if (plans.ContainsKey(index)) continue;
@@ -498,8 +506,60 @@ public static class PortableTemporalScalarReference
         var loaded = identity.Load(bytes, profile, maxInstructions);
         var publication = coordinator.Publication;
         var trace = new List<PortableScalarBoundary>();
+        // Only the serial admission/commit path acquires or retires residence.
+        // Prepare uses directory signatures and immutable call permissions.
+        var residents = new Dictionary<uint, (Plan Plan, PortableLoadedInstanceId Instance, int Count)>();
+        Frame CreateFrame(uint index, IReadOnlyList<Operand> arguments)
+        {
+            if (lazySlots?.Contains(index) != true) return new Frame(plans[index], arguments);
+            if (residents.TryGetValue(index, out var live))
+            {
+                residents[index] = (live.Plan, live.Instance, checked(live.Count + 1));
+                return new Frame(live.Plan, arguments) { ResidentInstance = live.Instance };
+            }
+            byte[] bodyImage = openResident!(index);
+            try
+            {
+                var bodySites = PortableBinaryVerifier.IdentifyInstructions(bodyImage, maxInstructions, profile)
+                    .Where(x => x.FunctionIndex == index).ToArray();
+                var bodyModule = PortableBinaryCodec.Decode(bodyImage).Executable!;
+                var plan = BuildPlan(bodyModule, index, bodySites, maxStackCells);
+                if (plan.Runtime.ArgumentCount != plans[index].Runtime.ArgumentCount ||
+                    plan.Runtime.Result != plans[index].Runtime.Result ||
+                    !plan.Runtime.Bindings.SequenceEqual(plans[index].Runtime.Bindings))
+                    throw new InvalidDataException("Resident plan differs from directory signature or bindings.");
+                var instance = identity.Load(bodyImage, profile, maxInstructions);
+                residents.Add(index, (plan, instance, 1));
+                return new Frame(plan, arguments) { ResidentInstance = instance };
+            }
+            finally { CryptographicOperations.ZeroMemory(bodyImage); }
+        }
+        void ForgetPlan(Plan plan)
+        {
+            foreach (var site in plan.Runtime.Instructions)
+                if (site.Payload.Instruction is PortablePushInstruction push)
+                    CryptographicOperations.ZeroMemory(push.Immediate);
+        }
+        void RetireFrame(Frame frame, bool aborted, PortableScalarEventData data)
+        {
+            publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data);
+            if (frame.ResidentInstance is not { } instance) return;
+            uint index = frame.Plan.Runtime.FunctionIndex;
+            var live = residents[index];
+            if (live.Instance != instance || live.Count <= 0)
+                throw new InvalidOperationException("Invalid confidential residency.");
+            if (live.Count > 1) residents[index] = (live.Plan, live.Instance, live.Count - 1);
+            else
+            {
+                identity.Unload(instance);
+                residents.Remove(index);
+                ForgetPlan(live.Plan);
+            }
+        }
+        try
+        {
         var session = RuntimeExecutionSession.Run(coordinator, loaded, selected,
-            (_, index) => new State(new Frame(plans[index], [])),
+            (_, index) => new State(CreateFrame(index, [])),
             state => Prepare(state, plans, module.Types, quantum, maxStackCells, maxDepth, allowCall),
             (key, state, next) =>
             {
@@ -512,7 +572,7 @@ public static class PortableTemporalScalarReference
                     () => throw new InvalidOperationException("Wire root must already be queued."),
                     frame =>
                     {
-                        var entry = identity.EnterObserved(key.Context, loaded, frame.Plan.Runtime.FunctionIndex);
+                        var entry = identity.EnterObserved(key.Context, frame.ResidentInstance ?? loaded, frame.Plan.Runtime.FunctionIndex);
                         frame.Activation = entry.Activation;
                         frame.AdmitBindings();
                         publication.PublishScalar(entry, data);
@@ -529,19 +589,29 @@ public static class PortableTemporalScalarReference
                         if (next.Decision.Kind == RuntimeTurnKind.ScopeTransfer)
                             frame.Reenter = boundary.Reenter;
                     },
-                    call => new Frame(call.Target, call.Arguments),
+                    call => CreateFrame(call.Target.Runtime.FunctionIndex, call.Arguments),
                     (caller, result) => { if (result is not null) caller.Stack.Add(result); },
                     (caller, result) =>
                     {
                         if (result is not null) CoreInstruction.Reserve(caller.Stack, 1, maxStackCells);
                     },
-                    (frame, aborted) => publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data),
+                    (frame, aborted) => RetireFrame(frame, aborted, data),
                     () => throw new InvalidOperationException("Wire faults publish at the trap boundary."),
                     () => coordinator.TerminateScalar(key));
                 var published = coordinator.Events[^1];
                 trace.Add(new(coordinator.Round, boundary.Kind, published, boundary.Fuel, boundary.Occurrence,
                     RuntimeCellOperand.ProjectBits(next.Result)));
             }, state => RuntimeCellOperand.ProjectBits(state.Execution.Result), parallel);
+        if (residents.Count != 0) throw new InvalidOperationException("Live confidential residency at normal termination.");
         return new PortableScalarOutcome(trace.AsReadOnly(), session.Results, session.Snapshot);
+        }
+        finally
+        {
+            // Failed commit aborts this entire trusted session. Do not publish a
+            // successful unwind or attempt to unload still-live identities.
+            foreach (var live in residents.Values) ForgetPlan(live.Plan);
+            residents.Clear();
+            if (lazySlots is not null) CryptographicOperations.ZeroMemory(bytes);
+        }
     }
 }

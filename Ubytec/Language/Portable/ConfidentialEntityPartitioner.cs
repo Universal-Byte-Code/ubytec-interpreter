@@ -261,6 +261,44 @@ public static class ConfidentialEntityPartitioner
         }
     }
 
+    // Called only by trusted lazy admission after the directory and package
+    // have been authenticated. Return a fresh verifier image for one body.
+    internal static byte[] OpenResidentImage(ConfidentialPartitionedModule package, byte[] directoryImage,
+        uint slot, ExtensionOpcodeLink link, ConfidentialEntityOpenPolicy policy)
+    {
+        var decoded = PortableBinaryCodec.Decode(directoryImage);
+        var executable = decoded.Executable!;
+        if (!package.ProtectedSlots.Contains(slot) || slot >= (uint)executable.Functions.Count)
+            throw new InvalidDataException("Unknown resident slot.");
+        var stub = executable.Functions[(int)slot];
+        if (stub.Instructions.Count != 1 || stub.Instructions[0] is not PortableOperandFreeInstruction trap ||
+            trap.OpCode != TRAP.OP)
+            throw new InvalidDataException("Expected protected directory placeholder.");
+        byte[] envelope = package.ExportEntity(slot);
+        byte[] obj = Open(envelope, Context(package.ExportSourcePin(), package.ExportManifest(), link,
+            policy.Policy, slot, SHA256.HashData(package.ExportDirectory())), policy);
+        byte[]? image = null;
+        try
+        {
+            var functions = PortableCodeObject.Decode(obj, link);
+            if (functions.Count != 1 || functions[0].Any(x => x is not FixedRelocatableInstruction))
+                throw new InvalidDataException("Invalid resident code object.");
+            var restored = executable.Functions.ToArray();
+            restored[(int)slot] = stub with { Instructions = functions[0].Cast<FixedRelocatableInstruction>()
+                .Select(x => x.Instruction).ToArray() };
+            image = PortableBinaryCodec.Encode(decoded with { Executable = executable with { Functions = restored } });
+            PortableBinaryVerifier.Verify(image, PortableExecutionProfile.DirectOnly);
+            var result = image;
+            image = null;
+            return result;
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(obj);
+            if (image is not null) CryptographicOperations.ZeroMemory(image);
+        }
+    }
+
     private static byte[] Open(byte[] envelope, ConfidentialProtectionContext context, ConfidentialEntityOpenPolicy policy) =>
         PortableConfidentialProtection.Open(envelope, SHA256.HashData(envelope), context,
             policy.Device, policy.Authority, policy.Authorize);

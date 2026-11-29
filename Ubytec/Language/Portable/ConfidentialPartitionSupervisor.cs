@@ -65,6 +65,50 @@ public sealed class ConfidentialPartitionSupervisor
         return new(this, entry, copy, allowProtectedEntry);
     }
 
+    /// <summary>Activation-lazy mode. Only a committed, authorized call opens a body.
+    /// Repeated overlapping activations share residence; disjoint activations reopen.
+    /// A grant for an unreached site is inert and does not require the body key.
+    /// This trusted reference API does not guarantee memory erasure or mid-run revocation.</summary>
+    public ConfidentialInvocationResult InvokeLazy(ConfidentialPartitionInvocation capability,
+        int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
+        int maxStackCells = 4096, int maxDepth = 128)
+    {
+        ArgumentNullException.ThrowIfNull(capability);
+        if (!ReferenceEquals(capability.Issuer, this) || !capability.Consume())
+            throw new CryptographicException("Unknown or consumed partition invocation.");
+        if (quantum <= 0 || maxEvents <= 0 || maxInstructions <= 0 || maxStackCells <= 0 || maxDepth <= 0)
+            throw new ArgumentOutOfRangeException(nameof(quantum));
+        var protectedSlots = package.ProtectedSlots.ToHashSet();
+        return ConfidentialEntityPartitioner.WithSelectedImage(package, pin, link, directory,
+            _ => Array.Empty<ConfidentialEntitySelection>(), (image, catalog, _) =>
+        {
+            var slots = catalog.Select((x, i) => (Id: x.Interface.DeclarationId, Slot: (uint)i))
+                .ToDictionary(x => x.Id, x => x.Slot);
+            if (!slots.TryGetValue(capability.Entry, out uint entry) ||
+                (catalog[(int)entry].Modifiers & DeclarationModifiers.Visibility) != TypeModifiers.Public ||
+                catalog[(int)entry].Interface.Arguments.Count != 0 ||
+                protectedSlots.Contains(entry) && !capability.ProtectedEntry)
+                throw new CryptographicException("Partition entry not authorized.");
+            var sites = new HashSet<ConfidentialCallSite>();
+            foreach (var grant in capability.Grants)
+            {
+                if (!slots.TryGetValue(grant.CallerId, out uint caller) ||
+                    !slots.TryGetValue(grant.TargetId, out uint target) || !protectedSlots.Contains(target))
+                    throw new CryptographicException("Unknown partition grant identity.");
+                sites.Add(new(caller, grant.InstructionOrdinal, target));
+            }
+            var result = PortableTemporalScalarReference.RunCore(image, [entry], quantum, maxEvents,
+                maxInstructions, false, maxStackCells, maxDepth, PortableExecutionProfile.DirectOnly,
+                (caller, ordinal, target) => !protectedSlots.Contains(target) ||
+                    sites.Contains(new(caller, ordinal, target)),
+                protectedSlots, slot => ConfidentialEntityPartitioner.OpenResidentImage(package, image,
+                    slot, link, entityPolicy(catalog[(int)slot].Interface.DeclarationId)));
+            return result.Trace.Any(x => x.Kind == PortableScalarBoundaryKind.Trap)
+                ? new ConfidentialInvocationResult(ConfidentialInvocationStatus.Trapped, null)
+                : new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, result.Results[0]);
+        });
+    }
+
     public ConfidentialInvocationResult Invoke(ConfidentialPartitionInvocation capability,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
         int maxStackCells = 4096, int maxDepth = 128)

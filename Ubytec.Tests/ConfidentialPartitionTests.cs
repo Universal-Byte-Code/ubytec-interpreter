@@ -80,6 +80,20 @@ public class ConfidentialPartitionTests
             supervisor.Invoke(full));
         Assert.Equal(new[] { identities["A"], identities["B"] }, requested.ToArray());
         requested.Clear();
+        Assert.Equal(ConfidentialInvocationStatus.Trapped, supervisor.InvokeLazy(supervisor.Issue(main, [secondGrant])).Status);
+        Assert.Empty(requested);
+        Assert.Equal(ConfidentialInvocationStatus.Trapped, supervisor.InvokeLazy(supervisor.Issue(main, [firstGrant])).Status);
+        Assert.Equal(new[] { identities["A"] }, requested.ToArray());
+        requested.Clear();
+        Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+            supervisor.InvokeLazy(supervisor.Issue(main, [firstGrant, secondGrant])));
+        Assert.Equal(new[] { identities["A"], identities["B"] }, requested.ToArray());
+        requested.Clear();
+        // Re-enter after retirement: A and B must both open again.
+        Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42),
+            supervisor.InvokeLazy(supervisor.Issue(main, [firstGrant, secondGrant])));
+        Assert.Equal(new[] { identities["A"], identities["B"] }, requested.ToArray());
+        requested.Clear();
         Assert.Throws<CryptographicException>(() => supervisor.Invoke(supervisor.Issue(main,
             [firstGrant with { InstructionOrdinal = 99 }])));
         Assert.Equal(new[] { identities["A"] }, requested.ToArray());
