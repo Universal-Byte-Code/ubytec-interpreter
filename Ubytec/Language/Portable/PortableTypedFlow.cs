@@ -122,8 +122,7 @@ internal static class PortableTypedFlow
                 case PortableTypedOperation.ReceiveDesignation:
                     if ((uint)ins.Argument >= (ins.Operation == PortableTypedOperation.SharedDesignate ? 1024u : 128u) ||
                         ins.LiteralType is not { Modifiers: TypeModifiers.None, Domains: { Domain: EntityDomain.CommonMedium, Inner: null } } designator ||
-                        (designator.IsAggregate ? ins.Operation == PortableTypedOperation.SharedDesignate :
-                            !PortableCallableTable.IsScalarSignatureType(designator.Primitive, 0, 1, false)))
+                        !designator.IsAggregate && !PortableCallableTable.IsScalarSignatureType(designator.Primitive, 0, 1, false))
                         throw new InvalidDataException("Invalid common-medium designation type or slot.");
                     break;
                 case PortableTypedOperation.SharedRead:

@@ -26,9 +26,12 @@ internal sealed record PortableTypedCommonMedium(IReadOnlyList<ulong> InitialVal
 
 internal sealed record PortableTypedAggregateCreator(int Context, Guid Binder, PortableAggregateContract Contract, PortableSharedRights Rights, int Limit);
 internal sealed record PortableTypedAggregateReceiver(int Context, Guid Binder, PortableAggregateContract Contract, PortableSharedRights Rights);
-internal sealed record PortableTypedAggregateEdge(int Source, int Destination, Guid From, Guid To, PortableAggregateContract Contract);
+internal sealed record PortableTypedAggregateEdge(int Source, int Destination, Guid From, Guid To, PortableAggregateContract Contract, bool AllowCreated = true);
+internal sealed record PortableTypedAggregateResource(string Name, PortableAggregateContract Contract, PortableAggregateValue Initial);
+internal sealed record PortableTypedAggregateSlot(int Context, int Slot, int Location, Guid Binder, PortableSharedRights Rights);
 internal sealed record PortableTypedAggregateMedium(IReadOnlyList<PortableTypedAggregateCreator> Creators,
-    IReadOnlyList<PortableTypedAggregateReceiver> Receivers, IReadOnlyList<PortableTypedAggregateEdge> Edges, int? ScalarMediumIndex = null);
+    IReadOnlyList<PortableTypedAggregateReceiver> Receivers, IReadOnlyList<PortableTypedAggregateEdge> Edges, int? ScalarMediumIndex = null,
+    IReadOnlyList<PortableTypedAggregateResource>? Resources = null, IReadOnlyList<PortableTypedAggregateSlot>? Slots = null);
 
 internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exception? Fault)
 {
@@ -45,7 +48,7 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableTypedFunction> functions, IReadOnlyList<int> entries,
         int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false,
         IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
-        IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null)
+        IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null)
     {
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -61,7 +64,7 @@ internal static class PortableTypedTemporal
         var roots = entries.ToArray();
         var eventBound = EventBound(roots.Length, fuel, maxDepth);
         using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length);
-        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium);
+        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(
@@ -76,7 +79,7 @@ internal static class PortableTypedTemporal
         using var coordinator = new PortableTemporalCoordinator(maxEvents: bound, maxContexts: roots.Length);
         return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
             closedDigest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot)),
-            pipes: topology.Pipes, media: topology.Media?.Select(m => m.Runtime()).ToArray(), aggregateMedium: topology.AggregateMedium);
+            pipes: topology.Pipes, media: topology.Media?.Select(m => m.Runtime()).ToArray(), aggregateMedia: topology.AllAggregateMedia());
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunModules(
@@ -195,7 +198,7 @@ internal static class PortableTypedTemporal
         int fuel, int maxDepth, int maxStack, bool parallel, PortableTypedLinkResult? linked = null,
         IReadOnlyDictionary<string, PortableTypedResidence>? persistent = null, string? closedDigest = null,
         IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
-        IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null)
+        IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null)
     {
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth));
         foreach (int root in roots)
@@ -231,16 +234,15 @@ internal static class PortableTypedTemporal
             foreach (var resolution in admittedMedia[i].DynamicResolution ?? [])
                 bindings[(resolution.Context, resolution.Binder)] = witnesses[i];
         }
-        var creators = aggregateMedium?.Creators.Take(16385).ToArray() ?? [];
-        var receivers = aggregateMedium?.Receivers.Take(16385).ToArray() ?? [];
-        var aggregateEdges = aggregateMedium?.Edges.Take(1025).ToArray() ?? [];
-        if (creators.Length > 16384 || receivers.Length > 16384 || aggregateEdges.Length > 1024 ||
-            creators.Any(c => (uint)c.Context >= (uint)roots.Length) ||
-            receivers.Any(c => (uint)c.Context >= (uint)roots.Length) ||
-            aggregateEdges.Any(e => (uint)e.Source >= (uint)roots.Length || (uint)e.Destination >= (uint)roots.Length))
-            throw new InvalidDataException("Invalid aggregate medium admission extent.");
-        PortableAggregateTopologyAdmission.Verify(admitted, admittedMedia, roots.Length, grants, aggregateMedium);
-        var aggregateWitness = aggregateMedium?.ScalarMediumIndex is int anchorIndex ? witnesses[anchorIndex] : Guid.NewGuid();
+        if (aggregateMedium is not null && aggregateMedia is not null)
+            throw new InvalidDataException("Ambiguous aggregate medium admission.");
+        var aggregates = (aggregateMedia ?? (aggregateMedium is null ? [] : new[] { aggregateMedium })).Take(129)
+            .Select(m => m with { Creators = m.Creators.Take(16385).ToArray(), Receivers = m.Receivers.Take(16385).ToArray(),
+                Edges = m.Edges.Take(1025).ToArray(), Resources = m.Resources?.Take(1025).ToArray(),
+                Slots = m.Slots?.Take(131073).ToArray() }).ToArray();
+        PortableAggregateTopologyAdmission.Verify(admitted, admittedMedia, roots.Length, grants, aggregates);
+        var aggregateSlots = Enumerable.Range(0, roots.Length)
+            .Select(_ => new Dictionary<int, PortableAggregateDesignation>()).ToArray();
         var peers = new PortableRuntimeContextId[roots.Length];
         int admittedContexts = 0;
         var summaries = PortableDesignationProvenance.InferModule(admitted, maxStack);
@@ -251,7 +253,7 @@ internal static class PortableTypedTemporal
             {
                 int index = admittedContexts++;
                 peers[index] = id;
-                return new Context(coordinator, dispatch, summaries, id, root, fuel, maxDepth, maxStack, peers, slots[index]);
+                return new Context(coordinator, dispatch, summaries, id, root, fuel, maxDepth, maxStack, peers, slots[index], aggregateSlots[index]);
             },
             state => state.Prepare(), (key, state, proposal) => state.Commit(key, proposal),
             state => state.Result(), parallel,
@@ -293,15 +295,28 @@ internal static class PortableTypedTemporal
                             bindings[(grant.Source, from)], from, to, common, grant.AllowCreated, grant.PayloadType);
                     }
                 }
-                foreach (var creator in creators)
-                    coordinator.GrantAggregateCreation(peers[creator.Context], aggregateWitness, creator.Binder,
-                        creator.Contract, creator.Rights, creator.Limit);
-                foreach (var receiver in receivers)
-                    coordinator.GrantAggregateDynamicResolution(peers[receiver.Context], aggregateWitness, receiver.Binder,
-                        receiver.Contract, receiver.Rights);
-                foreach (var edge in aggregateEdges)
-                    coordinator.GrantAggregateChannel(peers[edge.Source], peers[edge.Destination], aggregateWitness,
-                        edge.From, edge.To, edge.Contract, [], true);
+                foreach (var aggregate in aggregates)
+                {
+                    Guid witness = aggregate.ScalarMediumIndex is int anchor ? witnesses[anchor] : Guid.NewGuid();
+                    var locations = (aggregate.Resources ?? []).Select(r => coordinator.AdmitAggregate(witness, r.Contract, r.Initial.Bytes)).ToArray();
+                    foreach (var slot in aggregate.Slots ?? [])
+                        aggregateSlots[slot.Context].Add(slot.Slot,
+                            coordinator.GrantAggregate(peers[slot.Context], locations[slot.Location], slot.Binder, slot.Rights));
+                    foreach (var creator in aggregate.Creators)
+                        coordinator.GrantAggregateCreation(peers[creator.Context], witness, creator.Binder,
+                            creator.Contract, creator.Rights, creator.Limit);
+                    foreach (var receiver in aggregate.Receivers)
+                        coordinator.GrantAggregateDynamicResolution(peers[receiver.Context], witness, receiver.Binder,
+                            receiver.Contract, receiver.Rights);
+                    foreach (var edge in aggregate.Edges)
+                    {
+                        var common = aggregateSlots[edge.Source].Values.Where(s => s.Medium == witness && s.Domain.Binder == edge.From && s.Contract == edge.Contract.Fingerprint)
+                            .Select(s => s.Location).Intersect(aggregateSlots[edge.Destination].Values
+                                .Where(s => s.Medium == witness && s.Domain.Binder == edge.To && s.Contract == edge.Contract.Fingerprint).Select(s => s.Location));
+                        coordinator.GrantAggregateChannel(peers[edge.Source], peers[edge.Destination], witness,
+                            edge.From, edge.To, edge.Contract, common, edge.AllowCreated);
+                    }
+                }
             }, resolveQuiescence: coordinator.ResolveTypedQuiescence);
     }
 
@@ -327,7 +342,8 @@ internal static class PortableTypedTemporal
     private sealed class Context(PortableTemporalCoordinator coordinator, Dispatch dispatch,
         IReadOnlyList<PortableLoanSummary> summaries, PortableRuntimeContextId context,
         int root, int initialFuel, int maxDepth, int maxStack, PortableRuntimeContextId[] peers,
-        IReadOnlyDictionary<int, PortableTypedMediumSlot> sharedSlots)
+        IReadOnlyDictionary<int, PortableTypedMediumSlot> sharedSlots,
+        IReadOnlyDictionary<int, PortableAggregateDesignation> aggregateSlots)
     {
         private readonly RuntimeExecutionContext<Frame, Operand> execution = new();
         private RuntimeActivations<Frame> frames => execution.Frames;
@@ -341,7 +357,7 @@ internal static class PortableTypedTemporal
         private PortableSharedLocationId ResolveMedium(PortableMediumDesignation designation)
         {
             if (designation.Location.Session != coordinator.Session ||
-                !dynamicDesignations.Contains(designation) &&
+                !dynamicDesignations.Contains(designation) && !aggregateSlots.Values.Contains(designation) &&
                 (!designation.IsScalar || !sharedSlots.Values.Any(s => s.Location == designation.Location &&
                     s.Medium == designation.Medium && s.DomainBinder == designation.Domain.Binder && s.Primitive == designation.Primitive)))
                 throw new InvalidDataException("Designation does not resolve in this admitted medium.");
@@ -396,6 +412,13 @@ internal static class PortableTypedTemporal
                         case PortableTypedOperation.SharedDesignate:
                         {
                             var domain = (EntityDomain.CommonMedium)ins.LiteralType!.Domains!.Domain;
+                            if (ins.LiteralType.IsAggregate)
+                            {
+                                if (!aggregateSlots.TryGetValue(ins.Argument, out var aggregate) || aggregate.DescribeType() != ins.LiteralType.ToEntityType())
+                                    throw new InvalidDataException("Aggregate slot type or binder not admitted.");
+                                stack.Add(new Operand.MediumDesignation(aggregate));
+                                break;
+                            }
                             if (!sharedSlots.TryGetValue(ins.Argument, out var slot) ||
                                 slot.DomainBinder != domain.Binder || slot.Primitive != ins.LiteralType!.Primitive)
                                 throw new InvalidDataException("Common-medium binder is not admitted for this slot.");

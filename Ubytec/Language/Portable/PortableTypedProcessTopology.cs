@@ -21,8 +21,12 @@ internal sealed record PortableTypedProcessMedium(string Name, IReadOnlyList<Por
 /// Explicit host execution admits only fresh contexts of this batch.</summary>
 internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedProcessEntry> Processes,
     IReadOnlyList<PortableTypedPipeGrant> Pipes, IReadOnlyList<PortableTypedProcessMedium>? Media = null,
-    PortableTypedAggregateMedium? AggregateMedium = null)
+    PortableTypedAggregateMedium? AggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? AggregateMedia = null)
 {
+    internal IReadOnlyList<PortableTypedAggregateMedium> AllAggregateMedia() =>
+        AggregateMedium is not null && AggregateMedia is not null ? throw new InvalidDataException("Ambiguous aggregate topology.") :
+        AggregateMedia ?? (AggregateMedium is null ? [] : new[] { AggregateMedium });
+
     private static bool ValidName(string name) => !string.IsNullOrEmpty(name) && name.Length <= 63 &&
         (char.IsAsciiLetter(name[0]) || name[0] == '_') &&
         name.All(ch => char.IsAsciiLetterOrDigit(ch) || ch == '_');
@@ -52,7 +56,7 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
         PortableTypedMediumAdmission.Verify(media.Select(m => m.Runtime()).ToArray(),
             topology.Processes.Count, topology.Pipes);
         PortableAggregateTopologyAdmission.Verify(plan.Functions, media.Select(m => m.Runtime()).ToArray(),
-            topology.Processes.Count, topology.Pipes, topology.AggregateMedium);
+            topology.Processes.Count, topology.Pipes, topology.AllAggregateMedia());
         var slots = media.SelectMany(m => m.Grants).ToDictionary(g => (g.Context, g.Slot));
         var slotTypes = media.SelectMany(m => m.Grants.Select(g => (g.Context, g.Slot, m.Resources[g.Location].Primitive)))
             .ToDictionary(g => (g.Context, g.Slot), g => g.Primitive);
@@ -94,7 +98,7 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                     
                     if (ins.LiteralType is { IsAggregate: true, HasCommonDomains: true } aggregate)
                     {
-                        PortableAggregateTopologyAdmission.RequireOperation(topology.AggregateMedium, root, ins, aggregate);
+                        PortableAggregateTopologyAdmission.RequireOperation(topology.AllAggregateMedia(), root, ins, aggregate);
                         continue;
                     }
                     switch (ins.Operation)

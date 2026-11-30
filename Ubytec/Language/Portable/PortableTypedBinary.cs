@@ -251,10 +251,25 @@ internal static class PortableTypedBinary
         }
         if (plan.Topology is { } batch && entries.Any(e => e.Type.IsAggregate))
         {
-            writer.Write((byte)(batch.AggregateMedium is null ? 0 : 1));
-            if (batch.AggregateMedium is { } aggregate)
+            var aggregates = batch.AllAggregateMedia();
+            writer.Write(aggregates.Count);
+            foreach (var aggregate in aggregates)
             {
                 writer.Write(aggregate.ScalarMediumIndex ?? -1);
+                var resources = aggregate.Resources ?? [];
+                writer.Write(resources.Count);
+                foreach (var resource in resources)
+                {
+                    Name(resource.Name); writer.Write(Convert.FromHexString(resource.Contract.Fingerprint));
+                    writer.Write(resource.Initial.Bytes.Length); writer.Write(resource.Initial.Bytes); Check();
+                }
+                var slots = (aggregate.Slots ?? []).OrderBy(g => g.Context).ThenBy(g => g.Slot).ToArray();
+                writer.Write(slots.Length);
+                foreach (var g in slots)
+                {
+                    writer.Write(g.Context); writer.Write(g.Slot); writer.Write(g.Location);
+                    writer.Write(g.Binder.ToByteArray(bigEndian: true)); writer.Write((byte)g.Rights); Check();
+                }
                 var creators = aggregate.Creators.OrderBy(g => g.Context).ThenBy(g => g.Binder).ThenBy(g => g.Contract.Fingerprint, StringComparer.Ordinal).ToArray();
                 writer.Write(creators.Length);
                 foreach (var g in creators)
@@ -275,7 +290,7 @@ internal static class PortableTypedBinary
                 {
                     writer.Write(e.Source); writer.Write(e.Destination);
                     writer.Write(e.From.ToByteArray(bigEndian: true)); writer.Write(e.To.ToByteArray(bigEndian: true));
-                    writer.Write(Convert.FromHexString(e.Contract.Fingerprint));
+                    writer.Write(Convert.FromHexString(e.Contract.Fingerprint)); writer.Write((byte)(e.AllowCreated ? 1 : 0));
                 }
                 Check();
             }
@@ -471,11 +486,21 @@ internal static class PortableTypedBinary
         }
         if (topology is not null && contracts is not null)
         {
-            byte present = read.Byte();
-            if (present > 1) throw new InvalidDataException("Invalid aggregate topology presence.");
-            if (present == 1)
+            var aggregates = new PortableTypedAggregateMedium[read.Count(128, 24)];
+            for (int m = 0; m < aggregates.Length; m++)
             {
                 int anchor = read.I32();
+                var resources = new PortableTypedAggregateResource[read.Count(1024, 41)];
+                for (int i = 0; i < resources.Length; i++)
+                {
+                    string name = read.Name();
+                    var contract = contracts.ResolveFingerprint(read.Fingerprint());
+                    byte[] content = read.AggregateContent(contract.ByteCount);
+                    resources[i] = new(name, contract, PortableAggregateValue.FromCommitted(contract, content));
+                }
+                var slots = new PortableTypedAggregateSlot[read.Count(131072, 29)];
+                for (int i = 0; i < slots.Length; i++)
+                    slots[i] = new(read.I32(), read.I32(), read.I32(), read.Binder(), (PortableSharedRights)read.Byte());
                 var creators = new PortableTypedAggregateCreator[read.Count(16384, 57)];
                 for (int i = 0; i < creators.Length; i++)
                     creators[i] = new(read.I32(), read.Binder(), contracts.ResolveFingerprint(read.Fingerprint()),
@@ -484,12 +509,14 @@ internal static class PortableTypedBinary
                 for (int i = 0; i < receivers.Length; i++)
                     receivers[i] = new(read.I32(), read.Binder(), contracts.ResolveFingerprint(read.Fingerprint()),
                         (PortableSharedRights)read.Byte());
-                var edges = new PortableTypedAggregateEdge[read.Count(1024, 72)];
+                var edges = new PortableTypedAggregateEdge[read.Count(1024, 73)];
                 for (int i = 0; i < edges.Length; i++)
-                    edges[i] = new(read.I32(), read.I32(), read.Binder(), read.Binder(), contracts.ResolveFingerprint(read.Fingerprint()));
-                topology = topology with { AggregateMedium = new(Array.AsReadOnly(creators), Array.AsReadOnly(receivers),
-                    Array.AsReadOnly(edges), anchor == -1 ? null : anchor) };
+                    edges[i] = new(read.I32(), read.I32(), read.Binder(), read.Binder(), contracts.ResolveFingerprint(read.Fingerprint()), read.Byte() == 1);
+                aggregates[m] = new(Array.AsReadOnly(creators), Array.AsReadOnly(receivers),
+                    Array.AsReadOnly(edges), anchor == -1 ? null : anchor, Array.AsReadOnly(resources), Array.AsReadOnly(slots));
             }
+            topology = aggregates.Length == 1 ? topology with { AggregateMedium = aggregates[0] } :
+                topology with { AggregateMedia = Array.AsReadOnly(aggregates) };
         }
         read.RequireLinkBinding();
         if (!read.End) throw new InvalidDataException("Trailing typed executable payload.");
@@ -534,6 +561,11 @@ internal static class PortableTypedBinary
             return value;
         }
         internal ReadOnlySpan<byte> AggregateTable() => Take(Count(PortableAggregateContractTable.MaxBytes, 1));
+        internal byte[] AggregateContent(int expected)
+        {
+            if (I32() != expected) throw new InvalidDataException("Invalid aggregate content extent.");
+            return Take(expected).ToArray();
+        }
         internal string Fingerprint() => Convert.ToHexString(Take(32));
         internal byte Byte() => Take(1)[0];
         internal Guid Binder()

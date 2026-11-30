@@ -105,8 +105,7 @@ internal static class PortableTypedRawVerifier
                         if (operation is not (Op.RetireDesignation or Op.CreateDesignation))
                             Index(scan.I32(), operation == Op.SharedDesignate ? 1024 : 128);
                         var designation = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
-                        if ((designation.Primitive == PrimitiveType.CustomType ? operation == Op.SharedDesignate :
-                            !PortableCallableTable.IsScalarSignatureType(designation.Primitive, 0, 1, false)) || designation.Depth != 1)
+                        if ((designation.Primitive != PrimitiveType.CustomType && !PortableCallableTable.IsScalarSignatureType(designation.Primitive, 0, 1, false)) || designation.Depth != 1)
                             throw Invalid("Invalid typed common-medium designation descriptor.");
                         break;
                     case Op.SharedRead: case Op.SharedWrite: case Op.SharedAdd: case Op.SharedCompareExchange:
@@ -276,15 +275,35 @@ internal static class PortableTypedRawVerifier
         }
         if (processes != 0 && primitives.Contains((byte)PrimitiveType.CustomType))
         {
-            byte present = scan.Byte();
-            if (present > 1) throw Invalid("Invalid aggregate topology presence.");
-            if (present == 1)
+            int aggregateCount = scan.Count(128, 24);
+            int resourcesLeft = 1024, slotsLeft = 131072, contentLeft = PortableTemporalCoordinator.MaxAggregateLifetimeBytes;
+            int creatorsLeft = 16384, receiversLeft = 16384, edgesLeft = 1024;
+            for (int m = 0; m < aggregateCount; m++)
             {
                 int anchor = scan.I32();
                 if (anchor < -1 || anchor >= 128) throw Invalid("Invalid aggregate medium anchor.");
-                AggregateGrants(ref scan, processes, true);
-                AggregateGrants(ref scan, processes, false);
-                int count = scan.Count(1024, 72), previous = -1;
+                int resources = scan.Count(resourcesLeft, 41); resourcesLeft -= resources;
+                for (int i = 0; i < resources; i++)
+                {
+                    Identifier(ref scan); _ = scan.Take(32);
+                    int length = scan.Count(Math.Min(contentLeft, PortableAggregateContract.MaxLeaves * 8), 1);
+                    if (length == 0 || length % 8 != 0) throw Invalid("Invalid aggregate initial content extent.");
+                    _ = scan.Take(length); contentLeft -= length;
+                }
+                int slots = scan.Count(slotsLeft, 29); slotsLeft -= slots;
+                int priorSlot = -1;
+                for (int i = 0; i < slots; i++)
+                {
+                    int context = scan.I32(), slot = scan.I32();
+                    Index(context, processes); Index(slot, 1024); Index(scan.I32(), resources);
+                    int pair = context * 1024 + slot;
+                    if (pair <= priorSlot) throw Invalid("Noncanonical aggregate slot.");
+                    priorSlot = pair; Binder(ref scan);
+                    if ((scan.Byte() & ~11) != 0) throw Invalid("Invalid aggregate slot rights.");
+                }
+                creatorsLeft -= AggregateGrants(ref scan, processes, true, creatorsLeft);
+                receiversLeft -= AggregateGrants(ref scan, processes, false, receiversLeft);
+                int count = scan.Count(edgesLeft, 73), previous = -1; edgesLeft -= count;
                 for (int i = 0; i < count; i++)
                 {
                     int source = scan.I32(), destination = scan.I32();
@@ -293,6 +312,7 @@ internal static class PortableTypedRawVerifier
                     if (source == destination || pair <= previous) throw Invalid("Noncanonical aggregate edge.");
                     previous = pair;
                     Binder(ref scan); Binder(ref scan); _ = scan.Take(32);
+                    if (scan.Byte() > 1) throw Invalid("Invalid aggregate edge mode.");
                 }
             }
         }
@@ -377,9 +397,9 @@ internal static class PortableTypedRawVerifier
         }
     }
 
-    private static void AggregateGrants(ref Cursor scan, int processes, bool creation)
+    private static int AggregateGrants(ref Cursor scan, int processes, bool creation, int limit)
     {
-        int count = scan.Count(16384, creation ? 57 : 53);
+        int count = scan.Count(limit, creation ? 57 : 53);
         int priorContext = -1;
         Guid priorBinder = default;
         ReadOnlySpan<byte> priorContract = default;
@@ -396,6 +416,7 @@ internal static class PortableTypedRawVerifier
             if (creation && scan.I32() is < 1 or > 1024) throw Invalid("Invalid aggregate creation quota.");
             priorContext = context; priorBinder = binder; priorContract = contract;
         }
+        return count;
     }
 
     private static void Binder(ref Cursor scan)
