@@ -18,14 +18,17 @@ internal sealed class PortableSourceNominalContracts
     internal IReadOnlyDictionary<Guid, IReadOnlyList<UType>> ConstructorFields { get; }
     internal IReadOnlyDictionary<Guid, Ubytec.Language.HighLevel.Func> Constructors { get; }
     internal IReadOnlyDictionary<(Guid Owner, string Name), Ubytec.Language.HighLevel.Func> Methods { get; }
+    internal IReadOnlyDictionary<(NominalTypeIdentity Owner, string Member), TypeModifiers> FieldVisibility { get; }
 
     private PortableSourceNominalContracts(NominalTypeCatalog catalog,
         Dictionary<Guid, PortableAggregateContract> contracts,
         Dictionary<Guid, IReadOnlyList<UType>> fields,
         Dictionary<Guid, Ubytec.Language.HighLevel.Func> constructors,
-        Dictionary<(Guid Owner, string Name), Ubytec.Language.HighLevel.Func> methods)
+        Dictionary<(Guid Owner, string Name), Ubytec.Language.HighLevel.Func> methods,
+        Dictionary<(NominalTypeIdentity Owner, string Member), TypeModifiers> fieldVisibility)
     {
         Catalog = catalog;
+        FieldVisibility = new ReadOnlyDictionary<(NominalTypeIdentity Owner, string Member), TypeModifiers>(fieldVisibility);
         Methods = new ReadOnlyDictionary<(Guid Owner, string Name), Ubytec.Language.HighLevel.Func>(methods);
         Constructors = new ReadOnlyDictionary<Guid, Ubytec.Language.HighLevel.Func>(constructors);
         ConstructorFields = new ReadOnlyDictionary<Guid, IReadOnlyList<UType>>(fields);
@@ -266,6 +269,8 @@ internal sealed class PortableSourceNominalContracts
             contracts.Add(declaration.ID, contract);
         }
         return new(catalog, contracts, declarations.ToDictionary(p => p.Key,
-            p => (IReadOnlyList<UType>)Array.AsReadOnly(p.Value.Fields.Select(f => f.Type).ToArray())), constructors, methods);
+            p => (IReadOnlyList<UType>)Array.AsReadOnly(p.Value.Fields.Select(f => f.Type).ToArray())), constructors, methods,
+            descriptions.SelectMany(d => declarations[d.Identity.DeclarationId].Fields.Select(f =>
+                (Key: (d.Identity, f.Name), Value: f.Modifiers))).ToDictionary(p => p.Key, p => p.Value));
     }
 }

@@ -37,6 +37,17 @@ internal sealed partial class ManagedReferenceProgram
         return owners;
     }
 
+    internal IReadOnlyDictionary<int, TypeModifiers> NominalCallableVisibility()
+    {
+        var visibility = new Dictionary<int, TypeModifiers>();
+        if (nominal is null) return visibility;
+        foreach (var (id, constructor) in nominal.Constructors)
+            visibility.Add(checked((int)Find(ConstructorName(id)).Runtime.FunctionIndex), constructor.Modifiers);
+        foreach (var (key, method) in nominal.Methods)
+            visibility.Add(checked((int)Find(MethodName(key.Owner, key.Name)).Runtime.FunctionIndex), method.Modifiers);
+        return visibility;
+    }
+
     internal PortableTypedBinaryPlan LowerTypedModule(string? entry,
         IReadOnlyList<PortableTypedSourceContracts.Import> imports,
         IReadOnlyList<PortableTypedSourceContracts.Export> exports,

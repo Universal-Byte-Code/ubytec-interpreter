@@ -593,6 +593,7 @@ public sealed class PortableSourceNominalContractsTests
         var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin");
         var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
         var evidence = compiled.Ownership.Admit(compiled.Image);
+        PortableNominalAccessVerifier.Verify(compiled.Image, compiled.Nominal, compiled.Ownership);
         Assert.Null(evidence.OwnerOf(plan.Entry));
         var owned = Enumerable.Range(0, plan.Functions.Count)
             .Where(i => evidence.OwnerOf(i) is not null).ToArray();
@@ -608,10 +609,32 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Equal(declaration.Identity, Assert.Single(altered.Nominal.Catalog.Declarations).Identity);
         Assert.Equal(declaration.DefinitionDigest, Assert.Single(altered.Nominal.Catalog.Declarations).DefinitionDigest);
         Assert.Throws<InvalidDataException>(() => compiled.Ownership.Admit(altered.Image));
+        Assert.Throws<InvalidDataException>(() => PortableNominalAccessVerifier.Verify(
+            altered.Image, compiled.Nominal, compiled.Ownership));
         var corrupt = compiled.Image.ToArray();
         corrupt[^1] ^= 1;
         Assert.Throws<InvalidDataException>(() => compiled.Ownership.Admit(corrupt));
         Assert.Equal(12L, PortableTypedBinary.RunModule(compiled.Image,
             trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
+    }
+
+    [Fact]
+    public void NominalPathEvidenceIncludesEachCrossedOwnerAndConstructionMember()
+    {
+        var module = SourceCompiler.ParseReferenceDeclarations(Source);
+        var nominal = PortableSourceNominalContracts.Bind(module, "origin");
+        var root = nominal.ByDeclaration[module.Structs[0].ID];
+        var inner = nominal.ByDeclaration[module.Structs[1].ID];
+        var outerOwner = nominal.Catalog.Declarations.Single(d => d.DisplayName == "Outer").Identity;
+        var innerOwner = nominal.Catalog.Declarations.Single(d => d.DisplayName == "Inner").Identity;
+        Assert.Equal(new[] { (outerOwner, "Value"), (innerOwner, "Number") },
+            root.MembersAlong(root.PathForLeaf(0)));
+        Assert.Equal(new[] { (outerOwner, "Value") },
+            root.MembersAlong(root.SelectSubtree(0).Steps));
+        Assert.Equal(new[] { (innerOwner, "Number") },
+            inner.MembersAlong(inner.PathForLeaf(0)));
+        Assert.Contains((outerOwner, "Flag"), root.ConstructionMembers());
+        Assert.Contains((innerOwner, "Number"), root.ConstructionMembers());
+        Assert.Equal(3, root.ConstructionMembers().Count);
     }
 }

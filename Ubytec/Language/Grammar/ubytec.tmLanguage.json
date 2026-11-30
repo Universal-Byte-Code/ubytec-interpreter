@@ -469,6 +469,30 @@
         "labels": {
             "patterns": [
                 {
+                    "name": "entity.name.var.implicit.ubytec",
+                    "match": "(?<=\\bvar\\s+)[A-Za-z_][A-Za-z0-9_]*\\b"
+                },
+                {
+                    "name": "entity.name.field.ubytec",
+                    "match": "(?<=\\bfield\\s+(?:t_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\??(?::[1-9][0-9]{0,3})?\\]\\??)(?:&(?:\\[[A-Za-z_][A-Za-z0-9_]{0,62}\\])?)*\\s+)[A-Za-z_][A-Za-z0-9_]*\\b"
+                },
+                {
+                    "name": "entity.name.var.explicit.ubytec",
+                    "match": "(?<=(?:\\bt_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\??(?::[1-9][0-9]{0,3})?\\]\\??)(?:&(?:\\[[A-Za-z_][A-Za-z0-9_]{0,62}\\])?)*\\s+)[A-Za-z_][A-Za-z0-9_]*\\b"
+                }
+            ]
+        },
+        "invalid": {
+            "patterns": [
+                {
+                    "name": "invalid.illegal.ubytec",
+                    "match": "\\S+"
+                }
+            ]
+        },
+        "declarationNames": {
+            "patterns": [
+                {
                     "name": "entity.name.type.class.ubytec",
                     "match": "(?<=\\bclass\\s+)[A-Za-z_][A-Za-z0-9_]*\\b"
                 },
@@ -495,26 +519,6 @@
                 {
                     "name": "entity.name.type.func.ubytec",
                     "match": "(?<=\\bfunc\\s+)[A-Za-z_][A-Za-z0-9_]*\\b"
-                },
-                {
-                    "name": "entity.name.var.implicit.ubytec",
-                    "match": "(?<=\\bvar\\s+)[A-Za-z_][A-Za-z0-9_]*\\b"
-                },
-                {
-                    "name": "entity.name.field.ubytec",
-                    "match": "(?<=\\bfield\\s+(?:t_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\??(?::[1-9][0-9]{0,3})?\\]\\??)(?:&(?:\\[[A-Za-z_][A-Za-z0-9_]{0,62}\\])?)*\\s+)[A-Za-z_][A-Za-z0-9_]*\\b"
-                },
-                {
-                    "name": "entity.name.var.explicit.ubytec",
-                    "match": "(?<=(?:\\bt_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\??(?::[1-9][0-9]{0,3})?\\]\\??)(?:&(?:\\[[A-Za-z_][A-Za-z0-9_]{0,62}\\])?)*\\s+)[A-Za-z_][A-Za-z0-9_]*\\b"
-                }
-            ]
-        },
-        "invalid": {
-            "patterns": [
-                {
-                    "name": "invalid.illegal.ubytec",
-                    "match": "\\S+"
                 }
             ]
         }
@@ -537,6 +541,9 @@
         },
         {
             "include": "#strings"
+        },
+        {
+            "include": "#declarationNames"
         },
         {
             "include": "#keywords"

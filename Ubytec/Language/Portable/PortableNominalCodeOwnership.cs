@@ -16,7 +16,8 @@ internal sealed class PortableNominalCodeOwnership
     private readonly Residence residence;
 
     internal PortableNominalCodeOwnership(ReadOnlySpan<byte> admittedImage, int count,
-        string authority, string module, string version, IReadOnlyDictionary<int, NominalTypeIdentity> owners)
+        string authority, string module, string version, IReadOnlyDictionary<int, NominalTypeIdentity> owners,
+        IReadOnlyDictionary<int, TypeModifiers>? visibility = null)
     {
         if (admittedImage.IsEmpty || admittedImage.Length > PortableModuleFormat.MaxModuleBytes ||
             count is < 1 or > PortableTypedFlow.MaxInstructions ||
@@ -30,9 +31,16 @@ internal sealed class PortableNominalCodeOwnership
                 owner.Module != module || owner.Version != version || !copy.TryAdd(index, owner))
                 throw new InvalidDataException("Invalid trusted nominal code residence.");
         }
+        var flags = new Dictionary<int, TypeModifiers>();
+        foreach (var (index, modifier) in visibility ?? new Dictionary<int, TypeModifiers>())
+        {
+            if (!copy.ContainsKey(index) || !flags.TryAdd(index, modifier))
+                throw new InvalidDataException("Invalid trusted callable visibility index.");
+        }
         digest = SHA256.HashData(admittedImage);
         residence = new Residence(count, authority, module, version,
-            new ReadOnlyDictionary<int, NominalTypeIdentity>(copy));
+            new ReadOnlyDictionary<int, NominalTypeIdentity>(copy),
+            new ReadOnlyDictionary<int, TypeModifiers>(flags));
     }
 
     // Callers must own a stable snapshot of the admitted image. Admission
@@ -51,14 +59,16 @@ internal sealed class PortableNominalCodeOwnership
         private readonly int count;
         private readonly string authority, module, version;
         private readonly IReadOnlyDictionary<int, NominalTypeIdentity> owners;
+        private readonly IReadOnlyDictionary<int, TypeModifiers> visibility;
         internal Residence(int count, string authority, string module, string version,
-            IReadOnlyDictionary<int, NominalTypeIdentity> owners)
+            IReadOnlyDictionary<int, NominalTypeIdentity> owners, IReadOnlyDictionary<int, TypeModifiers> visibility)
         {
             this.count = count;
             this.authority = authority;
             this.module = module;
             this.version = version;
             this.owners = owners;
+            this.visibility = visibility;
         }
 
         internal NominalTypeIdentity? OwnerOf(int function)
@@ -66,6 +76,12 @@ internal sealed class PortableNominalCodeOwnership
             if ((uint)function >= (uint)count)
                 throw new InvalidDataException("Function outside admitted code residence.");
             return owners.GetValueOrDefault(function);
+        }
+
+        internal TypeModifiers VisibilityOf(int function)
+        {
+            _ = OwnerOf(function);
+            return visibility.GetValueOrDefault(function);
         }
 
         internal bool Allows(int function, NominalTypeIdentity memberOwner, TypeModifiers visibility) =>

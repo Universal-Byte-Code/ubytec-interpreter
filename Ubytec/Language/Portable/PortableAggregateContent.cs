@@ -24,7 +24,8 @@ internal sealed class PortableAggregateContract
 
     private sealed record Node(PrimitiveType? Scalar, int Leaves, Node? Element = null,
         int Length = 0, (string Name, Node Type)[]? Fields = null,
-        int DescriptorStart = 0, int DescriptorLength = 0, int CompoundCount = 0);
+        int DescriptorStart = 0, int DescriptorLength = 0, int CompoundCount = 0,
+        NominalTypeIdentity? Owner = null);
     private readonly Node root;
     private readonly byte[] descriptor;
     internal const int MaxSubtreeOrdinals = MaxDepth * MaxLeaves;
@@ -144,7 +145,7 @@ internal sealed class PortableAggregateContract
                     if (leaves > MaxLeaves) throw Invalid("Aggregate content cell limit.");
                     fields[i] = (member.Name, child);
                 }
-                return Finish(new(null, leaves, Fields: fields));
+                return Finish(new(null, leaves, Fields: fields, Owner: declaration.Identity));
             }
             var scalar = current.Type.Type;
             if (!PortableCallableTable.IsScalarSignatureType(scalar, 0, 1, false))
@@ -295,6 +296,7 @@ internal sealed class PortableAggregateContract
         internal int ParentByteCount => parent.ByteCount;
         internal PortableAggregateContract RootContract => parent;
         internal string Path { get; }
+        internal IReadOnlyList<Step> Steps => steps;
         internal int Offset { get; }
         internal int CellCount { get; }
         internal PrimitiveType? Primitive { get; }
@@ -342,6 +344,46 @@ internal sealed class PortableAggregateContract
     };
 
     internal Selection Select(IReadOnlyList<Step> path) => Selection.Bind(this, path);
+
+    internal IReadOnlyList<(NominalTypeIdentity Owner, string Member)> MembersAlong(IReadOnlyList<Step> path)
+    {
+        _ = LocateNode(path);
+        var members = new List<(NominalTypeIdentity, string)>();
+        Node current = root;
+        foreach (var step in path)
+        {
+            if (step is Step.Field field)
+            {
+                if (current.Owner is not { } owner)
+                    throw Invalid("Missing admitted member owner.");
+                members.Add((owner, field.Name));
+                current = current.Fields!.Single(f => f.Name == field.Name).Type;
+            }
+            else current = current.Element!;
+        }
+        return members.AsReadOnly();
+    }
+
+    // PACK consumes flattened scalar cells, so it crosses every nominal
+    // field boundary. Traverse the descriptor tree once, not every array
+    // repetition. This conservative policy is separate from content copying.
+    internal IReadOnlyList<(NominalTypeIdentity Owner, string Member)> ConstructionMembers()
+    {
+        var members = new HashSet<(NominalTypeIdentity, string)>();
+        void Visit(Node node)
+        {
+            if (node.Element is { } element) Visit(element);
+            if (node.Fields is not { } fields) return;
+            if (node.Owner is not { } owner) throw Invalid("Missing admitted construction owner.");
+            foreach (var field in fields)
+            {
+                members.Add((owner, field.Name));
+                Visit(field.Type);
+            }
+        }
+        Visit(root);
+        return Array.AsReadOnly(members.ToArray());
+    }
 
     // Preorder of compound descendants, excluding the root and scalar
     // leaves. Array repetitions count separately without expanding layout.

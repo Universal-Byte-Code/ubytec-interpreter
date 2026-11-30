@@ -1,0 +1,67 @@
+using Op = Ubytec.Language.Portable.PortableTypedOperation;
+using Ubytec.Language.Syntax.TypeSystem;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+
+namespace Ubytec.Language.Portable;
+
+/// <summary>Independent instruction-level visibility checks on a stable,
+/// host-selected executable image. This layer does not grant dynamic
+/// storage authority or replace flow/provenance verification.</summary>
+internal static class PortableNominalAccessVerifier
+{
+    internal static void Verify(ReadOnlySpan<byte> image, PortableSourceNominalContracts nominal,
+        PortableNominalCodeOwnership ownership)
+    {
+        if (image.IsEmpty || image.Length > PortableModuleFormat.MaxModuleBytes)
+            throw new InvalidDataException("Nominal access verification image extent.");
+        byte[] snapshot = image.ToArray();
+        var residence = ownership.Admit(snapshot);
+        var plan = PortableTypedBinary.DecodeModule(snapshot, nominal.Trusted);
+        if (plan.Topology is not null || plan.Imports is { Count: > 0 } || plan.Exports is { Count: > 0 })
+            throw new InvalidDataException("Nominal access evidence requires a closed module.");
+        // Cache repeated descriptor/ordinal checks within one function.
+        long budget = PortableTypedFlow.MaxEvidenceCells;
+        for (int function = 0; function < plan.Functions.Count; function++)
+        {
+            _ = residence.OwnerOf(function);
+            var checkedPaths = new HashSet<(string, Op, int)>();
+            void Require(NominalTypeIdentity owner, string member)
+            {
+                if (--budget < 0 || !nominal.FieldVisibility.TryGetValue((owner, member), out var flags) ||
+                    !residence.Allows(function, owner, flags))
+                    throw new InvalidDataException("Nominal member access not established.");
+            }
+            foreach (var ins in plan.Functions[function].Code)
+            {
+                if (--budget < 0) throw new InvalidDataException("Nominal access evidence limit.");
+                if (ins.Operation == Op.Call && residence.OwnerOf(ins.Argument) is { } callee &&
+                    !residence.Allows(function, callee, residence.VisibilityOf(ins.Argument)))
+                    throw new InvalidDataException("Nominal callable access not established.");
+                if (ins.AggregateContract is not { } contract ||
+                    !checkedPaths.Add((contract.Fingerprint, ins.Operation, ins.Argument))) continue;
+                switch (ins.Operation)
+                {
+                    case Op.Pack:
+                        foreach (var member in contract.ConstructionMembers()) Require(member.Owner, member.Member);
+                        break;
+                    case Op.Project:
+                    case Op.SelectElement:
+                        foreach (var member in contract.MembersAlong(contract.PathForLeaf(ins.Argument)))
+                            Require(member.Owner, member.Member);
+                        break;
+                    case Op.SelectSubtree:
+                        foreach (var member in contract.MembersAlong(contract.SelectSubtree(ins.Argument).Steps))
+                            Require(member.Owner, member.Member);
+                        break;
+                    case Op.SelectElementDynamic:
+                        // Flow verification admits this only on a homogeneous
+                        // scalar array, which has no nominal field boundary.
+                        _ = contract.ArrayElementType;
+                        break;
+                    default:
+                        throw new InvalidDataException("Aggregate instruction outside closed nominal access profile.");
+                }
+            }
+        }
+    }
+}

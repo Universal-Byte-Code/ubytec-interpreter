@@ -41,8 +41,10 @@ internal static class PortableTypedSourceContracts
         var plan = program.LowerTypedModule(entry, [], []);
         byte[] image = PortableTypedBinary.EncodeModule(PortableModuleFormat.Encode(module), plan, nominal.Trusted);
         PortableBinaryVerifier.VerifyNominal(image, nominal.Trusted);
-        return (image, nominal, new PortableNominalCodeOwnership(image, plan.Functions.Count,
-            authority, module.Name, module.Version, program.NominalOwners()));
+        var ownership = new PortableNominalCodeOwnership(image, plan.Functions.Count,
+            authority, module.Name, module.Version, program.NominalOwners(), program.NominalCallableVisibility());
+        PortableNominalAccessVerifier.Verify(image, nominal, ownership);
+        return (image, nominal, ownership);
     }
 
     internal static byte[] CompileCore(string source, string? entry,
