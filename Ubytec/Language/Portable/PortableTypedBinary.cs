@@ -327,12 +327,13 @@ internal static class PortableTypedBinary
         IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         PortableTypedRawVerifier.Verify(bytes);
-        return DecodePreflightedPayload(bytes);
+        return DecodePreflightedPayload(bytes, trustedAggregates);
     }
 
     // Only the synchronous raw verifier may use this after its structural
     // preflight on the very same borrowed payload.
-    internal static PortableTypedBinaryPlan DecodePreflightedPayload(ReadOnlySpan<byte> bytes)
+    internal static PortableTypedBinaryPlan DecodePreflightedPayload(ReadOnlySpan<byte> bytes,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         var read = new Reader(bytes);
         if (read.U32() != Version) throw new InvalidDataException("Unknown typed executable version.");
