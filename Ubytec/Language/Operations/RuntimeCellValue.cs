@@ -7,9 +7,20 @@ namespace Ubytec.Language.Operations;
 /// <summary>Ordinary scalar payload for both managed profiles. Default denotes
 /// a legacy wire cell without a source-level type, not UInt64 or a reference.
 /// Type information is attached only at boundaries that establish it.</summary>
-internal readonly record struct RuntimeCellValue(PrimitiveType Type, long Bits)
+internal readonly record struct RuntimeCellValue(PrimitiveType Type, long Bits,
+    PortableEventVisibility Visibility = PortableEventVisibility.Public)
 {
     internal ulong UnsignedBits => unchecked((ulong)Bits);
+
+    internal static PortableEventVisibility Join(PortableEventVisibility a, PortableEventVisibility b)
+    {
+        PortableResourceCipher.ValidateVisibility(a);
+        PortableResourceCipher.ValidateVisibility(b);
+        return a == PortableEventVisibility.Secret || b == PortableEventVisibility.Secret
+            ? PortableEventVisibility.Secret : PortableEventVisibility.Public;
+    }
+
+    internal RuntimeCellValue Classify(PortableEventVisibility floor) => this with { Visibility = Join(Visibility, floor) };
 }
 
 // Optional scalar-only access for admitted storage. This does not admit
@@ -23,9 +34,11 @@ internal interface IRuntimeScalarStack
 internal static class RuntimeCellOperand
 {
     internal static Operand Raw(ulong bits) => Typed(PrimitiveType.Default, bits);
-    internal static Operand Typed(PrimitiveType type, ulong bits) => new Operand.Value(Cell(type, bits));
+    internal static Operand Typed(PrimitiveType type, ulong bits, PortableEventVisibility visibility = PortableEventVisibility.Public) =>
+        new Operand.Value(Cell(type, bits, visibility));
 
-    private static RuntimeCellValue Cell(PrimitiveType type, ulong bits) => new(type, unchecked((long)bits));
+    private static RuntimeCellValue Cell(PrimitiveType type, ulong bits, PortableEventVisibility visibility = PortableEventVisibility.Public) =>
+        new(type, unchecked((long)bits), visibility);
 
     internal static RuntimeCellValue Scalar(Operand operand) => operand is Operand.Value value
         ? value.Content : throw new InvalidOperationException("Scalar cell operation requires an ordinary value, not a designation.");
@@ -42,7 +55,7 @@ internal static class RuntimeCellOperand
     // Intermediate arithmetic remains in the 64-bit cell domain; declared
     // storage and return boundaries canonicalize. Designations pass unchanged.
     internal static Operand CanonicalizeTyped(Operand operand) => operand is Operand.Value value
-        ? Typed(value.Content.Type, Canonical(value.Content.Type, value.Content.UnsignedBits))
+        ? Typed(value.Content.Type, Canonical(value.Content.Type, value.Content.UnsignedBits), value.Content.Visibility)
         : operand;
 
     internal static ulong Bits(Operand operand) => Scalar(operand).UnsignedBits;
@@ -64,7 +77,7 @@ internal static class RuntimeCellOperand
             0x33 => ~bits,
             _ => throw new InvalidDataException("Unsupported scalar unary operation.")
         };
-        return Cell(resultType, result);
+        return Cell(resultType, result, operand.Visibility);
     }
 
     internal static bool TryBinary(byte opcode, Operand left, Operand right,
@@ -87,7 +100,7 @@ internal static class RuntimeCellOperand
             result = left;
             return false;
         }
-        result = Cell(resultType, bits);
+        result = Cell(resultType, bits, RuntimeCellValue.Join(left.Visibility, right.Visibility));
         return true;
     }
 
@@ -95,7 +108,8 @@ internal static class RuntimeCellOperand
         new Operand.Value(PowerValue(Scalar(left), Scalar(right), resultType));
 
     internal static RuntimeCellValue PowerValue(RuntimeCellValue left, RuntimeCellValue right, PrimitiveType resultType) =>
-        Cell(resultType, ScalarCellOperations.Power(left.UnsignedBits, right.UnsignedBits));
+        Cell(resultType, ScalarCellOperations.Power(left.UnsignedBits, right.UnsignedBits),
+            RuntimeCellValue.Join(left.Visibility, right.Visibility));
 
     // Stack adaptation for admitted wire operations. Read both operands before
     // mutating the stack; an arithmetic trap leaves the operand stack intact.
@@ -206,7 +220,7 @@ internal static class RuntimeCellOperand
             converted = operand;
             return false;
         }
-        converted = Cell(type, bits);
+        converted = Cell(type, bits, operand.Visibility);
         return true;
     }
 }

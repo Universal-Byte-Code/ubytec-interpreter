@@ -11,6 +11,31 @@ public class ConfidentialStackStorageTests
     private sealed class Frame(IReadOnlyList<Operand>? args = null, bool borrow = false) : RuntimeFrame<int, Operand>(0, args ?? Array.Empty<Operand>(), borrow);
 
     [Fact]
+    public void ScalarLabelsSurviveNativeCopiesArithmeticAndConversions()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        var clear = new RuntimeCellValue(PrimitiveType.Int64, 1);
+        var secret = new RuntimeCellValue(PrimitiveType.Int64, 42, PortableEventVisibility.Secret);
+        using var stack = new ConfidentialStackStorage(4, ConfidentialPlaintextMemory.Guarded);
+        using var copy = new ConfidentialStackStorage(4, ConfidentialPlaintextMemory.Guarded);
+        stack.AppendScalar(secret);
+        stack.AppendScalar(clear);
+        copy.CopyFrom(stack);
+        Assert.Equal(secret, copy.ReadScalar(0));
+        Assert.True(RuntimeCellOperand.TryApplyScalar(copy, 0x20, PrimitiveType.Int64));
+        var result = copy.ReadScalar(0);
+        Assert.Equal(43L, result.Bits);
+        Assert.Equal(PortableEventVisibility.Secret, result.Visibility);
+        Assert.True(RuntimeCellOperand.TryConvertValue(result, PrimitiveType.Int16, true, out var converted));
+        Assert.Equal(PortableEventVisibility.Secret, converted.Visibility);
+        Assert.Equal(PortableEventVisibility.Secret, RuntimeCellOperand.UnaryValue(0x25, converted, PrimitiveType.Int16).Visibility);
+        Assert.Equal(PortableEventVisibility.Secret, RuntimeCellOperand.PowerValue(clear, secret, PrimitiveType.Int64).Visibility);
+        copy.CopyCellToTop(0);
+        Assert.All(copy.Snapshot(), x => Assert.Equal(PortableEventVisibility.Secret, RuntimeCellOperand.Scalar(x).Visibility));
+        Assert.Equal(PortableEventVisibility.Public, stack.ReadScalar(1).Visibility);
+    }
+
+    [Fact]
     public void CommittedStackPreservesTypesAndSnapshotIndependence()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;

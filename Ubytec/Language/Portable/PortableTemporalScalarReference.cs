@@ -134,8 +134,10 @@ public static class PortableTemporalScalarReference
                 throw new InvalidOperationException("Duplicate live binding.");
             Owned.Add(index, key);
             if (Arguments is { } args && index < args.Count)
-                Bindings.Set(key, new RuntimeCellValue(Plan.Runtime.Bindings[index],
-                    args is ConfidentialStackStorage native ? native.ReadScalar(index).Bits : RuntimeCellOperand.Scalar(args[index]).Bits));
+            {
+                var value = args is ConfidentialStackStorage native ? native.ReadScalar(index) : RuntimeCellOperand.Scalar(args[index]);
+                Bindings.Set(key, value with { Type = Plan.Runtime.Bindings[index] });
+            }
         }
 
         internal void CommitScope(PortableTemporalCoordinator coordinator, PortableTurnKey turn, RuntimeScopeStep step,
@@ -218,6 +220,7 @@ public static class PortableTemporalScalarReference
     }
     private sealed class State
     {
+        internal PortableEventVisibility Visibility;
         internal readonly RuntimeExecutionContext<Frame, Operand> Execution = new();
         internal RuntimeActivations<Frame> Frames => Execution.Frames;
         internal State(Frame root, int ordinal)
@@ -268,21 +271,26 @@ public static class PortableTemporalScalarReference
     private static RuntimeCellValue ReadScalarAt(IList<Operand> stack, int index) =>
         stack is IRuntimeScalarStack native ? native.ReadScalar(index) : RuntimeCellOperand.Scalar(stack[index]);
 
-    private static void PushRaw(IList<Operand> stack, ulong bits, int limit)
+    private static void PushRaw(IList<Operand> stack, ulong bits, int limit,
+        PortableEventVisibility visibility = PortableEventVisibility.Public)
     {
         Reserve(stack, 1, limit);
         if (stack is ConfidentialStackStorage native)
-            native.AppendScalar(new(PrimitiveType.Default, unchecked((long)bits)));
-        else stack.Add(RuntimeCellOperand.Raw(bits));
+            native.AppendScalar(new(PrimitiveType.Default, unchecked((long)bits), visibility));
+        else stack.Add(RuntimeCellOperand.Typed(PrimitiveType.Default, bits, visibility));
     }
 
-    private static void ApplyIndexed(IList<Operand> stack, byte op, int index, int limit, bool extendedWord = false)
+    private static void ApplyIndexed(IList<Operand> stack, byte op, int index, int limit, bool extendedWord = false, PortableEventVisibility floor = PortableEventVisibility.Public)
     {
         if (extendedWord)
         {
             Reserve(stack, 1, limit);
-            ulong ReadByte(int offset) => (ReadScalarAt(stack, stack.Count - 1 - offset / 8).UnsignedBits >> (8 * (offset % 8))) & 255UL;
-            PushRaw(stack, ReadByte(index) | (ReadByte(index + 1) << 8), limit);
+            var first = ReadScalarAt(stack, stack.Count - 1 - index / 8);
+            var second = ReadScalarAt(stack, stack.Count - 1 - (index + 1) / 8);
+            ulong lo = (first.UnsignedBits >> (8 * (index % 8))) & 255UL;
+            ulong hi = (second.UnsignedBits >> (8 * ((index + 1) % 8))) & 255UL;
+            PushRaw(stack, lo | (hi << 8), limit,
+                RuntimeCellValue.Join(floor, RuntimeCellValue.Join(first.Visibility, second.Visibility)));
             return;
         }
         _ = new CoreInstruction(CoreInstructionKind.Stack, index, op).Apply(stack, 0, limit);
@@ -369,13 +377,15 @@ public static class PortableTemporalScalarReference
                         ? resident.ReadInitializer(site)
                         : ((PortableVariableInstruction)admitted.Payload.Instruction!).InitialCell,
                     _ => throw new InvalidOperationException("Missing scalar input.")
-                })));
+                })), state.Visibility);
                 RuntimeCellValue Read() => bindings.Get(Binding(index)).Slot.TryRead(out var value)
-                    ? new(plan.Runtime.Bindings[index], unchecked((long)RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], value.UnsignedBits)))
+                    ? new(plan.Runtime.Bindings[index], unchecked((long)RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], value.UnsignedBits)),
+                        RuntimeCellValue.Join(value.Visibility, state.Visibility))
                     : throw new InvalidOperationException("Uninitialized binding.");
                 void Write(RuntimeCellValue value) => bindings.Set(Binding(index), new(plan.Runtime.Bindings[index],
                     common.Kind == CoreInstructionKind.Initialize ? value.Bits :
-                        unchecked((long)RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], value.UnsignedBits))));
+                        unchecked((long)RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], value.UnsignedBits)),
+                    RuntimeCellValue.Join(value.Visibility, state.Visibility)));
                 int Select(RuntimeCellValue value)
                 {
                     ulong cell = value.UnsignedBits;
@@ -418,7 +428,7 @@ public static class PortableTemporalScalarReference
                     break;
 
                 case PortableOperandFreeInstruction op when op.OpCode == DEFAULT.OP:
-                    PushRaw(stack, 1, maxStackCells);
+                    PushRaw(stack, 1, maxStackCells, state.Visibility);
                     break;
 
                 case PortableOperandFreeInstruction op when op.OpCode == END.OP:
@@ -432,10 +442,10 @@ public static class PortableTemporalScalarReference
                     ApplyIndexed(stack, indexed.StackOpCode, indexed.Index, maxStackCells);
                     break;
                 case PortableExtendedStackInstruction extended:
-                    ApplyIndexed(stack, extended.Operation, extended.Index, maxStackCells, extendedWord: extended.Operation == 0x11);
+                    ApplyIndexed(stack, extended.Operation, extended.Index, maxStackCells, extendedWord: extended.Operation == 0x11, floor: state.Visibility);
                     break;
                 case PortableOperandFreeInstruction op when op.OpCode == 0x0F:
-                    PushRaw(stack, 0, maxStackCells);
+                    PushRaw(stack, 0, maxStackCells, state.Visibility);
                     break;
                 case PortableCallInstruction call:
                     return Call(call.TargetIndex);
@@ -460,7 +470,8 @@ public static class PortableTemporalScalarReference
                     break;
                 case PortableReturnInstruction:
                     RuntimeCellValue Normalize(RuntimeCellValue value) => new(plan.Runtime.Result,
-                        unchecked((long)RuntimeCellOperand.Canonical(plan.Runtime.Result, value.UnsignedBits)));
+                        unchecked((long)RuntimeCellOperand.Canonical(plan.Runtime.Result, value.UnsignedBits)),
+                        RuntimeCellValue.Join(value.Visibility, state.Visibility));
                     if (scalarStack is not null)
                     {
                         Func<Operand?>? readResult = plan.Runtime.Result == PrimitiveType.Void ? null :
@@ -926,6 +937,7 @@ public static class PortableTemporalScalarReference
                 if (boundary.Kind == PortableScalarBoundaryKind.Revoked)
                 {
                     coordinator.RevokeConfidentialScalar(key, boundary.RevokedSlot!.Value);
+                    state.Visibility = PortableEventVisibility.Secret;
                     // No preparation worker is still running. Discard only
                     // speculative state; committed bindings and return slots
                     // remain subject to normal ordered scope/activation unwind.
@@ -944,7 +956,7 @@ public static class PortableTemporalScalarReference
                     ? PortableEventVisibility.Secret : PortableEventVisibility.Public;
                 // Keep secrecy after returning to a public frame, including
                 // implicit control information from void calls and denied calls.
-                var visibility = coordinator.ClassifyScalarTurn(key, observed);
+                var visibility = state.Visibility = coordinator.ClassifyScalarTurn(key, observed);
                 // Read a deferred native return exactly once on the serial
                 // commit path. The same operand supplies evidence and delivery.
                 var admittedResult = next.Result;
@@ -974,7 +986,10 @@ public static class PortableTemporalScalarReference
                             frame.Reenter = boundary.Reenter;
                     },
                     call => CreateFrame(call.Target.Runtime.FunctionIndex, call.Arguments),
-                    (caller, result) => { if (result is not null) caller.AppendStack(result); },
+                    (caller, result) =>
+                    {
+                        if (result is not null) caller.AppendStack(new Operand.Value(RuntimeCellOperand.Scalar(result).Classify(state.Visibility)));
+                    },
                     (caller, result) =>
                     {
                         if (result is not null) caller.ReserveStack(1, maxStackCells);

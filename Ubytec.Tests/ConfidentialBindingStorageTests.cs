@@ -8,6 +8,30 @@ namespace Ubytec.Tests;
 public class ConfidentialBindingStorageTests
 {
     [Fact]
+    public void GuardedBindingLabelSurvivesSpeculationCommitAndErasure()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        using var live = new ConfidentialBindingStorage(1, ConfidentialPlaintextMemory.Guarded);
+        using var scratch = new ConfidentialBindingStorage(1, ConfidentialPlaintextMemory.Guarded);
+        var bank = new RuntimeBindingBank<PortableScopedBindingInstanceId, PrimitiveType, RuntimeCellValue>(live);
+        var activation = new PortableActivationId(new PortableRuntimeContextId(Guid.NewGuid(), 1), 1);
+        var id = new PortableScopedBindingInstanceId(new PortableScopeInstanceId(activation, 1), 0);
+        Assert.True(bank.TryDeclare(id, PrimitiveType.Int64));
+        var clear = new RuntimeCellValue(PrimitiveType.Int64, 1);
+        var secret = new RuntimeCellValue(PrimitiveType.Int64, 42, PortableEventVisibility.Secret);
+        bank.Set(id, clear);
+        var update = bank.BeginUpdate(scratch);
+        update.Set(id, secret);
+        Assert.Equal(clear, live.Read(id, PrimitiveType.Int64));
+        Assert.Equal(secret, scratch.Read(id, PrimitiveType.Int64));
+        update.Commit(bank);
+        Assert.Equal(secret, live.Read(id, PrimitiveType.Int64));
+        Assert.Equal(PortableEventVisibility.Public, scratch.Read(id, PrimitiveType.Int64).Visibility);
+        Assert.True(bank.Remove(id));
+        Assert.Equal(PortableEventVisibility.Public, live.Read(id, PrimitiveType.Int64).Visibility);
+    }
+
+    [Fact]
     public void NativeCommittedBindingsKeepOverlaysPrivateAndEraseRetiredSlots()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;

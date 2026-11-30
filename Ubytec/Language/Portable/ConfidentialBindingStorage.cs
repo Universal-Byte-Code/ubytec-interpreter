@@ -12,6 +12,7 @@ namespace Ubytec.Language.Portable;
 internal sealed class ConfidentialBindingStorage :
     IRuntimeBindingBacking<PortableScopedBindingInstanceId, PrimitiveType, RuntimeCellValue>, IDisposable
 {
+    private const int Width = sizeof(ulong) + 1;
     private readonly ConfidentialPlaintextBuffer bytes;
     private readonly int count;
 
@@ -21,19 +22,20 @@ internal sealed class ConfidentialBindingStorage :
         if (memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
             throw new ArgumentOutOfRangeException(nameof(memory));
         this.count = count;
-        bytes = new ConfidentialPlaintextBuffer(checked(count * sizeof(ulong)), memory);
+        bytes = new ConfidentialPlaintextBuffer(checked(count * Width), memory);
     }
 
     private int Offset(PortableScopedBindingInstanceId identity)
     {
         if (identity.BindingIndex >= (uint)count)
             throw new InvalidOperationException("Unknown native binding index.");
-        return checked((int)identity.BindingIndex * sizeof(ulong));
+        return checked((int)identity.BindingIndex * Width);
     }
 
     public void Validate(PortableScopedBindingInstanceId identity, PrimitiveType content, RuntimeCellValue value)
     {
         _ = Offset(identity);
+        PortableResourceCipher.ValidateVisibility(value.Visibility);
         if (value.Type != content)
             throw new InvalidOperationException("Native binding requires a matching scalar value.");
     }
@@ -43,8 +45,9 @@ internal sealed class ConfidentialBindingStorage :
         Validate(identity, content, value);
         try
         {
-            BinaryPrimitives.WriteUInt64LittleEndian(bytes.Span.Slice(Offset(identity), sizeof(ulong)),
-                value.UnsignedBits);
+            var slot = bytes.Span.Slice(Offset(identity), Width);
+            BinaryPrimitives.WriteUInt64LittleEndian(slot, value.UnsignedBits);
+            slot[sizeof(ulong)] = (byte)value.Visibility;
         }
         finally { GC.KeepAlive(bytes); }
     }
@@ -53,15 +56,17 @@ internal sealed class ConfidentialBindingStorage :
     {
         try
         {
-            return new RuntimeCellValue(content,
-                BinaryPrimitives.ReadInt64LittleEndian(bytes.ReadOnlySpan.Slice(Offset(identity), sizeof(ulong))));
+            var slot = bytes.ReadOnlySpan.Slice(Offset(identity), Width);
+            var label = (PortableEventVisibility)slot[sizeof(ulong)];
+            PortableResourceCipher.ValidateVisibility(label);
+            return new RuntimeCellValue(content, BinaryPrimitives.ReadInt64LittleEndian(slot), label);
         }
         finally { GC.KeepAlive(bytes); }
     }
 
     public void Erase(PortableScopedBindingInstanceId identity)
     {
-        try { CryptographicOperations.ZeroMemory(bytes.Span.Slice(Offset(identity), sizeof(ulong))); }
+        try { CryptographicOperations.ZeroMemory(bytes.Span.Slice(Offset(identity), Width)); }
         finally { GC.KeepAlive(bytes); }
     }
 

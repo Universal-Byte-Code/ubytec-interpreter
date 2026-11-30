@@ -8,12 +8,12 @@ using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portabl
 namespace Ubytec.Language.Portable;
 
 /// <summary>Committed or speculative scalar evaluation stack of one guarded activation.
-/// The private layout is a type byte and eight little-endian payload bytes.
+/// The private layout is a type byte, eight little-endian payload bytes and a confidentiality byte.
 /// It is neither a guest address space nor a portable binary format.
 /// Individual operand reads still materialize temporary managed objects.</summary>
 internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, IReadOnlyList<Operand>, IRuntimeScalarStack, IRuntimeStackMoves, IDisposable
 {
-    private const int Width = 9;
+    private const int Width = 10;
     private readonly ConfidentialPlaintextBuffer bytes;
     private readonly int capacity;
     private int count;
@@ -42,8 +42,10 @@ internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, 
 
     private static void Write(Span<byte> target, RuntimeCellValue value)
     {
+        PortableResourceCipher.ValidateVisibility(value.Visibility);
         target[0] = (byte)value.Type;
         BinaryPrimitives.WriteUInt64LittleEndian(target[1..], value.UnsignedBits);
+        target[9] = (byte)value.Visibility;
     }
 
     public bool IsReadOnly => false;
@@ -60,7 +62,9 @@ internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, 
         try
         {
             var cell = bytes.ReadOnlySpan.Slice(Offset(index), Width);
-            return new((PrimitiveType)cell[0], BinaryPrimitives.ReadInt64LittleEndian(cell[1..]));
+            var label = (PortableEventVisibility)cell[9];
+            PortableResourceCipher.ValidateVisibility(label);
+            return new((PrimitiveType)cell[0], BinaryPrimitives.ReadInt64LittleEndian(cell[1..]), label);
         }
         finally { GC.KeepAlive(bytes); }
     }
@@ -210,7 +214,7 @@ internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, 
             {
                 var cell = source.Slice(i * Width, Width);
                 result.Add(RuntimeCellOperand.Typed((PrimitiveType)cell[0],
-                    BinaryPrimitives.ReadUInt64LittleEndian(cell[1..])));
+                    BinaryPrimitives.ReadUInt64LittleEndian(cell[1..]), (PortableEventVisibility)cell[9]));
             }
             return result;
         }
@@ -222,7 +226,7 @@ internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, 
         ObjectDisposedException.ThrowIf(disposed, this);
         if (values.Count > capacity) throw new InvalidOperationException("Evaluation stack limit.");
         // Validate every cell before touching committed storage.
-        for (int i = 0; i < values.Count; i++) _ = Scalar(values[i]);
+        for (int i = 0; i < values.Count; i++) PortableResourceCipher.ValidateVisibility(Scalar(values[i]).Visibility);
         try
         {
             var target = bytes.Span;
