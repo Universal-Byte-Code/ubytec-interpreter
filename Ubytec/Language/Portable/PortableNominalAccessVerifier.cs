@@ -22,6 +22,12 @@ internal static class PortableNominalAccessVerifier
         byte[] snapshot = image.ToArray();
         var residence = ownership.Admit(snapshot);
         var plan = PortableTypedBinary.DecodeModule(snapshot, nominal.Trusted);
+        if (plan.AuthorityDigest is not null)
+        {
+            var descriptor = PortableModuleFormat.Decode(snapshot, nominal.Trusted)
+                .GetRequiredSection(PortableModuleSectionKind.NominalAuthorityDescriptor);
+            ownership.RequireDescriptor(PortableNominalAuthorityDescriptor.Decode(descriptor.Payload.Span));
+        }
         if (plan.Topology is not null || plan.Imports is { Count: > 0 } || plan.Exports is { Count: > 0 })
             throw new InvalidDataException("Nominal access evidence requires a closed module.");
         var contracts = new PortableAggregateContractTable(plan.AggregateContracts ?? []);

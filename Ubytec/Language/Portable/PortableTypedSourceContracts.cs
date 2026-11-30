@@ -54,13 +54,13 @@ internal static class PortableTypedSourceContracts
         var returnRequests = admitRestricted ? new List<PortableNominalReturnRequest>() : null;
         var delegationRequests = admitRestricted ? new List<PortableNominalCapabilityDelegation>() : null;
         var plan = program.LowerTypedModule(entry, [], [], loanRequests: requests, returnRequests: returnRequests, delegationRequests: delegationRequests);
-        // Exercise the canonical request codec and independent instruction
-        // validation before consulting policy. The PMF critical section is
-        // deliberately deferred until every unowned loader recognizes it.
+        // Bind the untrusted requests into the executable before consulting
+        // host policy. The same image can have different admitted policies.
         var descriptor = PortableNominalAuthorityDescriptor.FromRequests(requests ?? [],
             returnRequests ?? [], delegationRequests ?? []);
         PortableNominalAuthorityDescriptor.Decode(descriptor.Encode()).Verify(plan.Functions);
-        byte[] image = PortableTypedBinary.EncodeModule(PortableModuleFormat.Encode(module), plan, nominal.Trusted);
+        byte[] image = PortableTypedBinary.EncodeModule(PortableModuleFormat.Encode(module), plan, nominal.Trusted,
+            authority: descriptor.Uses.Count == 0 ? null : descriptor);
         PortableBinaryVerifier.VerifyNominal(image, nominal.Trusted);
         // Only the trusted host may select grants after inspecting the
         // exact normalized call graph. No source annotation is a grant.

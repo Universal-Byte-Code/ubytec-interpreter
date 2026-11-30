@@ -24,7 +24,10 @@ internal static class PortableTypedRawVerifier
     {
         if (bytes.Length > MaxBytes) throw Invalid("Typed payload size limit.");
         var scan = new Cursor(bytes);
-        if (scan.U32() != PortableTypedBinary.Version) throw Invalid("Unknown typed executable version.");
+        uint version = scan.U32();
+        if (version is not (PortableTypedBinary.Version or PortableTypedBinary.AuthorityVersion))
+            throw Invalid("Unknown typed executable version.");
+        if (version == PortableTypedBinary.AuthorityVersion) _ = scan.Take(32);
         int entry = scan.I32();
         int functions = scan.Count(MaxInstructions, 22);
         if (functions == 0) throw Invalid("Empty typed module.");

@@ -12,25 +12,60 @@ namespace Ubytec.Language.Portable;
 internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<PortableTypedFunction> Functions,
     IReadOnlyList<PortableTypedImport>? Imports = null, IReadOnlyList<PortableTypedExport>? Exports = null,
     PortableTypedProcessTopology? Topology = null,
-    IReadOnlyList<PortableAggregateContract>? AggregateContracts = null);
+    IReadOnlyList<PortableAggregateContract>? AggregateContracts = null, string? AuthorityDigest = null);
 
 internal static class PortableTypedBinary
 {
     internal const uint Version = 20;
+    internal const uint AuthorityVersion = 21;
     internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
     private const int MaxBytes = 16 * 1024 * 1024;
     internal static byte[] EncodeModule(ReadOnlySpan<byte> astOnlyModule, PortableTypedBinaryPlan plan,
-        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
+        PortableNominalAuthorityDescriptor? authority = null)
     {
         var image = PortableModuleFormat.Decode(astOnlyModule);
         if (image.Sections.Count != 1)
             throw new InvalidDataException("Typed executable producer requires an AST-only module.");
-        var sections = image.Sections.Append(new PortableModuleSection(
-            (ushort)PortableModuleSectionKind.TypedDesignationExecutable,
-            PortableModuleSectionFlags.Critical, EncodePayload(plan))).ToArray();
+        var sections = image.Sections.ToList();
+        if (authority is not null)
+        {
+            authority.Verify(plan.Functions);
+            byte[] descriptor = authority.Encode();
+            if (authority.Uses.Count == 0) throw new InvalidDataException("Empty nominal authority descriptor.");
+            plan = plan with
+            {
+                AuthorityDigest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(descriptor)),
+                Functions = Array.AsReadOnly(plan.Functions.Select(f => f with { RequiresOwnedAuthority = true }).ToArray())
+            };
+            sections.Add(new((ushort)PortableModuleSectionKind.NominalAuthorityDescriptor,
+                PortableModuleSectionFlags.Critical, descriptor));
+        }
+        else if (plan.AuthorityDigest is not null)
+            throw new InvalidDataException("Authority-bound executable requires its descriptor.");
+        sections.Add(new((ushort)PortableModuleSectionKind.TypedDesignationExecutable,
+            PortableModuleSectionFlags.Critical, EncodePayload(plan)));
         return PortableBinaryCodec.Encode(new(image.MajorVersion, image.MinorVersion, sections, null), trustedAggregates);
+    }
+
+    internal static void VerifyAuthoritySection(ReadOnlySpan<byte> typed, ReadOnlyMemory<byte>? descriptor,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates)
+    {
+        bool marked = BinaryPrimitives.ReadUInt32LittleEndian(typed) == AuthorityVersion;
+        if (marked != descriptor.HasValue)
+            throw new InvalidDataException("Missing or unexpected nominal authority descriptor.");
+        if (!marked) return;
+        var payload = descriptor!.Value.Span;
+        var plan = DecodePayload(typed, trustedAggregates);
+        if (plan.AuthorityDigest != Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload)))
+            throw new InvalidDataException("Nominal authority descriptor digest mismatch.");
+        var requests = PortableNominalAuthorityDescriptor.Decode(payload);
+        if (requests.Uses.Count == 0 || plan.Topology is not null ||
+            plan.Imports is { Count: > 0 } || plan.Exports is { Count: > 0 })
+            throw new InvalidDataException("Authority descriptor requires a closed nonempty contract.");
+        requests.Verify(plan.Functions);
     }
 
     internal static PortableTypedBinaryPlan DecodeModule(ReadOnlySpan<byte> bytes,
@@ -91,7 +126,15 @@ internal static class PortableTypedBinary
             throw new InvalidDataException("Typed type table limit.");
         var indices = entries.Select((x, i) => (x.Type, Index: i)).ToDictionary(x => x.Type, x => x.Index);
         void Type(PortableEntityTypeEntry type) => writer.Write(indices[type]);
-        writer.Write(Version);
+        if (plan.Functions.Any(f => f.RequiresOwnedAuthority != (plan.AuthorityDigest is not null)))
+            throw new InvalidDataException("Typed authority marker mismatch.");
+        writer.Write(plan.AuthorityDigest is null ? Version : AuthorityVersion);
+        if (plan.AuthorityDigest is { } authorityDigest)
+        {
+            byte[] hash = Convert.FromHexString(authorityDigest);
+            if (hash.Length != 32) throw new InvalidDataException("Invalid authority digest extent.");
+            writer.Write(hash);
+        }
         writer.Write(plan.Entry);
         writer.Write(plan.Functions.Count);
         writer.Write(entries.Length);
@@ -353,7 +396,9 @@ internal static class PortableTypedBinary
         IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         var read = new Reader(bytes);
-        if (read.U32() != Version) throw new InvalidDataException("Unknown typed executable version.");
+        uint version = read.U32();
+        if (version is not (Version or AuthorityVersion)) throw new InvalidDataException("Unknown typed executable version.");
+        string? authorityDigest = version == AuthorityVersion ? read.Fingerprint() : null;
         int entry = read.I32();
         int count = read.Count(Max, 22);
         if (count == 0) throw new InvalidDataException("Empty typed executable.");
@@ -427,7 +472,7 @@ internal static class PortableTypedBinary
             }
             functions[n] = new(Array.AsReadOnly(bindings), args, result, Array.AsReadOnly(code),
                 new PortableTypedLexicalLayout(Array.AsReadOnly(paths),
-                    Array.AsReadOnly(owners), Array.AsReadOnly(iterations)));
+                    Array.AsReadOnly(owners), Array.AsReadOnly(iterations)), authorityDigest is not null);
         }
         var imports = new PortableTypedImport[read.Count(count, 22)];
         for (int i = 0; i < imports.Length; i++)
@@ -579,7 +624,7 @@ internal static class PortableTypedBinary
         if (!read.End) throw new InvalidDataException("Trailing typed executable payload.");
         if (usedTypes.Any(used => !used)) throw new InvalidDataException("Unused typed type table entry.");
         var plan = new PortableTypedBinaryPlan(entry, Array.AsReadOnly(functions),
-            Array.AsReadOnly(imports), Array.AsReadOnly(exports), topology, contracts?.Contracts);
+            Array.AsReadOnly(imports), Array.AsReadOnly(exports), topology, contracts?.Contracts, authorityDigest);
         Verify(plan);
         return plan;
     }

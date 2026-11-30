@@ -1976,6 +1976,23 @@ public sealed class PortableSourceNominalContractsTests
             authorizeDelegation: edge => { edges.Add(edge); return true; });
         var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
         var descriptor = PortableNominalAuthorityDescriptor.FromRequests(requests, [], edges);
+        var image = PortableModuleFormat.Decode(compiled.Image, compiled.Nominal.Trusted);
+        var section = image.GetRequiredSection(PortableModuleSectionKind.NominalAuthorityDescriptor);
+        Assert.Equal(PortableModuleSectionFlags.Critical, section.Flags);
+        Assert.Equal(descriptor.Encode(), section.Payload.ToArray());
+        Assert.All(plan.Functions, f => Assert.True(f.RequiresOwnedAuthority));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted));
+        Assert.Throws<InvalidDataException>(() => PortableTypedReference.Run(plan.Functions, plan.Entry));
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.Run(plan.Functions, [plan.Entry]));
+        Assert.Throws<InvalidDataException>(() => PortableBinaryCodec.Encode(new(image.MajorVersion, image.MinorVersion,
+            image.Sections.Where(s => s.Kind != section.Kind).ToArray(), null), compiled.Nominal.Trusted));
+        var forged = section with { Payload = (descriptor with
+        {
+            Edges = [edges[0] with { Limit = PortableLoanAccess.Write }]
+        }).Encode() };
+        Assert.Throws<InvalidDataException>(() => PortableBinaryCodec.Encode(new(image.MajorVersion, image.MinorVersion,
+            image.Sections.Select(s => s.Kind == section.Kind ? forged : s).ToArray(), null), compiled.Nominal.Trusted));
         var bytes = descriptor.Encode();
         var decoded = PortableNominalAuthorityDescriptor.Decode(bytes);
         decoded.Verify(plan.Functions);

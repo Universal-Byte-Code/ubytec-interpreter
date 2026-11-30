@@ -209,14 +209,19 @@ public static class PortableBinaryVerifier
         if ((ast.Flags & PortableModuleSectionFlags.Critical) == 0)
             throw new InvalidDataException("Semantic AST section must be critical.");
 
-        if (sections.Any(s => s.Kind == (ushort)PortableModuleSectionKind.TypedDesignationExecutable))
+        var typed = sections.SingleOrDefault(s => s.Kind == (ushort)PortableModuleSectionKind.TypedDesignationExecutable);
+        var authority = sections.SingleOrDefault(s => s.Kind == (ushort)PortableModuleSectionKind.NominalAuthorityDescriptor);
+        if (typed is not null)
         {
-            if (sections.Count != 2 || requiredProfile is not null || probe is not null)
+            if (sections.Count != (authority is null ? 2 : 3) || requiredProfile is not null || probe is not null)
                 throw new InvalidDataException("Typed designation executable requires its own execution admission.");
+            PortableTypedBinary.VerifyAuthoritySection(typed.Borrow(bytes),
+                authority is null ? (ReadOnlyMemory<byte>?)null : authority.Borrow(bytes).ToArray(), trustedAggregates);
             // Container verification is supported; executable occurrence
             // admission remains exclusive to the indexed scalar profiles.
             return;
         }
+        if (authority is not null) throw new InvalidDataException("Authority descriptor requires typed executable.");
         VerifyIndexedExecutable(bytes, sections, requiredProfile, probe);
         if (probe is not null)
         {
@@ -260,6 +265,11 @@ public static class PortableBinaryVerifier
                     throw new InvalidDataException("Typed designation executable must be critical.");
                 PortableTypedRawVerifier.Verify(payload);
                 _ = PortableTypedBinary.DecodePreflightedPayload(payload, trustedAggregates);
+                break;
+
+            case PortableModuleSectionKind.NominalAuthorityDescriptor:
+                if (!critical) throw new InvalidDataException("Nominal authority descriptor must be critical.");
+                _ = PortableNominalAuthorityDescriptor.Decode(payload);
                 break;
 
             case PortableModuleSectionKind.IndexedExtensionBindings:

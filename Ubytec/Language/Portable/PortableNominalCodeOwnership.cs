@@ -147,6 +147,17 @@ internal sealed class PortableNominalCodeOwnership
         PolicyDigest = Convert.ToHexString(SHA256.HashData(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length))));
     }
 
+    internal void RequireDescriptor(PortableNominalAuthorityDescriptor descriptor)
+    {
+        var requested = descriptor.Uses.Select(u => new PortableNominalCapabilityUse(u.Function, u.Pc,
+            u.Name, u.Kind, u.Subject.ToEntityType())).ToHashSet();
+        var loanSites = residence.ConfinedLoans.Select(g => (g.Function, g.Pc, g.Argument)).ToHashSet();
+        if (!requested.SetEquals(residence.CapabilityUses) || !descriptor.Edges.ToHashSet().SetEquals(sourceDelegations) ||
+            descriptor.Uses.Any(u => u.Kind == PortableNominalCapabilityKind.Loan &&
+                !loanSites.Contains((u.Function, u.Pc, u.Argument))))
+            throw new InvalidDataException("Ownership policy does not cover the exact authority descriptor.");
+    }
+
     // Callers must own a stable snapshot of the admitted image. Admission
     // does not attest a different image, a re-linked plan or arbitrary
     // in-memory functions. This receipt is not a signature or wire format.

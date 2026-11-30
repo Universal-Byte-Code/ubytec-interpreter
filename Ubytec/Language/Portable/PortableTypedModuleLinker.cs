@@ -130,6 +130,7 @@ internal static class PortableTypedModuleLinker
         RequireName(input.Module);
         byte[] image = input.Image.ToArray();
         var plan = PortableTypedBinary.DecodeModule(image);
+        PortableNominalExecutionGate.RequireUnowned(plan.Functions, plan.AggregateContracts);
         if (plan.Topology is not null)
             throw new InvalidDataException("Closed process topology cannot be flattened by module linking.");
         return new(input.Module, Convert.ToHexString(SHA256.HashData(image)), plan,

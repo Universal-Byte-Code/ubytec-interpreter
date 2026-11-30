@@ -48,7 +48,10 @@ public enum PortableModuleSectionKind : ushort
     IndexedExtensionBindings = 0x001A,
 
     /// <summary>Critical typed-designation executable candidate, version 5.</summary>
-    TypedDesignationExecutable = 0x001B
+    TypedDesignationExecutable = 0x001B,
+
+    /// <summary>Critical typed nominal authority requests, never grants.</summary>
+    NominalAuthorityDescriptor = 0x001C
 }
 
 /// <summary>Section behavior flags in Portable Module Format v0.</summary>
@@ -259,12 +262,19 @@ public static class PortableModuleFormat
             throw new InvalidDataException("Semantic AST section must be critical.");
 
         var image = new PortableModuleImage(major, minor, sections);
-        if (image.GetSection(PortableModuleSectionKind.TypedDesignationExecutable) is not null)
+        var typed = image.GetSection(PortableModuleSectionKind.TypedDesignationExecutable);
+        var authority = image.GetSection(PortableModuleSectionKind.NominalAuthorityDescriptor);
+        if (typed is not null)
         {
-            if (sections.Count != 2)
+            if (sections.Count != (authority is null ? 2 : 3))
                 throw new InvalidDataException("Typed designation executable cannot coexist with other profiles or manifests.");
+            PortableTypedBinary.VerifyAuthoritySection(typed.Payload.Span, authority?.Payload, trustedAggregates);
         }
-        else IndexedExecutableFormat.Verify(image);
+        else
+        {
+            if (authority is not null) throw new InvalidDataException("Authority descriptor requires typed executable.");
+            IndexedExecutableFormat.Verify(image);
+        }
         return image;
     }
 
@@ -334,6 +344,11 @@ public static class PortableModuleFormat
                 if (flags != PortableModuleSectionFlags.Critical)
                     throw new InvalidDataException("Typed designation executable must be critical.");
                 _ = PortableTypedBinary.DecodePayload(payload, trustedAggregates);
+                break;
+
+            case PortableModuleSectionKind.NominalAuthorityDescriptor:
+                if (!critical) throw new InvalidDataException("Nominal authority descriptor must be critical.");
+                _ = PortableNominalAuthorityDescriptor.Decode(payload);
                 break;
 
             case PortableModuleSectionKind.IndexedExtensionBindings:
