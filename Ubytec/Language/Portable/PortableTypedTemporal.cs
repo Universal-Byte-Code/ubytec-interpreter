@@ -28,7 +28,9 @@ internal sealed record PortableTypedAggregateCreator(int Context, Guid Binder, P
 internal sealed record PortableTypedAggregateReceiver(int Context, Guid Binder, PortableAggregateContract Contract, PortableSharedRights Rights);
 internal sealed record PortableTypedAggregateEdge(int Source, int Destination, Guid From, Guid To, PortableAggregateContract Contract, bool AllowCreated = true);
 internal sealed record PortableTypedAggregateResource(string Name, PortableAggregateContract Contract, PortableAggregateValue Initial);
-internal sealed record PortableTypedAggregateSlot(int Context, int Slot, int Location, Guid Binder, PortableSharedRights Rights);
+internal sealed record PortableTypedAggregateLeafGrant(int Leaf, PortableSharedRights Rights);
+internal sealed record PortableTypedAggregateSlot(int Context, int Slot, int Location, Guid Binder, PortableSharedRights Rights,
+    IReadOnlyList<PortableTypedAggregateLeafGrant>? Leaves = null);
 internal sealed record PortableTypedAggregateMedium(IReadOnlyList<PortableTypedAggregateCreator> Creators,
     IReadOnlyList<PortableTypedAggregateReceiver> Receivers, IReadOnlyList<PortableTypedAggregateEdge> Edges, int? ScalarMediumIndex = null,
     IReadOnlyList<PortableTypedAggregateResource>? Resources = null, IReadOnlyList<PortableTypedAggregateSlot>? Slots = null);
@@ -239,7 +241,7 @@ internal static class PortableTypedTemporal
         var aggregates = (aggregateMedia ?? (aggregateMedium is null ? [] : new[] { aggregateMedium })).Take(129)
             .Select(m => m with { Creators = m.Creators.Take(16385).ToArray(), Receivers = m.Receivers.Take(16385).ToArray(),
                 Edges = m.Edges.Take(1025).ToArray(), Resources = m.Resources?.Take(1025).ToArray(),
-                Slots = m.Slots?.Take(131073).ToArray() }).ToArray();
+                Slots = m.Slots?.Take(131073).Select(s => s with { Leaves = s.Leaves?.Take(4097).ToArray() }).ToArray() }).ToArray();
         PortableAggregateTopologyAdmission.Verify(admitted, admittedMedia, roots.Length, grants, aggregates);
         var aggregateSlots = Enumerable.Range(0, roots.Length)
             .Select(_ => new Dictionary<int, PortableAggregateDesignation>()).ToArray();
@@ -300,8 +302,12 @@ internal static class PortableTypedTemporal
                     Guid witness = aggregate.ScalarMediumIndex is int anchor ? witnesses[anchor] : Guid.NewGuid();
                     var locations = (aggregate.Resources ?? []).Select(r => coordinator.AdmitAggregate(witness, r.Contract, r.Initial.Bytes)).ToArray();
                     foreach (var slot in aggregate.Slots ?? [])
+                    {
                         aggregateSlots[slot.Context].Add(slot.Slot,
                             coordinator.GrantAggregate(peers[slot.Context], locations[slot.Location], slot.Binder, slot.Rights));
+                        foreach (var leaf in slot.Leaves ?? [])
+                            coordinator.GrantAggregateLeaf(peers[slot.Context], locations[slot.Location], slot.Binder, leaf.Leaf, leaf.Rights);
+                    }
                     foreach (var creator in aggregate.Creators)
                         coordinator.GrantAggregateCreation(peers[creator.Context], witness, creator.Binder,
                             creator.Contract, creator.Rights, creator.Limit);

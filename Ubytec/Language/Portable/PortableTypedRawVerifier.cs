@@ -277,7 +277,7 @@ internal static class PortableTypedRawVerifier
         {
             int aggregateCount = scan.Count(128, 24);
             int resourcesLeft = 1024, slotsLeft = 131072, contentLeft = PortableTemporalCoordinator.MaxAggregateLifetimeBytes;
-            int creatorsLeft = 16384, receiversLeft = 16384, aggregateEdgesLeft = 1024;
+            int creatorsLeft = 16384, receiversLeft = 16384, aggregateEdgesLeft = 1024, leafGrantsLeft = 131072;
             for (int m = 0; m < aggregateCount; m++)
             {
                 int anchor = scan.I32();
@@ -290,7 +290,7 @@ internal static class PortableTypedRawVerifier
                     if (length == 0 || length % 8 != 0) throw Invalid("Invalid aggregate initial content extent.");
                     _ = scan.Take(length); contentLeft -= length;
                 }
-                int slots = scan.Count(slotsLeft, 29); slotsLeft -= slots;
+                int slots = scan.Count(slotsLeft, 33); slotsLeft -= slots;
                 int priorSlot = -1;
                 for (int i = 0; i < slots; i++)
                 {
@@ -300,6 +300,14 @@ internal static class PortableTypedRawVerifier
                     if (pair <= priorSlot) throw Invalid("Noncanonical aggregate slot.");
                     priorSlot = pair; Binder(ref scan);
                     if ((scan.Byte() & ~11) != 0) throw Invalid("Invalid aggregate slot rights.");
+                    int leaves = scan.Count(Math.Min(leafGrantsLeft, 4096), 5); leafGrantsLeft -= leaves;
+                    int priorLeaf = -1;
+                    for (int j = 0; j < leaves; j++)
+                    {
+                        int leaf = scan.I32(); Index(leaf, PortableAggregateContract.MaxLeaves);
+                        if (leaf <= priorLeaf || scan.Byte() is not (1 or 2 or 3)) throw Invalid("Noncanonical aggregate leaf grant.");
+                        priorLeaf = leaf;
+                    }
                 }
                 creatorsLeft -= AggregateGrants(ref scan, processes, true, creatorsLeft);
                 receiversLeft -= AggregateGrants(ref scan, processes, false, receiversLeft);

@@ -17,7 +17,7 @@ internal static class PortableTypedProcessSource
     internal sealed record Relation(string Left, Direction Operator, string Right, PrimitiveType PayloadType,
         string? Domain = null, bool AllowCreated = false, int Extent = 0);
     internal sealed record Resource(string Medium, string Name, ulong Initial, PrimitiveType Primitive = PrimitiveType.UInt64, PortableAggregateValue? Aggregate = null, int Extent = 0);
-    internal sealed record Grant(string Process, string Medium, string Resource, PortableSharedRights Rights);
+    internal sealed record Grant(string Process, string Medium, string Resource, PortableSharedRights Rights, int? Leaf = null);
     internal sealed record Creation(string Process, string Medium, int Limit, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64, int Extent = 0);
     internal sealed record Resolution(string Process, string Medium, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64, int Extent = 0);
     internal sealed record Topology(IReadOnlyList<Process> Processes, IReadOnlyList<Relation> Relations,
@@ -115,13 +115,16 @@ internal static class PortableTypedProcessSource
                     continue;
                 }
                 var grant = Regex.Match(line,
-                    $@"^\s*grant\s+({Alias})\s+({Alias})\.({Alias})\s+(identity|read|write|readwrite|atomic|retire)(\+retire)?\s*$");
+                    $@"^\s*grant\s+({Alias})\s+({Alias})\.({Alias})(?:\[([0-9]{1,4})\])?\s+(identity|read|write|readwrite|atomic|retire)(\+retire)?\s*$");
                 if (grant.Success)
                 {
                     if (!mediumSet.Contains(grant.Groups[2].Value) || sourceGrants.Count >= 131072)
                         throw new InvalidDataException("Invalid shared grant.");
-                    var rights = ParseRights(grant.Groups[4].Value, grant.Groups[5].Success);
-                    sourceGrants.Add(new(grant.Groups[1].Value, grant.Groups[2].Value, grant.Groups[3].Value, rights));
+                    var rights = ParseRights(grant.Groups[5].Value, grant.Groups[6].Success);
+                    int? leaf = grant.Groups[4].Success ? int.Parse(grant.Groups[4].Value, System.Globalization.CultureInfo.InvariantCulture) : null;
+                    if (leaf.HasValue && (rights == 0 || (rights & ~(PortableSharedRights.Read | PortableSharedRights.Write)) != 0))
+                        throw new InvalidDataException("Component grant requires read and/or write authority.");
+                    sourceGrants.Add(new(grant.Groups[1].Value, grant.Groups[2].Value, grant.Groups[3].Value, rights, leaf));
                     continue;
                 }
                 var relation = Regex.Match(line,
@@ -195,6 +198,7 @@ internal static class PortableTypedProcessSource
             {
                 if (!resourceIndex.TryGetValue(g.Resource, out int location))
                     throw new InvalidDataException("Unknown shared resource: " + g.Resource);
+                if (g.Leaf.HasValue) throw new InvalidDataException("Scalar resource cannot have component grants.");
                 return new PortableTypedSharedGrant(Slot(g.Process), slotBase + location, location, g.Rights, binder);
             }).OrderBy(g => g.Context).ThenBy(g => g.Slot).ToArray();
             var creatorGrants = creations.Where(g => g.Medium == mediumName && g.Extent == 0)
@@ -217,8 +221,15 @@ internal static class PortableTypedProcessSource
             Guid binder = EntityDomain.SourceBinder(mediumName);
             var locations = members.Select((r, i) => (r.Name, i)).ToDictionary(x => x.Name, x => x.i, StringComparer.Ordinal);
             var staticSlots = sourceGrants.Where(g => g.Medium == mediumName && locations.ContainsKey(g.Resource))
-                .Select(g => new PortableTypedAggregateSlot(Slot(g.Process), slotBase + locations[g.Resource],
-                    locations[g.Resource], binder, g.Rights)).ToArray();
+                .GroupBy(g => (g.Process, g.Resource)).Select(group =>
+                {
+                    var whole = group.Where(g => !g.Leaf.HasValue).ToArray();
+                    if (whole.Length > 1) throw new InvalidDataException("Duplicate whole aggregate grant.");
+                    int location = locations[group.Key.Resource];
+                    return new PortableTypedAggregateSlot(Slot(group.Key.Process), slotBase + location, location, binder,
+                        whole.Length == 0 ? 0 : whole[0].Rights,
+                        group.Where(g => g.Leaf.HasValue).Select(g => new PortableTypedAggregateLeafGrant(g.Leaf!.Value, g.Rights)).ToArray());
+                }).ToArray();
             var creatorGrants = creations.Where(g => g.Medium == mediumName && g.Extent != 0)
                 .Select(g => new PortableTypedAggregateCreator(Slot(g.Process), binder, Contract(g.Primitive, g.Extent), g.Rights, g.Limit)).ToArray();
             var resolutionGrants = resolutions.Where(g => g.Medium == mediumName && g.Extent != 0)

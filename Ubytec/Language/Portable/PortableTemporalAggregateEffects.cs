@@ -77,6 +77,7 @@ public sealed partial class PortableTemporalCoordinator
         internal ulong Version;
         internal PortableRuntimeEventId? Writer;
         internal readonly SortedDictionary<(ulong Context, Guid Binder), PortableSharedRights> Grants = new();
+        internal readonly SortedDictionary<(ulong Context, Guid Binder, int Leaf), PortableSharedRights> LeafGrants = new();
         internal bool Created;
     }
     private readonly SortedDictionary<ulong, AggregateCell> _aggregateCells = new();
@@ -146,6 +147,18 @@ public sealed partial class PortableTemporalCoordinator
         return new(cell.Medium, location, new(binder), cell.Contract.Fingerprint);
     }
 
+    internal void GrantAggregateLeaf(PortableRuntimeContextId context, PortableSharedLocationId location,
+        Guid binder, int leaf, PortableSharedRights rights)
+    {
+        RequireInitial();
+        const PortableSharedRights allowed = PortableSharedRights.Read | PortableSharedRights.Write;
+        if (context.Session != Session || !_live.Contains(context.Ordinal) || location.Session != Session ||
+            !_aggregateCells.TryGetValue(location.Ordinal, out var cell) || !cell.Grants.ContainsKey((context.Ordinal, binder)) ||
+            (uint)leaf >= (uint)cell.Contract.CellCount || rights == 0 || (rights & ~allowed) != 0 ||
+            !cell.LeafGrants.TryAdd((context.Ordinal, binder, leaf), rights))
+            throw new InvalidDataException("Invalid aggregate leaf authority.");
+    }
+
     internal void GrantAggregateCreation(PortableRuntimeContextId context, Guid medium, Guid binder,
         PortableAggregateContract contract, PortableSharedRights rights, int limit)
     {
@@ -213,6 +226,11 @@ public sealed partial class PortableTemporalCoordinator
             PortableAggregateOperation.Retire => PortableSharedRights.Retire,
             _ => throw new InvalidDataException("Invalid aggregate operation.")
         };
+        if (request.Operation != PortableAggregateOperation.Retire)
+        {
+            var (leaf, _) = cell.Contract.Locate(request.Path);
+            grant |= cell.LeafGrants.GetValueOrDefault((key.Context.Ordinal, target.Domain.Binder, leaf));
+        }
         if ((grant & required) != required)
             throw new InvalidDataException("Aggregate access authority not granted.");
         if ((request.Operation == PortableAggregateOperation.Write) != request.Value.HasValue ||
@@ -329,7 +347,8 @@ public sealed partial class PortableTemporalCoordinator
                 Contract = cell.Contract.Fingerprint, Initial = Convert.ToHexString(cell.Initial),
                 Value = Convert.ToHexString(cell.Value), cell.Version,
                 Writer = cell.Writer is { } writer ? new[] { writer.Context.Ordinal, writer.Sequence } : null,
-                cell.Created, Grants = cell.Grants.Select(g => new { g.Key.Context, g.Key.Binder, Rights = (int)g.Value }).ToArray() }), false);
+                cell.Created, Grants = cell.Grants.Select(g => new { g.Key.Context, g.Key.Binder, Rights = (int)g.Value }).ToArray(),
+                 LeafGrants = cell.LeafGrants.Select(g => new { g.Key.Context, g.Key.Binder, g.Key.Leaf, Rights = (int)g.Value }).ToArray() }), false);
         }
         CaptureAggregateChannels(rows);
         foreach (var pair in _mediumBindings.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder))

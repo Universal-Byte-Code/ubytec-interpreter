@@ -268,7 +268,11 @@ internal static class PortableTypedBinary
                 foreach (var g in slots)
                 {
                     writer.Write(g.Context); writer.Write(g.Slot); writer.Write(g.Location);
-                    writer.Write(g.Binder.ToByteArray(bigEndian: true)); writer.Write((byte)g.Rights); Check();
+                    writer.Write(g.Binder.ToByteArray(bigEndian: true)); writer.Write((byte)g.Rights);
+                    var leaves = (g.Leaves ?? []).OrderBy(l => l.Leaf).ToArray();
+                    writer.Write(leaves.Length);
+                    foreach (var leaf in leaves) { writer.Write(leaf.Leaf); writer.Write((byte)leaf.Rights); Check(); }
+                    Check();
                 }
                 var creators = aggregate.Creators.OrderBy(g => g.Context).ThenBy(g => g.Binder).ThenBy(g => g.Contract.Fingerprint, StringComparer.Ordinal).ToArray();
                 writer.Write(creators.Length);
@@ -498,9 +502,15 @@ internal static class PortableTypedBinary
                     byte[] content = read.AggregateContent(contract.ByteCount);
                     resources[i] = new(name, contract, PortableAggregateValue.FromCommitted(contract, content));
                 }
-                var slots = new PortableTypedAggregateSlot[read.Count(131072, 29)];
+                var slots = new PortableTypedAggregateSlot[read.Count(131072, 33)];
                 for (int i = 0; i < slots.Length; i++)
-                    slots[i] = new(read.I32(), read.I32(), read.I32(), read.Binder(), (PortableSharedRights)read.Byte());
+                {
+                    int context = read.I32(), slot = read.I32(), location = read.I32();
+                    Guid binder = read.Binder(); var rights = (PortableSharedRights)read.Byte();
+                    var leaves = new PortableTypedAggregateLeafGrant[read.Count(4096, 5)];
+                    for (int j = 0; j < leaves.Length; j++) leaves[j] = new(read.I32(), (PortableSharedRights)read.Byte());
+                    slots[i] = new(context, slot, location, binder, rights, Array.AsReadOnly(leaves));
+                }
                 var creators = new PortableTypedAggregateCreator[read.Count(16384, 57)];
                 for (int i = 0; i < creators.Length; i++)
                     creators[i] = new(read.I32(), read.Binder(), contracts.ResolveFingerprint(read.Fingerprint()),

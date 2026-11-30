@@ -37,6 +37,7 @@ internal static class PortableAggregateTopologyAdmission
         var edges = scalarEdges.Select(e => (e.Source, e.Destination)).ToHashSet();
         var anchors = new HashSet<int>();
         long contentBytes = 0;
+        int leafGrantsLeft = 131072;
         const PortableSharedRights allowed = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Retire;
         void RequireContract(PortableAggregateContract contract)
         {
@@ -87,6 +88,14 @@ internal static class PortableAggregateTopologyAdmission
                     !slots.Add((g.Context, g.Slot)) || !resolutions.Add((g.Context, g.Binder, g.Location)))
                     throw Invalid("Invalid or duplicate aggregate slot.");
                 Bind(g.Context, g.Binder, resources[g.Location].Contract, g.Rights);
+                var leaves = g.Leaves ?? [];
+                if (leaves.Count > leafGrantsLeft) throw Invalid("Aggregate leaf grant budget.");
+                leafGrantsLeft -= leaves.Count;
+                var seen = new HashSet<int>();
+                foreach (var leaf in leaves)
+                    if ((uint)leaf.Leaf >= (uint)resources[g.Location].Contract.CellCount || !seen.Add(leaf.Leaf) ||
+                        leaf.Rights == 0 || (leaf.Rights & ~(PortableSharedRights.Read | PortableSharedRights.Write)) != 0)
+                        throw Invalid("Invalid aggregate leaf grant.");
             }
             foreach (var g in aggregate.Creators)
             {
