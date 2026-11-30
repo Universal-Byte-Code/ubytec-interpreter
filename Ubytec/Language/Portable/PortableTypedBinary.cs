@@ -14,7 +14,8 @@ internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<Portable
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 4;
+    internal const uint Version = 5;
+    internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
     private const int MaxBytes = 16 * 1024 * 1024;
@@ -38,6 +39,8 @@ internal static class PortableTypedBinary
     internal static PortableTypedExecutionResult RunModule(ReadOnlySpan<byte> bytes, int fuel = 100_000)
     {
         var plan = DecodeModule(bytes);
+        if (plan.Entry == NoEntry)
+            throw new InvalidDataException("Typed library has no execution entry.");
         if (plan.Imports is { Count: > 0 })
             throw new InvalidDataException("Unresolved typed imports require static linking before execution.");
         return PortableTypedReference.Run(plan.Functions, plan.Entry, fuel);
@@ -45,9 +48,10 @@ internal static class PortableTypedBinary
 
     private static void Verify(PortableTypedBinaryPlan plan)
     {
-        if ((uint)plan.Entry >= (uint)plan.Functions.Count ||
-            plan.Functions[plan.Entry].ArgumentCount != 0 || plan.Functions[plan.Entry].Result.IsDesignation)
-            throw new InvalidDataException("Typed executable requires a scalar/void zero-argument entry.");
+        if (plan.Entry != NoEntry &&
+            ((uint)plan.Entry >= (uint)plan.Functions.Count ||
+             plan.Functions[plan.Entry].ArgumentCount != 0 || plan.Functions[plan.Entry].Result.IsDesignation))
+            throw new InvalidDataException("Typed entry must be a scalar/void zero-argument function.");
         var assumptions = PortableTypedModuleLinker.ValidateContracts(plan);
         _ = PortableDesignationProvenance.InferModule(plan.Functions, importAssumptions: assumptions);
     }

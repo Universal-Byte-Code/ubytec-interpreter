@@ -18,7 +18,7 @@ internal static class PortableTypedSourceContracts
 
     // Explicit effect annotations apply to argument positions, not storage
     // type modifiers. Return origins are zero-based argument ordinals.
-    internal static byte[] Compile(string source, string entry = "Main")
+    internal static byte[] Compile(string source, string? entry = "Main")
     {
         var body = new StringBuilder();
         var declarations = new StringBuilder();
@@ -90,7 +90,7 @@ internal static class PortableTypedSourceContracts
         }
 
         var module = SourceCompiler.ParseReferenceDeclarations(body.ToString());
-        if (module.Functions.Any(f => aliases.Contains(f.Name)) || aliases.Contains(entry))
+        if (module.Functions.Any(f => aliases.Contains(f.Name)) || entry is not null && aliases.Contains(entry))
             throw new InvalidDataException("Typed import alias conflicts with a local function or entry.");
         if (imports.Count != 0)
         {

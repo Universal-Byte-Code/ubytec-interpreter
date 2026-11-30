@@ -33,6 +33,8 @@ internal static class PortableTypedModuleLinker
             throw new InvalidDataException("Duplicate typed module identity.");
         int entry = Array.FindIndex(inputs, x => x.Name == entryModule);
         if (entry < 0) throw new InvalidDataException("Unknown typed link entry module.");
+        if (inputs[entry].Plan.Entry == PortableTypedBinary.NoEntry)
+            throw new InvalidDataException("Selected typed link root is a library, not an executable.");
         if (inputs.Sum(x => x.Plan.Functions.Sum(f => (long)f.Code.Count)) > PortableTypedFlow.MaxInstructions)
             throw new InvalidDataException("Linked typed instruction limit.");
 

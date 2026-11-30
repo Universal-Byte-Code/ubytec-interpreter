@@ -47,7 +47,7 @@ public enum PortableModuleSectionKind : ushort
     /// <summary>Critical registry and extension package link bindings.</summary>
     IndexedExtensionBindings = 0x001A,
 
-    /// <summary>Critical typed-designation executable candidate, version 4.</summary>
+    /// <summary>Critical typed-designation executable candidate, version 5.</summary>
     TypedDesignationExecutable = 0x001B
 }
 

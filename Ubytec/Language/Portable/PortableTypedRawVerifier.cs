@@ -7,7 +7,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Independent structural preflight of typed section v4. Does not
+/// <summary>Independent structural preflight of typed section v5. Does not
 /// instantiate instructions, types, paths or normalized executable plans.
 /// Semantic admission still uses the shared typed flow/provenance verifier.
 /// </summary>
@@ -24,10 +24,11 @@ internal static class PortableTypedRawVerifier
     {
         if (bytes.Length > MaxBytes) throw Invalid("Typed payload size limit.");
         var scan = new Cursor(bytes);
-        if (scan.U32() != 4) throw Invalid("Unknown typed executable version.");
+        if (scan.U32() != 5) throw Invalid("Unknown typed executable version.");
         int entry = scan.I32();
         int functions = scan.Count(MaxInstructions, 22);
-        Index(entry, functions);
+        if (functions == 0) throw Invalid("Empty typed module.");
+        if (entry != -1) Index(entry, functions);
         int typeCount = scan.Count(MaxTypes, 25);
         if (typeCount == 0) throw Invalid("Empty typed type table.");
         var table = scan.Take(typeCount * 25);

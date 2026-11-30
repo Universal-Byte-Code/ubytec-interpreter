@@ -22,7 +22,7 @@ internal sealed partial class ManagedReferenceProgram
     private IReadOnlyList<PortableTypedFunction> LowerTypedFunctions() =>
         Array.AsReadOnly(plans.Values.OrderBy(p => p.Runtime.FunctionIndex).Select(LowerTypedFunction).ToArray());
 
-    internal PortableTypedBinaryPlan LowerTypedModule(string entry,
+    internal PortableTypedBinaryPlan LowerTypedModule(string? entry,
         IReadOnlyList<PortableTypedSourceContracts.Import> imports,
         IReadOnlyList<PortableTypedSourceContracts.Export> exports)
     {
@@ -44,7 +44,7 @@ internal sealed partial class ManagedReferenceProgram
             };
             return new PortableTypedImport(index, import.Module, import.Symbol, import.Limit);
         }).ToArray();
-        var plan = new PortableTypedBinaryPlan(Index(entry), Array.AsReadOnly(functions),
+        var plan = new PortableTypedBinaryPlan(entry is null ? PortableTypedBinary.NoEntry : Index(entry), Array.AsReadOnly(functions),
             Array.AsReadOnly(boundImports), Array.AsReadOnly(exports.Select(e =>
                 new PortableTypedExport(e.Symbol, Index(e.Function))).ToArray()));
         var assumptions = PortableTypedModuleLinker.ValidateContracts(plan);

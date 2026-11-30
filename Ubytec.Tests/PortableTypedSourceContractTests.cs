@@ -21,10 +21,6 @@ public sealed class PortableTypedSourceContractTests
         export Mutate as change
         module (name:"provider",version:"0.1",author:"Ubytec")
         {
-            func Main() -> t_int64
-            {
-                return 0
-            }
             func Mutate(t_int64& target) -> t_int64&
             {
                 @target = 73
@@ -37,7 +33,7 @@ public sealed class PortableTypedSourceContractTests
     public void CompilesLinksAndRunsSeparateSourceModules()
     {
         var consumer = PortableTypedSourceContracts.Compile(Consumer);
-        var provider = PortableTypedSourceContracts.Compile(Provider);
+        var provider = PortableTypedSourceContracts.Compile(Provider, entry: null);
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunModule(consumer));
         var plan = PortableTypedBinary.DecodeModule(consumer);
         Assert.Single(plan.Imports!);
@@ -50,10 +46,24 @@ public sealed class PortableTypedSourceContractTests
     }
 
     [Fact]
+    public void LibraryHasNoSyntheticEntryAndCannotBeRunOrSelectedAsRoot()
+    {
+        byte[] library = PortableTypedSourceContracts.Compile(Provider, entry: null);
+        var plan = PortableTypedBinary.DecodeModule(library);
+        Assert.Equal(PortableTypedBinary.NoEntry, plan.Entry);
+        Assert.Single(plan.Functions);
+        Assert.Equal(0, Assert.Single(plan.Exports!).Function);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunModule(library));
+        Assert.Throws<InvalidDataException>(() => PortableTypedModuleLinker.Link([new("provider", library)], "provider"));
+        var payload = PortableTypedBinary.EncodePayload(plan);
+        Assert.Equal(payload, PortableTypedBinary.EncodePayload(PortableTypedBinary.DecodePayload(payload)));
+    }
+
+    [Fact]
     public void DeclaredReadCannotBindWritingProvider()
     {
         var consumer = PortableTypedSourceContracts.Compile(Consumer.Replace("readwrite", "read"));
-        var provider = PortableTypedSourceContracts.Compile(Provider);
+        var provider = PortableTypedSourceContracts.Compile(Provider, entry: null);
         Assert.Throws<InvalidDataException>(() => PortableTypedModuleLinker.Link(
             [new("consumer", consumer), new("provider", provider)], "consumer"));
     }
