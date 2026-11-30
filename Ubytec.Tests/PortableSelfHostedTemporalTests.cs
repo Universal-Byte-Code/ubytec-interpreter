@@ -1321,6 +1321,83 @@ public sealed class PortableSelfHostedTemporalTests
         }
     }
 
+    [Fact]
+    public void NativeTypedAuthorityChecksExactUseSitesTypesAndLocalOrdinals()
+    {
+        const string source = """
+            module (name:"native-authority-sites",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                func Main() -> t_bool
+                {
+                    capability original loan t_int64
+                    t_int64 n = 12
+                    t_int64 seen = Observe(n<original>)
+                    return capability_active(original)
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read);
+        var image = PortableModuleFormat.Decode(compiled.Image, compiled.Nominal.Trusted);
+        byte[] typed = image.GetRequiredSection(PortableModuleSectionKind.TypedDesignationExecutable).Payload.ToArray();
+        byte[] descriptor = image.GetRequiredSection(PortableModuleSectionKind.NominalAuthorityDescriptor).Payload.ToArray();
+        var request = PortableNominalAuthorityDescriptor.Decode(descriptor);
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(23).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Allocate(int length) { nint p = Marshal.AllocHGlobal(length); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Allocate(typed.Length), requests = Allocate(descriptor.Length + 128), trusted = Allocate(binding.Length);
+            nint types = Allocate(128 * 8), functions = Allocate(128 * 8), sites = Allocate(1025 * 8);
+            nint authority = Allocate(128 * 8), scratch = Allocate(352);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            long Run(byte[] candidate, byte[] section, int siteExtent = 1024)
+            {
+                Marshal.Copy(candidate, 0, input, candidate.Length);
+                Marshal.Copy(section, 0, requests, section.Length);
+                string[] args = [Address(input), candidate.Length.ToString(), Address(requests), section.Length.ToString(),
+                    Address(types), "128", Address(functions), "128", Address(sites), siteExtent.ToString(),
+                    Address(authority), "128", Address(trusted), binding.Length.ToString(), Address(scratch), "352"];
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedVerifyOwnedContracts"])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Rebind(PortableNominalAuthorityDescriptor changed)
+            {
+                byte[] section = changed.Encode(), candidate = typed.ToArray();
+                System.Security.Cryptography.SHA256.HashData(section).CopyTo(candidate, 4);
+                return Run(candidate, section);
+            }
+            Marshal.WriteInt64(sites, 1024 * 8, 123456);
+            Assert.Equal(1L, Run(typed, descriptor));
+            Assert.Equal(0L, Run(typed, descriptor, 2));
+            var use = Assert.Single(request.Uses);
+            Assert.Equal(0L, Rebind(request with { Uses = [use with { Pc = int.MaxValue }] }));
+            Assert.Equal(0L, Rebind(request with { Uses = [use with { Argument = 1 }] }));
+            var wrongType = new PortableEntityTypeEntry(
+                Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+                Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 1);
+            Assert.Equal(0L, Rebind(request with { Uses = [use with { Subject = wrongType }] }));
+            Assert.Equal(1L, Run(typed, descriptor));
+            var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+            int fn = plan.Entry;
+            int pc = Enumerable.Range(0, plan.Functions[fn].Code.Count)
+                .Single(i => plan.Functions[fn].Code[i].Operation == PortableTypedOperation.CapabilityActive);
+            long baseIndex = Marshal.ReadInt64(sites, (2 + fn) * 8);
+            int offset = checked((int)Marshal.ReadInt64(sites, checked((int)((2 + plan.Functions.Count + baseIndex + pc) * 8))));
+            byte[] bad = typed.ToArray();
+            BinaryPrimitives.WriteUInt32LittleEndian(bad.AsSpan(offset + 3), 1);
+            Assert.Equal(0L, Run(bad, descriptor));
+            Assert.Equal(123456L, Marshal.ReadInt64(sites, 1024 * 8));
+        }
+        finally { foreach (nint buffer in buffers) Marshal.FreeHGlobal(buffer); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

@@ -19,3 +19,4 @@ sha256.ubc
 library:sha256.ubc
 typed-admission.ubc
 typed-functions.ubc
+typed-authority.ubc
