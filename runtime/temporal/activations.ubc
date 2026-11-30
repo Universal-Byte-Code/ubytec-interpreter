@@ -5,16 +5,19 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
     // parent cell offset, identity ordinal, function index, saved PC,
     // saved depth, then the function's evaluation and binding cells.
     // Frames are LIFO and variable-sized; offsets are never guest values.
-    func TemporalActivationPush(t_uint64 arena,t_uint64 capacity,t_uint64 bundle,t_uint64 target,t_uint64 parentOffset) -> t_uint64
+    func TemporalActivationPush(t_uint64 arena,t_uint64 capacity,t_uint64 bundle,t_uint64 target,t_uint64 parentOffset,t_uint64 bank,t_uint64 edges,t_uint64 edgeCount,t_uint64 context,t_uint64 site) -> t_uint64
     {
         local
         {
             t_uint64 offset 4 t_uint64 frameAddr 0 t_uint64 ordinal 0 t_uint64 parentAddr 0
             t_uint64 dataCapacity 0 t_uint64 reserveCells 0 t_uint64 plan 0
+            t_uint64 caller 0 t_uint64 callerFn 4294967295
         }
         if @parentOffset != 0
             call TemporalCellAddress(@arena, @parentOffset)
             store parentAddr
+            caller = TemporalCellGet(@parentAddr, 1)
+            callerFn = TemporalCellGet(@parentAddr, 2)
             load bundle
             call TemporalCellGet(@parentAddr, 2)
             call TemporalFunctionFrameCells
@@ -37,9 +40,16 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
         end
         call TemporalCellAddress(@arena, @offset)
         store frameAddr
-        call TemporalCellGet(@arena, 1)
-        inc
-        store ordinal
+        ordinal = TemporalCellGet(@arena, 1)
+        if @ordinal == 0xFFFFFFFFFFFFFFFF
+            return 0
+        end
+        ++ordinal
+        if @bank != 0
+            if !TemporalAuthorityBindActivation(@bank, @edges, @edgeCount, @context, @ordinal, @caller, @callerFn, @site, @target)
+                return 0
+            end
+        end
         call TemporalCellSet(@arena, 1, @ordinal)
         call TemporalCellSet(@frameAddr, 0, @parentOffset)
         call TemporalCellSet(@frameAddr, 1, @ordinal)
@@ -70,7 +80,7 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
 
     // Context fuel, clock and event sequence remain context-wide. Only
     // the top activation executes; the caller's PC, depth and cells persist.
-    func TemporalActivationTurn(t_uint64 state,t_uint64 arena,t_uint64 capacity,t_uint64 quantum,t_uint64 bundle) -> t_uint64
+    func TemporalActivationTurn(t_uint64 state,t_uint64 arena,t_uint64 capacity,t_uint64 quantum,t_uint64 bundle,t_uint64 bank,t_uint64 edges,t_uint64 edgeCount,t_uint64 context) -> t_uint64
     {
         local
         {
@@ -84,7 +94,7 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
         else
             call TemporalCellSet(@arena, 0, 0)
             call TemporalCellSet(@arena, 1, 0)
-            call TemporalActivationPush(@arena, @capacity, @bundle, 0, 0)
+            call TemporalActivationPush(@arena, @capacity, @bundle, 0, 0, @bank, @edges, @edgeCount, @context, 4294967295)
             if
             else
                 push 6
@@ -143,7 +153,7 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
             load args
             sub
             store depth
-            call TemporalActivationPush(@arena, @capacity, @bundle, @target, @frameOffset)
+            call TemporalActivationPush(@arena, @capacity, @bundle, @target, @frameOffset, @bank, @edges, @edgeCount, @context, TemporalStateSite(@state))
             store childAddr
             if @childAddr == 0
                 push 6
@@ -203,6 +213,10 @@ module (name:"temporal_activations",version:"0.1",author:"Ubytec")
         eq
         or
         if
+            if @bank != 0
+                call TemporalAuthorityClose(@bank, @context, TemporalCellGet(@frameAddr, 1))
+                drop 0
+            end
             call TemporalCellSet(@arena, 0, @parentOffset)
             if @parentOffset != 0
                 call TemporalCellAddress(@arena, @parentOffset)

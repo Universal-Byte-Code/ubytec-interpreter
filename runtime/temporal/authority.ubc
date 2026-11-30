@@ -232,4 +232,154 @@ module (name:"temporal_authority",version:"0.1",author:"Ubytec")
         end
         return @retired
     }
+
+    func TemporalAuthorityToken(t_uint64 bank,t_uint64 context,t_uint64 activation,t_uint64 slot) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0
+        }
+        if TemporalCellGet(@bank, 3) != 1
+            return 0
+        end
+        while @i < TemporalCellGet(@bank, 1)
+            row = TemporalAuthorityLeaseRow(@bank, @i)
+            if TemporalCellGet(@row, 0) != 0 && TemporalCellGet(@row, 1) == @context && TemporalCellGet(@row, 2) == @activation && TemporalCellGet(@row, 3) == @slot
+                return TemporalCellGet(@row, 0)
+            end
+            ++i
+        end
+        return 0
+    }
+
+    // Trusted projection row: caller function, exact CALL wire offset,
+    // target function, destination policy slot, parent policy slot.
+    // 0xffffffff denotes root entry / no parent as appropriate.
+    // The host-side projector must check contracts/effect attenuation.
+    func TemporalAuthorityEdgeRow(t_uint64 edges,t_uint64 index) -> t_uint64 => TemporalCellAddress(@edges, @index * 5)
+
+    func TemporalAuthorityEdgeMatches(t_uint64 row,t_uint64 callerFn,t_uint64 site,t_uint64 target) -> t_uint64
+    {
+        return TemporalCellGet(@row, 0) == @callerFn && TemporalCellGet(@row, 1) == @site && TemporalCellGet(@row, 2) == @target
+    }
+
+    // Preflight ALL matching slots before consuming a token or touching a
+    // lease row. The scheduler calls this only from its serialized boundary.
+    // Matching rows must have strictly ascending unique destination slots.
+    func TemporalAuthorityBindActivation(t_uint64 bank,t_uint64 edges,t_uint64 count,t_uint64 context,t_uint64 activation,t_uint64 caller,t_uint64 callerFn,t_uint64 site,t_uint64 target) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 slot 0 t_uint64 parentSlot 0
+            t_uint64 parent 0 t_uint64 policy 0 t_uint64 mode 0
+            t_uint64 needed 0 t_uint64 freeCount 0 t_uint64 previous 0
+        }
+        if TemporalCellGet(@bank, 3) != 1 || @count > 4096 || @context == 0 || @activation == 0
+            return 0
+        end
+        while @i < TemporalCellGet(@bank, 1)
+            row = TemporalAuthorityLeaseRow(@bank, @i)
+            if TemporalCellGet(@row, 0) == 0
+                ++freeCount
+            else
+                if TemporalCellGet(@row, 1) == @context && TemporalCellGet(@row, 2) == @activation
+                    return 0
+                end
+            end
+            ++i
+        end
+        i = 0
+        while @i < @count
+            row = TemporalAuthorityEdgeRow(@edges, @i)
+            if TemporalAuthorityEdgeMatches(@row, @callerFn, @site, @target)
+                slot = TemporalCellGet(@row, 3)
+                parentSlot = TemporalCellGet(@row, 4)
+                if @slot >= TemporalCellGet(@bank, 0)
+                    return 0
+                end
+                if @needed != 0 && @slot <= @previous
+                    return 0
+                end
+                previous = @slot
+                policy = TemporalAuthorityPolicy(@bank, @slot)
+                mode = TemporalCellGet(@policy, 0)
+                if TemporalCellGet(@policy, 1) != 0
+                    return 0
+                end
+                if @mode == 1
+                    if @parentSlot != 4294967295
+                        return 0
+                    end
+                else
+                    if @mode != 2 || @caller == 0 || @caller == @activation || @parentSlot >= TemporalCellGet(@bank, 0)
+                        return 0
+                    end
+                    parent = TemporalAuthorityToken(@bank, @context, @caller, @parentSlot)
+                    if !TemporalAuthorityActive(@bank, @context, @caller, @parent)
+                        return 0
+                    end
+                end
+                ++needed
+            end
+            ++i
+        end
+        if @needed > @freeCount || @needed > 0xFFFFFFFFFFFFFFFF - TemporalCellGet(@bank, 2)
+            return 0
+        end
+        i = 0
+        while @i < @count
+            row = TemporalAuthorityEdgeRow(@edges, @i)
+            if TemporalAuthorityEdgeMatches(@row, @callerFn, @site, @target)
+                slot = TemporalCellGet(@row, 3)
+                parentSlot = TemporalCellGet(@row, 4)
+                parent = 0
+                if @parentSlot != 4294967295
+                    parent = TemporalAuthorityToken(@bank, @context, @caller, @parentSlot)
+                end
+                if !TemporalAuthorityEnter(@bank, @context, @activation, @slot, @caller, @parent)
+                    // Unreachable with immutable admitted rows and serialized
+                    // commit. Fail closed even if the internal invariant fails.
+                    call TemporalAuthorityClose(@bank, @context, @activation)
+                    drop 0
+                    return 0
+                end
+            end
+            ++i
+        end
+        return 1
+    }
+
+    func TemporalAuthorityEmpty(t_uint64 bank) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0
+        }
+        if TemporalCellGet(@bank, 3) != 1
+            return 0
+        end
+        while @i < TemporalCellGet(@bank, 1)
+            if TemporalCellGet(TemporalAuthorityLeaseRow(@bank, @i), 0) != 0
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
+
+    // An owned run exclusively borrows the bank. On infrastructure failure
+    // discard every live lease from that run, retaining global revocations
+    // and the monotonic token counter.
+    func TemporalAuthorityDiscardRun(t_uint64 bank) -> t_void
+    {
+        local
+        {
+            t_uint64 i 0
+        }
+        while @i < TemporalCellGet(@bank, 1)
+            call TemporalCellSet(TemporalAuthorityLeaseRow(@bank, @i), 0, 0)
+            ++i
+        end
+        return
+    }
 }

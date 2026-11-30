@@ -931,6 +931,18 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(3L, child);
             Assert.Equal(4L, grandchild);
             Assert.Equal(0L, Enter(1, 4, 0)); // exhausted
+            // Batch admission rejects a late invalid row without consuming
+            // a token or writing a partial activation.
+            nint edges = Marshal.AllocHGlobal(10 * 8);
+            try
+            {
+                long[] rows = [0, 7, 1, 0, 4294967295L, 0, 7, 1, 1, 99];
+                Marshal.Copy(rows, 0, edges, rows.Length);
+                Assert.Equal(0L, Invoke("BindActivation", b, Address(edges), "2", "1", "4", "1", "0", "7", "1"));
+                Assert.Equal(4L, Marshal.ReadInt64(bank, 16));
+                Assert.Equal(0L, Invoke("Token", b, "1", "4", "0"));
+            }
+            finally { Marshal.FreeHGlobal(edges); }
             Assert.Equal(1L, Active(1, 3, grandchild));
             Assert.Equal(1L, Invoke("Surrender", b, "1", "2", N(child)));
             Assert.Equal(2L, Invoke("Surrender", b, "1", "2", N(child)));
@@ -973,7 +985,7 @@ public sealed class PortableSelfHostedTemporalTests
         byte[] runtime = PortableModuleFormat.Encode(compiled.Module,
             contractManifest: null, includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
             executionProfile: PortableExecutionProfile.UnsafeCells);
-        var authorityEntries = functions.Where(f => f.Name.StartsWith("TemporalAuthority", StringComparison.Ordinal))
+        var authorityEntries = functions.Where(f => f.Name.StartsWith("TemporalAuthority", StringComparison.Ordinal) || f.Name == "TemporalRunPreparedOwned")
             .ToDictionary(f => f.Name, f => Entry(f.Name), StringComparer.Ordinal);
         return new RuntimeCompilation(PortableX64Backend.Compile(runtime), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"), authorityEntries);
     });
