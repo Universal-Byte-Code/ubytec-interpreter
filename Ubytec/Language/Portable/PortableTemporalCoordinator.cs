@@ -40,7 +40,11 @@ public sealed record PortableTemporalSnapshot(ulong Round, IReadOnlyList<string>
         finally
         {
             try { (Journal as IDisposable)?.Dispose(); }
-            finally { (Pending as IDisposable)?.Dispose(); }
+            finally
+            {
+                try { (Pending as IDisposable)?.Dispose(); }
+                finally { (Resources as IDisposable)?.Dispose(); }
+            }
         }
     }
 }
@@ -137,7 +141,11 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             throw new InvalidOperationException("Coordinator must retire outside an active round on its owner thread.");
         _failed = true;
         try { Publication.Dispose(); }
-        finally { _admissions.Dispose(); }
+        finally
+        {
+            try { _admissions.Dispose(); }
+            finally { RetireResources(); }
+        }
     }
 
     [StructLayout(LayoutKind.Sequential)]

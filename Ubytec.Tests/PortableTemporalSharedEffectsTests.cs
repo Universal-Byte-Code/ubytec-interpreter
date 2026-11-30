@@ -13,6 +13,63 @@ public sealed class PortableTemporalSharedEffectsTests
     private static PortableTurnProposal End(PortableTurnKey k) => new(k, PortableTurnKind.Terminate);
 
     [Fact]
+    public void SecretResourcesKeepCommitOrderAndReplayWithoutPublicPayloads()
+    {
+        static PortableTemporalSnapshot Run(bool parallel, PortableTemporalCoordinator c)
+        {
+            var a = c.CreateContext();
+            var b = c.CreateContext();
+            var x = c.CreateSharedLocation(40, PortableEventVisibility.Secret);
+            c.GrantShared(a, x, All);
+            c.GrantShared(b, x, PortableSharedRights.Read);
+            c.GrantChannel(a, b, PortableEventVisibility.Secret);
+            c.RunRound(k => k.Context == a ? Mem(k, PortableTurnKind.SharedAdd, x, 2)
+                : Mem(k, PortableTurnKind.SharedRead, x), parallel);
+            c.RunRound(k => k.Context == a ? Msg(k, PortableTurnKind.Send, b, 42)
+                : Msg(k, PortableTurnKind.Receive, a), parallel);
+            c.RunRound(End, parallel);
+            var effects = c.Events.Where(e => e.Effect?.Shared is not null || e.Effect?.Message is not null).ToArray();
+            Assert.Equal(4, effects.Length);
+            Assert.All(effects, e =>
+            {
+                Assert.Equal(PortableEventVisibility.Secret, e.Visibility);
+                Assert.Equal(42UL, e.Effect!.Value);
+                Assert.Null(c.ProjectPublicTimeline().Single(x => x.Id == e.Id).PublicEvent);
+            });
+            Assert.Contains(effects[0].Id, effects[1].Effect!.Dependencies);
+            Assert.Contains(effects[2].Id, effects[3].Effect!.Dependencies);
+            return c.Capture();
+        }
+
+        using var serialCoordinator = new PortableTemporalCoordinator();
+        using var serial = Run(false, serialCoordinator);
+        using var replayCoordinator = new PortableTemporalCoordinator(replay: serial.Observations);
+        using var replay = Run(true, replayCoordinator);
+        replayCoordinator.VerifyReplayComplete(serial);
+        Assert.Equal(serial.Resources.ToArray(), replay.Resources.ToArray());
+        Assert.IsType<PortableProtectedSequence<string>>(serial.Resources);
+        serialCoordinator.Dispose();
+        Assert.Contains(serial.Resources, row => row.Contains("\"Value\":42"));
+    }
+
+    [Fact]
+    public void SecretResourceCipherAuthenticatesVersionAndChannelCoordinates()
+    {
+        using var cipher = new PortableResourceCipher();
+        var secret = cipher.Seal(42, PortableEventVisibility.Secret, 1, 7, 0, 2);
+        Assert.Equal(0UL, secret.Clear);
+        Assert.Equal(42UL, cipher.Open(secret, PortableEventVisibility.Secret, 1, 7, 0, 2));
+        Assert.Throws<System.Security.Cryptography.AuthenticationTagMismatchException>(() =>
+            cipher.Open(secret, PortableEventVisibility.Secret, 1, 7, 0, 3));
+        Assert.Throws<System.Security.Cryptography.AuthenticationTagMismatchException>(() =>
+            cipher.Open(secret, PortableEventVisibility.Secret, 2, 7, 0, 2));
+        Assert.Throws<System.Security.Cryptography.CryptographicException>(() =>
+            cipher.Open(secret, PortableEventVisibility.Public, 1, 7, 0, 2));
+        cipher.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => cipher.Open(secret, PortableEventVisibility.Secret, 1, 7, 0, 2));
+    }
+
+    [Fact]
     public void VersionedReadsAndAtomicOperationsFollowCommitOrder()
     {
         static PortableTemporalSnapshot Run(PortableTemporalCoordinator c, bool parallel)
