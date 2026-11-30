@@ -93,9 +93,12 @@ public sealed class PortableTypedBinaryTests
     {
         byte[] bytes = PortableTypedBinary.EncodePayload(Plan());
         // Replace final RETURN tag with a NOP, leaving all framing intact.
-        // End of instruction stream precedes owners (8), iterations (4),
-        // and eight root-only path depth bytes.
-        bytes[bytes.Length - 21 - 8 - 4 - PortableTypedOpcodeCatalog.LinkBinding.Length] = 0x01;
+        // Locate from the known instruction stream rather than the
+        // variable boundary/topology trailer.
+        // PUSH (13), four extended indexed operations (7 each), two LOADs.
+        int last = FunctionHeader(bytes) + 24 + 13 + 4 * 7 + 2;
+        Assert.Equal((byte)0x09, bytes[last]);
+        bytes[last] = 0x01;
         PortableTypedRawVerifier.Verify(bytes);
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(bytes));
     }

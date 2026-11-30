@@ -32,10 +32,13 @@ internal sealed partial class ManagedReferenceProgram
         var boundImports = imports.Select(import =>
         {
             int index = Index(import.Alias);
-            // Lowering adds a terminal fallback trap. Import signature-only
-            // stubs have exactly one instruction and no executable fallback.
+            // Generated source body is TRAP. Lowering appends an unreachable
+            // terminal RETURN for void and TRAP otherwise. Canonicalize only
+            // that exact generated shape to a signature-only trap stub.
             var stub = functions[index];
-            if (stub.Code.Any(i => i.Operation != Op.Trap) ||
+            var fallback = stub.Result.Primitive == PrimitiveType.Void ? Op.Return : Op.Trap;
+            if (stub.Code.Count != 2 || stub.Code[0] != new PortableTypedInstruction(Op.Trap) ||
+                stub.Code[1] != new PortableTypedInstruction(fallback) ||
                 stub.Bindings.Count != stub.ArgumentCount)
                 throw Invalid("Invalid generated typed import stub.");
             functions[index] = stub with

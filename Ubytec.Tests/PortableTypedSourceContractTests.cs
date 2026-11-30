@@ -46,6 +46,39 @@ public sealed class PortableTypedSourceContractTests
     }
 
     [Fact]
+    public void VoidImportCanonicalizesUnreachableReturnToSignatureOnlyStub()
+    {
+        const string consumer = """
+            import Notify from provider.notify (t_uint64) -> t_void
+            module (name:"consumer",version:"0.1",author:"Ubytec")
+            {
+                func Main() -> t_uint64
+                {
+                    call Notify(73UL)
+                    return 42UL
+                }
+            }
+            """;
+        const string provider = """
+            export Notify as notify
+            module (name:"provider",version:"0.1",author:"Ubytec")
+            {
+                func Notify(t_uint64 value) -> t_void
+                {
+                    return
+                }
+            }
+            """;
+        var image = PortableTypedSourceContracts.Compile(consumer);
+        var plan = PortableTypedBinary.DecodeModule(image);
+        var import = Assert.Single(plan.Imports!);
+        Assert.Equal(PortableTypedOperation.Trap, Assert.Single(plan.Functions[import.Stub].Code).Operation);
+        var linked = PortableTypedModuleLinker.Link([new("consumer", image),
+            new("provider", PortableTypedSourceContracts.Compile(provider, entry: null))], "consumer");
+        Assert.Equal(42L, PortableTypedReference.Run(linked.Plan.Functions, linked.Plan.Entry).Value!.Value.Bits);
+    }
+
+    [Fact]
     public void LibraryHasNoSyntheticEntryAndCannotBeRunOrSelectedAsRoot()
     {
         byte[] library = PortableTypedSourceContracts.Compile(Provider, entry: null);
