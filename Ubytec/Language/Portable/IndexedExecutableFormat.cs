@@ -1041,7 +1041,7 @@ public static class IndexedExecutableFormat
         return stream.ToArray();
     }
 
-    private static byte[] EncodeTypeTable(IReadOnlyList<byte[]> entries)
+    internal static byte[] EncodeTypeTable(IReadOnlyList<byte[]> entries)
     {
         using var stream = new MemoryStream();
         WriteUInt32(stream, checked((uint)entries.Count));
@@ -1805,7 +1805,7 @@ public static class IndexedExecutableFormat
             null);
     }
 
-    private sealed class ByteArrayComparer : IComparer<byte[]>
+    internal sealed class ByteArrayComparer : IComparer<byte[]>
     {
         internal static ByteArrayComparer Instance { get; } = new();
 

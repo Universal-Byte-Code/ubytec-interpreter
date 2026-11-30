@@ -43,18 +43,39 @@ public sealed class PortableTypedBinaryTests
     public void StructuralPreflightRejectsCorruptTypeAndInstructionIndex()
     {
         byte[] bytes = PortableTypedBinary.EncodePayload(Plan());
-        // Header 12, argument/binding counts 8, three 25-byte type entries.
-        // Code count at 95, first instruction tag at 99.
+        // Header 12, type count 4, two 25-byte entries, function header
+        // (argument/binding counts, result and two binding type indices, code count).
+        // First instruction tag at 90.
         byte[] invalidType = (byte[])bytes.Clone();
-        invalidType[20 + 21] = 1;
+        invalidType[16 + 21] = 1;
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalidType));
         byte[] invalidTag = (byte[])bytes.Clone();
-        invalidTag[99] = 255;
+        invalidTag[90] = 255;
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalidTag));
         byte[] invalidIndex = (byte[])bytes.Clone();
-        // PUSH is tag + 25 type bytes + 8 bits; INIT follows.
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(invalidIndex.AsSpan(134), int.MaxValue);
+        // PUSH is tag + 4 type-index bytes + 8 bits; INIT follows.
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(invalidIndex.AsSpan(104), int.MaxValue);
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalidIndex));
+    }
+
+    [Fact]
+    public void TypeTableDeduplicatesAndRejectsNoncanonicalEntries()
+    {
+        byte[] bytes = PortableTypedBinary.EncodePayload(Plan());
+        Assert.Equal(2, System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(12)));
+        var duplicate = (byte[])bytes.Clone();
+        duplicate.AsSpan(16, 25).CopyTo(duplicate.AsSpan(41, 25));
+        Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(duplicate));
+        var reversed = (byte[])bytes.Clone();
+        bytes.AsSpan(16, 25).CopyTo(reversed.AsSpan(41, 25));
+        bytes.AsSpan(41, 25).CopyTo(reversed.AsSpan(16, 25));
+        Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(reversed));
+        var badIndex = (byte[])bytes.Clone();
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(badIndex.AsSpan(74), 2);
+        Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(badIndex));
+        var oldVersion = (byte[])bytes.Clone();
+        oldVersion[0] = 1;
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(oldVersion));
     }
 
     [Fact]

@@ -11,7 +11,7 @@ internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<Portable
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 1;
+    internal const uint Version = 2;
     private const int Max = PortableTypedFlow.MaxInstructions;
     private const int MaxBytes = 16 * 1024 * 1024;
     // Stable section-local tags, NOT registry opcode assignments or enum casts.
@@ -62,10 +62,18 @@ internal static class PortableTypedBinary
         {
             if (stream.Length > MaxBytes) throw new InvalidDataException("Typed payload size limit.");
         }
-        void Type(PortableEntityTypeEntry type) => writer.Write(type.Encode());
+        var entries = plan.Functions.SelectMany(f => f.Bindings
+                .Append(f.Result).Concat(f.Code.Where(i => i.LiteralType is not null).Select(i => i.LiteralType!)))
+            .Distinct().Select(type => (Type: type, Bytes: type.Encode()))
+            .OrderBy(x => x.Bytes, IndexedExecutableFormat.ByteArrayComparer.Instance).ToArray();
+        if (entries.Length > PortableTypedRawVerifier.MaxTypes)
+            throw new InvalidDataException("Typed type table limit.");
+        var indices = entries.Select((x, i) => (x.Type, Index: i)).ToDictionary(x => x.Type, x => x.Index);
+        void Type(PortableEntityTypeEntry type) => writer.Write(indices[type]);
         writer.Write(Version);
         writer.Write(plan.Entry);
         writer.Write(plan.Functions.Count);
+        writer.Write(IndexedExecutableFormat.EncodeTypeTable(entries.Select(x => x.Bytes).ToArray()));
         foreach (var f in plan.Functions)
         {
             writer.Write(f.ArgumentCount);
@@ -140,17 +148,20 @@ internal static class PortableTypedBinary
         var read = new Reader(bytes);
         if (read.U32() != Version) throw new InvalidDataException("Unknown typed executable version.");
         int entry = read.I32();
-        int count = read.Count(Max, 37);
+        int count = read.Count(Max, 22);
         if (count == 0) throw new InvalidDataException("Empty typed executable.");
+        var table = new PortableEntityTypeEntry[read.Count(PortableTypedRawVerifier.MaxTypes, PortableEntityTypeEntry.EncodedSize)];
+        for (int i = 0; i < table.Length; i++) table[i] = read.Type();
+        var usedTypes = new bool[table.Length];
         var functions = new PortableTypedFunction[count];
         int remainingCode = Max, remainingPaths = PortableTypedFlow.MaxEvidenceCells;
         for (int n = 0; n < count; n++)
         {
             int args = read.I32();
-            int bindingCount = read.Count(4096, PortableEntityTypeEntry.EncodedSize);
-            var result = read.Type();
+            int bindingCount = read.Count(4096, 4);
+            var result = read.TypeIndex(table, usedTypes);
             var bindings = new PortableEntityTypeEntry[bindingCount];
-            for (int i = 0; i < bindings.Length; i++) bindings[i] = read.Type();
+            for (int i = 0; i < bindings.Length; i++) bindings[i] = read.TypeIndex(table, usedTypes);
             int length = read.Count(remainingCode, 1);
             if (length == 0) throw new InvalidDataException("Empty typed function.");
             remainingCode -= length;
@@ -162,7 +173,7 @@ internal static class PortableTypedBinary
                 var op = Tags[tag];
                 code[pc] = op switch
                 {
-                    Op.Push => new(op, LiteralType: read.Type(), LiteralBits: read.U64()),
+                    Op.Push => new(op, LiteralType: read.TypeIndex(table, usedTypes), LiteralBits: read.U64()),
                     Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse => new(op, read.I32()),
                     Op.Jump => new(op, read.I32(), CompleteBlock: read.Optional()),
                     Op.Stack => ReadStack(ref read),
@@ -198,6 +209,7 @@ internal static class PortableTypedBinary
                     Array.AsReadOnly(owners), Array.AsReadOnly(iterations)));
         }
         if (!read.End) throw new InvalidDataException("Trailing typed executable payload.");
+        if (usedTypes.Any(used => !used)) throw new InvalidDataException("Unused typed type table entry.");
         var plan = new PortableTypedBinaryPlan(entry, Array.AsReadOnly(functions));
         Verify(plan);
         return plan;
@@ -247,6 +259,13 @@ internal static class PortableTypedBinary
         internal uint U32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
         internal ulong U64() => BinaryPrimitives.ReadUInt64LittleEndian(Take(8));
         internal PortableEntityTypeEntry Type() => PortableEntityTypeEntry.Decode(Take(PortableEntityTypeEntry.EncodedSize));
+        internal PortableEntityTypeEntry TypeIndex(PortableEntityTypeEntry[] table, bool[] used)
+        {
+            int index = I32();
+            if ((uint)index >= (uint)table.Length) throw new InvalidDataException("Invalid typed type index.");
+            used[index] = true;
+            return table[index];
+        }
         internal int? Optional()
         {
             int value = I32();
