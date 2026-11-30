@@ -52,7 +52,7 @@ internal sealed partial class ManagedReferenceProgram
     {
         Ubytec.Language.HighLevel.ConfidentialityGuard.RequireClearModule(module);
         if (module.Fields.Length != 0 || module.Properties.Length != 0 || module.Actions.Length != 0 ||
-            module.Classes.Length != 0 || ((module.Structs.Length != 0 || module.Records.Length != 0) && nominal is null) ||
+            ((module.Classes.Length != 0 || module.Structs.Length != 0 || module.Records.Length != 0) && nominal is null) ||
             module.Enums.Length != 0 || module.Interfaces.Length != 0 || module.SubModules.Length != 0 ||
             module.LocalContext is not null || module.GlobalContext is not null ||
             (module.Requires?.Length ?? 0) != 0)

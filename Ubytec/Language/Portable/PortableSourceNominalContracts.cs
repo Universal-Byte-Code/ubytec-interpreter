@@ -48,7 +48,7 @@ internal sealed class PortableSourceNominalContracts
     {
         if (string.IsNullOrWhiteSpace(authority)) throw new InvalidDataException("Nominal origin must be selected independently.");
         ConfidentialityGuard.RequireClearModule(module);
-        if ((long)module.Structs.Length + module.Records.Length > PortableAggregateContractTable.MaxContracts)
+        if ((long)module.Structs.Length + module.Records.Length + module.Classes.Length > PortableAggregateContractTable.MaxContracts)
             throw new InvalidDataException("Nominal declaration count limit.");
 
         // Struct fields and accessor-free record properties are ordinary
@@ -77,6 +77,21 @@ internal sealed class PortableSourceNominalContracts
             candidates.Add(new(declaration,
                 declaration.Properties.Select(p => new InlineMember(p.Name, p.Type, p.Modifiers)).ToArray(),
                 declaration.Functions, "UBYTEC-SOURCE-INLINE-RECORD-V0"));
+        }
+        foreach (var declaration in module.Classes)
+        {
+            // Inline class content is a representation, not an implicit
+            // heap reference. Binding and designation establish identity
+            // and lifetime just as for every other contextual individual.
+            if (declaration.Properties.Length != 0 || declaration.Actions.Length != 0 ||
+                declaration.Locals is not null || declaration.Globals is not null ||
+                declaration.Interfaces.Length != 0 || declaration.Classes.Length != 0 ||
+                declaration.Structs.Length != 0 || declaration.Records.Length != 0 ||
+                declaration.Enums.Length != 0 || declaration.Fields.Any(f => f.Value is not null))
+                throw new InvalidDataException("Unsupported inline class members or nested declarations.");
+            candidates.Add(new(declaration,
+                declaration.Fields.Select(f => new InlineMember(f.Name, f.Type, f.Modifiers)).ToArray(),
+                declaration.Functions, "UBYTEC-SOURCE-INLINE-CLASS-V0"));
         }
         foreach (var candidate in candidates)
         {

@@ -121,11 +121,15 @@ internal sealed class PortableAggregateContract
                     throw Invalid("Aggregate nominal declaration is not admitted.");
                 var declaration = catalog.Resolve(claim.Identity, claim.DefinitionDigest);
                 if (claim.Identity.DeclarationId != id || claim.DesignationDepth != 0 ||
-                    claim.FixedArraySize != 1 || declaration.Kind is not (NominalDeclarationKind.Struct or NominalDeclarationKind.Record))
+                    claim.FixedArraySize != 1 || declaration.Kind is not (NominalDeclarationKind.Struct or NominalDeclarationKind.Record or NominalDeclarationKind.Class))
                     throw Invalid("Invalid aggregate nominal binding.");
                 if (current.Members.Count is < 1 or > MaxLeaves)
                     throw Invalid("Invalid aggregate field extent.");
-                Int(2); Text(claim.Identity.Authority); Text(claim.Identity.Module); Text(claim.Identity.Version);
+                // Preserve existing struct/record wire identities; class
+                // content has a separate descriptor tag even when its
+                // exact layout matches an inline struct.
+                Int(declaration.Kind == NominalDeclarationKind.Class ? 3 : 2);
+                Text(claim.Identity.Authority); Text(claim.Identity.Module); Text(claim.Identity.Version);
                 Append(id.ToByteArray(bigEndian: true));
                 Append(Convert.FromHexString(declaration.DefinitionDigest));
                 Int(current.Members.Count);

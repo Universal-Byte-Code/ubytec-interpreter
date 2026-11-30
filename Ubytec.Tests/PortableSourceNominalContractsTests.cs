@@ -339,4 +339,74 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
             PortableTypedSourceContracts.CompileNominal(source.Replace("new Point(12, 42)", "new PointLike(12, 42)"), "test-authority"));
     }
+
+    [Fact]
+    public void ContextualClassesDoNotConflateOrdinaryContentWithDesignationIdentity()
+    {
+        const string source = """
+            module (name:"contextual-class",version:"1",author:"Ubytec")
+            {
+                class Counter
+                {
+                    field t_int64 Value
+                    func init(t_int64 initial) -> t_Counter
+                    {
+                        return construct Counter(@initial)
+                    }
+                }
+                struct CounterLike
+                {
+                    field t_int64 Value
+                }
+                func Increment(t_Counter& target) -> t_void
+                {
+                    (@target).Value = @(@target).Value + 1
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter first = new Counter(12)
+                    t_Counter second = @first
+                    t_Counter& alias = first
+                    call Increment(@alias)
+                    if first == second
+                    {
+                        return -1
+                    }
+                    if first != @alias
+                    {
+                        return -2
+                    }
+                    return @first.Value * 100 + @second.Value
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominal(source, "test-authority");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.Contains(compiled.Nominal.Catalog.Declarations, d =>
+            d.DisplayName == "Counter" && d.Kind == NominalDeclarationKind.Class);
+        Assert.Equal(1312L, PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.Run(plan.Functions, [plan.Entry], trustedAggregates: compiled.Nominal.Trusted);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(1312L, temporal.Results[0].Value!.Value.Bits);
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominal(source.Replace("new Counter(12)", "new CounterLike(12)"), "test-authority"));
+        Assert.Throws<InvalidDataException>(() =>
+            PortableTypedSourceNominalContractsForRecursiveClass());
+    }
+
+    private static void PortableTypedSourceNominalContractsForRecursiveClass()
+    {
+        var module = SourceCompiler.ParseReferenceDeclarations("""
+            module (name:"recursive-class",version:"1",author:"Ubytec")
+            {
+                class Node
+                {
+                    field t_Node Child
+                }
+            }
+            """);
+        _ = PortableSourceNominalContracts.Bind(module, "test-authority");
+    }
 }
