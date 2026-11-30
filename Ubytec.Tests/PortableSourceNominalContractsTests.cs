@@ -369,13 +369,11 @@ public sealed class PortableSourceNominalContractsTests
                     t_Counter& alias = first
                     call Increment(@alias)
                     if first == second
-                    {
                         return -1
-                    }
+                    end
                     if first != @alias
-                    {
                         return -2
-                    }
+                    end
                     return @first.Value * 100 + @second.Value
                 }
             }
@@ -565,5 +563,55 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Equal(Ubytec.Language.Syntax.Scopes.ContextAccessDecision.Denied,
             PortableNominalVisibility.Evaluate(TypeModifiers.Private, owner, owner,
                 "foreign", owner.Module, owner.Version));
+    }
+
+    [Fact]
+    public void NominalCodeOwnershipRequiresTheExactHostSelectedExecutable()
+    {
+        const string source = """
+            module (name:"owned-code",version:"1",author:"Ubytec")
+            {
+                class Counter
+                {
+                    field t_int64 Value
+                    func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n)
+                    }
+                    func Read(t_Counter& self) -> t_int64
+                    {
+                        return @(@self).Value
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter c = new Counter(12)
+                    return c.Read()
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        var evidence = compiled.Ownership.Admit(compiled.Image);
+        Assert.Null(evidence.OwnerOf(plan.Entry));
+        var owned = Enumerable.Range(0, plan.Functions.Count)
+            .Where(i => evidence.OwnerOf(i) is not null).ToArray();
+        Assert.Equal(2, owned.Length);
+        var declaration = Assert.Single(compiled.Nominal.Catalog.Declarations);
+        Assert.All(owned, i => Assert.Equal(declaration.Identity, evidence.OwnerOf(i)));
+        Assert.True(evidence.Allows(plan.Entry, declaration.Identity, TypeModifiers.Internal));
+        Assert.False(evidence.Allows(plan.Entry, declaration.Identity, TypeModifiers.Private));
+        Assert.All(owned, i => Assert.True(evidence.Allows(i, declaration.Identity, TypeModifiers.Private)));
+        Assert.Throws<InvalidDataException>(() => evidence.OwnerOf(plan.Functions.Count));
+        var altered = PortableTypedSourceContracts.CompileNominalOwned(
+            source.Replace("return @(@self).Value", "return @(@self).Value + 1"), "origin");
+        Assert.Equal(declaration.Identity, Assert.Single(altered.Nominal.Catalog.Declarations).Identity);
+        Assert.Equal(declaration.DefinitionDigest, Assert.Single(altered.Nominal.Catalog.Declarations).DefinitionDigest);
+        Assert.Throws<InvalidDataException>(() => compiled.Ownership.Admit(altered.Image));
+        var corrupt = compiled.Image.ToArray();
+        corrupt[^1] ^= 1;
+        Assert.Throws<InvalidDataException>(() => compiled.Ownership.Admit(corrupt));
+        Assert.Equal(12L, PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
     }
 }

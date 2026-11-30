@@ -26,13 +26,23 @@ internal static class PortableTypedSourceContracts
     internal static (byte[] Image, PortableSourceNominalContracts Nominal) CompileNominal(
         string source, string authority, string entry = "Main")
     {
+        var compiled = CompileNominalOwned(source, authority, entry);
+        return (compiled.Image, compiled.Nominal);
+    }
+
+    // Only the host-selected compilation path issues this evidence. The
+    // guest image carries no claim granting ownership to a function.
+    internal static (byte[] Image, PortableSourceNominalContracts Nominal, PortableNominalCodeOwnership Ownership)
+        CompileNominalOwned(string source, string authority, string entry = "Main")
+    {
         var module = SourceCompiler.ParseReferenceDeclarations(source);
         var nominal = PortableSourceNominalContracts.Bind(module, authority);
         var program = ManagedReferenceProgram.CompileModule(module, nominal: nominal);
         var plan = program.LowerTypedModule(entry, [], []);
         byte[] image = PortableTypedBinary.EncodeModule(PortableModuleFormat.Encode(module), plan, nominal.Trusted);
         PortableBinaryVerifier.VerifyNominal(image, nominal.Trusted);
-        return (image, nominal);
+        return (image, nominal, new PortableNominalCodeOwnership(image, plan.Functions.Count,
+            authority, module.Name, module.Version, program.NominalOwners()));
     }
 
     internal static byte[] CompileCore(string source, string? entry,

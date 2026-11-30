@@ -22,6 +22,21 @@ internal sealed partial class ManagedReferenceProgram
     private IReadOnlyList<PortableTypedFunction> LowerTypedFunctions() =>
         Array.AsReadOnly(plans.Values.OrderBy(p => p.Runtime.FunctionIndex).Select(LowerTypedFunction).ToArray());
 
+    internal IReadOnlyDictionary<int, NominalTypeIdentity> NominalOwners()
+    {
+        var owners = new Dictionary<int, NominalTypeIdentity>();
+        if (nominal is null) return owners;
+        foreach (var declaration in nominal.Catalog.Declarations)
+        {
+            Guid id = declaration.Identity.DeclarationId;
+            if (nominal.Constructors.ContainsKey(id))
+                owners.Add(checked((int)Find(ConstructorName(id)).Runtime.FunctionIndex), declaration.Identity);
+            foreach (var method in nominal.Methods.Keys.Where(m => m.Owner == id))
+                owners.Add(checked((int)Find(MethodName(id, method.Name)).Runtime.FunctionIndex), declaration.Identity);
+        }
+        return owners;
+    }
+
     internal PortableTypedBinaryPlan LowerTypedModule(string? entry,
         IReadOnlyList<PortableTypedSourceContracts.Import> imports,
         IReadOnlyList<PortableTypedSourceContracts.Export> exports,

@@ -1,0 +1,75 @@
+using System.Collections.ObjectModel;
+using System.Security.Cryptography;
+using Ubytec.Language.Syntax.Scopes;
+using Ubytec.Language.Syntax.TypeSystem;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+
+namespace Ubytec.Language.Portable;
+
+/// <summary>Out-of-band evidence from a trusted source compilation.
+/// Neither a guest AST declaration nor a guest-chosen function index
+/// authenticates code ownership. Evidence binds the entire exact module
+/// image, including its executable, entry, signatures and function order.</summary>
+internal sealed class PortableNominalCodeOwnership
+{
+    private readonly byte[] digest;
+    private readonly Residence residence;
+
+    internal PortableNominalCodeOwnership(ReadOnlySpan<byte> admittedImage, int count,
+        string authority, string module, string version, IReadOnlyDictionary<int, NominalTypeIdentity> owners)
+    {
+        if (admittedImage.IsEmpty || admittedImage.Length > PortableModuleFormat.MaxModuleBytes ||
+            count is < 1 or > PortableTypedFlow.MaxInstructions ||
+            string.IsNullOrWhiteSpace(authority) || string.IsNullOrWhiteSpace(module) ||
+            string.IsNullOrWhiteSpace(version) || owners.Count > count)
+            throw new InvalidDataException("Invalid trusted code ownership extent.");
+        var copy = new Dictionary<int, NominalTypeIdentity>();
+        foreach (var (index, owner) in owners)
+        {
+            if ((uint)index >= (uint)count || owner.Authority != authority ||
+                owner.Module != module || owner.Version != version || !copy.TryAdd(index, owner))
+                throw new InvalidDataException("Invalid trusted nominal code residence.");
+        }
+        digest = SHA256.HashData(admittedImage);
+        residence = new Residence(count, authority, module, version,
+            new ReadOnlyDictionary<int, NominalTypeIdentity>(copy));
+    }
+
+    // Callers must own a stable snapshot of the admitted image. Admission
+    // does not attest a different image, a re-linked plan or arbitrary
+    // in-memory functions. This receipt is not a signature or wire format.
+    internal Residence Admit(ReadOnlySpan<byte> image)
+    {
+        if (image.IsEmpty || image.Length > PortableModuleFormat.MaxModuleBytes ||
+            !CryptographicOperations.FixedTimeEquals(digest, SHA256.HashData(image)))
+            throw new InvalidDataException("Nominal code ownership does not match the admitted image.");
+        return residence;
+    }
+
+    internal sealed class Residence
+    {
+        private readonly int count;
+        private readonly string authority, module, version;
+        private readonly IReadOnlyDictionary<int, NominalTypeIdentity> owners;
+        internal Residence(int count, string authority, string module, string version,
+            IReadOnlyDictionary<int, NominalTypeIdentity> owners)
+        {
+            this.count = count;
+            this.authority = authority;
+            this.module = module;
+            this.version = version;
+            this.owners = owners;
+        }
+
+        internal NominalTypeIdentity? OwnerOf(int function)
+        {
+            if ((uint)function >= (uint)count)
+                throw new InvalidDataException("Function outside admitted code residence.");
+            return owners.GetValueOrDefault(function);
+        }
+
+        internal bool Allows(int function, NominalTypeIdentity memberOwner, TypeModifiers visibility) =>
+            PortableNominalVisibility.Evaluate(visibility, memberOwner, OwnerOf(function),
+                authority, module, version) == ContextAccessDecision.Allowed;
+    }
+}
