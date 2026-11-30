@@ -151,9 +151,14 @@ public sealed partial class PortableTemporalCoordinator
         EntityDomainTransfer.RequireCompatible(new EntityType.Designation(EntityType.Of(primitive), to),
             new EntityType.Designation(EntityType.Of(primitive), from),
             new([(from, medium)]), new([(to, medium)]));
+        if (!MediumBindingCompatible(source.Ordinal, sourceBinder, medium) ||
+            !MediumBindingCompatible(destination.Ordinal, destinationBinder, medium))
+            throw new InvalidDataException("Designation channel medium does not match endpoint binding.");
         if (allowCreated && (!_dynamicResolution.TryGetValue((destination.Ordinal, destinationBinder, primitive), out var resolution) ||
             resolution.Medium != medium))
             throw new InvalidDataException("Dynamic channel requires explicit destination resolution authority.");
+        BindTypedMedium(source, sourceBinder, medium);
+        BindTypedMedium(destination, destinationBinder, medium);
         _designationChannels.Add(key, new(medium, from, to, allowed, allowCreated, primitive));
     }
 
@@ -267,8 +272,11 @@ public sealed partial class PortableTemporalCoordinator
         if (context.Session != Session || !_live.Contains(context.Ordinal) || medium == Guid.Empty ||
             grant.Binder == Guid.Empty || grant.Limit is < 1 or > 1024 || (grant.Rights & ~all) != 0 ||
             !PortableCallableTable.IsScalarSignatureType(grant.Primitive, 0, 1, false) ||
-            !_creationAuthorities.TryAdd((context.Ordinal, grant.Binder, grant.Primitive), new(medium, grant.Rights, grant.Limit)))
+            !MediumBindingCompatible(context.Ordinal, grant.Binder, medium) ||
+            _creationAuthorities.ContainsKey((context.Ordinal, grant.Binder, grant.Primitive)))
             throw new InvalidDataException("Invalid medium creation authority.");
+        BindTypedMedium(context, grant.Binder, medium);
+        _creationAuthorities.Add((context.Ordinal, grant.Binder, grant.Primitive), new(medium, grant.Rights, grant.Limit));
     }
 
     internal void GrantTypedDynamicResolution(PortableRuntimeContextId context, Guid medium, PortableTypedDynamicResolutionGrant grant)
@@ -278,8 +286,11 @@ public sealed partial class PortableTemporalCoordinator
         if (context.Session != Session || !_live.Contains(context.Ordinal) || medium == Guid.Empty ||
             grant.Binder == Guid.Empty || (grant.Rights & ~all) != 0 ||
             !PortableCallableTable.IsScalarSignatureType(grant.Primitive, 0, 1, false) ||
-            !_dynamicResolution.TryAdd((context.Ordinal, grant.Binder, grant.Primitive), new(medium, grant.Rights)))
+            !MediumBindingCompatible(context.Ordinal, grant.Binder, medium) ||
+            _dynamicResolution.ContainsKey((context.Ordinal, grant.Binder, grant.Primitive)))
             throw new InvalidDataException("Invalid dynamic resolution authority.");
+        BindTypedMedium(context, grant.Binder, medium);
+        _dynamicResolution.Add((context.Ordinal, grant.Binder, grant.Primitive), new(medium, grant.Rights));
     }
 
     internal PortableMediumDesignation CommitTypedCreation(PortableTurnKey key, PortableActivationId activation,

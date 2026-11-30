@@ -255,6 +255,8 @@ internal static class PortableTypedTemporal
                     foreach (var grant in admittedMedium.Grants)
                     {
                         var location = locations[grant.Location];
+                        if (grant.DomainBinder is Guid binder)
+                            coordinator.BindTypedMedium(peers[grant.Context], binder, witnesses[i]);
                         if (grant.Rights != 0) coordinator.GrantShared(peers[grant.Context], location, grant.Rights);
                         slots[grant.Context].Add(grant.Slot, new(location, grant.DomainBinder, witnesses[i], admittedMedium.TypeAt(grant.Location)));
                     }

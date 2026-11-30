@@ -8,7 +8,8 @@ namespace Ubytec.Language.Portable;
 /// <summary>One logical leaf effect on an aggregate individual. Leaf is
 /// the contract's canonical cell ordinal, not an address or individual ID.</summary>
 public sealed record PortableAggregateEffectData(ulong Location, string Contract, int? Leaf,
-    PrimitiveType? Primitive, ulong BeforeVersion, ulong AfterVersion, ulong? Before, ulong? After);
+    PrimitiveType? Primitive, ulong BeforeVersion, ulong AfterVersion, ulong? Before, ulong? After,
+    string? InitialContent = null);
 
 internal sealed record PortableAggregateDesignation(Guid Medium, PortableSharedLocationId Location,
     EntityDomain.CommonMedium Domain, string Contract);
@@ -37,6 +38,25 @@ internal sealed class PortableAggregateRequest
     }
 }
 
+/// <summary>Owned, canonical public creation proposal. The type contract
+/// and initial value are not authority: the coordinator selects the grant.</summary>
+internal sealed class PortableAggregateCreationRequest
+{
+    internal Guid Binder { get; }
+    internal string Contract { get; }
+    private readonly byte[] initial;
+    internal ReadOnlySpan<byte> Initial => initial;
+
+    internal PortableAggregateCreationRequest(Guid binder, PortableAggregateContract contract,
+        IReadOnlyList<RuntimeCellValue> cells)
+    {
+        ArgumentNullException.ThrowIfNull(contract);
+        Binder = binder;
+        Contract = contract.Fingerprint;
+        initial = contract.Encode(cells);
+    }
+}
+
 public sealed partial class PortableTemporalCoordinator
 {
     // Public fixed aggregates only. The lifetime byte budget, like the
@@ -56,8 +76,37 @@ public sealed partial class PortableTemporalCoordinator
         internal readonly SortedDictionary<ulong, AggregateGrant> Grants = new();
     }
     private readonly SortedDictionary<ulong, AggregateCell> _aggregateCells = new();
-    private readonly Dictionary<Guid, ulong> _aggregateMedia = new();
-    private readonly Dictionary<(ulong Context, Guid Binder), Guid> _aggregateBindings = new();
+    private readonly Dictionary<Guid, ulong> _mediumOrdinals = new();
+    private readonly Dictionary<(ulong Context, Guid Binder), Guid> _mediumBindings = new();
+    private sealed record AggregateCreationAuthority(Guid Medium, PortableAggregateContract Contract,
+        PortableSharedRights Rights, int Remaining);
+    private readonly Dictionary<(ulong Context, Guid Binder, string Contract), AggregateCreationAuthority> _aggregateCreators = new();
+
+    // Shared scalar/aggregate nominal binder admission. The witness is
+    // selected by the host, never derived from a nominal name or guest value.
+    private bool MediumBindingCompatible(ulong context, Guid binder, Guid medium) =>
+        medium != Guid.Empty && binder != Guid.Empty &&
+        (!_mediumBindings.TryGetValue((context, binder), out var prior) || prior == medium);
+
+    private ulong RegisterMedium(Guid medium)
+    {
+        if (!_mediumOrdinals.TryGetValue(medium, out ulong ordinal))
+        {
+            ordinal = checked((ulong)_mediumOrdinals.Count + 1);
+            _mediumOrdinals.Add(medium, ordinal);
+        }
+        return ordinal;
+    }
+
+    internal void BindTypedMedium(PortableRuntimeContextId context, Guid binder, Guid medium)
+    {
+        RequireInitial();
+        if (context.Session != Session || !_live.Contains(context.Ordinal) ||
+            !MediumBindingCompatible(context.Ordinal, binder, medium))
+            throw new InvalidDataException("A contextual binder cannot resolve to multiple media.");
+        RegisterMedium(medium);
+        _mediumBindings[(context.Ordinal, binder)] = medium;
+    }
 
     internal PortableSharedLocationId AdmitAggregate(Guid medium, PortableAggregateContract contract,
         ReadOnlySpan<byte> initial)
@@ -71,11 +120,7 @@ public sealed partial class PortableTemporalCoordinator
         if (initial.Length != contract.ByteCount) throw new InvalidDataException("Aggregate content extent mismatch.");
         byte[] owned = initial.ToArray();
         contract.Validate(owned);
-        if (!_aggregateMedia.TryGetValue(medium, out ulong mediumOrdinal))
-        {
-            mediumOrdinal = checked((ulong)_aggregateMedia.Count + 1);
-            _aggregateMedia.Add(medium, mediumOrdinal);
-        }
+        ulong mediumOrdinal = RegisterMedium(medium);
         ulong ordinal = checked(++_nextSharedLocation);
         _aggregateCells.Add(ordinal, new(medium, mediumOrdinal, contract, owned));
         _aggregateAllocatedBytes += owned.Length;
@@ -90,11 +135,56 @@ public sealed partial class PortableTemporalCoordinator
         if (context.Session != Session || !_live.Contains(context.Ordinal) || binder == Guid.Empty ||
             location.Session != Session || !_aggregateCells.TryGetValue(location.Ordinal, out var cell) ||
             (rights & ~all) != 0 || cell.Grants.ContainsKey(context.Ordinal) ||
-            _aggregateBindings.TryGetValue((context.Ordinal, binder), out var prior) && prior != cell.Medium)
+            !MediumBindingCompatible(context.Ordinal, binder, cell.Medium))
             throw new InvalidDataException("Invalid aggregate resolution or access grant.");
-        _aggregateBindings[(context.Ordinal, binder)] = cell.Medium;
+        BindTypedMedium(context, binder, cell.Medium);
         cell.Grants.Add(context.Ordinal, new(binder, rights));
         return new(cell.Medium, location, new(binder), cell.Contract.Fingerprint);
+    }
+
+    internal void GrantAggregateCreation(PortableRuntimeContextId context, Guid medium, Guid binder,
+        PortableAggregateContract contract, PortableSharedRights rights, int limit)
+    {
+        RequireInitial();
+        ArgumentNullException.ThrowIfNull(contract);
+        const PortableSharedRights all = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Retire;
+        var key = (context.Ordinal, binder, contract.Fingerprint);
+        if (context.Session != Session || !_live.Contains(context.Ordinal) ||
+            !MediumBindingCompatible(context.Ordinal, binder, medium) || limit is < 1 or > 1024 ||
+            (rights & ~all) != 0 || _aggregateCreators.Count >= 16384 || _aggregateCreators.ContainsKey(key))
+            throw new InvalidDataException("Invalid aggregate creation authority.");
+        BindTypedMedium(context, binder, medium);
+        _aggregateCreators.Add(key, new(medium, contract, rights, limit));
+    }
+
+    internal PortableAggregateDesignation CommitAggregateCreation(PortableTurnKey key,
+        PortableAggregateCreationRequest request)
+    {
+        RequireCommitTurn(key);
+        ArgumentNullException.ThrowIfNull(request);
+        var authorityKey = (key.Context.Ordinal, request.Binder, request.Contract);
+        if (ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public ||
+            !_aggregateCreators.TryGetValue(authorityKey, out var authority) || authority.Remaining <= 0 ||
+            !_mediumBindings.TryGetValue((key.Context.Ordinal, request.Binder), out var witness) || witness != authority.Medium ||
+            _nextSharedLocation >= (ulong)_maxLocations ||
+            authority.Contract.ByteCount > MaxAggregateLifetimeBytes - _aggregateAllocatedBytes)
+            throw new InvalidDataException("Explicit aggregate creation authority and lifetime capacity required.");
+        byte[] owned = request.Initial.ToArray();
+        authority.Contract.Validate(owned);
+        ulong ordinal = checked(_nextSharedLocation + 1);
+        var cell = new AggregateCell(authority.Medium, _mediumOrdinals[authority.Medium], authority.Contract, owned);
+        cell.Grants.Add(key.Context.Ordinal, new(request.Binder, authority.Rights));
+        var detail = new PortableAggregateEffectData(ordinal, authority.Contract.Fingerprint,
+            null, null, 0, 0, null, null, Convert.ToHexString(owned));
+        Publication.RequireCapacity();
+        var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+            PortableTemporalEffectKind.AggregateCreate, Round, ordinal, [], Aggregate: detail));
+        cell.Writer = evt.Id;
+        _aggregateCells.Add(ordinal, cell);
+        _nextSharedLocation = ordinal;
+        _aggregateAllocatedBytes += owned.Length;
+        _aggregateCreators[authorityKey] = authority with { Remaining = authority.Remaining - 1 };
+        return new(authority.Medium, new(Session, ordinal), new(request.Binder), authority.Contract.Fingerprint);
     }
 
     // Only the trusted serial adapter may commit a prepared aggregate
@@ -107,7 +197,7 @@ public sealed partial class PortableTemporalCoordinator
         if (target is null || target.Location.Session != Session ||
             !_aggregateCells.TryGetValue(target.Location.Ordinal, out var cell) ||
             target.Medium != cell.Medium || !StringComparer.Ordinal.Equals(target.Contract, cell.Contract.Fingerprint) ||
-            !_aggregateBindings.TryGetValue((key.Context.Ordinal, target.Domain.Binder), out var resolved) || resolved != cell.Medium ||
+            !_mediumBindings.TryGetValue((key.Context.Ordinal, target.Domain.Binder), out var resolved) || resolved != cell.Medium ||
             !cell.Grants.TryGetValue(key.Context.Ordinal, out var grant) || grant.Binder != target.Domain.Binder ||
             ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
             throw new InvalidDataException("Aggregate designation is not live and resolvable in this public context.");
@@ -176,9 +266,14 @@ public sealed partial class PortableTemporalCoordinator
 
     private void CaptureAggregateResources(PortableProtectedSequence<string> rows)
     {
-        if (_aggregateAllocatedBytes == 0) return;
-        rows.Add(JsonSerializer.Serialize(new { AggregateAllocatedBytes = _aggregateAllocatedBytes,
-            MaxAggregateLifetimeBytes, AggregateMedia = _aggregateMedia.Count }), false);
+        if (_aggregateAllocatedBytes != 0 || _aggregateCreators.Count != 0)
+            rows.Add(JsonSerializer.Serialize(new { AggregateAllocatedBytes = _aggregateAllocatedBytes,
+                MaxAggregateLifetimeBytes }), false);
+        foreach (var pair in _aggregateCreators.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder)
+                     .ThenBy(p => p.Key.Contract, StringComparer.Ordinal))
+            rows.Add(JsonSerializer.Serialize(new { AggregateCreator = pair.Key.Context, pair.Key.Binder,
+                pair.Key.Contract, Medium = _mediumOrdinals[pair.Value.Medium],
+                Rights = (int)pair.Value.Rights, pair.Value.Remaining }), false);
         foreach (var pair in _aggregateCells)
         {
             var cell = pair.Value;
@@ -188,16 +283,17 @@ public sealed partial class PortableTemporalCoordinator
                 Writer = cell.Writer is { } writer ? new[] { writer.Context.Ordinal, writer.Sequence } : null,
                 Grants = cell.Grants.Select(g => new { Context = g.Key, g.Value.Binder, Rights = (int)g.Value.Rights }).ToArray() }), false);
         }
-        foreach (var pair in _aggregateBindings.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder))
-            rows.Add(JsonSerializer.Serialize(new { AggregateContext = pair.Key.Context, pair.Key.Binder,
-                Medium = _aggregateMedia[pair.Value] }), false);
+        foreach (var pair in _mediumBindings.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder))
+            rows.Add(JsonSerializer.Serialize(new { MediumContext = pair.Key.Context, pair.Key.Binder,
+                Medium = _mediumOrdinals[pair.Value] }), false);
     }
 
     private void RetireAggregateResources()
     {
         _aggregateCells.Clear();
-        _aggregateMedia.Clear();
-        _aggregateBindings.Clear();
+        _aggregateCreators.Clear();
+        _mediumOrdinals.Clear();
+        _mediumBindings.Clear();
         _aggregateAllocatedBytes = 0;
     }
 }
