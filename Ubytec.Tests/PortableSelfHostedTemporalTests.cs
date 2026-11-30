@@ -1469,6 +1469,28 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Admit(1));
             Assert.Equal(1L, Marshal.ReadInt64(receipt));
             Assert.Equal(1L, Marshal.ReadInt64(freshBank));
+            // Drive the real admitted entry as far as the first CALL.
+            nint dispatchFrames = Allocate(13 * 8), dispatchArena = Allocate(28 * 8),
+                dispatchLoans = Allocate(32 * 8), dispatchOperands = Allocate(260 * 8), dispatchOutput = Allocate(16);
+            Assert.Equal(1L, PolicyInvoke("TemporalTypedActivationInit", Address(dispatchFrames), "13", "1", "2"));
+            Assert.Equal(1L, PolicyInvoke("TemporalTypedIndividualInit", Address(dispatchArena), "28", "1", "4"));
+            Assert.Equal(1L, PolicyInvoke("TemporalTypedLoanInit", Address(dispatchLoans), "32", "1", "4"));
+            Assert.Equal(1L, PolicyInvoke("TemporalTypedActivationCall", Address(dispatchFrames), Address(dispatchArena),
+                Address(dispatchLoans), "0", "0", "0", flowPlan.Entry.ToString(), uint.MaxValue.ToString(), "0", "0", "0", "0"));
+            long Step() => PolicyInvoke("TemporalTypedDispatchRoot", Address(receipt), Address(input), typed.Length.ToString(),
+                Address(types), Address(functions), Address(sites), Address(authority), Address(dispatchFrames),
+                Address(dispatchArena), Address(dispatchLoans), Address(freshBank), Address(dispatchOperands), "260", Address(dispatchOutput));
+            long status = 1;
+            for (int step = 0; step < 32 && status == 1; step++) status = Step();
+            Assert.Equal(3L, status);
+            long pendingPc = Marshal.ReadInt64(dispatchFrames, 7 * 8);
+            Assert.Equal(PortableTypedOperation.Call, flowPlan.Functions[flowPlan.Entry].Code[(int)pendingPc].Operation);
+            Assert.Equal(3L, Step());
+            Assert.Equal(pendingPc, Marshal.ReadInt64(dispatchFrames, 7 * 8));
+            long live = PolicyInvoke("TemporalTypedIndividualBinding", Address(dispatchArena), "1", "1", "0", "0");
+            Assert.NotEqual(0L, live);
+            Assert.Equal(1L, PolicyInvoke("TemporalTypedIndividualRead", Address(dispatchArena), "1", "1", live.ToString(), "11", Address(dispatchOutput)));
+            Assert.Equal(12L, Marshal.ReadInt64(dispatchOutput));
             var use = Assert.Single(request.Uses);
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Pc = int.MaxValue }] }));
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Argument = 1 }] }));
