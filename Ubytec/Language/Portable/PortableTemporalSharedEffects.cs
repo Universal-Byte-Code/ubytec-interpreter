@@ -21,11 +21,12 @@ public sealed record PortableDesignationMessageEffectData(ulong Source, ulong De
 
 public sealed partial class PortableTemporalCoordinator
 {
-    private sealed class Cell(PortableResourceCipher.Value initial, PortableEventVisibility visibility)
+    private sealed class Cell(PortableResourceCipher.Value initial, PortableEventVisibility visibility, PrimitiveType primitive = PrimitiveType.UInt64)
     {
         internal readonly PortableResourceCipher.Value Initial = initial;
         internal PortableResourceCipher.Value Value = initial;
         internal PortableEventVisibility Visibility { get; } = visibility;
+        internal PrimitiveType Primitive { get; } = primitive;
         internal ulong Version;
         internal PortableRuntimeEventId? Writer;
         internal readonly SortedDictionary<ulong, PortableSharedRights> Grants = new();
@@ -72,13 +73,21 @@ public sealed partial class PortableTemporalCoordinator
     public int QueuedMessageCount => _messageCount;
 
     // Host admission only, before the first round. Names alone are not grants.
-    public PortableSharedLocationId CreateSharedLocation(ulong initial, PortableEventVisibility visibility = PortableEventVisibility.Public)
+    public PortableSharedLocationId CreateSharedLocation(ulong initial, PortableEventVisibility visibility = PortableEventVisibility.Public) =>
+        CreateSharedLocationCore(initial, visibility, PrimitiveType.UInt64);
+
+    internal PortableSharedLocationId CreateTypedSharedLocation(ulong initial, PrimitiveType primitive) =>
+        CreateSharedLocationCore(initial, PortableEventVisibility.Public, primitive);
+
+    private PortableSharedLocationId CreateSharedLocationCore(ulong initial, PortableEventVisibility visibility, PrimitiveType primitive)
     {
         RequireInitial();
+        if (!PortableCallableTable.IsScalarSignatureType(primitive, 0, 1, false) || RuntimeCellOperand.Canonical(primitive, initial) != initial)
+            throw new InvalidDataException("Noncanonical shared initial content.");
         if (_nextSharedLocation >= (ulong)_maxLocations) throw new InvalidOperationException("Shared lifetime allocation limit.");
         ulong ordinal = checked(++_nextSharedLocation);
         var value = _resourceCipher.Seal(initial, visibility, 1, ordinal, 0, 0);
-        _cells.Add(ordinal, new(value, visibility));
+        _cells.Add(ordinal, new(value, visibility, primitive));
         return new(Session, ordinal);
     }
 
@@ -133,7 +142,7 @@ public sealed partial class PortableTemporalCoordinator
             throw new InvalidDataException("Invalid designation channel contract.");
         var allowed = locations.ToHashSet();
         if (allowed.Any(id => id.Session != Session || !_cells.TryGetValue(id.Ordinal, out var cell) ||
-                cell.Visibility != PortableEventVisibility.Public))
+                cell.Visibility != PortableEventVisibility.Public || cell.Primitive != PrimitiveType.UInt64))
             throw new InvalidDataException("Designation channel requires admitted public individuals.");
         var from = new EntityDomain.CommonMedium(sourceBinder);
         var to = new EntityDomain.CommonMedium(destinationBinder);
@@ -178,11 +187,13 @@ public sealed partial class PortableTemporalCoordinator
             case PortableTurnKind.SharedRead: effect = PortableTemporalEffectKind.SharedRead; break;
             case PortableTurnKind.SharedWrite:
                 effect = PortableTemporalEffectKind.SharedWrite;
-                after = request.Operand; written = true; break;
+                after = RuntimeCellOperand.Canonical(cell.Primitive, request.Operand); written = true; break;
             case PortableTurnKind.SharedAdd:
+                if (cell.Primitive != PrimitiveType.UInt64) throw new InvalidDataException("Legacy atomic add requires UInt64.");
                 effect = PortableTemporalEffectKind.SharedAdd;
                 after = unchecked(before + request.Operand); written = true; break;
             case PortableTurnKind.SharedCompareExchange:
+                if (cell.Primitive != PrimitiveType.UInt64) throw new InvalidDataException("Legacy atomic CAS requires UInt64.");
                 effect = PortableTemporalEffectKind.SharedCompareExchange;
                 written = before == request.Expected;
                 if (written) after = request.Operand;
@@ -211,11 +222,11 @@ public sealed partial class PortableTemporalCoordinator
     internal PortableSharedEffectData CommitTypedShared(PortableTurnKey key,
         PortableActivationId activation, int pc, PortableTypedOperation operation,
         PortableSharedLocationId location, ulong operand, ulong expected,
-        PortableTypedOperation? occurrenceOperation = null)
+        PortableTypedOperation? occurrenceOperation = null, PrimitiveType primitive = PrimitiveType.UInt64)
     {
         RequireCommitTurn(key);
         if (activation.Context != key.Context || location.Session != Session ||
-            !_cells.TryGetValue(location.Ordinal, out var cell) ||
+            !_cells.TryGetValue(location.Ordinal, out var cell) || cell.Primitive != primitive ||
             cell.Visibility != PortableEventVisibility.Public ||
             ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
             throw new InvalidDataException("Typed public common-medium location not admitted.");
@@ -298,11 +309,11 @@ public sealed partial class PortableTemporalCoordinator
     }
 
     internal void CommitTypedRetirement(PortableTurnKey key, PortableActivationId activation, int pc,
-        PortableSharedLocationId location)
+        PortableSharedLocationId location, PrimitiveType primitive = PrimitiveType.UInt64)
     {
         RequireCommitTurn(key);
         if (activation.Context != key.Context || location.Session != Session ||
-            !_cells.TryGetValue(location.Ordinal, out var cell) ||
+            !_cells.TryGetValue(location.Ordinal, out var cell) || cell.Primitive != primitive ||
             cell.Visibility != PortableEventVisibility.Public ||
             ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public ||
             !cell.Grants.TryGetValue(key.Context.Ordinal, out var rights) ||
@@ -449,7 +460,7 @@ public sealed partial class PortableTemporalCoordinator
         if (send)
         {
             if (payload is null || payload.Medium != queue.Medium || payload.Domain != queue.Source ||
-                payload.Location.Session != Session ||
+                payload.Location.Session != Session || payload.Primitive != PrimitiveType.UInt64 ||
                 (!queue.Locations.Contains(payload.Location) && !DynamicAllowed(payload)) || !_cells.ContainsKey(payload.Location.Ordinal) ||
                 !_live.Contains(peer.Ordinal) || _messageCount >= _maxMessages)
                 throw new InvalidDataException("Designation is not resoluble at both endpoints or queue unavailable.");
@@ -554,7 +565,7 @@ public sealed partial class PortableTemporalCoordinator
                 bool secret = c.Visibility == PortableEventVisibility.Secret;
                 rows.Add(secret
                     ? JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants, c.Visibility })
-                    : JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants }), secret);
+                    : JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants, c.Primitive }), secret);
             }
             foreach (var pair in _creationAuthorities.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder))
                 rows.Add(JsonSerializer.Serialize(new { Creator = pair.Key.Context, pair.Key.Binder,

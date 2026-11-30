@@ -83,6 +83,9 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                 budget -= 1L + code.Count;
                 if (budget < 0) throw new InvalidDataException("Process relation evidence limit.");
                 foreach (var ins in code)
+                {
+                    if (ins.Operation is (Op.RetireDesignation or Op.SharedDesignate) && ins.LiteralType!.Primitive != PrimitiveType.UInt64)
+                        throw new InvalidDataException("Portable v18 common-medium topology requires UInt64 referents.");
                     switch (ins.Operation)
                     {
                         case Op.Call: pending.Push(ins.Argument); break;
@@ -137,6 +140,7 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                                 throw new InvalidDataException("Process has no declared incoming designation relation.");
                             break;
                     }
+                }
             }
         }
     }

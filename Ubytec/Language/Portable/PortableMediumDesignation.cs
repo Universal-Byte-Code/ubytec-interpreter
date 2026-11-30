@@ -1,4 +1,5 @@
 using Ubytec.Language.Syntax.TypeSystem;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
@@ -7,5 +8,5 @@ namespace Ubytec.Language.Portable;
 /// endpoint binder. Neither conveys read, write or delegation authority.
 /// Only the temporal adapter resolves this operand against its slot table.</summary>
 internal sealed record PortableMediumDesignation(Guid Medium, PortableSharedLocationId Location,
-    EntityDomain.CommonMedium Domain);
-internal readonly record struct PortableTypedMediumSlot(PortableSharedLocationId Location, Guid? DomainBinder, Guid Medium);
+    EntityDomain.CommonMedium Domain, PrimitiveType Primitive = PrimitiveType.UInt64);
+internal readonly record struct PortableTypedMediumSlot(PortableSharedLocationId Location, Guid? DomainBinder, Guid Medium, PrimitiveType Primitive = PrimitiveType.UInt64);

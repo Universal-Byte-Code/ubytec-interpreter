@@ -97,16 +97,19 @@ internal static class PortableTypedFlow
                     break;
                 case PortableTypedOperation.CreateDesignation:
                 case PortableTypedOperation.RetireDesignation:
-                    if (ins.LiteralType is not { Primitive: PrimitiveType.UInt64, Modifiers: TypeModifiers.None,
-                        Domains: { Domain: EntityDomain.CommonMedium, Inner: null } })
+                    if (ins.LiteralType is not { Modifiers: TypeModifiers.None,
+                        Domains: { Domain: EntityDomain.CommonMedium, Inner: null } } type ||
+                        !PortableCallableTable.IsScalarSignatureType(type.Primitive, 0, 1, false) ||
+                        ins.Operation == PortableTypedOperation.CreateDesignation && type.Primitive != PrimitiveType.UInt64)
                         throw new InvalidDataException("Invalid retired designation type.");
                     break;
                 case PortableTypedOperation.SharedDesignate:
                 case PortableTypedOperation.SendDesignation:
                 case PortableTypedOperation.ReceiveDesignation:
                     if ((uint)ins.Argument >= (ins.Operation == PortableTypedOperation.SharedDesignate ? 1024u : 128u) ||
-                        ins.LiteralType is not { Primitive: PrimitiveType.UInt64,
-                        Modifiers: TypeModifiers.None, Domains: { Domain: EntityDomain.CommonMedium, Inner: null } })
+                        ins.LiteralType is not { Modifiers: TypeModifiers.None, Domains: { Domain: EntityDomain.CommonMedium, Inner: null } } designator ||
+                        !PortableCallableTable.IsScalarSignatureType(designator.Primitive, 0, 1, false) ||
+                        ins.Operation != PortableTypedOperation.SharedDesignate && designator.Primitive != PrimitiveType.UInt64)
                         throw new InvalidDataException("Invalid common-medium designation type or slot.");
                     break;
                 case PortableTypedOperation.SharedRead:

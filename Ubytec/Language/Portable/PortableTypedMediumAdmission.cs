@@ -1,3 +1,6 @@
+using Ubytec.Language.Operations;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+
 namespace Ubytec.Language.Portable;
 
 /// <summary>One admission rule for both executable topologies and trusted
@@ -21,6 +24,14 @@ internal static class PortableTypedMediumAdmission
         for (int index = 0; index < media.Count; index++)
         {
             var medium = media[index];
+            if (medium.InitialTypes is { } types && types.Count != medium.InitialValues.Count)
+                throw new InvalidDataException("Common-medium initial type extent mismatch.");
+            for (int i = 0; i < medium.InitialValues.Count; i++)
+            {
+                var type = medium.TypeAt(i);
+                if (!PortableCallableTable.IsScalarSignatureType(type, 0, 1, false) || RuntimeCellOperand.Canonical(type, medium.InitialValues[i]) != medium.InitialValues[i])
+                    throw new InvalidDataException("Noncanonical common-medium initial value.");
+            }
             if (medium.InitialValues.Count == 0 && (medium.Creations?.Count ?? 0) == 0)
                 throw new InvalidDataException("Empty admitted common medium.");
             foreach (var creation in medium.Creations ?? [])
