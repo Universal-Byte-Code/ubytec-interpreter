@@ -116,4 +116,52 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
             PortableTypedSourceContracts.CompileNominal(source.Replace("new Point(12, 42)", "new Point(true, 42)"), "test-authority"));
     }
+
+    [Fact]
+    public void NamedNestedFieldsPreserveParentIdentityAndScalarLoan()
+    {
+        const string source = """
+            module (name:"nested-fields",version:"1",author:"Ubytec")
+            {
+                struct Inner
+                {
+                    field t_int64 Number
+                }
+                struct Outer
+                {
+                    field t_Inner Value
+                    field t_int64 Sibling
+                }
+                func Write(t_int64& target) -> t_void
+                {
+                    @target = 73
+                }
+                func Main() -> t_int64
+                {
+                    t_Outer p = new Outer(12, 42)
+                    t_Outer q = @p
+                    t_int64& field = p.Value.Number
+                    call Write(@field)
+                    p.Sibling = 99
+                    return @p.Value.Number + @q.Value.Number + @p.Sibling
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominal(source, "test-authority");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.Equal(184L, PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.Run(plan.Functions, [plan.Entry], trustedAggregates: compiled.Nominal.Trusted);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(184L, temporal.Results[0].Value!.Value.Bits);
+        Assert.Contains(plan.Functions.SelectMany(f => f.Code), i =>
+            i.Operation == PortableTypedOperation.SelectElement && i.Argument == 0);
+        Assert.Contains(plan.Functions.SelectMany(f => f.Code), i =>
+            i.Operation == PortableTypedOperation.SelectElement && i.Argument == 1);
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominal(source.Replace("p.Value.Number", "p.Value.Missing"), "test-authority"));
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominal(source.Replace("p.Sibling = 99", "p.Sibling = true"), "test-authority"));
+    }
 }

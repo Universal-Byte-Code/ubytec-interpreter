@@ -217,26 +217,64 @@ internal sealed partial class ManagedReferenceProgram
         return (contract, leaf);
     }
 
-    private (PortableAggregateContract Contract, int? Leaf, EntityDomain Domain)? ElementSelector(
+    private sealed record AggregateSelection(PortableAggregateContract Contract, int? Leaf,
+        EntityDomain Domain, ScalarExpressionFragment Root, ScalarExpressionFragment? DynamicIndex);
+
+    private AggregateSelection? ElementSelector(Plan plan, int pc,
         ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
     {
-        if (node.Operator != "index") return null;
-        if (node.Operands.Length != 2 ||
-            infer(node.Operands[0]) is not EntityType.Designation { Content: EntityType.Aggregate aggregate } parent ||
-            !aggregateContracts.TryGetValue(aggregate.Fingerprint, out var contract))
-            throw Invalid("Element selection requires an aggregate designation.");
-        _ = contract.ArrayElementType; // source indexing remains array-only
-        var index = node.Operands[1];
-        try { RuntimeOperandTypes.RequireIndex(infer(index)); }
-        catch (InvalidDataException error) { throw Invalid(error.Message); }
-        if (index is { Operator: "value", Value: { } literal, Operands.Length: 0 } && ScalarLiterals.IsInteger(literal))
+        if (node.Operator is not ("member" or "index") || QualifiedDesignation(plan, pc, node) is not null)
+            return null;
+
+        // Resolve an entire scalar path against the original individual's
+        // contract. Intermediate aggregates are not loaded, copied, or
+        // granted separate authority just to reach a leaf.
+        var selectors = new Stack<ScalarExpressionFragment>();
+        var root = node;
+        while (root.Operator is "member" or "index" && QualifiedDesignation(plan, pc, root) is null)
         {
-            ulong ordinal = unchecked((ulong)ScalarLiterals.Cell(literal));
-            if (ordinal >= (ulong)contract.CellCount) throw Invalid("Array index outside admitted extent.");
-            return (contract, (int)ordinal, parent.Domain);
+            if (selectors.Count >= PortableAggregateContract.MaxDepth ||
+                root.Operands.Length != (root.Operator == "member" ? 1 : 2))
+                throw Invalid("Invalid aggregate selector path.");
+            selectors.Push(root);
+            root = root.Operands[0];
         }
-        _ = contract.ArrayElementType;
-        return (contract, null, parent.Domain);
+        if (infer(root) is not EntityType.Designation { Content: EntityType.Aggregate aggregate } parent ||
+            !aggregateContracts.TryGetValue(aggregate.Fingerprint, out var contract))
+            throw Invalid("Component selection requires an aggregate designation.");
+
+        var path = new List<PortableAggregateContract.Step>();
+        foreach (var selector in selectors)
+        {
+            if (selector.Operator == "member")
+            {
+                if (selector.Value is not string field) throw Invalid("Missing aggregate field name.");
+                path.Add(new PortableAggregateContract.Step.Field(field));
+                continue;
+            }
+
+            var index = selector.Operands[1];
+            try { RuntimeOperandTypes.RequireIndex(infer(index)); }
+            catch (InvalidDataException error) { throw Invalid(error.Message); }
+            if (index is { Operator: "value", Value: { } literal, Operands.Length: 0 } && ScalarLiterals.IsInteger(literal))
+            {
+                ulong ordinal = unchecked((ulong)ScalarLiterals.Cell(literal));
+                if (ordinal > int.MaxValue) throw Invalid("Array index outside admitted extent.");
+                path.Add(new PortableAggregateContract.Step.Index((int)ordinal));
+                continue;
+            }
+            if (selectors.Count != 1)
+                throw Invalid("Nested dynamic selection requires a separate aggregate path instruction.");
+            try { _ = contract.ArrayElementType; }
+            catch (InvalidDataException error) { throw Invalid(error.Message); }
+            return new(contract, null, parent.Domain, root, index);
+        }
+        try
+        {
+            var (offset, _) = contract.Locate(path);
+            return new(contract, offset, parent.Domain, root, null);
+        }
+        catch (InvalidDataException error) { throw Invalid(error.Message); }
     }
 
     private EntityExpressionTypes Types(Plan plan, int pc) => new(
@@ -247,7 +285,7 @@ internal sealed partial class ManagedReferenceProgram
             return new(target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).ToArray(),
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation,
-        special: (node, infer) => ElementSelector(node, infer) is { } selection
+        special: (node, infer) => ElementSelector(plan, pc, node, infer) is { } selection
             ? new EntityType.Designation(EntityType.Of(selection.Leaf is int leafOrdinal ? selection.Contract.LeafType(leafOrdinal) : selection.Contract.ArrayElementType), selection.Domain)
             : AggregateIntrinsic(node, infer) is { } operation
                 ? operation.Leaf is int leaf ? EntityType.Of(operation.Contract.LeafType(leaf)) : new EntityType.Aggregate(operation.Contract.Fingerprint)

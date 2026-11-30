@@ -173,11 +173,11 @@ internal sealed partial class ManagedReferenceProgram
                 if (evaluated) Emit(Op.Evaluate);
                 return;
             }
-            if (ElementSelector(node, Types(plan, pc).Infer) is { } selection)
+            if (ElementSelector(plan, pc, node, Types(plan, pc).Infer) is { } selection)
             {
-                Expression(node.Operands[0]);
+                Expression(selection.Root);
                 var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(selection.Contract.Fingerprint));
-                if (selection.Leaf is null) Expression(node.Operands[1]);
+                if (selection.DynamicIndex is { } index) Expression(index);
                 int site = selection.Leaf is int ordinal ? Emit(Op.SelectElement, ordinal, literal: type) :
                     Emit(Op.SelectElementDynamic, literal: type);
                 code[site] = code[site] with { AggregateContract = selection.Contract };
