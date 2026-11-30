@@ -61,44 +61,17 @@ internal static class PortableTypedSourceContracts
         PortableNominalAuthorityDescriptor.Decode(descriptor.Encode()).Verify(plan.Functions);
         byte[] image = PortableTypedBinary.EncodeModule(PortableModuleFormat.Encode(module), plan, nominal.Trusted,
             authority: descriptor.Uses.Count == 0 ? null : descriptor);
-        PortableBinaryVerifier.VerifyNominal(image, nominal.Trusted);
-        // Only the trusted host may select grants after inspecting the
-        // exact normalized call graph. No source annotation is a grant.
-        var loans = (selectLoans?.Invoke(plan.Functions) ?? []).Take(PortableTypedFlow.MaxInstructions + 1).ToList();
-        if (loans.Count > PortableTypedFlow.MaxInstructions)
-            throw new InvalidDataException("Host loan grant limit.");
-        var capabilityUses = new List<PortableNominalCapabilityUse>();
-        foreach (var request in requests ?? [])
-        {
-            // The name is a request to the host's capability policy,
-            // not a value, a permission bit, or an authority declaration.
-            var limit = authorizeLoan?.Invoke(request);
-            if (limit is null || loans.Count >= PortableTypedFlow.MaxInstructions)
-                throw new InvalidDataException("Source loan authority not admitted.");
-            loans.Add(new(request.Function, request.Pc, request.Argument, limit.Value));
-            capabilityUses.Add(new(request.Function, request.Pc, request.Authority,
-                PortableNominalCapabilityKind.Loan, request.Subject));
-        }
-        var returns = new List<PortableNominalReturnGrant>();
-        foreach (var request in returnRequests ?? [])
-        {
-            var origins = authorizeReturn?.Invoke(request);
-            if (origins is null || origins.Count is < 1 or > 64 ||
-                origins.Count > PortableTypedFlow.MaxInstructions - returns.Count)
-                throw new InvalidDataException("Source return authority not admitted.");
-            foreach (int argument in origins)
-                returns.Add(new(request.Function, request.Pc, argument));
-            capabilityUses.Add(new(request.Function, request.Pc, request.Authority,
-                PortableNominalCapabilityKind.Exposure, request.Subject));
-        }
-        foreach (var edge in delegationRequests ?? [])
-            if (authorizeDelegation?.Invoke(edge) != true)
-                throw new InvalidDataException("Source capability delegation not admitted.");
-        var ownership = new PortableNominalCodeOwnership(image, plan.Functions.Count,
-            authority, module.Name, module.Version, program.NominalOwners(), program.NominalCallableVisibility(), loans, returns, capabilityUses, delegationRequests);
-        PortableNominalAccessVerifier.Verify(image, nominal, ownership);
-        if (delegationRequests is { Count: > 0 })
-            ownership.CreateRuntimeAuthority().RequirePlan(plan.Functions);
+        var evidence = new PortableNominalCodeEvidence(
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)), authority,
+            module.Name, module.Version, program.NominalOwners(), program.NominalCallableVisibility());
+        // The source API retains source names for existing policy callbacks;
+        // the binary admission path operates solely on verified numeric sites.
+        var loanRequests = (requests ?? []).ToDictionary(r => (r.Function, r.Pc, r.Argument, r.Authority));
+        var exposureRequests = (returnRequests ?? []).ToDictionary(r => (r.Function, r.Pc, r.Authority));
+        var ownership = PortableNominalBinaryAdmission.Admit(image, nominal, evidence,
+            authorizeLoan: use => authorizeLoan?.Invoke(loanRequests[(use.Function, use.Pc, use.Argument, use.Name)]),
+            authorizeReturn: use => authorizeReturn?.Invoke(exposureRequests[(use.Function, use.Pc, use.Name)]),
+            authorizeDelegation: authorizeDelegation, selectLoans: selectLoans);
         return (image, nominal, ownership);
     }
 

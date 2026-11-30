@@ -2013,4 +2013,61 @@ public sealed class PortableSourceNominalContractsTests
             Uses = [decoded.Uses[0] with { Argument = int.MaxValue }, .. decoded.Uses.Skip(1)]
         }).Verify(plan.Functions));
     }
+
+    [Fact]
+    public void DistributedNominalBinaryRequiresIndependentEvidenceAndFreshHostPolicy()
+    {
+        const string source = """
+            module (name:"distributed-authority",version:"1",author:"untrusted-display-author")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                func Child(t_int64& target) -> t_int64
+                {
+                    capability borrowed loan t_int64
+                    return Observe((@target)<borrowed>)
+                }
+                func Parent(t_int64& target) -> t_int64
+                {
+                    capability original loan t_int64
+                    t_int64 seen = Observe((@target)<original>)
+                    return @seen + Child(@target)<borrowed=original.read>
+                }
+                func Main() -> t_int64
+                {
+                    t_int64 n = 12
+                    return Parent(n)
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true);
+        byte[] distributed = compiled.Image.ToArray();
+        string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(distributed));
+        var evidence = new PortableNominalCodeEvidence(digest, "origin", "distributed-authority", "1",
+            new Dictionary<int, Ubytec.Language.Syntax.TypeSystem.NominalTypeIdentity>(),
+            new Dictionary<int, TypeModifiers>());
+        Assert.Throws<InvalidDataException>(() =>
+            PortableNominalBinaryAdmission.Admit(distributed, compiled.Nominal, evidence));
+        Assert.Throws<InvalidDataException>(() =>
+            PortableNominalBinaryAdmission.Admit(distributed, compiled.Nominal, evidence,
+                authorizeLoan: _ => PortableLoanAccess.Read));
+        var ownership = PortableNominalBinaryAdmission.Admit(distributed, compiled.Nominal, evidence,
+            authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true);
+        Assert.NotSame(compiled.Ownership, ownership);
+        Assert.Equal(compiled.Ownership.PolicyDigest, ownership.PolicyDigest);
+        Assert.Equal(24L, PortableTypedBinary.RunOwnedModule(distributed, compiled.Nominal, ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(distributed, compiled.Nominal, ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(24L, temporal.Results[0].Value!.Value.Bits);
+        distributed[^1] ^= 1;
+        int consulted = 0;
+        Assert.Throws<InvalidDataException>(() =>
+            PortableNominalBinaryAdmission.Admit(distributed, compiled.Nominal, evidence,
+                authorizeLoan: _ => { consulted++; return PortableLoanAccess.Read; }, authorizeDelegation: _ => true));
+        Assert.Equal(0, consulted);
+    }
 }
