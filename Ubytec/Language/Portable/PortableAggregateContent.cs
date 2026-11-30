@@ -1,0 +1,214 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+using System.Text;
+using Ubytec.Language.Operations;
+using Ubytec.Language.Syntax.TypeSystem;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+
+namespace Ubytec.Language.Portable;
+
+/// <summary>Logical, fixed-size aggregate content contract. Host-selected
+/// static layouts and nominal claims must already have been resolved.
+/// Native offsets, padding, authority and individual identity are NOT
+/// content. A projection selects a value within a single individual.
+/// This is a preparatory codec, not yet a portable opcode or wire section.</summary>
+internal sealed class PortableAggregateContract
+{
+    internal const int MaxDepth = 32, MaxLeaves = 4096, MaxNodes = 8192, MaxFieldBytes = 256;
+    private static readonly UTF8Encoding Utf8 = new(false, true);
+    internal abstract record Step
+    {
+        internal sealed record Field(string Name) : Step;
+        internal sealed record Index(int Value) : Step;
+    }
+
+    private sealed record Node(PrimitiveType? Scalar, int Leaves, Node? Element = null,
+        int Length = 0, (string Name, Node Type)[]? Fields = null);
+    private readonly Node root;
+    internal string Fingerprint { get; }
+    internal int CellCount => root.Leaves;
+    internal int ByteCount => checked(CellCount * sizeof(ulong));
+
+    private PortableAggregateContract(Node root, string fingerprint)
+    {
+        this.root = root;
+        Fingerprint = fingerprint;
+    }
+
+    internal static PortableAggregateContract Bind(StaticStorageLayout layout,
+        NominalTypeCatalog catalog, IReadOnlyDictionary<Guid, NominalTypeUse> claims)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(claims);
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData("UBYTEC-AGGREGATE-CONTENT-V0\0"u8);
+        int nodes = MaxNodes;
+        void Int(int value)
+        {
+            Span<byte> bytes = stackalloc byte[4];
+            BinaryPrimitives.WriteInt32LittleEndian(bytes, value);
+            hash.AppendData(bytes);
+        }
+        void Text(string value)
+        {
+            if (string.IsNullOrEmpty(value) || value.Length > MaxFieldBytes)
+                throw Invalid("Invalid aggregate contract name extent.");
+            byte[] bytes = Utf8.GetBytes(value);
+            if (bytes.Length > MaxFieldBytes) throw Invalid("Invalid aggregate contract name extent.");
+            Int(bytes.Length); hash.AppendData(bytes);
+        }
+        Node Build(StaticStorageLayout current, int depth)
+        {
+            if (depth > MaxDepth || --nodes < 0)
+                throw Invalid("Aggregate descriptor complexity limit.");
+            if (current.Type.DesignationDepth != 0 ||
+                (current.Type.Modifiers & (TypeModifiers.Nullable | TypeModifiers.NullableArray | TypeModifiers.NullableItems)) != 0)
+                throw Invalid("Reference-bearing or nullable aggregate content is not admitted.");
+            if (current.Element is { } element)
+            {
+                if (current.Length is not ulong count || count is < 1 or > MaxLeaves)
+                    throw Invalid("Invalid fixed aggregate array extent.");
+                Int(1); Int((int)count);
+                var child = Build(element, depth + 1);
+                long total = (long)child.Leaves * (long)count;
+                if (total > MaxLeaves) throw Invalid("Aggregate content cell limit.");
+                return new(null, (int)total, child, (int)count);
+            }
+            if (current.Type.Type == PrimitiveType.CustomType)
+            {
+                if (current.Type.ID is not Guid id || !claims.TryGetValue(id, out var claim))
+                    throw Invalid("Aggregate nominal declaration is not admitted.");
+                var declaration = catalog.Resolve(claim.Identity, claim.DefinitionDigest);
+                if (claim.Identity.DeclarationId != id || claim.DesignationDepth != 0 ||
+                    claim.FixedArraySize != 1 || declaration.Kind is not (NominalDeclarationKind.Struct or NominalDeclarationKind.Record))
+                    throw Invalid("Invalid aggregate nominal binding.");
+                if (current.Members.Count is < 1 or > MaxLeaves)
+                    throw Invalid("Invalid aggregate field extent.");
+                Int(2); Text(claim.Identity.Authority); Text(claim.Identity.Module); Text(claim.Identity.Version);
+                hash.AppendData(id.ToByteArray(bigEndian: true));
+                hash.AppendData(Convert.FromHexString(declaration.DefinitionDigest));
+                Int(current.Members.Count);
+                var fields = new (string Name, Node Type)[current.Members.Count];
+                int leaves = 0;
+                for (int i = 0; i < fields.Length; i++)
+                {
+                    var member = current.Members[i];
+                    Text(member.Name);
+                    var child = Build(member.Layout, depth + 1);
+                    leaves = checked(leaves + child.Leaves);
+                    if (leaves > MaxLeaves) throw Invalid("Aggregate content cell limit.");
+                    fields[i] = (member.Name, child);
+                }
+                return new(null, leaves, Fields: fields);
+            }
+            var scalar = current.Type.Type;
+            if (!PortableCallableTable.IsScalarSignatureType(scalar, 0, 1, false))
+                throw Invalid("Unsupported aggregate scalar leaf.");
+            Int(0); Int((byte)scalar);
+            return new(scalar, 1);
+        }
+        var root = Build(layout, 0);
+        if (root.Scalar.HasValue) throw Invalid("Aggregate contract requires an array or nominal aggregate.");
+        return new(root, Convert.ToHexString(hash.GetHashAndReset()));
+    }
+
+    private (int Offset, PrimitiveType Primitive) Locate(IReadOnlyList<Step> path)
+    {
+        if (path.Count is < 1 or > MaxDepth) throw Invalid("Invalid aggregate projection extent.");
+        Node node = root;
+        int offset = 0;
+        foreach (var step in path)
+        {
+            switch (step)
+            {
+                case Step.Index index when node.Element is { } child && (uint)index.Value < (uint)node.Length:
+                    offset += index.Value * child.Leaves;
+                    node = child;
+                    break;
+                case Step.Field field when node.Fields is { } fields:
+                    bool found = false;
+                    foreach (var candidate in fields)
+                    {
+                        if (StringComparer.Ordinal.Equals(candidate.Name, field.Name))
+                        {
+                            node = candidate.Type; found = true; break;
+                        }
+                        offset += candidate.Type.Leaves;
+                    }
+                    if (!found) throw Invalid("Unknown aggregate field.");
+                    break;
+                default: throw Invalid("Projection does not match the aggregate shape.");
+            }
+        }
+        return node.Scalar is PrimitiveType primitive ? (offset, primitive)
+            : throw Invalid("Scalar projection required.");
+    }
+
+    internal byte[] Encode(IReadOnlyList<RuntimeCellValue> cells)
+    {
+        if (cells.Count != CellCount) throw Invalid("Aggregate content extent mismatch.");
+        byte[] bytes = new byte[ByteCount];
+        int index = 0;
+        Visit(root, primitive =>
+        {
+            var cell = cells[index];
+            if (cell.Type != primitive || cell.Visibility != PortableEventVisibility.Public ||
+                RuntimeCellOperand.Canonical(primitive, cell.UnsignedBits) != cell.UnsignedBits)
+                throw Invalid("Invalid or confidential aggregate leaf.");
+            BinaryPrimitives.WriteUInt64LittleEndian(bytes.AsSpan(index++ * 8), cell.UnsignedBits);
+        });
+        return bytes;
+    }
+
+    internal void Validate(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length != ByteCount) throw Invalid("Aggregate content extent mismatch.");
+        int index = 0;
+        ValidateNode(root, bytes, ref index);
+    }
+
+    private static void ValidateNode(Node node, ReadOnlySpan<byte> bytes, ref int index)
+    {
+        if (node.Scalar is PrimitiveType primitive)
+        {
+            ulong bits = BinaryPrimitives.ReadUInt64LittleEndian(bytes[(index++ * 8)..]);
+            if (RuntimeCellOperand.Canonical(primitive, bits) != bits)
+                throw Invalid("Noncanonical aggregate leaf.");
+        }
+        else if (node.Element is { } element)
+            for (int i = 0; i < node.Length; i++) ValidateNode(element, bytes, ref index);
+        else
+            foreach (var field in node.Fields!) ValidateNode(field.Type, bytes, ref index);
+    }
+
+    internal RuntimeCellValue Read(ReadOnlySpan<byte> bytes, IReadOnlyList<Step> path)
+    {
+        Validate(bytes);
+        var (offset, primitive) = Locate(path);
+        return new(primitive, BinaryPrimitives.ReadInt64LittleEndian(bytes[(offset * 8)..]));
+    }
+
+    internal byte[] Replace(ReadOnlySpan<byte> bytes, IReadOnlyList<Step> path, RuntimeCellValue value)
+    {
+        Validate(bytes);
+        var (offset, primitive) = Locate(path);
+        if (value.Type != primitive || value.Visibility != PortableEventVisibility.Public ||
+            RuntimeCellOperand.Canonical(primitive, value.UnsignedBits) != value.UnsignedBits)
+            throw Invalid("Invalid aggregate replacement leaf.");
+        byte[] result = bytes.ToArray();
+        BinaryPrimitives.WriteUInt64LittleEndian(result.AsSpan(offset * 8), value.UnsignedBits);
+        return result;
+    }
+
+    private static void Visit(Node node, Action<PrimitiveType> visit)
+    {
+        if (node.Scalar is PrimitiveType scalar) visit(scalar);
+        else if (node.Element is { } element)
+            for (int i = 0; i < node.Length; i++) Visit(element, visit);
+        else
+            foreach (var field in node.Fields!) Visit(field.Type, visit);
+    }
+
+    private static InvalidDataException Invalid(string message) => new(message);
+}
