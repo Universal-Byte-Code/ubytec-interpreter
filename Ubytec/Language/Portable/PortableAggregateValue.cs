@@ -30,5 +30,8 @@ internal sealed class PortableAggregateValue
         content = immutableContent; // coordinator replaces arrays, never mutates them
     }
 
+    internal PortableAggregateValue Replace(int index, RuntimeCellValue value) =>
+        new(contract, contract.Replace(content, [new PortableAggregateContract.Step.Index(index)], value));
+
     internal RuntimeCellValue Read(int index) => contract.ReadLeaf(content, index);
 }

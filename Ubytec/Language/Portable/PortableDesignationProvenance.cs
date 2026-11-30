@@ -19,7 +19,7 @@ internal sealed record PortableLoanSummary(
 internal static class PortableDesignationProvenance
 {
     private enum Kind { Value, Local, Loan, Unproven, Medium }
-    private readonly record struct Origin(Kind Kind, int Index = 0);
+    private readonly record struct Origin(Kind Kind, int Index = 0, bool Component = false);
     // Immutable, bounded may-origin sets. A union never confers permission.
     private sealed class OriginSet
     {
@@ -29,11 +29,13 @@ internal static class PortableDesignationProvenance
         internal Origin[] Items { get; }
         internal OriginSet(Origin origin) => Items = [origin];
         private OriginSet(Origin[] items) => Items = items;
+        internal bool HasComponent => Items.Any(x => x.Component);
+        internal OriginSet Component() => new(Items.Select(x => x with { Component = true }).ToArray());
         internal bool IsValue => Items.Length == 1 && Items[0].Kind == Kind.Value;
         internal OriginSet Union(OriginSet other)
         {
             if (ReferenceEquals(this, other) || other.Items.All(x => Items.Contains(x))) return this;
-            var items = Items.Concat(other.Items).Distinct().OrderBy(x => x.Kind).ThenBy(x => x.Index).ToArray();
+            var items = Items.Concat(other.Items).Distinct().OrderBy(x => x.Kind).ThenBy(x => x.Index).ThenBy(x => x.Component).ToArray();
             if (items.Length > Limit) throw new InvalidDataException("Designation origin set limit.");
             return new(items);
         }
@@ -264,6 +266,14 @@ internal static class PortableDesignationProvenance
                     for (int i = 0; i < ins.AggregateContract!.CellCount; i++)
                         if (!Pop().IsValue) throw new InvalidDataException("Pack requires ordinary scalar content.");
                     stack.Add(OriginSet.Value); break;
+                case PortableTypedOperation.SelectElement:
+                {
+                    var parent = Pop();
+                    RequireDirect(parent);
+                    if (parent.Items.Any(x => x.Kind is not (Kind.Local or Kind.Loan) || x.Component))
+                        throw new InvalidDataException("Element selection requires a direct contextual aggregate origin.");
+                    stack.Add(parent.Component()); break;
+                }
                 case PortableTypedOperation.Project:
                     if (!Pop().IsValue) throw new InvalidDataException("Projection requires ordinary aggregate content.");
                     stack.Add(OriginSet.Value); break;
@@ -318,7 +328,7 @@ internal static class PortableDesignationProvenance
                     OriginSet? loaded = null;
                     foreach (var origin in target.Items)
                     {
-                        var candidate = origin.Kind == Kind.Local ? RequireLocal(origin.Index) :
+                        var candidate = origin.Component ? OriginSet.Value : origin.Kind == Kind.Local ? RequireLocal(origin.Index) :
                             designation ? OriginSet.Unproven : OriginSet.Value;
                         loaded = loaded is null ? candidate : loaded.Union(candidate);
                     }
@@ -328,6 +338,7 @@ internal static class PortableDesignationProvenance
                 case PortableTypedOperation.Initialize:
                 {
                     var value = Pop();
+                    if (value.HasComponent) throw new InvalidDataException("Component designation storage requires path-aware loans.");
                     if (!lexical.IsActive(pc, ins.Argument) || cells[ins.Argument] is not null)
                         throw new InvalidDataException("Inactive or repeated lexical binding initialization.");
                     if (!value.IsValue) RequireDirect(value);
@@ -339,6 +350,7 @@ internal static class PortableDesignationProvenance
                 {
                     var value = Pop();
                     var target = Pop();
+                    if (value.HasComponent) throw new InvalidDataException("Component designation storage requires path-aware loans.");
                     RequireAccess(target, PortableLoanAccess.Write);
                     if (!value.IsValue) RequireDirect(value);
                     // Check every possible destination before updating any cell.
@@ -348,7 +360,7 @@ internal static class PortableDesignationProvenance
                             throw new InvalidDataException("Designation store through loan may escape its activation.");
                     }
                     foreach (var origin in target.Items)
-                        if (origin.Kind == Kind.Local)
+                        if (origin.Kind == Kind.Local && !origin.Component)
                             // A singleton permits a strong update. Otherwise
                             // every possible cell may retain its old content.
                             cells[origin.Index] = target.Items.Length == 1 ? value :
@@ -380,6 +392,7 @@ internal static class PortableDesignationProvenance
                     for (int i = callee.ArgumentCount - 1; i >= 0; i--)
                     {
                         var value = arguments[i] = Pop();
+                        if (value.HasComponent) throw new InvalidDataException("Component designation call requires path-aware loans.");
                         if (callee.Bindings[i].IsDesignation)
                             RequireAccess(value, summary.Access[i]);
                     }
@@ -405,7 +418,7 @@ internal static class PortableDesignationProvenance
                     if (function.Result.IsDesignation)
                     {
                         var origins = Pop();
-                        if (origins.Items.Any(x => x.Kind != Kind.Loan))
+                        if (origins.Items.Any(x => x.Kind != Kind.Loan || x.Component))
                             throw new InvalidDataException("Return cannot escape an activation-owned or unproven designation.");
                         foreach (var origin in origins.Items) returned.Add(origin.Index);
                         if (returned.Count > OriginSet.Limit)

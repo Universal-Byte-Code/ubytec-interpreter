@@ -77,11 +77,11 @@ internal static class PortableTypedRawVerifier
                     case Op.Nop: case Op.Evaluate: case Op.Store: case Op.StoreResult: case Op.IdentityEqual: case Op.IdentityNotEqual:
                     case Op.Return: case Op.Trap: case Op.Power:
                         break;
-                    case Op.Pack: case Op.Project:
+                    case Op.Pack: case Op.Project: case Op.SelectElement:
                         var aggregate = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
                         if (aggregate.Primitive != PrimitiveType.CustomType || aggregate.Depth != 0)
                             throw Invalid("Invalid aggregate operation type.");
-                        if (operation == Op.Project) Index(scan.I32(), PortableAggregateContract.MaxLeaves);
+                        if (operation != Op.Pack) Index(scan.I32(), PortableAggregateContract.MaxLeaves);
                         break;
                     case Op.Push:
                         var type = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);

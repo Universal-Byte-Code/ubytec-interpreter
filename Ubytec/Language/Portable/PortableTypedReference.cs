@@ -256,6 +256,14 @@ internal static class PortableTypedReference
                             aggregateAllocatedBytes += ins.AggregateContract.ByteCount;
                             break;
                         }
+                        case PortableTypedOperation.SelectElement:
+                        {
+                            var parent = Target(Pop());
+                            if (storage.Describe(parent) != ins.LiteralType!.ToEntityType())
+                                throw new InvalidDataException("Element parent contract mismatch.");
+                            stack.Add(new Operand.ElementDesignation(parent, ins.AggregateContract!, ins.Argument));
+                            break;
+                        }
                         case PortableTypedOperation.Project:
                         {
                             if (Pop() is not Operand.AggregateValue aggregate ||
@@ -269,15 +277,37 @@ internal static class PortableTypedReference
                         case PortableTypedOperation.Designate:
                             stack.Add(new Operand.Designation(owned[ins.Argument])); break;
                         case PortableTypedOperation.Evaluate:
-                            stack.Add(storage.Read(Target(Pop()), authority.Access)); break;
+                        {
+                            var target = Pop();
+                            if (target is Operand.ElementDesignation element)
+                            {
+                                if (storage.Read(element.Parent, authority.Access) is not Operand.AggregateValue parent ||
+                                    parent.Content.Fingerprint != element.Contract.Fingerprint)
+                                    throw new InvalidDataException("Element parent content mismatch.");
+                                stack.Add(new Operand.Value(parent.Content.Read(element.Leaf)));
+                            }
+                            else stack.Add(storage.Read(Target(target), authority.Access));
+                            break;
+                        }
                         case PortableTypedOperation.Initialize:
                             storage.Initialize(owned[ins.Argument], RuntimeCellOperand.CanonicalizeTyped(Pop())); break;
                         case PortableTypedOperation.Store:
                         case PortableTypedOperation.StoreResult:
                         {
                             var value = RuntimeCellOperand.CanonicalizeTyped(Pop());
-                            var target = Target(Pop());
-                            var stored = storage.Write(target, value, authority.Access);
+                            var target = Pop();
+                            Operand stored;
+                            if (target is Operand.ElementDesignation element)
+                            {
+                                if (element.Contract.ByteCount > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
+                                    throw new InvalidDataException("Aggregate value lifetime allocation limit.");
+                                _ = storage.Transform(element.Parent, old => old is Operand.AggregateValue parent && parent.Content.Fingerprint == element.Contract.Fingerprint
+                                    ? new Operand.AggregateValue(parent.Content.Replace(element.Leaf, RuntimeCellOperand.Scalar(value)))
+                                    : throw new InvalidDataException("Element parent content mismatch."), authority.Access);
+                                aggregateAllocatedBytes += element.Contract.ByteCount;
+                                stored = value;
+                            }
+                            else stored = storage.Write(Target(target), value, authority.Access);
                             if (ins.Operation == PortableTypedOperation.StoreResult) stack.Add(stored);
                             break;
                         }
@@ -306,7 +336,12 @@ internal static class PortableTypedReference
                         case PortableTypedOperation.IdentityEqual:
                         case PortableTypedOperation.IdentityNotEqual:
                         {
-                            bool equal = Target(Pop()) == Target(Pop());
+                            var right = Pop(); var left = Pop();
+                            if (left is Operand.ElementDesignation l) _ = storage.Describe(l.Parent);
+                            if (right is Operand.ElementDesignation rr) _ = storage.Describe(rr.Parent);
+                            bool equal = left is Operand.ElementDesignation a && right is Operand.ElementDesignation b
+                                ? a.Parent == b.Parent && a.Leaf == b.Leaf && a.Contract.Fingerprint == b.Contract.Fingerprint
+                                : left is not Operand.ElementDesignation && right is not Operand.ElementDesignation && Target(left) == Target(right);
                             stack.Add(RuntimeCellOperand.Typed(PrimitiveType.Bool,
                                 equal == (ins.Operation == PortableTypedOperation.IdentityEqual) ? 1UL : 0UL));
                             break;

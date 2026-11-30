@@ -335,7 +335,7 @@ internal static class PortableTypedTemporal
         Operand? StoreResult = null, EntityDomain.CommonMedium? CreationDomain = null,
         PrimitiveType Primitive = PrimitiveType.UInt64);
     private sealed record Boundary(Exception? Error = null, int? Reentry = null, Pipe? Pipe = null,
-        Shared? Shared = null, AggregateBoundary? Aggregate = null);
+        Shared? Shared = null, AggregateBoundary? Aggregate = null, int AggregateBytes = 0);
     private sealed record AggregateBoundary(PortableTypedOperation Operation, PortableAggregateDesignation? Target = null,
         PortableAggregateCreationRequest? Creation = null, PortableAggregateValue? Value = null);
 
@@ -385,8 +385,8 @@ internal static class PortableTypedTemporal
         private static RuntimePreparedTurn<int, Operand, Update, Boundary> Proposal(
             RuntimeTurnDecision decision, int? pc = null, RuntimePreparedFrame<Operand>? workspace = null,
             Update? bindings = null, Operand? result = null, RuntimeCall<int, Operand>? invocation = null,
-            Exception? error = null, int? reentry = null, Pipe? pipe = null, Shared? shared = null, AggregateBoundary? aggregate = null) =>
-            new(decision, new(error, reentry, pipe, shared, aggregate), pc, workspace, bindings, result, invocation);
+            Exception? error = null, int? reentry = null, Pipe? pipe = null, Shared? shared = null, AggregateBoundary? aggregate = null, int aggregateBytes = 0) =>
+            new(decision, new(error, reentry, pipe, shared, aggregate, aggregateBytes), pc, workspace, bindings, result, invocation);
 
         internal RuntimePreparedTurn<int, Operand, Update, Boundary> Prepare()
         {
@@ -403,6 +403,7 @@ internal static class PortableTypedTemporal
                 var bindings = Storage.PrepareUpdate();
                 var ins = function.Code[frame.Pc];
                 int next = frame.Pc + 1;
+                int allocation = 0;
                 Operand Pop() => CoreInstruction.Pop(stack);
                 Id Target(Operand operand) => operand is Operand.Designation designation
                     ? designation.Identity : throw new InvalidDataException("Expected designation.");
@@ -534,6 +535,14 @@ internal static class PortableTypedTemporal
                             stack.Add(new Operand.AggregateValue(new(ins.AggregateContract, cells)));
                             break;
                         }
+                        case PortableTypedOperation.SelectElement:
+                        {
+                            var parent = Target(Pop());
+                            if (Storage.Describe(parent) != ins.LiteralType!.ToEntityType())
+                                throw new InvalidDataException("Element parent contract mismatch.");
+                            stack.Add(new Operand.ElementDesignation(parent, ins.AggregateContract!, ins.Argument));
+                            break;
+                        }
                         case PortableTypedOperation.Project:
                         {
                             if (Pop() is not Operand.AggregateValue aggregate ||
@@ -560,7 +569,14 @@ internal static class PortableTypedTemporal
                                     reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
                                     shared: new(PortableTypedOperation.SharedRead, ResolveMedium(medium.Identity),
                                         0, 0, ins.Operation, Primitive: medium.Identity.Primitive));
-                            stack.Add(bindings.Read(Target(target), frame.Authority.Access));
+                            if (target is Operand.ElementDesignation element)
+                            {
+                                if (bindings.Read(element.Parent, frame.Authority.Access) is not Operand.AggregateValue parent ||
+                                    parent.Content.Fingerprint != element.Contract.Fingerprint)
+                                    throw new InvalidDataException("Element parent content mismatch.");
+                                stack.Add(new Operand.Value(parent.Content.Read(element.Leaf)));
+                            }
+                            else stack.Add(bindings.Read(Target(target), frame.Authority.Access));
                             break;
                         }
                         case PortableTypedOperation.Initialize:
@@ -584,7 +600,18 @@ internal static class PortableTypedTemporal
                                     shared: new(PortableTypedOperation.SharedWrite, ResolveMedium(medium.Identity),
                                         RuntimeCellOperand.Scalar(value).UnsignedBits, 0, ins.Operation,
                                         ins.Operation == PortableTypedOperation.StoreResult ? value : null, Primitive: medium.Identity.Primitive));
-                            var stored = bindings.Write(Target(target), value, frame.Authority.Access);
+                            Operand stored;
+                            if (target is Operand.ElementDesignation element)
+                            {
+                                allocation = element.Contract.ByteCount;
+                                if (allocation > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
+                                    throw new InvalidDataException("Aggregate value lifetime allocation limit.");
+                                _ = bindings.Transform(element.Parent, old => old is Operand.AggregateValue parent && parent.Content.Fingerprint == element.Contract.Fingerprint
+                                    ? new Operand.AggregateValue(parent.Content.Replace(element.Leaf, RuntimeCellOperand.Scalar(value)))
+                                    : throw new InvalidDataException("Element parent content mismatch."), frame.Authority.Access);
+                                stored = value;
+                            }
+                            else stored = bindings.Write(Target(target), value, frame.Authority.Access);
                             if (ins.Operation == PortableTypedOperation.StoreResult) stack.Add(stored);
                             break;
                         }
@@ -621,6 +648,13 @@ internal static class PortableTypedTemporal
                                 if (a.Identity.DescribeType() != b.Identity.DescribeType())
                                     throw new InvalidDataException("Identity comparison crosses common-medium domains.");
                                 equal = ResolveMedium(a.Identity) == ResolveMedium(b.Identity);
+                            }
+                            else if (left is Operand.ElementDesignation || right is Operand.ElementDesignation)
+                            {
+                                if (left is Operand.ElementDesignation l) _ = Storage.Describe(l.Parent);
+                                if (right is Operand.ElementDesignation rr) _ = Storage.Describe(rr.Parent);
+                                equal = left is Operand.ElementDesignation aLeaf && right is Operand.ElementDesignation bLeaf &&
+                                    aLeaf.Parent == bLeaf.Parent && aLeaf.Leaf == bLeaf.Leaf && aLeaf.Contract.Fingerprint == bLeaf.Contract.Fingerprint;
                             }
                             else equal = Target(left) == Target(right);
                             stack.Add(RuntimeCellOperand.Typed(PrimitiveType.Bool,
@@ -661,7 +695,7 @@ internal static class PortableTypedTemporal
 
                 if (stack.Count > maxStack) throw new InvalidDataException("Typed temporal stack limit.");
                 return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
-                    reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next));
+                    reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next), aggregateBytes: allocation);
             }
             catch (Exception error) when (error is SyntaxException or InvalidDataException)
             {
@@ -809,6 +843,7 @@ internal static class PortableTypedTemporal
                             proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
                             if (instruction.Operation == PortableTypedOperation.Pack)
                                 aggregateAllocatedBytes += instruction.AggregateContract!.ByteCount;
+                            aggregateAllocatedBytes += proposal.Metadata.AggregateBytes;
                         }
                         frame.Reentry = proposal.Metadata.Reentry;
                     },

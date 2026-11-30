@@ -35,6 +35,8 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
             owner.Read(id, access, this);
         internal EntityOperand<TIdentity, TValue> Write(TIdentity id, EntityOperand<TIdentity, TValue> value,
             Func<TIdentity, EntityAccess> access) => owner.Write(id, value, access, this);
+        internal EntityOperand<TIdentity, TValue> Transform(TIdentity id, Func<EntityOperand<TIdentity, TValue>, EntityOperand<TIdentity, TValue>> transform,
+            Func<TIdentity, EntityAccess> access) => owner.Transform(id, transform, access, this);
         internal bool TryGet(TIdentity id, out RuntimeBindingCell<EntityType, EntityOperand<TIdentity, TValue>> cell) =>
             update.TryGet(id, out cell);
         internal void Set(TIdentity id, EntityOperand<TIdentity, TValue> value) => update.Set(id, value);
@@ -94,6 +96,17 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
         RequireType(cell, value, update);
         Set(id, value, update);
         return value;
+    }
+
+    // Internal write-only transformation: no prior content escapes to guest code.
+    internal EntityOperand<TIdentity, TValue> Transform(TIdentity id,
+        Func<EntityOperand<TIdentity, TValue>, EntityOperand<TIdentity, TValue>> transform,
+        Func<TIdentity, EntityAccess> access, PreparedUpdate? update = null)
+    {
+        var cell = Get(id, update);
+        RequireAccess(id, access, EntityAccess.Write);
+        if (cell.ReadOnly || !cell.Slot.TryRead(out var old)) throw Invalid("Cannot transform readonly or uninitialized entity.");
+        return Write(id, transform(old), access, update);
     }
 
     /// <summary>Remove storage only after the runtime has retired its identity.

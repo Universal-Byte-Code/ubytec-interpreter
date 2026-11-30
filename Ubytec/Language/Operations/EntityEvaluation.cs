@@ -22,13 +22,14 @@ internal abstract record EntityOperand<TIdentity, TValue>
 {
     private EntityOperand() { }
     internal sealed record Designation(TIdentity Identity) : EntityOperand<TIdentity, TValue>;
+    internal sealed record ElementDesignation(TIdentity Parent, Ubytec.Language.Portable.PortableAggregateContract Contract, int Leaf) : EntityOperand<TIdentity, TValue>;
     // No scalar representation or contextual binding identity is manufactured.
     // Only the typed temporal adapter admits this distinct operand variant.
     internal sealed record MediumDesignation(Ubytec.Language.Portable.PortableMediumDesignation Identity)
         : EntityOperand<TIdentity, TValue>;
     internal sealed record Value(TValue Content) : EntityOperand<TIdentity, TValue>;
     internal sealed record AggregateValue(Ubytec.Language.Portable.PortableAggregateValue Content) : EntityOperand<TIdentity, TValue>;
-    internal EntityOperandKind Kind => this is Designation or MediumDesignation
+    internal EntityOperandKind Kind => this is Designation or MediumDesignation or ElementDesignation
         ? EntityOperandKind.Designation : EntityOperandKind.Value;
 }
 
