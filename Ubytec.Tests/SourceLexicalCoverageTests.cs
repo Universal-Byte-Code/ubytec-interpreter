@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.RegularExpressions;
 using Ubytec.Language.AST;
 using Ubytec.Language.Operations;
+using Ubytec.Language.Portable;
 using Xunit;
 
 namespace Ubytec.Tests;
@@ -62,15 +63,27 @@ public class SourceLexicalCoverageTests
             ["multiplication"] = "2 * 3", ["exponentiation"] = "2 ^ 3", ["modulo"] = "7 % 3",
             ["bitwise-and"] = "3 & 1", ["assign"] = "x = 3"
         };
+        var processRelations = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["pipe"] = "A <-> B", ["pipe-in"] = "B <-< A", ["pipe-out"] = "A >-> B"
+        };
         var reserved = new HashSet<string>(StringComparer.Ordinal)
         {
-            "pipe", "pipe-in", "pipe-out", "optional-chaining", "nullable-coalescence",
+            "optional-chaining", "nullable-coalescence",
             "spread", "schematize", "hash"
         };
         var actual = grammar.RootElement.GetProperty("repository").GetProperty("operators").GetProperty("patterns")
             .EnumerateArray().Select(pattern => pattern.GetProperty("name").GetString()!.Split('.')[1]).ToArray();
         Assert.Equal(actual.OrderBy(x => x, StringComparer.Ordinal),
-            samples.Keys.Concat(reserved).OrderBy(x => x, StringComparer.Ordinal));
+            samples.Keys.Concat(processRelations.Keys).Concat(reserved).OrderBy(x => x, StringComparer.Ordinal));
+        foreach (var relation in processRelations)
+        {
+            string source = "process A = Main\nprocess B = Main\n" + relation.Value + " : t_uint64\n" +
+                "module (name:\"pipes\",version:\"0.1\",author:\"Ubytec\")\n{\nfunc Main() -> t_uint64 => 0UL;\n}";
+            var batch = PortableTypedProcessSource.Compile(source);
+            Assert.Single(batch.Source.Relations);
+            Assert.Equal(relation.Key == "pipe" ? 2 : 1, batch.Pipes.Count);
+        }
         foreach (var sample in samples)
         {
             string body = sample.Key == "inline-return" ?

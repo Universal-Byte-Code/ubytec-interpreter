@@ -24,7 +24,8 @@ internal sealed partial class ManagedReferenceProgram
 
     internal PortableTypedBinaryPlan LowerTypedModule(string? entry,
         IReadOnlyList<PortableTypedSourceContracts.Import> imports,
-        IReadOnlyList<PortableTypedSourceContracts.Export> exports)
+        IReadOnlyList<PortableTypedSourceContracts.Export> exports,
+        IReadOnlyDictionary<string, PortableTypedInstruction>? intrinsics = null)
     {
         var functions = LowerTypedFunctions().ToArray();
         int Index(string name) => checked((int)Find(name).Runtime.FunctionIndex);
@@ -44,6 +45,39 @@ internal sealed partial class ManagedReferenceProgram
             };
             return new PortableTypedImport(index, import.Module, import.Symbol, import.Limit);
         }).ToArray();
+        if (intrinsics is not null)
+        {
+            var replacements = new Dictionary<int, PortableTypedInstruction>();
+            foreach (var import in imports)
+            {
+                if (!intrinsics.TryGetValue(import.Alias, out var instruction)) continue;
+                if (import.Module != "pipe_intrinsic" ||
+                    instruction.Operation is not (Op.Send or Op.Receive))
+                    throw Invalid("Invalid compiler-owned pipe intrinsic.");
+                int index = Index(import.Alias);
+                var stub = functions[index];
+                bool send = instruction.Operation == Op.Send;
+                var u64 = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0);
+                var result = new PortableEntityTypeEntry(send ? PrimitiveType.Void : PrimitiveType.UInt64,
+                    TypeModifiers.None, 0);
+                if (stub.ArgumentCount != (send ? 1 : 0) || stub.Result != result ||
+                    send && stub.Bindings[0] != u64)
+                    throw Invalid("Invalid pipe intrinsic signature.");
+                replacements.Add(index, instruction);
+            }
+            if (replacements.Count != intrinsics.Count)
+                throw Invalid("Missing compiler-owned pipe intrinsic.");
+            for (int i = 0; i < functions.Length; i++)
+                functions[i] = functions[i] with
+                {
+                    Code = Array.AsReadOnly(functions[i].Code.Select(ins =>
+                        ins.Operation == Op.Call && replacements.TryGetValue(ins.Argument, out var replacement)
+                            ? replacement : ins).ToArray())
+                };
+            // Trap-only signature stubs are retained as inert local functions
+            // so function indices and lexical paths never need rebasing.
+            boundImports = boundImports.Where(i => !replacements.ContainsKey(i.Stub)).ToArray();
+        }
         var plan = new PortableTypedBinaryPlan(entry is null ? PortableTypedBinary.NoEntry : Index(entry), Array.AsReadOnly(functions),
             Array.AsReadOnly(boundImports), Array.AsReadOnly(exports.Select(e =>
                 new PortableTypedExport(e.Symbol, Index(e.Function))).ToArray()));

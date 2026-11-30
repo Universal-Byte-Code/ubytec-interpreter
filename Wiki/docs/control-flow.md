@@ -116,4 +116,26 @@ Integer spellings are decoded by one source-literal contract: decimal, hexadecim
 
 ### Lexical coverage contract
 
-`SourceLexicalCoverageTests` checks the embedded TextMate grammar against the actual source opcode registry and requires each operator to have either a compiling scalar sample or an explicit reservation. Source highlighting is not a claim of executable support. The eight reserved operators are process relations (`<->`, `<-<`, `>->`), optional access (`?.`), coalescing (`??`), spread (`..`), structural serialization (`~~`, proposed) and hashing (`#`). The 83 reserved instruction words are not allocated opcodes merely because the lexer recognizes them. Backend admission remains profile-specific.
+`SourceLexicalCoverageTests` checks the embedded TextMate grammar against the actual source opcode registry and requires each operator to have either a compiling scalar sample or an explicit reservation. Source highlighting is not a claim of executable support. The three process relation operators (`<->`, `<-<`, `>->`) are executable in the closed typed process-source profile; they are not scalar expressions. The five reserved operators are optional access (`?.`), coalescing (`??`), spread (`..`), structural serialization (`~~`, proposed) and hashing (`#`). The 83 reserved instruction words are not allocated opcodes merely because the lexer recognizes them. Backend admission remains profile-specific.
+
+### Typed process relationships (initial source profile)
+
+```ubytec
+process A = Producer
+process B = Consumer
+A >-> B : t_uint64
+module (name:"processes",version:"0.1",author:"Ubytec")
+{
+    func Producer() -> t_uint64
+    {
+        call send_B(73UL)
+        return 0UL
+    }
+    func Consumer() -> t_uint64
+    {
+        return receive_A()
+    }
+}
+```
+
+The pre-module typed topology grammar separates process instances from callable functions. Declaration order establishes batch peer slots; different process names can instantiate the same function. A >-> B declares A-to-B, A <-< B declares B-to-A, and A <-> B declares two directional edges. These operators declare relations, never move a value. Compiler-owned send_NAME and receive_NAME signatures use normal call/type admission, then lower to SEND and blocking RECEIVE (not runtime function calls). The compiler checks all reachable call graphs against each process instance's declared edges. Runtime grants are still independently checked. The host explicitly runs the compiled batch using PortableTypedProcessSource.Run. First profile: one closed module, public UInt64 relations, no external imports/exports or common-medium source type syntax. Topology is preserved in a separate immutable typed host plan, not embedded in UBCM; the compiled function code uses existing v11. CLI, separate topology serialization, fully general pipe operands, and designation relation source syntax remain pending.

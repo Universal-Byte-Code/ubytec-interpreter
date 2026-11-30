@@ -18,7 +18,11 @@ internal static class PortableTypedSourceContracts
 
     // Explicit effect annotations apply to argument positions, not storage
     // type modifiers. Return origins are zero-based argument ordinals.
-    internal static byte[] Compile(string source, string? entry = "Main")
+    internal static byte[] Compile(string source, string? entry = "Main") =>
+        CompileCore(source, entry, null);
+
+    internal static byte[] CompileCore(string source, string? entry,
+        IReadOnlyDictionary<string, PortableTypedInstruction>? intrinsics)
     {
         var body = new StringBuilder();
         var declarations = new StringBuilder();
@@ -103,7 +107,7 @@ internal static class PortableTypedSourceContracts
                 module.Enums, module.SubModules, module.ID, module.LocalContext, module.GlobalContext, module.Modifiers);
         }
         var program = ManagedReferenceProgram.CompileModule(module);
-        var plan = program.LowerTypedModule(entry, imports.AsReadOnly(), exports.AsReadOnly());
+        var plan = program.LowerTypedModule(entry, imports.AsReadOnly(), exports.AsReadOnly(), intrinsics);
         return PortableTypedBinary.EncodeModule(PortableModuleFormat.Encode(module), plan);
     }
 }
