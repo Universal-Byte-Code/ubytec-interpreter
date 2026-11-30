@@ -122,12 +122,21 @@ internal static class PortableTypedBinary
             }
         }
         Check();
-        return stream.ToArray();
+        byte[] payload = stream.ToArray();
+        PortableTypedRawVerifier.Verify(payload);
+        return payload;
     }
 
     internal static PortableTypedBinaryPlan DecodePayload(ReadOnlySpan<byte> bytes)
     {
-        if (bytes.Length > MaxBytes) throw new InvalidDataException("Typed payload size limit.");
+        PortableTypedRawVerifier.Verify(bytes);
+        return DecodePreflightedPayload(bytes);
+    }
+
+    // Only the synchronous raw verifier may use this after its structural
+    // preflight on the very same borrowed payload.
+    internal static PortableTypedBinaryPlan DecodePreflightedPayload(ReadOnlySpan<byte> bytes)
+    {
         var read = new Reader(bytes);
         if (read.U32() != Version) throw new InvalidDataException("Unknown typed executable version.");
         int entry = read.I32();

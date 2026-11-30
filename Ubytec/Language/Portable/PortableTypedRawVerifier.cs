@@ -1,0 +1,187 @@
+using System.Buffers.Binary;
+using Ubytec.Language.Operations;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+
+namespace Ubytec.Language.Portable;
+
+/// <summary>Independent structural preflight of typed section v1. Does not
+/// instantiate instructions, types, paths or normalized executable plans.
+/// Semantic admission still uses the shared typed flow/provenance verifier.
+/// </summary>
+internal static class PortableTypedRawVerifier
+{
+    internal const int MaxBytes = 16 * 1024 * 1024;
+    internal const int MaxCells = 1_000_000;
+    internal const int MaxInstructions = 100_000;
+    internal const int MaxBindings = 4096;
+
+    internal static void Verify(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length > MaxBytes) throw Invalid("Typed payload size limit.");
+        var scan = new Cursor(bytes);
+        if (scan.U32() != 1) throw Invalid("Unknown typed executable version.");
+        int entry = scan.I32();
+        int functions = scan.Count(MaxInstructions, 39);
+        Index(entry, functions);
+        int codeLeft = MaxInstructions, cellsLeft = MaxCells, edgesLeft = MaxCells;
+        void Charge(ref int left, int amount)
+        {
+            if (amount > left) throw Invalid("Typed aggregate evidence limit.");
+            left -= amount;
+        }
+        for (int f = 0; f < functions; f++)
+        {
+            int args = scan.I32();
+            int bindings = scan.Count(MaxBindings, 25);
+            if (args < 0 || args > bindings || f == entry && args != 0)
+                throw Invalid("Invalid typed argument count.");
+            Charge(ref cellsLeft, bindings + 1);
+            var result = scan.Type(allowVoid: true, ref cellsLeft);
+            if (f == entry && result.Depth != 0) throw Invalid("Invalid typed entry result.");
+            for (int b = 0; b < bindings; b++) _ = scan.Type(allowVoid: false, ref cellsLeft);
+            int length = scan.Count(codeLeft, 1);
+            if (length == 0) throw Invalid("Empty typed function.");
+            codeLeft -= length;
+            for (int pc = 0; pc < length; pc++)
+            {
+                byte tag = scan.Byte();
+                switch (tag)
+                {
+                    case 0: case 3: case 4: case 5: case 9: case 10:
+                    case 14: case 15: case 16:
+                        break;
+                    case 1:
+                        var type = scan.Type(allowVoid: false, ref cellsLeft);
+                        if (type.Depth != 0) throw Invalid("Invalid typed literal type.");
+                        _ = scan.Take(8);
+                        break;
+                    case 2:
+                        Index(scan.I32(), bindings); break;
+                    case 6:
+                        int binding = scan.I32();
+                        Index(binding, bindings);
+                        if (binding < args) throw Invalid("Cannot initialize argument binding.");
+                        break;
+                    case 7:
+                        byte stack = scan.Byte();
+                        int index = scan.I32();
+                        if (!CoreInstruction.IsStack(stack) || index < 0 ||
+                            stack is not (0x18 or 0x1D or 0x1E) && index != 0)
+                            throw Invalid("Invalid typed stack operation.");
+                        break;
+                    case 8:
+                        if (!RuntimeCellOperand.IsScalar(scan.Byte())) throw Invalid("Invalid typed scalar operation.");
+                        break;
+                    case 11:
+                        Index(scan.I32(), functions); break;
+                    case 12:
+                        Index(scan.I32(), length); break;
+                    case 13:
+                        Index(scan.I32(), length);
+                        int header = scan.I32();
+                        if (header < -1 || header >= pc) throw Invalid("Invalid typed BLOCK completion header.");
+                        break;
+                    case 17:
+                        Index(scan.I32(), length);
+                        int cases = scan.Count(MaxInstructions, 12);
+                        Charge(ref edgesLeft, cases + 1);
+                        for (int c = 0; c < cases; c++)
+                        {
+                            _ = scan.Take(8);
+                            Index(scan.I32(), length);
+                        }
+                        break;
+                    case 18:
+                        int inputs = scan.I32();
+                        if (inputs < -1 || inputs > MaxBindings) throw Invalid("Invalid typed BLOCK input count.");
+                        Charge(ref cellsLeft, Math.Max(inputs, 0));
+                        for (int i = 0; i < inputs; i++) Scalar(scan.Byte(), false);
+                        Scalar(scan.Byte(), true);
+                        if (scan.Byte() > 1) throw Invalid("Invalid typed BLOCK checked flag.");
+                        break;
+                    default: throw Invalid("Unknown typed operation tag.");
+                }
+            }
+            for (int b = 0; b < bindings; b++)
+            {
+                int owner = scan.I32();
+                if (owner < -1 || owner == 0 || owner >= length || b < args && owner != -1)
+                    throw Invalid("Invalid typed binding owner.");
+            }
+            int iterations = scan.Count(length, 4);
+            int previous = 0;
+            for (int i = 0; i < iterations; i++)
+            {
+                int region = scan.I32();
+                if (region <= previous || region >= length) throw Invalid("Invalid typed iteration order.");
+                previous = region;
+            }
+            for (int pc = 0; pc < length; pc++)
+            {
+                int depth = scan.Byte();
+                if (depth >= 128 || pc == 0 && depth != 0) throw Invalid("Invalid typed lexical depth.");
+                Charge(ref cellsLeft, depth + 1);
+                int parent = 0;
+                for (int i = 0; i < depth; i++)
+                {
+                    int region = scan.I32();
+                    if (region <= parent || region > pc || region == pc && i != depth - 1)
+                        throw Invalid("Invalid typed lexical path.");
+                    parent = region;
+                }
+            }
+        }
+        if (!scan.End) throw Invalid("Trailing typed executable payload.");
+    }
+
+    private static void Index(int index, int count)
+    {
+        if ((uint)index >= (uint)count) throw Invalid("Typed index outside admitted extent.");
+    }
+
+    private static void Scalar(byte primitive, bool allowVoid)
+    {
+        if (!PortableCallableTable.IsScalarSignatureType((PrimitiveType)primitive, 0, 1, allowVoid))
+            throw Invalid("Invalid typed scalar primitive.");
+    }
+
+    private static InvalidDataException Invalid(string message) => new(message);
+
+    private ref struct Cursor(ReadOnlySpan<byte> bytes)
+    {
+        private ReadOnlySpan<byte> remaining = bytes;
+        internal bool End => remaining.IsEmpty;
+        internal ReadOnlySpan<byte> Take(int n)
+        {
+            if (n < 0 || n > remaining.Length) throw Invalid("Truncated typed executable payload.");
+            var taken = remaining[..n];
+            remaining = remaining[n..];
+            return taken;
+        }
+        internal byte Byte() => Take(1)[0];
+        internal uint U32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
+        internal int I32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
+        internal int Count(int limit, int minimum)
+        {
+            int n = I32();
+            if (n < 0 || n > limit || (long)n * minimum > remaining.Length)
+                throw Invalid("Invalid typed executable extent.");
+            return n;
+        }
+        internal (PrimitiveType Primitive, int Depth) Type(bool allowVoid, ref int cells)
+        {
+            var t = Take(25);
+            var primitive = (PrimitiveType)t[0];
+            uint modifiers = BinaryPrimitives.ReadUInt32LittleEndian(t[1..]);
+            uint depth = BinaryPrimitives.ReadUInt32LittleEndian(t[17..]);
+            if (depth > 128 || depth > cells ||
+                BinaryPrimitives.ReadUInt64LittleEndian(t[5..]) != 1 ||
+                BinaryPrimitives.ReadUInt32LittleEndian(t[13..]) != uint.MaxValue ||
+                BinaryPrimitives.ReadUInt32LittleEndian(t[21..]) != 0 ||
+                !PortableCallableTable.IsScalarSignatureType(primitive, modifiers, 1, allowVoid && depth == 0))
+                throw Invalid("Invalid typed entity entry.");
+            cells -= (int)depth;
+            return (primitive, (int)depth);
+        }
+    }
+}

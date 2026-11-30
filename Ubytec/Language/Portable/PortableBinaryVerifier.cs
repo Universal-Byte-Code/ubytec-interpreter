@@ -255,7 +255,8 @@ public static class PortableBinaryVerifier
             case PortableModuleSectionKind.TypedDesignationExecutable:
                 if (flags != PortableModuleSectionFlags.Critical)
                     throw new InvalidDataException("Typed designation executable must be critical.");
-                _ = PortableTypedBinary.DecodePayload(payload);
+                PortableTypedRawVerifier.Verify(payload);
+                _ = PortableTypedBinary.DecodePreflightedPayload(payload);
                 break;
 
             case PortableModuleSectionKind.IndexedExtensionBindings:

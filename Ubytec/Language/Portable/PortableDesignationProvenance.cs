@@ -56,6 +56,25 @@ internal static class PortableDesignationProvenance
                 function.ArgumentCount > function.Bindings.Count || function.Code.Count == 0)
                 throw new InvalidDataException("Invalid provenance binding or function extent.");
 
+        // Bound total declaration/type/path/table evidence even for in-memory
+        // plans. This prevents large unused tables and high fanout joins from
+        // bypassing the instruction-count limit.
+        long extent = 0, edges = 0;
+        foreach (var function in functions)
+        {
+            extent += 1L + function.Result.DesignationDepth +
+                function.Bindings.Sum(b => 1L + b.DesignationDepth);
+            extent += function.Lexical is { } layout
+                ? layout.Paths.Sum(path => (long)path.Count) : function.Code.Count;
+            foreach (var ins in function.Code)
+            {
+                extent += (ins.LiteralType?.DesignationDepth ?? 0) + (ins.Block?.Inputs?.Count ?? 0);
+                if (ins.Selection is { } table) edges += 1L + table.Cases.Count;
+                if (extent > PortableTypedFlow.MaxEvidenceCells || edges > PortableTypedFlow.MaxEvidenceCells)
+                    throw new InvalidDataException("Typed aggregate evidence limit.");
+            }
+        }
+
         var summaries = functions.Select(f => new PortableLoanSummary(
             Array.AsReadOnly(new PortableLoanAccess[f.ArgumentCount]), Array.Empty<int>())).ToArray();
         var callers = Enumerable.Range(0, functions.Count).Select(_ => new HashSet<int>()).ToArray();
@@ -136,6 +155,11 @@ internal static class PortableDesignationProvenance
             for (int i = 0; i < stack.Count; i++)
                 if ((!stack[i].IsValue) != (expected[i] is EntityType.Designation))
                     throw new InvalidDataException("Provenance category differs from operand type.");
+            // Charge every incoming edge, even when a fixed point is already
+            // reached; repeated high-fanout edges still compare entire states.
+            int comparisonCost = 1 + stack.Count + bindings.Length;
+            if (comparisonCost > budget) throw new InvalidDataException("Provenance comparison limit.");
+            budget -= comparisonCost;
             if (states.TryGetValue(pc, out var prior))
             {
                 // Initialization remains exact; only provenance widens.

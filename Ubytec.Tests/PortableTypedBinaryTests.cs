@@ -20,6 +20,7 @@ public sealed class PortableTypedBinaryTests
     {
         byte[] bytes = PortableTypedBinary.EncodePayload(Plan());
         var plan = PortableTypedBinary.DecodePayload(bytes);
+        PortableTypedRawVerifier.Verify(bytes);
         Assert.Equal(bytes, PortableTypedBinary.EncodePayload(plan));
         Assert.Equal(42L, PortableTypedReference.Run(plan.Functions, plan.Entry).Value!.Value.Bits);
     }
@@ -29,9 +30,42 @@ public sealed class PortableTypedBinaryTests
     {
         byte[] bytes = PortableTypedBinary.EncodePayload(Plan());
         for (int i = 0; i < bytes.Length; i++)
+        {
+            Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(bytes.AsSpan(0, i)));
             Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(bytes.AsSpan(0, i)));
+        }
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload([.. bytes, 0]));
         bytes[0] = 255;
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(bytes));
+    }
+
+    [Fact]
+    public void StructuralPreflightRejectsCorruptTypeAndInstructionIndex()
+    {
+        byte[] bytes = PortableTypedBinary.EncodePayload(Plan());
+        // Header 12, argument/binding counts 8, three 25-byte type entries.
+        // Code count at 95, first instruction tag at 99.
+        byte[] invalidType = (byte[])bytes.Clone();
+        invalidType[20 + 21] = 1;
+        Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalidType));
+        byte[] invalidTag = (byte[])bytes.Clone();
+        invalidTag[99] = 255;
+        Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalidTag));
+        byte[] invalidIndex = (byte[])bytes.Clone();
+        // PUSH is tag + 25 type bytes + 8 bits; INIT follows.
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(invalidIndex.AsSpan(134), int.MaxValue);
+        Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalidIndex));
+    }
+
+    [Fact]
+    public void StructuralValidityDoesNotGrantSemanticAdmission()
+    {
+        byte[] bytes = PortableTypedBinary.EncodePayload(Plan());
+        // Replace final RETURN tag with a NOP, leaving all framing intact.
+        // End of instruction stream precedes owners (8), iterations (4),
+        // and eight root-only path depth bytes.
+        bytes[bytes.Length - 21] = 0;
+        PortableTypedRawVerifier.Verify(bytes);
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(bytes));
     }
 
