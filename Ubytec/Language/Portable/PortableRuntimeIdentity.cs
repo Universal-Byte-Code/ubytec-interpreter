@@ -227,7 +227,7 @@ public sealed class PortableRuntimeIdentity
             throw new InvalidOperationException("Scope is not live.");
         var active = context.Stack.FirstOrDefault(activation => activation.Id == scope.Activation)
             ?? throw new InvalidOperationException("Activation is not live.");
-        if (bindingIndex >= Instance(active.Instance).BindingCounts[active.Function])
+        if (bindingIndex >= Instance(active.Instance).BindingCounts[checked((int)active.Function)])
             throw new ArgumentOutOfRangeException(nameof(bindingIndex));
         return new(scope, bindingIndex);
     }
@@ -342,7 +342,7 @@ public sealed class PortableRuntimeIdentity
             ?? throw new InvalidOperationException("Activation is not live.");
         if (Instance(active.Instance).ManagedSource)
             throw new InvalidOperationException("Managed source binding requires a dynamic scope identity.");
-        if (bindingIndex >= Instance(active.Instance).BindingCounts[active.Function])
+        if (bindingIndex >= Instance(active.Instance).BindingCounts[checked((int)active.Function)])
             throw new ArgumentOutOfRangeException(nameof(bindingIndex));
         return new PortableBindingInstanceId(id, bindingIndex);
     }

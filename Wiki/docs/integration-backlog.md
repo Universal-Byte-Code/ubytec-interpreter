@@ -243,3 +243,5 @@ and isolation (46291603101). Broader profile gaps above remain open.
 ### Compiler resource ownership
 
 - Windows CI intermittent native allocation exhaustion: corrected metadata allocation count/size, shared finalizable owner and grammar reuse; added regression tests. Full Windows CI verification and allocation profiling remain required.
+
+- Confidential observation snapshots now retain public order and AES-256-GCM ciphertext rather than full secret event objects. A fresh per-snapshot key and ordinal nonces authenticate the public order (session/event identity, sequence, logical time, visibility and dependencies); exact grants decrypt on demand, retirement invalidates all reads. This is process-local only: the trusted live ledger, scalar trace and normalized replay snapshot still contain plaintext, and authorized reads materialize managed objects. Persistent key management, live ledger encryption and guest authority transport remain pending.
