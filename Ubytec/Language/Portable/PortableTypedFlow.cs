@@ -17,7 +17,8 @@ internal sealed record PortableTypedInstruction(PortableTypedOperation Operation
 
 internal sealed record PortableTypedFunction(
     IReadOnlyList<PortableEntityTypeEntry> Bindings, int ArgumentCount,
-    PortableEntityTypeEntry Result, IReadOnlyList<PortableTypedInstruction> Code);
+    PortableEntityTypeEntry Result, IReadOnlyList<PortableTypedInstruction> Code,
+    PortableTypedLexicalLayout? Lexical = null);
 
 // Type evidence only. In particular a designator type does not attest its
 // referent's lifetime, initialization, provenance, or read/write authority.

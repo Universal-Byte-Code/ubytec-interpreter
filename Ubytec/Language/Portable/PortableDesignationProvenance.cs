@@ -4,9 +4,9 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Conservative root-activation provenance admission for the
-/// normalized typed instruction model. No nested lexical lifetime is admitted
-/// here. Loan origins describe explicit arguments, not bearer permissions.
+/// <summary>Conservative lexical provenance admission for the normalized typed
+/// instruction model. Local origins are templates valid only within the
+/// current instance of their owning region. Loan origins are not permissions.
 /// The executor must independently check dynamic identities and rights.
 /// </summary>
 internal static class PortableDesignationProvenance
@@ -51,6 +51,7 @@ internal static class PortableDesignationProvenance
         IReadOnlyDictionary<int, IReadOnlyList<EntityType>> types, int maxStack)
     {
         var function = functions[index];
+        var lexical = new PortableTypedLexicalTopology(function);
         var states = new Dictionary<int, State>();
         var frontier = new Queue<int>();
         int budget = PortableTypedFlow.MaxEvidenceCells;
@@ -58,8 +59,26 @@ internal static class PortableDesignationProvenance
         for (int i = 0; i < function.ArgumentCount; i++)
             initial[i] = function.Bindings[i].IsDesignation ? new OriginSet(new(Kind.Loan, i)) : OriginSet.Value;
 
-        void Reach(int pc, List<OriginSet> stack, OriginSet?[] bindings)
+        void Reach(int pc, List<OriginSet> stack, OriginSet?[] bindings, int? predecessor = null)
         {
+            if (predecessor is int from && lexical.HasNestedRegions)
+            {
+                var retired = lexical.RetiredRegions(from, pc);
+                if (retired.Count != 0)
+                {
+                    // Never reinterpret an old template origin as a new
+                    // individual on iteration reentry. First remove all
+                    // retiring cells, then inspect only surviving operands.
+                    bindings = (OriginSet?[])bindings.Clone();
+                    bool IsRetired(Origin origin) => origin.Kind == Kind.Local &&
+                        retired.Contains(lexical.Owner(origin.Index));
+                    for (int i = 0; i < bindings.Length; i++)
+                        if (retired.Contains(lexical.Owner(i))) bindings[i] = null;
+                    if (stack.Any(x => x.Items.Any(IsRetired)) ||
+                        bindings.Any(x => x is not null && x.Items.Any(IsRetired)))
+                        throw new InvalidDataException("Designation survives retirement of its lexical individual.");
+                }
+            }
             if (!types.TryGetValue(pc, out var expected) || expected.Count != stack.Count)
                 throw new InvalidDataException("Provenance differs from typed control flow.");
             for (int i = 0; i < stack.Count; i++)
@@ -113,8 +132,8 @@ internal static class PortableDesignationProvenance
                 stack.RemoveAt(stack.Count - 1);
                 return value;
             }
-            OriginSet RequireLocal(int binding) => cells[binding] ??
-                throw new InvalidDataException("Binding is not definitely initialized.");
+            OriginSet RequireLocal(int binding) => lexical.IsActive(pc, binding) && cells[binding] is { } content
+                ? content : throw new InvalidDataException("Binding is not live and definitely initialized.");
             void RequireDirect(OriginSet origins)
             {
                 foreach (var origin in origins.Items)
@@ -152,8 +171,8 @@ internal static class PortableDesignationProvenance
                 case PortableTypedOperation.Initialize:
                 {
                     var value = Pop();
-                    if (cells[ins.Argument] is not null)
-                        throw new InvalidDataException("Repeated root binding initialization.");
+                    if (!lexical.IsActive(pc, ins.Argument) || cells[ins.Argument] is not null)
+                        throw new InvalidDataException("Inactive or repeated lexical binding initialization.");
                     if (!value.IsValue) RequireDirect(value);
                     cells[ins.Argument] = value;
                     break;
@@ -219,9 +238,9 @@ internal static class PortableDesignationProvenance
                     break;
                 }
                 case PortableTypedOperation.BranchFalse:
-                    _ = Pop(); Reach(ins.Argument, stack, cells); break;
+                    _ = Pop(); Reach(ins.Argument, stack, cells, pc); break;
                 case PortableTypedOperation.Jump:
-                    Reach(ins.Argument, stack, cells); continue;
+                    Reach(ins.Argument, stack, cells, pc); continue;
                 case PortableTypedOperation.Return:
                     if (function.Result.IsDesignation && Pop().Items.Any(x => x.Kind != Kind.Loan))
                         throw new InvalidDataException("Return cannot escape an activation-owned or unproven designation.");
@@ -229,7 +248,7 @@ internal static class PortableDesignationProvenance
                 case PortableTypedOperation.Trap: continue;
                 default: throw new InvalidDataException("Unsupported provenance transition.");
             }
-            Reach(pc + 1, stack, cells);
+            Reach(pc + 1, stack, cells, pc);
         }
     }
 }
