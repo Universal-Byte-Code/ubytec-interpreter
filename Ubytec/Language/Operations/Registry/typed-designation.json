@@ -1,0 +1,48 @@
+{
+  "registryAuthority": "Universal-Byte-Code",
+  "registryVersion": 1,
+  "authority": "Universal-Byte-Code",
+  "namespace": "typed-designation",
+  "version": "0.1.0",
+  "binding": "relocatable",
+  "groups": [
+    {
+      "escapeDepth": 1,
+      "group": 0,
+      "opcodes": [
+        {
+          "mnemonic": "DESIGNATE",
+          "opcode": 0
+        },
+        {
+          "mnemonic": "STORE_RESULT",
+          "opcode": 1
+        },
+        {
+          "mnemonic": "INITIALIZE",
+          "opcode": 2
+        },
+        {
+          "mnemonic": "IDENTITY_EQ",
+          "opcode": 3
+        },
+        {
+          "mnemonic": "IDENTITY_NEQ",
+          "opcode": 4
+        },
+        {
+          "mnemonic": "BRANCH_FALSE",
+          "opcode": 5
+        },
+        {
+          "mnemonic": "JUMP",
+          "opcode": 6
+        },
+        {
+          "mnemonic": "POWER",
+          "opcode": 7
+        }
+      ]
+    }
+  ]
+}

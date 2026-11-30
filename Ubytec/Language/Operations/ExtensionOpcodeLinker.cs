@@ -250,15 +250,19 @@ public static class ExtensionOpcodeLinker
             foreach (var element in item.EnumerateArray()) RejectDuplicates(element);
     }
 
-    internal static ExtensionOpcodeLink BuiltInLink()
+    internal static ExtensionOpcodeLink BuiltInLink() =>
+        Link(ReadResource("Ubytec.ISA.opcodes.json"), [ReadResource("Ubytec.ISA.extended-stack.json")]);
+
+    // Separate host-selected link context: the experimental typed package
+    // is not admitted into the existing scalar source factory.
+    internal static ExtensionOpcodeLink TypedDesignationLink() =>
+        Link(ReadResource("Ubytec.ISA.opcodes.json"), [ReadResource("Ubytec.ISA.typed-designation.json")]);
+
+    private static string ReadResource(string name)
     {
-        static string Read(string name)
-        {
             using var stream = typeof(ExtensionOpcodeLinker).Assembly.GetManifestResourceStream(name)
                 ?? throw new InvalidOperationException($"Missing embedded ISA resource '{name}'.");
             using var reader = new StreamReader(stream);
             return reader.ReadToEnd();
-        }
-        return Link(Read("Ubytec.ISA.opcodes.json"), [Read("Ubytec.ISA.extended-stack.json")]);
     }
 }

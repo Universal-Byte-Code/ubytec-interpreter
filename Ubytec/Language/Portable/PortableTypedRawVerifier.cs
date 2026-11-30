@@ -1,10 +1,12 @@
 using System.Buffers.Binary;
 using Ubytec.Language.Operations;
+using Ubytec.Language.Operations.Extended;
+using Op = Ubytec.Language.Portable.PortableTypedOperation;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Independent structural preflight of typed section v2. Does not
+/// <summary>Independent structural preflight of typed section v3. Does not
 /// instantiate instructions, types, paths or normalized executable plans.
 /// Semantic admission still uses the shared typed flow/provenance verifier.
 /// </summary>
@@ -20,7 +22,7 @@ internal static class PortableTypedRawVerifier
     {
         if (bytes.Length > MaxBytes) throw Invalid("Typed payload size limit.");
         var scan = new Cursor(bytes);
-        if (scan.U32() != 2) throw Invalid("Unknown typed executable version.");
+        if (scan.U32() != 3) throw Invalid("Unknown typed executable version.");
         int entry = scan.I32();
         int functions = scan.Count(MaxInstructions, 22);
         Index(entry, functions);
@@ -57,44 +59,40 @@ internal static class PortableTypedRawVerifier
             codeLeft -= length;
             for (int pc = 0; pc < length; pc++)
             {
-                byte tag = scan.Byte();
-                switch (tag)
+                var (operation, opcode) = PortableTypedOpcodeCatalog.Resolve(scan.Identity());
+                switch (operation)
                 {
-                    case 0: case 3: case 4: case 5: case 9: case 10:
-                    case 14: case 15: case 16:
+                    case Op.Nop: case Op.Evaluate: case Op.Store: case Op.StoreResult: case Op.IdentityEqual: case Op.IdentityNotEqual:
+                    case Op.Return: case Op.Trap: case Op.Power:
                         break;
-                    case 1:
+                    case Op.Push:
                         var type = TypeReference(ref scan, table, used, false, ref cellsLeft);
                         if (type.Depth != 0) throw Invalid("Invalid typed literal type.");
                         _ = scan.Take(8);
                         break;
-                    case 2:
+                    case Op.Designate:
                         Index(scan.I32(), bindings); break;
-                    case 6:
+                    case Op.Initialize:
                         int binding = scan.I32();
                         Index(binding, bindings);
                         if (binding < args) throw Invalid("Cannot initialize argument binding.");
                         break;
-                    case 7:
-                        byte stack = scan.Byte();
-                        int index = scan.I32();
-                        if (!CoreInstruction.IsStack(stack) || index < 0 ||
-                            stack is not (0x18 or 0x1D or 0x1E) && index != 0)
-                            throw Invalid("Invalid typed stack operation.");
+                    case Op.Stack:
+                        if (PortableTypedOpcodeCatalog.HasStackIndex(opcode) && scan.I32() < 0)
+                            throw Invalid("Invalid typed stack index.");
                         break;
-                    case 8:
-                        if (!RuntimeCellOperand.IsScalar(scan.Byte())) throw Invalid("Invalid typed scalar operation.");
+                    case Op.Scalar:
                         break;
-                    case 11:
+                    case Op.Call:
                         Index(scan.I32(), functions); break;
-                    case 12:
+                    case Op.BranchFalse:
                         Index(scan.I32(), length); break;
-                    case 13:
+                    case Op.Jump:
                         Index(scan.I32(), length);
                         int header = scan.I32();
                         if (header < -1 || header >= pc) throw Invalid("Invalid typed BLOCK completion header.");
                         break;
-                    case 17:
+                    case Op.Select:
                         Index(scan.I32(), length);
                         int cases = scan.Count(MaxInstructions, 12);
                         Charge(ref edgesLeft, cases + 1);
@@ -104,7 +102,7 @@ internal static class PortableTypedRawVerifier
                             Index(scan.I32(), length);
                         }
                         break;
-                    case 18:
+                    case Op.EnterBlock:
                         int inputs = scan.I32();
                         if (inputs < -1 || inputs > MaxBindings) throw Invalid("Invalid typed BLOCK input count.");
                         Charge(ref cellsLeft, Math.Max(inputs, 0));
@@ -144,6 +142,9 @@ internal static class PortableTypedRawVerifier
                 }
             }
         }
+        var trusted = PortableTypedOpcodeCatalog.LinkBinding;
+        if (scan.I32() != trusted.Length || !scan.Take(trusted.Length).SequenceEqual(trusted))
+            throw Invalid("Typed extension binding differs from trusted link.");
         if (!scan.End) throw Invalid("Trailing typed executable payload.");
         for (int i = 0; i < typeCount; i++)
             if ((used[i / 8] & (1 << (i % 8))) == 0) throw Invalid("Unused typed type table entry.");
@@ -201,6 +202,18 @@ internal static class PortableTypedRawVerifier
             return taken;
         }
         internal byte Byte() => Take(1)[0];
+        internal OpcodeId Identity()
+        {
+            int depth = 0;
+            byte value;
+            while ((value = Byte()) == 255)
+                if (++depth > ExtendedOpcodeFactory.MAX_SUPPORTED_ESCAPE_DEPTH)
+                    throw Invalid("Typed opcode depth limit.");
+            if (depth == 0) return OpcodeId.Core(value);
+            byte operation = Byte();
+            if (operation == 255) throw Invalid("Reserved typed opcode byte.");
+            return new(depth, value, operation);
+        }
         internal uint U32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
         internal int I32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
         internal int Count(int limit, int minimum)

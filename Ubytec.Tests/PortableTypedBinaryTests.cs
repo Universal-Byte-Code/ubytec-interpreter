@@ -50,11 +50,11 @@ public sealed class PortableTypedBinaryTests
         invalidType[16 + 21] = 1;
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalidType));
         byte[] invalidTag = (byte[])bytes.Clone();
-        invalidTag[90] = 255;
+        invalidTag[90] = 0xFE;
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalidTag));
         byte[] invalidIndex = (byte[])bytes.Clone();
         // PUSH is tag + 4 type-index bytes + 8 bits; INIT follows.
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(invalidIndex.AsSpan(104), int.MaxValue);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(invalidIndex.AsSpan(106), int.MaxValue);
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalidIndex));
     }
 
@@ -74,7 +74,7 @@ public sealed class PortableTypedBinaryTests
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(badIndex.AsSpan(74), 2);
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(badIndex));
         var oldVersion = (byte[])bytes.Clone();
-        oldVersion[0] = 1;
+        oldVersion[0] = 2;
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(oldVersion));
     }
 
@@ -85,9 +85,26 @@ public sealed class PortableTypedBinaryTests
         // Replace final RETURN tag with a NOP, leaving all framing intact.
         // End of instruction stream precedes owners (8), iterations (4),
         // and eight root-only path depth bytes.
-        bytes[bytes.Length - 21] = 0;
+        bytes[bytes.Length - 21 - 4 - PortableTypedOpcodeCatalog.LinkBinding.Length] = 0x01;
         PortableTypedRawVerifier.Verify(bytes);
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(bytes));
+    }
+
+    [Fact]
+    public void UsesCoreIdentitiesAndHostSelectedRelocatableExtension()
+    {
+        byte[] bytes = PortableTypedBinary.EncodePayload(Plan());
+        Assert.Equal((byte)0x11, bytes[90]);
+        Assert.Equal(new byte[] { 0xFF, 0xF0, 2 }, bytes.AsSpan(103, 3).ToArray());
+        Assert.Equal(new byte[] { 0x50 }, PortableTypedOpcodeCatalog.Identity(Op.Evaluate).Encode());
+        Assert.Equal(new byte[] { 0x20 }, PortableTypedOpcodeCatalog.Identity(Op.Scalar, 0x20).Encode());
+        Assert.Equal(new byte[] { 0x13 }, PortableTypedOpcodeCatalog.Identity(Op.Stack, 0x13).Encode());
+        var forged = (byte[])bytes.Clone();
+        forged[^1] ^= 1;
+        Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(forged));
+        var foreign = (byte[])bytes.Clone();
+        foreign[104] = 0xF1;
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(foreign));
     }
 
     [Fact]

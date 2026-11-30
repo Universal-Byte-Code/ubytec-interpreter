@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using Ubytec.Language.Operations;
+using Ubytec.Language.Operations.Extended;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using Op = Ubytec.Language.Portable.PortableTypedOperation;
 
@@ -11,17 +12,9 @@ internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<Portable
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 2;
+    internal const uint Version = 3;
     private const int Max = PortableTypedFlow.MaxInstructions;
     private const int MaxBytes = 16 * 1024 * 1024;
-    // Stable section-local tags, NOT registry opcode assignments or enum casts.
-    private static readonly Op[] Tags =
-    [
-        Op.Nop, Op.Push, Op.Designate, Op.Evaluate, Op.Store, Op.StoreResult,
-        Op.Initialize, Op.Stack, Op.Scalar, Op.IdentityEqual, Op.IdentityNotEqual,
-        Op.Call, Op.BranchFalse, Op.Jump, Op.Return, Op.Trap, Op.Power, Op.Select, Op.EnterBlock
-    ];
-
     internal static byte[] EncodeModule(ReadOnlySpan<byte> astOnlyModule, PortableTypedBinaryPlan plan)
     {
         var image = PortableModuleFormat.Decode(astOnlyModule);
@@ -83,9 +76,7 @@ internal static class PortableTypedBinary
             writer.Write(f.Code.Count);
             foreach (var ins in f.Code)
             {
-                int tag = Array.IndexOf(Tags, ins.Operation);
-                if (tag < 0) throw new InvalidDataException("Unknown typed operation.");
-                writer.Write((byte)tag);
+                writer.Write(PortableTypedOpcodeCatalog.Identity(ins.Operation, ins.Opcode).Encode());
                 switch (ins.Operation)
                 {
                     case Op.Push:
@@ -95,8 +86,8 @@ internal static class PortableTypedBinary
                     case Op.Jump:
                         writer.Write(ins.Argument); writer.Write(ins.CompleteBlock ?? -1); break;
                     case Op.Stack:
-                        writer.Write(ins.Opcode); writer.Write(ins.Argument); break;
-                    case Op.Scalar: writer.Write(ins.Opcode); break;
+                        if (PortableTypedOpcodeCatalog.HasStackIndex(ins.Opcode)) writer.Write(ins.Argument);
+                        break;
                     case Op.Select:
                         var table = ins.Selection!;
                         writer.Write(table.Fallback); writer.Write(table.Cases.Count);
@@ -129,6 +120,8 @@ internal static class PortableTypedBinary
                 Check();
             }
         }
+        writer.Write(PortableTypedOpcodeCatalog.LinkBinding.Length);
+        writer.Write(PortableTypedOpcodeCatalog.LinkBinding);
         Check();
         byte[] payload = stream.ToArray();
         PortableTypedRawVerifier.Verify(payload);
@@ -168,16 +161,14 @@ internal static class PortableTypedBinary
             var code = new PortableTypedInstruction[length];
             for (int pc = 0; pc < length; pc++)
             {
-                byte tag = read.Byte();
-                if (tag >= Tags.Length) throw new InvalidDataException("Unknown typed operation tag.");
-                var op = Tags[tag];
+                var (op, opcode) = PortableTypedOpcodeCatalog.Resolve(read.Identity());
                 code[pc] = op switch
                 {
                     Op.Push => new(op, LiteralType: read.TypeIndex(table, usedTypes), LiteralBits: read.U64()),
                     Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse => new(op, read.I32()),
                     Op.Jump => new(op, read.I32(), CompleteBlock: read.Optional()),
-                    Op.Stack => ReadStack(ref read),
-                    Op.Scalar => new(op, Opcode: read.Byte()),
+                    Op.Stack => new(op, PortableTypedOpcodeCatalog.HasStackIndex(opcode) ? read.I32() : 0, opcode),
+                    Op.Scalar => new(op, Opcode: opcode),
                     Op.Select => new(op, Selection: ReadSelection(ref read)),
                     Op.EnterBlock => new(op, Block: ReadBlock(ref read)),
                     _ => new(op)
@@ -208,17 +199,12 @@ internal static class PortableTypedBinary
                 new PortableTypedLexicalLayout(Array.AsReadOnly(paths),
                     Array.AsReadOnly(owners), Array.AsReadOnly(iterations)));
         }
+        read.RequireLinkBinding();
         if (!read.End) throw new InvalidDataException("Trailing typed executable payload.");
         if (usedTypes.Any(used => !used)) throw new InvalidDataException("Unused typed type table entry.");
         var plan = new PortableTypedBinaryPlan(entry, Array.AsReadOnly(functions));
         Verify(plan);
         return plan;
-    }
-
-    private static PortableTypedInstruction ReadStack(ref Reader read)
-    {
-        byte opcode = read.Byte();
-        return new(Op.Stack, read.I32(), opcode);
     }
 
     private static RuntimeSelection ReadSelection(ref Reader read)
@@ -255,6 +241,25 @@ internal static class PortableTypedBinary
             return value;
         }
         internal byte Byte() => Take(1)[0];
+        internal OpcodeId Identity()
+        {
+            byte first = Byte();
+            if (first != OpcodeId.ESCAPE) return OpcodeId.Core(first);
+            int depth = 1;
+            byte group;
+            while ((group = Byte()) == OpcodeId.ESCAPE)
+                if (++depth > ExtendedOpcodeFactory.MAX_SUPPORTED_ESCAPE_DEPTH)
+                    throw new InvalidDataException("Typed opcode depth limit.");
+            byte opcode = Byte();
+            if (opcode == OpcodeId.ESCAPE) throw new InvalidDataException("Reserved typed opcode byte.");
+            return new(depth, group, opcode);
+        }
+        internal void RequireLinkBinding()
+        {
+            var trusted = PortableTypedOpcodeCatalog.LinkBinding;
+            if (I32() != trusted.Length || !Take(trusted.Length).SequenceEqual(trusted))
+                throw new InvalidDataException("Typed extension binding differs from trusted link.");
+        }
         internal int I32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
         internal uint U32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
         internal ulong U64() => BinaryPrimitives.ReadUInt64LittleEndian(Take(8));

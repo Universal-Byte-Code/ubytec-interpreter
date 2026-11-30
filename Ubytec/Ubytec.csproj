@@ -10,6 +10,7 @@
   <ItemGroup>
     <EmbeddedResource Include="Language/Operations/Registry/opcodes.json" LogicalName="Ubytec.ISA.opcodes.json" />
     <EmbeddedResource Include="Language/Operations/Registry/extended-stack.json" LogicalName="Ubytec.ISA.extended-stack.json" />
+    <EmbeddedResource Include="Language/Operations/Registry/typed-designation.json" LogicalName="Ubytec.ISA.typed-designation.json" />
     <EmbeddedResource Include="Language/Grammar/ubytec.tmLanguage.json" LogicalName="Ubytec.Language.Grammar.ubytec.tmLanguage.json" />
     <EmbeddedResource Include="../corpus/libft/arena.ubc" LogicalName="Ubytec.Runtime.arena.ubc" />
     <PackageReference Include="NJsonSchema" Version="11.1.0" />
