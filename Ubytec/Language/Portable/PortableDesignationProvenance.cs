@@ -249,6 +249,9 @@ internal static class PortableDesignationProvenance
             {
                 case PortableTypedOperation.Nop:
                 case PortableTypedOperation.EnterBlock: break;
+                case PortableTypedOperation.CreateDesignation:
+                    if (!Pop().IsValue) throw new InvalidDataException("Creation requires ordinary initial content.");
+                    stack.Add(new OriginSet(new(Kind.Medium, 0))); break;
                 case PortableTypedOperation.RetireDesignation:
                 case PortableTypedOperation.SendDesignation:
                 {

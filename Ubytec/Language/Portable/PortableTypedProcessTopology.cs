@@ -102,6 +102,8 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                                 throw new InvalidDataException("Process has no declared shared resource authority.");
                             break;
                         }
+                        case Op.CreateDesignation:
+                            throw new InvalidDataException("Dynamic creation authority is not yet a portable process topology contract.");
                         case Op.RetireDesignation:
                             // Identity-specific authority is checked on the actual
                             // operand at commit, not inferred from its type.

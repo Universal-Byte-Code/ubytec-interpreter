@@ -93,8 +93,8 @@ internal static class PortableTypedRawVerifier
                         break;
                     case Op.Scalar:
                         break;
-                    case Op.SharedDesignate: case Op.SendDesignation: case Op.ReceiveDesignation: case Op.RetireDesignation:
-                        if (operation != Op.RetireDesignation)
+                    case Op.SharedDesignate: case Op.SendDesignation: case Op.ReceiveDesignation: case Op.RetireDesignation: case Op.CreateDesignation:
+                        if (operation is not (Op.RetireDesignation or Op.CreateDesignation))
                             Index(scan.I32(), operation == Op.SharedDesignate ? 1024 : 128);
                         var designation = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
                         if (designation.Primitive != PrimitiveType.UInt64 || designation.Depth != 1)

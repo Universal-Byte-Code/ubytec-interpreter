@@ -9,15 +9,27 @@ internal static class PortableTypedMediumAdmission
         IReadOnlyList<PortableTypedPipeGrant> pipes)
     {
         if (media.Count > 128 || media.Sum(m => (long)m.InitialValues.Count) > 1024 ||
-            media.Sum(m => (long)m.Grants.Count) > 131072)
+            media.Sum(m => (long)m.Grants.Count) > 131072 ||
+            media.Sum(m => (long)(m.Creations?.Count ?? 0)) > 16384)
             throw new InvalidDataException("Aggregate common-medium admission limit.");
         var slots = new HashSet<(int Context, int Slot)>();
+        var creators = new HashSet<(int Context, Guid Binder)>();
         var binders = new Dictionary<(int Context, Guid Binder), int>();
         const PortableSharedRights all = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic | PortableSharedRights.Retire;
         for (int index = 0; index < media.Count; index++)
         {
             var medium = media[index];
-            if (medium.InitialValues.Count == 0) throw new InvalidDataException("Empty admitted common medium.");
+            if (medium.InitialValues.Count == 0 && (medium.Creations?.Count ?? 0) == 0)
+                throw new InvalidDataException("Empty admitted common medium.");
+            foreach (var creation in medium.Creations ?? [])
+            {
+                var key = (creation.Context, creation.Binder);
+                if ((uint)creation.Context >= (uint)contexts || creation.Binder == Guid.Empty ||
+                    creation.Limit is < 1 or > 1024 || (creation.Rights & ~all) != 0 || !creators.Add(key) ||
+                    binders.TryGetValue(key, out int existing) && existing != index)
+                    throw new InvalidDataException("Invalid or conflicting creation authority.");
+                binders[key] = index;
+            }
             var locations = new HashSet<(int Context, int Location)>();
             foreach (var grant in medium.Grants)
             {

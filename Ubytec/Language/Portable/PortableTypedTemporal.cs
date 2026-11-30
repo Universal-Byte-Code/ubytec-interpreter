@@ -14,8 +14,9 @@ internal readonly record struct PortableTypedPipeGrant(int Source, int Destinati
 // of one admitted location; neither a slot nor a location is a guest value.
 internal readonly record struct PortableTypedSharedGrant(int Context, int Slot, int Location,
     PortableSharedRights Rights, Guid? DomainBinder = null);
+internal readonly record struct PortableTypedCreationGrant(int Context, Guid Binder, PortableSharedRights Rights, int Limit);
 internal sealed record PortableTypedCommonMedium(IReadOnlyList<ulong> InitialValues,
-    IReadOnlyList<PortableTypedSharedGrant> Grants);
+    IReadOnlyList<PortableTypedSharedGrant> Grants, IReadOnlyList<PortableTypedCreationGrant>? Creations = null);
 
 internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exception? Fault)
 {
@@ -201,7 +202,7 @@ internal static class PortableTypedTemporal
             throw new InvalidDataException("Ambiguous common-medium admission.");
         var admittedMedia = (media ?? (medium is null ? [] : new[] { medium })).Take(129)
             .Select(m => new PortableTypedCommonMedium(m.InitialValues.Take(1025).ToArray(),
-                m.Grants.Take(131073).ToArray())).ToArray();
+                m.Grants.Take(131073).ToArray(), m.Creations?.Take(16385).ToArray())).ToArray();
         PortableTypedMediumAdmission.Verify(admittedMedia, roots.Length, grants);
         var slots = Enumerable.Range(0, roots.Length)
             .Select(_ => new Dictionary<int, PortableTypedMediumSlot>()).ToArray();
@@ -210,9 +211,13 @@ internal static class PortableTypedTemporal
         var witnesses = admittedMedia.Select(_ => Guid.NewGuid()).ToArray();
         var bindings = new Dictionary<(int Context, Guid Binder), Guid>();
         for (int i = 0; i < admittedMedia.Length; i++)
+        {
             foreach (var grant in admittedMedia[i].Grants)
                 if (grant.DomainBinder is Guid binder)
                     bindings[(grant.Context, binder)] = witnesses[i];
+            foreach (var creation in admittedMedia[i].Creations ?? [])
+                bindings[(creation.Context, creation.Binder)] = witnesses[i];
+        }
         var peers = new PortableRuntimeContextId[roots.Length];
         int admittedContexts = 0;
         var summaries = PortableDesignationProvenance.InferModule(admitted, maxStack);
@@ -246,6 +251,8 @@ internal static class PortableTypedTemporal
                         if (grant.Rights != 0) coordinator.GrantShared(peers[grant.Context], location, grant.Rights);
                         slots[grant.Context].Add(grant.Slot, new(location, grant.DomainBinder, witnesses[i]));
                     }
+                    foreach (var creation in admittedMedium.Creations ?? [])
+                        coordinator.GrantTypedCreation(peers[creation.Context], witnesses[i], creation);
                 }
                 foreach (var grant in grants)
                 {
@@ -274,7 +281,7 @@ internal static class PortableTypedTemporal
         PrimitiveType PayloadType = PrimitiveType.UInt64);
     private sealed record Shared(PortableTypedOperation Operation, PortableSharedLocationId Location,
         ulong Operand, ulong Expected, PortableTypedOperation? Occurrence = null,
-        Operand? StoreResult = null);
+        Operand? StoreResult = null, EntityDomain.CommonMedium? CreationDomain = null);
     private sealed record Boundary(Exception? Error = null, int? Reentry = null, Pipe? Pipe = null,
         Shared? Shared = null);
 
@@ -286,6 +293,7 @@ internal static class PortableTypedTemporal
         private readonly RuntimeExecutionContext<Frame, Operand> execution = new();
         private RuntimeActivations<Frame> frames => execution.Frames;
         private readonly HashSet<Id> live = [];
+        private readonly HashSet<PortableMediumDesignation> createdDesignations = [];
         private EntityBindingStorage<Id, RuntimeCellValue>? bank;
         private EntityBindingStorage<Id, RuntimeCellValue> Storage =>
             bank ??= new(id => live.Contains(id) && coordinator.Identity.IsScopeLive(id.Scope),
@@ -294,6 +302,7 @@ internal static class PortableTypedTemporal
         private PortableSharedLocationId ResolveMedium(PortableMediumDesignation designation)
         {
             if (designation.Location.Session != coordinator.Session ||
+                !createdDesignations.Contains(designation) &&
                 !sharedSlots.Values.Any(s => s.Location == designation.Location &&
                     s.Medium == designation.Medium && s.DomainBinder == designation.Domain.Binder))
                 throw new InvalidDataException("Designation does not resolve in this admitted medium.");
@@ -352,6 +361,14 @@ internal static class PortableTypedTemporal
                                 throw new InvalidDataException("Common-medium binder is not admitted for this slot.");
                             stack.Add(new Operand.MediumDesignation(new(slot.Medium, slot.Location, domain)));
                             break;
+                        }
+                        case PortableTypedOperation.CreateDesignation:
+                        {
+                            var domain = (EntityDomain.CommonMedium)ins.LiteralType!.Domains!.Domain;
+                            ulong initial = RuntimeCellOperand.Scalar(Pop()).UnsignedBits;
+                            return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
+                                reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
+                                shared: new(ins.Operation, default, initial, 0, CreationDomain: domain));
                         }
                         case PortableTypedOperation.RetireDesignation:
                         {
@@ -563,7 +580,15 @@ internal static class PortableTypedTemporal
                         if (proposal.Metadata.Shared is { } shared)
                         {
                             proposal.Bindings?.Validate(Storage);
-                            if (shared.Operation == PortableTypedOperation.RetireDesignation)
+                            if (shared.Operation == PortableTypedOperation.CreateDesignation)
+                            {
+                                var created = coordinator.CommitTypedCreation(key, frame.Live, frame.Pc,
+                                    shared.CreationDomain!, shared.Operand);
+                                createdDesignations.Add(created);
+                                proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                                frame.AppendStack(new Operand.MediumDesignation(created));
+                            }
+                            else if (shared.Operation == PortableTypedOperation.RetireDesignation)
                             {
                                 coordinator.CommitTypedRetirement(key, frame.Live, frame.Pc, shared.Location);
                                 proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));

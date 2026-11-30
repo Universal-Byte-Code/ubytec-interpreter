@@ -3,7 +3,7 @@
   "registryVersion": 1,
   "authority": "Universal-Byte-Code",
   "namespace": "typed-temporal",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "binding": "relocatable",
   "groups": [
     {
@@ -53,6 +53,10 @@
         {
           "mnemonic": "RETIRE_DESIGNATION",
           "opcode": 10
+        },
+        {
+          "mnemonic": "CREATE_DESIGNATION",
+          "opcode": 11
         }
       ]
     }

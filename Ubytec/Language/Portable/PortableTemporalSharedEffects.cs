@@ -42,6 +42,8 @@ public sealed partial class PortableTemporalCoordinator
     // The total allocation budget includes retired individuals.
     private readonly SortedDictionary<ulong, PortableRuntimeEventId> _retiredCells = new();
     private ulong _nextSharedLocation;
+    private sealed record CreationAuthority(Guid Medium, PortableSharedRights Rights, int Remaining);
+    private readonly Dictionary<(ulong Context, Guid Binder), CreationAuthority> _creationAuthorities = new();
     private readonly SortedDictionary<(ulong Source, ulong Destination), Channel> _channels = new();
     private sealed record DesignationMessage(PortableMediumDesignation Designation, PortableRuntimeEventId Send);
     private sealed class DesignationChannel(Guid medium, EntityDomain.CommonMedium source,
@@ -235,6 +237,44 @@ public sealed partial class PortableTemporalCoordinator
             throw new InvalidDataException("Typed common-medium authority not granted.", error);
         }
         return Publication.Events[^1].Effect!.Shared!;
+    }
+
+    internal void GrantTypedCreation(PortableRuntimeContextId context, Guid medium, PortableTypedCreationGrant grant)
+    {
+        RequireInitial();
+        const PortableSharedRights all = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic | PortableSharedRights.Retire;
+        if (context.Session != Session || !_live.Contains(context.Ordinal) || medium == Guid.Empty ||
+            grant.Binder == Guid.Empty || grant.Limit is < 1 or > 1024 || (grant.Rights & ~all) != 0 ||
+            !_creationAuthorities.TryAdd((context.Ordinal, grant.Binder), new(medium, grant.Rights, grant.Limit)))
+            throw new InvalidDataException("Invalid medium creation authority.");
+    }
+
+    internal PortableMediumDesignation CommitTypedCreation(PortableTurnKey key, PortableActivationId activation,
+        int pc, EntityDomain.CommonMedium domain, ulong initial)
+    {
+        RequireCommitTurn(key);
+        var authorityKey = (key.Context.Ordinal, domain.Binder);
+        if (activation.Context != key.Context || ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public ||
+            !_creationAuthorities.TryGetValue(authorityKey, out var authority) || authority.Remaining <= 0 ||
+            _nextSharedLocation >= (ulong)_maxLocations)
+            throw new InvalidDataException("Explicit creation authority and remaining lifetime capacity required.");
+        var site = Identity.CurrentTypedInstruction(activation, pc);
+        if (site.Opcode != Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.CreateDesignation).Encode()))
+            throw new InvalidDataException("Invalid creation instruction occurrence.");
+        Publication.RequireCapacity();
+        ulong ordinal = checked(_nextSharedLocation + 1);
+        var location = new PortableSharedLocationId(Session, ordinal);
+        var value = _resourceCipher.Seal(initial, PortableEventVisibility.Public, 1, ordinal, 0, 0);
+        var cell = new Cell(value, PortableEventVisibility.Public);
+        if (authority.Rights != 0) cell.Grants.Add(key.Context.Ordinal, authority.Rights);
+        var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+            PortableTemporalEffectKind.SharedCreate, Round, ordinal, [], Auxiliary: initial,
+            Typed: new(site.Activation, site)));
+        cell.Writer = evt.Id;
+        _cells.Add(ordinal, cell);
+        _nextSharedLocation = ordinal;
+        _creationAuthorities[authorityKey] = authority with { Remaining = authority.Remaining - 1 };
+        return new(authority.Medium, location, domain);
     }
 
     internal void CommitTypedRetirement(PortableTurnKey key, PortableActivationId activation, int pc,
@@ -478,6 +518,9 @@ public sealed partial class PortableTemporalCoordinator
                     ? JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants, c.Visibility })
                     : JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants }), secret);
             }
+            foreach (var pair in _creationAuthorities.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder))
+                rows.Add(JsonSerializer.Serialize(new { Creator = pair.Key.Context, pair.Key.Binder,
+                    Rights = (int)pair.Value.Rights, pair.Value.Remaining }), false);
             foreach (var pair in _retiredCells)
                 rows.Add(JsonSerializer.Serialize(new { Location = pair.Key, Retired = true,
                     Retirement = new[] { pair.Value.Context.Ordinal, pair.Value.Sequence } }), false);
@@ -522,6 +565,7 @@ public sealed partial class PortableTemporalCoordinator
         _resourceCipher.Dispose();
         _cells.Clear();
         _retiredCells.Clear();
+        _creationAuthorities.Clear();
         _channels.Clear();
         _designationChannels.Clear();
         _blocked.Clear();
