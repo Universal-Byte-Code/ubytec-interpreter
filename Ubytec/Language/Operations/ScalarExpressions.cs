@@ -265,7 +265,7 @@ internal static class ScalarExpressions
                     left = Node("index", null, start, left, index);
                     continue;
                 }
-                if (minimum <= 10 && left.Operator == "call" && HasDelegationSuffix())
+                if (minimum <= 10 && left.Operator is ("call" or "method-call") && HasDelegationSuffix())
                 {
                     cursor++;
                     var operands = new List<ScalarExpressionFragment> { left };

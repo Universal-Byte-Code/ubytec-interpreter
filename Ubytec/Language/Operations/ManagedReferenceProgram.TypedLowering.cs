@@ -234,21 +234,60 @@ internal sealed partial class ManagedReferenceProgram
         void Call(Plan target, IReadOnlyList<ScalarExpressionFragment>? arguments) =>
             EmitCall(target, CallArguments(arguments));
 
+        void BindDelegation(Plan target, int site,
+            IReadOnlyList<(string ParentName, string ChildName)> bindings)
+        {
+            if (delegationRequests is null || bindings.Count > PortableTypedFlow.MaxInstructions - delegationRequests.Count)
+                throw Invalid("Delegation requires explicit bounded host admission.");
+            foreach (var binding in bindings)
+                delegationRequests.Add(new(checked((int)plan.Runtime.FunctionIndex), site,
+                    binding.ParentName, checked((int)target.Runtime.FunctionIndex), binding.ChildName));
+        }
+
+        void EmitDynamicCall(ScalarExpressionFragment node, DynamicInvokeOperation dynamicInvoke,
+            IReadOnlyList<(string ParentName, string ChildName)>? bindings = null)
+        {
+            // Evaluate receiver, ordinal and arguments exactly once in
+            // source order. Every possible CALL gets its own policy edge.
+            Expression(node.Operands[0]);
+            Expression(node.Operands[1]);
+            var arguments = node.Operands.Skip(2).ToArray();
+            var requests = CallArguments(arguments, argumentOffset: 1);
+            if (arguments.Length != 0) Stack(0x1E, arguments.Length);
+            int dispatch = Emit(Op.Select);
+            int fallback = Emit(Op.Trap);
+            var targets = new List<(ulong Cell, int Target)>();
+            var joins = new List<int>();
+            foreach (var alternative in dynamicInvoke.Cases)
+            {
+                targets.Add(((ulong)alternative.Ordinal, code.Count));
+                int site = EmitCall(alternative.Target, requests);
+                if (bindings is not null) BindDelegation(alternative.Target, site, bindings);
+                joins.Add(Emit(Op.Jump));
+            }
+            foreach (int join in joins) Patch(join, code.Count);
+            code[dispatch] = code[dispatch] with
+            {
+                Selection = new RuntimeSelection(fallback, targets.AsReadOnly())
+            };
+        }
+
         void Expression(ScalarExpressionFragment node)
         {
             if (node.Operator == "delegate-call")
             {
                 if (delegationRequests is null)
                     throw Invalid("Delegation requires explicit host admission.");
-                var edge = DelegatedCall(plan, node);
-                if (edge.Bindings.Count > PortableTypedFlow.MaxInstructions - delegationRequests.Count)
-                    throw Invalid("Source capability delegation limit.");
-                int site = EmitCall(edge.Target, CallArguments(node.Operands[0].Operands));
-                // All bindings share one verified call occurrence; evaluate
-                // the ordinary arguments once, irrespective of binding count.
-                foreach (var binding in edge.Bindings)
-                    delegationRequests.Add(new(checked((int)plan.Runtime.FunctionIndex), site,
-                        binding.ParentName, checked((int)edge.Target.Runtime.FunctionIndex), binding.ChildName));
+                var edge = DelegatedCall(plan, node, Types(plan, pc).Infer);
+                var invocation = node.Operands[0];
+                if (edge.Dynamic is { } dispatch)
+                    EmitDynamicCall(invocation, dispatch, edge.Bindings);
+                else
+                {
+                    var target = edge.Target!;
+                    int site = EmitCall(target, CallArguments(invocation.Operands));
+                    BindDelegation(target, site, edge.Bindings);
+                }
                 return;
             }
             if (node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply")
@@ -274,30 +313,7 @@ internal sealed partial class ManagedReferenceProgram
             }
             if (DynamicInvoke(plan, node, Types(plan, pc).Infer) is { } dynamicInvoke)
             {
-                // Evaluate receiver, ordinal and arguments exactly once in
-                // source order. Move only the ordinal above the arguments.
-                Expression(node.Operands[0]);
-                Expression(node.Operands[1]);
-                var arguments = node.Operands.Skip(2).ToArray();
-                var requests = CallArguments(arguments, argumentOffset: 1);
-                if (arguments.Length != 0) Stack(0x1E, arguments.Length);
-                int dispatch = Emit(Op.Select);
-                int fallback = Emit(Op.Trap);
-                var targets = new List<(ulong Cell, int Target)>();
-                var joins = new List<int>();
-                foreach (var alternative in dynamicInvoke.Cases)
-                {
-                    targets.Add(((ulong)alternative.Ordinal, code.Count));
-                    // Every potential call has independently verified
-                    // ownership, effects, and explicit loan requests.
-                    EmitCall(alternative.Target, requests);
-                    joins.Add(Emit(Op.Jump));
-                }
-                foreach (int join in joins) Patch(join, code.Count);
-                code[dispatch] = code[dispatch] with
-                {
-                    Selection = new RuntimeSelection(fallback, targets.AsReadOnly())
-                };
+                EmitDynamicCall(node, dynamicInvoke);
                 return;
             }
             if (DynamicMember(plan, node, Types(plan, pc).Infer) is { } dynamicMember)

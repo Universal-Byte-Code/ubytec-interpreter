@@ -102,4 +102,16 @@ public class AuthorityExpressionSyntaxTests
             delegation.Operands.Skip(1).Select(n => n.Value).ToArray());
         Assert.All(delegation.Operands.Skip(1), n => Assert.Equal("authority", n.Operator));
     }
+
+    [Theory]
+    [InlineData("counter.Read()<borrowed=original>", "method-call")]
+    [InlineData("invoke(counter,0)<borrowed=original>", "call")]
+    public void DelegationRetainsTheUnderlyingInvocationKind(string source, string operation)
+    {
+        var node = Parse(source);
+        Assert.Equal("delegate-call", node.Operator);
+        Assert.Equal(operation, node.Operands[0].Operator);
+        Assert.Equal("borrowed", node.Operands[1].Value);
+        Assert.Equal("original", node.Operands[2].Value);
+    }
 }

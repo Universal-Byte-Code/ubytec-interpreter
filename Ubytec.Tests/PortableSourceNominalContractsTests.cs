@@ -1674,4 +1674,72 @@ public sealed class PortableSourceNominalContractsTests
             PortableTypedSourceContracts.CompileNominalOwned(source.Replace("<a=x,b=y>", "<a=x,a=y>"), "origin",
                 authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true));
     }
+
+    [Fact]
+    public void InstanceAndDynamicDelegationAdmitEveryExactAlternative()
+    {
+        const string source = """
+            module (name:"method-delegation",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                class Counter
+                {
+                    private field t_int64 Value
+                    public func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n)
+                    }
+                    public func First(t_int64 n) -> t_int64
+                    {
+                        capability borrowed loan t_int64
+                        return Observe(this.Value<borrowed>) + @n
+                    }
+                    public func Second(t_int64 n) -> t_int64
+                    {
+                        capability borrowed loan t_int64
+                        return Observe(this.Value<borrowed>) - @n
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    capability original loan t_int64
+                    t_int64 seed = 12
+                    t_int64 seen = Observe(seed<original>)
+                    t_Counter counter = new Counter(12)
+                    t_int64 count = 2
+                    t_int64 direct = counter.First(1)<borrowed=original>
+                    t_int64 indirect = invoke(counter,1,++count)<borrowed=original>
+                    return @seen + @direct + @indirect + @count
+                }
+            }
+            """;
+        var edges = new List<PortableNominalCapabilityDelegation>();
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read,
+            authorizeDelegation: edge => { edges.Add(edge); return true; });
+        Assert.Equal(3, edges.Count);
+        Assert.Equal(3, edges.Select(edge => (edge.Caller, edge.Pc)).Distinct().Count());
+        Assert.Equal(2, edges.Select(edge => edge.Callee).Distinct().Count());
+        Assert.Equal(37L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(37L, temporal.Results[0].Value!.Value.Bits);
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read,
+            authorizeDelegation: edge => edge.Callee == edges[0].Callee));
+        // Even a non-selected candidate must satisfy the declaration contract.
+        int second = source.IndexOf("public func Second", StringComparison.Ordinal);
+        string incompatible = source[..second] + source[second..].Replace(
+            "capability borrowed loan t_int64", "capability different loan t_int64")
+            .Replace("this.Value<borrowed>", "this.Value<different>");
+        Assert.NotEqual(source, incompatible);
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominalOwned(incompatible, "origin",
+                authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true));
+    }
 }

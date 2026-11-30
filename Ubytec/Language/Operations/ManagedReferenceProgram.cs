@@ -516,13 +516,18 @@ internal sealed partial class ManagedReferenceProgram
         return subject;
     }
 
-    private (Plan Target, IReadOnlyList<(string ParentName, string ChildName)> Bindings) DelegatedCall(
-        Plan plan, ScalarExpressionFragment node)
+    private (IReadOnlyList<(string ParentName, string ChildName)> Bindings, Plan? Target,
+        DynamicInvokeOperation? Dynamic) DelegatedCall(Plan plan, ScalarExpressionFragment node,
+        Func<ScalarExpressionFragment, EntityType> infer)
     {
         if (nominal is null || node.Operands.Length < 3 || node.Operands.Length % 2 == 0 ||
-            node.Operands[0] is not { Operator: "call", Value: { } function })
+            node.Operands[0] is not { Operator: "call" or "method-call", Value: { } function } invocation)
             throw Invalid("Delegation requires an owned nominal call and named capability bindings.");
-        var target = Find(function);
+        var dynamic = DynamicInvoke(plan, invocation, infer);
+        Plan? target = dynamic is null
+            ? InstanceMethod(invocation, infer) ?? Find(function) : null;
+        IReadOnlyList<Plan> targets = dynamic is null ? [target!] :
+            dynamic.Cases.Select(c => c.Target).ToArray();
         var bindings = new List<(string ParentName, string ChildName)>();
         var destinations = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 1; i < node.Operands.Length; i += 2)
@@ -530,14 +535,21 @@ internal sealed partial class ManagedReferenceProgram
             if (node.Operands[i] is not { Operator: "authority", Value: { } childName, Operands.Length: 0 } ||
                 node.Operands[i + 1] is not { Operator: "authority", Value: { } parentName, Operands.Length: 0 } ||
                 !plan.Capabilities.TryGetValue(parentName, out var parent) ||
-                !target.Capabilities.TryGetValue(childName, out var child) ||
-                parent.Kind != PortableNominalCapabilityKind.Loan || parent != child)
+                parent.Kind != PortableNominalCapabilityKind.Loan ||
+                targets.Any(t => !t.Capabilities.TryGetValue(childName, out var child) || parent != child))
                 throw Invalid("Delegation requires matching explicitly declared loan capabilities.");
             if (!destinations.Add(childName))
                 throw Invalid("Duplicate delegated destination capability.");
             bindings.Add((parentName, childName));
         }
-        return (target, bindings.AsReadOnly());
+        return (bindings.AsReadOnly(), target, dynamic);
+    }
+
+    private EntityType DelegatedResult(Plan plan, ScalarExpressionFragment node,
+        Func<ScalarExpressionFragment, EntityType> infer)
+    {
+        _ = DelegatedCall(plan, node, infer);
+        return infer(node.Operands[0]);
     }
 
     private EntityExpressionTypes Types(Plan plan, int pc) => new(
@@ -549,8 +561,7 @@ internal sealed partial class ManagedReferenceProgram
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation,
         special: (node, infer) => node.Operator == "delegate-call"
-            ? DelegatedCall(plan, node).Target.Runtime.Result is not null
-                ? infer(node.Operands[0]) : throw Invalid("Void delegated call cannot be used as a value.")
+            ? DelegatedResult(plan, node, infer)
             : node.Operator == "this" ? InstanceReceiver(plan)
             : node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply"
                 ? LoanSubject(node, infer)
