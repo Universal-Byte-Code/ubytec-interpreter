@@ -1021,6 +1021,49 @@ public sealed class PortableSelfHostedTemporalTests
         }
     }
 
+    [Fact]
+    public void NativeAuthorityDescriptorFramingMatchesManagedCodecAndRejectsTruncation()
+    {
+        var runtime = NativeRuntime.Value;
+        var subject = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 1);
+        var descriptor = new PortableNominalAuthorityDescriptor(
+            [new(0, 1, 0, "original", PortableNominalCapabilityKind.Loan, subject),
+             new(1, 2, 0, "borrowed", PortableNominalCapabilityKind.Loan, subject)],
+            [new(0, 3, "original", 1, "borrowed", PortableLoanAccess.Read)]);
+        byte[] bytes = descriptor.Encode();
+        nint input = Marshal.AllocHGlobal(bytes.Length + 1);
+        try
+        {
+            long Validate(byte[] candidate, int length)
+            {
+                Marshal.Copy(candidate, 0, input, candidate.Length);
+                string body = $"mov rax, {Address(input)}\npush rax\nmov rax, {length}\npush rax\n" +
+                    $"call {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalAuthorityValidateDescriptor"])}\nadd rsp, 16\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Validate(bytes, bytes.Length));
+            foreach (int length in new[] { 0, 11, 12, 24, 25, bytes.Length - 1 })
+                Assert.Equal(0L, Validate(bytes, length));
+            Assert.Equal(0L, Validate([.. bytes, 0], bytes.Length + 1));
+            byte[] bad = bytes.ToArray();
+            bad[0] = 1;
+            Assert.Equal(0L, Validate(bad, bad.Length));
+            bad = bytes.ToArray();
+            bad[26] = (byte)'9';
+            Assert.Equal(0L, Validate(bad, bad.Length));
+            bad = bytes.ToArray();
+            bad[^1] = 4;
+            Assert.Equal(0L, Validate(bad, bad.Length));
+            bad = bytes.ToArray();
+            int subjectOffset = 12 + 12 + 2 + "original".Length + 1 + 2;
+            bad[subjectOffset] = 2;
+            Assert.Equal(0L, Validate(bad, bad.Length));
+        }
+        finally { Marshal.FreeHGlobal(input); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
