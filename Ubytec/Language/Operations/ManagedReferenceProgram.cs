@@ -346,7 +346,7 @@ internal sealed partial class ManagedReferenceProgram
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation,
         special: (node, infer) => InstanceMethod(node, infer) is { } method
-            ? method.Runtime.Result ?? throw Invalid("Void instance method requires statement-call admission.")
+            ? method.Runtime.Result ?? throw Invalid("Void instance method cannot be used as a value.")
             : ElementSelector(plan, pc, node, infer) is { } selection
             ? new EntityType.Designation(selection.SelectedContract is { } child
                 ? new EntityType.Aggregate(child.Fingerprint)
@@ -559,6 +559,9 @@ internal sealed partial class ManagedReferenceProgram
                         _ = Initial(plan.Runtime.Bindings, index, declaration);
                     break;
                 }
+                case StackOperations.POP { Expression: { Operator: "method-call" } methodCall }:
+                    _ = InstanceMethod(methodCall, types.Infer);
+                    break;
                 case StackOperations.POP { Expression: { } expression } when ScalarExpressions.IsMutation(expression):
                     _ = types.Infer(expression);
                     break;

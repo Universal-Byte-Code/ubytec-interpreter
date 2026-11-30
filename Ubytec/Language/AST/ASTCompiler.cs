@@ -126,8 +126,8 @@ namespace Ubytec.Language.AST
                 if (namedMutation || !resolved && statementKeyword.StartsWith('(') || statementKeyword.StartsWith('@') || statementKeyword is "++" or "--" || statementKeyword.StartsWith("++") || statementKeyword.StartsWith("--"))
                 {
                     var expression = ScalarExpressions.Parse([.. currLine]);
-                    if (!ScalarExpressions.IsMutation(expression))
-                        throw new SyntaxException(0xBAD08C, "Only mutation expressions may be standalone statements.");
+                    if (!ScalarExpressions.IsMutation(expression) && expression.Operator != "method-call")
+                        throw new SyntaxException(0xBAD08C, "Only mutations and instance calls may be standalone expressions.");
                     opCodes.Add(new POP { Expression = expression });
                     continue;
                 }

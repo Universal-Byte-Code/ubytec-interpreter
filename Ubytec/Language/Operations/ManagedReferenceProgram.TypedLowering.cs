@@ -347,7 +347,13 @@ internal sealed partial class ManagedReferenceProgram
                     else PushValue(site.Payload.Initial!);
                     break;
                 case CoreInstructionKind.Discard:
-                    if (expression is not null) Expression(expression);
+                    if (expression is not null)
+                    {
+                        var method = InstanceMethod(expression, Types(plan, pc).Infer);
+                        Expression(expression);
+                        // A void invocation has no result cell to discard.
+                        if (method is not null && method.Runtime.Result is null) break;
+                    }
                     Stack(0x12); break;
                 case CoreInstructionKind.Load:
                     Expression(expression!); Emit(Op.Evaluate); break;

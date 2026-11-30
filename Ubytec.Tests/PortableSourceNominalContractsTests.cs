@@ -455,4 +455,47 @@ public sealed class PortableSourceNominalContractsTests
             Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
                 PortableTypedSourceContracts.CompileNominal(source.Replace("c.Add(3)", invalid), "test-authority"));
     }
+
+    [Fact]
+    public void InstanceCallStatementsDiscardOnlyActualResults()
+    {
+        const string source = """
+            module (name:"void-methods",version:"1",author:"Ubytec")
+            {
+                class Counter
+                {
+                    field t_int64 Value
+                    func Reset(t_Counter& self, t_int64 n) -> t_void
+                    {
+                        (@self).Value = @n
+                    }
+                    func Add(t_Counter& self, t_int64 n) -> t_int64
+                    {
+                        (@self).Value = @(@self).Value + @n
+                        return @(@self).Value
+                    }
+                }
+                record Pair(t_Counter Left, t_Counter Right)
+                func Main() -> t_int64
+                {
+                    t_Pair p = new Pair(new Counter(12), new Counter(42))
+                    t_Counter& alias = p.Left
+                    p.Left.Reset(7)
+                    (@alias).Add(2)
+                    return @p.Left.Value * 100 + @p.Right.Value
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominal(source, "test-authority");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.Equal(942L, PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.Run(plan.Functions, [plan.Entry], trustedAggregates: compiled.Nominal.Trusted);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(942L, temporal.Results[0].Value!.Value.Bits);
+        foreach (var invalid in new[] { "t_int64 n = p.Left.Reset(7)", "p.Left.Reset(true)", "p.Left.Reset()", "(@p.Left).Reset(7)" })
+            Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+                PortableTypedSourceContracts.CompileNominal(source.Replace("p.Left.Reset(7)", invalid), "test-authority"));
+    }
 }
