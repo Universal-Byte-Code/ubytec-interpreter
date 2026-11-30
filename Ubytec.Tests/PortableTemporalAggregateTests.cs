@@ -268,4 +268,160 @@ public sealed class PortableTemporalAggregateTests
         Assert.Throws<InvalidDataException>(() => new PortableAggregateCreationRequest(Binder, contract,
             [new(PrimitiveType.Int32, 1, PortableEventVisibility.Secret), new(PrimitiveType.Int32, 2)]));
     }
+
+    [Fact]
+    public void DynamicIdentityDeliveryDoesNotCopySenderAuthorityAndReplays()
+    {
+        static PortableTemporalSnapshot Run(PortableTemporalCoordinator c, bool parallel)
+        {
+            var receiver = c.CreateContext(); var sender = c.CreateContext();
+            var medium = Guid.NewGuid(); var contract = Contract();
+            c.GrantAggregateCreation(sender, medium, Binder, contract, RW, 1);
+            c.GrantAggregateDynamicResolution(receiver, medium, Other, contract, PortableSharedRights.Read);
+            c.GrantAggregateChannel(sender, receiver, medium, Binder, Other, contract, [], true);
+            PortableAggregateDesignation? created = null, received = null;
+            c.RunScalarRound(k => k.Context == sender, (k, isSender) =>
+            {
+                if (isSender) created = c.CommitAggregateCreation(k, Birth(contract, -73));
+                else Assert.Equal(PortableAggregateDeliveryStatus.Waiting,
+                    c.CommitAggregatePipe(k, sender, false, Other, contract.Fingerprint).Status);
+            }, parallel);
+            var wait = c.Events.Single(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceiveWait);
+            c.RunScalarRound(k => k.Context, (k, context) =>
+            {
+                Assert.Equal(sender, context);
+                Assert.Equal(PortableAggregateDeliveryStatus.Sent,
+                    c.CommitAggregatePipe(k, receiver, true, Binder, contract.Fingerprint, created).Status);
+            }, parallel);
+            var sent = c.Events[^1];
+            Assert.Equal(1, c.QueuedMessageCount);
+            c.RunScalarRound(k => k.Context, (k, context) =>
+            {
+                if (context == receiver)
+                {
+                    var delivery = c.CommitAggregatePipe(k, sender, false, Other, contract.Fingerprint);
+                    Assert.Equal(PortableAggregateDeliveryStatus.Received, delivery.Status);
+                    received = delivery.Designation;
+                    Assert.Contains(wait.Id, c.Events[^1].Effect!.Dependencies);
+                    Assert.Contains(sent.Id, c.Events[^1].Effect!.Dependencies);
+                }
+                else _ = c.CommitAggregate(k, Write(created!, Second, 42));
+            }, parallel);
+            Assert.Equal(created!.Location, received!.Location);
+            Assert.Equal(Other, received.Domain.Binder);
+            Assert.Equal(0, c.QueuedMessageCount);
+            c.RunScalarRound(k => k.Context, (k, context) =>
+            {
+                if (context == receiver)
+                    Assert.Equal(-73L, c.CommitAggregate(k, Read(received, First))!.Value.Bits);
+                else _ = c.CommitAggregate(k, Read(created, First));
+            }, parallel);
+            c.RunRound(k => new(k, PortableTurnKind.Terminate), parallel);
+            return c.Capture();
+        }
+        using var serial = new PortableTemporalCoordinator();
+        using var expected = Run(serial, false);
+        using var replay = new PortableTemporalCoordinator(replay: expected.Observations);
+        using var actual = Run(replay, true);
+        replay.VerifyReplayComplete(expected);
+    }
+
+    [Fact]
+    public void StaticDeliveryPreservesBinderSpecificRightsWithoutAmplification()
+    {
+        using var c = new PortableTemporalCoordinator();
+        var sender = c.CreateContext(); var receiver = c.CreateContext();
+        var medium = Guid.NewGuid(); var contract = Contract(); var id = Admit(c, medium, contract);
+        var source = c.GrantAggregate(sender, id, Binder, RW);
+        var alternate = c.GrantAggregate(receiver, id, Binder, RW);
+        _ = c.GrantAggregate(receiver, id, Other, 0);
+        c.GrantAggregateChannel(sender, receiver, medium, Binder, Other, contract, [id]);
+        PortableAggregateDesignation? received = null;
+        c.RunScalarRound(k => k.Context, (k, context) =>
+        {
+            if (context == sender) _ = c.CommitAggregatePipe(k, receiver, true, Binder, contract.Fingerprint, source);
+            else received = c.CommitAggregatePipe(k, sender, false, Other, contract.Fingerprint).Designation;
+        }, true);
+        Assert.Equal(id, received!.Location);
+        Assert.Equal(Other, received.Domain.Binder);
+        c.RunScalarRound(k => k.Context, (k, context) =>
+        {
+            if (context == receiver) _ = c.CommitAggregate(k, Write(alternate, First, 42));
+            else _ = c.CommitAggregate(k, Read(source, First));
+        }, true);
+        int before = c.Events.Count;
+        Assert.Throws<InvalidDataException>(() => c.RunScalarRound(k => k.Context, (k, context) =>
+        {
+            if (context == receiver) _ = c.CommitAggregate(k, Read(received, First));
+            else _ = c.CommitAggregate(k, Read(source, First));
+        }, false));
+        Assert.DoesNotContain(c.Events.Skip(before), e => e.Id.Context == receiver);
+    }
+
+    [Fact]
+    public void RetirementInvalidatesQueuedIdentityWithoutDeliveringIt()
+    {
+        using var c = new PortableTemporalCoordinator();
+        var sender = c.CreateContext(); var receiver = c.CreateContext();
+        var medium = Guid.NewGuid(); var contract = Contract(); var id = Admit(c, medium, contract);
+        var source = c.GrantAggregate(sender, id, Binder, RW | PortableSharedRights.Retire);
+        var destination = c.GrantAggregate(receiver, id, Other, PortableSharedRights.Read);
+        c.GrantAggregateChannel(sender, receiver, medium, Binder, Other, contract, [id]);
+        c.RunScalarRound(k => k.Context, (k, context) =>
+        {
+            if (context == sender) _ = c.CommitAggregatePipe(k, receiver, true, Binder, contract.Fingerprint, source);
+            else _ = c.CommitAggregate(k, Read(destination, First));
+        }, true);
+        var sent = c.Events.Single(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+        c.RunScalarRound(k => k.Context, (k, context) =>
+        {
+            if (context == sender) _ = c.CommitAggregate(k, new(PortableAggregateOperation.Retire, source));
+            else
+            {
+                var invalid = c.CommitAggregatePipe(k, sender, false, Other, contract.Fingerprint);
+                Assert.Equal(PortableAggregateDeliveryStatus.Invalidated, invalid.Status);
+                Assert.Null(invalid.Designation);
+                Assert.Contains(sent.Id, c.Events[^1].Effect!.Dependencies);
+                Assert.Contains(c.Events.Single(e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateRetire).Id,
+                    c.Events[^1].Effect!.Dependencies);
+            }
+        }, true);
+        Assert.Equal(0, c.QueuedMessageCount);
+    }
+
+    [Fact]
+    public void AggregateChannelAdmissionRejectsIncompatibleContractsAndCompetingChannelKinds()
+    {
+        using var c = new PortableTemporalCoordinator(maxChannels: 1);
+        var a = c.CreateContext(); var b = c.CreateContext(); var medium = Guid.NewGuid(); var contract = Contract();
+        var id = Admit(c, medium, contract);
+        _ = c.GrantAggregate(a, id, Binder, RW);
+        _ = c.GrantAggregate(b, id, Other, 0);
+        Assert.Throws<InvalidDataException>(() => c.GrantAggregateChannel(a, b, medium, Binder, Other, BoolContract(), [id]));
+        Assert.Throws<InvalidDataException>(() => c.GrantAggregateChannel(a, b, medium, Binder, Other, contract, [id], true));
+        c.GrantAggregateChannel(a, b, medium, Binder, Other, contract, [id]);
+        Assert.Throws<InvalidOperationException>(() => c.GrantChannel(a, b));
+    }
+
+    [Fact]
+    public void StaticChannelDoesNotImplicitlyAdmitDynamicBirths()
+    {
+        using var c = new PortableTemporalCoordinator();
+        var sender = c.CreateContext(); var receiver = c.CreateContext();
+        var medium = Guid.NewGuid(); var contract = Contract();
+        c.GrantAggregateCreation(sender, medium, Binder, contract, RW, 1);
+        c.GrantAggregateDynamicResolution(receiver, medium, Other, contract, PortableSharedRights.Read);
+        c.GrantAggregateChannel(sender, receiver, medium, Binder, Other, contract, []);
+        PortableAggregateDesignation? created = null;
+        c.RunScalarRound(k => k.Context, (k, context) =>
+        {
+            if (context == sender) created = c.CommitAggregateCreation(k, Birth(contract));
+            else _ = c.CommitAggregatePipe(k, sender, false, Other, contract.Fingerprint);
+        }, false);
+        int before = c.Events.Count;
+        Assert.Throws<InvalidDataException>(() => c.RunScalarRound(k => k.Context,
+            (k, _) => c.CommitAggregatePipe(k, receiver, true, Binder, contract.Fingerprint, created), false));
+        Assert.Equal(before, c.Events.Count);
+        Assert.Equal(0, c.QueuedMessageCount);
+    }
 }
