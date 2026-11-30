@@ -894,7 +894,65 @@ public sealed class PortableSelfHostedTemporalTests
         Assert.Empty(RunNative(valid[code..], 1, 1, 128, untouched: true));
     }
 
-    private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry);
+    [Fact]
+    public void NativeAuthorityBankRetiresExactLeaseLineageWithoutReusingIdentity()
+    {
+        var runtime = NativeRuntime.Value;
+        const int slots = 2, leases = 4, cells = 4 + slots * 2 + leases * 6;
+        nint bank = Marshal.AllocHGlobal((cells + 2) * 8);
+        nint modes = Marshal.AllocHGlobal(slots * 8);
+        try
+        {
+            Marshal.Copy(Enumerable.Repeat((byte)0xA5, (cells + 2) * 8).ToArray(), 0, bank, (cells + 2) * 8);
+            Marshal.WriteInt64(modes, 0, 1);
+            Marshal.WriteInt64(modes, 8, 2);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalAuthority" + name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            string b = Address(bank);
+            string N(long n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            long Enter(long context, long activation, long slot, long caller = 0, long parent = 0) =>
+                Invoke("Enter", b, N(context), N(activation), N(slot), N(caller), N(parent));
+            long Active(long context, long activation, long token) =>
+                Invoke("Active", b, N(context), N(activation), N(token));
+            Assert.Equal(0L, Invoke("Init", b, N(cells - 1), Address(modes), N(slots), N(leases)));
+            Assert.Equal(unchecked((long)0xA5A5A5A5A5A5A5A5UL), Marshal.ReadInt64(bank));
+            Assert.Equal(1L, Invoke("Init", b, N(cells), Address(modes), N(slots), N(leases)));
+            long root = Enter(1, 1, 0);
+            long sibling = Enter(2, 1, 0);
+            Assert.Equal(1L, root);
+            Assert.Equal(2L, sibling);
+            Assert.Equal(0L, Enter(2, 2, 1, 1, root)); // foreign context
+            long child = Enter(1, 2, 1, 1, root);
+            long grandchild = Enter(1, 3, 1, 2, child);
+            Assert.Equal(3L, child);
+            Assert.Equal(4L, grandchild);
+            Assert.Equal(0L, Enter(1, 4, 0)); // exhausted
+            Assert.Equal(1L, Active(1, 3, grandchild));
+            Assert.Equal(1L, Invoke("Surrender", b, "1", "2", N(child)));
+            Assert.Equal(2L, Invoke("Surrender", b, "1", "2", N(child)));
+            Assert.Equal(0L, Active(1, 3, grandchild));
+            Assert.Equal(1L, Active(1, 1, root));
+            Assert.Equal(1L, Active(2, 1, sibling));
+            Assert.Equal(1L, Invoke("Close", b, "1", "2"));
+            long fresh = Enter(1, 4, 1, 1, root);
+            Assert.Equal(5L, fresh);
+            Assert.Equal(0L, Active(1, 2, child));
+            Assert.Equal(0L, Active(1, 3, grandchild));
+            Assert.Equal(1L, Active(1, 4, fresh));
+            Assert.Equal(1L, Invoke("Revoke", b, "0"));
+            Assert.Equal(0L, Active(1, 4, fresh));
+            Assert.Equal(0L, Active(2, 1, sibling));
+            Assert.Equal(unchecked((long)0xA5A5A5A5A5A5A5A5UL), Marshal.ReadInt64(bank, cells * 8));
+        }
+        finally { Marshal.FreeHGlobal(modes); Marshal.FreeHGlobal(bank); }
+    }
+
+    private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
+        IReadOnlyDictionary<string, int> AuthorityEntries);
 
     private static readonly Lazy<RuntimeCompilation> NativeRuntime = new(() =>
     {
@@ -915,7 +973,9 @@ public sealed class PortableSelfHostedTemporalTests
         byte[] runtime = PortableModuleFormat.Encode(compiled.Module,
             contractManifest: null, includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
             executionProfile: PortableExecutionProfile.UnsafeCells);
-        return new RuntimeCompilation(PortableX64Backend.Compile(runtime), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"));
+        var authorityEntries = functions.Where(f => f.Name.StartsWith("TemporalAuthority", StringComparison.Ordinal))
+            .ToDictionary(f => f.Name, f => Entry(f.Name), StringComparer.Ordinal);
+        return new RuntimeCompilation(PortableX64Backend.Compile(runtime), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"), authorityEntries);
     });
 
     [Theory]

@@ -13,3 +13,4 @@ bindings.ubc
 functions.ubc
 activations.ubc
 callables.ubc
+authority.ubc

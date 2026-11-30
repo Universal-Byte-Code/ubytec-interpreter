@@ -1,0 +1,235 @@
+module (name:"temporal_authority",version:"0.1",author:"Ubytec")
+{
+    // Trusted runtime memory, never guest cells. Four header cells:
+    // policy count, lease capacity, next unique token, initialized marker.
+    // Policy rows: mode (1=root, 2=delegated), revoked.
+    // Lease rows: token, context ordinal, activation ordinal, static policy
+    // slot (zero-based), parent token, surrendered. Token zero is vacant.
+    // An admitted call-edge verifier must select the policy slot and parent
+    // token; this component does not authenticate or admit executable code.
+    func TemporalAuthorityCells(t_uint64 slots,t_uint64 leases) -> t_uint64
+    {
+        if @slots == 0 || @slots > 4096 || @leases == 0 || @leases > 4096
+            return 0
+        end
+        return 4 + @slots * 2 + @leases * 6
+    }
+
+    func TemporalAuthorityPolicy(t_uint64 bank,t_uint64 slot) -> t_uint64 => TemporalCellAddress(@bank, 4 + @slot * 2)
+
+    func TemporalAuthorityLeaseRow(t_uint64 bank,t_uint64 index) -> t_uint64 => TemporalCellAddress(@bank, 4 + TemporalCellGet(@bank, 0) * 2 + @index * 6)
+
+    // The host provides the extent in cells and independently selected
+    // immutable modes. Reject the complete input before writing anything.
+    func TemporalAuthorityInit(t_uint64 bank,t_uint64 extent,t_uint64 modes,t_uint64 slots,t_uint64 leases) -> t_uint64
+    {
+        local
+        {
+            t_uint64 needed 0 t_uint64 i 0 t_uint64 mode 0
+        }
+        needed = TemporalAuthorityCells(@slots, @leases)
+        if @needed == 0 || @needed > @extent
+            return 0
+        end
+        while @i < @slots
+            mode = TemporalCellGet(@modes, @i)
+            if @mode != 1 && @mode != 2
+                return 0
+            end
+            ++i
+        end
+        i = 0
+        while @i < @needed
+            call TemporalCellSet(@bank, @i, 0)
+            ++i
+        end
+        call TemporalCellSet(@bank, 0, @slots)
+        call TemporalCellSet(@bank, 1, @leases)
+        i = 0
+        while @i < @slots
+            call TemporalCellSet(TemporalAuthorityPolicy(@bank, @i), 0, TemporalCellGet(@modes, @i))
+            ++i
+        end
+        call TemporalCellSet(@bank, 3, 1)
+        return 1
+    }
+
+    func TemporalAuthorityFind(t_uint64 bank,t_uint64 token) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0
+        }
+        if @token == 0 || TemporalCellGet(@bank, 3) != 1
+            return 0
+        end
+        while @i < TemporalCellGet(@bank, 1)
+            row = TemporalAuthorityLeaseRow(@bank, @i)
+            if TemporalCellGet(@row, 0) == @token
+                return @row
+            end
+            ++i
+        end
+        return 0
+    }
+
+    // Walk the exact dynamic lineage, not matching names or reusable rows.
+    // Decreasing monotonic tokens rule out cycles; depth remains bounded.
+    func TemporalAuthorityActive(t_uint64 bank,t_uint64 context,t_uint64 activation,t_uint64 token) -> t_uint64
+    {
+        local
+        {
+            t_uint64 row 0 t_uint64 policy 0 t_uint64 slot 0 t_uint64 parent 0
+            t_uint64 depth 0 t_uint64 mode 0
+        }
+        row = TemporalAuthorityFind(@bank, @token)
+        if @row == 0
+            return 0
+        end
+        if TemporalCellGet(@row, 1) != @context || TemporalCellGet(@row, 2) != @activation
+            return 0
+        end
+        while @depth < 128
+            if TemporalCellGet(@row, 5) != 0
+                return 0
+            end
+            slot = TemporalCellGet(@row, 3)
+            if @slot >= TemporalCellGet(@bank, 0)
+                return 0
+            end
+            policy = TemporalAuthorityPolicy(@bank, @slot)
+            if TemporalCellGet(@policy, 1) != 0
+                return 0
+            end
+            mode = TemporalCellGet(@policy, 0)
+            parent = TemporalCellGet(@row, 4)
+            if @mode == 1
+                return @parent == 0
+            end
+            if @mode != 2 || @parent == 0 || @parent >= @token
+                return 0
+            end
+            token = @parent
+            row = TemporalAuthorityFind(@bank, @token)
+            if @row == 0
+                return 0
+            end
+            if TemporalCellGet(@row, 1) != @context
+                return 0
+            end
+            ++depth
+        end
+        return 0
+    }
+
+    // Caller activation and parent token come from the trusted CALL
+    // boundary. A root has no parent; a delegated lease requires the exact
+    // live caller in its own context. Return zero without mutating on denial.
+    func TemporalAuthorityEnter(t_uint64 bank,t_uint64 context,t_uint64 activation,t_uint64 slot,t_uint64 caller,t_uint64 parent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 policy 0 t_uint64 mode 0 t_uint64 i 0 t_uint64 row 0
+            t_uint64 vacant 0 t_uint64 token 0
+        }
+        if TemporalCellGet(@bank, 3) != 1 || @context == 0 || @activation == 0 || @slot >= TemporalCellGet(@bank, 0)
+            return 0
+        end
+        policy = TemporalAuthorityPolicy(@bank, @slot)
+        mode = TemporalCellGet(@policy, 0)
+        if TemporalCellGet(@policy, 1) != 0
+            return 0
+        end
+        if @mode == 1
+            if @parent != 0
+                return 0
+            end
+        else
+            if @mode != 2 || @caller == 0 || @caller == @activation
+                return 0
+            end
+            if !TemporalAuthorityActive(@bank, @context, @caller, @parent)
+                return 0
+            end
+        end
+        while @i < TemporalCellGet(@bank, 1)
+            row = TemporalAuthorityLeaseRow(@bank, @i)
+            if TemporalCellGet(@row, 0) == 0
+                if @vacant == 0
+                    vacant = @row
+                end
+            else
+                if TemporalCellGet(@row, 1) == @context && TemporalCellGet(@row, 2) == @activation && TemporalCellGet(@row, 3) == @slot
+                    return 0
+                end
+            end
+            ++i
+        end
+        token = TemporalCellGet(@bank, 2)
+        if @vacant == 0 || @token == 0xFFFFFFFFFFFFFFFF
+            return 0
+        end
+        ++token
+        call TemporalCellSet(@vacant, 1, @context)
+        call TemporalCellSet(@vacant, 2, @activation)
+        call TemporalCellSet(@vacant, 3, @slot)
+        call TemporalCellSet(@vacant, 4, @parent)
+        call TemporalCellSet(@vacant, 5, 0)
+        call TemporalCellSet(@vacant, 0, @token)
+        call TemporalCellSet(@bank, 2, @token)
+        return @token
+    }
+
+    // Return 1 on a state change, 2 on repeated surrender, zero on denial.
+    func TemporalAuthoritySurrender(t_uint64 bank,t_uint64 context,t_uint64 activation,t_uint64 token) -> t_uint64
+    {
+        local
+        {
+            t_uint64 row 0
+        }
+        row = TemporalAuthorityFind(@bank, @token)
+        if @row == 0
+            return 0
+        end
+        if TemporalCellGet(@row, 1) != @context || TemporalCellGet(@row, 2) != @activation
+            return 0
+        end
+        if TemporalCellGet(@row, 5) != 0
+            return 2
+        end
+        call TemporalCellSet(@row, 5, 1)
+        return 1
+    }
+
+    // Host-only, monotonic global revocation; no guest path to this entry.
+    func TemporalAuthorityRevoke(t_uint64 bank,t_uint64 slot) -> t_uint64
+    {
+        if TemporalCellGet(@bank, 3) != 1 || @slot >= TemporalCellGet(@bank, 0)
+            return 0
+        end
+        call TemporalCellSet(TemporalAuthorityPolicy(@bank, @slot), 1, 1)
+        return 1
+    }
+
+    // Retire only rows belonging to the exact activation. Stale tokens
+    // cannot resolve even when the same physical row is allocated again.
+    func TemporalAuthorityClose(t_uint64 bank,t_uint64 context,t_uint64 activation) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 retired 0
+        }
+        if TemporalCellGet(@bank, 3) != 1 || @context == 0 || @activation == 0
+            return 0
+        end
+        while @i < TemporalCellGet(@bank, 1)
+            row = TemporalAuthorityLeaseRow(@bank, @i)
+            if TemporalCellGet(@row, 0) != 0 && TemporalCellGet(@row, 1) == @context && TemporalCellGet(@row, 2) == @activation
+                call TemporalCellSet(@row, 0, 0)
+                ++retired
+            end
+            ++i
+        end
+        return @retired
+    }
+}
