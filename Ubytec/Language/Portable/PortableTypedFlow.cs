@@ -13,7 +13,7 @@ internal enum PortableTypedOperation
     IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
-    int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null);
+    int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0);
 
 internal sealed record PortableTypedFunction(
     IReadOnlyList<PortableEntityTypeEntry> Bindings, int ArgumentCount,
@@ -50,6 +50,7 @@ internal static class PortableTypedFlow
             var ins = function.Code[pc];
             if (!Enum.IsDefined(typeof(PortableTypedOperation), ins.Operation) ||
                 (ins.Operation == PortableTypedOperation.Push) != (ins.LiteralType is not null) ||
+                ins.Operation != PortableTypedOperation.Push && ins.LiteralBits != 0 ||
                 ins.Operation is not (PortableTypedOperation.Stack or PortableTypedOperation.Scalar) && ins.Opcode != 0 ||
                 ins.Operation is not (PortableTypedOperation.Designate or PortableTypedOperation.Initialize or
                     PortableTypedOperation.Stack or PortableTypedOperation.Call or

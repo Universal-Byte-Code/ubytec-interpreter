@@ -87,16 +87,18 @@ internal sealed class PortableTypedLexicalTopology
         }
     }
 
-    private IReadOnlyList<int> Path(int pc) => paths is null ? RootPath : paths[pc];
+    internal IReadOnlyList<int> Path(int pc) => paths is null ? RootPath : paths[pc];
     internal int Owner(int binding) => owners is null ? Root : owners[binding];
     internal bool IsActive(int pc, int binding) => Path(pc).Contains(Owner(binding));
+
+    internal int? Reentry(int from, int target) =>
+        target <= from && iterations.Contains(target) && Path(from).Contains(target) ? target : null;
 
     private int RetainedDepth(int from, int target)
     {
         var current = Path(from);
         var next = Path(target);
-        int? reenter = target <= from && iterations.Contains(target) && current.Contains(target)
-            ? target : null;
+        int? reenter = Reentry(from, target);
         int retained = RuntimeScopePath.RetainedDepth(current, next, reenter);
         for (int i = retained; i < next.Count; i++)
             if (next[i] != target)

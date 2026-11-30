@@ -1,0 +1,82 @@
+using Ubytec.Language.Portable;
+using Xunit;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+using Op = Ubytec.Language.Portable.PortableTypedOperation;
+
+namespace Ubytec.Tests;
+
+public sealed class PortableTypedReferenceTests
+{
+    private static PortableEntityTypeEntry I(int depth = 0, TypeModifiers modifiers = TypeModifiers.None) =>
+        new(PrimitiveType.Int64, modifiers, depth);
+    private static PortableTypedInstruction Number(ulong bits) => new(Op.Push, LiteralType: I(), LiteralBits: bits);
+
+    [Fact]
+    public void VerifiedCallMutatesCallerIndividualAndReturnsItsIdentity()
+    {
+        var root = new PortableTypedFunction([I(), I(1)], 0, I(),
+            [Number(41), new(Op.Initialize, 0), new(Op.Designate, 0), new(Op.Call, 1),
+             new(Op.Initialize, 1), new(Op.Designate, 1), new(Op.Evaluate), new(Op.Evaluate), new(Op.Return)]);
+        var change = new PortableTypedFunction([I(1)], 1, I(1),
+            [new(Op.Designate, 0), new(Op.Evaluate), Number(55), new(Op.Store),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]);
+        var result = PortableTypedReference.Run([root, change]);
+        Assert.Equal(55L, result.Value!.Value.Bits);
+        Assert.Equal(2, result.Scopes.Count(s => s.Enter));
+        Assert.Equal(2, result.Scopes.Count(s => !s.Enter));
+    }
+
+    [Fact]
+    public void ReadonlyLoanAndIdentityOnlyForwardingWorkWithAttenuatedRights()
+    {
+        var root = new PortableTypedFunction([I(0, TypeModifiers.ReadOnly)], 0, I(),
+            [Number(42), new(Op.Initialize, 0), new(Op.Designate, 0), new(Op.Call, 1),
+             new(Op.Call, 2), new(Op.Return)]);
+        var forward = new PortableTypedFunction([I(1)], 1, I(1),
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]);
+        var read = new PortableTypedFunction([I(1)], 1, I(),
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Evaluate), new(Op.Return)]);
+        Assert.Equal(42L, PortableTypedReference.Run([root, forward, read]).Value!.Value.Bits);
+    }
+
+    [Fact]
+    public void IterationRetiresAndReadmitsDistinctScopes()
+    {
+        var root = new PortableTypedFunction([I(), I()], 0, I(),
+            [Number(2), new(Op.Initialize, 0),
+             Number(7), new(Op.Initialize, 1), new(Op.Designate, 0),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Scalar, Opcode: 0x26), new(Op.Store),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.BranchFalse, 13), new(Op.Jump, 2),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)],
+            new PortableTypedLexicalLayout(
+                Enumerable.Range(0, 16).Select(i => (IReadOnlyList<int>)(i >= 2 && i <= 12 ? new[] {-1,2} : new[] {-1})).ToArray(),
+                [-1,2], [2]));
+        var result = PortableTypedReference.Run([root]);
+        Assert.Equal(0L, result.Value!.Value.Bits);
+        var iterations = result.Scopes.Where(s => s.Region == 2 && s.Enter).Select(s => s.Scope).ToArray();
+        Assert.Equal(2, iterations.Length);
+        Assert.NotEqual(iterations[0], iterations[1]);
+        Assert.Equal(iterations, result.Scopes.Where(s => s.Region == 2 && !s.Enter).Select(s => s.Scope).ToArray());
+    }
+
+    [Fact]
+    public void EqualValuesDoNotCollapseIdentities()
+    {
+        var root = new PortableTypedFunction([I(), I()], 0, new(PrimitiveType.Bool, TypeModifiers.None, 0),
+            [Number(42), new(Op.Initialize, 0), Number(42), new(Op.Initialize, 1),
+             new(Op.Designate, 0), new(Op.Designate, 1), new(Op.IdentityEqual), new(Op.Return)]);
+        Assert.Equal(0L, PortableTypedReference.Run([root]).Value!.Value.Bits);
+    }
+
+    [Fact]
+    public void FuelTrapAndInvalidUnusedFunctionFailClosed()
+    {
+        var loop = new PortableTypedFunction([], 0, I(), [new(Op.Jump, 0)]);
+        Assert.Throws<InvalidDataException>(() => PortableTypedReference.Run([loop], fuel: 10));
+        var trap = loop with { Code = [new(Op.Trap)] };
+        Assert.Throws<InvalidDataException>(() => PortableTypedReference.Run([trap]));
+        var good = loop with { Code = [Number(1), new(Op.Return)] };
+        var bad = new PortableTypedFunction([], 0, I(1), [Number(1), new(Op.Return)]);
+        Assert.Throws<InvalidDataException>(() => PortableTypedReference.Run([good, bad]));
+    }
+}
