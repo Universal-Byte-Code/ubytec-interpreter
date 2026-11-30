@@ -6,8 +6,14 @@ using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portabl
 
 namespace Ubytec.Language.Portable;
 
+internal sealed record PortableTypedResidence(string Module, string SourceDigest,
+    PortableLoadedInstanceId Instance);
 internal sealed record PortableTypedExecutionResult(RuntimeCellValue? Value,
-    IReadOnlyList<PortableObservedScopeEvent> Scopes);
+    IReadOnlyList<PortableObservedScopeEvent> Scopes)
+{
+    internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
+    internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
+}
 
 /// <summary>Bounded serial executable oracle for an admitted normalized typed
 /// module, NOT a UBCM loader or the normative temporal scheduler. The same
@@ -17,7 +23,20 @@ internal sealed record PortableTypedExecutionResult(RuntimeCellValue? Value,
 internal static class PortableTypedReference
 {
     internal static PortableTypedExecutionResult Run(IReadOnlyList<PortableTypedFunction> functions,
-        int entry = 0, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096)
+        int entry = 0, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096) =>
+        RunCore(functions, entry, fuel, maxDepth, maxStack, null);
+
+    // Link verified snapshots in memory. Do not accept producer-supplied
+    // residence maps as authority or infer them from a flattened binary.
+    internal static PortableTypedExecutionResult RunModules(IEnumerable<PortableLinkInput> modules,
+        string entryModule, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096)
+    {
+        var linked = PortableTypedModuleLinker.Link(modules, entryModule);
+        return RunCore(linked.Plan.Functions, linked.Plan.Entry, fuel, maxDepth, maxStack, linked.Maps);
+    }
+
+    private static PortableTypedExecutionResult RunCore(IReadOnlyList<PortableTypedFunction> functions,
+        int entry, int fuel, int maxDepth, int maxStack, IReadOnlyList<PortableTypedFunctionMap>? maps)
     {
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             (uint)entry >= (uint)functions.Count || functions.Count > PortableTypedFlow.MaxInstructions ||
@@ -46,13 +65,38 @@ internal static class PortableTypedReference
             throw new InvalidDataException("Typed reference root must accept no arguments and return no designation.");
         var topology = snapshot.Select(f => new PortableTypedLexicalTopology(f)).ToArray();
         var identity = new PortableRuntimeIdentity();
-        var loaded = identity.RegisterManagedSource(snapshot.Select(f => checked((uint)f.Bindings.Count)).ToArray(),
-            snapshot.Select(f => f.Code.Count).ToArray());
+        // Each independently admitted module has its own loaded instance
+        // and local function namespace. Global indices are analysis/dispatch
+        // indices only; they never become dynamic activation identities.
+        var locations = new (PortableLoadedInstanceId Instance, uint Function)[snapshot.Length];
+        var residences = new List<PortableTypedResidence>();
+        var covered = new bool[snapshot.Length];
+        var partitions = maps ?? [new PortableTypedFunctionMap("", "",
+            Array.AsReadOnly(Enumerable.Range(0, snapshot.Length).ToArray()))];
+        foreach (var map in partitions)
+        {
+            if (map.Functions.Count == 0)
+                throw new InvalidDataException("Empty typed residence.");
+            foreach (int index in map.Functions)
+            {
+                if ((uint)index >= (uint)snapshot.Length || covered[index])
+                    throw new InvalidDataException("Invalid typed residence partition.");
+                covered[index] = true;
+            }
+            var instance = identity.RegisterManagedSource(
+                map.Functions.Select(i => checked((uint)snapshot[i].Bindings.Count)).ToArray(),
+                map.Functions.Select(i => snapshot[i].Code.Count).ToArray());
+            residences.Add(new(map.Module, map.SourceDigest, instance));
+            for (int local = 0; local < map.Functions.Count; local++)
+                locations[map.Functions[local]] = (instance, checked((uint)local));
+        }
+        if (covered.Any(x => !x)) throw new InvalidDataException("Incomplete typed residence partition.");
         var context = identity.CreateContext();
         var live = new HashSet<Id>();
         var storage = new EntityBindingStorage<Id, RuntimeCellValue>(
             id => live.Contains(id) && identity.IsScopeLive(id.Scope), value => EntityType.Of(value.Type));
         var scopes = new List<PortableObservedScopeEvent>();
+        var activations = new List<PortableLifecycleEvent>();
 
         void Charge()
         {
@@ -67,7 +111,11 @@ internal static class PortableTypedReference
             Charge();
             var function = snapshot[index];
             var lexical = topology[index];
-            var activation = identity.Enter(context, loaded, checked((uint)index));
+            var location = locations[index];
+            var entered = identity.EnterObserved(context, location.Instance, location.Function);
+            activations.Add(entered);
+            var activation = entered.Activation;
+            bool completed = false;
             var authority = new RuntimeEntityAuthority(identity, activation, live.Contains);
             var scopeStack = new RuntimeScopeStack();
             var owned = new Dictionary<int, Id>();
@@ -205,6 +253,7 @@ internal static class PortableTypedReference
                                 RuntimeCellOperand.CanonicalizeTyped(Pop());
                             if (result is Operand.Designation designation)
                                 authority.RequireVerifiedReturn(designation.Identity);
+                            completed = true;
                             return result;
                         }
                         case PortableTypedOperation.Trap: throw new InvalidDataException("Typed reference explicit trap.");
@@ -219,19 +268,24 @@ internal static class PortableTypedReference
             {
                 Transition([], cleanup: true);
                 authority.Close();
-                identity.Leave(activation);
+                activations.Add(identity.CloseObserved(activation, aborted: !completed));
             }
         }
 
         try
         {
             var result = Invoke(entry, [], null, 0);
-            return new((result as Operand.Value)?.Content, Array.AsReadOnly(scopes.ToArray()));
+            return new((result as Operand.Value)?.Content, Array.AsReadOnly(scopes.ToArray()))
+            {
+                Residences = Array.AsReadOnly(residences.ToArray()),
+                Activations = Array.AsReadOnly(activations.ToArray())
+            };
         }
         finally
         {
             identity.RetireContext(context);
-            identity.Unload(loaded);
+            foreach (var residence in residences.AsEnumerable().Reverse())
+                identity.Unload(residence.Instance);
         }
     }
 }

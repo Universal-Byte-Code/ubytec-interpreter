@@ -66,7 +66,7 @@ internal static class CommandLineDriver
         if (args.Length == 2 && string.Equals(args[0], "--verify-callable-local", StringComparison.Ordinal))
             return VerifyPortableModule(args[1], PortableExecutionProfile.CallableLocal);
 
-        if (args.Length > 0 && args[0] is "--compile-typed" or "--link-typed" or "--run-typed")
+        if (args.Length > 0 && args[0] is "--compile-typed" or "--link-typed" or "--run-typed" or "--run-typed-modules")
             return RunTypedCommand(args);
 
         if (NeedsHelp(args))
@@ -132,6 +132,22 @@ internal static class CommandLineDriver
                             PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
                     File.WriteAllBytes(args[3], PortableTypedBinary.EncodeModule(ast, linked.Plan));
                     Console.WriteLine($"Linked typed UBCM written to {Path.GetFullPath(args[3])}");
+                    return 0;
+                }
+                case "--run-typed-modules":
+                {
+                    if (args.Length < 3)
+                        throw new ArgumentException("Usage: --run-typed-modules entryModule name=module.ubcm ...");
+                    var inputs = args.Skip(2).Select(value =>
+                    {
+                        int split = value.IndexOf('=');
+                        if (split <= 0 || split == value.Length - 1)
+                            throw new ArgumentException("Typed module inputs must be name=module.ubcm.");
+                        return new PortableLinkInput(value[..split], File.ReadAllBytes(value[(split + 1)..]));
+                    });
+                    var result = PortableTypedReference.RunModules(inputs, args[1]);
+                    if (result.Value is { } value)
+                        Console.WriteLine(value.Bits.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     return 0;
                 }
                 case "--run-typed":
@@ -562,6 +578,7 @@ internal static class CommandLineDriver
         Console.WriteLine("       ubytec --compile-typed source.ubc -o module.ubcm [--library | --entry Name]");
         Console.WriteLine("       ubytec --link-typed entryModule -o output.ubcm name=module.ubcm ...");
         Console.WriteLine("       ubytec --run-typed module.ubcm");
+        Console.WriteLine("       ubytec --run-typed-modules entryModule name=module.ubcm ...");
         Console.WriteLine("Typed commands use the managed serial reference profile, not native x64 or the temporal runtime.");
         Console.WriteLine("       ubytec --verify-module <module.ubcm>");
         Console.WriteLine("       ubytec --verify-direct-only <module.ubcm>");

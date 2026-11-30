@@ -45,6 +45,43 @@ public sealed class PortableTypedModuleLinkTests
     }
 
     [Fact]
+    public void SeparateResidencesPreserveLocalFunctionAndBorrowedIdentity()
+    {
+        var consumer = Consumer(PortableLoanAccess.Read | PortableLoanAccess.Write);
+        var provider = Provider();
+        var result = PortableTypedReference.RunModules([provider, consumer], "consumer");
+        Assert.Equal(73L, result.Value!.Value.Bits);
+        Assert.Equal(2, result.Residences.Count);
+        var c = result.Residences.Single(x => x.Module == "consumer");
+        var p = result.Residences.Single(x => x.Module == "provider");
+        Assert.NotEqual(c.Instance, p.Instance);
+        Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(provider.Image)), p.SourceDigest);
+        var entered = result.Activations.Where(x => x.Kind == PortableLifecycleKind.Enter).ToArray();
+        Assert.Equal(2, entered.Length);
+        Assert.Equal(c.Instance, entered[0].Instance);
+        Assert.Equal(0u, entered[0].FunctionIndex);
+        Assert.Equal(p.Instance, entered[1].Instance);
+        Assert.Equal(1u, entered[1].FunctionIndex);
+        Assert.Equal(entered[0].Activation.Context, entered[1].Activation.Context);
+        Assert.Equal(new[] { c.Instance, p.Instance }, result.Scopes.Where(s => s.Enter).Select(s => s.Instance));
+        Assert.Equal(new[] { p.Instance, c.Instance }, result.Activations
+            .Where(x => x.Kind == PortableLifecycleKind.Leave).Select(x => x.Instance));
+        var again = PortableTypedReference.RunModules([consumer, provider], "consumer");
+        Assert.NotEqual(c.Instance.Session, again.Residences[0].Instance.Session);
+        Assert.Equal(result.Activations.Select(a => (a.Instance.Ordinal, a.FunctionIndex, a.Kind)),
+            again.Activations.Select(a => (a.Instance.Ordinal, a.FunctionIndex, a.Kind)));
+    }
+
+    [Fact]
+    public void IndependentResidenceExecutionStillRequiresContractAdmission()
+    {
+        Assert.Throws<InvalidDataException>(() => PortableTypedReference.RunModules(
+            [Consumer(PortableLoanAccess.Read), Provider()], "consumer"));
+        Assert.Throws<InvalidDataException>(() => PortableTypedReference.RunModules(
+            [Consumer(PortableLoanAccess.Read)], "consumer"));
+    }
+
+    [Fact]
     public void ProviderCannotExceedDeclaredAccessOrReturnOrigins()
     {
         Assert.Throws<InvalidDataException>(() => PortableTypedModuleLinker.Link(
