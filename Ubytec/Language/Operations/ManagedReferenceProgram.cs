@@ -337,6 +337,16 @@ internal sealed partial class ManagedReferenceProgram
         return target;
     }
 
+    private EntityType LoanSubject(ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
+    {
+        if (nominal is null || node.Operands.Length != 2 ||
+            node.Operands[1] is not { Operator: "authority", Value: not null, Operands.Length: 0 } ||
+            infer(node.Operands[0]) is not EntityType.Designation { Domain: EntityDomain.Contextual } subject ||
+            subject.Content is EntityType.Designation)
+            throw Invalid("LEND requires a single-layer contextual designation and a named loan authority.");
+        return subject;
+    }
+
     private EntityExpressionTypes Types(Plan plan, int pc) => new(
         name => plan.Runtime.Bindings[VisibleBinding(plan, name, pc)],
         callable: name =>
@@ -345,7 +355,8 @@ internal sealed partial class ManagedReferenceProgram
             return new(target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).ToArray(),
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation,
-        special: (node, infer) => InstanceMethod(node, infer) is { } method
+        special: (node, infer) => node.Operator == "lend" ? LoanSubject(node, infer)
+            : InstanceMethod(node, infer) is { } method
             ? method.Runtime.Result ?? throw Invalid("Void instance method cannot be used as a value.")
             : ElementSelector(plan, pc, node, infer) is { } selection
             ? new EntityType.Designation(selection.SelectedContract is { } child

@@ -453,9 +453,12 @@ internal static class PortableDesignationProvenance
                         // Exact call-site delegation is selected by the host;
                         // its limit is checked against the growing verified
                         // effect summary, including transitive writes.
-                        if (value.HasConfined &&
-                            (!delegations.TryGetValue((index, pc, i), out var limit) ||
-                             (summary.Access[i] & ~limit) != 0))
+                        if (delegations.TryGetValue((index, pc, i), out var limit))
+                        {
+                            if ((summary.Access[i] & ~limit) != 0)
+                                throw new InvalidDataException("Loan exceeds the explicitly admitted effect ceiling.");
+                        }
+                        else if (value.HasConfined)
                             throw new InvalidDataException("Confined member designation cannot cross a call boundary without an adequate grant.");
                         if (value.Items.Any(o => o.Kind == Kind.Medium && o.Component))
                             throw new InvalidDataException("Common-medium component loans are not admitted yet.");

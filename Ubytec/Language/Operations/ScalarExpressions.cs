@@ -26,7 +26,7 @@ internal static class ScalarExpressions
         var body = tokens.ToArray();
         if (body.Length == 0) return false;
         if (body[0].Source.Equals("declassify", StringComparison.OrdinalIgnoreCase) ||
-            body[0].Source is "new" or "construct") return true;
+            body[0].Source is "new" or "construct" or "lend") return true;
         if (body.Any(t => t.Scopes.DataSource.Any(s => s.StartsWith("string.quoted.double.")))) return false;
         if (body.Any(t => t.Source.Any(ch => "@!=<>&|()+*/%^".Contains(ch)) ||
             t.Source.Contains("--") || t.Source.Contains("++") ||
@@ -112,7 +112,7 @@ internal static class ScalarExpressions
 
         bool AuthorityName(string spelling) =>
             Regex.IsMatch(spelling, @"\A[A-Za-z_]\w*\z", RegexOptions.CultureInvariant) &&
-            spelling is not ("using" or "declassify" or "true" or "false");
+            spelling is not ("using" or "declassify" or "lend" or "true" or "false");
 
         ScalarExpressionFragment ReadAuthority()
         {
@@ -171,6 +171,14 @@ internal static class ScalarExpressions
                     throw Invalid("DECLASSIFY requires 'using' and a named release authority.");
                 cursor++;
                 left = Node("declassify", null, start, subject, ReadAuthority());
+            }
+            else if (first == "lend")
+            {
+                var subject = Read(0, depth + 1);
+                if (Peek() != "using")
+                    throw Invalid("LEND requires 'using' and a named loan authority.");
+                cursor++;
+                left = Node("lend", null, start, subject, ReadAuthority());
             }
             else if (first is "new" or "construct")
             {
@@ -346,7 +354,7 @@ internal static class ScalarExpressions
         {
             if (node.Operator is "new" or "construct" or "method-call")
                 throw Invalid("Nominal construction requires an admitted aggregate execution profile.");
-            if (node.Operator is "declassify" or "authority-apply" or "authority")
+            if (node.Operator is "declassify" or "authority-apply" or "authority" or "lend")
                 throw Invalid("Authority expressions require a capability-aware execution profile.");
             foreach (var child in node.Operands) RequireScalarOnly(child);
         }

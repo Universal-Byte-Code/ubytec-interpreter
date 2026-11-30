@@ -857,4 +857,61 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(forwarding, "origin",
             selectLoans: functions => Grant(functions, PortableLoanAccess.Read)));
     }
+
+    [Fact]
+    public void SourceLendRequestsAreCallScopedAndNeedNamedHostAuthority()
+    {
+        const string source = """
+            module (name:"explicit-lend",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                class Counter
+                {
+                    private field t_int64 Value
+                    public func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n)
+                    }
+                    public func Read(t_Counter& self) -> t_int64
+                    {
+                        return Observe(lend (@self).Value using observeCapability)
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter c = new Counter(12)
+                    return c.Read()
+                }
+            }
+            """;
+        PortableLoanAccess? Authorize(PortableNominalLoanRequest request) =>
+            request.Authority == "observeCapability" && request.CalleeName == "Observe" &&
+                request.Argument == 0 && request.Subject == new EntityType.Designation(EntityType.Of(PrimitiveType.Int64))
+                ? PortableLoanAccess.Read : null;
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(source, "origin"));
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin", authorizeLoan: Authorize);
+        Assert.Equal(12L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(12L, temporal.Results[0].Value!.Value.Bits);
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
+            source.Replace("observeCapability", "unknownCapability"), "origin", authorizeLoan: Authorize));
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
+            source.Replace("return @@target", "@target = 73\n                    return @@target"),
+            "origin", authorizeLoan: Authorize));
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
+            source.Replace("private field", "public field")
+                .Replace("return @@target", "@target = 73\n                    return @@target"),
+            "origin", authorizeLoan: Authorize));
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominalOwned(
+                source.Replace("return Observe(lend (@self).Value using observeCapability)",
+                    "t_int64& alias = lend (@self).Value using observeCapability\n                    return @@alias"),
+                "origin", authorizeLoan: Authorize));
+    }
 }

@@ -34,22 +34,36 @@ internal static class PortableTypedSourceContracts
     // guest image carries no claim granting ownership to a function.
     internal static (byte[] Image, PortableSourceNominalContracts Nominal, PortableNominalCodeOwnership Ownership)
         CompileNominalOwned(string source, string authority, string entry = "Main",
-            Func<IReadOnlyList<PortableTypedFunction>, IReadOnlyList<PortableNominalLoanGrant>>? selectLoans = null) =>
-        CompileNominalCore(source, authority, entry, admitRestricted: true, selectLoans: selectLoans);
+            Func<IReadOnlyList<PortableTypedFunction>, IReadOnlyList<PortableNominalLoanGrant>>? selectLoans = null,
+            Func<PortableNominalLoanRequest, PortableLoanAccess?>? authorizeLoan = null) =>
+        CompileNominalCore(source, authority, entry, admitRestricted: true, selectLoans: selectLoans, authorizeLoan: authorizeLoan);
 
     private static (byte[] Image, PortableSourceNominalContracts Nominal, PortableNominalCodeOwnership Ownership)
         CompileNominalCore(string source, string authority, string entry, bool admitRestricted,
-            Func<IReadOnlyList<PortableTypedFunction>, IReadOnlyList<PortableNominalLoanGrant>>? selectLoans = null)
+            Func<IReadOnlyList<PortableTypedFunction>, IReadOnlyList<PortableNominalLoanGrant>>? selectLoans = null,
+            Func<PortableNominalLoanRequest, PortableLoanAccess?>? authorizeLoan = null)
     {
         var module = SourceCompiler.ParseReferenceDeclarations(source);
         var nominal = PortableSourceNominalContracts.Bind(module, authority, admitRestricted);
         var program = ManagedReferenceProgram.CompileModule(module, nominal: nominal);
-        var plan = program.LowerTypedModule(entry, [], []);
+        var requests = admitRestricted ? new List<PortableNominalLoanRequest>() : null;
+        var plan = program.LowerTypedModule(entry, [], [], loanRequests: requests);
         byte[] image = PortableTypedBinary.EncodeModule(PortableModuleFormat.Encode(module), plan, nominal.Trusted);
         PortableBinaryVerifier.VerifyNominal(image, nominal.Trusted);
         // Only the trusted host may select grants after inspecting the
         // exact normalized call graph. No source annotation is a grant.
-        var loans = selectLoans?.Invoke(plan.Functions);
+        var loans = (selectLoans?.Invoke(plan.Functions) ?? []).Take(PortableTypedFlow.MaxInstructions + 1).ToList();
+        if (loans.Count > PortableTypedFlow.MaxInstructions)
+            throw new InvalidDataException("Host loan grant limit.");
+        foreach (var request in requests ?? [])
+        {
+            // The name is a request to the host's capability policy,
+            // not a value, a permission bit, or an authority declaration.
+            var limit = authorizeLoan?.Invoke(request);
+            if (limit is null || loans.Count >= PortableTypedFlow.MaxInstructions)
+                throw new InvalidDataException("Source loan authority not admitted.");
+            loans.Add(new(request.Function, request.Pc, request.Argument, limit.Value));
+        }
         var ownership = new PortableNominalCodeOwnership(image, plan.Functions.Count,
             authority, module.Name, module.Version, program.NominalOwners(), program.NominalCallableVisibility(), loans);
         PortableNominalAccessVerifier.Verify(image, nominal, ownership);

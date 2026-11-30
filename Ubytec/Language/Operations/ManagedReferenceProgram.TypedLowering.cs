@@ -19,8 +19,9 @@ internal sealed partial class ManagedReferenceProgram
         return functions;
     }
 
-    private IReadOnlyList<PortableTypedFunction> LowerTypedFunctions() =>
-        Array.AsReadOnly(plans.Values.OrderBy(p => p.Runtime.FunctionIndex).Select(LowerTypedFunction).ToArray());
+    private IReadOnlyList<PortableTypedFunction> LowerTypedFunctions(List<PortableNominalLoanRequest>? loanRequests = null) =>
+        Array.AsReadOnly(plans.Values.OrderBy(p => p.Runtime.FunctionIndex)
+            .Select(p => LowerTypedFunction(p, loanRequests)).ToArray());
 
     internal IReadOnlyDictionary<int, NominalTypeIdentity> NominalOwners()
     {
@@ -51,9 +52,12 @@ internal sealed partial class ManagedReferenceProgram
     internal PortableTypedBinaryPlan LowerTypedModule(string? entry,
         IReadOnlyList<PortableTypedSourceContracts.Import> imports,
         IReadOnlyList<PortableTypedSourceContracts.Export> exports,
-        IReadOnlyDictionary<string, PortableTypedInstruction>? intrinsics = null)
+        IReadOnlyDictionary<string, PortableTypedInstruction>? intrinsics = null,
+        List<PortableNominalLoanRequest>? loanRequests = null)
     {
-        var functions = LowerTypedFunctions().ToArray();
+        if (loanRequests is not null && (nominal is null || imports.Count != 0 || exports.Count != 0 || intrinsics is not null))
+            throw Invalid("Source loan requests require the closed nominal profile.");
+        var functions = LowerTypedFunctions(loanRequests).ToArray();
         int Index(string name) => checked((int)Find(name).Runtime.FunctionIndex);
         var boundImports = imports.Select(import =>
         {
@@ -145,7 +149,7 @@ internal sealed partial class ManagedReferenceProgram
     internal PortableTypedExecutionResult RunTyped(string entry = "Main", int fuel = 100_000) =>
         PortableTypedReference.Run(LowerTyped(), checked((int)Find(entry).Runtime.FunctionIndex), fuel);
 
-    private PortableTypedFunction LowerTypedFunction(Plan plan)
+    private PortableTypedFunction LowerTypedFunction(Plan plan, List<PortableNominalLoanRequest>? loanRequests)
     {
         var code = new List<PortableTypedInstruction>();
         var paths = new List<IReadOnlyList<int>>();
@@ -185,8 +189,38 @@ internal sealed partial class ManagedReferenceProgram
             Push(Primitive(node), 0);
             Emit(Op.Scalar, opcode: negate ? (byte)0x40 : (byte)0x41);
         }
+        void Call(Plan target, IReadOnlyList<ScalarExpressionFragment>? arguments)
+        {
+            var requests = new List<(int Argument, string Authority, EntityType Subject)>();
+            if (arguments is not null)
+                for (int i = 0; i < arguments.Count; i++)
+                {
+                    var argument = arguments[i];
+                    if (argument.Operator != "lend")
+                    {
+                        Expression(argument);
+                        continue;
+                    }
+                    if (loanRequests is null)
+                        throw Invalid("LEND requires explicit host loan admission.");
+                    var subject = LoanSubject(argument, Types(plan, pc).Infer);
+                    requests.Add((i, argument.Operands[1].Value!, subject));
+                    Expression(argument.Operands[0]);
+                }
+            int site = Emit(Op.Call, checked((int)target.Runtime.FunctionIndex));
+            foreach (var request in requests)
+            {
+                if (loanRequests!.Count >= PortableTypedFlow.MaxInstructions)
+                    throw Invalid("Source loan request limit.");
+                loanRequests.Add(new(checked((int)plan.Runtime.FunctionIndex), site,
+                    checked((int)target.Runtime.FunctionIndex), request.Argument, request.Authority,
+                    request.Subject, plan.Name, target.Name));
+            }
+        }
         void Expression(ScalarExpressionFragment node)
         {
+            if (node.Operator == "lend")
+                throw Invalid("LEND must be an immediate call argument.");
             if (QualifiedDesignation(plan, pc, node) is { } shared)
             {
                 int site = Emit(Op.SharedDesignate, shared.Slot, literal: shared.Type);
@@ -212,16 +246,14 @@ internal sealed partial class ManagedReferenceProgram
             }
             if (InstanceMethod(node, Types(plan, pc).Infer) is { } method)
             {
-                foreach (var argument in node.Operands) Expression(argument);
-                Emit(Op.Call, checked((int)method.Runtime.FunctionIndex));
+                Call(method, node.Operands);
                 return;
             }
             if (AggregateIntrinsic(plan, node, Types(plan, pc).Infer) is { } aggregate)
             {
                 if (aggregate.Constructor is { } constructor)
                 {
-                    foreach (var argument in node.Operands) Expression(argument);
-                    Emit(Op.Call, checked((int)constructor.Runtime.FunctionIndex));
+                    Call(constructor, node.Operands);
                     return;
                 }
                 var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(aggregate.Contract.Fingerprint));
@@ -263,8 +295,7 @@ internal sealed partial class ManagedReferenceProgram
                 case "evaluate":
                     Expression(node.Operands[0]); Emit(Op.Evaluate); break;
                 case "call" when node.Value is { } function:
-                    foreach (var argument in node.Operands) Expression(argument);
-                    Emit(Op.Call, checked((int)Find(function).Runtime.FunctionIndex)); break;
+                    Call(Find(function), node.Operands); break;
                 case "=":
                     Expression(node.Operands[0]); Expression(node.Operands[1]);
                     Emit(Op.StoreResult); break;
@@ -355,9 +386,7 @@ internal sealed partial class ManagedReferenceProgram
             var expression = site.Payload.Expression;
             if (plan.Body[pc] is FunctionOperations.CALL call)
             {
-                if (call.ArgumentExpressions is { } args)
-                    foreach (var arg in args) Expression(arg);
-                Emit(Op.Call, checked((int)Find(call.FunctionName).Runtime.FunctionIndex));
+                Call(Find(call.FunctionName), call.ArgumentExpressions);
                 continue;
             }
 

@@ -1,3 +1,5 @@
+using Ubytec.Language.Syntax.TypeSystem;
+
 namespace Ubytec.Language.Portable;
 
 /// <summary>Host-selected, exact-image contextual loan authorization.
@@ -6,3 +8,9 @@ namespace Ubytec.Language.Portable;
 /// Actual component identity, lifetime and rights are checked by the
 /// existing RuntimeEntityAuthority loan bank on every activation.</summary>
 internal readonly record struct PortableNominalLoanGrant(int Function, int Pc, int Argument, PortableLoanAccess Access);
+
+/// <summary>Source-level request, resolved by trusted lowering to an
+/// exact CALL argument. The host chooses whether the named authority
+/// can authorize this subject and destination. Not executable authority.</summary>
+internal sealed record PortableNominalLoanRequest(int Function, int Pc, int Callee, int Argument,
+    string Authority, EntityType Subject, string CallerName, string CalleeName);
