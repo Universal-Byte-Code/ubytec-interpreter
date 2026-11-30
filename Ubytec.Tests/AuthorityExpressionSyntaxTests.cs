@@ -1,0 +1,77 @@
+using Ubytec.Language.Operations;
+using Ubytec.Language.Syntax.ExpressionFragments;
+using Ubytec.Language.Syntax.Model;
+using Ubytec.Language.Exceptions;
+using Xunit;
+
+namespace Ubytec.Tests;
+
+public class AuthorityExpressionSyntaxTests
+{
+    private static ScalarExpressionFragment Parse(string expression)
+    {
+        using var token = new SyntaxToken(expression, 0, 0, expression.Length, []);
+        return ScalarExpressions.Parse([token]);
+    }
+
+    [Theory]
+    [InlineData("@value<releaseCapability>", "authority-apply")]
+    [InlineData("declassify @value using releaseCapability", "declassify")]
+    [InlineData("DECLASSIFY @value using releaseCapability", "declassify")]
+    public void AuthorityApplicationAndExplicitReleaseAreDistinctNodes(string source, string operation)
+    {
+        var expression = Parse(source);
+        Assert.Equal(operation, expression.Operator);
+        Assert.Equal("evaluate", expression.Operands[0].Operator);
+        Assert.Equal("value", expression.Operands[0].Operands[0].Value);
+        Assert.Equal("authority", expression.Operands[1].Operator);
+        Assert.Equal("releaseCapability", expression.Operands[1].Value);
+        Assert.Empty(expression.Operands[1].Operands);
+        Assert.Equal(new[] { "value" }, ScalarExpressions.References(expression).ToArray());
+    }
+
+    [Fact]
+    public void GroupedAuthorityApplicationComposesWithArithmetic()
+    {
+        var expression = Parse("(@a + @b)<releaseCapability> + 1");
+        Assert.Equal("+", expression.Operator);
+        var application = expression.Operands[0];
+        Assert.Equal("authority-apply", application.Operator);
+        Assert.Equal("+", application.Operands[0].Operator);
+        Assert.Equal("releaseCapability", application.Operands[1].Value);
+    }
+
+    [Theory]
+    [InlineData("@a < @b", "<")]
+    [InlineData("@a < b > @c", ">")]
+    [InlineData("@a<b", "<")]
+    [InlineData("@a <= @b", "<=")]
+    [InlineData("@a >> 1", ">>")]
+    public void ComparisonsAndShiftsRetainTheirGrammar(string source, string operation)
+    {
+        Assert.Equal(operation, Parse(source).Operator);
+    }
+
+    [Theory]
+    [InlineData("declassify @value")]
+    [InlineData("declassify @value using 42")]
+    [InlineData("declassify @value using @cap")]
+    [InlineData("@value<42>")]
+    [InlineData("@value<cap + 1>")]
+    public void MalformedAuthorityOperandsFailClosed(string source)
+    {
+        Assert.Throws<SyntaxException>(() => Parse(source));
+    }
+
+    [Theory]
+    [InlineData("@value<releaseCapability>")]
+    [InlineData("declassify @value using releaseCapability")]
+    public void LegacyScalarLoweringRejectsAuthorityBeforeAnyEmission(string source)
+    {
+        int emitted = 0;
+        Assert.Throws<SyntaxException>(() => ScalarExpressions.EmitValue(Parse(source), null,
+            _ => throw new InvalidOperationException("Scalar resolver called for authority expression."),
+            _ => emitted++, _ => emitted++, _ => emitted++, _ => emitted++));
+        Assert.Equal(0, emitted);
+    }
+}

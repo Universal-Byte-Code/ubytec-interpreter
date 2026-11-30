@@ -48,6 +48,8 @@ internal sealed class EntityExpressionTypes(
         }
         switch (node.Operator)
         {
+            case "authority-apply" or "declassify" or "authority":
+                throw Invalid("Authority expressions require an admitted capability typing environment.");
             case "value" when node.Value is { } text && node.Operands.Length == 0:
                 return literalType?.Invoke(text) ?? ScalarLiteralType(text);
             case "evaluate" when node.Operands.Length == 1:

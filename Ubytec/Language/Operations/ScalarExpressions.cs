@@ -25,6 +25,7 @@ internal static class ScalarExpressions
     {
         var body = tokens.ToArray();
         if (body.Length == 0) return false;
+        if (body[0].Source.Equals("declassify", StringComparison.OrdinalIgnoreCase)) return true;
         if (body.Any(t => t.Scopes.DataSource.Any(s => s.StartsWith("string.quoted.double.")))) return false;
         if (body.Any(t => t.Source.Any(ch => "@!=<>&|()+*/%^".Contains(ch)) ||
             t.Source.Contains("--") || t.Source.Contains("++") ||
@@ -108,6 +109,29 @@ internal static class ScalarExpressions
         ScalarExpressionFragment Node(string op, string? value, int start, params ScalarExpressionFragment[] children) =>
             new(op, value, children) { Tokens = Slice(start, cursor) };
 
+        bool AuthorityName(string spelling) =>
+            Regex.IsMatch(spelling, @"\A[A-Za-z_]\w*\z", RegexOptions.CultureInvariant) &&
+            spelling is not ("using" or "declassify" or "true" or "false");
+
+        ScalarExpressionFragment ReadAuthority()
+        {
+            int start = cursor;
+            if (!AuthorityName(Peek())) throw Invalid("Expected a named authority operand.");
+            string name = FunctionCode.Identifier(parts[cursor++].Text);
+            return Node("authority", name, start);
+        }
+
+        // The postfix spelling is deliberately contiguous. Whitespace
+        // distinguishes an ordinary relational chain from authority syntax.
+        // An authority is a separate AST category, not a scalar symbol.
+        bool HasAuthoritySuffix() =>
+            cursor > 0 && cursor + 2 < parts.Count &&
+            parts[cursor].Text == "<" && AuthorityName(parts[cursor + 1].Text) &&
+            parts[cursor + 2].Text == ">" &&
+            parts[cursor - 1].End == parts[cursor].Start &&
+            parts[cursor].End == parts[cursor + 1].Start &&
+            parts[cursor + 1].End == parts[cursor + 2].Start;
+
         ScalarExpressionFragment Read(int minimum, int depth)
         {
             if (depth > 128 || cursor >= parts.Count) throw Invalid("Missing or excessively nested operand.");
@@ -119,6 +143,14 @@ internal static class ScalarExpressions
                 left = Read(0, depth + 1);
                 if (Peek() != ")") throw Invalid("Unclosed expression group.");
                 cursor++;
+            }
+            else if (first.Equals("declassify", StringComparison.OrdinalIgnoreCase))
+            {
+                var subject = Read(0, depth + 1);
+                if (!Peek().Equals("using", StringComparison.OrdinalIgnoreCase))
+                    throw Invalid("DECLASSIFY requires 'using' and a named release authority.");
+                cursor++;
+                left = Node("declassify", null, start, subject, ReadAuthority());
             }
             else if (first == "@")
             {
@@ -184,6 +216,16 @@ internal static class ScalarExpressions
                     if (Peek() != "]") throw Invalid("Unclosed index expression.");
                     cursor++;
                     left = Node("index", null, start, left, index);
+                    continue;
+                }
+                if (minimum <= 10 &&
+                    (left.Operator is "evaluate" or "authority-apply" or "call" || first == "(") &&
+                    HasAuthoritySuffix())
+                {
+                    cursor++;
+                    var authority = ReadAuthority();
+                    cursor++; // exact closing '>' already recognized
+                    left = Node("authority-apply", null, start, left, authority);
                     continue;
                 }
                 if (Peek() is "++" or "--")
@@ -270,6 +312,16 @@ internal static class ScalarExpressions
         Func<ScalarExpressionFragment, Action<ScalarExpressionFragment>, ScalarPlace>? resolveAggregate = null,
         Func<string, Ubytec.Language.Syntax.TypeSystem.StaticStorageLayout?>? resolveIdentityLayout = null)
     {
+        // Fail before emitting any part of the expression: backends must
+        // explicitly admit and resolve authority operands, never lower them
+        // as arithmetic or a numeric capability index.
+        static void RequireScalarOnly(ScalarExpressionFragment node)
+        {
+            if (node.Operator is "declassify" or "authority-apply" or "authority")
+                throw Invalid("Authority expressions require a capability-aware execution profile.");
+            foreach (var child in node.Operands) RequireScalarOnly(child);
+        }
+        RequireScalarOnly(root);
         if (type?.Type == PrimitiveType.Default) type = null;
         if (type is { } selected && !FunctionCode.IsCellType(selected))
             throw Invalid("Scalar expression requires an integer cell type.");
