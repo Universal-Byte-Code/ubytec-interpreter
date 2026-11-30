@@ -9,7 +9,7 @@ namespace Ubytec.Language.Portable;
 // types. Untyped legacy PUSH cells are not sufficient evidence of a type.
 internal enum PortableTypedOperation
 {
-    Nop, Push, Designate, Evaluate, Store, Initialize, Stack, Scalar,
+    Nop, Push, Designate, Evaluate, Store, StoreResult, Initialize, Stack, Scalar,
     IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
@@ -129,10 +129,12 @@ internal static class PortableTypedFlow
                 case PortableTypedOperation.Evaluate:
                     stack.Add(RuntimeOperandTypes.Evaluate(Pop())); break;
                 case PortableTypedOperation.Store:
+                case PortableTypedOperation.StoreResult:
                 {
                     var value = Pop();
                     var destination = RuntimeOperandTypes.Evaluate(Pop());
                     RuntimeOperandTypes.RequireAssignable(destination, value);
+                    if (ins.Operation == PortableTypedOperation.StoreResult) stack.Add(value);
                     break;
                 }
                 case PortableTypedOperation.Initialize:

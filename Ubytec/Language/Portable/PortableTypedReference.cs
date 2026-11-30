@@ -134,10 +134,12 @@ internal static class PortableTypedReference
                         case PortableTypedOperation.Initialize:
                             storage.Initialize(owned[ins.Argument], RuntimeCellOperand.CanonicalizeTyped(Pop())); break;
                         case PortableTypedOperation.Store:
+                        case PortableTypedOperation.StoreResult:
                         {
                             var value = RuntimeCellOperand.CanonicalizeTyped(Pop());
                             var target = Target(Pop());
-                            _ = storage.Write(target, value, authority.Access);
+                            var stored = storage.Write(target, value, authority.Access);
+                            if (ins.Operation == PortableTypedOperation.StoreResult) stack.Add(stored);
                             break;
                         }
                         case PortableTypedOperation.Stack:

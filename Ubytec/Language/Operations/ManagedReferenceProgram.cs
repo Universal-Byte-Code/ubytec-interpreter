@@ -19,7 +19,7 @@ namespace Ubytec.Language.Operations;
 /// are type checked before any invocation. Structured control preserves
 /// semantic evaluation stack types at every reachable join. Invocation identities are local to a fresh run.
 /// </summary>
-internal sealed class ManagedReferenceProgram
+internal sealed partial class ManagedReferenceProgram
 {
     private sealed record Plan(string Name, FrameBindingLayout.Binding[] Bindings,
         IOpCode[] Body, ManagedControlFlow Flow, RuntimeFunctionPlan<SourceOperands, EntityType, EntityType?> Runtime);

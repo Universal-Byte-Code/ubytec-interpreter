@@ -240,6 +240,7 @@ internal static class PortableDesignationProvenance
                     break;
                 }
                 case PortableTypedOperation.Store:
+                case PortableTypedOperation.StoreResult:
                 {
                     var value = Pop();
                     var target = Pop();
@@ -257,6 +258,7 @@ internal static class PortableDesignationProvenance
                             // every possible cell may retain its old content.
                             cells[origin.Index] = target.Items.Length == 1 ? value :
                                 RequireLocal(origin.Index).Union(value);
+                    if (ins.Operation == PortableTypedOperation.StoreResult) stack.Add(value);
                     break;
                 }
                 case PortableTypedOperation.Stack:

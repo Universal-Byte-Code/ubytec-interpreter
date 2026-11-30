@@ -1,0 +1,213 @@
+using Ubytec.Language.Portable;
+using Ubytec.Language.Syntax.ExpressionFragments;
+using Ubytec.Language.Syntax.TypeSystem;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+using Op = Ubytec.Language.Portable.PortableTypedOperation;
+using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
+
+namespace Ubytec.Language.Operations;
+
+internal sealed partial class ManagedReferenceProgram
+{
+    // Reuse source admission, declaration indices, resolved branch targets
+    // and lexical regions. This is a deliberately restricted lowering, not
+    // another parser or a new source execution semantics.
+    internal IReadOnlyList<PortableTypedFunction> LowerTyped()
+    {
+        var ordered = plans.Values.OrderBy(p => p.Runtime.FunctionIndex).ToArray();
+        var functions = ordered.Select(LowerTypedFunction).ToArray();
+        PortableDesignationProvenance.VerifyModule(functions);
+        return Array.AsReadOnly(functions);
+    }
+
+    internal PortableTypedExecutionResult RunTyped(string entry = "Main", int fuel = 100_000) =>
+        PortableTypedReference.Run(LowerTyped(), checked((int)Find(entry).Runtime.FunctionIndex), fuel);
+
+    private PortableTypedFunction LowerTypedFunction(Plan plan)
+    {
+        var code = new List<PortableTypedInstruction>();
+        var paths = new List<IReadOnlyList<int>>();
+        var starts = new int[plan.Body.Length + 1];
+        var regions = new Dictionary<int, int> { [-1] = -1 };
+        var fixups = new List<(int Site, int SourceTarget)>();
+        int pc = 0;
+        IReadOnlyList<int> path = new[] { -1 };
+
+        int Emit(Op op, int argument = 0, byte opcode = 0,
+            PortableEntityTypeEntry? literal = null, ulong bits = 0)
+        {
+            if (code.Count >= PortableTypedFlow.MaxInstructions)
+                throw Invalid("Typed lowering instruction limit.");
+            int site = code.Count;
+            code.Add(new(op, argument, opcode, literal, bits));
+            paths.Add(path);
+            return site;
+        }
+        void Patch(int site, int target) => code[site] = code[site] with { Argument = target };
+        void JumpSource(Op op, int target) => fixups.Add((Emit(op), target));
+        void Stack(byte opcode, int argument = 0) => Emit(Op.Stack, argument, opcode);
+        void Push(PrimitiveType type, ulong bits) =>
+            Emit(Op.Push, literal: new(type, TypeModifiers.None, 0), bits: bits);
+        void PushValue(Operand value)
+        {
+            var scalar = RuntimeCellOperand.Scalar(value);
+            Push(scalar.Type, scalar.UnsignedBits);
+        }
+        PrimitiveType Primitive(ScalarExpressionFragment node) =>
+            Types(plan, pc).Infer(node) is EntityType.Ordinary ordinary ? ordinary.Type.Type :
+                throw Invalid("Typed lowering requires ordinary scalar operand.");
+        void Booleanize(ScalarExpressionFragment node, bool negate = false)
+        {
+            Push(Primitive(node), 0);
+            Emit(Op.Scalar, opcode: negate ? (byte)0x40 : (byte)0x41);
+        }
+        void Expression(ScalarExpressionFragment node)
+        {
+            if (EntityDesignation.TryRoot(node, out string name, out bool evaluated))
+            {
+                Emit(Op.Designate, VisibleBinding(plan, name, pc));
+                if (evaluated) Emit(Op.Evaluate);
+                return;
+            }
+            switch (node.Operator)
+            {
+                case "value" when node.Value is { } literal:
+                    PushValue(Literal(literal)); break;
+                case "evaluate":
+                    Expression(node.Operands[0]); Emit(Op.Evaluate); break;
+                case "call" when node.Value is { } function:
+                    foreach (var argument in node.Operands) Expression(argument);
+                    Emit(Op.Call, checked((int)Find(function).Runtime.FunctionIndex)); break;
+                case "=":
+                    Expression(node.Operands[0]); Expression(node.Operands[1]);
+                    Emit(Op.StoreResult); break;
+                case "pre++" or "pre--" or "post++" or "post--":
+                {
+                    Expression(node.Operands[0]); Stack(0x13); Emit(Op.Evaluate);
+                    bool post = node.Operator.StartsWith("post", StringComparison.Ordinal);
+                    if (post) Stack(0x13);
+                    Emit(Op.Scalar, opcode: node.Operator.EndsWith("++", StringComparison.Ordinal) ? (byte)0x25 : (byte)0x26);
+                    if (post)
+                    {
+                        // target, old, new -> old, target, new
+                        Stack(0x1E, 2); Stack(0x14); Emit(Op.Store);
+                    }
+                    else Emit(Op.StoreResult);
+                    break;
+                }
+                case "positive":
+                    Expression(node.Operands[0]); break;
+                case "negative":
+                    Expression(node.Operands[0]); Emit(Op.Scalar, opcode: 0x27); break;
+                case "!":
+                    Expression(node.Operands[0]); Booleanize(node.Operands[0], true); break;
+                case "&&" or "||":
+                {
+                    Expression(node.Operands[0]);
+                    int branch = Emit(Op.BranchFalse);
+                    if (node.Operator == "||") Push(PrimitiveType.Bool, 1);
+                    else { Expression(node.Operands[1]); Booleanize(node.Operands[1]); }
+                    int done = Emit(Op.Jump);
+                    Patch(branch, code.Count);
+                    if (node.Operator == "&&") Push(PrimitiveType.Bool, 0);
+                    else { Expression(node.Operands[1]); Booleanize(node.Operands[1]); }
+                    Patch(done, code.Count);
+                    Emit(Op.Nop);
+                    break;
+                }
+                case "==" or "!=":
+                {
+                    Expression(node.Operands[0]); Expression(node.Operands[1]);
+                    if (Types(plan, pc).Infer(node.Operands[0]) is EntityType.Designation)
+                        Emit(node.Operator == "==" ? Op.IdentityEqual : Op.IdentityNotEqual);
+                    else Emit(Op.Scalar, opcode: ScalarExpressions.BinaryOpcode(node.Operator, () => false));
+                    break;
+                }
+                case "+" or "-" or "*" or "/" or "%" or "&" or "<<" or "<<<" or ">>" or ">>>" or
+                    "<" or "<=" or ">" or ">=":
+                    Expression(node.Operands[0]); Expression(node.Operands[1]);
+                    Emit(Op.Scalar, opcode: ScalarExpressions.BinaryOpcode(node.Operator,
+                        () => RuntimeCellOperand.IsUnsignedInteger(Primitive(node.Operands[0]))));
+                    break;
+                default: throw Invalid($"Operator '{node.Operator}' is outside normalized typed lowering.");
+            }
+        }
+
+        for (pc = 0; pc < plan.Body.Length; pc++)
+        {
+            starts[pc] = code.Count;
+            var sourcePath = plan.Runtime.Lexical.Regions[pc];
+            foreach (int region in sourcePath)
+                if (!regions.ContainsKey(region)) regions.Add(region, code.Count);
+            path = sourcePath.Select(region => regions[region]).ToArray();
+            var site = plan.Runtime.Instructions[pc];
+            if (site.EnterContract is not null || site.ExitContract is not null || site.Selection is not null)
+                throw Invalid("Typed lowering does not yet admit BLOCK or SWITCH contracts.");
+            var core = site.Operation!.Value;
+            var expression = site.Payload.Expression;
+            if (plan.Body[pc] is FunctionOperations.CALL call)
+            {
+                if (call.ArgumentExpressions is { } args)
+                    foreach (var arg in args) Expression(arg);
+                Emit(Op.Call, checked((int)Find(call.FunctionName).Runtime.FunctionIndex));
+                continue;
+            }
+
+            switch (core.Kind)
+            {
+                case CoreInstructionKind.Nop: Emit(Op.Nop); break;
+                case CoreInstructionKind.Initialize:
+                    if (expression is not null) Expression(expression);
+                    else PushValue(site.Payload.Initial!);
+                    Emit(Op.Initialize, core.Argument); break;
+                case CoreInstructionKind.Push:
+                    if (expression is not null) Expression(expression);
+                    else PushValue(site.Payload.Initial!);
+                    break;
+                case CoreInstructionKind.Discard:
+                    if (expression is not null) Expression(expression);
+                    Stack(0x12); break;
+                case CoreInstructionKind.Load:
+                    Expression(expression!); Emit(Op.Evaluate); break;
+                case CoreInstructionKind.Store:
+                    // Source STORE evaluates its destination once, with the
+                    // value already on the operand stack.
+                    Expression(expression!); Stack(0x14); Emit(Op.Store); break;
+                case CoreInstructionKind.Stack: Stack(core.Opcode, core.Argument); break;
+                case CoreInstructionKind.Scalar: Emit(Op.Scalar, opcode: core.Opcode); break;
+                case CoreInstructionKind.BranchFalse:
+                    if (expression is not null) Expression(expression);
+                    JumpSource(Op.BranchFalse, core.Argument); break;
+                case CoreInstructionKind.Jump: JumpSource(Op.Jump, core.Argument); break;
+                case CoreInstructionKind.Return:
+                    if (expression is not null) Expression(expression);
+                    Emit(Op.Return); break;
+                case CoreInstructionKind.Trap: Emit(Op.Trap); break;
+                default: throw Invalid($"Operation '{core.Kind}' is outside normalized typed lowering.");
+            }
+            if (code.Count == starts[pc]) Emit(Op.Nop);
+        }
+        starts[^1] = code.Count;
+        path = new[] { -1 };
+        // Retain canonical valid targets for unreachable source end edges.
+        Emit(plan.Runtime.Result is null ? Op.Return : Op.Trap);
+        foreach (var (site, target) in fixups) Patch(site, starts[target]);
+        var owners = Enumerable.Range(0, plan.Bindings.Length)
+            .Select(i => regions[plan.Runtime.Lexical.Owner(i)[^1]]).ToArray();
+        // Source loops jump to the header outside the body region; ordinary
+        // lexical retirement already creates a fresh scope on each entry.
+        var lexical = new PortableTypedLexicalLayout(paths.ToArray(), owners, []);
+        var result = plan.Runtime.Result;
+        int depth = 0;
+        while (result is EntityType.Designation designation)
+        {
+            depth++;
+            result = designation.Content;
+        }
+        var resultType = new PortableEntityTypeEntry(
+            result is EntityType.Ordinary ordinary ? ordinary.Type.Type : PrimitiveType.Void,
+            TypeModifiers.None, depth);
+        return new(plan.Bindings.Select(b => PortableEntityTypeEntry.FromDeclared(b.Type)).ToArray(),
+            plan.Runtime.ArgumentCount, resultType, code.ToArray(), lexical);
+    }
+}
