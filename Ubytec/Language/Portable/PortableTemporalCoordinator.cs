@@ -43,7 +43,11 @@ public sealed record PortableTemporalSnapshot(ulong Round, IReadOnlyList<string>
             finally
             {
                 try { (Pending as IDisposable)?.Dispose(); }
-                finally { (Resources as IDisposable)?.Dispose(); }
+                finally
+                {
+                    try { (Resources as IDisposable)?.Dispose(); }
+                    finally { (Contexts as IDisposable)?.Dispose(); }
+                }
             }
         }
     }
@@ -61,6 +65,8 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         internal bool Clock { get; set; } = clock;
         internal bool Timer { get; } = timer;
         internal string Status = "Live";
+        // Monotonic context-level information-flow label, not access authority.
+        internal PortableEventVisibility Visibility = PortableEventVisibility.Public;
     }
 
     private readonly SortedDictionary<ulong, Context> _contexts = new();
@@ -196,6 +202,22 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         if (_failed) throw new InvalidOperationException("Coordinator aborted.");
     }
 
+    private PortableEventVisibility ContextVisibility(ulong context) =>
+        context == 0 ? PortableEventVisibility.Public : _contexts[context].Visibility;
+
+    private static PortableEventVisibility JoinVisibility(PortableEventVisibility a, PortableEventVisibility b) =>
+        a == PortableEventVisibility.Secret || b == PortableEventVisibility.Secret
+            ? PortableEventVisibility.Secret : PortableEventVisibility.Public;
+
+    private void RequireResourceFlow(ulong context, PortableEventVisibility destination)
+    {
+        if (ContextVisibility(context) == PortableEventVisibility.Secret && destination == PortableEventVisibility.Public)
+            throw new UnauthorizedAccessException("Confidential context cannot interact with a public resource.");
+    }
+
+    private void RaiseContextVisibility(ulong context, PortableEventVisibility observed) =>
+        _contexts[context].Visibility = JoinVisibility(ContextVisibility(context), observed);
+
     private PortablePublishedEvent Publish(ulong context, PortableTemporalEffectKind kind, ulong value,
         ulong auxiliary = 0, params PortableRuntimeEventId[] dependencies) =>
         PublishClassified(PortableEventVisibility.Public, context, kind, value, auxiliary, dependencies);
@@ -205,7 +227,8 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     {
         Publication.RequireCapacity();
         return Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(Id(context)), kind,
-            Round, value, Array.AsReadOnly(dependencies), auxiliary), visibility);
+            Round, value, Array.AsReadOnly(dependencies), auxiliary),
+            JoinVisibility(visibility, ContextVisibility(context)));
     }
 
     private PortableRuntimeContextId Create(ulong parent, bool clock, bool timer)
@@ -367,6 +390,12 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             proposal.Kind != PortableTurnKind.Spawn && (proposal.ClockGrant || proposal.TimerGrant) ||
             proposal.Kind != PortableTurnKind.SleepUntil && proposal.Value != 0)
             throw new InvalidDataException("Noncanonical turn proposal.");
+        // Clock observations and timer deadlines affect shared scheduling;
+        // spawning can amplify a secret control decision into a new public
+        // context. Until labeled versions exist, fail closed before effects.
+        if (context.Visibility == PortableEventVisibility.Secret &&
+            proposal.Kind is PortableTurnKind.SampleClock or PortableTurnKind.SleepUntil or PortableTurnKind.Spawn)
+            throw new UnauthorizedAccessException("Confidential context cannot use public clock, timer or spawn effects.");
         switch (proposal.Kind)
         {
             case PortableTurnKind.Yield: Publish(ordinal, PortableTemporalEffectKind.Yield, 0); break;
@@ -572,6 +601,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         RequireBoundary();
         var trace = new PortableProtectedSequence<string>();
         PortableProtectedSequence<PortableJournalEntry>? journal = null, pending = null;
+        PortableProtectedSequence<string>? contexts = null;
         try
         {
         foreach (var e in Events)
@@ -588,21 +618,29 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             Dependencies = e.Effect?.Dependencies.Select(d => new[] { d.Context.Ordinal, d.Sequence }).ToArray()
         }), e.Visibility == PortableEventVisibility.Secret);
         trace.Seal();
-        var contexts = _contexts.Select(pair => JsonSerializer.Serialize(new
+        contexts = new PortableProtectedSequence<string>();
+        foreach (var pair in _contexts)
         {
-            Ordinal = pair.Key, pair.Value.Status, pair.Value.Clock, pair.Value.Timer,
-            Deadline = _timers.TryGetValue(pair.Key, out var timer) ? (ulong?)timer.Deadline : null
-        })).ToArray();
+            ulong? deadline = _timers.TryGetValue(pair.Key, out var timer) ? timer.Deadline : null;
+            bool secret = pair.Value.Visibility == PortableEventVisibility.Secret;
+            contexts.Add(secret
+                ? JsonSerializer.Serialize(new { Ordinal = pair.Key, pair.Value.Status, pair.Value.Clock,
+                    pair.Value.Timer, Deadline = deadline, pair.Value.Visibility })
+                : JsonSerializer.Serialize(new { Ordinal = pair.Key, pair.Value.Status, pair.Value.Clock,
+                    pair.Value.Timer, Deadline = deadline }), secret);
+        }
+        contexts.Seal();
         string policy = JsonSerializer.Serialize(new { ClockDomain.Source, ClockDomain.ResolutionNanoseconds, ClockDomain.ExcludesSuspend });
         journal = _admissions.CopyCommitted();
         pending = _admissions.CopyPending();
-        return new(Round, trace, Array.AsReadOnly(contexts),
+        return new(Round, trace, contexts,
             journal, Array.AsReadOnly(_observations.ToArray()),
             pending, policy, CaptureResources());
         }
         catch
         {
             trace.Dispose();
+            contexts?.Dispose();
             journal?.Dispose();
             pending?.Dispose();
             throw;

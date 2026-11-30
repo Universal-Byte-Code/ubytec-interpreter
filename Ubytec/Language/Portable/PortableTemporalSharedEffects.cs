@@ -93,6 +93,7 @@ public sealed partial class PortableTemporalCoordinator
             (kind != PortableTurnKind.SharedCompareExchange && request.Expected != 0))
             throw new InvalidDataException("Noncanonical shared request.");
 
+        RequireResourceFlow(context, cell.Visibility);
         ulong before = _resourceCipher.Open(cell.Value, cell.Visibility, 1, request.Location.Ordinal, 0, cell.Version), after = before;
         bool written = false;
         PortableTemporalEffectKind effect;
@@ -120,6 +121,7 @@ public sealed partial class PortableTemporalCoordinator
         var nextValue = written ? _resourceCipher.Seal(after, cell.Visibility, 1, request.Location.Ordinal, 0, version) : cell.Value;
         var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(Id(context)),
             effect, Round, after, Array.AsReadOnly(deps), Shared: detail), cell.Visibility);
+        RaiseContextVisibility(context, cell.Visibility);
         if (written)
         {
             cell.Value = nextValue;
@@ -135,6 +137,7 @@ public sealed partial class PortableTemporalCoordinator
         var key = sending ? (context, request.Peer.Ordinal) : (request.Peer.Ordinal, context);
         if (!_channels.TryGetValue(key, out var queue))
             throw new UnauthorizedAccessException("Message channel not granted.");
+        RequireResourceFlow(context, queue.Visibility);
         if (sending)
         {
             if (!_live.Contains(request.Peer.Ordinal)) throw new InvalidOperationException("Destination terminated.");
@@ -147,6 +150,7 @@ public sealed partial class PortableTemporalCoordinator
                 Message: new(key.Item1, key.Item2, request.Payload)), queue.Visibility);
             queue.Enqueue(new(payload, evt.Id));
             _messageCount++;
+            RaiseContextVisibility(context, queue.Visibility);
         }
         else
         {
@@ -154,6 +158,9 @@ public sealed partial class PortableTemporalCoordinator
             if (!queue.TryPeek(out var message))
             {
                 _blocked[context] = request;
+                // Availability itself is an observation, even without a
+                // payload or a committed receive event.
+                RaiseContextVisibility(context, queue.Visibility);
                 return; // no event, no identity allocation, no partial effect
             }
             Publication.RequireCapacity();
@@ -164,6 +171,7 @@ public sealed partial class PortableTemporalCoordinator
             queue.Dequeue();
             _messageCount--;
             _blocked.Remove(context);
+            RaiseContextVisibility(context, queue.Visibility);
         }
     }
 

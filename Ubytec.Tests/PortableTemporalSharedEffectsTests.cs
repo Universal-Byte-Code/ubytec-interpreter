@@ -12,6 +12,68 @@ public sealed class PortableTemporalSharedEffectsTests
         ulong payload = 0) => new(k, kind, Message: new(peer, payload));
     private static PortableTurnProposal End(PortableTurnKey k) => new(k, PortableTurnKind.Terminate);
 
+    [Theory]
+    [InlineData(PortableTurnKind.SharedWrite)]
+    [InlineData(PortableTurnKind.SharedAdd)]
+    [InlineData(PortableTurnKind.SharedCompareExchange)]
+    [InlineData(PortableTurnKind.SharedRead)]
+    [InlineData(PortableTurnKind.Send)]
+    [InlineData(PortableTurnKind.Receive)]
+    [InlineData(PortableTurnKind.SampleClock)]
+    [InlineData(PortableTurnKind.SleepUntil)]
+    [InlineData(PortableTurnKind.Spawn)]
+    public void SecretResourceInteractionDeniesSubsequentPublicEffects(PortableTurnKind kind)
+    {
+        using var c = new PortableTemporalCoordinator(source: () => 1);
+        var a = c.CreateContext(clock: true, timer: true);
+        var b = c.CreateContext();
+        var secret = c.CreateSharedLocation(42, PortableEventVisibility.Secret);
+        var clear = c.CreateSharedLocation(0);
+        c.GrantShared(a, secret, All);
+        c.GrantShared(a, clear, All);
+        c.GrantChannel(a, b);
+        c.GrantChannel(b, a);
+        c.RunRound(k => k.Context == a ? Mem(k, PortableTurnKind.SharedRead, secret)
+            : new(k, PortableTurnKind.Yield));
+        int before = c.Events.Count;
+        Assert.Throws<UnauthorizedAccessException>(() => c.RunRound(k =>
+        {
+            if (k.Context != a) return new(k, PortableTurnKind.Yield);
+            return kind switch
+            {
+                PortableTurnKind.Send => Msg(k, kind, b, 42),
+                PortableTurnKind.Receive => Msg(k, kind, b),
+                PortableTurnKind.SampleClock or PortableTurnKind.Spawn => new(k, kind),
+                PortableTurnKind.SleepUntil => new(k, kind, 42),
+                PortableTurnKind.SharedRead => Mem(k, kind, clear),
+                _ => Mem(k, kind, clear, 42)
+            };
+        }, parallel: true));
+        Assert.Equal(before, c.Events.Count);
+        Assert.Equal(0, c.QueuedMessageCount);
+        Assert.Equal(0, c.BlockedReceiveCount);
+    }
+
+    [Fact]
+    public void SecretEmptyReceiveTaintsCancellationAndLaterContextEffects()
+    {
+        using var c = new PortableTemporalCoordinator();
+        var receiver = c.CreateContext();
+        var sender = c.CreateContext();
+        c.GrantChannel(sender, receiver, PortableEventVisibility.Secret);
+        c.RunRound(k => k.Context == receiver ? Msg(k, PortableTurnKind.Receive, sender) : End(k));
+        Assert.Equal(1, c.BlockedReceiveCount);
+        c.QueueAdmission(new(1, 2, PortableAdmissionKind.CancelWait, receiver.Ordinal));
+        c.RunRound(k => new(k, PortableTurnKind.Yield));
+        c.RunRound(End);
+        var effects = c.Events.Where(e => e.Id.Context == receiver).ToArray();
+        Assert.Equal(new[] { PortableTemporalEffectKind.ReceiveCancel, PortableTemporalEffectKind.Yield,
+            PortableTemporalEffectKind.ContextTerminated }, effects.Select(e => e.Effect!.Kind));
+        Assert.All(effects, e => Assert.Equal(PortableEventVisibility.Secret, e.Visibility));
+        using var snapshot = c.Capture();
+        Assert.Contains(snapshot.Contexts, row => row.Contains("\"Visibility\":1"));
+    }
+
     [Fact]
     public void SecretResourcesKeepCommitOrderAndReplayWithoutPublicPayloads()
     {
