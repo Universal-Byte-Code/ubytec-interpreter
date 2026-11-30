@@ -196,7 +196,7 @@ internal sealed partial class ManagedReferenceProgram
                 for (int i = 0; i < arguments.Count; i++)
                 {
                     var argument = arguments[i];
-                    if (argument.Operator != "lend")
+                    if (argument.Operator != "lend" && !(nominal is not null && argument.Operator == "authority-apply"))
                     {
                         Expression(argument);
                         continue;
@@ -219,8 +219,15 @@ internal sealed partial class ManagedReferenceProgram
         }
         void Expression(ScalarExpressionFragment node)
         {
-            if (node.Operator == "lend")
-                throw Invalid("LEND must be an immediate call argument.");
+            if (node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply")
+                throw Invalid("Loan authority application must be an immediate call argument.");
+            if (node.Operator == "this")
+            {
+                _ = InstanceReceiver(plan);
+                Emit(Op.Designate, 0);
+                Emit(Op.Evaluate);
+                return;
+            }
             if (QualifiedDesignation(plan, pc, node) is { } shared)
             {
                 int site = Emit(Op.SharedDesignate, shared.Slot, literal: shared.Type);

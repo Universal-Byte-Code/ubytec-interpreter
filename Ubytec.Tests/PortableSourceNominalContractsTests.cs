@@ -417,18 +417,18 @@ public sealed class PortableSourceNominalContractsTests
                 class Counter
                 {
                     field t_int64 Value
-                    func Add(t_Counter& self, t_int64 delta) -> t_int64
+                    func Add(t_int64 delta) -> t_int64
                     {
-                        (@self).Value = @(@self).Value + @delta
-                        return @(@self).Value
+                        this.Value = @this.Value + @delta
+                        return @this.Value
                     }
                 }
                 struct Other
                 {
                     field t_int64 Value
-                    func Add(t_Other& self, t_int64 delta) -> t_int64
+                    func Add(t_int64 delta) -> t_int64
                     {
-                        return @(@self).Value - @delta
+                        return @this.Value - @delta
                     }
                 }
                 func Main() -> t_int64
@@ -463,14 +463,14 @@ public sealed class PortableSourceNominalContractsTests
                 class Counter
                 {
                     field t_int64 Value
-                    func Reset(t_Counter& self, t_int64 n) -> t_void
+                    func Reset(t_int64 n) -> t_void
                     {
-                        (@self).Value = @n
+                        this.Value = @n
                     }
-                    func Add(t_Counter& self, t_int64 n) -> t_int64
+                    func Add(t_int64 n) -> t_int64
                     {
-                        (@self).Value = @(@self).Value + @n
-                        return @(@self).Value
+                        this.Value = @this.Value + @n
+                        return @this.Value
                     }
                 }
                 record Pair(t_Counter Left, t_Counter Right)
@@ -510,9 +510,9 @@ public sealed class PortableSourceNominalContractsTests
                     {
                         return construct Counter(@n)
                     }
-                    public func Read(t_Counter& self) -> t_int64
+                    public func Read() -> t_int64
                     {
-                        return @(@self).Value
+                        return @this.Value
                     }
                 }
                 func Main() -> t_int64
@@ -578,9 +578,9 @@ public sealed class PortableSourceNominalContractsTests
                     {
                         return construct Counter(@n)
                     }
-                    func Read(t_Counter& self) -> t_int64
+                    func Read() -> t_int64
                     {
-                        return @(@self).Value
+                        return @this.Value
                     }
                 }
                 func Main() -> t_int64
@@ -605,7 +605,7 @@ public sealed class PortableSourceNominalContractsTests
         Assert.All(owned, i => Assert.True(evidence.Allows(i, declaration.Identity, TypeModifiers.Private)));
         Assert.Throws<InvalidDataException>(() => evidence.OwnerOf(plan.Functions.Count));
         var altered = PortableTypedSourceContracts.CompileNominalOwned(
-            source.Replace("return @(@self).Value", "return @(@self).Value + 1"), "origin");
+            source.Replace("return @this.Value", "return @this.Value + 1"), "origin");
         Assert.Equal(declaration.Identity, Assert.Single(altered.Nominal.Catalog.Declarations).Identity);
         Assert.Equal(declaration.DefinitionDigest, Assert.Single(altered.Nominal.Catalog.Declarations).DefinitionDigest);
         Assert.Throws<InvalidDataException>(() => compiled.Ownership.Admit(altered.Image));
@@ -751,13 +751,13 @@ public sealed class PortableSourceNominalContractsTests
                     {
                         return construct Counter(@n)
                     }
-                    private func Hidden(t_Counter& self) -> t_int64
+                    private func Hidden() -> t_int64
                     {
-                        return @(@self).Value
+                        return @this.Value
                     }
-                    public func Read(t_Counter& self) -> t_int64
+                    public func Read() -> t_int64
                     {
-                        return (@self).Hidden()
+                        return this.Hidden()
                     }
                 }
                 func Main() -> t_int64
@@ -810,9 +810,9 @@ public sealed class PortableSourceNominalContractsTests
                     {
                         return construct Counter(@n)
                     }
-                    public func Read(t_Counter& self) -> t_int64
+                    public func Read() -> t_int64
                     {
-                        return Observe((@self).Value)
+                        return Observe(this.Value)
                     }
                 }
                 func Main() -> t_int64
@@ -875,9 +875,9 @@ public sealed class PortableSourceNominalContractsTests
                     {
                         return construct Counter(@n)
                     }
-                    public func Read(t_Counter& self) -> t_int64
+                    public func Read() -> t_int64
                     {
-                        return Observe(lend (@self).Value using observeCapability)
+                        return Observe(lend this.Value using observeCapability)
                     }
                 }
                 func Main() -> t_int64
@@ -893,6 +893,11 @@ public sealed class PortableSourceNominalContractsTests
                 ? PortableLoanAccess.Read : null;
         Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(source, "origin"));
         var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin", authorizeLoan: Authorize);
+        var compact = source.Replace("lend this.Value using observeCapability", "this.Value<observeCapability>");
+        var compactCompiled = PortableTypedSourceContracts.CompileNominalOwned(compact, "origin", authorizeLoan: Authorize);
+        Assert.Equal(12L, PortableTypedBinary.RunOwnedModule(compactCompiled.Image, compactCompiled.Nominal,
+            compactCompiled.Ownership).Value!.Value.Bits);
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(compact, "origin"));
         Assert.Equal(12L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
             compiled.Ownership).Value!.Value.Bits);
         var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
@@ -910,8 +915,44 @@ public sealed class PortableSourceNominalContractsTests
             "origin", authorizeLoan: Authorize));
         Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
             PortableTypedSourceContracts.CompileNominalOwned(
-                source.Replace("return Observe(lend (@self).Value using observeCapability)",
-                    "t_int64& alias = lend (@self).Value using observeCapability\n                    return @@alias"),
+                source.Replace("return Observe(lend this.Value using observeCapability)",
+                    "t_int64& alias = lend this.Value using observeCapability\n                    return @@alias"),
                 "origin", authorizeLoan: Authorize));
+    }
+
+    [Fact]
+    public void ThisIsImplicitReceiverNotFirstUserArgumentOrReassignableSlot()
+    {
+        const string source = """
+            module (name:"implicit-this",version:"1",author:"Ubytec")
+            {
+                class Counter
+                {
+                    field t_int64 Value
+                    func CopyFrom(t_Counter& other) -> t_int64
+                    {
+                        this.Value = @(@other).Value
+                        return @this.Value
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter a = new Counter(12)
+                    t_Counter b = new Counter(42)
+                    return a.CopyFrom(b)
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominal(source, "origin");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.Contains(plan.Functions, f => f.ArgumentCount == 2);
+        Assert.Equal(42L, PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominal(
+                source.Replace("return a.CopyFrom(b)", "return @this.Value"), "origin"));
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominal(
+                source.Replace("this.Value = @(@other).Value", "this = @other"), "origin"));
     }
 }

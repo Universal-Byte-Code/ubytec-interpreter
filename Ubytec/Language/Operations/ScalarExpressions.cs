@@ -172,6 +172,10 @@ internal static class ScalarExpressions
                 cursor++;
                 left = Node("declassify", null, start, subject, ReadAuthority());
             }
+            else if (first == "this")
+            {
+                left = Node("this", null, start);
+            }
             else if (first == "lend")
             {
                 var subject = Read(0, depth + 1);
@@ -243,7 +247,8 @@ internal static class ScalarExpressions
                     continue;
                 }
                 if (minimum <= 10 &&
-                    (left.Operator is "evaluate" or "authority-apply" or "call" || first == "(") &&
+                    (left.Operator is "evaluate" or "authority-apply" or "call" or "method-call" or
+                        "this" or "symbol" or "member" or "index" || first == "(") &&
                     HasAuthoritySuffix())
                 {
                     cursor++;
@@ -352,7 +357,7 @@ internal static class ScalarExpressions
         // as arithmetic or a numeric capability index.
         static void RequireScalarOnly(ScalarExpressionFragment node)
         {
-            if (node.Operator is "new" or "construct" or "method-call")
+            if (node.Operator is "new" or "construct" or "method-call" or "this")
                 throw Invalid("Nominal construction requires an admitted aggregate execution profile.");
             if (node.Operator is "declassify" or "authority-apply" or "authority" or "lend")
                 throw Invalid("Authority expressions require a capability-aware execution profile.");

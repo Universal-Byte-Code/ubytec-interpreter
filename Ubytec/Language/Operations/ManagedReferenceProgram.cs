@@ -72,6 +72,9 @@ internal sealed partial class ManagedReferenceProgram
             if (function.Definition is null || function.Locals is not null)
                 throw Invalid("Managed reference profile requires a body without nested contexts.");
             var bindings = FrameBindingLayout.Collect(function.Arguments, function.Locals, function.Definition);
+            if (bindings.Any(b => b.Name == "this" || b.Name == "$this" &&
+                (!name.StartsWith("$method:", StringComparison.Ordinal) || b.IsLocal)))
+                throw Invalid("Reserved instance receiver binding.");
             var body = FunctionEmitter.Instructions(function.Definition).ToArray();
             var flow = ManagedControlFlow.Build(body);
             int[] sites = bindings.Select(binding => binding.IsLocal
@@ -337,6 +340,15 @@ internal sealed partial class ManagedReferenceProgram
         return target;
     }
 
+    private EntityType InstanceReceiver(Plan plan)
+    {
+        if (!plan.Name.StartsWith("$method:", StringComparison.Ordinal) ||
+            plan.Runtime.ArgumentCount == 0 || plan.Bindings[0].Name != "$this" ||
+            plan.Runtime.Bindings[0] is not EntityType.Designation { Content: EntityType.Aggregate, Domain: EntityDomain.Contextual } receiver)
+            throw Invalid("THIS requires an admitted instance method.");
+        return receiver;
+    }
+
     private EntityType LoanSubject(ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
     {
         if (nominal is null || node.Operands.Length != 2 ||
@@ -355,7 +367,9 @@ internal sealed partial class ManagedReferenceProgram
             return new(target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).ToArray(),
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation,
-        special: (node, infer) => node.Operator == "lend" ? LoanSubject(node, infer)
+        special: (node, infer) => node.Operator == "this" ? InstanceReceiver(plan)
+            : node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply"
+                ? LoanSubject(node, infer)
             : InstanceMethod(node, infer) is { } method
             ? method.Runtime.Result ?? throw Invalid("Void instance method cannot be used as a value.")
             : ElementSelector(plan, pc, node, infer) is { } selection

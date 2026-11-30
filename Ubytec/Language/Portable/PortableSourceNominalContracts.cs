@@ -162,16 +162,19 @@ internal sealed class PortableSourceNominalContracts
             {
                 writer.Write("UBYTEC-NOMINAL-METHODS-V0");
                 writer.Write(instanceMethods.Length);
-                foreach (var method in instanceMethods)
+                foreach (var sourceMethod in instanceMethods)
                 {
-                    if (!AdmittedMember(method.Modifiers) || method.Definition is null || method.Locals is not null ||
-                        method.Arguments.Length == 0 || method.Arguments[0].Modifiers != TypeModifiers.None)
-                        throw new InvalidDataException("Instance method requires an explicit contextual receiver.");
-                    var receiver = method.Arguments[0].Type;
-                    if (receiver.Type != PrimitiveType.CustomType || receiver.ID != declaration.ID ||
-                        receiver.Modifiers != TypeModifiers.None || receiver.FixedArraySize != 1 ||
-                        receiver.DesignationDepth != 1 || receiver.DesignationDomains is { Binder: not null })
-                        throw new InvalidDataException("Instance receiver must designate the exact declaring type.");
+                    if (!AdmittedMember(sourceMethod.Modifiers) || sourceMethod.Definition is null || sourceMethod.Locals is not null ||
+                        sourceMethod.Arguments.Any(a => a.Name is "this" or "$this"))
+                        throw new InvalidDataException("Invalid nominal method or reserved receiver binding.");
+                    // Source methods have an implicit receiver. Preserve the
+                    // explicit argument-zero ABI without treating a user
+                    // argument of the owning type as that receiver.
+                    var receiver = new Argument("$this",
+                        new UType(PrimitiveType.CustomType, id: declaration.ID, name: declaration.Name, designationDepth: 1),
+                        new Guid(System.Security.Cryptography.SHA256.HashData(sourceMethod.ID.ToByteArray()).AsSpan(0, 16)));
+                    var method = new Func(sourceMethod.Name, sourceMethod.ReturnType, sourceMethod.ID,
+                        [receiver, .. sourceMethod.Arguments], sourceMethod.Locals, sourceMethod.Modifiers, sourceMethod.Definition);
                     if (!methods.TryAdd((declaration.ID, method.Name), method))
                         throw new InvalidDataException("Duplicate nominal method.");
                     writer.Write(method.Name);
