@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 namespace Ubytec.Language.Portable;
 
 public enum PortableTemporalEffectKind { ClockSample, TimerSample, TimerRegister, TimerExpire, TimerCancel, ContextCreated, ContextTerminated, ContextCancelled, CancelAdmission, Yield, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, MessageSend, MessageReceive, ReceiveCancel, ClockRevokeAdmission, ClockGrantRevoked, SourceActivationEnter, SourceActivationLeave,
-    SourceActivationAbort, ScopeEnter, ScopeLeave, SourceStatement, SourceExpression, SourceFault, ConfidentialRevocation, ConfidentialRevokeAdmission }
+    SourceActivationAbort, ScopeEnter, ScopeLeave, SourceStatement, SourceExpression, SourceFault, ConfidentialRevocation, ConfidentialRevokeAdmission, Declassify }
 public enum PortableEventDomain { Diagnostic, Semantic }
 public enum PortableEventVisibility { Public, Secret }
 
@@ -75,6 +75,14 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
 
     internal int EventCount => _events.Count;
     internal PortableOrderedEvent LastOrder => _events[^1].Order;
+
+    // Resolve only an already committed event in this exact session.
+    internal PortablePublishedEvent ReadCommitted(PortableRuntimeEventId id)
+    {
+        if (!_committed.TryGetValue(id, out var order))
+            throw new UnauthorizedAccessException("Unknown source event.");
+        return Read(checked((int)order.CommitSequence - 1));
+    }
 
     private PortablePublishedEvent Read(int index)
     {

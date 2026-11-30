@@ -215,6 +215,7 @@ public sealed partial class PortableTemporalCoordinator
                 bool secret = _channels[(pair.Value.Peer.Ordinal, pair.Key)].Visibility == PortableEventVisibility.Secret;
                 rows.Add(JsonSerializer.Serialize(new { Blocked = pair.Key, Peer = pair.Value.Peer.Ordinal }), secret);
             }
+            CaptureDeclassification(rows);
             rows.Seal();
             return rows;
         }
@@ -228,5 +229,6 @@ public sealed partial class PortableTemporalCoordinator
         _channels.Clear();
         _blocked.Clear();
         _messageCount = 0;
+        _releases.Clear();
     }
 }

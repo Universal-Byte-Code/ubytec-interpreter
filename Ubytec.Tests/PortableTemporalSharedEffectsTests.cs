@@ -55,6 +55,68 @@ public sealed class PortableTemporalSharedEffectsTests
     }
 
     [Fact]
+    public void DeclassificationReleasesExactObservationWithoutLoweringContext()
+    {
+        static PortableTemporalSnapshot Run(PortableTemporalCoordinator c, bool parallel)
+        {
+            var a = c.CreateContext();
+            var secret = c.CreateSharedLocation(42, PortableEventVisibility.Secret);
+            c.GrantShared(a, secret, All);
+            c.RunRound(k => Mem(k, PortableTurnKind.SharedRead, secret), parallel);
+            var source = c.Events[^1];
+            Assert.Equal(PortableEventVisibility.Secret, source.Visibility);
+            var grant = c.GrantDeclassification(a, source.Id, c.Round + 1);
+            c.RunRound(k => new(k, PortableTurnKind.Declassify, Release: grant), parallel);
+            var release = c.Events[^1];
+            Assert.Equal(PortableEventVisibility.Public, release.Visibility);
+            Assert.Equal(PortableTemporalEffectKind.Declassify, release.Effect!.Kind);
+            Assert.Equal(42UL, release.Effect.Value);
+            Assert.Contains(source.Id, release.ProjectPublic().Dependencies);
+            Assert.Null(c.ProjectPublicTimeline().Single(x => x.Id == source.Id).PublicEvent);
+            c.RunRound(End, parallel);
+            Assert.Equal(PortableEventVisibility.Secret, c.Events[^1].Visibility);
+            return c.Capture();
+        }
+        using var a = new PortableTemporalCoordinator();
+        using var expected = Run(a, false);
+        using var b = new PortableTemporalCoordinator(replay: expected.Observations);
+        using var actual = Run(b, true);
+        b.VerifyReplayComplete(expected);
+    }
+
+    [Theory]
+    [InlineData("reused")]
+    [InlineData("expired")]
+    [InlineData("revoked")]
+    [InlineData("foreign")]
+    [InlineData("wrong-context")]
+    [InlineData("raw-value")]
+    public void InvalidDeclassificationCannotPublish(string failure)
+    {
+        using var c = new PortableTemporalCoordinator();
+        var a = c.CreateContext();
+        var b = c.CreateContext();
+        var secret = c.CreateSharedLocation(42, PortableEventVisibility.Secret);
+        c.GrantShared(a, secret, All);
+        c.GrantShared(b, secret, All);
+        c.RunRound(k => Mem(k, PortableTurnKind.SharedRead, secret));
+        var source = c.Events.First(e => e.Id.Context == a && e.Effect?.Kind == PortableTemporalEffectKind.SharedRead);
+        var cap = c.GrantDeclassification(a, source.Id, c.Round + (failure == "reused" ? 2UL : 1UL));
+        if (failure == "revoked") c.RevokeDeclassification(cap);
+        if (failure == "expired") c.RunRound(k => new(k, PortableTurnKind.Yield));
+        if (failure == "reused") c.RunRound(k => k.Context == a
+            ? new(k, PortableTurnKind.Declassify, Release: cap) : new(k, PortableTurnKind.Yield));
+        if (failure == "foreign") cap = new PortableDeclassificationCapability(1);
+        int prior = c.Events.Count;
+        Action execute = () => c.RunRound(k => (failure == "wrong-context" ? k.Context == b : k.Context == a)
+            ? new(k, PortableTurnKind.Declassify, Value: failure == "raw-value" ? 99UL : 0UL, Release: cap)
+            : new(k, PortableTurnKind.Yield));
+        if (failure == "raw-value") Assert.Throws<InvalidDataException>(execute);
+        else Assert.Throws<UnauthorizedAccessException>(execute);
+        Assert.DoesNotContain(c.Events.Skip(prior), e => e.Effect?.Kind == PortableTemporalEffectKind.Declassify);
+    }
+
+    [Fact]
     public void SecretEmptyReceiveTaintsCancellationAndLaterContextEffects()
     {
         using var c = new PortableTemporalCoordinator();

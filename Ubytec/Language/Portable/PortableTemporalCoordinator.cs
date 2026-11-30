@@ -6,10 +6,11 @@ using System.Text.Json;
 namespace Ubytec.Language.Portable;
 
 public readonly record struct PortableTurnKey(ulong Round, PortableRuntimeContextId Context);
-public enum PortableTurnKind { Yield, SampleClock, SleepUntil, Spawn, Terminate, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, Send, Receive }
+public enum PortableTurnKind { Yield, SampleClock, SleepUntil, Spawn, Terminate, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, Send, Receive, Declassify }
 public readonly record struct PortableTurnProposal(PortableTurnKey Key, PortableTurnKind Kind,
     ulong Value = 0, bool ClockGrant = false, bool TimerGrant = false,
-    PortableSharedRequest? Shared = null, PortableMessageRequest? Message = null);
+    PortableSharedRequest? Shared = null, PortableMessageRequest? Message = null,
+    PortableDeclassificationCapability? Release = null);
 public enum PortableRoundState { Progressed, Quiescent, Terminated }
 public enum PortableAdmissionKind { TimerSample, CancelWait, CancelContext, RevokeClock, RevokeConfidential }
 public readonly record struct PortableJournalEntry(ulong Ordinal, ulong Round, PortableAdmissionKind Kind, ulong Value);
@@ -387,6 +388,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         bool shared = proposal.Kind is PortableTurnKind.SharedRead or PortableTurnKind.SharedWrite or PortableTurnKind.SharedAdd or PortableTurnKind.SharedCompareExchange;
         bool message = proposal.Kind is PortableTurnKind.Send or PortableTurnKind.Receive;
         if (shared != proposal.Shared.HasValue || message != proposal.Message.HasValue ||
+            (proposal.Kind == PortableTurnKind.Declassify) != (proposal.Release is not null) ||
             proposal.Kind != PortableTurnKind.Spawn && (proposal.ClockGrant || proposal.TimerGrant) ||
             proposal.Kind != PortableTurnKind.SleepUntil && proposal.Value != 0)
             throw new InvalidDataException("Noncanonical turn proposal.");
@@ -416,6 +418,8 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             case PortableTurnKind.SharedAdd:
             case PortableTurnKind.SharedCompareExchange:
                 CommitShared(ordinal, proposal.Kind, proposal.Shared!.Value); break;
+            case PortableTurnKind.Declassify:
+                CommitDeclassification(proposal.Key, proposal.Release!); break;
             case PortableTurnKind.Send:
             case PortableTurnKind.Receive:
                 CommitMessage(ordinal, proposal.Kind, proposal.Message!.Value); break;
