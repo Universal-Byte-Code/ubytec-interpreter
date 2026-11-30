@@ -240,7 +240,7 @@ internal static class PortableTypedTemporal
             aggregateEdges.Any(e => (uint)e.Source >= (uint)roots.Length || (uint)e.Destination >= (uint)roots.Length))
             throw new InvalidDataException("Invalid aggregate medium admission extent.");
         PortableAggregateTopologyAdmission.Verify(admitted, admittedMedia, roots.Length, grants, aggregateMedium);
-        var aggregateWitness = aggregateMedium?.ScalarMediumIndex is int index ? witnesses[index] : Guid.NewGuid();
+        var aggregateWitness = aggregateMedium?.ScalarMediumIndex is int anchorIndex ? witnesses[anchorIndex] : Guid.NewGuid();
         var peers = new PortableRuntimeContextId[roots.Length];
         int admittedContexts = 0;
         var summaries = PortableDesignationProvenance.InferModule(admitted, maxStack);

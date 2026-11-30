@@ -160,6 +160,35 @@ public sealed class PortableAggregateExecutableTests
             [new(0, from, contract, PortableSharedRights.Write, 1)],
             [new(1, to, contract, PortableSharedRights.Read | PortableSharedRights.Retire)],
             [new(0, 1, from, to, contract)]);
+        var scalarMedium = new PortableTypedProcessMedium("M", [new("Scalar", 73)],
+            [new(0, 0, 0, PortableSharedRights.Read, from)]);
+        var topology = new PortableTypedProcessTopology([new("A", 0), new("B", 1)], [],
+            [scalarMedium], medium with { ScalarMediumIndex = 0 });
+        var processPlan = new PortableTypedBinaryPlan(-1, [sender, receiver], Topology: topology);
+        byte[] processBytes = PortableTypedBinary.EncodePayload(processPlan);
+        var closed = PortableTypedBinary.DecodePayload(processBytes);
+        Assert.Equal(processBytes, PortableTypedBinary.EncodePayload(closed));
+        Assert.Equal(0, closed.Topology!.AggregateMedium!.ScalarMediumIndex);
+        byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
+            [new((ushort)PortableModuleSectionKind.SemanticAst, PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
+        byte[] image = PortableTypedBinary.EncodeModule(ast, processPlan);
+        PortableBinaryVerifier.Verify(image);
+        var closedSerial = PortableTypedTemporal.RunProcessModule(image);
+        using var closedSerialSnapshot = closedSerial.Snapshot;
+        var closedParallel = PortableTypedTemporal.RunProcessModule(image, parallel: true);
+        using var closedParallelSnapshot = closedParallel.Snapshot;
+        Assert.All(closedSerial.Results, result => Assert.Null(result.Fault));
+        Assert.All(closedParallel.Results, result => Assert.Null(result.Fault));
+        Assert.Equal(99L, closedParallel.Results[1].Value!.Value.Bits);
+        Assert.Equal(closedSerialSnapshot.Trace.ToArray(), closedParallelSnapshot.Trace.ToArray());
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(processPlan with
+        { Topology = topology with { AggregateMedium = medium } }));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(processPlan with
+        { Topology = topology with { AggregateMedium = medium with { ScalarMediumIndex = 0, Receivers = [] } } }));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(processPlan with
+        { Topology = topology with { AggregateMedium = medium with { ScalarMediumIndex = 0, Edges = [] } } }));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(processPlan with
+        { Topology = topology with { AggregateMedium = medium with { ScalarMediumIndex = 0, Creators = [] } } }));
         var bytes = PortableTypedBinary.EncodePayload(new(-1, [sender, receiver]));
         var decoded = PortableTypedBinary.DecodePayload(bytes);
         Assert.Equal(bytes, PortableTypedBinary.EncodePayload(decoded));
