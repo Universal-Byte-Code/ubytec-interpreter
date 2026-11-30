@@ -167,7 +167,7 @@ internal static class PortableTypedModuleLinker
         return assumptions;
     }
 
-    private static void RequireName(string name)
+    internal static void RequireName(string name)
     {
         if (string.IsNullOrWhiteSpace(name) || name.Length > 1024 || name != name.Trim() ||
             name.Contains("::", StringComparison.Ordinal))

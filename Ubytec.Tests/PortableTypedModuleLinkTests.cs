@@ -99,6 +99,70 @@ public sealed class PortableTypedModuleLinkTests
     }
 
     [Fact]
+    public void PersistentSessionPreservesResidenceButNotContextAndRebindsAfterReload()
+    {
+        using var session = new PortableTypedReference.Session();
+        var c = Consumer(PortableLoanAccess.Read | PortableLoanAccess.Write);
+        var p = Provider();
+        var consumer = session.Load(c.Module, c.Image);
+        var provider = session.Load(p.Module, p.Image);
+        var first = session.Run("consumer");
+        var second = session.Run("consumer");
+        Assert.Equal(73L, first.Value!.Value.Bits);
+        Assert.Equal(73L, second.Value!.Value.Bits);
+        Assert.Equal(first.Residences.ToArray(), second.Residences.ToArray());
+        Assert.Equal(consumer.Instance.Session, second.Activations[0].Activation.Context.Session);
+        Assert.NotEqual(first.Activations[0].Activation.Context, second.Activations[0].Activation.Context);
+        session.Unload(provider);
+        Assert.Throws<InvalidDataException>(() => session.Run("consumer"));
+        var reloaded = session.Load(p.Module, p.Image);
+        Assert.Equal(provider.SourceDigest, reloaded.SourceDigest);
+        Assert.Equal(provider.Instance.Session, reloaded.Instance.Session);
+        Assert.True(reloaded.Instance.Ordinal > provider.Instance.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => session.Unload(provider));
+        var third = session.Run("consumer");
+        Assert.Equal(73L, third.Value!.Value.Bits);
+        Assert.Equal(reloaded.Instance, third.Activations.First(a => a.Instance != consumer.Instance).Instance);
+    }
+
+    [Fact]
+    public void PersistentSessionOwnsImageAndLinksOnlyRootDependencyClosure()
+    {
+        using var session = new PortableTypedReference.Session();
+        var c = Consumer(PortableLoanAccess.Read);
+        var p = Provider(false);
+        var unrelated = session.Load("unrelated", c.Image);
+        var provider = session.Load(p.Module, p.Image);
+        var consumer = session.Load(c.Module, c.Image);
+        Assert.Throws<InvalidDataException>(() => session.Load(c.Module, c.Image));
+        // Original caller arrays may be changed without mutating residency.
+        Array.Fill(c.Image, (byte)0);
+        Array.Fill(p.Image, (byte)0);
+        var result = session.Run("consumer");
+        Assert.Equal(42L, result.Value!.Value.Bits);
+        Assert.DoesNotContain(result.Residences, r => r.Instance == unrelated.Instance);
+        Assert.Equal(3, session.Residences.Count);
+        session.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => session.Run("consumer"));
+        Assert.Throws<ObjectDisposedException>(() => session.Unload(provider));
+    }
+
+    [Fact]
+    public void PersistentSessionDoesNotGrantAuthorityToReplacementProvider()
+    {
+        using var session = new PortableTypedReference.Session();
+        var c = Consumer(PortableLoanAccess.Read);
+        var p = Provider(false);
+        session.Load(c.Module, c.Image);
+        var original = session.Load(p.Module, p.Image);
+        Assert.Equal(42L, session.Run("consumer").Value!.Value.Bits);
+        session.Unload(original);
+        var writing = Provider();
+        session.Load(writing.Module, writing.Image);
+        Assert.Throws<InvalidDataException>(() => session.Run("consumer"));
+    }
+
+    [Fact]
     public void IndependentResidenceExecutionStillRequiresContractAdmission()
     {
         Assert.Throws<InvalidDataException>(() => PortableTypedReference.RunModules(

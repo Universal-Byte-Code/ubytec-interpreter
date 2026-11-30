@@ -36,7 +36,9 @@ internal static class PortableTypedReference
     }
 
     private static PortableTypedExecutionResult RunCore(IReadOnlyList<PortableTypedFunction> functions,
-        int entry, int fuel, int maxDepth, int maxStack, PortableTypedLinkResult? linked)
+        int entry, int fuel, int maxDepth, int maxStack, PortableTypedLinkResult? linked,
+        PortableRuntimeIdentity? persistentIdentity = null,
+        IReadOnlyDictionary<string, PortableTypedResidence>? persistentResidences = null)
     {
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             (uint)entry >= (uint)functions.Count || functions.Count > PortableTypedFlow.MaxInstructions ||
@@ -63,7 +65,7 @@ internal static class PortableTypedReference
         var summaries = PortableDesignationProvenance.InferModule(snapshot, maxStack);
         if (snapshot[entry].ArgumentCount != 0 || snapshot[entry].Result.IsDesignation)
             throw new InvalidDataException("Typed reference root must accept no arguments and return no designation.");
-        var identity = new PortableRuntimeIdentity();
+        var identity = persistentIdentity ?? new PortableRuntimeIdentity();
         // The closed projection establishes types, provenance and effects.
         // Resident functions retain their original local CALL operands.
         var modules = linked?.Modules ?? [new PortableTypedBoundModule(
@@ -129,10 +131,21 @@ internal static class PortableTypedReference
         for (int m = 0; m < modules.Count; m++)
         {
             var resident = modules[m];
-            var instance = identity.RegisterManagedSource(
-                resident.Functions.Select(f => checked((uint)f.Bindings.Count)).ToArray(),
-                resident.Functions.Select(f => f.Code.Count).ToArray());
-            residences.Add(new(resident.Map.Module, resident.Map.SourceDigest, instance));
+            if (persistentResidences is not null)
+            {
+                if (!persistentResidences.TryGetValue(resident.Map.Module, out var loaded) ||
+                    loaded.SourceDigest != resident.Map.SourceDigest || loaded.Instance.Session != identity.Session)
+                    throw new InvalidDataException("Linked image does not match persistent residence.");
+                identity.RequireManagedSource(loaded.Instance);
+                residences.Add(loaded);
+            }
+            else
+            {
+                var instance = identity.RegisterManagedSource(
+                    resident.Functions.Select(f => checked((uint)f.Bindings.Count)).ToArray(),
+                    resident.Functions.Select(f => f.Code.Count).ToArray());
+                residences.Add(new(resident.Map.Module, resident.Map.SourceDigest, instance));
+            }
             topologies[m] = resident.Functions.Select(f => new PortableTypedLexicalTopology(f)).ToArray();
         }
         var context = identity.CreateContext();
@@ -173,9 +186,9 @@ internal static class PortableTypedReference
                     scopeStack.Commit(step,
                         region =>
                         {
-                            var entered = identity.EnterObservedScope(activation, region);
-                            scopes.Add(entered);
-                            return entered.Scope;
+                            var scopeEntry = identity.EnterObservedScope(activation, region);
+                            scopes.Add(scopeEntry);
+                            return scopeEntry.Scope;
                         },
                         (region, scope) =>
                         {
@@ -329,8 +342,131 @@ internal static class PortableTypedReference
         finally
         {
             identity.RetireContext(context);
-            foreach (var residence in residences.AsEnumerable().Reverse())
-                identity.Unload(residence.Instance);
+            if (persistentResidences is null)
+                foreach (var residence in residences.AsEnumerable().Reverse())
+                    identity.Unload(residence.Instance);
+        }
+    }
+
+    /// <summary>Host-owned persistent serial loader. Residence identity survives
+    /// executions, but each run has a fresh context and fresh binding storage.
+    /// Only the root dependency closure is linked. No mutable binding graph
+    /// survives a run, and no load/unload occurs while a run is active.</summary>
+    internal sealed class Session : IDisposable
+    {
+        private sealed record Loaded(PortableTypedResidence Residence, byte[] Image,
+            IReadOnlyList<string> Dependencies);
+        private readonly object gate = new();
+        private readonly PortableRuntimeIdentity identity = new();
+        private readonly Dictionary<string, Loaded> modules = new(StringComparer.Ordinal);
+        private bool disposed, running;
+        private long totalBytes;
+
+        internal PortableTypedResidence Load(string module, ReadOnlySpan<byte> image)
+        {
+            lock (gate)
+            {
+                RequireIdle();
+                PortableTypedModuleLinker.RequireName(module);
+                if (modules.ContainsKey(module) || modules.Count >= 256 ||
+                    image.Length > PortableModuleFormat.MaxModuleBytes - totalBytes)
+                    throw new InvalidDataException("Duplicate typed residence or session extent limit.");
+                byte[] snapshot = image.ToArray();
+                var plan = PortableTypedBinary.DecodeModule(snapshot);
+                var dependencies = (plan.Imports ?? []).Select(i => i.Module)
+                    .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
+                string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot));
+                var instance = identity.RegisterManagedSource(
+                    plan.Functions.Select(f => checked((uint)f.Bindings.Count)).ToArray(),
+                    plan.Functions.Select(f => f.Code.Count).ToArray());
+                var residence = new PortableTypedResidence(module, digest, instance);
+                modules.Add(module, new(residence, snapshot, Array.AsReadOnly(dependencies)));
+                totalBytes += snapshot.Length;
+                return residence;
+            }
+        }
+
+        internal IReadOnlyList<PortableTypedResidence> Residences
+        {
+            get
+            {
+                lock (gate)
+                {
+                    RequireIdle();
+                    return Array.AsReadOnly(modules.Values.Select(x => x.Residence)
+                        .OrderBy(x => x.Instance.Ordinal).ToArray());
+                }
+            }
+        }
+
+        // The exact residence token is required: a stale token must never
+        // unload a later instance with the same symbolic module name.
+        internal void Unload(PortableTypedResidence residence)
+        {
+            lock (gate)
+            {
+                RequireIdle();
+                if (!modules.TryGetValue(residence.Module, out var loaded) || loaded.Residence != residence)
+                    throw new InvalidOperationException("Unknown or stale typed residence.");
+                identity.Unload(loaded.Residence.Instance);
+                modules.Remove(residence.Module);
+                totalBytes -= loaded.Image.Length;
+            }
+        }
+
+        internal PortableTypedExecutionResult Run(string entryModule, int fuel = 100_000,
+            int maxDepth = 128, int maxStack = 4096)
+        {
+            lock (gate)
+            {
+                RequireIdle();
+                PortableTypedModuleLinker.RequireName(entryModule);
+                running = true;
+                try
+                {
+                    var selected = new Dictionary<string, Loaded>(StringComparer.Ordinal);
+                    var pending = new Stack<string>();
+                    pending.Push(entryModule);
+                    while (pending.TryPop(out var name))
+                    {
+                        if (selected.ContainsKey(name)) continue;
+                        if (!modules.TryGetValue(name, out var loaded))
+                            throw new InvalidDataException($"Missing typed residence '{name}'.");
+                        selected.Add(name, loaded);
+                        foreach (string dependency in loaded.Dependencies)
+                            pending.Push(dependency);
+                    }
+                    // Revalidate the exact current closure and all loan
+                    // contracts before opening the execution context.
+                    var linked = PortableTypedModuleLinker.Link(selected.Select(x =>
+                        new PortableLinkInput(x.Key, x.Value.Image)), entryModule);
+                    var residences = selected.ToDictionary(x => x.Key, x => x.Value.Residence,
+                        StringComparer.Ordinal);
+                    return RunCore(linked.Plan.Functions, linked.Plan.Entry, fuel, maxDepth, maxStack,
+                        linked, identity, residences);
+                }
+                finally { running = false; }
+            }
+        }
+
+        private void RequireIdle()
+        {
+            if (disposed) throw new ObjectDisposedException(nameof(Session));
+            if (running) throw new InvalidOperationException("Typed session is executing.");
+        }
+
+        public void Dispose()
+        {
+            lock (gate)
+            {
+                if (disposed) return;
+                RequireIdle();
+                foreach (var loaded in modules.Values.OrderByDescending(x => x.Residence.Instance.Ordinal))
+                    identity.Unload(loaded.Residence.Instance);
+                modules.Clear();
+                totalBytes = 0;
+                disposed = true;
+            }
         }
     }
 }
