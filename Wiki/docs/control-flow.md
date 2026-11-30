@@ -179,3 +179,18 @@ A closed batch may declare several media, each with its own namespace, resources
 #### Individual retirement (v16)
 
 `grant A M.X retire` authorizes retirement but neither reading nor writing; `readwrite+retire` or `atomic+retire` combine independently declared rights. `call retire_M(M.X)` takes an ordinary domain-indexed designation operand, not a raw address. The compiler lowers it to RETIRE_DESIGNATION in the typed-temporal extension. The coordinator commits one public SharedRetire event after checking the actual live individual, instruction and authority; it never exposes the last content merely because retirement is granted. The declaration still selects the historical identity, so preexisting designations can be stored and compared; content access, repeated retirement and new sends fail. A queued designation is not silently discarded: attempted receipt consumes it and publishes MessageReceiveInvalidated with the send, retirement and optional wait dependencies, then faults. Tombstones retain identity and causal provenance without retaining the retired cell contents. Resource allocation ordinals are monotonic, with retired individuals still counting against the lifetime allocation budget. Dynamic creation and rebinding are not yet exposed.
+
+#### Dynamic creation and resolution (v18)
+
+A medium may start without individuals when at least one context has an explicit, bounded creation grant. For example:
+
+```text
+process A = Producer
+process B = Consumer
+medium M
+grant A M create 2 identity
+grant B M resolve read
+A >-> B : t_uint64&[M] dynamic
+```
+
+`create_M(73UL)` returns a new opaque `t_uint64&[M]` at committed execution. The creator's lifetime quota is not refunded by retirement. The creator in this example has resolution but no content access; the destination may read because its independently admitted policy says so. A dynamic relation is still directional: receipt rebinds the existing identity to the receiver's domain and does not copy the content or inherit sender authority. Omit `dynamic` for the previous fixed-membership relation. Both grant tables and the relation kind are encoded in the closed v18 UBCM topology; no host-supplied replacement policy is needed. The current portable batch profile is managed, public and UInt64-only for common-medium contents. Autonomous/native support, dynamic policy changes and arbitrary aggregate referents remain outside this profile.

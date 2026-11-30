@@ -205,7 +205,7 @@ public sealed class PortableSharedCreationTests
                 func Consumer() -> t_uint64
                 {
                     t_uint64&[M] d receive_A()
-                    return @(@d)
+                    return @@d
                 }
             }
             """;
@@ -225,6 +225,10 @@ public sealed class PortableSharedCreationTests
         var noCreation = plan with { Topology = plan.Topology with {
             Media = [common with { Creations = [] }] } };
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(noCreation));
+        var wrongCreator = plan with { Topology = plan.Topology with {
+            Media = [common with { Creations = [new(1, Binder, 0, 2)],
+                DynamicResolution = [new(0, Binder, 0), new(1, Binder, PortableSharedRights.Read)] }] } };
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(wrongCreator));
         var noResolution = plan with { Topology = plan.Topology with {
             Media = [common with { DynamicResolution = [] }] } };
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(noResolution));
