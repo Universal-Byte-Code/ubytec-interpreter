@@ -146,4 +146,126 @@ public sealed class PortableTemporalAggregateTests
         Assert.Throws<InvalidDataException>(() => c.GrantAggregate(a, second, Binder, RW));
         _ = c.GrantAggregate(a, second, Other, RW);
     }
+
+    private static PortableAggregateContract BoolContract() => PortableAggregateContract.Bind(
+        StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new(PrimitiveType.Bool), 8), 1),
+        new NominalTypeCatalog([]), new Dictionary<Guid, NominalTypeUse>());
+
+    private static PortableAggregateCreationRequest Birth(PortableAggregateContract contract, long first = -1) =>
+        new(Binder, contract, [new(PrimitiveType.Int32, first), new(PrimitiveType.Int32, 2)]);
+
+    private static PortableAggregateDesignation Create(PortableTemporalCoordinator c, PortableAggregateCreationRequest request)
+    {
+        PortableAggregateDesignation? result = null;
+        c.RunScalarRound(_ => request, (key, p) => result = c.CommitAggregateCreation(key, p), false);
+        return result!;
+    }
+
+    [Fact]
+    public void DynamicBirthsAreOrderedAndCausalAcrossParallelCreators()
+    {
+        static PortableTemporalSnapshot Run(PortableTemporalCoordinator c, bool parallel)
+        {
+            var a = c.CreateContext(); var b = c.CreateContext();
+            var medium = Guid.NewGuid(); var contract = Contract();
+            c.GrantAggregateCreation(a, medium, Binder, contract, RW, 1);
+            c.GrantAggregateCreation(b, medium, Binder, contract, RW, 1);
+            var results = new Dictionary<PortableRuntimeContextId, PortableAggregateDesignation>();
+            c.RunScalarRound(k => Birth(contract, k.Context == a ? -73 : 42),
+                (k, request) => results.Add(k.Context, c.CommitAggregateCreation(k, request)), parallel);
+            Assert.Equal(1UL, results[a].Location.Ordinal);
+            Assert.Equal(2UL, results[b].Location.Ordinal);
+            var births = c.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateCreate).ToArray();
+            Assert.Equal(2, births.Length);
+            Assert.Equal(Convert.ToHexString(contract.Encode([new(PrimitiveType.Int32, -73), new(PrimitiveType.Int32, 2)])),
+                births[0].Effect!.Aggregate!.InitialContent);
+            c.RunScalarRound(k => Read(results[k.Context], First), (k, request) =>
+            {
+                var value = c.CommitAggregate(k, request);
+                Assert.Equal(k.Context == a ? -73L : 42L, value!.Value.Bits);
+                Assert.Contains(births[k.Context == a ? 0 : 1].Id, c.Events[^1].Effect!.Dependencies);
+            }, parallel);
+            c.RunRound(k => new(k, PortableTurnKind.Terminate), parallel);
+            return c.Capture();
+        }
+        using var serial = new PortableTemporalCoordinator();
+        using var expected = Run(serial, false);
+        using var replay = new PortableTemporalCoordinator(replay: expected.Observations);
+        using var actual = Run(replay, true);
+        replay.VerifyReplayComplete(expected);
+    }
+
+    [Fact]
+    public void AggregateCreationQuotaIsPerExactContractAndRetirementDoesNotRefund()
+    {
+        using var c = new PortableTemporalCoordinator();
+        var a = c.CreateContext(); var medium = Guid.NewGuid();
+        var integers = Contract(); var boolean = BoolContract();
+        c.GrantAggregateCreation(a, medium, Binder, integers, PortableSharedRights.Retire, 1);
+        c.GrantAggregateCreation(a, medium, Binder, boolean, PortableSharedRights.Read, 1);
+        var x = Create(c, Birth(integers));
+        Round(c, _ => new(PortableAggregateOperation.Retire, x));
+        var y = Create(c, new(Binder, boolean, [new(PrimitiveType.Bool, 1)]));
+        Assert.Equal(x.Location.Ordinal + 1, y.Location.Ordinal);
+        int before = c.Events.Count;
+        Assert.Throws<InvalidDataException>(() => Create(c, Birth(integers)));
+        Assert.Equal(before, c.Events.Count);
+    }
+
+    [Theory]
+    [InlineData("ungranted")]
+    [InlineData("contract")]
+    [InlineData("binder")]
+    [InlineData("identity-budget")]
+    public void CreationDenialDoesNotPublishBirth(string failure)
+    {
+        using var c = new PortableTemporalCoordinator(maxLocations: 1);
+        var a = c.CreateContext(); var medium = Guid.NewGuid(); var contract = Contract();
+        if (failure != "ungranted")
+            c.GrantAggregateCreation(a, medium, Binder, failure == "contract" ? BoolContract() : contract, 0, 1);
+        if (failure == "identity-budget") _ = c.CreateSharedLocation(0);
+        var request = failure == "binder" ? new PortableAggregateCreationRequest(Other, contract,
+            [new(PrimitiveType.Int32, 1), new(PrimitiveType.Int32, 2)]) : Birth(contract);
+        int before = c.Events.Count;
+        Assert.Throws<InvalidDataException>(() => Create(c, request));
+        Assert.Equal(before, c.Events.Count);
+    }
+
+    [Fact]
+    public void ScalarAndAggregateAuthoritiesCannotDisagreeAboutMediumWitness()
+    {
+        using var c = new PortableTemporalCoordinator();
+        var a = c.CreateContext(); var first = Guid.NewGuid(); var second = Guid.NewGuid();
+        var contract = Contract();
+        c.GrantTypedCreation(a, first, new(0, Binder, 0, 1));
+        Assert.Throws<InvalidDataException>(() => c.GrantAggregateCreation(a, second, Binder, contract, RW, 1));
+        var staticOther = Admit(c, second, contract);
+        Assert.Throws<InvalidDataException>(() => c.GrantAggregate(a, staticOther, Binder, RW));
+        c.GrantAggregateCreation(a, first, Binder, contract, RW, 1);
+        c.GrantAggregateCreation(a, second, Other, contract, RW, 1);
+        Assert.Throws<InvalidDataException>(() => c.GrantTypedDynamicResolution(a, first, new(0, Other, PortableSharedRights.Read)));
+        c.GrantTypedDynamicResolution(a, second, new(0, Other, PortableSharedRights.Read));
+        Assert.Throws<InvalidDataException>(() => c.BindTypedMedium(a, Other, first));
+        c.BindTypedMedium(a, Other, second);
+    }
+
+    [Fact]
+    public void CreationIdentityDoesNotConferReadAuthority()
+    {
+        using var c = new PortableTemporalCoordinator();
+        var a = c.CreateContext(); var contract = Contract();
+        c.GrantAggregateCreation(a, Guid.NewGuid(), Binder, contract, 0, 1);
+        var x = Create(c, Birth(contract));
+        int before = c.Events.Count;
+        Assert.Throws<InvalidDataException>(() => Round(c, _ => Read(x, First)));
+        Assert.Equal(before, c.Events.Count);
+    }
+
+    [Fact]
+    public void ConfidentialInitialValueCannotEnterPublicAggregateProposal()
+    {
+        var contract = Contract();
+        Assert.Throws<InvalidDataException>(() => new PortableAggregateCreationRequest(Binder, contract,
+            [new(PrimitiveType.Int32, 1, PortableEventVisibility.Secret), new(PrimitiveType.Int32, 2)]));
+    }
 }
