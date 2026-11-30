@@ -59,14 +59,28 @@ internal sealed record PortableEntityTypeEntry
     {
         if (type.FixedArraySize != 1)
             throw new InvalidDataException("Aggregate layout is not admitted by the scalar entity type codec.");
-        return new(type.Type, type.Modifiers, type.DesignationDepth);
+        if (type.DesignationDomains is null)
+            return new(type.Type, type.Modifiers, type.DesignationDepth);
+        Layer? Build(DesignationDomainLayer? layer) => layer is null ? null :
+            new(layer.Binder is Guid binder ? new EntityDomain.CommonMedium(binder) : EntityDomain.Local, Build(layer.Inner));
+        return new(type.Type, type.Modifiers, Build(type.DesignationDomains));
     }
 
-    // The source declaration representation is contextual only. Do not
-    // silently erase a noncontextual domain by reducing it to depth.
-    internal UType ToDeclared() => HasCommonDomains
-        ? throw new InvalidDataException("Source declaration cannot express common-medium domains.")
-        : new(Primitive, Modifiers, designationDepth: DesignationDepth);
+    internal UType ToDeclared()
+    {
+        DesignationDomainLayer? Build(Layer? layer) => layer is null ? null :
+            new(layer.Domain is EntityDomain.CommonMedium common ? common.Binder : null, Build(layer.Inner));
+        return new(Primitive, Modifiers, designationDepth: DesignationDepth,
+            designationDomains: HasCommonDomains ? Build(Domains) : null);
+    }
+
+    internal static PortableEntityTypeEntry FromSemantic(EntityType? type) => type switch
+    {
+        null => new(PrimitiveType.Void, TypeModifiers.None, 0),
+        EntityType.Ordinary ordinary => FromDeclared(ordinary.Type),
+        EntityType.Designation designation => FromSemantic(designation.Content).Designate(designation.Domain),
+        _ => throw new InvalidDataException("Unsupported semantic operand type.")
+    };
 
     internal EntityType ToEntityType()
     {

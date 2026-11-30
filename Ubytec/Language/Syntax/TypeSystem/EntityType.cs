@@ -25,6 +25,18 @@ internal abstract record EntityDomain
     }
 
     internal static Contextual Local { get; } = new();
+
+    // A name denotes a nominal binder in the closed source batch profile.
+    // The dynamic medium is admitted separately and never derived from it.
+    internal static Guid SourceBinder(string name)
+    {
+        if (string.IsNullOrEmpty(name) || name.Length > 63 ||
+            !(char.IsAsciiLetter(name[0]) || name[0] == '_') ||
+            name.Any(ch => !(char.IsAsciiLetterOrDigit(ch) || ch == '_')))
+            throw new ArgumentException("Invalid medium name.");
+        return new Guid(System.Security.Cryptography.SHA256.HashData(
+            System.Text.Encoding.UTF8.GetBytes("ubytec:process-medium:" + name)).AsSpan(0, 16), bigEndian: true);
+    }
 }
 
 /// <summary>
@@ -72,8 +84,16 @@ internal abstract record EntityType
     {
         EntityType result = new Ordinary(new UType(type.Type, type.Modifiers, type.ID,
             type.Name, checked((nuint)type.FixedArraySize)));
-        for (int i = 0; i < type.DesignationDepth; i++)
-            result = new Designation(result);
+        if (type.DesignationDomains is null)
+            for (int i = 0; i < type.DesignationDepth; i++)
+                result = new Designation(result);
+        else
+        {
+            var layers = new Stack<DesignationDomainLayer>();
+            for (var layer = type.DesignationDomains; layer is not null; layer = layer.Inner) layers.Push(layer);
+            foreach (var layer in layers)
+                result = new Designation(result, layer.Binder is Guid binder ? new EntityDomain.CommonMedium(binder) : EntityDomain.Local);
+        }
         return result;
     }
 }

@@ -14,7 +14,7 @@
             "patterns": [
                 {
                     "name": "storage.type.designation.ubytec",
-                    "match": "(?:\\bt_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\??\\]\\??)&+"
+                    "match": "(?:\\bt_[A-Za-z0-9_]+\\??|\\[t_[A-Za-z0-9_]+\\??\\]\\??)(?:&(?:\\[[A-Za-z_][A-Za-z0-9_]{0,62}\\])?)+"
                 },
                 {
                     "name": "storage.type.array.nullable-both.ubytec",

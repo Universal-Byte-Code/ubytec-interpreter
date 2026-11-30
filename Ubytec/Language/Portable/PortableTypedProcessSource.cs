@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.RegularExpressions;
 using Ubytec.Language.Operations;
+using Ubytec.Language.Syntax.TypeSystem;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using Op = Ubytec.Language.Portable.PortableTypedOperation;
 
@@ -139,9 +140,7 @@ internal static class PortableTypedProcessSource
                 .ToDictionary(x => x.Name, x => x.i, StringComparer.Ordinal);
             // Nominal binder, not a dynamic medium identity. The runtime
             // creates a fresh instance on every execution of this image.
-            var hash = System.Security.Cryptography.SHA256.HashData(
-                Encoding.UTF8.GetBytes("ubytec:process-medium:" + mediumName));
-            var binder = new Guid(hash.AsSpan(0, 16), bigEndian: true);
+            var binder = EntityDomain.SourceBinder(mediumName);
             var grants = sourceGrants.Select(g =>
             {
                 if (!resourceIndex.TryGetValue(g.Resource, out int location))
@@ -195,6 +194,12 @@ internal static class PortableTypedProcessSource
                 DeclareShared("write", Op.SharedWrite, "t_uint64", "t_void");
                 DeclareShared("add", Op.SharedAdd, "t_uint64", "t_uint64");
                 DeclareShared("cas", Op.SharedCompareExchange, "t_uint64, t_uint64", "t_bool");
+                string designate = "designate_" + suffix;
+                var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0)
+                    .Designate(new EntityDomain.CommonMedium(EntityDomain.SourceBinder(common.Name)));
+                if (designate.Length > 63 || !intrinsics.TryAdd(designate, new(Op.SharedDesignate, i, LiteralType: type)))
+                    throw new InvalidDataException("Invalid shared designation operation name.");
+                preamble.AppendLine($"import {designate} from medium_intrinsic.designate () -> t_uint64&[{common.Name}] returns ()");
             }
         var image = PortableTypedSourceContracts.CompileCore(preamble.ToString() + body.ToString(), null, intrinsics);
         var plan = PortableTypedBinary.DecodeModule(image);

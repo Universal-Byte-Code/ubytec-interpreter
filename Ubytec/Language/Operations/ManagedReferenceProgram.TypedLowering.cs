@@ -57,7 +57,7 @@ internal sealed partial class ManagedReferenceProgram
                 bool pipe = instruction.Operation is Op.Send or Op.Receive;
                 if (pipe ? import.Module != "pipe_intrinsic" :
                     import.Module != "medium_intrinsic" ||
-                    instruction.Operation is not (Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange))
+                    instruction.Operation is not (Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange or Op.SharedDesignate))
                     throw Invalid("Invalid compiler-owned temporal intrinsic.");
                 int index = Index(import.Alias);
                 var stub = functions[index];
@@ -69,16 +69,23 @@ internal sealed partial class ManagedReferenceProgram
                 };
                 var payload = new PortableEntityTypeEntry(pipe ? instruction.PipeType : PrimitiveType.UInt64,
                     TypeModifiers.None, 0);
-                var result = new PortableEntityTypeEntry(instruction.Operation switch
-                {
-                    Op.Send or Op.SharedWrite => PrimitiveType.Void,
-                    Op.SharedCompareExchange => PrimitiveType.Bool,
-                    _ => payload.Primitive
-                }, TypeModifiers.None, 0);
+                var result = instruction.Operation == Op.SharedDesignate ? instruction.LiteralType! :
+                    new PortableEntityTypeEntry(instruction.Operation switch
+                    {
+                        Op.Send or Op.SharedWrite => PrimitiveType.Void,
+                        Op.SharedCompareExchange => PrimitiveType.Bool,
+                        _ => payload.Primitive
+                    }, TypeModifiers.None, 0);
                 if (stub.ArgumentCount != arguments || stub.Result != result ||
                     stub.Bindings.Any(b => b != payload))
                     throw Invalid("Invalid temporal intrinsic signature.");
                 replacements.Add(index, instruction);
+                // A compiler intrinsic is not a callable boundary. Erase
+                // its temporary signature after validating it; retain an
+                // inert trap at the same local index.
+                if (instruction.Operation == Op.SharedDesignate)
+                    functions[index] = new([], 0, new(PrimitiveType.Void, TypeModifiers.None, 0),
+                        [new(Op.Trap)]);
             }
             if (replacements.Count != intrinsics.Count)
                 throw Invalid("Missing compiler-owned pipe intrinsic.");
@@ -309,16 +316,7 @@ internal sealed partial class ManagedReferenceProgram
         // Source loops jump to the header outside the body region; ordinary
         // lexical retirement already creates a fresh scope on each entry.
         var lexical = new PortableTypedLexicalLayout(paths.ToArray(), owners, []);
-        var result = plan.Runtime.Result;
-        int depth = 0;
-        while (result is EntityType.Designation designation)
-        {
-            depth++;
-            result = designation.Content;
-        }
-        var resultType = new PortableEntityTypeEntry(
-            result is EntityType.Ordinary ordinary ? ordinary.Type.Type : PrimitiveType.Void,
-            TypeModifiers.None, depth);
+        var resultType = PortableEntityTypeEntry.FromSemantic(plan.Runtime.Result);
         return new(plan.Bindings.Select(b => PortableEntityTypeEntry.FromDeclared(b.Type)).ToArray(),
             plan.Runtime.ArgumentCount, resultType, code.ToArray(), lexical);
     }

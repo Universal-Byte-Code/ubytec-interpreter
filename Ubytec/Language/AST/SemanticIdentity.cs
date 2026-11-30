@@ -264,7 +264,7 @@ internal sealed class SemanticIdentity
             ((ulong)type.Modifiers).ToString(CultureInfo.InvariantCulture),
             type.Name,
             type.FixedArraySize.ToString(CultureInfo.InvariantCulture) +
-                (type.DesignationDepth == 0 ? "" : new string('&', type.DesignationDepth)));
+                type.DesignationSuffix());
 
     internal static string Key(params string[] parts)
     {

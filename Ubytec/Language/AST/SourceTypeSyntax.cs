@@ -1,6 +1,7 @@
 using System.Text.RegularExpressions;
 using Ubytec.Language.Exceptions;
 using Ubytec.Language.Syntax.Model;
+using Ubytec.Language.Syntax.TypeSystem;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.AST;
@@ -31,19 +32,39 @@ internal static class SourceTypeSyntax
     internal static UType Resolve(SyntaxToken token, TypeModifiers declaration = TypeModifiers.None,
         Func<string, Guid>? nominalResolver = null)
     {
-        string spelling = token.Source.TrimEnd('&');
-        int depth = token.Source.Length - spelling.Length;
-        if (depth > 128)
-            throw new SyntaxException(0xBAD06A, "Designation type nesting exceeds 128.");
+        int first = token.Source.IndexOf('&');
+        string spelling = first < 0 ? token.Source : token.Source[..first];
+        int depth = 0;
+        DesignationDomainLayer? domains = null;
+        if (first >= 0)
+        {
+            int offset = first;
+            while (offset < token.Source.Length)
+            {
+                if (token.Source[offset++] != '&' || ++depth > 128)
+                    throw new SyntaxException(0xBAD06A, "Invalid designation layer or nesting exceeds 128.");
+                Guid? binder = null;
+                if (offset < token.Source.Length && token.Source[offset] == '[')
+                {
+                    int end = token.Source.IndexOf(']', offset + 1);
+                    if (end < 0) throw new SyntaxException(0xBAD06A, "Unterminated designation domain.");
+                    string name = token.Source[(offset + 1)..end];
+                    try { binder = EntityDomain.SourceBinder(name); }
+                    catch (ArgumentException) { throw new SyntaxException(0xBAD06A, "Invalid designation domain."); }
+                    offset = end + 1;
+                }
+                domains = new(binder, domains);
+            }
+        }
         var baseToken = depth == 0 ? token : new SyntaxToken(spelling, token.Line,
-            token.StartColumn, token.EndColumn - depth, [.. token.Scopes.DataSource]);
+            token.StartColumn, token.EndColumn - (token.Source.Length - spelling.Length), [.. token.Scopes.DataSource]);
         var (primitive, name, flags) = Read(baseToken);
         if (depth != 0 && primitive is PrimitiveType.Void or PrimitiveType.Default or PrimitiveType.Unknown)
             throw new SyntaxException(0xBAD06A, "Designation target must be a resolved value type.");
         return primitive == PrimitiveType.CustomType
             ? new UType(primitive, flags | declaration, (nominalResolver ?? throw new SyntaxException(0xBAD06A,
-                $"Nominal type '{name}' requires an explicit lexical context."))(name), name, designationDepth: depth)
-            : new UType(primitive, flags | declaration, FromPrimitive(primitive), primitive.ToString(), designationDepth: depth);
+                $"Nominal type '{name}' requires an explicit lexical context."))(name), name, designationDepth: depth, designationDomains: domains)
+            : new UType(primitive, flags | declaration, FromPrimitive(primitive), primitive.ToString(), designationDepth: depth, designationDomains: domains);
     }
 
     internal static TypeModifiers ReadModifier(SyntaxToken token) =>

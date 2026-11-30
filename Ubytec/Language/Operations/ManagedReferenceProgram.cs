@@ -438,6 +438,9 @@ internal sealed partial class ManagedReferenceProgram
     {
         if (fuel <= 0 || maxDepth is <= 0 or > 128 || quantum <= 0 || entries.Count is <= 0 or > 128)
             throw new ArgumentOutOfRangeException(nameof(fuel));
+        if (plans.Values.Any(p => p.Bindings.Any(b => b.Type.DesignationDomains is not null) ||
+            PortableEntityTypeEntry.FromSemantic(p.Runtime.Result).HasCommonDomains))
+            throw Invalid("Common-medium source designations require the typed temporal process executor.");
         var roots = entries.Select(Find).ToArray();
         if (roots.Any(plan => plan.Runtime.ArgumentCount != 0 || plan.Runtime.Result is EntityType.Designation))
             throw Invalid("Entry requires zero arguments and an ordinary or void result.");

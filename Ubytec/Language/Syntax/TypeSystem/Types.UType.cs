@@ -39,6 +39,10 @@ namespace Ubytec.Language.Syntax.TypeSystem
         /// Console.WriteLine(t4); // "Byte?[]?"
         /// </code>
         /// </example>
+        /// <summary>One outer-to-inner declaration layer; a null binder is contextual.
+        /// This is nominal type information, not an individual or authority.</summary>
+        public sealed record DesignationDomainLayer(Guid? Binder, DesignationDomainLayer? Inner);
+
         [StructLayout(LayoutKind.Sequential)]
         [CLSCompliant(true)]
         [method:CLSCompliant(false)]
@@ -48,7 +52,8 @@ namespace Ubytec.Language.Syntax.TypeSystem
             Guid? id = null,
             string? name = null,
             nuint fixedArraySize = 1,
-            int designationDepth = 0)
+            int designationDepth = 0,
+            DesignationDomainLayer? designationDomains = null)
         {
             /// <summary>
             /// Gets the base primitive category of this type.
@@ -81,6 +86,35 @@ namespace Ubytec.Language.Syntax.TypeSystem
             [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
             public int DesignationDepth { get; } = designationDepth is >= 0 and <= 128
                 ? designationDepth : throw new ArgumentOutOfRangeException(nameof(designationDepth));
+
+            /// <summary>Explicit domain layers. Null retains the canonical contextual-only form.</summary>
+            [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+            public DesignationDomainLayer? DesignationDomains { get; } = NormalizeDomains(designationDepth, designationDomains);
+
+            private static DesignationDomainLayer? NormalizeDomains(int depth, DesignationDomainLayer? domains)
+            {
+                if (domains is null) return null;
+                int count = 0;
+                bool common = false;
+                for (var layer = domains; layer is not null; layer = layer.Inner)
+                {
+                    if (++count > 128 || layer.Binder == Guid.Empty)
+                        throw new ArgumentException("Invalid declaration domain layer.");
+                    common |= layer.Binder.HasValue;
+                }
+                if (count != depth) throw new ArgumentException("Designation depth/domain mismatch.");
+                return common ? domains : null;
+            }
+
+            // Type spelling order is inner-to-outer; stored layers are outer-to-inner.
+            internal string DesignationSuffix()
+            {
+                if (DesignationDomains is null) return new string('&', DesignationDepth);
+                var parts = new Stack<string>();
+                for (var layer = DesignationDomains; layer is not null; layer = layer.Inner)
+                    parts.Push(layer.Binder is Guid binder ? "&[" + binder.ToString("N") + "]" : "&");
+                return string.Concat(parts);
+            }
 
             /// <summary>True if this type represents an array.</summary>
             public bool IsArray => Modifiers.HasFlag(TypeModifiers.IsArray);
@@ -125,7 +159,7 @@ namespace Ubytec.Language.Syntax.TypeSystem
                     suffix = "?";
                 }
 
-                return $"{Type}{suffix}{new string('&', DesignationDepth)}";
+                return $"{Type}{suffix}{DesignationSuffix()}";
             }
         }
     }

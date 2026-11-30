@@ -14,7 +14,7 @@ internal static class PortableTypedSourceContracts
     internal sealed record Import(string Alias, string Module, string Symbol, PortableLoanSummary Limit);
     internal sealed record Export(string Function, string Symbol);
     private const string Name = @"[A-Za-z_][A-Za-z0-9_]{0,62}";
-    private const string Type = @"t_[A-Za-z0-9_]+&*";
+    private const string Type = @"t_[A-Za-z0-9_]+(?:&(?:\[[A-Za-z_][A-Za-z0-9_]{0,62}\])?)*";
 
     // Explicit effect annotations apply to argument positions, not storage
     // type modifiers. Return origins are zero-based argument ordinals.
@@ -57,7 +57,7 @@ internal static class PortableTypedSourceContracts
                     var parameter = Regex.Match(arguments[i], $@"^({Type})(?:\s+(read|write|readwrite|identity))?$");
                     if (!parameter.Success) throw new InvalidDataException("Invalid typed import parameter.");
                     string type = parameter.Groups[1].Value, effect = parameter.Groups[2].Value;
-                    if (type.EndsWith('&') != (effect.Length != 0))
+                    if (type.Contains('&') != (effect.Length != 0))
                         throw new InvalidDataException("Designation arguments require explicit access; ordinary arguments cannot declare loans.");
                     access[i] = effect switch
                     {
@@ -69,7 +69,7 @@ internal static class PortableTypedSourceContracts
                     signature[i] = type + " arg" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
                 }
                 string result = import.Groups[5].Value;
-                if (result.EndsWith('&') != import.Groups[6].Success)
+                if (result.Contains('&') != import.Groups[6].Success)
                     throw new InvalidDataException("Designation result requires an explicit returns clause.");
                 string originText = import.Groups[6].Value.Trim();
                 var origins = new List<int>();

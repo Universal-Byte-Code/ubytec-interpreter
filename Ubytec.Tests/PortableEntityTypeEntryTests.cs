@@ -72,7 +72,9 @@ public sealed class PortableEntityTypeEntryTests
         Assert.Equal(scalar.Designate(a).Designate(), decoded.Evaluate());
         Assert.NotEqual(mixed, scalar.Designate(b).Designate().Designate(a));
         Assert.True(decoded.HasCommonDomains);
-        Assert.Throws<InvalidDataException>(() => decoded.ToDeclared());
+        var declared = decoded.ToDeclared();
+        Assert.Equal(decoded, PortableEntityTypeEntry.FromDeclared(declared));
+        Assert.Equal(decoded.ToEntityType(), EntityType.FromDeclared(declared));
         for (int i = 0; i < bytes.Length; i++)
             Assert.Throws<InvalidDataException>(() => PortableEntityTypeEntry.Decode(bytes.AsSpan(0, i)));
         Assert.Throws<InvalidDataException>(() => PortableEntityTypeEntry.Decode([.. bytes, 0]));
