@@ -984,7 +984,8 @@ public sealed class PortableSelfHostedTemporalTests
         }
         byte[] runtime = PortableModuleFormat.Encode(compiled.Module,
             contractManifest: null, includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
-            executionProfile: PortableExecutionProfile.UnsafeCells);
+            executionProfile: PortableExecutionProfile.UnsafeCells, omitSyntaxTokens: true);
+        Assert.InRange(runtime.Length, 1, PortableModuleFormat.MaxModuleBytes);
         var authorityEntries = functions.Where(f => f.Name.StartsWith("TemporalAuthority", StringComparison.Ordinal) || f.Name == "TemporalRunPreparedOwned")
             .ToDictionary(f => f.Name, f => Entry(f.Name), StringComparer.Ordinal);
         return new RuntimeCompilation(PortableX64Backend.Compile(runtime), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"), authorityEntries);

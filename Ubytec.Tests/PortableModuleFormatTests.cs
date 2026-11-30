@@ -41,6 +41,36 @@ public class PortableModuleFormatTests
     }
 
     [Fact]
+    public void ExecutionOnlyAstOmitsDiagnosticTokensWithoutChangingExecutableIdentity()
+    {
+        const string source = """
+            module (name:"compact-ast",version:"1",author:"Ubytec")
+            {
+                func Main() -> t_int64
+                {
+                    t_int64 x = 20
+                    return @x + 22
+                }
+            }
+            """;
+        var compiled = SourceCompiler.CompileSemantic(source, processImage: false);
+        byte[] full = PortableModuleFormat.Encode(compiled.Module, includeIndexedExecutable: true,
+            portableContracts: compiled.PortableContracts);
+        byte[] compact = PortableModuleFormat.Encode(compiled.Module, includeIndexedExecutable: true,
+            portableContracts: compiled.PortableContracts, omitSyntaxTokens: true);
+        string Ast(byte[] bytes) => Encoding.UTF8.GetString(PortableModuleFormat.Decode(bytes)
+            .GetRequiredSection(PortableModuleSectionKind.SemanticAst).Payload.Span);
+        Assert.Contains("\"Tokens\"", Ast(full));
+        Assert.DoesNotContain("\"Tokens\"", Ast(compact));
+        Assert.Contains("\"Operator\"", Ast(compact));
+        Assert.True(compact.Length < full.Length);
+        Assert.Equal(PortableBinaryVerifier.IdentifyInstructions(full, 1024),
+            PortableBinaryVerifier.IdentifyInstructions(compact, 1024));
+        Assert.Equal(compact, PortableBinaryCodec.Encode(PortableBinaryCodec.Decode(compact)));
+        Assert.Throws<InvalidDataException>(() => PortableModuleFormat.Encode(compiled.Module, omitSyntaxTokens: true));
+    }
+
+    [Fact]
     public void ContractAndCapabilitiesAreCanonicalSections()
     {
         var compilation = SourceCompiler.Compile(Source);
