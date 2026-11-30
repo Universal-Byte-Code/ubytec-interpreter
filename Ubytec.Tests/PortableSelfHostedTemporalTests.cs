@@ -1470,6 +1470,58 @@ public sealed class PortableSelfHostedTemporalTests
         finally { Marshal.FreeHGlobal(row); }
     }
 
+    [Fact]
+    public void NativeTypedBlockFlowProtectsPrefixAndRejectsBypass()
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var function = new PortableTypedFunction([], 0, integer,
+            [new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 42),
+             new(PortableTypedOperation.EnterBlock, Block: new RuntimeBlockContract([], Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Void, false)),
+             new(PortableTypedOperation.Nop), new(PortableTypedOperation.Jump, 4, CompleteBlock: 1), new(PortableTypedOperation.Return)],
+            new PortableTypedLexicalLayout(new int[][] { [-1], [-1], [-1,2], [-1,2], [-1] }, [], []),
+            RequiresOwnedAuthority: true);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(0, [function],
+            AuthorityDigest: new string('0', 64)));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(21).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int size) { nint p = Marshal.AllocHGlobal(size); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(128 * 8),
+                functions = Alloc(128 * 8), sites = Alloc(128 * 8), work = Alloc(1025 * 8);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Run(byte[] candidate)
+            {
+                Marshal.Copy(candidate, 0, input, candidate.Length);
+                Assert.Equal(1L, Invoke("TemporalTypedReadFunctions", Address(input), candidate.Length.ToString(), Address(types), "128", Address(functions), "128", Address(trusted), binding.Length.ToString()));
+                Assert.Equal(1L, Invoke("TemporalTypedBuildSites", Address(input), candidate.Length.ToString(), Address(types), Address(functions), Address(sites), "128"));
+                return Invoke("TemporalTypedVerifyFlow", Address(input), candidate.Length.ToString(), Address(types), Address(functions), Address(sites), Address(work), "1024");
+            }
+            Assert.Equal(1L, Run(bytes));
+            int bodyOffset = checked((int)Marshal.ReadInt64(sites, 5 * 8));
+            int jumpOffset = checked((int)Marshal.ReadInt64(sites, 6 * 8));
+            byte[] bad = bytes.ToArray();
+            bad[bodyOffset] = 0x12;
+            Assert.Equal(0L, Run(bad));
+            bad = bytes.ToArray();
+            BinaryPrimitives.WriteUInt32LittleEndian(bad.AsSpan(jumpOffset + 7), uint.MaxValue);
+            Assert.Equal(0L, Run(bad));
+            bad = bytes.ToArray();
+            BinaryPrimitives.WriteUInt32LittleEndian(bad.AsSpan(jumpOffset + 3), 2);
+            Assert.Equal(0L, Run(bad));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
