@@ -128,7 +128,7 @@ internal static class PortableTypedProcessSource
                     continue;
                 }
                 var grant = Regex.Match(line,
-                    $@"^\s*grant\s+({Alias})\s+({Alias})\.({Alias})(?:\[([0-9]{1,4})\])?\s+(identity|read|write|readwrite|atomic|retire)(\+retire)?\s*$");
+                    $@"^\s*grant\s+({Alias})\s+({Alias})\.({Alias})(?:\[([0-9]{{1,4}})\])?\s+(identity|read|write|readwrite|atomic|retire)(\+retire)?\s*$");
                 if (grant.Success)
                 {
                     if (!mediumSet.Contains(grant.Groups[2].Value) || sourceGrants.Count >= 131072)
