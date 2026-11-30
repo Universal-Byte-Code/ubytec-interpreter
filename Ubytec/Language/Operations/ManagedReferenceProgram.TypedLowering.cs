@@ -166,6 +166,23 @@ internal sealed partial class ManagedReferenceProgram
                 if (evaluated) Emit(Op.Evaluate);
                 return;
             }
+            if (AggregateIntrinsic(node, Types(plan, pc).Infer) is { } aggregate)
+            {
+                var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(aggregate.Contract.Fingerprint));
+                int site;
+                if (aggregate.Leaf is int leaf)
+                {
+                    Expression(node.Operands[0]);
+                    site = Emit(Op.Project, leaf, literal: type);
+                }
+                else
+                {
+                    foreach (var operand in node.Operands) Expression(operand);
+                    site = Emit(Op.Pack, literal: type);
+                }
+                code[site] = code[site] with { AggregateContract = aggregate.Contract };
+                return;
+            }
             switch (node.Operator)
             {
                 case "value" when node.Value is { } literal:
@@ -324,7 +341,7 @@ internal sealed partial class ManagedReferenceProgram
         // lexical retirement already creates a fresh scope on each entry.
         var lexical = new PortableTypedLexicalLayout(paths.ToArray(), owners, []);
         var resultType = PortableEntityTypeEntry.FromSemantic(plan.Runtime.Result);
-        return new(plan.Bindings.Select(b => PortableEntityTypeEntry.FromDeclared(b.Type)).ToArray(),
+        return new(plan.Bindings.Select(b => b.Type.IsArray ? PortableEntityTypeEntry.FromSemantic(Declared(b.Type)) : PortableEntityTypeEntry.FromDeclared(b.Type)).ToArray(),
             plan.Runtime.ArgumentCount, resultType, code.ToArray(), lexical);
     }
 }

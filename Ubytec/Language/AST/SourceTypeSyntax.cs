@@ -10,7 +10,7 @@ namespace Ubytec.Language.AST;
 internal static class SourceTypeSyntax
 {
     private static readonly Regex Shape = new(
-        @"\A(?:(?<array>\[)t_(?<name>[A-Za-z0-9_]+)(?<items>\?)?\](?<outer>\?)?|t_(?<name>[A-Za-z0-9_]+)(?<single>\?)?)\z",
+        @"\A(?:(?<array>\[)t_(?<name>[A-Za-z0-9_]+)(?<items>\?)?(?::(?<extent>[1-9][0-9]{0,3}))?\](?<outer>\?)?|t_(?<name>[A-Za-z0-9_]+)(?<single>\?)?)\z",
         RegexOptions.IgnoreCase | RegexOptions.CultureInvariant);
 
     internal static (PrimitiveType Primitive, string Name, TypeModifiers Flags) Read(SyntaxToken token)
@@ -59,12 +59,15 @@ internal static class SourceTypeSyntax
         var baseToken = depth == 0 ? token : new SyntaxToken(spelling, token.Line,
             token.StartColumn, token.EndColumn - (token.Source.Length - spelling.Length), [.. token.Scopes.DataSource]);
         var (primitive, name, flags) = Read(baseToken);
+        var extent = Shape.Match(spelling).Groups["extent"];
+        nuint size = extent.Success ? nuint.Parse(extent.Value, System.Globalization.CultureInfo.InvariantCulture) : 1;
+        if (size > 4096) throw new SyntaxException(0xBAD06A, "Fixed array extent exceeds 4096.");
         if (depth != 0 && primitive is PrimitiveType.Void or PrimitiveType.Default or PrimitiveType.Unknown)
             throw new SyntaxException(0xBAD06A, "Designation target must be a resolved value type.");
         return primitive == PrimitiveType.CustomType
             ? new UType(primitive, flags | declaration, (nominalResolver ?? throw new SyntaxException(0xBAD06A,
-                $"Nominal type '{name}' requires an explicit lexical context."))(name), name, designationDepth: depth, designationDomains: domains)
-            : new UType(primitive, flags | declaration, FromPrimitive(primitive), primitive.ToString(), designationDepth: depth, designationDomains: domains);
+                $"Nominal type '{name}' requires an explicit lexical context."))(name), name, fixedArraySize: size, designationDepth: depth, designationDomains: domains)
+            : new UType(primitive, flags | declaration, FromPrimitive(primitive), primitive.ToString(), fixedArraySize: size, designationDepth: depth, designationDomains: domains);
     }
 
     internal static TypeModifiers ReadModifier(SyntaxToken token) =>

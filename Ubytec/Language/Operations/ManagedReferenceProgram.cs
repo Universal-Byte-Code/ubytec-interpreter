@@ -27,6 +27,7 @@ internal sealed partial class ManagedReferenceProgram
     private sealed record SourceOperands(ScalarExpressionFragment? Expression = null, Operand? Initial = null);
     private readonly Dictionary<string, Plan> plans;
     private readonly PortableSourceMediumEnvironment? medium;
+    private readonly Dictionary<string, PortableAggregateContract> aggregateContracts = new(StringComparer.Ordinal);
     private ManagedReferenceProgram(Dictionary<string, Plan> plans, PortableSourceMediumEnvironment? medium)
     {
         this.plans = plans;
@@ -75,6 +76,11 @@ internal sealed partial class ManagedReferenceProgram
                 throw Invalid($"Duplicate function '{function.Name}'.");
         }
         var program = new ManagedReferenceProgram(plans, medium);
+        foreach (var function in module.Functions)
+        {
+            foreach (var type in plans[function.Name].Bindings.Select(b => b.Type).Append(function.ReturnType))
+                if (type.IsArray) program.RememberArray(type.Type, checked((int)type.FixedArraySize));
+        }
         foreach (Plan plan in plans.Values) program.Validate(plan);
         return program;
     }
@@ -86,6 +92,23 @@ internal sealed partial class ManagedReferenceProgram
 
     private static EntityType Declared(UType type)
     {
+        if (type.IsArray)
+        {
+            if (type.Modifiers != TypeModifiers.IsArray || type.Type == PrimitiveType.CustomType ||
+                !FunctionCode.IsCellType(new UType(type.Type)) || type.FixedArraySize is < 1 or > 4096)
+                throw Invalid("Only nonnullable fixed scalar arrays are admitted in the typed source profile.");
+            EntityType result = new EntityType.Aggregate(ArrayContract(type.Type, checked((int)type.FixedArraySize)).Fingerprint);
+            if (type.DesignationDomains is null)
+                for (int i = 0; i < type.DesignationDepth; i++) result = new EntityType.Designation(result);
+            else
+            {
+                var layers = new Stack<DesignationDomainLayer>();
+                for (var layer = type.DesignationDomains; layer is not null; layer = layer.Inner) layers.Push(layer);
+                foreach (var layer in layers)
+                    result = new EntityType.Designation(result, layer.Binder is Guid b ? new EntityDomain.CommonMedium(b) : EntityDomain.Local);
+            }
+            return result;
+        }
         // Underlying scalar type is independent of designation depth.
         if (!FunctionCode.IsCellType(new UType(type.Type)) ||
             (type.Modifiers & ~(TypeModifiers.Const | TypeModifiers.ReadOnly)) != 0)
@@ -125,6 +148,48 @@ internal sealed partial class ManagedReferenceProgram
         return medium.Resolve(root, member);
     }
 
+    private static PortableAggregateContract ArrayContract(PrimitiveType primitive, int count) =>
+        PortableAggregateContract.Bind(StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new(primitive), 1), checked((ulong)count)),
+            new NominalTypeCatalog([]), new Dictionary<Guid, NominalTypeUse>());
+
+    private PortableAggregateContract RememberArray(PrimitiveType primitive, int count)
+    {
+        if (count is < 1 or > PortableAggregateContract.MaxLeaves ||
+            !PortableCallableTable.IsScalarSignatureType(primitive, 0, 1, false))
+            throw Invalid("Unsupported fixed array content.");
+        var contract = ArrayContract(primitive, count);
+        if (!aggregateContracts.TryGetValue(contract.Fingerprint, out var existing))
+        {
+            if (aggregateContracts.Count >= PortableAggregateContractTable.MaxContracts)
+                throw Invalid("Source aggregate contract limit.");
+            aggregateContracts.Add(contract.Fingerprint, contract);
+            return contract;
+        }
+        return existing;
+    }
+
+    private (PortableAggregateContract Contract, int? Leaf)? AggregateIntrinsic(
+        ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
+    {
+        if (node.Operator != "call" || node.Value is not ("pack" or "project") || plans.ContainsKey(node.Value))
+            return null;
+        if (node.Value == "pack")
+        {
+            if (node.Operands.Length is < 1 or > PortableAggregateContract.MaxLeaves ||
+                infer(node.Operands[0]) is not EntityType.Ordinary first || first.Type.Modifiers != TypeModifiers.None ||
+                node.Operands.Any(n => infer(n) != first))
+                throw Invalid("PACK requires homogeneous ordinary scalar operands.");
+            return (RememberArray(first.Type.Type, node.Operands.Length), null);
+        }
+        if (node.Operands.Length != 2 || infer(node.Operands[0]) is not EntityType.Aggregate aggregate ||
+            !aggregateContracts.TryGetValue(aggregate.Fingerprint, out var contract) ||
+            node.Operands[1] is not { Operator: "value", Value: { } index, Operands.Length: 0 } ||
+            !int.TryParse(index, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int leaf) ||
+            (uint)leaf >= (uint)contract.CellCount)
+            throw Invalid("PROJECT requires an ordinary aggregate and an in-range constant leaf ordinal.");
+        return (contract, leaf);
+    }
+
     private EntityExpressionTypes Types(Plan plan, int pc) => new(
         name => plan.Runtime.Bindings[VisibleBinding(plan, name, pc)],
         callable: name =>
@@ -132,7 +197,10 @@ internal sealed partial class ManagedReferenceProgram
             var target = Find(name);
             return new(target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).ToArray(),
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
-        }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation);
+        }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation,
+        special: (node, infer) => AggregateIntrinsic(node, infer) is { } operation
+            ? operation.Leaf is int leaf ? EntityType.Of(operation.Contract.LeafType(leaf)) : new EntityType.Aggregate(operation.Contract.Fingerprint)
+            : null);
 
     private static Operand Literal(string text)
     {
@@ -459,6 +527,7 @@ internal sealed partial class ManagedReferenceProgram
     {
         if (fuel <= 0 || maxDepth is <= 0 or > 128 || quantum <= 0 || entries.Count is <= 0 or > 128)
             throw new ArgumentOutOfRangeException(nameof(fuel));
+        if (aggregateContracts.Count != 0) throw Invalid("Aggregate source execution requires the typed executor.");
         if (medium is not null || plans.Values.Any(p => p.Bindings.Any(b => b.Type.DesignationDomains is not null) ||
             PortableEntityTypeEntry.FromSemantic(p.Runtime.Result).HasCommonDomains))
             throw Invalid("Common-medium source designations require the typed temporal process executor.");
