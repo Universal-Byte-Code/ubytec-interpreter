@@ -19,7 +19,7 @@ internal sealed record PortableLoanSummary(
 internal static class PortableDesignationProvenance
 {
     private enum Kind { Value, Local, Loan, Unproven, Medium }
-    private readonly record struct Origin(Kind Kind, int Index = 0, bool Component = false);
+    private readonly record struct Origin(Kind Kind, int Index = 0, bool Component = false, bool Confined = false);
     // Immutable, bounded may-origin sets. A union never confers permission.
     private sealed class OriginSet
     {
@@ -30,12 +30,14 @@ internal static class PortableDesignationProvenance
         internal OriginSet(Origin origin) => Items = [origin];
         private OriginSet(Origin[] items) => Items = items;
         internal bool HasComponent => Items.Any(x => x.Component);
-        internal OriginSet Component() => new(Items.Select(x => x with { Component = true }).ToArray());
+        internal bool HasConfined => Items.Any(x => x.Confined);
+        internal OriginSet Component(bool confined = false) => new(Items.Select(x =>
+            x with { Component = true, Confined = x.Confined || confined }).Distinct().ToArray());
         internal bool IsValue => Items.Length == 1 && Items[0].Kind == Kind.Value;
         internal OriginSet Union(OriginSet other)
         {
             if (ReferenceEquals(this, other) || other.Items.All(x => Items.Contains(x))) return this;
-            var items = Items.Concat(other.Items).Distinct().OrderBy(x => x.Kind).ThenBy(x => x.Index).ThenBy(x => x.Component).ToArray();
+            var items = Items.Concat(other.Items).Distinct().OrderBy(x => x.Kind).ThenBy(x => x.Index).ThenBy(x => x.Component).ThenBy(x => x.Confined).ToArray();
             if (items.Length > Limit) throw new InvalidDataException("Designation origin set limit.");
             return new(items);
         }
@@ -49,8 +51,17 @@ internal static class PortableDesignationProvenance
 
     internal static IReadOnlyList<PortableLoanSummary> InferModule(
         IReadOnlyList<PortableTypedFunction> functions, int maxStack = 4096,
-        IReadOnlyDictionary<int, PortableLoanSummary>? importAssumptions = null)
+        IReadOnlyDictionary<int, PortableLoanSummary>? importAssumptions = null,
+        IReadOnlySet<(int Function, int Pc)>? confinedSelections = null)
     {
+        if (confinedSelections is { Count: > 0 } && importAssumptions is { Count: > 0 })
+            throw new InvalidDataException("Confined designation admission requires a closed call graph.");
+        if (confinedSelections is not null)
+            foreach (var (function, pc) in confinedSelections)
+                if ((uint)function >= (uint)functions.Count || (uint)pc >= (uint)functions[function].Code.Count ||
+                    functions[function].Code[pc].Operation is not (PortableTypedOperation.SelectElement or
+                        PortableTypedOperation.SelectElementDynamic or PortableTypedOperation.SelectSubtree))
+                    throw new InvalidDataException("Invalid confined selection evidence.");
         if (functions.Count == 0 || functions.Count > PortableTypedFlow.MaxInstructions ||
             functions.Sum(f => (long)f.Code.Count) > PortableTypedFlow.MaxInstructions)
             throw new InvalidDataException("Invalid provenance module extent.");
@@ -130,7 +141,7 @@ internal static class PortableDesignationProvenance
             budget -= functions[index].Code.Count + functions[index].Bindings.Count + 1L;
             if (budget < 0) throw new InvalidDataException("Interprocedural provenance analysis limit.");
             var next = VerifyFunction(functions, index,
-                PortableTypedFlow.Verify(functions, index, maxStack), summaries, maxStack, ref budget);
+                PortableTypedFlow.Verify(functions, index, maxStack), summaries, maxStack, ref budget, confinedSelections);
             var previous = summaries[index];
             var access = previous.Access.Zip(next.Access, (l, r) => l | r).ToArray();
             var returns = previous.ReturnArguments.Concat(next.ReturnArguments).Distinct().OrderBy(x => x).ToArray();
@@ -151,7 +162,7 @@ internal static class PortableDesignationProvenance
 
     private static PortableLoanSummary VerifyFunction(IReadOnlyList<PortableTypedFunction> functions, int index,
         IReadOnlyDictionary<int, IReadOnlyList<EntityType>> types, IReadOnlyList<PortableLoanSummary> summaries,
-        int maxStack, ref long moduleBudget)
+        int maxStack, ref long moduleBudget, IReadOnlySet<(int Function, int Pc)>? confinedSelections)
     {
         var function = functions[index];
         var lexical = new PortableTypedLexicalTopology(function);
@@ -282,7 +293,7 @@ internal static class PortableDesignationProvenance
                     RequireDirect(parent);
                     if (parent.Items.Any(x => x.Kind is not (Kind.Local or Kind.Loan or Kind.Medium) || x.Kind == Kind.Medium && x.Component))
                         throw new InvalidDataException("Element selection requires a direct aggregate origin.");
-                    stack.Add(parent.Component()); break;
+                    stack.Add(parent.Component(confinedSelections?.Contains((index, pc)) == true)); break;
                 }
                 case PortableTypedOperation.Project:
                     if (!Pop().IsValue) throw new InvalidDataException("Projection requires ordinary aggregate content.");
@@ -294,14 +305,17 @@ internal static class PortableDesignationProvenance
                 case PortableTypedOperation.SendDesignation:
                 {
                     var sent = Pop();
-                    if (sent.Items.Any(o => o.Kind != Kind.Medium || o.Component))
+                    if (sent.HasConfined || sent.Items.Any(o => o.Kind != Kind.Medium || o.Component))
                         throw new InvalidDataException("Designation effect requires a proven common-medium origin.");
                     break;
                 }
                 case PortableTypedOperation.SendComponent:
-                    if (Pop().Items.Any(o => o.Kind != Kind.Medium || !o.Component))
-                        throw new InvalidDataException("Component send requires proven component identity.");
+                    {
+                    var sent = Pop();
+                    if (sent.HasConfined || sent.Items.Any(o => o.Kind != Kind.Medium || !o.Component))
+                        throw new InvalidDataException("Component send requires unconfined proven component identity.");
                     break;
+                }
                 case PortableTypedOperation.ReceiveComponent:
                     stack.Add(new OriginSet(new(Kind.Medium, ins.Argument, true))); break;
                 case PortableTypedOperation.ReceiveDesignation:
@@ -408,6 +422,11 @@ internal static class PortableDesignationProvenance
                     for (int i = callee.ArgumentCount - 1; i >= 0; i--)
                     {
                         var value = arguments[i] = Pop();
+                        // Restricted component selection is an activation-local
+                        // privilege, not a transferable designation capability.
+                        // Even same-owner calls must reselect from a parent loan.
+                        if (value.HasConfined)
+                            throw new InvalidDataException("Confined member designation cannot cross a call boundary.");
                         if (value.Items.Any(o => o.Kind == Kind.Medium && o.Component))
                             throw new InvalidDataException("Common-medium component loans are not admitted yet.");
                         if (callee.Bindings[i].IsDesignation)
@@ -435,7 +454,7 @@ internal static class PortableDesignationProvenance
                     if (function.Result.IsDesignation)
                     {
                         var origins = Pop();
-                        if (origins.Items.Any(x => x.Kind != Kind.Loan || x.Component))
+                        if (origins.HasConfined || origins.Items.Any(x => x.Kind != Kind.Loan || x.Component))
                             throw new InvalidDataException("Return cannot escape an activation-owned or unproven designation.");
                         foreach (var origin in origins.Items) returned.Add(origin.Index);
                         if (returned.Count > OriginSet.Limit)

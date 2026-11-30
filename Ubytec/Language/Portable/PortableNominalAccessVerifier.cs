@@ -27,15 +27,17 @@ internal static class PortableNominalAccessVerifier
         var contracts = new PortableAggregateContractTable(plan.AggregateContracts ?? []);
         // Cache repeated descriptor/ordinal checks within one function.
         long budget = PortableTypedFlow.MaxEvidenceCells;
+        var confinedSelections = new HashSet<(int Function, int Pc)>();
         for (int function = 0; function < plan.Functions.Count; function++)
         {
             _ = residence.OwnerOf(function);
-            var checkedPaths = new HashSet<(string, Op, int)>();
-            void Require(NominalTypeIdentity owner, string member)
+            var checkedPaths = new Dictionary<(string, Op, int), bool>();
+            bool Require(NominalTypeIdentity owner, string member)
             {
                 if (--budget < 0 || !nominal.FieldVisibility.TryGetValue((owner, member), out var flags) ||
                     !residence.Allows(function, owner, flags))
                     throw new InvalidDataException("Nominal member access not established.");
+                return flags is TypeModifiers.Private or TypeModifiers.Protected;
             }
             var code = plan.Functions[function].Code;
             var flow = PortableTypedFlow.Verify(plan.Functions, function);
@@ -57,8 +59,15 @@ internal static class PortableNominalAccessVerifier
                 if (ins.Operation == Op.Call && residence.OwnerOf(ins.Argument) is { } callee &&
                     !residence.Allows(function, callee, residence.VisibilityOf(ins.Argument)))
                     throw new InvalidDataException("Nominal callable access not established.");
-                if (ins.AggregateContract is not { } contract ||
-                    !checkedPaths.Add((contract.Fingerprint, ins.Operation, ins.Argument))) continue;
+                if (ins.AggregateContract is not { } contract) continue;
+                var key = (contract.Fingerprint, ins.Operation, ins.Argument);
+                bool selection = ins.Operation is Op.SelectElement or Op.SelectSubtree or Op.SelectElementDynamic;
+                if (checkedPaths.TryGetValue(key, out bool priorConfined))
+                {
+                    if (selection && priorConfined) confinedSelections.Add((function, pc));
+                    continue;
+                }
+                bool confined = false;
                 switch (ins.Operation)
                 {
                     case Op.Pack:
@@ -67,11 +76,11 @@ internal static class PortableNominalAccessVerifier
                     case Op.Project:
                     case Op.SelectElement:
                         foreach (var member in contract.MembersAlong(contract.PathForLeaf(ins.Argument)))
-                            Require(member.Owner, member.Member);
+                            confined |= Require(member.Owner, member.Member);
                         break;
                     case Op.SelectSubtree:
                         foreach (var member in contract.MembersAlong(contract.SelectSubtree(ins.Argument).Steps))
-                            Require(member.Owner, member.Member);
+                            confined |= Require(member.Owner, member.Member);
                         break;
                     case Op.SelectElementDynamic:
                         // Flow verification admits this only on a homogeneous
@@ -81,8 +90,12 @@ internal static class PortableNominalAccessVerifier
                     default:
                         throw new InvalidDataException("Aggregate instruction outside closed nominal access profile.");
                 }
+                checkedPaths.Add(key, confined);
+                if (selection && confined) confinedSelections.Add((function, pc));
             }
         }
+        if (confinedSelections.Count != 0)
+            _ = PortableDesignationProvenance.InferModule(plan.Functions, confinedSelections: confinedSelections);
         return plan;
     }
 }

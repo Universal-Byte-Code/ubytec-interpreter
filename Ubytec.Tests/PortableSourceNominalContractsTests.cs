@@ -688,4 +688,53 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Null(temporal.Results[0].Fault);
         Assert.Equal(120L, temporal.Results[0].Value!.Value.Bits);
     }
+
+    [Fact]
+    public void ConfinedSelectionsSurviveLocalAliasesAndCannotBeLent()
+    {
+        const string source = """
+            module (name:"confined-designation",version:"1",author:"Ubytec")
+            {
+                struct Inner
+                {
+                    field t_int64 Value
+                }
+                struct Outer
+                {
+                    field t_Inner Child
+                }
+                func Read(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                func Main() -> t_int64
+                {
+                    t_Outer p = new Outer(new Inner(12))
+                    t_Inner& sub = p.Child
+                    t_int64& leaf = (@sub).Value
+                    return @@leaf
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominal(source, "origin");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        var sites = plan.Functions.SelectMany((f, index) => f.Code.Select((ins, pc) => (ins, index, pc)))
+            .Where(s => s.ins.Operation == PortableTypedOperation.SelectSubtree)
+            .Select(s => (s.index, s.pc)).ToHashSet();
+        Assert.NotEmpty(sites);
+        // Simulate a host policy restricting the outer field. Descendant
+        // scalar selection and a second local alias preserve confinement.
+        _ = PortableDesignationProvenance.InferModule(plan.Functions, confinedSelections: sites);
+        var escaping = PortableTypedSourceContracts.CompileNominal(
+            source.Replace("return @@leaf", "return Read(@leaf)"), "origin");
+        var escapePlan = PortableTypedBinary.DecodeModule(escaping.Image, escaping.Nominal.Trusted);
+        var escapeSites = escapePlan.Functions.SelectMany((f, index) => f.Code.Select((ins, pc) => (ins, index, pc)))
+            .Where(s => s.ins.Operation == PortableTypedOperation.SelectSubtree)
+            .Select(s => (s.index, s.pc)).ToHashSet();
+        Assert.NotEmpty(escapeSites);
+        _ = PortableDesignationProvenance.InferModule(escapePlan.Functions);
+        var error = Assert.Throws<InvalidDataException>(() =>
+            PortableDesignationProvenance.InferModule(escapePlan.Functions, confinedSelections: escapeSites));
+        Assert.Contains("Confined member designation", error.Message);
+    }
 }
