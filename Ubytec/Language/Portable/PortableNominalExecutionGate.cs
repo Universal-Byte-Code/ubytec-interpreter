@@ -9,7 +9,7 @@ internal static class PortableNominalExecutionGate
         IReadOnlyList<PortableAggregateContract>? descriptors = null)
     {
         if (descriptors?.Any(c => c.RequiresOwnedAdmission) == true ||
-            functions.Any(f => f.RequiresOwnedAuthority || f.Code.Any(i => i.Operation == PortableTypedOperation.Surrender || i.AggregateContract?.RequiresOwnedAdmission == true)))
+            functions.Any(f => f.RequiresOwnedAuthority || f.Code.Any(i => i.Operation is PortableTypedOperation.Surrender or PortableTypedOperation.CapabilityActive || i.AggregateContract?.RequiresOwnedAdmission == true)))
             throw new InvalidDataException("Restricted nominal content requires owned module admission.");
     }
 }

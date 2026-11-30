@@ -159,9 +159,9 @@ internal sealed record PortableNominalAuthorityDescriptor(
         var localCounts = slots.Keys.GroupBy(k => k.Item1).ToDictionary(g => g.Key, g => g.Count());
         for (int function = 0; function < functions.Count; function++)
             foreach (var instruction in functions[function].Code)
-                if (instruction.Operation == Op.Surrender &&
+                if (instruction.Operation is Op.Surrender or Op.CapabilityActive &&
                     (uint)instruction.Argument >= (uint)localCounts.GetValueOrDefault(function))
-                    throw new InvalidDataException("SURRENDER does not identify a declared local authority slot.");
+                    throw new InvalidDataException("Capability operation does not identify a declared local authority slot.");
         var destinations = new HashSet<(int, int, int, string)>();
         foreach (var edge in Edges)
         {

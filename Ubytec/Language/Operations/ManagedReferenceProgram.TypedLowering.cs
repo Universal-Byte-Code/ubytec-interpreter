@@ -158,7 +158,7 @@ internal sealed partial class ManagedReferenceProgram
     {
         if (plan.Capabilities.Count != 0 && (loanRequests is null || returnRequests is null))
             throw Invalid("Explicit capability declarations require owned nominal admission.");
-        var surrenderSites = new List<(int Site, string Name)>();
+        var authoritySites = new List<(int Site, string Name)>();
         var code = new List<PortableTypedInstruction>();
         var paths = new List<IReadOnlyList<int>>();
         var starts = new int[plan.Body.Length + 1];
@@ -405,6 +405,12 @@ internal sealed partial class ManagedReferenceProgram
             }
             switch (node.Operator)
             {
+                case "capability-active":
+                    _ = CapabilityActiveType(plan, node);
+                    if (loanRequests is null || returnRequests is null)
+                        throw Invalid("Capability query requires owned nominal admission.");
+                    authoritySites.Add((Emit(Op.CapabilityActive), node.Operands[0].Value!));
+                    break;
                 case "value" when node.Value is { } literal:
                     PushValue(Literal(literal)); break;
                 case "evaluate":
@@ -503,7 +509,7 @@ internal sealed partial class ManagedReferenceProgram
             {
                 if (loanRequests is null || returnRequests is null || !plan.Capabilities.ContainsKey(surrenderName))
                     throw Invalid("Surrender requires owned nominal admission.");
-                surrenderSites.Add((Emit(Op.Surrender), surrenderName));
+                authoritySites.Add((Emit(Op.Surrender), surrenderName));
                 continue;
             }
             if (plan.Body[pc] is FunctionOperations.CALL call)
@@ -586,16 +592,16 @@ internal sealed partial class ManagedReferenceProgram
         foreach (var (site, table) in selections)
             code[site] = code[site] with { Selection = new RuntimeSelection(starts[table.Fallback],
                 Array.AsReadOnly(table.Cases.Select(c => (c.Cell, starts[c.Target])).ToArray())) };
-        if (surrenderSites.Count != 0)
+        if (authoritySites.Count != 0)
         {
             int function = checked((int)plan.Runtime.FunctionIndex);
             var names = loanRequests!.Where(r => r.Function == function).Select(r => r.Authority)
                 .Concat(returnRequests!.Where(r => r.Function == function).Select(r => r.Authority))
                 .Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToArray();
-            foreach (var (site, name) in surrenderSites)
+            foreach (var (site, name) in authoritySites)
             {
                 int slot = Array.IndexOf(names, name);
-                if (slot < 0) throw Invalid("Surrender requires an admitted capability use.");
+                if (slot < 0) throw Invalid("Capability operation requires an admitted capability use.");
                 Patch(site, slot);
             }
         }

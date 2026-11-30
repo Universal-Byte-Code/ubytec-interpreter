@@ -629,6 +629,23 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             NominalAdmissionDependencies(), changed ? 1UL : 0UL, Typed: new(site.Activation, site)));
     }
 
+    internal bool CommitCapabilityQuery(PortableTurnKey key, PortableActivationId activation,
+        int pc, int slot, Func<bool> query)
+    {
+        RequireCommitTurn(key);
+        if (activation.Context != key.Context || slot < 0)
+            throw new InvalidDataException("Invalid capability query boundary.");
+        var site = Identity.CurrentTypedInstruction(activation, pc);
+        if (site.Opcode != Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.CapabilityActive).Encode()))
+            throw new InvalidDataException("Capability query requires its exact instruction.");
+        Publication.RequireCapacity();
+        bool active = query();
+        Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+            PortableTemporalEffectKind.NominalCapabilityQuery, key.Round, (ulong)slot,
+            NominalAdmissionDependencies(), active ? 1UL : 0UL, Typed: new(site.Activation, site)));
+        return active;
+    }
+
     internal void RecordTypedFault(PortableTurnKey key)
     {
         RequireCommitTurn(key);

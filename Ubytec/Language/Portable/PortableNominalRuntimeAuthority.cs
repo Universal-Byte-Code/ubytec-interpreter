@@ -221,6 +221,20 @@ internal sealed class PortableNominalRuntimeAuthority
         }
     }
 
+    // Only the current activation's slot can be queried. A false result
+    // describes availability, not a transferable proof or a grant.
+    internal bool IsActive(Activation activation, int slot)
+    {
+        lock (gate)
+        {
+            if (!liveActivations.Contains(activation))
+                throw new InvalidDataException("Foreign or inactive capability activation.");
+            var capability = ResolveLocal(activation.Function, slot);
+            try { RequireCapability(activation, capability); return true; }
+            catch (InvalidDataException) { return false; }
+        }
+    }
+
     internal void RequireReceipt(PortableNominalCodeOwnership expected)
     {
         if (!ReferenceEquals(receipt, expected))

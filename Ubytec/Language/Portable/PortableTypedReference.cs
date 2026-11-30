@@ -266,6 +266,12 @@ internal static class PortableTypedReference
                     switch (ins.Operation)
                     {
                         case PortableTypedOperation.Nop: break;
+                        case PortableTypedOperation.CapabilityActive:
+                            if (capabilityFrame is null || runtimeAuthority is null)
+                                throw new InvalidDataException("CAPABILITY_ACTIVE requires owned authority.");
+                            stack.Add(RuntimeCellOperand.Typed(PrimitiveType.Bool,
+                                runtimeAuthority.IsActive(capabilityFrame, ins.Argument) ? 1UL : 0UL));
+                            break;
                         case PortableTypedOperation.Surrender:
                             if (capabilityFrame is null || runtimeAuthority is null)
                                 throw new InvalidDataException("SURRENDER requires owned authority.");

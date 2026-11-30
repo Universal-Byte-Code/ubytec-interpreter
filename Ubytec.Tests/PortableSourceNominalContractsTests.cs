@@ -2175,4 +2175,52 @@ public sealed class PortableSourceNominalContractsTests
             PortableTypedSourceContracts.CompileNominalOwned(source.Replace("surrender borrowed", "surrender missing"), "origin",
                 authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true));
     }
+
+    [Fact]
+    public void CapabilityQueryReturnsBooleanAtCommittedAuthorityBoundary()
+    {
+        const string source = """
+            module (name:"capability-query",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                func Main() -> t_bool
+                {
+                    capability original loan t_int64
+                    t_int64 n = 12
+                    t_int64 seen = Observe(n<original>)
+                    t_bool before = capability_active(original)
+                    surrender original
+                    return @before && !capability_active(original)
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read);
+        Assert.Equal(1L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership).Value!.Value.Bits);
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.Equal(2, plan.Functions.SelectMany(f => f.Code).Count(i => i.Operation == PortableTypedOperation.CapabilityActive));
+        var serial = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership,
+            contexts: 2, revocations: []);
+        using var snapshot = serial.Snapshot;
+        Assert.All(serial.Results, result => { Assert.Null(result.Fault); Assert.Equal(1L, result.Value!.Value.Bits); });
+        var queries = serial.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.NominalCapabilityQuery).ToArray();
+        Assert.Equal(4, queries.Length);
+        Assert.Equal(2, queries.Count(e => e.Effect!.Auxiliary == 1));
+        var replay = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership,
+            contexts: 2, parallel: true, expectedReplay: snapshot);
+        using var replaySnapshot = replay.Snapshot;
+        Assert.True(snapshot.Trace.SequenceEqual(replaySnapshot.Trace));
+        var revoked = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership,
+            contexts: 2, revocations: [new(queries[0].Effect!.Round, plan.Entry, "original")]);
+        using var revokedSnapshot = revoked.Snapshot;
+        Assert.All(revoked.Results, result => { Assert.Null(result.Fault); Assert.Equal(0L, result.Value!.Value.Bits); });
+        Assert.All(revoked.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.NominalCapabilityQuery),
+            query => Assert.Equal(0UL, query.Effect!.Auxiliary));
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominalOwned(source.Replace("capability_active(original)", "capability_active(missing)"),
+                "origin", authorizeLoan: _ => PortableLoanAccess.Read));
+    }
 }

@@ -200,6 +200,14 @@ internal static class ScalarExpressions
                 cursor++;
                 left = Node("declassify", null, start, subject, ReadAuthority());
             }
+            else if (first == "capability_active" && Peek() == "(")
+            {
+                cursor++;
+                var authority = ReadAuthority();
+                if (Peek() != ")") throw Invalid("Expected capability_active(name).");
+                cursor++;
+                left = Node("capability-active", null, start, authority);
+            }
             else if (first == "this")
             {
                 left = Node("this", null, start);
@@ -411,7 +419,7 @@ internal static class ScalarExpressions
         {
             if (node.Operator is "new" or "construct" or "method-call" or "this")
                 throw Invalid("Nominal construction requires an admitted aggregate execution profile.");
-            if (node.Operator is "declassify" or "authority-apply" or "authority" or "authority-attenuation" or "lend" or "delegate-call" or "capability-declaration" or "capability-kind")
+            if (node.Operator is "declassify" or "authority-apply" or "authority" or "authority-attenuation" or "lend" or "delegate-call" or "capability-declaration" or "capability-kind" or "capability-active" or "capability-surrender")
                 throw Invalid("Authority expressions require a capability-aware execution profile.");
             foreach (var child in node.Operands) RequireScalarOnly(child);
         }

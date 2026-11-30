@@ -25,7 +25,7 @@ internal static class PortableTypedRawVerifier
         if (bytes.Length > MaxBytes) throw Invalid("Typed payload size limit.");
         var scan = new Cursor(bytes);
         uint version = scan.U32();
-        if (version is not (PortableTypedBinary.Version or PortableTypedBinary.AuthorityVersion or PortableTypedBinary.SurrenderVersion))
+        if (version is not (PortableTypedBinary.Version or PortableTypedBinary.AuthorityVersion or PortableTypedBinary.SurrenderVersion or PortableTypedBinary.QueryVersion))
             throw Invalid("Unknown typed executable version.");
         if (PortableTypedBinary.HasAuthority(version)) _ = scan.Take(32);
         int entry = scan.I32();
@@ -92,8 +92,11 @@ internal static class PortableTypedRawVerifier
                         if (type.Depth != 0 || type.Primitive == PrimitiveType.CustomType) throw Invalid("Invalid typed literal type.");
                         _ = scan.Take(8);
                         break;
+                    case Op.CapabilityActive:
+                        if (version != PortableTypedBinary.QueryVersion) throw Invalid("CAPABILITY_ACTIVE requires query profile.");
+                        Index(scan.I32(), MaxInstructions); break;
                     case Op.Surrender:
-                        if (version != PortableTypedBinary.SurrenderVersion) throw Invalid("SURRENDER requires authority opcode profile.");
+                        if (version is not (PortableTypedBinary.SurrenderVersion or PortableTypedBinary.QueryVersion)) throw Invalid("SURRENDER requires authority opcode profile.");
                         Index(scan.I32(), MaxInstructions); break;
                     case Op.Designate:
                         Index(scan.I32(), bindings); break;

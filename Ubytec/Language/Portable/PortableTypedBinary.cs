@@ -19,7 +19,8 @@ internal static class PortableTypedBinary
     internal const uint Version = 20;
     internal const uint AuthorityVersion = 21;
     internal const uint SurrenderVersion = 22;
-    internal static bool HasAuthority(uint version) => version is AuthorityVersion or SurrenderVersion;
+    internal const uint QueryVersion = 23;
+    internal static bool HasAuthority(uint version) => version is AuthorityVersion or SurrenderVersion or QueryVersion;
     internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
@@ -131,9 +132,10 @@ internal static class PortableTypedBinary
         if (plan.Functions.Any(f => f.RequiresOwnedAuthority != (plan.AuthorityDigest is not null)))
             throw new InvalidDataException("Typed authority marker mismatch.");
         bool surrender = plan.Functions.Any(f => f.Code.Any(i => i.Operation == Op.Surrender));
-        if (surrender && plan.AuthorityDigest is null)
-            throw new InvalidDataException("SURRENDER requires an authority descriptor.");
-        uint version = surrender ? SurrenderVersion : plan.AuthorityDigest is null ? Version : AuthorityVersion;
+        bool query = plan.Functions.Any(f => f.Code.Any(i => i.Operation == Op.CapabilityActive));
+        if ((surrender || query) && plan.AuthorityDigest is null)
+            throw new InvalidDataException("Capability instructions require an authority descriptor.");
+        uint version = query ? QueryVersion : surrender ? SurrenderVersion : plan.AuthorityDigest is null ? Version : AuthorityVersion;
         writer.Write(version);
         if (plan.AuthorityDigest is { } authorityDigest)
         {
@@ -190,7 +192,7 @@ internal static class PortableTypedBinary
                         writer.Write(ins.Argument); Type(ins.LiteralType!); break;
                     case Op.Send: case Op.TryReceive: case Op.Receive:
                         writer.Write(ins.Argument); writer.Write((byte)ins.PipeType); break;
-                    case Op.Surrender: case Op.Designate: case Op.Initialize: case Op.Call: case Op.BranchFalse:
+                    case Op.CapabilityActive: case Op.Surrender: case Op.Designate: case Op.Initialize: case Op.Call: case Op.BranchFalse:
                     case Op.SharedRead: case Op.SharedWrite: case Op.SharedAdd: case Op.SharedCompareExchange:
                         writer.Write(ins.Argument); break;
                     case Op.Jump:
@@ -404,7 +406,7 @@ internal static class PortableTypedBinary
     {
         var read = new Reader(bytes);
         uint version = read.U32();
-        if (version is not (Version or AuthorityVersion or SurrenderVersion)) throw new InvalidDataException("Unknown typed executable version.");
+        if (version is not (Version or AuthorityVersion or SurrenderVersion or QueryVersion)) throw new InvalidDataException("Unknown typed executable version.");
         string? authorityDigest = HasAuthority(version) ? read.Fingerprint() : null;
         int entry = read.I32();
         int count = read.Count(Max, 22);
@@ -444,7 +446,7 @@ internal static class PortableTypedBinary
                     Op.CreateDesignation or Op.RetireDesignation => new(op, LiteralType: read.TypeIndex(table, usedTypes)),
                     Op.SharedDesignate or Op.SendDesignation or Op.ReceiveDesignation or Op.SendComponent or Op.ReceiveComponent or Op.SendAggregateValue or Op.ReceiveAggregateValue => new(op, read.I32(), LiteralType: read.TypeIndex(table, usedTypes)),
                     Op.Send or Op.TryReceive or Op.Receive => new(op, read.I32(), PipeType: (PrimitiveType)read.Byte()),
-                    Op.Surrender or Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse or
+                    Op.CapabilityActive or Op.Surrender or Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse or
                     Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange => new(op, read.I32()),
                     Op.Jump => new(op, read.I32(), CompleteBlock: read.Optional()),
                     Op.Stack => new(op, PortableTypedOpcodeCatalog.HasStackIndex(opcode) ? read.I32() : 0, opcode),
@@ -628,8 +630,10 @@ internal static class PortableTypedBinary
             topology = topology with { AggregateValuePipes = Array.AsReadOnly(valuePipes) };
         }
         read.RequireLinkBinding(version);
-        if ((version == SurrenderVersion) != functions.Any(f => f.Code.Any(i => i.Operation == Op.Surrender)))
-            throw new InvalidDataException("Noncanonical surrender executable version.");
+        bool query = functions.Any(f => f.Code.Any(i => i.Operation == Op.CapabilityActive));
+        bool surrender = functions.Any(f => f.Code.Any(i => i.Operation == Op.Surrender));
+        if ((version == QueryVersion) != query || !query && (version == SurrenderVersion) != surrender)
+            throw new InvalidDataException("Noncanonical authority executable version.");
         if (!read.End) throw new InvalidDataException("Trailing typed executable payload.");
         if (usedTypes.Any(used => !used)) throw new InvalidDataException("Unused typed type table entry.");
         var plan = new PortableTypedBinaryPlan(entry, Array.AsReadOnly(functions),

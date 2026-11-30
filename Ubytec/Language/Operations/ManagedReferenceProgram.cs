@@ -574,6 +574,15 @@ internal sealed partial class ManagedReferenceProgram
         return infer(node.Operands[0]);
     }
 
+    private EntityType CapabilityActiveType(Plan plan, ScalarExpressionFragment node)
+    {
+        if (nominal is null || node.Operands.Length != 1 ||
+            node.Operands[0] is not { Operator: "authority", Value: { } name, Operands.Length: 0 } ||
+            !plan.Capabilities.ContainsKey(name))
+            throw Invalid("Capability query requires an explicitly declared local capability.");
+        return EntityType.Of(PrimitiveType.Bool);
+    }
+
     private EntityExpressionTypes Types(Plan plan, int pc) => new(
         name => plan.Runtime.Bindings[VisibleBinding(plan, name, pc)],
         callable: name =>
@@ -582,7 +591,8 @@ internal sealed partial class ManagedReferenceProgram
             return new(target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).ToArray(),
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation,
-        special: (node, infer) => node.Operator == "delegate-call"
+        special: (node, infer) => node.Operator == "capability-active" ? CapabilityActiveType(plan, node)
+            : node.Operator == "delegate-call"
             ? DelegatedResult(plan, node, infer)
             : node.Operator == "this" ? InstanceReceiver(plan)
             : node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply"

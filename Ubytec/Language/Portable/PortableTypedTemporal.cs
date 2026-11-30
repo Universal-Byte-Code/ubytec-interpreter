@@ -516,6 +516,10 @@ internal static class PortableTypedTemporal
                     switch (ins.Operation)
                     {
                         case PortableTypedOperation.Nop: case PortableTypedOperation.Surrender: break;
+                        case PortableTypedOperation.CapabilityActive:
+                            // Commit produces the result, never speculative preparation.
+                            if (stack.Count >= maxStack) throw new InvalidDataException("Typed temporal stack limit.");
+                            break;
                         case PortableTypedOperation.SharedDesignate:
                         {
                             var domain = (EntityDomain.CommonMedium)ins.LiteralType!.Domains!.Domain;
@@ -1121,7 +1125,16 @@ internal static class PortableTypedTemporal
                         else
                         {
                             var instruction = dispatch.Sites[frame.Plan].Function.Code[frame.Pc];
-                            if (instruction.Operation == PortableTypedOperation.Surrender && proposal.Metadata.Error is null)
+                            bool? capabilityActive = null;
+                            if (instruction.Operation == PortableTypedOperation.CapabilityActive && proposal.Metadata.Error is null)
+                            {
+                                if (frame.CapabilityFrame is not { } queryFrame || runtimeAuthority is null)
+                                    throw new InvalidDataException("CAPABILITY_ACTIVE requires owned authority.");
+                                proposal.Bindings?.Validate(Storage);
+                                capabilityActive = coordinator.CommitCapabilityQuery(key, frame.Live, frame.Pc, instruction.Argument,
+                                    () => runtimeAuthority.IsActive(queryFrame, instruction.Argument));
+                            }
+                            else if (instruction.Operation == PortableTypedOperation.Surrender && proposal.Metadata.Error is null)
                             {
                                 if (frame.CapabilityFrame is not { } authorityFrame || runtimeAuthority is null)
                                     throw new InvalidDataException("SURRENDER requires owned authority.");
@@ -1133,6 +1146,8 @@ internal static class PortableTypedTemporal
                                 coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc);
                             if (proposal.Metadata.Error is { } error) throw error;
                             proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            if (capabilityActive is bool active)
+                                frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, active ? 1UL : 0UL));
                             if (instruction.Operation == PortableTypedOperation.Pack)
                                 aggregateAllocatedBytes += instruction.AggregateContract!.ByteCount;
                             aggregateAllocatedBytes += proposal.Metadata.AggregateBytes;

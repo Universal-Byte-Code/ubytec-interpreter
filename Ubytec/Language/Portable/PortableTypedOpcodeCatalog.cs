@@ -14,8 +14,14 @@ internal static class PortableTypedOpcodeCatalog
     internal static ReadOnlySpan<byte> LinkBinding => Binding;
     private static readonly ExtensionOpcodeLink AuthorityLink = ExtensionOpcodeLinker.TypedAuthorityLink();
     private static readonly byte[] AuthorityBinding = PortableExtensionBindings.Encode(AuthorityLink);
-    internal static ReadOnlySpan<byte> BindingFor(uint version) =>
-        version == PortableTypedBinary.SurrenderVersion ? AuthorityBinding : Binding;
+    private static readonly ExtensionOpcodeLink QueryLink = ExtensionOpcodeLinker.TypedAuthorityQueryLink();
+    private static readonly byte[] QueryBinding = PortableExtensionBindings.Encode(QueryLink);
+    internal static ReadOnlySpan<byte> BindingFor(uint version) => version switch
+    {
+        PortableTypedBinary.QueryVersion => QueryBinding,
+        PortableTypedBinary.SurrenderVersion => AuthorityBinding,
+        _ => Binding
+    };
     private static readonly Dictionary<Op, OpcodeId> Fixed = new()
     {
         [Op.Trap] = OpcodeId.Core(0x00),
@@ -41,6 +47,7 @@ internal static class PortableTypedOpcodeCatalog
         [Op.SelectElementDynamic] = Extension("SELECT_ELEMENT_DYNAMIC"),
         [Op.SelectSubtree] = Extension("SELECT_SUBTREE"),
         [Op.Surrender] = AuthorityLink.Resolve("typed-designation", "SURRENDER").Effective,
+        [Op.CapabilityActive] = QueryLink.Resolve("typed-designation", "CAPABILITY_ACTIVE").Effective,
         [Op.Send] = Link.Resolve("typed-temporal", "SEND").Effective,
         [Op.TryReceive] = Link.Resolve("typed-temporal", "TRY_RECEIVE").Effective,
         [Op.Receive] = Link.Resolve("typed-temporal", "RECEIVE").Effective,
