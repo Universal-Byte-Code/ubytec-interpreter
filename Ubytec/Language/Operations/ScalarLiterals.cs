@@ -70,7 +70,7 @@ internal static class ScalarLiterals
         var (value, _, explicitType) = Decode(source);
         if (type == PrimitiveType.UInt64 && explicitType != PrimitiveType.UInt64 ||
             explicitType.HasValue && explicitType.Value != type) throw Invalid(source);
-        (BigInteger min, BigInteger max) = type switch
+        (BigInteger Min, BigInteger Max) bounds = type switch
         {
             PrimitiveType.SByte => (sbyte.MinValue, sbyte.MaxValue),
             PrimitiveType.Byte => (byte.MinValue, byte.MaxValue),
@@ -82,7 +82,7 @@ internal static class ScalarLiterals
             PrimitiveType.UInt64 => (ulong.MinValue, ulong.MaxValue),
             _ => throw Invalid(source)
         };
-        if (value < min || value > max) throw Invalid(source);
+        if (value < bounds.Min || value > bounds.Max) throw Invalid(source);
         return value < 0 ? unchecked((ulong)(long)value) : (ulong)value;
     }
 
