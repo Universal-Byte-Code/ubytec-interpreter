@@ -29,3 +29,4 @@ typed-loans.ubc
 typed-activations.ubc
 typed-dispatch.ubc
 typed-call.ubc
+typed-scopes.ubc

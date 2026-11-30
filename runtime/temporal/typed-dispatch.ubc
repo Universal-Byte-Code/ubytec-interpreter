@@ -2,18 +2,21 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
 {
     // Private evaluation storage: two parallel 65-cell rows per activation.
     // Index zero is unused; indices 1..64 contain exact type keys and bits.
+    // Each frame also reserves 257 cells for its dynamic lexical scope state.
     // A designation's bits are an individual identity, never an address.
     func TemporalTypedOperandCells(t_uint64 capacity) -> t_uint64
     {
         if @capacity == 0 || @capacity > 128
             return 0
         end
-        return @capacity * 130
+        return @capacity * (130 + TemporalTypedScopeCells())
     }
 
-    func TemporalTypedOperandKeys(t_uint64 operands,t_uint64 depth) -> t_uint64 => TemporalCellAddress(@operands, (@depth - 1) * 130)
+    func TemporalTypedOperandKeys(t_uint64 operands,t_uint64 depth) -> t_uint64 => TemporalCellAddress(@operands, (@depth - 1) * (130 + TemporalTypedScopeCells()))
 
     func TemporalTypedOperandBits(t_uint64 operands,t_uint64 depth) -> t_uint64 => TemporalCellAddress(TemporalTypedOperandKeys(@operands, @depth), 65)
+
+    func TemporalTypedOperandScope(t_uint64 operands,t_uint64 depth) -> t_uint64 => TemporalCellAddress(TemporalTypedOperandKeys(@operands, @depth), 130)
 
     func TemporalTypedOperandSet(t_uint64 keys,t_uint64 values,t_uint64 index,t_uint64 key,t_uint64 bits) -> t_void
     {
@@ -22,7 +25,7 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
         return
     }
 
-    // First executable subset: root-only lexical functions, including
+    // Legacy root-only profile predicate, including
     // all argument bindings. Never silently flatten a nested region or
     // execute BLOCK without its protected floor and conversion contract.
     // Input row is from a successful structural scan of immutable bytes.
@@ -67,7 +70,8 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
             t_uint64 key 0 t_uint64 bits 0 t_uint64 identity 0 t_uint64 bindingIndex 0
             t_uint64 first 0 t_uint64 second 0 t_uint64 resultKey 0 t_uint64 resultBits 0
             t_uint64 stackIndex 0 t_uint64 changedHeight 0 t_uint64 slot 0 t_uint64 token 0
-            t_uint64 count 0 t_uint64 i 0
+            t_uint64 count 0 t_uint64 i 0 t_uint64 scope 0 t_uint64 region 0
+            t_uint64 parentFn 0 t_uint64 parentPc 0 t_uint64 parentActivation 0
         }
         if TemporalCellGet(@receipt, 0) != 1
             return 0
@@ -84,9 +88,6 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
             return 0
         end
         row = TemporalTypedFunctionRow(@functions, @fn)
-        if !TemporalTypedRootFunction(@bytes, @row)
-            return 0
-        end
         pc = TemporalCellGet(@frame, 2)
         height = TemporalCellGet(@frame, 3)
         if @height > 64 || @pc >= TemporalCellGet(@row, 4)
@@ -94,6 +95,10 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
         end
         keys = TemporalTypedOperandKeys(@operands, @depth)
         values = TemporalTypedOperandBits(@operands, @depth)
+        scope = TemporalTypedOperandScope(@operands, @depth)
+        if TemporalCellGet(@scope, 0) != @activation
+            return 0
+        end
         offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
         if @offset == 0
             return 0
@@ -118,20 +123,34 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                 end
                 bits = TemporalCellGet(@values, 1)
             end
-            if @depth > 1 && @key != 0
+            if @depth > 1
                 t_uint64 parent = TemporalTypedActivationRow(@frames, @depth - 2)
-                if TemporalCellGet(@parent, 3) >= 64
+                if @key != 0 && TemporalCellGet(@parent, 3) >= 64
+                    return 0
+                end
+                parentPc = TemporalCellGet(@parent, 2)
+                parentFn = TemporalCellGet(@parent, 1)
+                parentActivation = TemporalCellGet(@parent, 0)
+                if @parentPc == 0 || @parentFn >= TemporalCellGet(@functions, 0) || @parentPc >= TemporalCellGet(TemporalTypedFunctionRow(@functions, @parentFn), 4)
                     return 0
                 end
             end
             if !TemporalTypedActivationReturn(@frames, @arena, @ledger, @bank, @key, @bits, @output)
                 return 0
             end
-            if @depth > 1 && @key != 0
+            call TemporalTypedScopeInit(@scope, 0)
+            if @depth > 1
                 frame = TemporalTypedActivationTop(@frames)
-                height = TemporalCellGet(@frame, 3) + 1
-                call TemporalTypedOperandSet(TemporalTypedOperandKeys(@operands, @depth - 1), TemporalTypedOperandBits(@operands, @depth - 1), @height, TemporalCellGet(@output, 0), TemporalCellGet(@output, 1))
-                call TemporalCellSet(@frame, 3, @height)
+                if @key != 0
+                    height = TemporalCellGet(@frame, 3) + 1
+                    call TemporalTypedOperandSet(TemporalTypedOperandKeys(@operands, @depth - 1), TemporalTypedOperandBits(@operands, @depth - 1), @height, TemporalCellGet(@output, 0), TemporalCellGet(@output, 1))
+                    call TemporalCellSet(@frame, 3, @height)
+                end
+                // Parent lexical exit belongs to the resumed CALL, not
+                // the suspension: borrowed locals must live through the call.
+                if !TemporalTypedScopeTransition(@bytes, TemporalTypedFunctionRow(@functions, @parentFn), @parentPc - 1, @parentPc, TemporalTypedOperandScope(@operands, @depth - 1), @arena, @context, @parentActivation)
+                    return 0
+                end
             end
             return 4
         end
@@ -157,11 +176,16 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                         return 0
                     end
                     key = TemporalTypedFlowKey(@bytes, @types, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + @bindingIndex * 4))
+                    region = TemporalTypedScopeResolve(@scope, @activation, TemporalReadU32(@bytes, TemporalCellGet(@row, 6) + @bindingIndex * 4))
+                    if @region == 0
+                        return 0
+                    end
+                    --region
                     if @op == 256
                         if @height == 64 || @key >= 128 * 65536
                             return 0
                         end
-                        identity = TemporalTypedIndividualBinding(@arena, @context, @activation, 0, @bindingIndex)
+                        identity = TemporalTypedIndividualBinding(@arena, @context, @activation, @region, @bindingIndex)
                         if @identity == 0 || TemporalTypedIndividualOwnRow(@arena, @context, @activation, @identity, @key) == 0
                             return 0
                         end
@@ -172,7 +196,7 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                             return 0
                         end
                         bits = TemporalCellGet(@values, @height)
-                        if !TemporalTypedAccessCreate(@arena, @ledger, @context, @activation, 0, @bindingIndex, @key, @bits)
+                        if !TemporalTypedAccessCreate(@arena, @ledger, @context, @activation, @region, @bindingIndex, @key, @bits)
                             return 0
                         end
                         --height
@@ -256,6 +280,9 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                                         end
                                         first = TemporalCellGet(@values, @height - 1)
                                         second = TemporalCellGet(@values, @height)
+                                        if TemporalTypedAccessRow(@arena, @ledger, @context, @activation, @first, TemporalCellGet(@keys, @height - 1) - 65536, 0) == 0 || TemporalTypedAccessRow(@arena, @ledger, @context, @activation, @second, TemporalCellGet(@keys, @height) - 65536, 0) == 0
+                                            return 0
+                                        end
                                         resultBits = @first == @second
                                         if @op == 260
                                             resultBits = @first != @second
@@ -308,6 +335,9 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                     end
                 end
             end
+        end
+        if !TemporalTypedScopeTransition(@bytes, @row, @pc, @nextPc, @scope, @arena, @context, @activation)
+            return 0
         end
         call TemporalCellSet(@frame, 2, @nextPc)
         call TemporalCellSet(@frame, 3, @height)
