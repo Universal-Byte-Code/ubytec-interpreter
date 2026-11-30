@@ -3,7 +3,7 @@
   "registryVersion": 1,
   "authority": "Universal-Byte-Code",
   "namespace": "typed-temporal",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "binding": "relocatable",
   "groups": [
     {
@@ -37,6 +37,10 @@
         {
           "mnemonic": "SHARED_CAS",
           "opcode": 6
+        },
+        {
+          "mnemonic": "SHARED_DESIGNATE",
+          "opcode": 7
         }
       ]
     }

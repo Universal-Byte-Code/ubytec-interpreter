@@ -10,7 +10,7 @@ namespace Ubytec.Language.Portable;
 internal enum PortableTypedOperation
 {
     Nop, Push, Designate, Evaluate, Store, StoreResult, Initialize, Stack, Scalar,
-    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange
+    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, SharedDesignate
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
     int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null,
@@ -39,12 +39,21 @@ internal static class PortableTypedFlow
             function.Bindings.Count > MaxEvidenceCells ||
             function.Code.Count is < 1 or > MaxInstructions)
             throw new InvalidDataException("Invalid typed function extent.");
-        // The wire codec can represent domain-indexed types, but the
-        // current execution representation has no common-medium designation
-        // operands, resolution authority or lifetime admission.
-        if (function.Result.HasCommonDomains || function.Bindings.Any(b => b.HasCommonDomains) ||
-            function.Code.Any(i => i.LiteralType?.HasCommonDomains == true))
-            throw new InvalidDataException("Common-medium designation execution is not admitted.");
+        // First executable medium profile: a UInt64 shared individual,
+        // optionally held behind contextual local bindings. No common-domain
+        // types cross invocation boundaries until loan summaries model them.
+        static bool AdmittedMedium(PortableEntityTypeEntry type)
+        {
+            if (!type.HasCommonDomains) return true;
+            if (type.Primitive != PrimitiveType.UInt64) return false;
+            var layer = type.Domains;
+            while (layer?.Domain is EntityDomain.Contextual) layer = layer.Inner;
+            return layer is { Domain: EntityDomain.CommonMedium, Inner: null };
+        }
+        if (function.Result.HasCommonDomains ||
+            function.Bindings.Take(function.ArgumentCount).Any(b => b.HasCommonDomains) ||
+            function.Bindings.Any(b => !AdmittedMedium(b)))
+            throw new InvalidDataException("Common-medium designation signature or content not admitted.");
         var bindings = function.Bindings.Select(x => x.ToEntityType()).ToArray();
         EntityType? result = Result(function.Result);
         var states = new Dictionary<int, IReadOnlyList<EntityType>>();
@@ -56,7 +65,7 @@ internal static class PortableTypedFlow
         {
             var ins = function.Code[pc];
             if (!Enum.IsDefined(typeof(PortableTypedOperation), ins.Operation) ||
-                (ins.Operation == PortableTypedOperation.Push) != (ins.LiteralType is not null) ||
+                (ins.Operation is PortableTypedOperation.Push or PortableTypedOperation.SharedDesignate) != (ins.LiteralType is not null) ||
                 ins.Operation != PortableTypedOperation.Push && ins.LiteralBits != 0 ||
                 (ins.Operation == PortableTypedOperation.Select) != (ins.Selection is not null) ||
                 (ins.Operation == PortableTypedOperation.EnterBlock) != (ins.Block is not null) ||
@@ -67,7 +76,8 @@ internal static class PortableTypedFlow
                     PortableTypedOperation.BranchFalse or PortableTypedOperation.Jump or
                     PortableTypedOperation.Send or PortableTypedOperation.TryReceive or PortableTypedOperation.Receive or
                     PortableTypedOperation.SharedRead or PortableTypedOperation.SharedWrite or
-                    PortableTypedOperation.SharedAdd or PortableTypedOperation.SharedCompareExchange) && ins.Argument != 0)
+                    PortableTypedOperation.SharedAdd or PortableTypedOperation.SharedCompareExchange or
+                    PortableTypedOperation.SharedDesignate) && ins.Argument != 0)
                 throw new InvalidDataException("Noncanonical typed instruction.");
             switch (ins.Operation)
             {
@@ -80,6 +90,11 @@ internal static class PortableTypedFlow
                     if ((uint)ins.Argument >= (uint)bindings.Length ||
                         ins.Operation == PortableTypedOperation.Initialize && ins.Argument < function.ArgumentCount)
                         throw new InvalidDataException("Invalid typed binding index.");
+                    break;
+                case PortableTypedOperation.SharedDesignate:
+                    if ((uint)ins.Argument >= 1024 || ins.LiteralType is not { Primitive: PrimitiveType.UInt64,
+                        Modifiers: TypeModifiers.None, Domains: { Domain: EntityDomain.CommonMedium, Inner: null } })
+                        throw new InvalidDataException("Invalid common-medium designation type or slot.");
                     break;
                 case PortableTypedOperation.SharedRead:
                 case PortableTypedOperation.SharedWrite:
@@ -174,6 +189,9 @@ internal static class PortableTypedFlow
             switch (ins.Operation)
             {
                 case PortableTypedOperation.Nop: break;
+                case PortableTypedOperation.SharedDesignate:
+                    stack.Add(ins.LiteralType!.ToEntityType());
+                    break;
                 case PortableTypedOperation.SharedRead:
                     stack.Add(EntityType.Of(PrimitiveType.UInt64));
                     break;

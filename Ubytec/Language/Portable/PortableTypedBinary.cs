@@ -14,7 +14,7 @@ internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<Portable
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 9;
+    internal const uint Version = 10;
     internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
@@ -97,6 +97,8 @@ internal static class PortableTypedBinary
                 {
                     case Op.Push:
                         Type(ins.LiteralType!); writer.Write(ins.LiteralBits); break;
+                    case Op.SharedDesignate:
+                        writer.Write(ins.Argument); Type(ins.LiteralType!); break;
                     case Op.Designate: case Op.Initialize: case Op.Call: case Op.BranchFalse:
                     case Op.Send: case Op.TryReceive: case Op.Receive:
                     case Op.SharedRead: case Op.SharedWrite: case Op.SharedAdd: case Op.SharedCompareExchange:
@@ -210,6 +212,7 @@ internal static class PortableTypedBinary
                 code[pc] = op switch
                 {
                     Op.Push => new(op, LiteralType: read.TypeIndex(table, usedTypes), LiteralBits: read.U64()),
+                    Op.SharedDesignate => new(op, read.I32(), LiteralType: read.TypeIndex(table, usedTypes)),
                     Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse or Op.Send or Op.TryReceive or Op.Receive or
                     Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange => new(op, read.I32()),
                     Op.Jump => new(op, read.I32(), CompleteBlock: read.Optional()),

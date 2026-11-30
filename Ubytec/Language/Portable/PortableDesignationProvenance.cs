@@ -18,7 +18,7 @@ internal sealed record PortableLoanSummary(
 
 internal static class PortableDesignationProvenance
 {
-    private enum Kind { Value, Local, Loan, Unproven }
+    private enum Kind { Value, Local, Loan, Unproven, Medium }
     private readonly record struct Origin(Kind Kind, int Index = 0);
     // Immutable, bounded may-origin sets. A union never confers permission.
     private sealed class OriginSet
@@ -230,7 +230,7 @@ internal static class PortableDesignationProvenance
             {
                 foreach (var origin in origins.Items)
                     if (origin.Kind == Kind.Local) _ = RequireLocal(origin.Index);
-                    else if (origin.Kind != Kind.Loan)
+                    else if (origin.Kind is not (Kind.Loan or Kind.Medium))
                         throw new InvalidDataException("Designation has no proven direct authority origin.");
             }
             bool ReadOnlyLocal(Origin origin) => origin.Kind == Kind.Local &&
@@ -249,6 +249,10 @@ internal static class PortableDesignationProvenance
             {
                 case PortableTypedOperation.Nop:
                 case PortableTypedOperation.EnterBlock: break;
+                case PortableTypedOperation.SharedDesignate:
+                    // The origin is a declared slot; actual resolution and
+                    // authority remain independent runtime checks.
+                    stack.Add(new OriginSet(new(Kind.Medium, ins.Argument))); break;
                 case PortableTypedOperation.SharedRead:
                     stack.Add(OriginSet.Value); break;
                 case PortableTypedOperation.SharedWrite:
@@ -309,7 +313,7 @@ internal static class PortableDesignationProvenance
                     // Check every possible destination before updating any cell.
                     foreach (var origin in target.Items)
                     {
-                        if (origin.Kind == Kind.Loan && !value.IsValue)
+                        if (origin.Kind is (Kind.Loan or Kind.Medium) && !value.IsValue)
                             throw new InvalidDataException("Designation store through loan may escape its activation.");
                     }
                     foreach (var origin in target.Items)

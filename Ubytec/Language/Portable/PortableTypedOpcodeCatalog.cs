@@ -37,7 +37,8 @@ internal static class PortableTypedOpcodeCatalog
         [Op.SharedRead] = Link.Resolve("typed-temporal", "SHARED_READ").Effective,
         [Op.SharedWrite] = Link.Resolve("typed-temporal", "SHARED_WRITE").Effective,
         [Op.SharedAdd] = Link.Resolve("typed-temporal", "SHARED_ADD").Effective,
-        [Op.SharedCompareExchange] = Link.Resolve("typed-temporal", "SHARED_CAS").Effective
+        [Op.SharedCompareExchange] = Link.Resolve("typed-temporal", "SHARED_CAS").Effective,
+        [Op.SharedDesignate] = Link.Resolve("typed-temporal", "SHARED_DESIGNATE").Effective
     };
     private static readonly Dictionary<OpcodeId, Op> Reverse = Fixed.ToDictionary(x => x.Value, x => x.Key);
 

@@ -15,7 +15,8 @@ internal enum EntityAccess { None = 0, Read = 1, Write = 2 }
 /// </summary>
 internal sealed class EntityBindingStorage<TIdentity, TValue>(
     Func<TIdentity, bool> isLive,
-    Func<TValue, EntityType.Ordinary> ordinaryType)
+    Func<TValue, EntityType.Ordinary> ordinaryType,
+    Func<Ubytec.Language.Portable.PortableMediumDesignation, EntityType.Designation>? describeMedium = null)
     where TIdentity : notnull
 {
     private readonly RuntimeBindingBank<TIdentity, EntityType, EntityOperand<TIdentity, TValue>> cells = new();
@@ -110,6 +111,8 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
         {
             EntityOperand<TIdentity, TValue>.Value ordinary => ordinaryType(ordinary.Content),
             EntityOperand<TIdentity, TValue>.Designation designation => new EntityType.Designation(Get(designation.Identity, update).Content),
+            EntityOperand<TIdentity, TValue>.MediumDesignation designation =>
+                (describeMedium ?? throw Invalid("No common-medium resolver admitted."))(designation.Identity),
             _ => throw Invalid("Unknown operand.")
         };
         if (actual != cell.Content)

@@ -139,7 +139,8 @@ public sealed partial class PortableTemporalCoordinator
     // integer data. The actual location and rights belong to this medium.
     internal PortableSharedEffectData CommitTypedShared(PortableTurnKey key,
         PortableActivationId activation, int pc, PortableTypedOperation operation,
-        PortableSharedLocationId location, ulong operand, ulong expected)
+        PortableSharedLocationId location, ulong operand, ulong expected,
+        PortableTypedOperation? occurrenceOperation = null)
     {
         RequireCommitTurn(key);
         if (activation.Context != key.Context || location.Session != Session ||
@@ -148,7 +149,12 @@ public sealed partial class PortableTemporalCoordinator
             ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
             throw new InvalidDataException("Typed public common-medium location not admitted.");
         var site = Identity.CurrentTypedInstruction(activation, pc);
-        if (site.Opcode != Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(operation).Encode()))
+        var occurrence = occurrenceOperation ?? operation;
+        if (occurrence != operation &&
+            !(operation == PortableTypedOperation.SharedRead && occurrence == PortableTypedOperation.Evaluate ||
+              operation == PortableTypedOperation.SharedWrite &&
+                occurrence is (PortableTypedOperation.Store or PortableTypedOperation.StoreResult)) ||
+            site.Opcode != Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(occurrence).Encode()))
             throw new InvalidDataException("Invalid typed common-medium occurrence.");
         var kind = operation switch
         {

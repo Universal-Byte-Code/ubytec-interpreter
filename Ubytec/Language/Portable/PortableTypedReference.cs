@@ -62,6 +62,9 @@ internal static class PortableTypedReference
                 layout.Paths.Select(p => (IReadOnlyList<int>)p.ToArray()).ToArray(),
                 layout.BindingOwners.ToArray(), layout.IterationRegions.ToArray()) : null
         }).ToArray();
+        if (snapshot.Any(f => f.Result.HasCommonDomains || f.Bindings.Any(b => b.HasCommonDomains) ||
+            f.Code.Any(i => i.Operation == PortableTypedOperation.SharedDesignate)))
+            throw new InvalidDataException("Common-medium designations require the temporal executor.");
         var summaries = PortableDesignationProvenance.InferModule(snapshot, maxStack);
         if (snapshot[entry].ArgumentCount != 0 || snapshot[entry].Result.IsDesignation)
             throw new InvalidDataException("Typed reference root must accept no arguments and return no designation.");
