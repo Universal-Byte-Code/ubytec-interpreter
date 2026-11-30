@@ -23,6 +23,60 @@ public sealed class PortableTemporalScalarReferenceTests
     }
 
     [Fact]
+    public void SecretCallTaintsPublicCallerForTheRestOfItsContextButNotIndependentRoots()
+    {
+        var source = SourceCompiler.Compile("""
+            module (name:"scalar-flow", version:"1", author:"Ubytec")
+            {
+                func Main() -> t_int64 {
+                    call Hidden
+                    push 1
+                    add
+                    return
+                }
+                func Hidden() -> t_int64 {
+                    push 42
+                    return
+                }
+                func Independent() -> t_int64 {
+                    push 7
+                    return
+                }
+            }
+            """, emitProcessEntryPoint: false);
+        byte[] image = PortableModuleFormat.Encode(source.Module, contractManifest: null,
+            includeIndexedExecutable: true, portableContracts: source.PortableContracts,
+            executionProfile: PortableExecutionProfile.DirectOnly);
+        PortableScalarOutcome Run(bool parallel) => PortableTemporalScalarReference.RunCore(image,
+            [0, 2], 1, 1000, 1000, parallel, 32, 8, PortableExecutionProfile.DirectOnly, null,
+            isSecretFunction: slot => slot == 1);
+        using var serial = Run(false);
+        using var parallel = Run(true);
+        Assert.Equal(new ulong?[] { 43, 7 }, serial.Results.ToArray());
+        Assert.Equal(serial.SemanticState.Trace.ToArray(), parallel.SemanticState.Trace.ToArray());
+        var caller = serial.PublicResults[0];
+        var independent = serial.PublicResults[1];
+        Assert.Equal(PortableEventVisibility.Secret, caller.Visibility);
+        Assert.Null(caller.Value);
+        Assert.Equal(PortableEventVisibility.Public, independent.Visibility);
+        Assert.Equal(7UL, independent.Value);
+        var turns = serial.Trace.Where(x => x.Event.Id.Context == caller.Context).ToArray();
+        int call = Array.FindIndex(turns, x => x.Kind == PortableScalarBoundaryKind.Call);
+        Assert.True(call > 0);
+        Assert.All(turns.Take(call), x => Assert.Equal(PortableEventVisibility.Public, x.Event.Visibility));
+        Assert.All(turns.Skip(call), x => Assert.Equal(PortableEventVisibility.Secret, x.Event.Visibility));
+        Assert.Contains(turns.Skip(call), x => x.Result == 43);
+        Assert.All(serial.Trace.Where(x => x.Event.Id.Context == independent.Context),
+            x => Assert.Equal(PortableEventVisibility.Public, x.Event.Visibility));
+        Assert.DoesNotContain(serial.PublicTimeline, x => x.PublicEvent?.Scalar?.Result == 43);
+        var trustedResults = serial.Results;
+        serial.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => { _ = trustedResults[0]; });
+        Assert.Null(serial.PublicResults[0].Value);
+        Assert.Equal(7UL, serial.PublicResults[1].Value);
+    }
+
+    [Fact]
     public void StreamingReplayDigestMatchesPreviousCanonicalBytesAcrossProtectionModes()
     {
         using var outcome = PortableTemporalScalarReference.RunCore(Image("push 42\nreturn"),

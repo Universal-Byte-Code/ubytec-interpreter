@@ -17,12 +17,21 @@ public enum PortableScalarBoundaryKind
 public sealed record PortableScalarBoundary(ulong Round, PortableScalarBoundaryKind Kind,
     PortablePublishedEvent Event, ulong Fuel, PortableInstructionOccurrence? Occurrence, ulong? Result);
 
+/// <summary>Public result projection. A secret result is always redacted,
+/// including whether its underlying value is null.</summary>
+public sealed record PortableScalarResultProjection(PortableRuntimeContextId Context,
+    PortableEventVisibility Visibility, ulong? Value);
+
 /// <summary>Null result denotes a void or trapped context; lifecycle events distinguish the cases.</summary>
 public sealed record PortableScalarOutcome(IReadOnlyList<PortableScalarBoundary> Trace, IReadOnlyList<ulong?> Results,
     PortableTemporalSnapshot SemanticState) : IDisposable
 {
     /// <summary>Payload-free placeholders for secret events, including context creation.</summary>
     public IReadOnlyList<PortableOrderedEvent> PublicTimeline { get; internal init; } = Array.Empty<PortableOrderedEvent>();
+
+    /// <summary>Result identities and labels in root admission order, with secret values omitted.</summary>
+    public IReadOnlyList<PortableScalarResultProjection> PublicResults { get; internal init; } =
+        Array.Empty<PortableScalarResultProjection>();
 
     // The outcome itself is a trusted-host object; Trace and SemanticState
     // are not safe to send to an observer without full ledger authority.
@@ -43,9 +52,16 @@ public sealed record PortableScalarOutcome(IReadOnlyList<PortableScalarBoundary>
     // only after all trusted trace and observation consumers have finished.
     public void Dispose()
     {
-        (Trace as IDisposable)?.Dispose();
-        ObservationAuthority?.Dispose();
-        if (!snapshotTransferred) SemanticState.Dispose();
+        try { (Trace as IDisposable)?.Dispose(); }
+        finally
+        {
+            try { (Results as IDisposable)?.Dispose(); }
+            finally
+            {
+                try { ObservationAuthority?.Dispose(); }
+                finally { if (!snapshotTransferred) SemanticState.Dispose(); }
+            }
+        }
     }
 }
 
@@ -741,6 +757,8 @@ public static class PortableTemporalScalarReference
         var trace = new PortableProtectedSequence<PortableScalarBoundary>();
         PortableTemporalSnapshot? completedSnapshot = null;
         PortableEventObservationAuthority? completedAuthority = null;
+        PortableScalarResultStorage? completedResults = null;
+        var rootContexts = new PortableRuntimeContextId[selected.Length];
         bool outcomeTransferred = false;
         // Only the serial admission/commit path acquires or retires residence.
         // Prepare uses directory signatures and immutable call permissions.
@@ -865,7 +883,11 @@ public static class PortableTemporalScalarReference
         {
         var session = RuntimeExecutionSession.Run(coordinator, loaded,
             selected.Select((index, ordinal) => (Index: index, Ordinal: ordinal)).ToArray(),
-            (_, entry) => new State(CreateFrame(entry.Index, []), entry.Ordinal),
+            (context, entry) =>
+            {
+                rootContexts[entry.Ordinal] = context;
+                return new State(CreateFrame(entry.Index, []), entry.Ordinal);
+            },
             state =>
             {
                 // The schedule is immutable and logical Round advances before preparation.
@@ -915,11 +937,14 @@ public static class PortableTemporalScalarReference
                         boundary.Fuel, null, null), secret: true);
                     return;
                 }
-                var visibility = state.Frames.LiveFrames.Any(f => secretFunctions.Contains(f.Plan.Runtime.FunctionIndex)) ||
+                var observed = state.Frames.LiveFrames.Any(f => secretFunctions.Contains(f.Plan.Runtime.FunctionIndex)) ||
                     secretFunctions.Contains(selected[state.Ordinal]) ||
                     next.Invocation is { } invocation && secretFunctions.Contains(invocation.Target.Runtime.FunctionIndex) ||
                     boundary.Fault == "ConfidentialInvocationDenied"
                     ? PortableEventVisibility.Secret : PortableEventVisibility.Public;
+                // Keep secrecy after returning to a public frame, including
+                // implicit control information from void calls and denied calls.
+                var visibility = coordinator.ClassifyScalarTurn(key, observed);
                 // Read a deferred native return exactly once on the serial
                 // commit path. The same operand supplies evidence and delivery.
                 var admittedResult = next.Result;
@@ -962,7 +987,7 @@ public static class PortableTemporalScalarReference
                 // Return retirement may already have erased the source buffer.
                 // Use the authorized scalar projection made before retirement.
                 trace.Add(new(coordinator.Round, boundary.Kind, published, boundary.Fuel, boundary.Occurrence,
-                    data.Result), visibility == PortableEventVisibility.Secret);
+                    data.Result), published.Visibility == PortableEventVisibility.Secret);
             }, state => RuntimeCellOperand.ProjectBits(state.Execution.Result), parallel,
             externalRevocations is null ? null : c =>
             {
@@ -980,9 +1005,12 @@ public static class PortableTemporalScalarReference
             throw new InvalidOperationException("Live confidential residency at normal termination.");
         trace.Seal();
         completedAuthority = coordinator.CreateObservationAuthority();
-        var outcome = new PortableScalarOutcome(trace, session.Results, session.Snapshot)
+        completedResults = new PortableScalarResultStorage(session.Results, rootContexts,
+            coordinator.ScalarResultVisibility);
+        var outcome = new PortableScalarOutcome(trace, completedResults, session.Snapshot)
         {
             PublicTimeline = coordinator.ProjectPublicTimeline(),
+            PublicResults = completedResults.PublicResults,
             ObservationAuthority = completedAuthority
         };
         outcomeTransferred = true;
@@ -995,6 +1023,7 @@ public static class PortableTemporalScalarReference
                 trace.Dispose();
                 completedSnapshot?.Dispose();
                 completedAuthority?.Dispose();
+                completedResults?.Dispose();
             }
             // Failed commit aborts this entire trusted session. Do not publish a
             // successful unwind or attempt to unload still-live identities.

@@ -158,7 +158,7 @@ public sealed class ConfidentialPartitionSupervisor
             throw new CryptographicException("Unknown partition invocation issuer.");
         byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
         {
-            Domain = "UBYTEC-CONFIDENTIAL-LAZY-REPLAY-V2",
+            Domain = "UBYTEC-CONFIDENTIAL-LAZY-REPLAY-V3",
             Authority = current?.ExportDigest(),
             Artifact = pin, Link = PortableCodeObject.ContextDigest(link),
             capability.Entry, capability.ProtectedEntry,
@@ -262,7 +262,7 @@ public sealed class ConfidentialPartitionSupervisor
         // Ordered list: never sort roots or union their grants.
         // Reuse the complete single-root configuration for each position.
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("UBYTEC-CONFIDENTIAL-BATCH-REPLAY-V1\0"u8);
+        hash.AppendData("UBYTEC-CONFIDENTIAL-BATCH-REPLAY-V2\0"u8);
         Span<byte> count = stackalloc byte[4];
         System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(count, (uint)capabilities.Count);
         hash.AppendData(count);

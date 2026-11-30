@@ -450,9 +450,28 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 throw new InvalidDataException("Interpreter must commit exactly one primary boundary.");
         }, parallel);
 
-    internal void RevokeConfidentialScalar(PortableTurnKey key, uint slot)
+    // Secret control never lowers a context label when its frame returns.
+    // Called only by the verified serial scalar commit participant.
+    internal PortableEventVisibility ClassifyScalarTurn(PortableTurnKey key, PortableEventVisibility observed)
     {
         RequireCommitTurn(key);
+        PortableResourceCipher.ValidateVisibility(observed);
+        RaiseContextVisibility(key.Context.Ordinal, observed);
+        return ContextVisibility(key.Context.Ordinal);
+    }
+
+    internal PortableEventVisibility ScalarResultVisibility(PortableRuntimeContextId context)
+    {
+        RequireBoundary();
+        if (context.Session != Session || context.Ordinal == 0 || !_contexts.ContainsKey(context.Ordinal) ||
+            _live.Contains(context.Ordinal))
+            throw new InvalidOperationException("Result requires a retired context in this session.");
+        return ContextVisibility(context.Ordinal);
+    }
+
+    internal void RevokeConfidentialScalar(PortableTurnKey key, uint slot)
+    {
+        ClassifyScalarTurn(key, PortableEventVisibility.Secret);
         PublishClassified(PortableEventVisibility.Secret, key.Context.Ordinal, PortableTemporalEffectKind.ConfidentialRevocation, slot);
     }
 
