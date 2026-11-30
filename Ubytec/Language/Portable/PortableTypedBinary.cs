@@ -53,7 +53,7 @@ internal static class PortableTypedBinary
     {
         if (plan.Entry != NoEntry &&
             ((uint)plan.Entry >= (uint)plan.Functions.Count ||
-             plan.Functions[plan.Entry].ArgumentCount != 0 || plan.Functions[plan.Entry].Result.IsDesignation))
+             plan.Functions[plan.Entry].ArgumentCount != 0 || plan.Functions[plan.Entry].Result.IsDesignation || plan.Functions[plan.Entry].Result.IsAggregate))
             throw new InvalidDataException("Typed entry must be a scalar/void zero-argument function.");
         var assumptions = PortableTypedModuleLinker.ValidateContracts(plan);
         _ = PortableDesignationProvenance.InferModule(plan.Functions, importAssumptions: assumptions);

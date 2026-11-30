@@ -40,7 +40,7 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                 !names.Add(process.Name) || (uint)process.Function >= (uint)plan.Functions.Count)
                 throw new InvalidDataException("Invalid or duplicate process root.");
             var f = plan.Functions[process.Function];
-            if (f.ArgumentCount != 0 || f.Result.IsDesignation)
+            if (f.ArgumentCount != 0 || f.Result.IsDesignation || f.Result.IsAggregate)
                 throw new InvalidDataException("Process root requires zero arguments and scalar or void result.");
         }
         var media = topology.Media ?? [];

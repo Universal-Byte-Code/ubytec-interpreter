@@ -64,10 +64,8 @@ internal static class PortableTypedRawVerifier
                 throw Invalid("Invalid typed argument count.");
             Charge(ref cellsLeft, bindings + 1);
             var result = TypeReference(ref scan, primitives, depths, used, true, ref cellsLeft);
-            if (result.Primitive == PrimitiveType.CustomType || f == entry && result.Depth != 0) throw Invalid("Invalid typed entry result.");
-            for (int b = 0; b < bindings; b++)
-                if (TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft).Primitive == PrimitiveType.CustomType)
-                    throw Invalid("Aggregate binding type not admitted.");
+            if (f == entry && (result.Primitive == PrimitiveType.CustomType || result.Depth != 0)) throw Invalid("Invalid typed entry result.");
+            for (int b = 0; b < bindings; b++) _ = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
             int length = scan.Count(codeLeft, 1);
             if (length == 0) throw Invalid("Empty typed function.");
             codeLeft -= length;

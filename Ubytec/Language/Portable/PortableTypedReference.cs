@@ -67,7 +67,7 @@ internal static class PortableTypedReference
                 PortableTypedOperation.SendDesignation or PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.RetireDesignation or PortableTypedOperation.CreateDesignation)))
             throw new InvalidDataException("Common-medium designations require the temporal executor.");
         var summaries = PortableDesignationProvenance.InferModule(snapshot, maxStack);
-        if (snapshot[entry].ArgumentCount != 0 || snapshot[entry].Result.IsDesignation)
+        if (snapshot[entry].ArgumentCount != 0 || snapshot[entry].Result.IsDesignation || snapshot[entry].Result.IsAggregate)
             throw new InvalidDataException("Typed reference root must accept no arguments and return no designation.");
         var identity = persistentIdentity ?? new PortableRuntimeIdentity();
         // The closed projection establishes types, provenance and effects.
@@ -153,6 +153,7 @@ internal static class PortableTypedReference
             topologies[m] = resident.Functions.Select(f => new PortableTypedLexicalTopology(f)).ToArray();
         }
         var context = identity.CreateContext();
+        int aggregateAllocatedBytes = 0;
         var live = new HashSet<Id>();
         var storage = new EntityBindingStorage<Id, RuntimeCellValue>(
             id => live.Contains(id) && identity.IsScopeLive(id.Scope), value => EntityType.Of(value.Type));
@@ -247,9 +248,12 @@ internal static class PortableTypedReference
                             break;
                         case PortableTypedOperation.Pack:
                         {
-                            var cells = new RuntimeCellValue[ins.AggregateContract!.CellCount];
+                            if (ins.AggregateContract!.ByteCount > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
+                                throw new InvalidDataException("Aggregate value lifetime allocation limit.");
+                            var cells = new RuntimeCellValue[ins.AggregateContract.CellCount];
                             for (int i = cells.Length - 1; i >= 0; i--) cells[i] = RuntimeCellOperand.Scalar(Pop());
                             stack.Add(new Operand.AggregateValue(new(ins.AggregateContract, cells)));
+                            aggregateAllocatedBytes += ins.AggregateContract.ByteCount;
                             break;
                         }
                         case PortableTypedOperation.Project:

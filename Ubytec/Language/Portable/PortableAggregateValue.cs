@@ -5,6 +5,9 @@ namespace Ubytec.Language.Portable;
 /// <summary>Immutable ordinary aggregate value, not an individual identity.</summary>
 internal sealed class PortableAggregateValue
 {
+    // Cumulative PACK budget per executing context; no refund on drop or
+    // return. Aliases of an immutable value do not allocate another body.
+    internal const int MaxLifetimeBytes = 16 * 1024 * 1024;
     private readonly PortableAggregateContract contract;
     private readonly byte[] content;
     internal string Fingerprint => contract.Fingerprint;

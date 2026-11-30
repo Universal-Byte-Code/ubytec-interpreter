@@ -51,8 +51,7 @@ internal static class PortableTypedFlow
             while (layer?.Domain is EntityDomain.Contextual) layer = layer.Inner;
             return layer is { Domain: EntityDomain.CommonMedium, Inner: null };
         }
-        if (function.Result.IsAggregate || function.Bindings.Any(b => b.IsAggregate))
-            throw new InvalidDataException("Aggregate bindings and callable signatures are not admitted yet.");
+
         if (function.Result.HasCommonDomains ||
             function.Bindings.Take(function.ArgumentCount).Any(b => b.HasCommonDomains) ||
             function.Bindings.Any(b => !AdmittedMedium(b)))

@@ -194,7 +194,7 @@ internal static class PortableTypedTemporal
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth));
         foreach (int root in roots)
             if ((uint)root >= (uint)admitted.Count || admitted[root].ArgumentCount != 0 ||
-                admitted[root].Result.IsDesignation)
+                admitted[root].Result.IsDesignation || admitted[root].Result.IsAggregate)
                 throw new InvalidDataException("Invalid typed temporal root.");
         var grants = (pipes ?? []).Take(1025).ToArray();
         if (grants.Length > 1024 || grants.Select(g => (g.Source, g.Destination)).Distinct().Count() != grants.Length ||
@@ -328,6 +328,7 @@ internal static class PortableTypedTemporal
         }
 
         private int fuel = initialFuel;
+        private int aggregateAllocatedBytes;
         private Exception? fault;
         private readonly List<PortableLifecycleEvent> activations = [];
 
@@ -460,7 +461,9 @@ internal static class PortableTypedTemporal
                             break;
                         case PortableTypedOperation.Pack:
                         {
-                            var cells = new RuntimeCellValue[ins.AggregateContract!.CellCount];
+                            if (ins.AggregateContract!.ByteCount > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
+                                throw new InvalidDataException("Aggregate value lifetime allocation limit.");
+                            var cells = new RuntimeCellValue[ins.AggregateContract.CellCount];
                             for (int i = cells.Length - 1; i >= 0; i--) cells[i] = RuntimeCellOperand.Scalar(Pop());
                             stack.Add(new Operand.AggregateValue(new(ins.AggregateContract, cells)));
                             break;
@@ -679,7 +682,10 @@ internal static class PortableTypedTemporal
                             if (decision.Kind != RuntimeTurnKind.Call)
                                 coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc);
                             if (proposal.Metadata.Error is { } error) throw error;
+                            var instruction = dispatch.Sites[frame.Plan].Function.Code[frame.Pc];
                             proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            if (instruction.Operation == PortableTypedOperation.Pack)
+                                aggregateAllocatedBytes += instruction.AggregateContract!.ByteCount;
                         }
                         frame.Reentry = proposal.Metadata.Reentry;
                     },

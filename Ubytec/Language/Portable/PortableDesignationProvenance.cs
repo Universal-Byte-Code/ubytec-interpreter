@@ -57,6 +57,17 @@ internal static class PortableDesignationProvenance
                 function.ArgumentCount > function.Bindings.Count || function.Code.Count == 0)
                 throw new InvalidDataException("Invalid provenance binding or function extent.");
 
+        // Every aggregate referenced in a direct in-memory plan must have
+        // admitted structural descriptor evidence in the closed module.
+        var aggregateTypes = functions.SelectMany(f => f.Bindings.Append(f.Result)
+            .Concat(f.Code.Where(i => i.LiteralType is not null).Select(i => i.LiteralType!))).Where(t => t.IsAggregate).Distinct().ToArray();
+        if (aggregateTypes.Length != 0)
+        {
+            var contracts = new PortableAggregateContractTable(functions.SelectMany(f => f.Code)
+                .Where(i => i.AggregateContract is not null).Select(i => i.AggregateContract!).DistinctBy(c => c.Fingerprint));
+            contracts.RequireExactReferences(aggregateTypes);
+        }
+
         // Bound total declaration/type/path/table evidence even for in-memory
         // plans. This prevents large unused tables and high fanout joins from
         // bypassing the instruction-count limit.

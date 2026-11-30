@@ -110,6 +110,7 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
         EntityType actual = value switch
         {
             EntityOperand<TIdentity, TValue>.Value ordinary => ordinaryType(ordinary.Content),
+            EntityOperand<TIdentity, TValue>.AggregateValue aggregate => new EntityType.Aggregate(aggregate.Content.Fingerprint),
             EntityOperand<TIdentity, TValue>.Designation designation => new EntityType.Designation(Get(designation.Identity, update).Content),
             EntityOperand<TIdentity, TValue>.MediumDesignation designation =>
                 (describeMedium ?? throw Invalid("No common-medium resolver admitted."))(designation.Identity),
