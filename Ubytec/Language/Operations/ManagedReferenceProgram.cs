@@ -456,11 +456,11 @@ internal sealed class ManagedReferenceProgram
     {
         internal PortableActivationId LiveActivation => Activation
             ?? throw Invalid("Activation has not entered.");
-        internal readonly Dictionary<Id, EntityAccess> Rights = [];
+        internal RuntimeEntityAuthority Authority = null!;
         internal EntityEvaluation<Id, CellValue>.Continuation? Pending;
         internal Id IdAt(int index) => Owned.TryGetValue(index, out var id)
             ? id : throw Invalid("Binding has no live scope instance.");
-        internal EntityAccess Access(Id id) => Rights.GetValueOrDefault(id);
+        internal EntityAccess Access(Id id) => Authority.Access(id);
     }
 
     private sealed class Execution
@@ -595,13 +595,11 @@ internal sealed class ManagedReferenceProgram
                         CommitScope(key, frame, step);
                         if (execution.Phase != RuntimeExecutionPhase.Aborting && frame.Arguments is { } args)
                         {
+                            frame.Authority.AdmitSourceLoans(frames.Count > 1 ? frames.Caller.Authority : null,
+                                args.Select(value => value is Operand.Designation designation
+                                    ? (Id?)designation.Identity : null).ToArray());
                             for (int i = 0; i < args.Count; i++)
-                            {
-                                var value = args[i];
-                                if (value is Operand.Designation designation && frames.Count > 1)
-                                    frame.Rights[designation.Identity] = frames.Caller.Access(designation.Identity);
-                                storage.Initialize(frame.IdAt(i), RuntimeCellOperand.CanonicalizeTyped(value));
-                            }
+                                storage.Initialize(frame.IdAt(i), RuntimeCellOperand.CanonicalizeTyped(args[i]));
                             frame.CompleteEntry();
                         }
                     },
@@ -633,7 +631,11 @@ internal sealed class ManagedReferenceProgram
                             !caller.Pending.CanResumeVoid))
                             throw Invalid("Expression call requires one result.");
                     },
-                    (frame, aborted) => coordinator.LeaveSource(key, frame.LiveActivation, aborted),
+                    (frame, aborted) =>
+                    {
+                        coordinator.LeaveSource(key, frame.LiveActivation, aborted);
+                        frame.Authority.Close();
+                    },
                     () => coordinator.RecordSourceFault(key),
                     () => coordinator.TerminateSource(key, fault is not null));
             }
@@ -670,7 +672,7 @@ internal sealed class ManagedReferenceProgram
                     {
                         Id id = frame.Owned[index];
                         frame.Owned.Remove(index);
-                        frame.Rights.Remove(id);
+                        frame.Authority.RetireOwned(id);
                         live.Remove(id);
                         storage.Retire(id);
                     }
@@ -684,7 +686,7 @@ internal sealed class ManagedReferenceProgram
                         frame.Owned.Add(i, id);
                         live.Add(id);
                         storage.Declare(id, frame.Plan.Runtime.Bindings[i], frame.Plan.Bindings[i].ReadOnly);
-                        frame.Rights.Add(id, EntityAccess.Read | EntityAccess.Write);
+                        frame.Authority.AdmitOwned(id, frame.Plan.Bindings[i].ReadOnly);
                     }
                 });
         }
@@ -698,6 +700,7 @@ internal sealed class ManagedReferenceProgram
             {
                 Activation = coordinator.EnterSource(key, loaded, plan.Runtime.FunctionIndex)
             };
+            frame.Authority = new RuntimeEntityAuthority(coordinator.Identity, frame.LiveActivation, live.Contains);
             return frame;
         }
 

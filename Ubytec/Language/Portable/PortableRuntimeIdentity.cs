@@ -215,6 +215,18 @@ public sealed class PortableRuntimeIdentity
             context.Stack.Peek().Instance, region, false);
     }
 
+    internal bool IsActivationLive(PortableActivationId id) =>
+        _contexts.TryGetValue(id.Context, out var context) &&
+        context.Stack.Any(active => active.Id == id);
+
+    // Call admission must use the actual immediately suspended invocation,
+    // not an arbitrary live ancestor or a different execution context.
+    internal bool IsDirectCaller(PortableActivationId caller, PortableActivationId callee) =>
+        caller.Context == callee.Context &&
+        _contexts.TryGetValue(callee.Context, out var context) &&
+        context.Stack.Count >= 2 && context.Stack.Peek().Id == callee &&
+        context.Stack.Skip(1).First().Id == caller;
+
     internal bool IsScopeLive(PortableScopeInstanceId id) =>
         _contexts.TryGetValue(id.Activation.Context, out var context) && context.Scopes.Contains(id);
 
