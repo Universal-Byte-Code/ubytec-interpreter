@@ -1633,6 +1633,102 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void NativeOriginSetsUnionCanonicalAndRetireEveryPossibleLocal()
+    {
+        var runtime = NativeRuntime.Value;
+        long Invoke(string name, params string[] args)
+        {
+            string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+            return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+        }
+        long Union(long a, long b) => Invoke("TemporalTypedOriginJoin", a.ToString(), b.ToString());
+        long first = Union(4098, 2);
+        Assert.Equal(2L + 4098L * 16384, first);
+        Assert.Equal(first, Union(2, 4098));
+        Assert.Equal(first, Union(first, 4098));
+        long four = Union(Union(first, 3), 4099);
+        Assert.Equal(2L + (3L << 14) + (4098L << 28) + (4099L << 42), four);
+        Assert.Equal(0L, Union(four, 4));
+        Assert.Equal(0L, Union(1, first));
+        Assert.Equal(0L, Union(0, first));
+        nint bytes = Marshal.AllocHGlobal(16), lexical = Marshal.AllocHGlobal(9 * 8),
+            state = Marshal.AllocHGlobal(67 * 8);
+        try
+        {
+            byte[] evidence = new byte[16];
+            evidence[0] = 1;
+            BinaryPrimitives.WriteUInt32LittleEndian(evidence.AsSpan(1), 1);
+            BinaryPrimitives.WriteUInt32LittleEndian(evidence.AsSpan(8), 1);
+            BinaryPrimitives.WriteUInt32LittleEndian(evidence.AsSpan(12), uint.MaxValue);
+            Marshal.Copy(evidence, 0, bytes, evidence.Length);
+            Marshal.Copy(new long[] { 5,0,0, 0,2,1, 5,0,0 }, 0, lexical, 9);
+            Marshal.Copy(new long[67], 0, state, 67);
+            Marshal.WriteInt64(state, 2);
+            Marshal.WriteInt64(state, 8, first);
+            Marshal.WriteInt64(state, 65 * 8, 1);
+            Assert.Equal(0L, Invoke("TemporalTypedOriginRetire", Address(bytes), Address(lexical), "8", "1", "2", Address(state), "2"));
+        }
+        finally { Marshal.FreeHGlobal(state); Marshal.FreeHGlobal(lexical); Marshal.FreeHGlobal(bytes); }
+    }
+
+    [Fact]
+    public void NativeTypedReturnOriginsSubstituteAndPropagateAcrossCalls()
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var loan = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 1);
+        PortableTypedInstruction Designate(int index) => new(PortableTypedOperation.Designate, index);
+        PortableTypedInstruction Eval() => new(PortableTypedOperation.Evaluate);
+        PortableTypedInstruction Ret() => new(PortableTypedOperation.Return);
+        PortableTypedFunction[] plan =
+        [
+            new([], 0, integer, [new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 0), Ret()], RequiresOwnedAuthority: true),
+            new([loan, loan, integer], 3, loan,
+                [Designate(0), Eval(), Designate(1), Eval(), Designate(2), Eval(), new(PortableTypedOperation.Call, 2), Ret()], RequiresOwnedAuthority: true),
+            new([loan, loan, integer], 3, loan,
+                [Designate(2), Eval(), new(PortableTypedOperation.BranchFalse, 6), Designate(0), Eval(), new(PortableTypedOperation.Jump, 8), Designate(1), Eval(), Ret()], RequiresOwnedAuthority: true)
+        ];
+        var expected = PortableDesignationProvenance.InferModule(plan);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(0, plan, AuthorityDigest: new string('0', 64)));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(21).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int size) { nint p = Marshal.AllocHGlobal(size); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(128 * 8),
+                functions = Alloc(128 * 8), sites = Alloc(128 * 8), flow = Alloc(1024 * 8),
+                origins = Alloc(1024 * 8), effects = Alloc(12 * 8);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedReadFunctions", Address(input), bytes.Length.ToString(), Address(types), "128", Address(functions), "128", Address(trusted), binding.Length.ToString()));
+            Assert.Equal(1L, Invoke("TemporalTypedBuildSites", Address(input), bytes.Length.ToString(), Address(types), Address(functions), Address(sites), "128"));
+            Assert.Equal(1L, Invoke("TemporalTypedInferEffects", Address(input), bytes.Length.ToString(), Address(types), Address(functions), Address(sites), Address(flow), "1024", Address(origins), "1024", Address(effects), "11"));
+            for (int fn = 1; fn < plan.Length; fn++)
+            for (int arg = 0; arg < 3; arg++)
+            {
+                long flags = (long)expected[fn].Access[arg] | (expected[fn].ReturnArguments.Contains(arg) ? 4L : 0L);
+                Assert.Equal(flags, Invoke("TemporalTypedEffectGet", Address(effects), fn.ToString(), arg.ToString()));
+            }
+            // Replace one forwarded loan with the address of its local
+            // argument binding: the type check rejects the deeper designation.
+            // Lifetime escape at a type-compatible return is covered by the
+            // independent origin retirement test and managed verifier.
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

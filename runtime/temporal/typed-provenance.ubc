@@ -8,26 +8,83 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
 
     func TemporalTypedOriginLoan(t_uint64 codeValue) -> t_uint64 => @codeValue >= 4098 && @codeValue < 8194
 
-    func TemporalTypedOriginDirect(t_uint64 current,t_uint64 codeValue,t_uint64 bindings) -> t_uint64
+    // Up to four exact sorted 14-bit origin IDs in one u64 cell.
+    // Zero is the empty set; 1 is the ordinary value singleton.
+    // No heap allocation or lossy unknown-origin widening.
+    func TemporalTypedOriginUnion(t_uint64 left,t_uint64 right) -> t_uint64
     {
-        if TemporalTypedOriginLocal(@codeValue)
-            t_uint64 bindingIndex = @codeValue - 2
-            if @bindingIndex >= @bindings
+        local
+        {
+            t_uint64 result 0 t_uint64 factor 1 t_uint64 count 0
+            t_uint64 first 0 t_uint64 second 0 t_uint64 chosen 0
+        }
+        while @left != 0 || @right != 0
+            if @count == 4
                 return 0
             end
-            return TemporalCellGet(@current, 65 + @bindingIndex) != 0
+            first = @left & 16383
+            second = @right & 16383
+            if @left != 0 && (@right == 0 || @first < @second)
+                chosen = @first
+                left = @left >>> 14
+            else
+                chosen = @second
+                right = @right >>> 14
+                if @left != 0 && @first == @second
+                    left = @left >>> 14
+                end
+            end
+            if @chosen == 0 || @chosen > 8194
+                return 0
+            end
+            result = @result + @chosen * @factor
+            factor = @factor * 16384
+            ++count
         end
-        return TemporalTypedOriginLoan(@codeValue)
+        return @result
     }
 
-    // One state row per PC, two working rows, and a bounded FIFO.
+    func TemporalTypedOriginJoin(t_uint64 left,t_uint64 right) -> t_uint64
+    {
+        if @left == @right
+            return @left
+        end
+        if @left <= 1 || @right <= 1
+            return 0
+        end
+        return TemporalTypedOriginUnion(@left, @right)
+    }
+
+    func TemporalTypedOriginDirect(t_uint64 current,t_uint64 codeValue,t_uint64 bindings) -> t_uint64
+    {
+        if @codeValue == 0
+            return 0
+        end
+        while @codeValue != 0
+            t_uint64 origin = @codeValue & 16383
+            if TemporalTypedOriginLocal(@origin)
+                t_uint64 bindingIndex = @origin - 2
+                if @bindingIndex >= @bindings || TemporalCellGet(@current, 65 + @bindingIndex) == 0
+                    return 0
+                end
+            else
+                if !TemporalTypedOriginLoan(@origin)
+                    return 0
+                end
+            end
+            codeValue = @codeValue >>> 14
+        end
+        return 1
+    }
+
+    // One state row per PC, two working rows, and a bounded worklist.
     // Reuse across functions. A limit is a rejection, never a proof.
     func TemporalTypedProvenanceCells(t_uint64 count,t_uint64 bindings) -> t_uint64
     {
         if @count == 0 || @count > 4096 || @bindings > 4096
             return 0
         end
-        t_uint64 needed = (@count + 2) * (65 + @bindings) + @count
+        t_uint64 needed = (@count + 2) * (65 + @bindings) + @count * 2 + 1
         if @needed > 1_000_000
             return 0
         end
@@ -56,14 +113,17 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
 
     func TemporalTypedOriginSurvives(t_uint64 bytes,t_uint64 lexical,t_uint64 owners,t_uint64 fromPc,t_uint64 toPc,t_uint64 codeValue,t_uint64 bindings) -> t_uint64
     {
-        if !TemporalTypedOriginLocal(@codeValue)
-            return 1
+        while @codeValue != 0
+            t_uint64 origin = @codeValue & 16383
+            if TemporalTypedOriginLocal(@origin)
+                t_uint64 bindingIndex = @origin - 2
+                if @bindingIndex >= @bindings || TemporalTypedOriginRetired(@bytes, @lexical, @fromPc, @toPc, TemporalReadU32(@bytes, @owners + @bindingIndex * 4))
+                    return 0
+                end
+            end
+            codeValue = @codeValue >>> 14
         end
-        t_uint64 bindingIndex = @codeValue - 2
-        if @bindingIndex >= @bindings
-            return 0
-        end
-        return !TemporalTypedOriginRetired(@bytes, @lexical, @fromPc, @toPc, TemporalReadU32(@bytes, @owners + @bindingIndex * 4))
+        return 1
     }
 
     // Remove retiring bindings first, then inspect every surviving
@@ -95,40 +155,61 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         return 1
     }
 
-    // Exact singleton join: deliberately conservative until bounded
-    // may-origin sets are introduced. A divergent origin is rejected.
+    // Exact initialization, monotone may-origin union. A pending bit
+    // prevents duplicate worklist entries. Charge all incoming comparisons.
     func TemporalTypedOriginReach(t_uint64 work,t_uint64 count,t_uint64 bindings,t_uint64 current,t_uint64 queue,t_uint64 tail,t_uint64 target) -> t_uint64
     {
         if @target >= @count
             return 0
         end
-        t_uint64 row = TemporalTypedOriginRow(@work, 65 + @bindings, @target)
+        t_uint64 budget = TemporalCellGet(@queue, @count * 2)
+        t_uint64 cost = 65 + @bindings
+        if @budget < @cost
+            return 0
+        end
+        call TemporalCellSet(@queue, @count * 2, @budget - @cost)
+        t_uint64 row = TemporalTypedOriginRow(@work, @cost, @target)
         t_uint64 height = TemporalCellGet(@current, 0)
-        t_uint64 i = 0
+        t_uint64 i = 1
+        t_uint64 previous = 0
+        t_uint64 incoming = 0
+        t_uint64 merged = 0
+        t_uint64 changed = 0
         if TemporalCellGet(@row, 0) != 0
             if TemporalCellGet(@row, 0) != @height
                 return 0
             end
-            while @i < @height
-                if TemporalCellGet(@row, @i) != TemporalCellGet(@current, @i)
-                    return 0
+            while @i < @cost
+                if @i < @height || @i >= 65
+                    previous = TemporalCellGet(@row, @i)
+                    incoming = TemporalCellGet(@current, @i)
+                    if @previous != @incoming
+                        merged = TemporalTypedOriginJoin(@previous, @incoming)
+                        if @merged == 0
+                            return 0
+                        end
+                        if @merged != @previous
+                            call TemporalCellSet(@row, @i, @merged)
+                            changed = 1
+                        end
+                    end
                 end
                 ++i
             end
-            i = 0
-            while @i < @bindings
-                if TemporalCellGet(@row, 65 + @i) != TemporalCellGet(@current, 65 + @i)
-                    return 0
-                end
-                ++i
+            if @changed == 0
+                return @tail + 1
             end
+        else
+            call TemporalTypedFlowCopy(@current, @row, @cost)
+        end
+        if TemporalCellGet(@queue, @count + @target) != 0
             return @tail + 1
         end
         if @tail >= @count
             return 0
         end
-        call TemporalTypedFlowCopy(@current, @row, 65 + @bindings)
         call TemporalCellSet(@queue, @tail, @target)
+        call TemporalCellSet(@queue, @count + @target, 1)
         return @tail + 2
     }
 
@@ -149,14 +230,20 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         if !TemporalTypedOriginDirect(@current, @codeValue, @bindings)
             return 0
         end
-        if TemporalTypedOriginLocal(@codeValue)
-            t_uint64 key = TemporalTypedFlowKey(@bytes, @types, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + (@codeValue - 2) * 4))
-            return (@key & 1536) == 0
+        while @codeValue != 0
+            t_uint64 origin = @codeValue & 16383
+            if TemporalTypedOriginLocal(@origin)
+                t_uint64 key = TemporalTypedFlowKey(@bytes, @types, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + (@origin - 2) * 4))
+                if (@key & 1536) != 0
+                    return 0
+                end
+            end
+            codeValue = @codeValue >>> 14
         end
         return 1
     }
 
-    // Effects are inferred, never granted: read=1, write=2. The table
+    // Effects are inferred, never granted: read=1, write=2, returned=4. The table
     // starts with function count and changed flag, followed by one base
     // index per function, then one mask per formal argument.
     func TemporalTypedEffectCells(t_uint64 functions) -> t_uint64
@@ -206,7 +293,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
     {
         t_uint64 index = TemporalCellGet(@effects, 2 + @fn) + @argumentIndex
         t_uint64 previous = TemporalCellGet(@effects, @index)
-        // Union of two two-bit masks without a guest-visible permission.
+        // Union of requirement flags without a guest-visible permission.
         t_uint64 merged = @previous + @mask - (@previous & @mask)
         if @merged != @previous
             call TemporalCellSet(@effects, @index, @merged)
@@ -223,18 +310,22 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         if (@mask & 2) != 0 && !TemporalTypedOriginWritable(@bytes, @types, @row, @current, @codeValue, @bindings)
             return 0
         end
-        if TemporalTypedOriginLoan(@codeValue)
-            if @codeValue - 4098 >= TemporalCellGet(@row, 0)
-                return 0
+        while @codeValue != 0
+            t_uint64 origin = @codeValue & 16383
+            if TemporalTypedOriginLoan(@origin)
+                if @origin - 4098 >= TemporalCellGet(@row, 0)
+                    return 0
+                end
+                call TemporalTypedEffectAdd(@effects, @fn, @origin - 4098, @mask)
             end
-            call TemporalTypedEffectAdd(@effects, @fn, @codeValue - 4098, @mask)
+            codeValue = @codeValue >>> 14
         end
         return 1
     }
 
     // The verified type snapshots from FlowFunction are still in flow.
-    // Singleton origins and scalar/void returns remain conservative.
-    // Each call propagates the callee's current inferred effect mask.
+    // Calls propagate inferred effects and substitute actual argument
+    // origins for every loan possibly returned by the callee.
     func TemporalTypedProvenanceFunction(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent,t_uint64 effects) -> t_uint64
     {
         local
@@ -245,6 +336,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
             t_uint64 height 0 t_uint64 offset 0 t_uint64 op 0 t_uint64 codeValue 0 t_uint64 targetOrigin 0
             t_uint64 bindingIndex 0 t_uint64 key 0 t_uint64 arity 0 t_uint64 calleeRow 0 t_uint64 target 0
             t_uint64 typeState 0 t_uint64 caseCount 0 t_uint64 stackIndex 0 t_uint64 mask 0
+            t_uint64 origin 0 t_uint64 remaining 0 t_uint64 merged 0 t_uint64 candidate 0 t_uint64 forwarded 0
         }
         row = TemporalTypedFunctionRow(@functions, @fn)
         count = TemporalCellGet(@row, 4)
@@ -252,9 +344,6 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         stride = 65 + @bindings
         needed = TemporalTypedProvenanceCells(@count, @bindings)
         if @needed == 0 || @needed > @extent
-            return 0
-        end
-        if TemporalTypedFlowKey(@bytes, @types, TemporalCellGet(@row, 2)) >= 65536
             return 0
         end
         if !TemporalTypedFlowFunction(@bytes, @length, @types, @functions, @sites, @fn, @flow, @flowExtent)
@@ -267,8 +356,10 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         queue = TemporalTypedOriginRow(@work, @stride, @count + 2)
         while @i < @count
             call TemporalCellSet(TemporalTypedOriginRow(@work, @stride, @i), 0, 0)
+            call TemporalCellSet(@queue, @count + @i, 0)
             ++i
         end
+        call TemporalCellSet(@queue, @count * 2, 1_000_000)
         i = 0
         while @i < @stride
             call TemporalCellSet(@current, @i, 0)
@@ -286,9 +377,10 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         end
         call TemporalCellSet(@current, 0, 1)
         tail = TemporalTypedOriginReach(@work, @count, @bindings, @current, @queue, 0, 0) - 1
-        while @head < @tail
-            pc = TemporalCellGet(@queue, @head)
-            ++head
+        while @tail != 0
+            tail = @tail - 1
+            pc = TemporalCellGet(@queue, @tail)
+            call TemporalCellSet(@queue, @count + @pc, 0)
             call TemporalTypedFlowCopy(TemporalTypedOriginRow(@work, @stride, @pc), @current, @stride)
             height = TemporalCellGet(@current, 0)
             typeState = TemporalTypedFlowRow(@flow, @pc)
@@ -306,7 +398,21 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
             end
             offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
             op = TemporalTypedIdentity(@bytes, @length, @offset, TemporalCellGet(@types, 0))
-            if @op == 0 || @op == 9
+            if @op == 0
+                continue
+            end
+            if @op == 9
+                if TemporalTypedFlowKey(@bytes, @types, TemporalCellGet(@row, 2)) >= 65536
+                    remaining = TemporalCellGet(@current, @height - 1)
+                    while @remaining != 0
+                        origin = @remaining & 16383
+                        if !TemporalTypedOriginLoan(@origin) || @origin - 4098 >= TemporalCellGet(@row, 0)
+                            return 0
+                        end
+                        call TemporalTypedEffectAdd(@effects, @fn, @origin - 4098, 4)
+                        remaining = @remaining >>> 14
+                    end
+                end
                 continue
             end
             if @op == 17 || @op == 270
@@ -326,16 +432,30 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                 if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @codeValue, @bindings, @effects, @fn, 1)
                     return 0
                 end
-                if TemporalTypedOriginLocal(@codeValue)
-                    codeValue = TemporalCellGet(@current, 65 + @codeValue - 2)
-                else
-                    key = TemporalCellGet(@typeState, @height - 1)
-                    codeValue = 1
-                    if @key >= 2 * 65536
-                        codeValue = 8194
+                remaining = @codeValue
+                merged = 0
+                while @remaining != 0
+                    origin = @remaining & 16383
+                    if TemporalTypedOriginLocal(@origin)
+                        candidate = TemporalCellGet(@current, 65 + @origin - 2)
+                    else
+                        key = TemporalCellGet(@typeState, @height - 1)
+                        candidate = 1
+                        if @key >= 2 * 65536
+                            candidate = 8194
+                        end
                     end
+                    if @merged == 0
+                        merged = @candidate
+                    else
+                        merged = TemporalTypedOriginJoin(@merged, @candidate)
+                    end
+                    if @merged == 0
+                        return 0
+                    end
+                    remaining = @remaining >>> 14
                 end
-                call TemporalCellSet(@current, @height - 1, @codeValue)
+                call TemporalCellSet(@current, @height - 1, @merged)
             end
             if @op == 258 || @op == 81 || @op == 257
                 codeValue = TemporalCellGet(@current, @height - 1)
@@ -354,12 +474,24 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                     if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @targetOrigin, @bindings, @effects, @fn, 2)
                         return 0
                     end
-                    if TemporalTypedOriginLoan(@targetOrigin)
-                        if @codeValue != 1
-                            return 0
+                    remaining = @targetOrigin
+                    while @remaining != 0
+                        origin = @remaining & 16383
+                        if TemporalTypedOriginLoan(@origin)
+                            if @codeValue != 1
+                                return 0
+                            end
+                        else
+                            candidate = @codeValue
+                            if @targetOrigin >= 16384
+                                candidate = TemporalTypedOriginJoin(TemporalCellGet(@current, 65 + @origin - 2), @codeValue)
+                                if @candidate == 0
+                                    return 0
+                                end
+                            end
+                            call TemporalCellSet(@current, 65 + @origin - 2, @candidate)
                         end
-                    else
-                        call TemporalCellSet(@current, 65 + @targetOrigin - 2, @codeValue)
+                        remaining = @remaining >>> 14
                     end
                     height = @height - 2
                     if @op == 257
@@ -391,12 +523,13 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                 target = TemporalReadU32(@bytes, @offset + 1)
                 calleeRow = TemporalTypedFunctionRow(@functions, @target)
                 arity = TemporalCellGet(@calleeRow, 0)
+                forwarded = 0
                 i = 0
                 while @i < @arity
                     codeValue = TemporalCellGet(@current, @height - @arity + @i)
                     mask = TemporalTypedEffectGet(@effects, @target, @i)
                     if @codeValue != 1
-                        if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @codeValue, @bindings, @effects, @fn, @mask)
+                        if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @codeValue, @bindings, @effects, @fn, @mask & 3)
                             return 0
                         end
                     else
@@ -404,16 +537,33 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                             return 0
                         end
                     end
+                    if (@mask & 4) != 0
+                        if @forwarded == 0
+                            forwarded = @codeValue
+                        else
+                            forwarded = TemporalTypedOriginJoin(@forwarded, @codeValue)
+                            if @forwarded == 0
+                                return 0
+                            end
+                        end
+                    end
                     ++i
                 end
                 height = @height - @arity
                 key = TemporalTypedFlowKey(@bytes, @types, TemporalCellGet(@calleeRow, 2))
                 if @key >= 65536
-                    return 0
-                end
-                if @key != 0
-                    call TemporalCellSet(@current, @height, 1)
+                    // Bottom: no returning path is proven yet. A later
+                    // module sweep will revisit callers when one appears.
+                    if @forwarded == 0
+                        continue
+                    end
+                    call TemporalCellSet(@current, @height, @forwarded)
                     ++height
+                else
+                    if @key != 0
+                        call TemporalCellSet(@current, @height, 1)
+                        ++height
+                    end
                 end
             end
             if @op == 11 || @op == 261
