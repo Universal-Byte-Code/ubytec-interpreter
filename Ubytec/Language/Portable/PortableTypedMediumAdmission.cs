@@ -10,10 +10,12 @@ internal static class PortableTypedMediumAdmission
     {
         if (media.Count > 128 || media.Sum(m => (long)m.InitialValues.Count) > 1024 ||
             media.Sum(m => (long)m.Grants.Count) > 131072 ||
-            media.Sum(m => (long)(m.Creations?.Count ?? 0)) > 16384)
+            media.Sum(m => (long)(m.Creations?.Count ?? 0)) > 16384 ||
+            media.Sum(m => (long)(m.DynamicResolution?.Count ?? 0)) > 16384)
             throw new InvalidDataException("Aggregate common-medium admission limit.");
         var slots = new HashSet<(int Context, int Slot)>();
         var creators = new HashSet<(int Context, Guid Binder)>();
+        var receivers = new HashSet<(int Context, Guid Binder)>();
         var binders = new Dictionary<(int Context, Guid Binder), int>();
         const PortableSharedRights all = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic | PortableSharedRights.Retire;
         for (int index = 0; index < media.Count; index++)
@@ -28,6 +30,15 @@ internal static class PortableTypedMediumAdmission
                     creation.Limit is < 1 or > 1024 || (creation.Rights & ~all) != 0 || !creators.Add(key) ||
                     binders.TryGetValue(key, out int existing) && existing != index)
                     throw new InvalidDataException("Invalid or conflicting creation authority.");
+                binders[key] = index;
+            }
+            foreach (var resolution in medium.DynamicResolution ?? [])
+            {
+                var key = (resolution.Context, resolution.Binder);
+                if ((uint)resolution.Context >= (uint)contexts || resolution.Binder == Guid.Empty ||
+                    (resolution.Rights & ~all) != 0 || !receivers.Add(key) ||
+                    binders.TryGetValue(key, out int existing) && existing != index)
+                    throw new InvalidDataException("Invalid or conflicting dynamic resolution grant.");
                 binders[key] = index;
             }
             var locations = new HashSet<(int Context, int Location)>();
@@ -50,7 +61,9 @@ internal static class PortableTypedMediumAdmission
         }
         foreach (var pipe in pipes)
         {
-            if (pipe.SourceBinder.HasValue != pipe.DestinationBinder.HasValue)
+            if (pipe.SourceBinder.HasValue != pipe.DestinationBinder.HasValue ||
+                pipe.AllowCreated && (pipe.DestinationBinder is not Guid dynamicBinder ||
+                    !receivers.Contains((pipe.Destination, dynamicBinder))))
                 throw new InvalidDataException("Incomplete medium relation.");
             if (pipe.SourceBinder is Guid from && pipe.DestinationBinder is Guid to &&
                 (!binders.TryGetValue((pipe.Source, from), out int source) ||

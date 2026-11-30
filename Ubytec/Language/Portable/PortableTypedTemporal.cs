@@ -9,14 +9,16 @@ using Update = Ubytec.Language.Operations.EntityBindingStorage<Ubytec.Language.P
 namespace Ubytec.Language.Portable;
 
 internal readonly record struct PortableTypedPipeGrant(int Source, int Destination,
-    Guid? SourceBinder = null, Guid? DestinationBinder = null, PrimitiveType PayloadType = PrimitiveType.UInt64);
+    Guid? SourceBinder = null, Guid? DestinationBinder = null, PrimitiveType PayloadType = PrimitiveType.UInt64, bool AllowCreated = false);
 // Host-local common-medium declarations. Slots are per-context aliases
 // of one admitted location; neither a slot nor a location is a guest value.
 internal readonly record struct PortableTypedSharedGrant(int Context, int Slot, int Location,
     PortableSharedRights Rights, Guid? DomainBinder = null);
 internal readonly record struct PortableTypedCreationGrant(int Context, Guid Binder, PortableSharedRights Rights, int Limit);
+internal readonly record struct PortableTypedDynamicResolutionGrant(int Context, Guid Binder, PortableSharedRights Rights);
 internal sealed record PortableTypedCommonMedium(IReadOnlyList<ulong> InitialValues,
-    IReadOnlyList<PortableTypedSharedGrant> Grants, IReadOnlyList<PortableTypedCreationGrant>? Creations = null);
+    IReadOnlyList<PortableTypedSharedGrant> Grants, IReadOnlyList<PortableTypedCreationGrant>? Creations = null,
+    IReadOnlyList<PortableTypedDynamicResolutionGrant>? DynamicResolution = null);
 
 internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exception? Fault)
 {
@@ -202,7 +204,7 @@ internal static class PortableTypedTemporal
             throw new InvalidDataException("Ambiguous common-medium admission.");
         var admittedMedia = (media ?? (medium is null ? [] : new[] { medium })).Take(129)
             .Select(m => new PortableTypedCommonMedium(m.InitialValues.Take(1025).ToArray(),
-                m.Grants.Take(131073).ToArray(), m.Creations?.Take(16385).ToArray())).ToArray();
+                m.Grants.Take(131073).ToArray(), m.Creations?.Take(16385).ToArray(), m.DynamicResolution?.Take(16385).ToArray())).ToArray();
         PortableTypedMediumAdmission.Verify(admittedMedia, roots.Length, grants);
         var slots = Enumerable.Range(0, roots.Length)
             .Select(_ => new Dictionary<int, PortableTypedMediumSlot>()).ToArray();
@@ -217,6 +219,8 @@ internal static class PortableTypedTemporal
                     bindings[(grant.Context, binder)] = witnesses[i];
             foreach (var creation in admittedMedia[i].Creations ?? [])
                 bindings[(creation.Context, creation.Binder)] = witnesses[i];
+            foreach (var resolution in admittedMedia[i].DynamicResolution ?? [])
+                bindings[(resolution.Context, resolution.Binder)] = witnesses[i];
         }
         var peers = new PortableRuntimeContextId[roots.Length];
         int admittedContexts = 0;
@@ -253,6 +257,8 @@ internal static class PortableTypedTemporal
                     }
                     foreach (var creation in admittedMedium.Creations ?? [])
                         coordinator.GrantTypedCreation(peers[creation.Context], witnesses[i], creation);
+                    foreach (var resolution in admittedMedium.DynamicResolution ?? [])
+                        coordinator.GrantTypedDynamicResolution(peers[resolution.Context], witnesses[i], resolution);
                 }
                 foreach (var grant in grants)
                 {
@@ -263,7 +269,7 @@ internal static class PortableTypedTemporal
                         var common = slots[grant.Source].Values.Where(s => s.DomainBinder == from).Select(s => s.Location)
                             .Intersect(slots[grant.Destination].Values.Where(s => s.DomainBinder == to).Select(s => s.Location));
                         coordinator.GrantDesignationChannel(peers[grant.Source], peers[grant.Destination],
-                            bindings[(grant.Source, from)], from, to, common);
+                            bindings[(grant.Source, from)], from, to, common, grant.AllowCreated);
                     }
                 }
             }, resolveQuiescence: coordinator.ResolveTypedQuiescence);
@@ -293,7 +299,7 @@ internal static class PortableTypedTemporal
         private readonly RuntimeExecutionContext<Frame, Operand> execution = new();
         private RuntimeActivations<Frame> frames => execution.Frames;
         private readonly HashSet<Id> live = [];
-        private readonly HashSet<PortableMediumDesignation> createdDesignations = [];
+        private readonly HashSet<PortableMediumDesignation> dynamicDesignations = [];
         private EntityBindingStorage<Id, RuntimeCellValue>? bank;
         private EntityBindingStorage<Id, RuntimeCellValue> Storage =>
             bank ??= new(id => live.Contains(id) && coordinator.Identity.IsScopeLive(id.Scope),
@@ -302,7 +308,7 @@ internal static class PortableTypedTemporal
         private PortableSharedLocationId ResolveMedium(PortableMediumDesignation designation)
         {
             if (designation.Location.Session != coordinator.Session ||
-                !createdDesignations.Contains(designation) &&
+                !dynamicDesignations.Contains(designation) &&
                 !sharedSlots.Values.Any(s => s.Location == designation.Location &&
                     s.Medium == designation.Medium && s.DomainBinder == designation.Domain.Binder))
                 throw new InvalidDataException("Designation does not resolve in this admitted medium.");
@@ -584,7 +590,7 @@ internal static class PortableTypedTemporal
                             {
                                 var created = coordinator.CommitTypedCreation(key, frame.Live, frame.Pc,
                                     shared.CreationDomain!, shared.Operand);
-                                createdDesignations.Add(created);
+                                dynamicDesignations.Add(created);
                                 proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
                                 frame.AppendStack(new Operand.MediumDesignation(created));
                             }
@@ -617,7 +623,10 @@ internal static class PortableTypedTemporal
                             }
                             proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
                             if (received.Designation is { } designation)
+                            {
+                                dynamicDesignations.Add(designation);
                                 frame.AppendStack(new Operand.MediumDesignation(designation));
+                            }
                         }
                         else if (proposal.Metadata.Pipe is { } pipe)
                         {

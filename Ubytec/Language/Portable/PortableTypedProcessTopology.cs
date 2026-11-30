@@ -53,7 +53,7 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
         foreach (var edge in topology.Pipes)
             if ((uint)edge.Source >= (uint)topology.Processes.Count ||
                 (uint)edge.Destination >= (uint)topology.Processes.Count ||
-                edge.Source == edge.Destination ||
+                edge.Source == edge.Destination || edge.AllowCreated ||
                 edge.SourceBinder.HasValue != edge.DestinationBinder.HasValue ||
                 edge.SourceBinder == Guid.Empty || edge.DestinationBinder == Guid.Empty ||
                 edge.SourceBinder.HasValue && edge.PayloadType != PrimitiveType.UInt64 ||

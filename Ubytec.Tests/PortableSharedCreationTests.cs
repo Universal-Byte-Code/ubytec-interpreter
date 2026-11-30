@@ -129,4 +129,58 @@ public sealed class PortableSharedCreationTests
         Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.Run([function], [0],
             medium: new([], [], [grant, grant])));
     }
+
+    [Fact]
+    public void CreatedIdentityCrossesExplicitDynamicChannelWithIndependentRights()
+    {
+        Guid other = EntityDomain.SourceBinder("Other");
+        var otherType = U.Designate(new EntityDomain.CommonMedium(other));
+        var sender = new PortableTypedFunction([], 0, U,
+            [Push(73), Create(), new(Op.SendDesignation, 1, LiteralType: D), Push(0), new(Op.Return)]);
+        var receiver = new PortableTypedFunction([], 0, U,
+            [new(Op.ReceiveDesignation, 0, LiteralType: otherType), new(Op.Evaluate), new(Op.Return)]);
+        var pipe = new PortableTypedPipeGrant(0, 1, Binder, other, AllowCreated: true);
+        PortableTypedCommonMedium Policy(PortableSharedRights rights) =>
+            new([], [], [new(0, Binder, 0, 1)], [new(1, other, rights)]);
+        var run = PortableTypedTemporal.Run([sender, receiver], [0, 1], medium: Policy(PortableSharedRights.Read),
+            pipes: [pipe], parallel: true);
+        using var snapshot = run.Snapshot;
+        Assert.All(run.Results, result => Assert.Null(result.Fault));
+        Assert.Equal(73L, run.Results[1].Value!.Value.Bits);
+        var birth = Assert.Single(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedCreate);
+        var sent = Assert.Single(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+        var received = Assert.Single(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+        var read = Assert.Single(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedRead);
+        Assert.Equal(birth.Effect!.Value, received.Effect!.DesignationMessage!.Location);
+        Assert.Contains(sent.Id, received.Effect.Dependencies);
+        Assert.Contains(birth.Id, read.Effect!.Dependencies);
+        var serial = PortableTypedTemporal.Run([sender, receiver], [0, 1], medium: Policy(PortableSharedRights.Read), pipes: [pipe]);
+        using var serialSnapshot = serial.Snapshot;
+        Assert.Equal(snapshot.Trace.ToArray(), serialSnapshot.Trace.ToArray());
+
+        var denied = PortableTypedTemporal.Run([sender, receiver], [0, 1], medium: Policy(0), pipes: [pipe]);
+        using var deniedSnapshot = denied.Snapshot;
+        Assert.Null(denied.Results[0].Fault);
+        Assert.IsType<InvalidDataException>(denied.Results[1].Fault);
+        Assert.Single(denied.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+        Assert.DoesNotContain(denied.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedRead);
+    }
+
+    [Fact]
+    public void DynamicChannelRequiresExplicitDestinationAdmissionInSameMedium()
+    {
+        Guid other = EntityDomain.SourceBinder("Other");
+        var otherType = U.Designate(new EntityDomain.CommonMedium(other));
+        var sender = new PortableTypedFunction([], 0, U,
+            [Push(73), Create(), new(Op.SendDesignation, 1, LiteralType: D), Push(0), new(Op.Return)]);
+        var receiver = new PortableTypedFunction([], 0, U,
+            [new(Op.ReceiveDesignation, 0, LiteralType: otherType), new(Op.Evaluate), new(Op.Return)]);
+        var pipe = new PortableTypedPipeGrant(0, 1, Binder, other, AllowCreated: true);
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.Run([sender, receiver], [0, 1],
+            medium: new([1UL], [new(1, 0, 0, PortableSharedRights.Read, other)], [new(0, Binder, 0, 1)]),
+            pipes: [pipe]));
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.Run([sender, receiver], [0, 1],
+            media: [new([], [], [new(0, Binder, 0, 1)]),
+                new([1UL], [], DynamicResolution: [new(1, other, PortableSharedRights.Read)])], pipes: [pipe]));
+    }
 }
