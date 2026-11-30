@@ -1742,4 +1742,69 @@ public sealed class PortableSourceNominalContractsTests
             PortableTypedSourceContracts.CompileNominalOwned(incompatible, "origin",
                 authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true));
     }
+
+    [Fact]
+    public void VoidDelegationUsesNoFabricatedResultAndRejectsValueContexts()
+    {
+        const string source = """
+            module (name:"void-delegation",version:"1",author:"Ubytec")
+            {
+                func Increment(t_int64& target) -> t_void
+                {
+                    (@target) = @@target + 1
+                    return
+                }
+                func Child(t_int64& target) -> t_void
+                {
+                    capability borrowed loan t_int64
+                    call Increment((@target)<borrowed>)
+                    return
+                }
+                class Counter
+                {
+                    field t_int64 Value
+                    public func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n)
+                    }
+                    public func First(t_int64& target) -> t_void
+                    {
+                        capability borrowed loan t_int64
+                        call Increment((@target)<borrowed>)
+                        return
+                    }
+                    public func Second(t_int64& target) -> t_void
+                    {
+                        capability borrowed loan t_int64
+                        call Increment((@target)<borrowed>)
+                        return
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    capability original loan t_int64
+                    t_int64 n = 12
+                    call Increment(n<original>)
+                    Child(n)<borrowed=original>
+                    t_Counter c = new Counter(0)
+                    c.First(n)<borrowed=original>
+                    invoke(c,1,n)<borrowed=original>
+                    return @n
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read | PortableLoanAccess.Write,
+            authorizeDelegation: _ => true);
+        Assert.Equal(16L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(16L, temporal.Results[0].Value!.Value.Bits);
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominalOwned(source.Replace(
+                "Child(n)<borrowed=original>", "t_int64 impossible = Child(n)<borrowed=original>"), "origin",
+                authorizeLoan: _ => PortableLoanAccess.Read | PortableLoanAccess.Write, authorizeDelegation: _ => true));
+    }
 }

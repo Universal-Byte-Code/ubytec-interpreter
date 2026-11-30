@@ -435,11 +435,11 @@ internal sealed partial class ManagedReferenceProgram
         plan.Name == ConstructorName(owner) ||
         plan.Name.StartsWith("$method:" + owner.ToString("N") + ":", StringComparison.Ordinal);
 
-    private sealed record DynamicInvokeOperation(EntityType Result,
+    private sealed record DynamicInvokeOperation(EntityType? Result,
         IReadOnlyList<(int Ordinal, Plan Target)> Cases);
 
     private DynamicInvokeOperation? DynamicInvoke(Plan plan, ScalarExpressionFragment node,
-        Func<ScalarExpressionFragment, EntityType> infer)
+        Func<ScalarExpressionFragment, EntityType> infer, bool allowVoid = false)
     {
         if (node is not { Operator: "call", Value: "invoke" } || plans.ContainsKey("invoke"))
             return null;
@@ -467,14 +467,15 @@ internal sealed partial class ManagedReferenceProgram
             if (target.Runtime.ArgumentCount != supplied.Length ||
                 !target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).SequenceEqual(supplied))
                 continue;
-            if (target.Runtime.Result is not { } targetResult)
+            var targetResult = target.Runtime.Result;
+            if (targetResult is null && !allowVoid)
                 throw Invalid("Dynamic INVOKE expression requires a value or designation result.");
-            if (result is not null && result != targetResult)
+            if (cases.Count != 0 && result != targetResult)
                 throw Invalid("Dynamic INVOKE alternatives require the same exact result contract.");
             result = targetResult;
             cases.Add((ordinal, target));
         }
-        if (result is null)
+        if (cases.Count == 0)
             throw Invalid("No visible nominal method alternatives match the exact argument signature.");
         return new(result, cases.AsReadOnly());
     }
@@ -518,14 +519,22 @@ internal sealed partial class ManagedReferenceProgram
 
     private (IReadOnlyList<(string ParentName, string ChildName)> Bindings, Plan? Target,
         DynamicInvokeOperation? Dynamic) DelegatedCall(Plan plan, ScalarExpressionFragment node,
-        Func<ScalarExpressionFragment, EntityType> infer)
+        Func<ScalarExpressionFragment, EntityType> infer, bool allowVoid = false)
     {
         if (nominal is null || node.Operands.Length < 3 || node.Operands.Length % 2 == 0 ||
             node.Operands[0] is not { Operator: "call" or "method-call", Value: { } function } invocation)
             throw Invalid("Delegation requires an owned nominal call and named capability bindings.");
-        var dynamic = DynamicInvoke(plan, invocation, infer);
+        var dynamic = DynamicInvoke(plan, invocation, infer, allowVoid);
         Plan? target = dynamic is null
             ? InstanceMethod(invocation, infer) ?? Find(function) : null;
+        if (target is not null)
+        {
+            if (!allowVoid && target.Runtime.Result is null)
+                throw Invalid("Void delegated call cannot be used as a value.");
+            if (target.Runtime.ArgumentCount != invocation.Operands.Length ||
+                !target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).SequenceEqual(invocation.Operands.Select(infer)))
+                throw Invalid("Delegated call requires the exact argument signature.");
+        }
         IReadOnlyList<Plan> targets = dynamic is null ? [target!] :
             dynamic.Cases.Select(c => c.Target).ToArray();
         var bindings = new List<(string ParentName, string ChildName)>();
@@ -566,7 +575,8 @@ internal sealed partial class ManagedReferenceProgram
             : node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply"
                 ? LoanSubject(node, infer)
             : DynamicMember(plan, node, infer) is { } dynamicMember ? dynamicMember.Result
-            : DynamicInvoke(plan, node, infer) is { } dynamicInvoke ? dynamicInvoke.Result
+            : DynamicInvoke(plan, node, infer) is { } dynamicInvoke
+                ? dynamicInvoke.Result ?? throw Invalid("Void dynamic call cannot be used as a value.")
             : InstanceMethod(node, infer) is { } method
             ? method.Runtime.Result ?? throw Invalid("Void instance method cannot be used as a value.")
             : ElementSelector(plan, pc, node, infer) is { } selection
@@ -783,6 +793,9 @@ internal sealed partial class ManagedReferenceProgram
                     break;
                 }
                 case StackOperations.POP { Expression.Operator: "capability-declaration" }:
+                    break;
+                case StackOperations.POP { Expression: { Operator: "delegate-call" } delegation }:
+                    _ = DelegatedCall(plan, delegation, types.Infer, allowVoid: true);
                     break;
                 case StackOperations.POP { Expression: { Operator: "method-call" } methodCall }:
                     _ = InstanceMethod(methodCall, types.Infer);

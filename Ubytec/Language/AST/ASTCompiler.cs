@@ -138,12 +138,14 @@ namespace Ubytec.Language.AST
                 }
                 bool namedMutation = !resolved &&
                     !currToken.Scopes.Helper.IsStorageType && !currToken.Scopes.Helper.IsModifier &&
-                    EntityDesignation.StartsPathStatement(currLine);
+                    (EntityDesignation.StartsPathStatement(currLine) ||
+                     System.Text.RegularExpressions.Regex.IsMatch(
+                         string.Join(" ", currLine.Select(token => token.Source)), @"\A[A-Za-z_]\w*\s*\("));
                 if (namedMutation || !resolved && statementKeyword.StartsWith('(') || statementKeyword.StartsWith('@') || statementKeyword is "++" or "--" || statementKeyword.StartsWith("++") || statementKeyword.StartsWith("--"))
                 {
                     var expression = ScalarExpressions.Parse([.. currLine]);
-                    if (!ScalarExpressions.IsMutation(expression) && expression.Operator != "method-call")
-                        throw new SyntaxException(0xBAD08C, "Only mutations and instance calls may be standalone expressions.");
+                    if (!ScalarExpressions.IsMutation(expression) && expression.Operator is not ("method-call" or "delegate-call"))
+                        throw new SyntaxException(0xBAD08C, "Only mutations, instance calls and delegated calls may be standalone expressions.");
                     opCodes.Add(new POP { Expression = expression });
                     continue;
                 }

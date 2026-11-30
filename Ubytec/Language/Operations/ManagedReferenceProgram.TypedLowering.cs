@@ -272,22 +272,28 @@ internal sealed partial class ManagedReferenceProgram
             };
         }
 
+        bool EmitDelegatedCall(ScalarExpressionFragment node, bool allowVoid)
+        {
+            if (delegationRequests is null)
+                throw Invalid("Delegation requires explicit host admission.");
+            var edge = DelegatedCall(plan, node, Types(plan, pc).Infer, allowVoid);
+            var invocation = node.Operands[0];
+            if (edge.Dynamic is { } dispatch)
+            {
+                EmitDynamicCall(invocation, dispatch, edge.Bindings);
+                return dispatch.Result is not null;
+            }
+            var target = edge.Target!;
+            int site = EmitCall(target, CallArguments(invocation.Operands));
+            BindDelegation(target, site, edge.Bindings);
+            return target.Runtime.Result is not null;
+        }
+
         void Expression(ScalarExpressionFragment node)
         {
             if (node.Operator == "delegate-call")
             {
-                if (delegationRequests is null)
-                    throw Invalid("Delegation requires explicit host admission.");
-                var edge = DelegatedCall(plan, node, Types(plan, pc).Infer);
-                var invocation = node.Operands[0];
-                if (edge.Dynamic is { } dispatch)
-                    EmitDynamicCall(invocation, dispatch, edge.Bindings);
-                else
-                {
-                    var target = edge.Target!;
-                    int site = EmitCall(target, CallArguments(invocation.Operands));
-                    BindDelegation(target, site, edge.Bindings);
-                }
+                _ = EmitDelegatedCall(node, allowVoid: false);
                 return;
             }
             if (node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply")
@@ -510,6 +516,11 @@ internal sealed partial class ManagedReferenceProgram
                     else PushValue(site.Payload.Initial!);
                     break;
                 case CoreInstructionKind.Discard:
+                    if (expression is { Operator: "delegate-call" })
+                    {
+                        if (EmitDelegatedCall(expression, allowVoid: true)) Stack(0x12);
+                        break;
+                    }
                     if (expression is not null)
                     {
                         var method = InstanceMethod(expression, Types(plan, pc).Infer);
