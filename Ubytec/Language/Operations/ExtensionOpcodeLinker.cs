@@ -258,6 +258,9 @@ public static class ExtensionOpcodeLinker
     internal static ExtensionOpcodeLink TypedDesignationLink() =>
         Link(ReadResource("Ubytec.ISA.opcodes.json"), [ReadResource("Ubytec.ISA.typed-designation.json"), ReadResource("Ubytec.ISA.typed-temporal.json")]);
 
+    internal static ExtensionOpcodeLink TypedAuthorityLink() =>
+        Link(ReadResource("Ubytec.ISA.opcodes.json"), [ReadResource("Ubytec.ISA.typed-designation-authority.json"), ReadResource("Ubytec.ISA.typed-temporal.json")]);
+
     private static string ReadResource(string name)
     {
             using var stream = typeof(ExtensionOpcodeLinker).Assembly.GetManifestResourceStream(name)

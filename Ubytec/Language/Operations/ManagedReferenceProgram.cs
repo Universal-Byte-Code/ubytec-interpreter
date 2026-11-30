@@ -807,6 +807,10 @@ internal sealed partial class ManagedReferenceProgram
                 }
                 case StackOperations.POP { Expression.Operator: "capability-declaration" }:
                     break;
+                case StackOperations.POP { Expression: { Operator: "capability-surrender", Value: { } name, Operands.Length: 0 } }:
+                    if (nominal is null || !plan.Capabilities.ContainsKey(name))
+                        throw Invalid("Surrender requires an explicitly declared local capability.");
+                    break;
                 case StackOperations.POP { Expression: { Operator: "delegate-call" } delegation }:
                     _ = DelegatedCall(plan, delegation, types.Infer, allowVoid: true);
                     break;

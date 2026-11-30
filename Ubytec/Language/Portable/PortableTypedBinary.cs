@@ -18,6 +18,8 @@ internal static class PortableTypedBinary
 {
     internal const uint Version = 20;
     internal const uint AuthorityVersion = 21;
+    internal const uint SurrenderVersion = 22;
+    internal static bool HasAuthority(uint version) => version is AuthorityVersion or SurrenderVersion;
     internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
@@ -53,7 +55,7 @@ internal static class PortableTypedBinary
     internal static void VerifyAuthoritySection(ReadOnlySpan<byte> typed, ReadOnlyMemory<byte>? descriptor,
         IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates)
     {
-        bool marked = BinaryPrimitives.ReadUInt32LittleEndian(typed) == AuthorityVersion;
+        bool marked = HasAuthority(BinaryPrimitives.ReadUInt32LittleEndian(typed));
         if (marked != descriptor.HasValue)
             throw new InvalidDataException("Missing or unexpected nominal authority descriptor.");
         if (!marked) return;
@@ -128,7 +130,11 @@ internal static class PortableTypedBinary
         void Type(PortableEntityTypeEntry type) => writer.Write(indices[type]);
         if (plan.Functions.Any(f => f.RequiresOwnedAuthority != (plan.AuthorityDigest is not null)))
             throw new InvalidDataException("Typed authority marker mismatch.");
-        writer.Write(plan.AuthorityDigest is null ? Version : AuthorityVersion);
+        bool surrender = plan.Functions.Any(f => f.Code.Any(i => i.Operation == Op.Surrender));
+        if (surrender && plan.AuthorityDigest is null)
+            throw new InvalidDataException("SURRENDER requires an authority descriptor.");
+        uint version = surrender ? SurrenderVersion : plan.AuthorityDigest is null ? Version : AuthorityVersion;
+        writer.Write(version);
         if (plan.AuthorityDigest is { } authorityDigest)
         {
             byte[] hash = Convert.FromHexString(authorityDigest);
@@ -184,7 +190,7 @@ internal static class PortableTypedBinary
                         writer.Write(ins.Argument); Type(ins.LiteralType!); break;
                     case Op.Send: case Op.TryReceive: case Op.Receive:
                         writer.Write(ins.Argument); writer.Write((byte)ins.PipeType); break;
-                    case Op.Designate: case Op.Initialize: case Op.Call: case Op.BranchFalse:
+                    case Op.Surrender: case Op.Designate: case Op.Initialize: case Op.Call: case Op.BranchFalse:
                     case Op.SharedRead: case Op.SharedWrite: case Op.SharedAdd: case Op.SharedCompareExchange:
                         writer.Write(ins.Argument); break;
                     case Op.Jump:
@@ -375,8 +381,9 @@ internal static class PortableTypedBinary
                 writer.Write(Convert.FromHexString(e.Contract.Fingerprint)); Check();
             }
         }
-        writer.Write(PortableTypedOpcodeCatalog.LinkBinding.Length);
-        writer.Write(PortableTypedOpcodeCatalog.LinkBinding);
+        var binding = PortableTypedOpcodeCatalog.BindingFor(version);
+        writer.Write(binding.Length);
+        writer.Write(binding);
         Check();
         byte[] payload = stream.ToArray();
         PortableTypedRawVerifier.Verify(payload);
@@ -397,8 +404,8 @@ internal static class PortableTypedBinary
     {
         var read = new Reader(bytes);
         uint version = read.U32();
-        if (version is not (Version or AuthorityVersion)) throw new InvalidDataException("Unknown typed executable version.");
-        string? authorityDigest = version == AuthorityVersion ? read.Fingerprint() : null;
+        if (version is not (Version or AuthorityVersion or SurrenderVersion)) throw new InvalidDataException("Unknown typed executable version.");
+        string? authorityDigest = HasAuthority(version) ? read.Fingerprint() : null;
         int entry = read.I32();
         int count = read.Count(Max, 22);
         if (count == 0) throw new InvalidDataException("Empty typed executable.");
@@ -437,7 +444,7 @@ internal static class PortableTypedBinary
                     Op.CreateDesignation or Op.RetireDesignation => new(op, LiteralType: read.TypeIndex(table, usedTypes)),
                     Op.SharedDesignate or Op.SendDesignation or Op.ReceiveDesignation or Op.SendComponent or Op.ReceiveComponent or Op.SendAggregateValue or Op.ReceiveAggregateValue => new(op, read.I32(), LiteralType: read.TypeIndex(table, usedTypes)),
                     Op.Send or Op.TryReceive or Op.Receive => new(op, read.I32(), PipeType: (PrimitiveType)read.Byte()),
-                    Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse or
+                    Op.Surrender or Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse or
                     Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange => new(op, read.I32()),
                     Op.Jump => new(op, read.I32(), CompleteBlock: read.Optional()),
                     Op.Stack => new(op, PortableTypedOpcodeCatalog.HasStackIndex(opcode) ? read.I32() : 0, opcode),
@@ -620,7 +627,9 @@ internal static class PortableTypedBinary
                 valuePipes[i] = new(read.I32(), read.I32(), contracts.ResolveFingerprint(read.Fingerprint()));
             topology = topology with { AggregateValuePipes = Array.AsReadOnly(valuePipes) };
         }
-        read.RequireLinkBinding();
+        read.RequireLinkBinding(version);
+        if ((version == SurrenderVersion) != functions.Any(f => f.Code.Any(i => i.Operation == Op.Surrender)))
+            throw new InvalidDataException("Noncanonical surrender executable version.");
         if (!read.End) throw new InvalidDataException("Trailing typed executable payload.");
         if (usedTypes.Any(used => !used)) throw new InvalidDataException("Unused typed type table entry.");
         var plan = new PortableTypedBinaryPlan(entry, Array.AsReadOnly(functions),
@@ -695,9 +704,9 @@ internal static class PortableTypedBinary
             if (opcode == OpcodeId.ESCAPE) throw new InvalidDataException("Reserved typed opcode byte.");
             return new(depth, group, opcode);
         }
-        internal void RequireLinkBinding()
+        internal void RequireLinkBinding(uint version)
         {
-            var trusted = PortableTypedOpcodeCatalog.LinkBinding;
+            var trusted = PortableTypedOpcodeCatalog.BindingFor(version);
             if (I32() != trusted.Length || !Take(trusted.Length).SequenceEqual(trusted))
                 throw new InvalidDataException("Typed extension binding differs from trusted link.");
         }

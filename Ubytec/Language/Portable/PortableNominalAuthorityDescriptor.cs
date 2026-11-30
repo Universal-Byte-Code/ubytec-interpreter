@@ -156,6 +156,12 @@ internal sealed record PortableNominalAuthorityDescriptor(
                 throw new InvalidDataException("Conflicting authority descriptor slot.");
             slots[key] = signature;
         }
+        var localCounts = slots.Keys.GroupBy(k => k.Item1).ToDictionary(g => g.Key, g => g.Count());
+        for (int function = 0; function < functions.Count; function++)
+            foreach (var instruction in functions[function].Code)
+                if (instruction.Operation == Op.Surrender &&
+                    (uint)instruction.Argument >= (uint)localCounts.GetValueOrDefault(function))
+                    throw new InvalidDataException("SURRENDER does not identify a declared local authority slot.");
         var destinations = new HashSet<(int, int, int, string)>();
         foreach (var edge in Edges)
         {

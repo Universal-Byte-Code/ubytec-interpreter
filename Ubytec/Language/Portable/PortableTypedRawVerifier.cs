@@ -25,9 +25,9 @@ internal static class PortableTypedRawVerifier
         if (bytes.Length > MaxBytes) throw Invalid("Typed payload size limit.");
         var scan = new Cursor(bytes);
         uint version = scan.U32();
-        if (version is not (PortableTypedBinary.Version or PortableTypedBinary.AuthorityVersion))
+        if (version is not (PortableTypedBinary.Version or PortableTypedBinary.AuthorityVersion or PortableTypedBinary.SurrenderVersion))
             throw Invalid("Unknown typed executable version.");
-        if (version == PortableTypedBinary.AuthorityVersion) _ = scan.Take(32);
+        if (PortableTypedBinary.HasAuthority(version)) _ = scan.Take(32);
         int entry = scan.I32();
         int functions = scan.Count(MaxInstructions, 22);
         if (functions == 0) throw Invalid("Empty typed module.");
@@ -92,6 +92,9 @@ internal static class PortableTypedRawVerifier
                         if (type.Depth != 0 || type.Primitive == PrimitiveType.CustomType) throw Invalid("Invalid typed literal type.");
                         _ = scan.Take(8);
                         break;
+                    case Op.Surrender:
+                        if (version != PortableTypedBinary.SurrenderVersion) throw Invalid("SURRENDER requires authority opcode profile.");
+                        Index(scan.I32(), MaxInstructions); break;
                     case Op.Designate:
                         Index(scan.I32(), bindings); break;
                     case Op.Initialize:
@@ -347,7 +350,7 @@ internal static class PortableTypedRawVerifier
                 _ = scan.Take(32);
             }
         }
-        var trusted = PortableTypedOpcodeCatalog.LinkBinding;
+        var trusted = PortableTypedOpcodeCatalog.BindingFor(version);
         if (scan.I32() != trusted.Length || !scan.Take(trusted.Length).SequenceEqual(trusted))
             throw Invalid("Typed extension binding differs from trusted link.");
         if (!scan.End) throw Invalid("Trailing typed executable payload.");

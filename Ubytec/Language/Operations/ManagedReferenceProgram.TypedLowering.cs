@@ -158,6 +158,7 @@ internal sealed partial class ManagedReferenceProgram
     {
         if (plan.Capabilities.Count != 0 && (loanRequests is null || returnRequests is null))
             throw Invalid("Explicit capability declarations require owned nominal admission.");
+        var surrenderSites = new List<(int Site, string Name)>();
         var code = new List<PortableTypedInstruction>();
         var paths = new List<IReadOnlyList<int>>();
         var starts = new int[plan.Body.Length + 1];
@@ -498,6 +499,13 @@ internal sealed partial class ManagedReferenceProgram
             }
             var core = site.Operation!.Value;
             var expression = site.Payload.Expression;
+            if (expression is { Operator: "capability-surrender", Value: { } surrenderName })
+            {
+                if (loanRequests is null || returnRequests is null || !plan.Capabilities.ContainsKey(surrenderName))
+                    throw Invalid("Surrender requires owned nominal admission.");
+                surrenderSites.Add((Emit(Op.Surrender), surrenderName));
+                continue;
+            }
             if (plan.Body[pc] is FunctionOperations.CALL call)
             {
                 Call(Find(call.FunctionName), call.ArgumentExpressions);
@@ -578,6 +586,19 @@ internal sealed partial class ManagedReferenceProgram
         foreach (var (site, table) in selections)
             code[site] = code[site] with { Selection = new RuntimeSelection(starts[table.Fallback],
                 Array.AsReadOnly(table.Cases.Select(c => (c.Cell, starts[c.Target])).ToArray())) };
+        if (surrenderSites.Count != 0)
+        {
+            int function = checked((int)plan.Runtime.FunctionIndex);
+            var names = loanRequests!.Where(r => r.Function == function).Select(r => r.Authority)
+                .Concat(returnRequests!.Where(r => r.Function == function).Select(r => r.Authority))
+                .Distinct(StringComparer.Ordinal).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+            foreach (var (site, name) in surrenderSites)
+            {
+                int slot = Array.IndexOf(names, name);
+                if (slot < 0) throw Invalid("Surrender requires an admitted capability use.");
+                Patch(site, slot);
+            }
+        }
         var owners = Enumerable.Range(0, plan.Bindings.Length)
             .Select(i => regions[plan.Runtime.Lexical.Owner(i)[^1]]).ToArray();
         // Source loops jump to the header outside the body region; ordinary

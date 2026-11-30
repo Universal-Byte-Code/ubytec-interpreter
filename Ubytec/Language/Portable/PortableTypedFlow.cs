@@ -10,7 +10,7 @@ namespace Ubytec.Language.Portable;
 internal enum PortableTypedOperation
 {
     Nop, Push, Designate, Evaluate, Store, StoreResult, Initialize, Stack, Scalar,
-    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, SharedDesignate, SendDesignation, ReceiveDesignation, RetireDesignation, CreateDesignation, Pack, Project, SelectElement, SelectElementDynamic, SendComponent, ReceiveComponent, SendAggregateValue, ReceiveAggregateValue, SelectSubtree
+    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, SharedDesignate, SendDesignation, ReceiveDesignation, RetireDesignation, CreateDesignation, Pack, Project, SelectElement, SelectElementDynamic, SendComponent, ReceiveComponent, SendAggregateValue, ReceiveAggregateValue, SelectSubtree, Surrender
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
     int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null,
@@ -77,7 +77,7 @@ internal static class PortableTypedFlow
                 ins.Operation is not (PortableTypedOperation.Send or PortableTypedOperation.Receive or PortableTypedOperation.TryReceive) &&
                     ins.PipeType != PrimitiveType.UInt64 ||
                 ins.Operation is not (PortableTypedOperation.Stack or PortableTypedOperation.Scalar) && ins.Opcode != 0 ||
-                ins.Operation is not (PortableTypedOperation.Designate or PortableTypedOperation.Initialize or
+                ins.Operation is not (PortableTypedOperation.Surrender or PortableTypedOperation.Designate or PortableTypedOperation.Initialize or
                     PortableTypedOperation.Stack or PortableTypedOperation.Call or
                     PortableTypedOperation.BranchFalse or PortableTypedOperation.Jump or
                     PortableTypedOperation.Send or PortableTypedOperation.TryReceive or PortableTypedOperation.Receive or
@@ -111,6 +111,10 @@ internal static class PortableTypedFlow
                 case PortableTypedOperation.Push:
                     if (!ins.LiteralType!.IsScalarCell)
                         throw new InvalidDataException("Only ordinary scalar literals are admitted.");
+                    break;
+                case PortableTypedOperation.Surrender:
+                    if ((uint)ins.Argument >= MaxInstructions)
+                        throw new InvalidDataException("Invalid local capability ordinal.");
                     break;
                 case PortableTypedOperation.Designate:
                 case PortableTypedOperation.Initialize:
@@ -236,7 +240,7 @@ internal static class PortableTypedFlow
             }
             switch (ins.Operation)
             {
-                case PortableTypedOperation.Nop: break;
+                case PortableTypedOperation.Nop: case PortableTypedOperation.Surrender: break;
                 case PortableTypedOperation.Pack:
                     for (int i = ins.AggregateContract!.CellCount - 1; i >= 0; i--)
                         RuntimeOperandTypes.RequireAssignable(EntityType.Of(ins.AggregateContract.LeafType(i)), Pop());

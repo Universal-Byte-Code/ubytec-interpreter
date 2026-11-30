@@ -266,6 +266,11 @@ internal static class PortableTypedReference
                     switch (ins.Operation)
                     {
                         case PortableTypedOperation.Nop: break;
+                        case PortableTypedOperation.Surrender:
+                            if (capabilityFrame is null || runtimeAuthority is null)
+                                throw new InvalidDataException("SURRENDER requires owned authority.");
+                            _ = runtimeAuthority.Surrender(capabilityFrame, ins.Argument);
+                            break;
                         case PortableTypedOperation.EnterBlock:
                             if (!RuntimeCellOperand.TryEnterBlock(stack, ins.Block!))
                                 throw new InvalidDataException("Checked BLOCK input conversion failed.");

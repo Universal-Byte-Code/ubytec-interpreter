@@ -2112,4 +2112,67 @@ public sealed class PortableSourceNominalContractsTests
                 authorizeLoan: _ => { consulted++; return PortableLoanAccess.Read; }, authorizeDelegation: _ => true));
         Assert.Equal(0, consulted);
     }
+
+    [Fact]
+    public void SourceSurrenderIsActivationLocalStackNeutralAndReplayable()
+    {
+        const string source = """
+            module (name:"surrender",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                func Child(t_int64& target) -> t_int64
+                {
+                    capability borrowed loan t_int64
+                    t_int64 seen = Observe((@target)<borrowed>)
+                    surrender borrowed
+                    surrender borrowed
+                    return @seen
+                }
+                func Parent(t_int64& target) -> t_int64
+                {
+                    capability original loan t_int64
+                    t_int64 seen = Observe((@target)<original>)
+                    t_int64 child = Child(@target)<borrowed=original>
+                    return @seen + @child + Observe((@target)<original>)
+                }
+                func Main() -> t_int64
+                {
+                    t_int64 n = 12
+                    return Parent(n)
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true);
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.Equal(2, plan.Functions.SelectMany(f => f.Code).Count(i => i.Operation == PortableTypedOperation.Surrender));
+        var payload = PortableModuleFormat.Decode(compiled.Image, compiled.Nominal.Trusted)
+            .GetRequiredSection(PortableModuleSectionKind.TypedDesignationExecutable).Payload;
+        Assert.Equal(PortableTypedBinary.SurrenderVersion, System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(payload.Span));
+        Assert.Equal(36L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership).Value!.Value.Bits);
+        var serial = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership,
+            contexts: 2, revocations: []);
+        using var snapshot = serial.Snapshot;
+        Assert.All(serial.Results, result => { Assert.Null(result.Fault); Assert.Equal(36L, result.Value!.Value.Bits); });
+        var surrenderEvents = serial.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.NominalCapabilitySurrender).ToArray();
+        Assert.Equal(4, surrenderEvents.Length);
+        Assert.Equal(2, surrenderEvents.Count(e => e.Effect!.Auxiliary == 1));
+        var replay = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership,
+            contexts: 2, parallel: true, expectedReplay: snapshot);
+        using var replaySnapshot = replay.Snapshot;
+        Assert.True(snapshot.Trace.SequenceEqual(replaySnapshot.Trace));
+        var denied = PortableTypedSourceContracts.CompileNominalOwned(
+            source.Replace("return @seen\n", "return Observe((@target)<borrowed>)\n"), "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunOwnedModule(denied.Image, denied.Nominal, denied.Ownership));
+        var deniedTemporal = PortableTypedTemporal.RunOwnedModule(denied.Image, denied.Nominal, denied.Ownership);
+        using var deniedSnapshot = deniedTemporal.Snapshot;
+        Assert.NotNull(deniedTemporal.Results[0].Fault);
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominalOwned(source.Replace("surrender borrowed", "surrender missing"), "origin",
+                authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true));
+    }
 }

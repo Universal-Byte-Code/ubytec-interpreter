@@ -107,6 +107,14 @@ namespace Ubytec.Language.AST
                 string statementKeyword = resolved && !opcodeId.IsCore
                     ? string.Empty : currToken.Source.ToLowerInvariant();
                 var tail = currLine.Skip(1).ToArray();
+                if (statementKeyword == "surrender")
+                {
+                    if (tail.Length != 1 || !System.Text.RegularExpressions.Regex.IsMatch(tail[0].Source, @"\A[A-Za-z_][A-Za-z0-9_]{0,62}\z"))
+                        throw new SyntaxException(0xBAD08C, "Expected surrender capabilityName.");
+                    opCodes.Add(new POP { Expression = new ScalarExpressionFragment("capability-surrender",
+                        tail[0].Source, []) { Tokens = [.. currLine] } });
+                    continue;
+                }
                 if (statementKeyword == "capability")
                 {
                     if (tail.Length != 3 ||

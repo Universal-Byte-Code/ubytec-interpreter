@@ -335,6 +335,7 @@ internal static class PortableDesignationProvenance
             }
             switch (ins.Operation)
             {
+                case PortableTypedOperation.Surrender:
                 case PortableTypedOperation.Nop:
                 case PortableTypedOperation.EnterBlock: break;
                 case PortableTypedOperation.Pack:

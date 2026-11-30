@@ -613,6 +613,22 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             Typed: new(site.Activation, site)));
     }
 
+    internal void CommitCapabilitySurrender(PortableTurnKey key, PortableActivationId activation,
+        int pc, int slot, Func<bool> surrender)
+    {
+        RequireCommitTurn(key);
+        if (activation.Context != key.Context || slot < 0)
+            throw new InvalidDataException("Invalid capability surrender boundary.");
+        var site = Identity.CurrentTypedInstruction(activation, pc);
+        if (site.Opcode != Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Surrender).Encode()))
+            throw new InvalidDataException("Capability surrender requires its exact instruction.");
+        Publication.RequireCapacity();
+        bool changed = surrender();
+        Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+            PortableTemporalEffectKind.NominalCapabilitySurrender, key.Round, (ulong)slot,
+            NominalAdmissionDependencies(), changed ? 1UL : 0UL, Typed: new(site.Activation, site)));
+    }
+
     internal void RecordTypedFault(PortableTurnKey key)
     {
         RequireCommitTurn(key);

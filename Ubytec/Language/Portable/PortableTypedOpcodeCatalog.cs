@@ -12,6 +12,10 @@ internal static class PortableTypedOpcodeCatalog
     private static readonly ExtensionOpcodeLink Link = ExtensionOpcodeLinker.TypedDesignationLink();
     private static readonly byte[] Binding = PortableExtensionBindings.Encode(Link);
     internal static ReadOnlySpan<byte> LinkBinding => Binding;
+    private static readonly ExtensionOpcodeLink AuthorityLink = ExtensionOpcodeLinker.TypedAuthorityLink();
+    private static readonly byte[] AuthorityBinding = PortableExtensionBindings.Encode(AuthorityLink);
+    internal static ReadOnlySpan<byte> BindingFor(uint version) =>
+        version == PortableTypedBinary.SurrenderVersion ? AuthorityBinding : Binding;
     private static readonly Dictionary<Op, OpcodeId> Fixed = new()
     {
         [Op.Trap] = OpcodeId.Core(0x00),
@@ -36,6 +40,7 @@ internal static class PortableTypedOpcodeCatalog
         [Op.SelectElement] = Extension("SELECT_ELEMENT"),
         [Op.SelectElementDynamic] = Extension("SELECT_ELEMENT_DYNAMIC"),
         [Op.SelectSubtree] = Extension("SELECT_SUBTREE"),
+        [Op.Surrender] = AuthorityLink.Resolve("typed-designation", "SURRENDER").Effective,
         [Op.Send] = Link.Resolve("typed-temporal", "SEND").Effective,
         [Op.TryReceive] = Link.Resolve("typed-temporal", "TRY_RECEIVE").Effective,
         [Op.Receive] = Link.Resolve("typed-temporal", "RECEIVE").Effective,

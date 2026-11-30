@@ -515,7 +515,7 @@ internal static class PortableTypedTemporal
                     ? designation.Identity : throw new InvalidDataException("Expected designation.");
                     switch (ins.Operation)
                     {
-                        case PortableTypedOperation.Nop: break;
+                        case PortableTypedOperation.Nop: case PortableTypedOperation.Surrender: break;
                         case PortableTypedOperation.SharedDesignate:
                         {
                             var domain = (EntityDomain.CommonMedium)ins.LiteralType!.Domains!.Domain;
@@ -1120,10 +1120,18 @@ internal static class PortableTypedTemporal
                         }
                         else
                         {
-                            if (decision.Kind != RuntimeTurnKind.Call)
+                            var instruction = dispatch.Sites[frame.Plan].Function.Code[frame.Pc];
+                            if (instruction.Operation == PortableTypedOperation.Surrender && proposal.Metadata.Error is null)
+                            {
+                                if (frame.CapabilityFrame is not { } authorityFrame || runtimeAuthority is null)
+                                    throw new InvalidDataException("SURRENDER requires owned authority.");
+                                proposal.Bindings?.Validate(Storage);
+                                coordinator.CommitCapabilitySurrender(key, frame.Live, frame.Pc, instruction.Argument,
+                                    () => runtimeAuthority.Surrender(authorityFrame, instruction.Argument));
+                            }
+                            else if (decision.Kind != RuntimeTurnKind.Call)
                                 coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc);
                             if (proposal.Metadata.Error is { } error) throw error;
-                            var instruction = dispatch.Sites[frame.Plan].Function.Code[frame.Pc];
                             proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
                             if (instruction.Operation == PortableTypedOperation.Pack)
                                 aggregateAllocatedBytes += instruction.AggregateContract!.ByteCount;
