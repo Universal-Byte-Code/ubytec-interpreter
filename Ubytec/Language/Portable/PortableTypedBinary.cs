@@ -1,0 +1,255 @@
+using System.Buffers.Binary;
+using Ubytec.Language.Operations;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+using Op = Ubytec.Language.Portable.PortableTypedOperation;
+
+namespace Ubytec.Language.Portable;
+
+// Explicit critical candidate profile. The section is a closed executable,
+// not an extension to the untyped indexed instruction stream.
+internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<PortableTypedFunction> Functions);
+
+internal static class PortableTypedBinary
+{
+    internal const uint Version = 1;
+    private const int Max = PortableTypedFlow.MaxInstructions;
+    private const int MaxBytes = 16 * 1024 * 1024;
+    // Stable section-local tags, NOT registry opcode assignments or enum casts.
+    private static readonly Op[] Tags =
+    [
+        Op.Nop, Op.Push, Op.Designate, Op.Evaluate, Op.Store, Op.StoreResult,
+        Op.Initialize, Op.Stack, Op.Scalar, Op.IdentityEqual, Op.IdentityNotEqual,
+        Op.Call, Op.BranchFalse, Op.Jump, Op.Return, Op.Trap, Op.Power, Op.Select, Op.EnterBlock
+    ];
+
+    internal static byte[] EncodeModule(ReadOnlySpan<byte> astOnlyModule, PortableTypedBinaryPlan plan)
+    {
+        var image = PortableModuleFormat.Decode(astOnlyModule);
+        if (image.Sections.Count != 1)
+            throw new InvalidDataException("Typed executable producer requires an AST-only module.");
+        var sections = image.Sections.Append(new PortableModuleSection(
+            (ushort)PortableModuleSectionKind.TypedDesignationExecutable,
+            PortableModuleSectionFlags.Critical, EncodePayload(plan))).ToArray();
+        return PortableBinaryCodec.Encode(new(image.MajorVersion, image.MinorVersion, sections, null));
+    }
+
+    internal static PortableTypedBinaryPlan DecodeModule(ReadOnlySpan<byte> bytes)
+    {
+        var image = PortableModuleFormat.Decode(bytes);
+        return DecodePayload(image.GetRequiredSection(PortableModuleSectionKind.TypedDesignationExecutable).Payload.Span);
+    }
+
+    internal static PortableTypedExecutionResult RunModule(ReadOnlySpan<byte> bytes, int fuel = 100_000)
+    {
+        var plan = DecodeModule(bytes);
+        return PortableTypedReference.Run(plan.Functions, plan.Entry, fuel);
+    }
+
+    private static void Verify(PortableTypedBinaryPlan plan)
+    {
+        if ((uint)plan.Entry >= (uint)plan.Functions.Count ||
+            plan.Functions[plan.Entry].ArgumentCount != 0 || plan.Functions[plan.Entry].Result.IsDesignation)
+            throw new InvalidDataException("Typed executable requires a scalar/void zero-argument entry.");
+        PortableDesignationProvenance.VerifyModule(plan.Functions);
+    }
+
+    internal static byte[] EncodePayload(PortableTypedBinaryPlan plan)
+    {
+        Verify(plan);
+        using var stream = new MemoryStream();
+        using var writer = new BinaryWriter(stream);
+        void Check()
+        {
+            if (stream.Length > MaxBytes) throw new InvalidDataException("Typed payload size limit.");
+        }
+        void Type(PortableEntityTypeEntry type) => writer.Write(type.Encode());
+        writer.Write(Version);
+        writer.Write(plan.Entry);
+        writer.Write(plan.Functions.Count);
+        foreach (var f in plan.Functions)
+        {
+            writer.Write(f.ArgumentCount);
+            writer.Write(f.Bindings.Count);
+            Type(f.Result);
+            foreach (var type in f.Bindings) Type(type);
+            writer.Write(f.Code.Count);
+            foreach (var ins in f.Code)
+            {
+                int tag = Array.IndexOf(Tags, ins.Operation);
+                if (tag < 0) throw new InvalidDataException("Unknown typed operation.");
+                writer.Write((byte)tag);
+                switch (ins.Operation)
+                {
+                    case Op.Push:
+                        Type(ins.LiteralType!); writer.Write(ins.LiteralBits); break;
+                    case Op.Designate: case Op.Initialize: case Op.Call: case Op.BranchFalse:
+                        writer.Write(ins.Argument); break;
+                    case Op.Jump:
+                        writer.Write(ins.Argument); writer.Write(ins.CompleteBlock ?? -1); break;
+                    case Op.Stack:
+                        writer.Write(ins.Opcode); writer.Write(ins.Argument); break;
+                    case Op.Scalar: writer.Write(ins.Opcode); break;
+                    case Op.Select:
+                        var table = ins.Selection!;
+                        writer.Write(table.Fallback); writer.Write(table.Cases.Count);
+                        foreach (var (cell, target) in table.Cases)
+                        { writer.Write(cell); writer.Write(target); Check(); }
+                        break;
+                    case Op.EnterBlock:
+                        var block = ins.Block!;
+                        writer.Write(block.Inputs?.Count ?? -1);
+                        if (block.Inputs is { } inputs)
+                            foreach (var type in inputs) writer.Write((byte)type);
+                        writer.Write((byte)block.Result); writer.Write((byte)(block.Checked ? 1 : 0));
+                        break;
+                }
+                Check();
+            }
+            // Root-only and explicit root-only layouts have one wire form.
+            var layout = f.Lexical;
+            foreach (int i in Enumerable.Range(0, f.Bindings.Count))
+                writer.Write(layout?.BindingOwners[i] ?? -1);
+            var iterations = layout?.IterationRegions.OrderBy(x => x).ToArray() ?? [];
+            writer.Write(iterations.Length);
+            foreach (int region in iterations) writer.Write(region);
+            for (int pc = 0; pc < f.Code.Count; pc++)
+            {
+                var path = layout?.Paths[pc];
+                writer.Write((byte)((path?.Count ?? 1) - 1));
+                if (path is not null)
+                    for (int i = 1; i < path.Count; i++) writer.Write(path[i]);
+                Check();
+            }
+        }
+        Check();
+        return stream.ToArray();
+    }
+
+    internal static PortableTypedBinaryPlan DecodePayload(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length > MaxBytes) throw new InvalidDataException("Typed payload size limit.");
+        var read = new Reader(bytes);
+        if (read.U32() != Version) throw new InvalidDataException("Unknown typed executable version.");
+        int entry = read.I32();
+        int count = read.Count(Max, 37);
+        if (count == 0) throw new InvalidDataException("Empty typed executable.");
+        var functions = new PortableTypedFunction[count];
+        int remainingCode = Max, remainingPaths = PortableTypedFlow.MaxEvidenceCells;
+        for (int n = 0; n < count; n++)
+        {
+            int args = read.I32();
+            int bindingCount = read.Count(4096, PortableEntityTypeEntry.EncodedSize);
+            var result = read.Type();
+            var bindings = new PortableEntityTypeEntry[bindingCount];
+            for (int i = 0; i < bindings.Length; i++) bindings[i] = read.Type();
+            int length = read.Count(remainingCode, 1);
+            if (length == 0) throw new InvalidDataException("Empty typed function.");
+            remainingCode -= length;
+            var code = new PortableTypedInstruction[length];
+            for (int pc = 0; pc < length; pc++)
+            {
+                byte tag = read.Byte();
+                if (tag >= Tags.Length) throw new InvalidDataException("Unknown typed operation tag.");
+                var op = Tags[tag];
+                code[pc] = op switch
+                {
+                    Op.Push => new(op, LiteralType: read.Type(), LiteralBits: read.U64()),
+                    Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse => new(op, read.I32()),
+                    Op.Jump => new(op, read.I32(), CompleteBlock: read.Optional()),
+                    Op.Stack => ReadStack(ref read),
+                    Op.Scalar => new(op, Opcode: read.Byte()),
+                    Op.Select => new(op, Selection: ReadSelection(ref read)),
+                    Op.EnterBlock => new(op, Block: ReadBlock(ref read)),
+                    _ => new(op)
+                };
+            }
+            var owners = new int[bindingCount];
+            for (int i = 0; i < owners.Length; i++) owners[i] = read.I32();
+            var iterations = new int[read.Count(length, 4)];
+            for (int i = 0; i < iterations.Length; i++)
+            {
+                iterations[i] = read.I32();
+                if (i > 0 && iterations[i] <= iterations[i - 1])
+                    throw new InvalidDataException("Noncanonical iteration order.");
+            }
+            var paths = new IReadOnlyList<int>[length];
+            for (int pc = 0; pc < length; pc++)
+            {
+                int depth = read.Byte() + 1;
+                if (depth > 128 || depth > remainingPaths)
+                    throw new InvalidDataException("Typed lexical path extent.");
+                remainingPaths -= depth;
+                var path = new int[depth];
+                path[0] = -1;
+                for (int i = 1; i < depth; i++) path[i] = read.I32();
+                paths[pc] = Array.AsReadOnly(path);
+            }
+            functions[n] = new(Array.AsReadOnly(bindings), args, result, Array.AsReadOnly(code),
+                new PortableTypedLexicalLayout(Array.AsReadOnly(paths),
+                    Array.AsReadOnly(owners), Array.AsReadOnly(iterations)));
+        }
+        if (!read.End) throw new InvalidDataException("Trailing typed executable payload.");
+        var plan = new PortableTypedBinaryPlan(entry, Array.AsReadOnly(functions));
+        Verify(plan);
+        return plan;
+    }
+
+    private static PortableTypedInstruction ReadStack(ref Reader read)
+    {
+        byte opcode = read.Byte();
+        return new(Op.Stack, read.I32(), opcode);
+    }
+
+    private static RuntimeSelection ReadSelection(ref Reader read)
+    {
+        int fallback = read.I32();
+        var cases = new (ulong Cell, int Target)[read.Count(Max, 12)];
+        for (int i = 0; i < cases.Length; i++) cases[i] = (read.U64(), read.I32());
+        return new(fallback, Array.AsReadOnly(cases));
+    }
+
+    private static RuntimeBlockContract ReadBlock(ref Reader read)
+    {
+        int count = read.Optional() ?? -1;
+        if (count > 4096) throw new InvalidDataException("Typed BLOCK input limit.");
+        PrimitiveType[]? inputs = count < 0 ? null : new PrimitiveType[count];
+        if (inputs is not null)
+            for (int i = 0; i < inputs.Length; i++) inputs[i] = (PrimitiveType)read.Byte();
+        var result = (PrimitiveType)read.Byte();
+        byte check = read.Byte();
+        if (check > 1) throw new InvalidDataException("Noncanonical BLOCK check flag.");
+        return new(inputs is null ? null : Array.AsReadOnly(inputs), result, check == 1);
+    }
+
+    private ref struct Reader(ReadOnlySpan<byte> bytes)
+    {
+        private ReadOnlySpan<byte> remaining = bytes;
+        internal bool End => remaining.IsEmpty;
+        private ReadOnlySpan<byte> Take(int count)
+        {
+            if (count < 0 || count > remaining.Length)
+                throw new InvalidDataException("Truncated typed executable payload.");
+            var value = remaining[..count];
+            remaining = remaining[count..];
+            return value;
+        }
+        internal byte Byte() => Take(1)[0];
+        internal int I32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
+        internal uint U32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
+        internal ulong U64() => BinaryPrimitives.ReadUInt64LittleEndian(Take(8));
+        internal PortableEntityTypeEntry Type() => PortableEntityTypeEntry.Decode(Take(PortableEntityTypeEntry.EncodedSize));
+        internal int? Optional()
+        {
+            int value = I32();
+            if (value < -1) throw new InvalidDataException("Invalid optional typed index.");
+            return value == -1 ? null : value;
+        }
+        internal int Count(int max, int minBytes)
+        {
+            int value = I32();
+            if (value < 0 || value > max || (long)value * minBytes > remaining.Length)
+                throw new InvalidDataException("Invalid typed executable count.");
+            return value;
+        }
+    }
+}

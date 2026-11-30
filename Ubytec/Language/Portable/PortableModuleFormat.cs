@@ -45,7 +45,10 @@ public enum PortableModuleSectionKind : ushort
     IndexedCallableSlots = 0x0019,
 
     /// <summary>Critical registry and extension package link bindings.</summary>
-    IndexedExtensionBindings = 0x001A
+    IndexedExtensionBindings = 0x001A,
+
+    /// <summary>Critical closed typed-designation executable candidate, version 1.</summary>
+    TypedDesignationExecutable = 0x001B
 }
 
 /// <summary>Section behavior flags in Portable Module Format v0.</summary>
@@ -253,7 +256,12 @@ public static class PortableModuleFormat
             throw new InvalidDataException("Semantic AST section must be critical.");
 
         var image = new PortableModuleImage(major, minor, sections);
-        IndexedExecutableFormat.Verify(image);
+        if (image.GetSection(PortableModuleSectionKind.TypedDesignationExecutable) is not null)
+        {
+            if (sections.Count != 2)
+                throw new InvalidDataException("Typed designation executable cannot coexist with other profiles or manifests.");
+        }
+        else IndexedExecutableFormat.Verify(image);
         return image;
     }
 
@@ -317,6 +325,12 @@ public static class PortableModuleFormat
                 if (!critical)
                     throw new InvalidDataException("Capability manifest section must be critical.");
                 VerifyCapabilityManifest(payload);
+                break;
+
+            case PortableModuleSectionKind.TypedDesignationExecutable:
+                if (flags != PortableModuleSectionFlags.Critical)
+                    throw new InvalidDataException("Typed designation executable must be critical.");
+                _ = PortableTypedBinary.DecodePayload(payload);
                 break;
 
             case PortableModuleSectionKind.IndexedExtensionBindings:

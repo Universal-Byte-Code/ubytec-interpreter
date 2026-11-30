@@ -206,6 +206,14 @@ public static class PortableBinaryVerifier
         if ((ast.Flags & PortableModuleSectionFlags.Critical) == 0)
             throw new InvalidDataException("Semantic AST section must be critical.");
 
+        if (sections.Any(s => s.Kind == (ushort)PortableModuleSectionKind.TypedDesignationExecutable))
+        {
+            if (sections.Count != 2 || requiredProfile is not null || probe is not null)
+                throw new InvalidDataException("Typed designation executable requires its own execution admission.");
+            // Container verification is supported; executable occurrence
+            // admission remains exclusive to the indexed scalar profiles.
+            return;
+        }
         VerifyIndexedExecutable(bytes, sections, requiredProfile, probe);
         if (probe is not null)
         {
@@ -242,6 +250,12 @@ public static class PortableBinaryVerifier
                 if (!critical)
                     throw new InvalidDataException("Capability manifest section must be critical.");
                 VerifyCapabilityManifest(payload);
+                break;
+
+            case PortableModuleSectionKind.TypedDesignationExecutable:
+                if (flags != PortableModuleSectionFlags.Critical)
+                    throw new InvalidDataException("Typed designation executable must be critical.");
+                _ = PortableTypedBinary.DecodePayload(payload);
                 break;
 
             case PortableModuleSectionKind.IndexedExtensionBindings:
