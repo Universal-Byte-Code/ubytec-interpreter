@@ -1,0 +1,71 @@
+using Ubytec.Language.Portable;
+using Ubytec.Language.Syntax.TypeSystem;
+using Xunit;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+using Op = Ubytec.Language.Portable.PortableTypedOperation;
+
+namespace Ubytec.Tests;
+
+public sealed class PortableTypedFlowTests
+{
+    private static PortableEntityTypeEntry I(int depth = 0) => new(PrimitiveType.Int64, TypeModifiers.None, depth);
+    private static PortableEntityTypeEntry B() => new(PrimitiveType.Bool, TypeModifiers.None, 0);
+    private static PortableTypedFunction Function(PortableTypedInstruction[] code) => new([I(), I(1)], 0, I(), code);
+    private static IReadOnlyDictionary<int, IReadOnlyList<EntityType>> Verify(params PortableTypedInstruction[] code) =>
+        PortableTypedFlow.Verify([Function(code)], 0);
+
+    [Fact]
+    public void DesignationDiamondJoinsBeforeRecursiveEvaluation()
+    {
+        var evidence = Verify(new(Op.Push, LiteralType: B()), new(Op.BranchFalse, 4),
+            new(Op.Designate, 0), new(Op.Jump, 6),
+            new(Op.Designate, 1), new(Op.Evaluate),
+            new(Op.Evaluate), new(Op.Return));
+        Assert.Equal(I(1).ToEntityType(), Assert.Single(evidence[6]));
+        Assert.Equal(I().ToEntityType(), Assert.Single(evidence[7]));
+    }
+
+    [Fact]
+    public void EqualDepthCannotHideDifferentTypesAtJoin()
+    {
+        Assert.Throws<InvalidDataException>(() => Verify(new(Op.Push, LiteralType: B()), new(Op.BranchFalse, 4),
+            new(Op.Designate, 0), new(Op.Jump, 5), new(Op.Push, LiteralType: I()),
+            new(Op.Trap)));
+    }
+
+    [Fact]
+    public void LoopsReachFixedPointAndRejectTypeChangingBackEdges()
+    {
+        var evidence = Verify(new(Op.Designate, 0), new(Op.Push, LiteralType: B()),
+            new(Op.BranchFalse, 4), new(Op.Jump, 1), new(Op.Evaluate), new(Op.Return));
+        Assert.Equal(I(1).ToEntityType(), Assert.Single(evidence[1]));
+        Assert.Throws<InvalidDataException>(() => Verify(new(Op.Designate, 0),
+            new(Op.Evaluate), new(Op.Jump, 1)));
+    }
+
+    [Fact]
+    public void CallsAndStorePreserveExactDesignationType()
+    {
+        var callee = new PortableTypedFunction([I(1)], 1, I(1),
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]);
+        var caller = Function([new(Op.Designate, 1), new(Op.Designate, 0), new(Op.Call, 1),
+            new(Op.Store), new(Op.Designate, 1), new(Op.Evaluate), new(Op.Evaluate), new(Op.Return)]);
+        var evidence = PortableTypedFlow.Verify([caller, callee], 0);
+        Assert.Equal(I(1).ToEntityType(), evidence[3][1]);
+        PortableTypedFlow.Verify([caller, callee], 1);
+        Assert.Throws<InvalidDataException>(() => PortableTypedFlow.Verify(
+            [caller with { Code = [new(Op.Push, LiteralType: I()), new(Op.Call, 1), new(Op.Trap)] }, callee], 0));
+    }
+
+    [Fact]
+    public void ScalarForgeryPredicateAndReturnMismatchFail()
+    {
+        Assert.Throws<InvalidDataException>(() => Verify(new(Op.Push, LiteralType: I(1)), new(Op.Trap)));
+        Assert.Throws<InvalidDataException>(() => Verify(new(Op.Designate, 0), new(Op.Scalar, Opcode: 0x25), new(Op.Return)));
+        Assert.Throws<InvalidDataException>(() => Verify(new(Op.Designate, 0), new(Op.BranchFalse, 2), new(Op.Trap)));
+        Assert.Throws<InvalidDataException>(() => Verify(new(Op.Designate, 0), new(Op.Return)));
+        Assert.Throws<InvalidDataException>(() => Verify(new(Op.Push, LiteralType: I()), new(Op.Evaluate), new(Op.Return)));
+        Assert.Throws<InvalidDataException>(() => Verify(new(Op.Nop)));
+        Assert.Throws<InvalidDataException>(() => Verify(new(Op.Trap), new(Op.Jump, 99)));
+    }
+}

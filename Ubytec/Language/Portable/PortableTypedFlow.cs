@@ -1,0 +1,183 @@
+using Ubytec.Language.Operations;
+using Ubytec.Language.Syntax.TypeSystem;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+
+namespace Ubytec.Language.Portable;
+
+// Normalized candidate instruction vocabulary, NOT assigned wire opcodes.
+// Lowering must supply the admitted declaration indices and explicit literal
+// types. Untyped legacy PUSH cells are not sufficient evidence of a type.
+internal enum PortableTypedOperation
+{
+    Nop, Push, Designate, Evaluate, Store, Initialize, Stack, Scalar,
+    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap
+}
+internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
+    int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null);
+
+internal sealed record PortableTypedFunction(
+    IReadOnlyList<PortableEntityTypeEntry> Bindings, int ArgumentCount,
+    PortableEntityTypeEntry Result, IReadOnlyList<PortableTypedInstruction> Code);
+
+// Type evidence only. In particular a designator type does not attest its
+// referent's lifetime, initialization, provenance, or read/write authority.
+internal static class PortableTypedFlow
+{
+    internal const int MaxInstructions = 100_000;
+    internal const int MaxEvidenceCells = 1_000_000;
+
+    internal static IReadOnlyDictionary<int, IReadOnlyList<EntityType>> Verify(
+        IReadOnlyList<PortableTypedFunction> functions, int functionIndex,
+        int maxStack = 4096)
+    {
+        if (functionIndex < 0 || functionIndex >= functions.Count || maxStack is < 1 or > 4096)
+            throw new InvalidDataException("Invalid typed flow admission parameters.");
+        var function = functions[functionIndex];
+        if (function.ArgumentCount < 0 || function.ArgumentCount > function.Bindings.Count ||
+            function.Bindings.Count > MaxEvidenceCells ||
+            function.Code.Count is < 1 or > MaxInstructions)
+            throw new InvalidDataException("Invalid typed function extent.");
+        var bindings = function.Bindings.Select(x => x.ToEntityType()).ToArray();
+        EntityType? result = Result(function.Result);
+        var states = new Dictionary<int, IReadOnlyList<EntityType>>();
+        var frontier = new Queue<int>();
+        int evidenceCells = 0;
+
+        // Canonical instruction shape is checked even for unreachable code.
+        for (int pc = 0; pc < function.Code.Count; pc++)
+        {
+            var ins = function.Code[pc];
+            if (!Enum.IsDefined(ins.Operation) ||
+                (ins.Operation == PortableTypedOperation.Push) != (ins.LiteralType is not null) ||
+                ins.Operation is not (PortableTypedOperation.Stack or PortableTypedOperation.Scalar) && ins.Opcode != 0 ||
+                ins.Operation is not (PortableTypedOperation.Designate or PortableTypedOperation.Initialize or
+                    PortableTypedOperation.Stack or PortableTypedOperation.Call or
+                    PortableTypedOperation.BranchFalse or PortableTypedOperation.Jump) && ins.Argument != 0)
+                throw new InvalidDataException("Noncanonical typed instruction.");
+            switch (ins.Operation)
+            {
+                case PortableTypedOperation.Push:
+                    if (!ins.LiteralType!.IsScalarCell)
+                        throw new InvalidDataException("Only ordinary scalar literals are admitted.");
+                    break;
+                case PortableTypedOperation.Designate:
+                case PortableTypedOperation.Initialize:
+                    if ((uint)ins.Argument >= (uint)bindings.Length ||
+                        ins.Operation == PortableTypedOperation.Initialize && ins.Argument < function.ArgumentCount)
+                        throw new InvalidDataException("Invalid typed binding index.");
+                    break;
+                case PortableTypedOperation.Call:
+                    if ((uint)ins.Argument >= (uint)functions.Count)
+                        throw new InvalidDataException("Invalid typed call target.");
+                    break;
+                case PortableTypedOperation.BranchFalse:
+                case PortableTypedOperation.Jump:
+                    if ((uint)ins.Argument >= (uint)function.Code.Count)
+                        throw new InvalidDataException("Invalid typed control target.");
+                    break;
+                case PortableTypedOperation.Stack:
+                    if (!CoreInstruction.IsStack(ins.Opcode) || ins.Argument < 0 ||
+                        (ins.Opcode is not (0x18 or 0x1D or 0x1E) && ins.Argument != 0))
+                        throw new InvalidDataException("Invalid typed stack operation.");
+                    break;
+                case PortableTypedOperation.Scalar:
+                    if (!RuntimeCellOperand.IsScalar(ins.Opcode))
+                        throw new InvalidDataException("Invalid typed scalar opcode.");
+                    break;
+            }
+        }
+
+        void Reach(int pc, List<EntityType> stack)
+        {
+            if ((uint)pc >= (uint)function.Code.Count)
+                throw new InvalidDataException("Reachable typed function fallthrough.");
+            if (stack.Count > maxStack)
+                throw new InvalidDataException("Typed evaluation stack limit.");
+            if (states.TryGetValue(pc, out var prior))
+            {
+                RuntimeOperandTypes.RequireJoin(prior, stack);
+                return;
+            }
+            if (stack.Count > MaxEvidenceCells - evidenceCells)
+                throw new InvalidDataException("Typed flow evidence limit.");
+            evidenceCells += stack.Count;
+            states.Add(pc, Array.AsReadOnly(stack.ToArray()));
+            frontier.Enqueue(pc);
+        }
+
+        Reach(0, []);
+        while (frontier.TryDequeue(out int pc))
+        {
+            var stack = states[pc].ToList();
+            var ins = function.Code[pc];
+            EntityType Pop()
+            {
+                if (stack.Count == 0) throw new InvalidDataException("Typed stack underflow.");
+                var value = stack[^1];
+                stack.RemoveAt(stack.Count - 1);
+                return value;
+            }
+            switch (ins.Operation)
+            {
+                case PortableTypedOperation.Nop: break;
+                case PortableTypedOperation.Push:
+                    stack.Add(ins.LiteralType!.ToEntityType()); break;
+                case PortableTypedOperation.Designate:
+                    stack.Add(RuntimeOperandTypes.Designate(bindings[ins.Argument])); break;
+                case PortableTypedOperation.Evaluate:
+                    stack.Add(RuntimeOperandTypes.Evaluate(Pop())); break;
+                case PortableTypedOperation.Store:
+                {
+                    var value = Pop();
+                    var destination = RuntimeOperandTypes.Evaluate(Pop());
+                    RuntimeOperandTypes.RequireAssignable(destination, value);
+                    break;
+                }
+                case PortableTypedOperation.Initialize:
+                    RuntimeOperandTypes.RequireAssignable(bindings[ins.Argument], Pop());
+                    break;
+                case PortableTypedOperation.Stack:
+                    RuntimeOperandTypes.ApplyStack(stack, ins.Opcode, ins.Argument, limit: maxStack);
+                    break;
+                case PortableTypedOperation.Scalar:
+                    RuntimeOperandTypes.ApplyScalar(stack, ins.Opcode); break;
+                case PortableTypedOperation.IdentityEqual:
+                case PortableTypedOperation.IdentityNotEqual:
+                    if (Pop() is not EntityType.Designation || Pop() is not EntityType.Designation)
+                        throw new InvalidDataException("Identity comparison requires two designations.");
+                    stack.Add(EntityType.Of(PrimitiveType.Bool));
+                    break;
+                case PortableTypedOperation.Call:
+                {
+                    var target = functions[ins.Argument];
+                    if (target.ArgumentCount < 0 || target.ArgumentCount > target.Bindings.Count ||
+                        target.ArgumentCount > stack.Count)
+                        throw new InvalidDataException("Invalid typed call signature or argument count.");
+                    for (int i = target.ArgumentCount - 1; i >= 0; i--)
+                        RuntimeOperandTypes.RequireAssignable(target.Bindings[i].ToEntityType(), Pop());
+                    if (Result(target.Result) is { } returned) stack.Add(returned);
+                    break;
+                }
+                case PortableTypedOperation.BranchFalse:
+                    RuntimeOperandTypes.RequirePredicate(Pop());
+                    Reach(ins.Argument, stack);
+                    break;
+                case PortableTypedOperation.Jump:
+                    Reach(ins.Argument, stack);
+                    continue;
+                case PortableTypedOperation.Return:
+                    if (result is not null) RuntimeOperandTypes.RequireAssignable(result, Pop());
+                    if (stack.Count != 0) throw new InvalidDataException("Unbalanced typed return.");
+                    continue;
+                case PortableTypedOperation.Trap:
+                    continue;
+                default: throw new InvalidDataException("Unsupported typed operation.");
+            }
+            Reach(pc + 1, stack);
+        }
+        return new System.Collections.ObjectModel.ReadOnlyDictionary<int, IReadOnlyList<EntityType>>(states);
+    }
+
+    private static EntityType? Result(PortableEntityTypeEntry type) =>
+        type.Primitive == PrimitiveType.Void ? null : type.ToEntityType();
+}
