@@ -1,6 +1,3 @@
-using System.Security.Cryptography;
-using System.Text.Json;
-
 namespace Ubytec.Language.Portable;
 
 /// <summary>Trusted-host, in-process replay evidence, not an invocation grant or
@@ -23,9 +20,7 @@ public sealed class ConfidentialReplayReceipt
     {
         // The coordinator snapshot intentionally normalizes session-local identities.
         // This encoding is version-local reference evidence, not a portable wire ABI.
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new { Snapshot = snapshot, Result = result });
-        try { return SHA256.HashData(bytes); }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
+        return ConfidentialReplayHash.Single(snapshot, result);
     }
 }
 
@@ -50,14 +45,7 @@ public sealed class ConfidentialBatchReplayReceipt
     internal static byte[] Digest(PortableTemporalSnapshot? snapshot,
         IReadOnlyList<ConfidentialInvocationResult> results)
     {
-        byte[] bytes = JsonSerializer.SerializeToUtf8Bytes(new
-        {
-            Domain = "UBYTEC-CONFIDENTIAL-BATCH-OUTCOME-V0",
-            Snapshot = snapshot,
-            Results = results.ToArray()
-        });
-        try { return SHA256.HashData(bytes); }
-        finally { CryptographicOperations.ZeroMemory(bytes); }
+        return ConfidentialReplayHash.Batch(snapshot, results);
     }
 }
 

@@ -23,6 +23,43 @@ public sealed class PortableTemporalScalarReferenceTests
     }
 
     [Fact]
+    public void StreamingReplayDigestMatchesPreviousCanonicalBytesAcrossProtectionModes()
+    {
+        using var outcome = PortableTemporalScalarReference.RunCore(Image("push 42\nreturn"),
+            [0, 0], 1, 1000, 1000, true, 32, 8, PortableExecutionProfile.DirectOnly, null,
+            isSecretFunction: _ => true);
+        var result = new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42);
+        ConfidentialInvocationResult[] batch = [result, new(ConfidentialInvocationStatus.Trapped, null)];
+        using var history = new PortableProtectedSequence<string>();
+        for (int i = 0; i < 257; i++)
+            history.Add(i + ": \"quoted\" ñ\n" + new string('x', i == 128 ? 65536 : 17), i % 2 == 0);
+        history.Seal();
+        var expanded = outcome.SemanticState with { Trace = history };
+        foreach (var snapshot in new PortableTemporalSnapshot?[] { null, outcome.SemanticState, expanded })
+        {
+            byte[] single = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { Snapshot = snapshot, Result = result });
+            byte[] multiple = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
+            {
+                Domain = "UBYTEC-CONFIDENTIAL-BATCH-OUTCOME-V0",
+                Snapshot = snapshot,
+                Results = batch
+            });
+            try
+            {
+                Assert.Equal(System.Security.Cryptography.SHA256.HashData(single), ConfidentialReplayReceipt.Digest(snapshot, result));
+                Assert.Equal(System.Security.Cryptography.SHA256.HashData(multiple), ConfidentialBatchReplayReceipt.Digest(snapshot, batch));
+            }
+            finally
+            {
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(single);
+                System.Security.Cryptography.CryptographicOperations.ZeroMemory(multiple);
+            }
+        }
+        Assert.NotEqual(ConfidentialReplayReceipt.Digest(outcome.SemanticState, result),
+            ConfidentialReplayReceipt.Digest(expanded, result));
+    }
+
+    [Fact]
     public void ProtectedHistorySerializesLogicalValuesAndRetiresSecretReads()
     {
         using var first = new PortableProtectedSequence<string>();
@@ -116,11 +153,11 @@ public sealed class PortableTemporalScalarReferenceTests
         using var cipher = new System.Security.Cryptography.AesGcm(new byte[32], 16);
         var encrypted = PortableEncryptedEventPayload.Seal(cipher, secret, order, 1);
         Assert.Equal(secret, encrypted.Open(cipher, order));
-        Assert.Throws<System.Security.Cryptography.CryptographicException>(() =>
+        Assert.Throws<System.Security.Cryptography.AuthenticationTagMismatchException>(() =>
             encrypted.Open(cipher, order with { LogicalTime = order.LogicalTime + 1 }));
         var corrupt = encrypted with { Ciphertext = encrypted.Ciphertext.ToArray() };
         corrupt.Ciphertext[0] ^= 1;
-        Assert.Throws<System.Security.Cryptography.CryptographicException>(() => corrupt.Open(cipher, order));
+        Assert.Throws<System.Security.Cryptography.AuthenticationTagMismatchException>(() => corrupt.Open(cipher, order));
         var capability = issuer.Issue([secret.Id]);
         var disclosed = capability.Read(secret.Id);
         issuer.Dispose();
