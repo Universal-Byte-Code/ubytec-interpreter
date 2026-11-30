@@ -1535,10 +1535,24 @@ public sealed class PortableSourceNominalContractsTests
         var bypass = bank.Enter(child.Function);
         Assert.Throws<InvalidDataException>(() => bank.Require(bypass, child.Pc));
         bank.Close(bypass);
+        // Even a bank issued for the exact same receipt has its own
+        // live activation identities. A matching function is insufficient.
+        var otherBank = compiled.Ownership.CreateRuntimeAuthority([edge]);
+        var foreign = otherBank.Enter(parent.Function);
+        Assert.Throws<InvalidDataException>(() => bank.Require(foreign, parent.Pc));
+        Assert.Throws<InvalidDataException>(() => bank.Enter(child.Function, foreign, pc));
+        Assert.Throws<InvalidDataException>(() => bank.Close(foreign));
+        otherBank.Require(foreign, parent.Pc);
+        otherBank.Close(foreign);
+        var forged = new PortableNominalRuntimeAuthority.Activation(parent.Function, null,
+            new Dictionary<PortableNominalRuntimeAuthority.Capability, PortableNominalRuntimeAuthority.Capability>());
+        Assert.Throws<InvalidDataException>(() => bank.Require(forged, parent.Pc));
+        Assert.Throws<InvalidDataException>(() => bank.Enter(child.Function, forged, pc));
         var owner = bank.Enter(parent.Function);
         var lease = bank.Enter(child.Function, owner, pc);
         bank.Require(lease, child.Pc);
         bank.Close(owner);
+        Assert.Throws<InvalidDataException>(() => bank.Enter(child.Function, owner, pc));
         Assert.Throws<InvalidDataException>(() => bank.Require(lease, child.Pc));
         bank.Close(lease);
         Assert.True(bank.Revoke(bank.Resolve(parent.Function, "original")));

@@ -16,6 +16,9 @@ internal sealed class PortableNominalRuntimeAuthority
     private readonly Dictionary<(int Function, int Pc), HashSet<Capability>> dependencies = [];
     private readonly HashSet<Capability> revokedCapabilities = [];
     private readonly HashSet<Capability> delegated = [];
+    // Membership is identity-based and local to this bank. An activation
+    // constructed by a host or issued by another receipt/bank is not live here.
+    private readonly HashSet<Activation> liveActivations = [];
     private readonly Dictionary<(int Caller, int Pc, int Callee), Dictionary<Capability, Capability>> transfers = [];
 
     // Per-invocation residence, never part of a guest operand or a
@@ -26,7 +29,6 @@ internal sealed class PortableNominalRuntimeAuthority
         internal int Function { get; } = function;
         internal Activation? Parent { get; } = parent;
         internal IReadOnlyDictionary<Capability, Capability> Incoming { get; } = incoming;
-        internal bool Active { get; set; } = true;
     }
 
     // Opaque runtime individual. A matching name, slot, or signature is
@@ -113,25 +115,29 @@ internal sealed class PortableNominalRuntimeAuthority
     {
         lock (gate)
         {
-            if (caller is not null && !caller.Active)
+            if (caller is not null && !liveActivations.Contains(caller))
                 throw new InvalidDataException("Capability delegation requires a live caller.");
             var incoming = caller is not null &&
                 transfers.TryGetValue((caller.Function, pc, function), out var mapping) ? mapping : [];
             foreach (var parent in incoming.Values) RequireCapability(caller!, parent);
-            return new(function, caller, incoming);
+            var activation = new Activation(function, caller, incoming);
+            liveActivations.Add(activation);
+            return activation;
         }
     }
 
     internal void Close(Activation activation)
     {
-        lock (gate) activation.Active = false;
+        lock (gate)
+            if (!liveActivations.Remove(activation))
+                throw new InvalidDataException("Foreign or inactive capability activation.");
     }
 
     private void RequireCapability(Activation activation, Capability capability)
     {
         for (int depth = 0; depth < 128; depth++)
         {
-            if (!activation.Active || activation.Function != capability.Function ||
+            if (!liveActivations.Contains(activation) || activation.Function != capability.Function ||
                 revokedCapabilities.Contains(capability))
                 throw new InvalidDataException("Inactive or revoked capability delegation.");
             if (!delegated.Contains(capability)) return;
@@ -148,7 +154,7 @@ internal sealed class PortableNominalRuntimeAuthority
     {
         lock (gate)
         {
-            if (!activation.Active || revoked.Contains((activation.Function, pc)))
+            if (!liveActivations.Contains(activation) || revoked.Contains((activation.Function, pc)))
                 throw new InvalidDataException("Nominal runtime authority inactive or revoked.");
             if (dependencies.TryGetValue((activation.Function, pc), out var required))
                 foreach (var capability in required) RequireCapability(activation, capability);
