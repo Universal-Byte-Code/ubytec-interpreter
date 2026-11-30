@@ -277,7 +277,7 @@ internal static class PortableTypedRawVerifier
         {
             int aggregateCount = scan.Count(128, 24);
             int resourcesLeft = 1024, slotsLeft = 131072, contentLeft = PortableTemporalCoordinator.MaxAggregateLifetimeBytes;
-            int creatorsLeft = 16384, receiversLeft = 16384, edgesLeft = 1024;
+            int creatorsLeft = 16384, receiversLeft = 16384, aggregateEdgesLeft = 1024;
             for (int m = 0; m < aggregateCount; m++)
             {
                 int anchor = scan.I32();
@@ -303,7 +303,7 @@ internal static class PortableTypedRawVerifier
                 }
                 creatorsLeft -= AggregateGrants(ref scan, processes, true, creatorsLeft);
                 receiversLeft -= AggregateGrants(ref scan, processes, false, receiversLeft);
-                int count = scan.Count(edgesLeft, 73), previous = -1; edgesLeft -= count;
+                int count = scan.Count(aggregateEdgesLeft, 73), previous = -1; aggregateEdgesLeft -= count;
                 for (int i = 0; i < count; i++)
                 {
                     int source = scan.I32(), destination = scan.I32();
