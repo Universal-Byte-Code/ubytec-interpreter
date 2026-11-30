@@ -21,8 +21,10 @@ namespace Ubytec.Language.Operations;
 /// </summary>
 internal sealed partial class ManagedReferenceProgram
 {
+    private sealed record CapabilityDeclaration(PortableNominalCapabilityKind Kind, EntityType Subject);
     private sealed record Plan(string Name, FrameBindingLayout.Binding[] Bindings,
-        IOpCode[] Body, ManagedControlFlow Flow, RuntimeFunctionPlan<SourceOperands, EntityType, EntityType?> Runtime);
+        IOpCode[] Body, ManagedControlFlow Flow, RuntimeFunctionPlan<SourceOperands, EntityType, EntityType?> Runtime,
+        IReadOnlyDictionary<string, CapabilityDeclaration> Capabilities);
 
     // Constructor plans live in an internal namespace that cannot be
     // spelled as a source identifier or ordinary CALL target.
@@ -90,7 +92,7 @@ internal sealed partial class ManagedReferenceProgram
             var runtime = new RuntimeFunctionPlan<SourceOperands, EntityType, EntityType?>(
                 checked((uint)plans.Count), instructions, contents, function.Arguments.Length,
                 program.ResultType(function.ReturnType), lexical);
-            var plan = new Plan(name, bindings, body, flow, runtime);
+            var plan = new Plan(name, bindings, body, flow, runtime, program.DeclaredCapabilities(body));
             if (!plans.TryAdd(name, plan))
                 throw Invalid($"Duplicate function '{name}'.");
         }
@@ -326,20 +328,61 @@ internal sealed partial class ManagedReferenceProgram
     private sealed record DynamicMemberOperation(PortableAggregateContract Contract,
         EntityType.Designation Result, IReadOnlyList<DynamicMemberCase> Cases);
 
-    private EntityType ResolveMemberContentType(ScalarExpressionFragment operand)
+    private IReadOnlyDictionary<string, CapabilityDeclaration> DeclaredCapabilities(IOpCode[] body)
+    {
+        var declarations = new Dictionary<string, CapabilityDeclaration>(StringComparer.Ordinal);
+        bool inPrelude = true;
+        foreach (var instruction in body)
+        {
+            if (instruction is not StackOperations.POP { Expression: { Operator: "capability-declaration" } declaration })
+            {
+                inPrelude = false;
+                continue;
+            }
+            if (nominal is null || !inPrelude || declaration.Value is not { Length: > 0 } name ||
+                declaration.Operands.Length != 2 ||
+                declaration.Operands[0] is not { Operator: "capability-kind", Operands.Length: 0 } kind)
+                throw Invalid("Capability declarations require the nominal function prelude.");
+            var operation = kind.Value switch
+            {
+                "loan" => PortableNominalCapabilityKind.Loan,
+                "expose" => PortableNominalCapabilityKind.Exposure,
+                _ => throw Invalid("Unknown capability declaration operation.")
+            };
+            var subject = new EntityType.Designation(ResolveStaticContentType(declaration.Operands[1]));
+            if (!declarations.TryAdd(name, new(operation, subject)))
+                throw Invalid("Duplicate capability declaration.");
+        }
+        return declarations;
+    }
+
+    private static void RequireDeclaredCapability(Plan plan, ScalarExpressionFragment application,
+        PortableNominalCapabilityKind kind, EntityType subject)
+    {
+        // Existing implicit host request spelling remains available for
+        // functions with no explicit declaration prelude. Opting in is
+        // strict for all authority applications in the function.
+        if (plan.Capabilities.Count == 0) return;
+        string name = application.Operands[1].Value!;
+        if (!plan.Capabilities.TryGetValue(name, out var declaration) ||
+            declaration.Kind != kind || declaration.Subject != subject)
+            throw Invalid("Capability use does not match an explicit scoped declaration.");
+    }
+
+    private EntityType ResolveStaticContentType(ScalarExpressionFragment operand)
     {
         if (operand is not { Operator: "symbol", Value: { } spelling, Operands.Length: 0 } ||
             !spelling.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
-            throw Invalid("MEMBER type filter must be a static scalar or nominal type spelling.");
+            throw Invalid("Expected a static scalar or nominal content type spelling.");
         string name = spelling[2..];
         if (System.Enum.TryParse<PrimitiveType>(name, true, out var primitive) && System.Enum.IsDefined(primitive))
         {
             if (!FunctionCode.IsCellType(new UType(primitive)))
-                throw Invalid("MEMBER type filter requires an admitted scalar type.");
+                throw Invalid("Expected an admitted scalar content type.");
             return EntityType.Of(primitive);
         }
         var declaration = nominal?.Catalog.Declarations.SingleOrDefault(d => d.DisplayName == name)
-            ?? throw Invalid("Unknown nominal MEMBER type filter.");
+            ?? throw Invalid("Unknown nominal content type.");
         return new EntityType.Aggregate(nominal!.ByDeclaration[declaration.Identity.DeclarationId].Fingerprint);
     }
 
@@ -356,7 +399,7 @@ internal sealed partial class ManagedReferenceProgram
         try { RuntimeOperandTypes.RequireIndex(infer(node.Operands[1])); }
         catch (InvalidDataException error) { throw Invalid(error.Message); }
         var cases = new List<DynamicMemberCase>();
-        EntityType? expected = node.Operands.Length == 3 ? ResolveMemberContentType(node.Operands[2]) : null;
+        EntityType? expected = node.Operands.Length == 3 ? ResolveStaticContentType(node.Operands[2]) : null;
         EntityType? result = expected;
         foreach (var member in contract.DirectMembers())
         {
@@ -554,6 +597,7 @@ internal sealed partial class ManagedReferenceProgram
         {
             VAR declaration => Site(new(CoreInstructionKind.Initialize, BindingIndex(bindings, declaration.Variable.Name)),
                 declaration.Expression, declaration.Expression is null ? Initial(contents, BindingIndex(bindings, declaration.Variable.Name), declaration) : null),
+            StackOperations.POP { Expression.Operator: "capability-declaration" } => Site(new(CoreInstructionKind.Nop)),
             StackOperations.POP { Expression: { } expr } => Site(new(CoreInstructionKind.Discard), expr),
             StackOperations.PUSH { Expression: { } expr } => Site(new(CoreInstructionKind.Push), expr),
             // Raw byte lists have no source type. Single literal provenance
@@ -700,6 +744,8 @@ internal sealed partial class ManagedReferenceProgram
                         _ = Initial(plan.Runtime.Bindings, index, declaration);
                     break;
                 }
+                case StackOperations.POP { Expression.Operator: "capability-declaration" }:
+                    break;
                 case StackOperations.POP { Expression: { Operator: "method-call" } methodCall }:
                     _ = InstanceMethod(methodCall, types.Infer);
                     break;

@@ -359,7 +359,7 @@ internal static class ScalarExpressions
         {
             if (node.Operator is "new" or "construct" or "method-call" or "this")
                 throw Invalid("Nominal construction requires an admitted aggregate execution profile.");
-            if (node.Operator is "declassify" or "authority-apply" or "authority" or "lend")
+            if (node.Operator is "declassify" or "authority-apply" or "authority" or "lend" or "capability-declaration" or "capability-kind")
                 throw Invalid("Authority expressions require a capability-aware execution profile.");
             foreach (var child in node.Operands) RequireScalarOnly(child);
         }

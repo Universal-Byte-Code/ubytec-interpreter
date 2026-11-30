@@ -1421,4 +1421,66 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Equal(36L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
             compiled.Ownership, runtimeAuthority: another).Value!.Value.Bits);
     }
+
+    [Fact]
+    public void ExplicitCapabilityDeclarationsAreTypedScopedAndDoNotCreateAuthority()
+    {
+        const string source = """
+            module (name:"declared-capability",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                class Counter
+                {
+                    private field t_int64 Value
+                    public func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n)
+                    }
+                    public func Read() -> t_int64
+                    {
+                        capability observeCapability loan t_int64
+                        return Observe(this.Value<observeCapability>)
+                    }
+                    public func GetDesignation() -> t_int64&
+                    {
+                        capability exposeCapability expose t_int64
+                        return this.Value<exposeCapability>
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter c = new Counter(12)
+                    t_int64& alias = c.GetDesignation()
+                    @alias = 73
+                    return c.Read()
+                }
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(source, "origin"));
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read, authorizeReturn: _ => [0]);
+        Assert.Equal(73L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(73L, temporal.Results[0].Value!.Value.Bits);
+        foreach (var invalid in new[]
+        {
+            source.Replace("observeCapability loan t_int64", "observeCapability expose t_int64"),
+            source.Replace("observeCapability loan t_int64", "observeCapability loan t_bool"),
+            source.Replace("observeCapability loan t_int64", "otherCapability loan t_int64"),
+            source.Replace("capability observeCapability loan t_int64",
+                "capability observeCapability loan t_int64\n                        capability observeCapability loan t_int64"),
+            source.Replace("capability observeCapability loan t_int64",
+                "t_int64 n = 0\n                        capability observeCapability loan t_int64"),
+            source.Replace("exposeCapability expose t_int64", "exposeCapability loan t_int64")
+        })
+            Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+                PortableTypedSourceContracts.CompileNominalOwned(invalid, "origin",
+                    authorizeLoan: _ => PortableLoanAccess.Read, authorizeReturn: _ => [0]));
+    }
 }

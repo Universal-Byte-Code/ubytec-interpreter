@@ -107,6 +107,22 @@ namespace Ubytec.Language.AST
                 string statementKeyword = resolved && !opcodeId.IsCore
                     ? string.Empty : currToken.Source.ToLowerInvariant();
                 var tail = currLine.Skip(1).ToArray();
+                if (statementKeyword == "capability")
+                {
+                    if (tail.Length != 3 ||
+                        !System.Text.RegularExpressions.Regex.IsMatch(tail[0].Source, @"\A[A-Za-z_][A-Za-z0-9_]{0,62}\z") ||
+                        tail[1].Source is not ("loan" or "expose") ||
+                        !System.Text.RegularExpressions.Regex.IsMatch(tail[2].Source, @"\At_[A-Za-z0-9_]+\z"))
+                        throw new SyntaxException(0xBAD08C, "Expected capability name loan|expose t_Content.");
+                    // Source declaration marker, not a stack POP. Only the
+                    // owned nominal lowering admits this AST category.
+                    opCodes.Add(new POP { Expression = new ScalarExpressionFragment("capability-declaration",
+                        tail[0].Source, [
+                            new ScalarExpressionFragment("capability-kind", tail[1].Source, []) { Tokens = [tail[1]] },
+                            new ScalarExpressionFragment("symbol", tail[2].Source, []) { Tokens = [tail[2]] }
+                        ]) { Tokens = [.. currLine] } });
+                    continue;
+                }
                 bool richPush = statementKeyword == "push" && (ScalarExpressions.RequiresExpression(tail) ||
                     tail.Length == 1 && (ScalarLiterals.IsBoolean(tail[0].Source) || ScalarLiterals.IsCharacter(tail[0].Source)));
                 if (richPush)

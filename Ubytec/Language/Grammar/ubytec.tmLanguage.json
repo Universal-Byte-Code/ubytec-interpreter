@@ -210,7 +210,7 @@
             "patterns": [
                 {
                     "name": "keyword.control.declaration.ubytec",
-                    "match": "\\b(?i)(?:namespace|using|new|construct|lend|is|as|this|base)\\b"
+                    "match": "\\b(?i)(?:namespace|using|new|construct|lend|capability|expose|loan|is|as|this|base)\\b"
                 },
                 {
                     "name": "keyword.control.ubytec",

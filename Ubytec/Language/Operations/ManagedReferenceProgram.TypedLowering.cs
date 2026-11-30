@@ -154,6 +154,8 @@ internal sealed partial class ManagedReferenceProgram
     private PortableTypedFunction LowerTypedFunction(Plan plan, List<PortableNominalLoanRequest>? loanRequests,
         List<PortableNominalReturnRequest>? returnRequests)
     {
+        if (plan.Capabilities.Count != 0 && (loanRequests is null || returnRequests is null))
+            throw Invalid("Explicit capability declarations require owned nominal admission.");
         var code = new List<PortableTypedInstruction>();
         var paths = new List<IReadOnlyList<int>>();
         var starts = new int[plan.Body.Length + 1];
@@ -208,6 +210,7 @@ internal sealed partial class ManagedReferenceProgram
                     if (loanRequests is null)
                         throw Invalid("LEND requires explicit host loan admission.");
                     var subject = LoanSubject(argument, Types(plan, pc).Infer);
+                    RequireDeclaredCapability(plan, argument, PortableNominalCapabilityKind.Loan, subject);
                     requests.Add((i + argumentOffset, argument.Operands[1].Value!, subject));
                     Expression(argument.Operands[0]);
                 }
@@ -505,6 +508,7 @@ internal sealed partial class ManagedReferenceProgram
                             plan.Runtime.Result is not EntityType.Designation)
                             throw Invalid("Return authority requires the owned designation return profile.");
                         var subject = LoanSubject(expression, Types(plan, pc).Infer);
+                        RequireDeclaredCapability(plan, expression, PortableNominalCapabilityKind.Exposure, subject);
                         Expression(expression.Operands[0]);
                         int returnSite = Emit(Op.Return);
                         returnRequests.Add(new(checked((int)plan.Runtime.FunctionIndex), returnSite,
