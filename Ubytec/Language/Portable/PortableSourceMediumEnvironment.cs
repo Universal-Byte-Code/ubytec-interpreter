@@ -20,11 +20,13 @@ internal sealed class PortableSourceMediumEnvironment
         {
             if (!namespaces.Add(medium.Name))
                 throw new InvalidDataException("Duplicate medium namespace.");
-            var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0)
-                .Designate(new EntityDomain.CommonMedium(EntityDomain.SourceBinder(medium.Name)));
             foreach (var resource in medium.Resources)
+            {
+                var type = new PortableEntityTypeEntry(resource.Primitive, TypeModifiers.None, 0)
+                    .Designate(new EntityDomain.CommonMedium(EntityDomain.SourceBinder(medium.Name)));
                 if (!individuals.TryAdd((medium.Name, resource.Name), new(slot++, type)))
                     throw new InvalidDataException("Duplicate shared individual declaration.");
+            }
         }
     }
 

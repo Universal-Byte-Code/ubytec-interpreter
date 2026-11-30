@@ -16,10 +16,10 @@ internal static class PortableTypedProcessSource
     internal sealed record Process(string Name, string Function);
     internal sealed record Relation(string Left, Direction Operator, string Right, PrimitiveType PayloadType,
         string? Domain = null, bool AllowCreated = false);
-    internal sealed record Resource(string Medium, string Name, ulong Initial);
+    internal sealed record Resource(string Medium, string Name, ulong Initial, PrimitiveType Primitive = PrimitiveType.UInt64);
     internal sealed record Grant(string Process, string Medium, string Resource, PortableSharedRights Rights);
-    internal sealed record Creation(string Process, string Medium, int Limit, PortableSharedRights Rights);
-    internal sealed record Resolution(string Process, string Medium, PortableSharedRights Rights);
+    internal sealed record Creation(string Process, string Medium, int Limit, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64);
+    internal sealed record Resolution(string Process, string Medium, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64);
     internal sealed record Topology(IReadOnlyList<Process> Processes, IReadOnlyList<Relation> Relations,
         IReadOnlyList<string>? Media = null, IReadOnlyList<Resource>? Resources = null, IReadOnlyList<Grant>? Grants = null,
         IReadOnlyList<Creation>? Creations = null, IReadOnlyList<Resolution>? Resolutions = null);
@@ -68,35 +68,36 @@ internal static class PortableTypedProcessSource
                     continue;
                 }
                 var resource = Regex.Match(line,
-                    $@"^\s*shared\s+({Alias})\.({Alias})\s*:\s*t_uint64\s*=\s*({ScalarLiterals.IntegerPattern})\s*$");
+                    $@"^\s*shared\s+({Alias})\.({Alias})\s*:\s*(t_[A-Za-z0-9_]+)\s*=\s*(.+?)\s*$");
                 if (resource.Success)
                 {
                     if (!mediumSet.Contains(resource.Groups[1].Value) || resources.Count >= 1024 ||
                         !resourceNames.Add((resource.Groups[1].Value, resource.Groups[2].Value)))
                         throw new InvalidDataException("Invalid or duplicate shared resource.");
-                    string literal = resource.Groups[3].Value;
-                    if (ScalarLiterals.ExplicitIntegerType(literal) is not PrimitiveType.UInt64)
-                        throw new InvalidDataException("Shared initial value requires an explicit unsigned literal.");
-                    resources.Add(new(resource.Groups[1].Value, resource.Groups[2].Value, unchecked((ulong)ScalarLiterals.Cell(literal))));
+                    var resourceType = ParsePrimitive(resource.Groups[3].Value);
+                    string literal = resource.Groups[4].Value;
+                    resources.Add(new(resource.Groups[1].Value, resource.Groups[2].Value,
+                        ScalarLiterals.TypedSharedCell(literal, resourceType), resourceType));
                     continue;
                 }
                 var dynamicGrant = Regex.Match(line,
-                    $@"^\s*grant\s+({Alias})\s+({Alias})\s+(create\s+([0-9]{{1,4}})|resolve)\s+(identity|read|write|readwrite|atomic|retire)(\+retire)?\s*$");
+                    $@"^\s*grant\s+({Alias})\s+({Alias})\s+(create\s+([0-9]{{1,4}})|resolve)\s+(identity|read|write|readwrite|atomic|retire)(\+retire)?(?:\s*:\s*(t_[A-Za-z0-9_]+))?\s*$");
                 if (dynamicGrant.Success)
                 {
                     string processName = dynamicGrant.Groups[1].Value, mediumName = dynamicGrant.Groups[2].Value;
                     if (!mediumSet.Contains(mediumName)) throw new InvalidDataException("Unknown dynamic grant medium.");
                     var rights = ParseRights(dynamicGrant.Groups[5].Value, dynamicGrant.Groups[6].Success);
+                    var grantType = dynamicGrant.Groups[7].Success ? ParsePrimitive(dynamicGrant.Groups[7].Value) : PrimitiveType.UInt64;
                     if (dynamicGrant.Groups[4].Success)
                     {
                         if (creations.Count >= 16384 || !int.TryParse(dynamicGrant.Groups[4].Value, out int limit) || limit is < 1 or > 1024)
                             throw new InvalidDataException("Invalid creation quota.");
-                        creations.Add(new(processName, mediumName, limit, rights));
+                        creations.Add(new(processName, mediumName, limit, rights, grantType));
                     }
                     else
                     {
                         if (resolutions.Count >= 16384) throw new InvalidDataException("Dynamic resolution grant limit.");
-                        resolutions.Add(new(processName, mediumName, rights));
+                        resolutions.Add(new(processName, mediumName, rights, grantType));
                     }
                     continue;
                 }
@@ -121,8 +122,7 @@ internal static class PortableTypedProcessSource
                         !PortableCallableTable.IsScalarSignatureType(primitive, 0, 1, false))
                         throw new InvalidDataException("Unsupported scalar process payload type.");
                     string? domain = relation.Groups[5].Success ? relation.Groups[5].Value : null;
-                    if (domain is not null && primitive != PrimitiveType.UInt64)
-                        throw new InvalidDataException("Current common-medium referents must be UInt64.");
+                    
                     if (relation.Groups[6].Success && domain is null)
                         throw new InvalidDataException("Dynamic relation requires a designation domain.");
                     relations.Add(new(relation.Groups[1].Value, relation.Groups[2].Value switch
@@ -180,11 +180,11 @@ internal static class PortableTypedProcessSource
                 return new PortableTypedSharedGrant(Slot(g.Process), slotBase + location, location, g.Rights, binder);
             }).OrderBy(g => g.Context).ThenBy(g => g.Slot).ToArray();
             var creatorGrants = creations.Where(g => g.Medium == mediumName)
-                .Select(g => new PortableTypedCreationGrant(Slot(g.Process), binder, g.Rights, g.Limit)).ToArray();
+                .Select(g => new PortableTypedCreationGrant(Slot(g.Process), binder, g.Rights, g.Limit, g.Primitive)).ToArray();
             var resolutionGrants = resolutions.Where(g => g.Medium == mediumName)
-                .Select(g => new PortableTypedDynamicResolutionGrant(Slot(g.Process), binder, g.Rights)).ToArray();
+                .Select(g => new PortableTypedDynamicResolutionGrant(Slot(g.Process), binder, g.Rights, g.Primitive)).ToArray();
             media.Add(new(mediumName, Array.AsReadOnly(members.Select(x =>
-                new PortableTypedProcessResource(x.Name, x.Initial)).ToArray()), Array.AsReadOnly(grants),
+                new PortableTypedProcessResource(x.Name, x.Initial, x.Primitive)).ToArray()), Array.AsReadOnly(grants),
                 Array.AsReadOnly(creatorGrants), Array.AsReadOnly(resolutionGrants)));
             slotBase += members.Length;
         }
@@ -230,24 +230,33 @@ internal static class PortableTypedProcessSource
         }
         foreach (var common in media)
         {
-            string name = "retire_" + common.Name;
-            var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0)
-                .Designate(new EntityDomain.CommonMedium(EntityDomain.SourceBinder(common.Name)));
-            if (!intrinsics.TryAdd(name, new(Op.RetireDesignation, LiteralType: type)))
-                throw new InvalidDataException("Ambiguous retirement operation name.");
-            preamble.AppendLine($"import {name} from medium_intrinsic.retire (t_uint64&[{common.Name}] identity) -> t_void");
-            if (common.Creations is { Count: > 0 })
+            var types = common.Resources.Select(r => r.Primitive)
+                .Concat((common.Creations ?? []).Select(g => g.Primitive))
+                .Concat((common.DynamicResolution ?? []).Select(g => g.Primitive)).Distinct().OrderBy(t => t);
+            foreach (var primitive in types)
             {
-                string create = "create_" + common.Name;
-                if (!intrinsics.TryAdd(create, new(Op.CreateDesignation, LiteralType: type)))
-                    throw new InvalidDataException("Ambiguous creation operation name.");
-                preamble.AppendLine($"import {create} from medium_intrinsic.create (t_uint64) -> t_uint64&[{common.Name}] returns ()");
+                string suffix = common.Name + (primitive == PrimitiveType.UInt64 ? "" : "_" + TypeName(primitive)[2..]);
+                string spelling = TypeName(primitive);
+                string name = "retire_" + suffix;
+                var type = new PortableEntityTypeEntry(primitive, TypeModifiers.None, 0)
+                    .Designate(new EntityDomain.CommonMedium(EntityDomain.SourceBinder(common.Name)));
+                if (name.Length > 63 || !intrinsics.TryAdd(name, new(Op.RetireDesignation, LiteralType: type)))
+                    throw new InvalidDataException("Ambiguous retirement operation name.");
+                preamble.AppendLine($"import {name} from medium_intrinsic.retire ({spelling}&[{common.Name}] identity) -> t_void");
+                if ((common.Creations ?? []).Any(g => g.Primitive == primitive))
+                {
+                    string create = "create_" + suffix;
+                    if (create.Length > 63 || !intrinsics.TryAdd(create, new(Op.CreateDesignation, LiteralType: type)))
+                        throw new InvalidDataException("Ambiguous creation operation name.");
+                    preamble.AppendLine($"import {create} from medium_intrinsic.create ({spelling}) -> {spelling}&[{common.Name}] returns ()");
+                }
             }
         }
         int sharedSlot = 0;
         foreach (var common in media)
             for (int i = 0; i < common.Resources.Count; i++, sharedSlot++)
             {
+                if (common.Resources[i].Primitive != PrimitiveType.UInt64) continue;
                 string suffix = common.Name + "_" + common.Resources[i].Name;
                 void DeclareShared(string prefix, Op op, string parameters, string result)
                 {
@@ -296,6 +305,15 @@ internal static class PortableTypedProcessSource
         if (retire && (rights == 0 || rights == PortableSharedRights.Retire))
             throw new InvalidDataException("Redundant retirement grant.");
         return retire ? rights | PortableSharedRights.Retire : rights;
+    }
+
+    private static PrimitiveType ParsePrimitive(string spelling)
+    {
+        if (!spelling.StartsWith("t_", StringComparison.Ordinal) ||
+            !System.Enum.TryParse<PrimitiveType>(spelling[2..], true, out var primitive) ||
+            TypeName(primitive) != spelling || !PortableCallableTable.IsScalarSignatureType(primitive, 0, 1, false))
+            throw new InvalidDataException("Unsupported common-medium scalar type.");
+        return primitive;
     }
 
     private static string TypeName(PrimitiveType type) => "t_" + type.ToString().ToLowerInvariant();

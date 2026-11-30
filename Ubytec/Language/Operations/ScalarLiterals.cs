@@ -57,6 +57,35 @@ internal static class ScalarLiterals
         return value < 0 ? (long)value : unchecked((long)(ulong)value);
     }
 
+    internal static ulong TypedSharedCell(string source, PrimitiveType type)
+    {
+        if (type == PrimitiveType.Bool)
+            return IsBoolean(source) ? unchecked((ulong)Cell(source)) : throw Invalid(source);
+        if (type is PrimitiveType.Char8 or PrimitiveType.Char16)
+        {
+            char ch = CharacterValue(source);
+            if (type == PrimitiveType.Char8 && ch > byte.MaxValue) throw Invalid(source);
+            return ch;
+        }
+        var (value, _, explicitType) = Decode(source);
+        if (type == PrimitiveType.UInt64 && explicitType != PrimitiveType.UInt64 ||
+            explicitType.HasValue && explicitType.Value != type) throw Invalid(source);
+        (BigInteger min, BigInteger max) = type switch
+        {
+            PrimitiveType.SByte => (sbyte.MinValue, sbyte.MaxValue),
+            PrimitiveType.Byte => (byte.MinValue, byte.MaxValue),
+            PrimitiveType.Int16 => (short.MinValue, short.MaxValue),
+            PrimitiveType.UInt16 => (ushort.MinValue, ushort.MaxValue),
+            PrimitiveType.Int32 => (int.MinValue, int.MaxValue),
+            PrimitiveType.UInt32 => (uint.MinValue, uint.MaxValue),
+            PrimitiveType.Int64 => (long.MinValue, long.MaxValue),
+            PrimitiveType.UInt64 => (ulong.MinValue, ulong.MaxValue),
+            _ => throw Invalid(source)
+        };
+        if (value < min || value > max) throw Invalid(source);
+        return value < 0 ? unchecked((ulong)(long)value) : (ulong)value;
+    }
+
     internal static char CharacterValue(string source)
     {
         if (!IsCharacter(source)) throw Invalid(source);

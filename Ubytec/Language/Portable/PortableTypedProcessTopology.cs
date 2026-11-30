@@ -5,13 +5,14 @@ using Op = Ubytec.Language.Portable.PortableTypedOperation;
 namespace Ubytec.Language.Portable;
 
 internal sealed record PortableTypedProcessEntry(string Name, int Function);
-internal sealed record PortableTypedProcessResource(string Name, ulong Initial);
+internal sealed record PortableTypedProcessResource(string Name, ulong Initial, PrimitiveType Primitive = PrimitiveType.UInt64);
 internal sealed record PortableTypedProcessMedium(string Name, IReadOnlyList<PortableTypedProcessResource> Resources,
     IReadOnlyList<PortableTypedSharedGrant> Grants, IReadOnlyList<PortableTypedCreationGrant>? Creations = null,
     IReadOnlyList<PortableTypedDynamicResolutionGrant>? DynamicResolution = null)
 {
     internal PortableTypedCommonMedium Runtime() =>
-        new(Array.AsReadOnly(Resources.Select(r => r.Initial).ToArray()), Grants, Creations, DynamicResolution);
+        new(Array.AsReadOnly(Resources.Select(r => r.Initial).ToArray()), Grants, Creations, DynamicResolution,
+            Array.AsReadOnly(Resources.Select(r => r.Primitive).ToArray()));
 }
 
 /// <summary>Closed public scalar process topology, part of executable
@@ -44,16 +45,18 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
         }
         var media = topology.Media ?? [];
         if (media.Count > 128 || media.Select(m => m.Name).Distinct(StringComparer.Ordinal).Count() != media.Count ||
-            media.Any(m => !ValidName(m.Name) || (m.Creations ?? []).Any(g => g.Primitive != PrimitiveType.UInt64) ||
-                (m.DynamicResolution ?? []).Any(g => g.Primitive != PrimitiveType.UInt64) || m.Resources.Any(r => !ValidName(r.Name)) ||
+            media.Any(m => !ValidName(m.Name) || m.Resources.Any(r => !ValidName(r.Name)) ||
                 m.Resources.Select(r => r.Name).Distinct(StringComparer.Ordinal).Count() != m.Resources.Count))
             throw new InvalidDataException("Invalid named process media.");
         PortableTypedMediumAdmission.Verify(media.Select(m => m.Runtime()).ToArray(),
             topology.Processes.Count, topology.Pipes);
         var slots = media.SelectMany(m => m.Grants).ToDictionary(g => (g.Context, g.Slot));
-        var creators = media.SelectMany(m => m.Creations ?? []).ToDictionary(g => (g.Context, g.Binder));
-        var domains = slots.Values.Where(g => g.DomainBinder.HasValue).Select(g => (g.Context, g.DomainBinder!.Value))
-            .Concat(creators.Keys).Concat(media.SelectMany(m => m.DynamicResolution ?? []).Select(g => (g.Context, g.Binder))).ToHashSet();
+        var slotTypes = media.SelectMany(m => m.Grants.Select(g => (g.Context, g.Slot, m.Resources[g.Location].Primitive)))
+            .ToDictionary(g => (g.Context, g.Slot), g => g.Primitive);
+        var creators = media.SelectMany(m => m.Creations ?? []).ToDictionary(g => (g.Context, g.Binder, g.Primitive));
+        var domains = slots.Values.Where(g => g.DomainBinder.HasValue)
+            .Select(g => (g.Context, g.DomainBinder!.Value, slotTypes[(g.Context, g.Slot)]))
+            .Concat(creators.Keys).Concat(media.SelectMany(m => m.DynamicResolution ?? []).Select(g => (g.Context, g.Binder, g.Primitive))).ToHashSet();
         var edges = new Dictionary<(int Source, int Destination), PortableTypedPipeGrant>();
         foreach (var edge in topology.Pipes)
             if ((uint)edge.Source >= (uint)topology.Processes.Count ||
@@ -61,7 +64,7 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                 edge.Source == edge.Destination ||
                 edge.SourceBinder.HasValue != edge.DestinationBinder.HasValue ||
                 edge.SourceBinder == Guid.Empty || edge.DestinationBinder == Guid.Empty ||
-                edge.SourceBinder.HasValue && edge.PayloadType != PrimitiveType.UInt64 ||
+                
                 !PortableCallableTable.IsScalarSignatureType(edge.PayloadType, 0, 1, false) ||
                 !edges.TryAdd((edge.Source, edge.Destination), edge))
                 throw new InvalidDataException("Invalid or duplicate scalar process relation.");
@@ -85,8 +88,7 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                 if (budget < 0) throw new InvalidDataException("Process relation evidence limit.");
                 foreach (var ins in code)
                 {
-                    if (ins.Operation is (Op.CreateDesignation or Op.RetireDesignation or Op.SharedDesignate or Op.SendDesignation or Op.ReceiveDesignation) && ins.LiteralType!.Primitive != PrimitiveType.UInt64)
-                        throw new InvalidDataException("Portable v18 common-medium topology requires UInt64 referents.");
+                    
                     switch (ins.Operation)
                     {
                         case Op.Call: pending.Push(ins.Argument); break;
@@ -106,38 +108,38 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                                 Op.SharedWrite => PortableSharedRights.Write,
                                 _ => PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic
                             };
-                            if (!slots.TryGetValue((root, ins.Argument), out var grant) || (grant.Rights & required) != required)
+                            if (!slots.TryGetValue((root, ins.Argument), out var grant) || (grant.Rights & required) != required || slotTypes[(root, ins.Argument)] != PrimitiveType.UInt64)
                                 throw new InvalidDataException("Process has no declared shared resource authority.");
                             break;
                         }
                         case Op.CreateDesignation:
                             if (ins.LiteralType!.Domains!.Domain is not EntityDomain.CommonMedium createdDomain ||
-                                !creators.ContainsKey((root, createdDomain.Binder)))
+                                !creators.ContainsKey((root, createdDomain.Binder, ins.LiteralType.Primitive)))
                                 throw new InvalidDataException("Process has no declared creation authority.");
                             break;
                         case Op.RetireDesignation:
                             // Identity-specific authority is checked on the actual
                             // operand at commit, not inferred from its type.
                             if (ins.LiteralType!.Domains!.Domain is not EntityDomain.CommonMedium retiredDomain ||
-                                !domains.Contains((root, retiredDomain.Binder)))
+                                !domains.Contains((root, retiredDomain.Binder, ins.LiteralType.Primitive)))
                                 throw new InvalidDataException("Process has no declared retirement domain.");
                             break;
                         case Op.SharedDesignate:
                             if (!slots.TryGetValue((root, ins.Argument), out var designation) ||
                                 ins.LiteralType!.Domains!.Domain is not EntityDomain.CommonMedium domain ||
-                                designation.DomainBinder != domain.Binder)
+                                designation.DomainBinder != domain.Binder || slotTypes[(root, ins.Argument)] != ins.LiteralType.Primitive)
                                 throw new InvalidDataException("Process has no declared medium resolution.");
                             break;
                         case Op.SendDesignation:
                             if (!edges.TryGetValue((root, ins.Argument), out var outgoingDesignation) ||
                                 ins.LiteralType!.Domains!.Domain is not EntityDomain.CommonMedium source ||
-                                outgoingDesignation.SourceBinder != source.Binder)
+                                outgoingDesignation.SourceBinder != source.Binder || outgoingDesignation.PayloadType != ins.LiteralType.Primitive)
                                 throw new InvalidDataException("Process has no declared outgoing designation relation.");
                             break;
                         case Op.ReceiveDesignation:
                             if (!edges.TryGetValue((ins.Argument, root), out var incomingDesignation) ||
                                 ins.LiteralType!.Domains!.Domain is not EntityDomain.CommonMedium destination ||
-                                incomingDesignation.DestinationBinder != destination.Binder)
+                                incomingDesignation.DestinationBinder != destination.Binder || incomingDesignation.PayloadType != ins.LiteralType.Primitive)
                                 throw new InvalidDataException("Process has no declared incoming designation relation.");
                             break;
                     }

@@ -15,7 +15,7 @@ internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<Portable
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 18;
+    internal const uint Version = 19;
     internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
@@ -191,7 +191,7 @@ internal static class PortableTypedBinary
                 writer.Write(medium.Resources.Count);
                 foreach (var resource in medium.Resources)
                 {
-                    Name(resource.Name); writer.Write(resource.Initial); Check();
+                    Name(resource.Name); writer.Write((byte)resource.Primitive); writer.Write(resource.Initial); Check();
                 }
                 var grants = medium.Grants.OrderBy(g => g.Context).ThenBy(g => g.Slot).ToArray();
                 writer.Write(grants.Length);
@@ -203,19 +203,19 @@ internal static class PortableTypedBinary
                     if (grant.DomainBinder is Guid binder) writer.Write(binder.ToByteArray(bigEndian: true));
                     Check();
                 }
-                var creators = (medium.Creations ?? []).OrderBy(g => g.Context).ThenBy(g => g.Binder).ToArray();
+                var creators = (medium.Creations ?? []).OrderBy(g => g.Context).ThenBy(g => g.Binder).ThenBy(g => g.Primitive).ToArray();
                 writer.Write(creators.Length);
                 foreach (var grant in creators)
                 {
                     writer.Write(grant.Context); writer.Write(grant.Binder.ToByteArray(bigEndian: true));
-                    writer.Write((byte)grant.Rights); writer.Write(grant.Limit); Check();
+                    writer.Write((byte)grant.Primitive); writer.Write((byte)grant.Rights); writer.Write(grant.Limit); Check();
                 }
-                var resolutions = (medium.DynamicResolution ?? []).OrderBy(g => g.Context).ThenBy(g => g.Binder).ToArray();
+                var resolutions = (medium.DynamicResolution ?? []).OrderBy(g => g.Context).ThenBy(g => g.Binder).ThenBy(g => g.Primitive).ToArray();
                 writer.Write(resolutions.Length);
                 foreach (var grant in resolutions)
                 {
                     writer.Write(grant.Context); writer.Write(grant.Binder.ToByteArray(bigEndian: true));
-                    writer.Write((byte)grant.Rights); Check();
+                    writer.Write((byte)grant.Primitive); writer.Write((byte)grant.Rights); Check();
                 }
             }
             var edges = topology.Pipes.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray();
@@ -354,9 +354,14 @@ internal static class PortableTypedBinary
             for (int m = 0; m < media.Length; m++)
             {
                 string name = read.Name();
-                var resources = new PortableTypedProcessResource[read.Count(resourcesLeft, 13)];
+                var resources = new PortableTypedProcessResource[read.Count(resourcesLeft, 14)];
                 resourcesLeft -= resources.Length;
-                for (int i = 0; i < resources.Length; i++) resources[i] = new(read.Name(), read.U64());
+                for (int i = 0; i < resources.Length; i++)
+                {
+                    string resourceName = read.Name();
+                    var primitive = (PrimitiveType)read.Byte();
+                    resources[i] = new(resourceName, read.U64(), primitive);
+                }
                 var grants = new PortableTypedSharedGrant[read.Count(grantsLeft, 14)];
                 grantsLeft -= grants.Length;
                 int previousGrant = -1;
@@ -372,14 +377,20 @@ internal static class PortableTypedBinary
                     if (hasBinder > 1) throw new InvalidDataException("Invalid medium binder flag.");
                     grants[i] = new(context, slot, location, rights, hasBinder == 1 ? read.Binder() : null);
                 }
-                var creators = new PortableTypedCreationGrant[read.Count(creatorsLeft, 25)];
+                var creators = new PortableTypedCreationGrant[read.Count(creatorsLeft, 26)];
                 creatorsLeft -= creators.Length;
                 for (int i = 0; i < creators.Length; i++)
-                    creators[i] = new(read.I32(), read.Binder(), (PortableSharedRights)read.Byte(), read.I32());
-                var resolutions = new PortableTypedDynamicResolutionGrant[read.Count(resolutionsLeft, 21)];
+                    {
+                    int context = read.I32(); var binder = read.Binder(); var primitive = (PrimitiveType)read.Byte();
+                    creators[i] = new(context, binder, (PortableSharedRights)read.Byte(), read.I32(), primitive);
+                }
+                var resolutions = new PortableTypedDynamicResolutionGrant[read.Count(resolutionsLeft, 22)];
                 resolutionsLeft -= resolutions.Length;
                 for (int i = 0; i < resolutions.Length; i++)
-                    resolutions[i] = new(read.I32(), read.Binder(), (PortableSharedRights)read.Byte());
+                    {
+                    int context = read.I32(); var binder = read.Binder(); var primitive = (PrimitiveType)read.Byte();
+                    resolutions[i] = new(context, binder, (PortableSharedRights)read.Byte(), primitive);
+                }
                 media[m] = new(name, Array.AsReadOnly(resources), Array.AsReadOnly(grants),
                     Array.AsReadOnly(creators), Array.AsReadOnly(resolutions));
             }

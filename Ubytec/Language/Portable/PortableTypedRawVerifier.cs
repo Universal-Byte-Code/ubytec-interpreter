@@ -215,12 +215,15 @@ internal static class PortableTypedRawVerifier
             for (int m = 0; m < media; m++)
             {
                 Identifier(ref scan);
-                int resources = scan.Count(resourcesLeft, 13);
+                int resources = scan.Count(resourcesLeft, 14);
                 resourcesLeft -= resources;
                 for (int i = 0; i < resources; i++)
                 {
                     Identifier(ref scan);
-                    _ = scan.Take(8);
+                    byte primitive = scan.Byte(); Scalar(primitive, false);
+                    ulong bits = BinaryPrimitives.ReadUInt64LittleEndian(scan.Take(8));
+                    if (RuntimeCellOperand.Canonical((PrimitiveType)primitive, bits) != bits)
+                        throw Invalid("Noncanonical initial scalar content.");
                 }
                 int grants = scan.Count(grantsLeft, 14);
                 grantsLeft -= grants;
@@ -237,11 +240,11 @@ internal static class PortableTypedRawVerifier
                         throw Invalid("Invalid process medium grant flags.");
                     if (binder == 1) Binder(ref scan);
                 }
-                int creators = scan.Count(creatorsLeft, 25);
+                int creators = scan.Count(creatorsLeft, 26);
                 creatorsLeft -= creators;
                 if (resources == 0 && creators == 0) throw Invalid("Empty process medium.");
                 DynamicGrants(ref scan, creators, processes, true);
-                int resolutions = scan.Count(resolutionsLeft, 21);
+                int resolutions = scan.Count(resolutionsLeft, 22);
                 resolutionsLeft -= resolutions;
                 DynamicGrants(ref scan, resolutions, processes, false);
             }
@@ -257,7 +260,7 @@ internal static class PortableTypedRawVerifier
                 byte primitive = scan.Byte();
                 Scalar(primitive, false);
                 byte kind = scan.Byte();
-                if (kind > 2 || kind != 0 && (media == 0 || primitive != (byte)PrimitiveType.UInt64))
+                if (kind > 2 || kind != 0 && media == 0)
                     throw Invalid("Invalid designation relation contract.");
                 if (kind != 0) { Binder(ref scan); Binder(ref scan); }
             }
@@ -325,16 +328,20 @@ internal static class PortableTypedRawVerifier
     {
         int previousContext = -1;
         Guid previousBinder = Guid.Empty;
+        int previousPrimitive = -1;
         for (int i = 0; i < count; i++)
         {
             int context = scan.I32(); Index(context, contexts);
             var binder = new Guid(scan.Take(16), bigEndian: true);
+            byte primitive = scan.Byte(); Scalar(primitive, false);
+            int binderOrder = binder.CompareTo(previousBinder);
             if (binder == Guid.Empty || context < previousContext ||
-                context == previousContext && binder.CompareTo(previousBinder) <= 0 || scan.Byte() > 15)
+                context == previousContext && (binderOrder < 0 || binderOrder == 0 && primitive <= previousPrimitive) || scan.Byte() > 15)
                 throw Invalid("Invalid or noncanonical dynamic medium grant.");
             if (creation && scan.I32() is < 1 or > 1024) throw Invalid("Invalid creation quota.");
             previousContext = context;
             previousBinder = binder;
+            previousPrimitive = primitive;
         }
     }
 

@@ -79,7 +79,7 @@ internal sealed partial class ManagedReferenceProgram
                 };
                 if (stub.ArgumentCount != arguments || stub.Result != result ||
                     stub.Bindings.Any(b => b != (instruction.Operation == Op.CreateDesignation
-                        ? new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0) : payload)))
+                        ? new PortableEntityTypeEntry(payload.Primitive, TypeModifiers.None, 0) : payload)))
                     throw Invalid("Invalid temporal intrinsic signature.");
                 replacements.Add(index, instruction);
                 // A compiler intrinsic is not a callable boundary. Erase
