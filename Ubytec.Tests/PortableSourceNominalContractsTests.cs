@@ -498,4 +498,72 @@ public sealed class PortableSourceNominalContractsTests
             Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
                 PortableTypedSourceContracts.CompileNominal(source.Replace("p.Left.Reset(7)", invalid), "test-authority"));
     }
+
+    [Fact]
+    public void ExplicitPublicAndInternalMembersArePinnedAndExecuteInClosedModule()
+    {
+        const string source = """
+            module (name:"member-visibility",version:"1",author:"Ubytec")
+            {
+                class Counter
+                {
+                    public field t_int64 Value
+                    internal func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n)
+                    }
+                    public func Read(t_Counter& self) -> t_int64
+                    {
+                        return @(@self).Value
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter c = new Counter(12)
+                    return c.Read()
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominal(source, "test-authority");
+        Assert.Equal(12L, PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
+        var changed = PortableSourceNominalContracts.Bind(SourceCompiler.ParseReferenceDeclarations(
+            source.Replace("public field", "internal field")), "test-authority");
+        Assert.NotEqual(Assert.Single(compiled.Nominal.Trusted.Keys), Assert.Single(changed.Trusted.Keys));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodeModule(compiled.Image, changed.Trusted));
+        foreach (var invalid in new[] {
+            source.Replace("public field", "private field"),
+            source.Replace("public field", "protected field"),
+            source.Replace("public func Read", "private func Read"),
+            source.Replace("internal func init", "protected func init") })
+            Assert.Throws<InvalidDataException>(() => PortableSourceNominalContracts.Bind(
+                SourceCompiler.ParseReferenceDeclarations(invalid), "test-authority"));
+    }
+
+    [Fact]
+    public void VisibilityUsesCompleteTrustedOwnerAndResidenceNotJustDeclarationUuid()
+    {
+        var owner = new NominalTypeIdentity("origin", "module", "1", Guid.NewGuid());
+        var other = owner with { DeclarationId = Guid.NewGuid() };
+        var foreign = owner with { Authority = "foreign" };
+        var version = owner with { Version = "2" };
+        bool Allows(TypeModifiers flags, NominalTypeIdentity caller) =>
+            PortableNominalVisibility.Evaluate(flags, owner, caller, caller.Authority,
+                caller.Module, caller.Version) == Ubytec.Language.Syntax.Scopes.ContextAccessDecision.Allowed;
+        Assert.True(Allows(TypeModifiers.Public, foreign));
+        Assert.True(Allows(TypeModifiers.Internal, other));
+        Assert.True(Allows(TypeModifiers.None, other));
+        Assert.False(Allows(TypeModifiers.Internal, foreign));
+        Assert.False(Allows(TypeModifiers.Internal, version));
+        Assert.True(Allows(TypeModifiers.Private, owner));
+        Assert.False(Allows(TypeModifiers.Private, other));
+        Assert.False(Allows(TypeModifiers.Private, foreign));
+        Assert.True(Allows(TypeModifiers.Protected, owner));
+        Assert.False(Allows(TypeModifiers.Protected, other));
+        Assert.False(PortableNominalVisibility.AdmittedClosedMember(TypeModifiers.Private));
+        Assert.False(PortableNominalVisibility.AdmittedClosedMember(TypeModifiers.Protected));
+        Assert.Equal(Ubytec.Language.Syntax.Scopes.ContextAccessDecision.Denied,
+            PortableNominalVisibility.Evaluate(TypeModifiers.Private, owner, owner,
+                "foreign", owner.Module, owner.Version));
+    }
 }

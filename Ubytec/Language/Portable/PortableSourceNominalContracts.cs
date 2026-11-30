@@ -112,7 +112,7 @@ internal sealed class PortableSourceNominalContracts
             foreach (var field in candidate.Fields)
             {
                 var type = field.Type;
-                if (field.Modifiers != TypeModifiers.None ||
+                if (!PortableNominalVisibility.AdmittedClosedMember(field.Modifiers) ||
                     type.DesignationDepth != 0 ||
                     (type.Modifiers & ~TypeModifiers.IsArray) != 0 ||
                     type.FixedArraySize is < 1 or > PortableAggregateContract.MaxLeaves ||
@@ -128,7 +128,7 @@ internal sealed class PortableSourceNominalContracts
             foreach (var constructor in candidate.Functions.Where(f => f.Name == "init"))
             {
                 var result = constructor.ReturnType;
-                if (constructor.Name != "init" || constructor.Modifiers != TypeModifiers.None ||
+                if (constructor.Name != "init" || !PortableNominalVisibility.AdmittedClosedMember(constructor.Modifiers) ||
                     constructor.Definition is null || constructor.Locals is not null ||
                     result.Type != PrimitiveType.CustomType || result.ID != declaration.ID ||
                     result.Modifiers != TypeModifiers.None || result.DesignationDepth != 0 || result.FixedArraySize != 1 ||
@@ -159,7 +159,7 @@ internal sealed class PortableSourceNominalContracts
                 writer.Write(instanceMethods.Length);
                 foreach (var method in instanceMethods)
                 {
-                    if (method.Modifiers != TypeModifiers.None || method.Definition is null || method.Locals is not null ||
+                    if (!PortableNominalVisibility.AdmittedClosedMember(method.Modifiers) || method.Definition is null || method.Locals is not null ||
                         method.Arguments.Length == 0 || method.Arguments[0].Modifiers != TypeModifiers.None)
                         throw new InvalidDataException("Instance method requires an explicit contextual receiver.");
                     var receiver = method.Arguments[0].Type;
@@ -190,6 +190,23 @@ internal sealed class PortableSourceNominalContracts
                         writer.Write((uint)argument.Modifiers);
                         WriteType(argument.Type);
                     }
+                }
+            }
+            // Preserve the digest of previous declarations with no explicit
+            // visibility, while pinning all explicit visibility declarations.
+            var visibleMembers = candidate.Fields.Select(f => (Kind: 0, f.Name, f.Modifiers))
+                .Concat(candidate.Functions.Select(f => (Kind: 1, f.Name, f.Modifiers)))
+                .Where(m => m.Modifiers != TypeModifiers.None)
+                .OrderBy(m => m.Kind).ThenBy(m => m.Name, StringComparer.Ordinal).ToArray();
+            if (visibleMembers.Length != 0)
+            {
+                writer.Write("UBYTEC-NOMINAL-MEMBER-VISIBILITY-V0");
+                writer.Write(visibleMembers.Length);
+                foreach (var member in visibleMembers)
+                {
+                    writer.Write(member.Kind);
+                    writer.Write(member.Name);
+                    writer.Write((uint)member.Modifiers);
                 }
             }
             writer.Flush();
