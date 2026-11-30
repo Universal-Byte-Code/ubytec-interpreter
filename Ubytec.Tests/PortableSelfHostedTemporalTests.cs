@@ -1412,6 +1412,37 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.WriteInt64(origins, 1000000 * 8, 123456);
             Assert.Equal(1L, VerifyProvenance());
             Assert.Equal(123456L, Marshal.ReadInt64(origins, 1000000 * 8));
+            nint grants = Allocate(8), policy = Allocate(12 * 8), modes = Allocate(8), bank = Allocate(32 * 8);
+            long PolicyInvoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long effectCells = PolicyInvoke("TemporalTypedEffectCells", Address(functions));
+            nint inferred = origins + checked((int)((1000000 - effectCells) * 8));
+            long Project(long mask)
+            {
+                Marshal.WriteInt64(grants, mask);
+                return PolicyInvoke("TemporalTypedProjectPolicy", Address(input), Address(functions),
+                    Address(sites), Address(requests), descriptor.Length.ToString(), Address(authority),
+                    Address(inferred), Address(grants), "1", "0", "0", Address(policy), "11");
+            }
+            Marshal.WriteInt64(policy, 11 * 8, 123456);
+            Assert.Equal(0L, Project(0));
+            Assert.Equal(0L, Project(2)); // write alone does not permit the inferred read
+            Assert.Equal(0L, Project(4)); // a return-origin flag is not an access grant
+            Assert.Equal(1L, Project(1));
+            Assert.Equal(1L, Marshal.ReadInt64(policy));
+            Assert.Equal(1L, Marshal.ReadInt64(policy, 2 * 8)); // root mode
+            Assert.Equal(1L, Marshal.ReadInt64(policy, 3 * 8)); // intersection
+            Assert.Equal(1L, Marshal.ReadInt64(policy, 4 * 8)); // union
+            Assert.Equal(1L, Marshal.ReadInt64(policy, 10 * 8)); // required mask
+            Assert.Equal(123456L, Marshal.ReadInt64(policy, 11 * 8));
+            Assert.Equal(1L, PolicyInvoke("TemporalTypedPolicyInitBank", Address(policy), Address(bank), "32",
+                Address(modes), "1", "4"));
+            Assert.Equal(1L, Marshal.ReadInt64(bank));
+            Assert.Equal(1L, Marshal.ReadInt64(bank, 4 * 8));
             var use = Assert.Single(request.Uses);
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Pc = int.MaxValue }] }));
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Argument = 1 }] }));
