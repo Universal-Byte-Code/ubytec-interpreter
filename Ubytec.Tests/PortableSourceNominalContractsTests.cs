@@ -409,4 +409,50 @@ public sealed class PortableSourceNominalContractsTests
             """);
         _ = PortableSourceNominalContracts.Bind(module, "test-authority");
     }
+
+    [Fact]
+    public void InstanceMethodsResolveByNominalOwnerAndBorrowExplicitReceiver()
+    {
+        const string source = """
+            module (name:"methods",version:"1",author:"Ubytec")
+            {
+                class Counter
+                {
+                    field t_int64 Value
+                    func Add(t_Counter& self, t_int64 delta) -> t_int64
+                    {
+                        (@self).Value = @(@self).Value + @delta
+                        return @(@self).Value
+                    }
+                }
+                struct Other
+                {
+                    field t_int64 Value
+                    func Add(t_Other& self, t_int64 delta) -> t_int64
+                    {
+                        return @(@self).Value - @delta
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter c = new Counter(12)
+                    t_Other o = new Other(42)
+                    t_int64 first = c.Add(3)
+                    t_Counter& alias = c
+                    return (@alias).Add(2) + @first + o.Add(5) + @c.Value
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominal(source, "test-authority");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.Equal(86L, PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.Run(plan.Functions, [plan.Entry], trustedAggregates: compiled.Nominal.Trusted);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(86L, temporal.Results[0].Value!.Value.Bits);
+        foreach (var invalid in new[] { "c.Add(true)", "c.Missing(3)", "Add(c, 3)", "(@c).Add(3)" })
+            Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+                PortableTypedSourceContracts.CompileNominal(source.Replace("c.Add(3)", invalid), "test-authority"));
+    }
 }

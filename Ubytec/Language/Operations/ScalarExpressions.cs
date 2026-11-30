@@ -220,7 +220,9 @@ internal static class ScalarExpressions
                     if (cursor == parts.Count || parts[cursor].Text.StartsWith('@'))
                         throw Invalid("Expected member name after '.'.");
                     string member = FunctionCode.Identifier(parts[cursor++].Text);
-                    left = Node("member", member, start, left);
+                    left = Peek() == "("
+                        ? Node("method-call", member, start, [left, .. ReadArguments(member, depth)])
+                        : Node("member", member, start, left);
                     continue;
                 }
                 if (Peek() == "[")
@@ -342,7 +344,7 @@ internal static class ScalarExpressions
         // as arithmetic or a numeric capability index.
         static void RequireScalarOnly(ScalarExpressionFragment node)
         {
-            if (node.Operator is "new" or "construct")
+            if (node.Operator is "new" or "construct" or "method-call")
                 throw Invalid("Nominal construction requires an admitted aggregate execution profile.");
             if (node.Operator is "declassify" or "authority-apply" or "authority")
                 throw Invalid("Authority expressions require a capability-aware execution profile.");

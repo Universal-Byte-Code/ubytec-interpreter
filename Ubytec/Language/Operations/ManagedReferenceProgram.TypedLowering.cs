@@ -184,6 +184,12 @@ internal sealed partial class ManagedReferenceProgram
                 code[site] = code[site] with { AggregateContract = selection.Contract };
                 return;
             }
+            if (InstanceMethod(node, Types(plan, pc).Infer) is { } method)
+            {
+                foreach (var argument in node.Operands) Expression(argument);
+                Emit(Op.Call, checked((int)method.Runtime.FunctionIndex));
+                return;
+            }
             if (AggregateIntrinsic(plan, node, Types(plan, pc).Infer) is { } aggregate)
             {
                 if (aggregate.Constructor is { } constructor)

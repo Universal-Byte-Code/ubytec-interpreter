@@ -17,13 +17,16 @@ internal sealed class PortableSourceNominalContracts
     internal IReadOnlyDictionary<string, PortableAggregateContract> Trusted { get; }
     internal IReadOnlyDictionary<Guid, IReadOnlyList<UType>> ConstructorFields { get; }
     internal IReadOnlyDictionary<Guid, Ubytec.Language.HighLevel.Func> Constructors { get; }
+    internal IReadOnlyDictionary<(Guid Owner, string Name), Ubytec.Language.HighLevel.Func> Methods { get; }
 
     private PortableSourceNominalContracts(NominalTypeCatalog catalog,
         Dictionary<Guid, PortableAggregateContract> contracts,
         Dictionary<Guid, IReadOnlyList<UType>> fields,
-        Dictionary<Guid, Ubytec.Language.HighLevel.Func> constructors)
+        Dictionary<Guid, Ubytec.Language.HighLevel.Func> constructors,
+        Dictionary<(Guid Owner, string Name), Ubytec.Language.HighLevel.Func> methods)
     {
         Catalog = catalog;
+        Methods = new ReadOnlyDictionary<(Guid Owner, string Name), Ubytec.Language.HighLevel.Func>(methods);
         Constructors = new ReadOnlyDictionary<Guid, Ubytec.Language.HighLevel.Func>(constructors);
         ConstructorFields = new ReadOnlyDictionary<Guid, IReadOnlyList<UType>>(fields);
         ByDeclaration = new ReadOnlyDictionary<Guid, PortableAggregateContract>(contracts);
@@ -56,6 +59,7 @@ internal sealed class PortableSourceNominalContracts
         // treating their properties as raw fields.
         var declarations = new Dictionary<Guid, InlineDeclaration>();
         var constructors = new Dictionary<Guid, Ubytec.Language.HighLevel.Func>();
+        var methods = new Dictionary<(Guid Owner, string Name), Ubytec.Language.HighLevel.Func>();
         var claims = new Dictionary<Guid, NominalTypeUse>();
         var descriptions = new List<NominalTypeDeclaration>();
         var candidates = new List<InlineDeclaration>();
@@ -98,7 +102,7 @@ internal sealed class PortableSourceNominalContracts
             var declaration = candidate.Entity;
             if (declaration.Modifiers != TypeModifiers.None ||
                 candidate.Fields.Length is < 1 or > PortableAggregateContract.MaxLeaves ||
-                candidate.Functions.Length > 1 || !declarations.TryAdd(declaration.ID, candidate))
+                candidate.Functions.Length > 4096 || !declarations.TryAdd(declaration.ID, candidate))
                 throw new InvalidDataException("Unsupported or duplicate inline nominal declaration.");
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, new UTF8Encoding(false, true));
@@ -121,9 +125,8 @@ internal sealed class PortableSourceNominalContracts
                 writer.Write(type.ID.HasValue);
                 if (type.ID is Guid id) writer.Write(id.ToByteArray(bigEndian: true));
             }
-            if (candidate.Functions.Length == 1)
+            foreach (var constructor in candidate.Functions.Where(f => f.Name == "init"))
             {
-                var constructor = candidate.Functions[0];
                 var result = constructor.ReturnType;
                 if (constructor.Name != "init" || constructor.Modifiers != TypeModifiers.None ||
                     constructor.Definition is null || constructor.Locals is not null ||
@@ -146,6 +149,47 @@ internal sealed class PortableSourceNominalContracts
                     writer.Write(type.FixedArraySize);
                     writer.Write(type.ID.HasValue);
                     if (type.ID is Guid id) writer.Write(id.ToByteArray(bigEndian: true));
+                }
+            }
+            var instanceMethods = candidate.Functions.Where(f => f.Name != "init")
+                .OrderBy(f => f.Name, StringComparer.Ordinal).ToArray();
+            if (instanceMethods.Length != 0)
+            {
+                writer.Write("UBYTEC-NOMINAL-METHODS-V0");
+                writer.Write(instanceMethods.Length);
+                foreach (var method in instanceMethods)
+                {
+                    if (method.Modifiers != TypeModifiers.None || method.Definition is null || method.Locals is not null ||
+                        method.Arguments.Length == 0 || method.Arguments[0].Modifiers != TypeModifiers.None)
+                        throw new InvalidDataException("Instance method requires an explicit contextual receiver.");
+                    var receiver = method.Arguments[0].Type;
+                    if (receiver.Type != PrimitiveType.CustomType || receiver.ID != declaration.ID ||
+                        receiver.Modifiers != TypeModifiers.None || receiver.FixedArraySize != 1 ||
+                        receiver.DesignationDepth != 1 || receiver.DesignationDomains is { Binder: not null })
+                        throw new InvalidDataException("Instance receiver must designate the exact declaring type.");
+                    if (!methods.TryAdd((declaration.ID, method.Name), method))
+                        throw new InvalidDataException("Duplicate nominal method.");
+                    writer.Write(method.Name);
+                    void WriteType(UType type)
+                    {
+                        writer.Write((byte)type.Type);
+                        writer.Write((uint)type.Modifiers);
+                        writer.Write(type.FixedArraySize);
+                        writer.Write(type.DesignationDepth);
+                        writer.Write(type.ID.HasValue);
+                        if (type.ID is Guid id) writer.Write(id.ToByteArray(bigEndian: true));
+                        for (var layer = type.DesignationDomains; layer is not null; layer = layer.Inner)
+                            if (layer.Binder is not null)
+                                throw new InvalidDataException("Common-medium method signatures are not admitted.");
+                    }
+                    WriteType(method.ReturnType);
+                    writer.Write(method.Arguments.Length);
+                    foreach (var argument in method.Arguments)
+                    {
+                        writer.Write(argument.Name);
+                        writer.Write((uint)argument.Modifiers);
+                        WriteType(argument.Type);
+                    }
                 }
             }
             writer.Flush();
@@ -205,6 +249,6 @@ internal sealed class PortableSourceNominalContracts
             contracts.Add(declaration.ID, contract);
         }
         return new(catalog, contracts, declarations.ToDictionary(p => p.Key,
-            p => (IReadOnlyList<UType>)Array.AsReadOnly(p.Value.Fields.Select(f => f.Type).ToArray())), constructors);
+            p => (IReadOnlyList<UType>)Array.AsReadOnly(p.Value.Fields.Select(f => f.Type).ToArray())), constructors, methods);
     }
 }

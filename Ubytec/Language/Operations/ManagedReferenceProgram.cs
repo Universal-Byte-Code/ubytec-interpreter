@@ -27,6 +27,7 @@ internal sealed partial class ManagedReferenceProgram
     // Constructor plans live in an internal namespace that cannot be
     // spelled as a source identifier or ordinary CALL target.
     private static string ConstructorName(Guid id) => "$ctor:" + id.ToString("N");
+    private static string MethodName(Guid id, string name) => "$method:" + id.ToString("N") + ":" + name;
 
     private sealed record SourceOperands(ScalarExpressionFragment? Expression = null, Operand? Initial = null);
     private readonly Dictionary<string, Plan> plans;
@@ -62,7 +63,10 @@ internal sealed partial class ManagedReferenceProgram
         var program = new ManagedReferenceProgram(plans, medium, nominal);
         var functions = module.Functions.Select(f => (Name: f.Name, Function: f))
             .Concat((nominal?.Constructors ?? new Dictionary<Guid, SourceFunction>())
-                .OrderBy(p => p.Key).Select(p => (Name: ConstructorName(p.Key), Function: p.Value))).ToArray();
+                .OrderBy(p => p.Key).Select(p => (Name: ConstructorName(p.Key), Function: p.Value)))
+            .Concat((nominal?.Methods ?? new Dictionary<(Guid Owner, string Name), SourceFunction>())
+                .OrderBy(p => p.Key.Owner).ThenBy(p => p.Key.Name, StringComparer.Ordinal)
+                .Select(p => (Name: MethodName(p.Key.Owner, p.Key.Name), Function: p.Value))).ToArray();
         foreach (var (name, function) in functions)
         {
             if (function.Definition is null || function.Locals is not null)
@@ -315,6 +319,24 @@ internal sealed partial class ManagedReferenceProgram
         catch (InvalidDataException error) { throw Invalid(error.Message); }
     }
 
+    private Plan? InstanceMethod(ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
+    {
+        if (node.Operator != "method-call") return null;
+        if (node.Value is not string name || node.Operands.Length == 0 ||
+            infer(node.Operands[0]) is not EntityType.Designation { Content: EntityType.Aggregate aggregate, Domain: EntityDomain.Contextual })
+            throw Invalid("Instance call requires a contextual nominal designation.");
+        var owner = nominal?.ByDeclaration.SingleOrDefault(p => p.Value.Fingerprint == aggregate.Fingerprint).Key;
+        if (owner is not Guid id || nominal is null || !nominal.Methods.ContainsKey((id, name)))
+            throw Invalid($"Unknown nominal instance method '{name}'.");
+        var target = Find(MethodName(id, name));
+        if (target.Runtime.ArgumentCount != node.Operands.Length)
+            throw Invalid("Instance method argument count mismatch.");
+        for (int i = 0; i < node.Operands.Length; i++)
+            if (target.Runtime.Bindings[i] != infer(node.Operands[i]))
+                throw Invalid("Instance method argument type mismatch.");
+        return target;
+    }
+
     private EntityExpressionTypes Types(Plan plan, int pc) => new(
         name => plan.Runtime.Bindings[VisibleBinding(plan, name, pc)],
         callable: name =>
@@ -323,7 +345,9 @@ internal sealed partial class ManagedReferenceProgram
             return new(target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).ToArray(),
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation,
-        special: (node, infer) => ElementSelector(plan, pc, node, infer) is { } selection
+        special: (node, infer) => InstanceMethod(node, infer) is { } method
+            ? method.Runtime.Result ?? throw Invalid("Void instance method requires statement-call admission.")
+            : ElementSelector(plan, pc, node, infer) is { } selection
             ? new EntityType.Designation(selection.SelectedContract is { } child
                 ? new EntityType.Aggregate(child.Fingerprint)
                 : EntityType.Of(selection.Leaf is int leafOrdinal ? selection.Contract.LeafType(leafOrdinal) : selection.Contract.ArrayElementType), selection.Domain)
