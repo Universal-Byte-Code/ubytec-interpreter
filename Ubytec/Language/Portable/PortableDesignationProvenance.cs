@@ -270,10 +270,11 @@ internal static class PortableDesignationProvenance
                     if (!Pop().IsValue) throw new InvalidDataException("Index requires ordinary content.");
                     goto case PortableTypedOperation.SelectElement;
                 case PortableTypedOperation.SelectElement:
+                case PortableTypedOperation.SelectSubtree:
                 {
                     var parent = Pop();
                     RequireDirect(parent);
-                    if (parent.Items.Any(x => x.Kind is not (Kind.Local or Kind.Loan or Kind.Medium) || x.Component))
+                    if (parent.Items.Any(x => x.Kind is not (Kind.Local or Kind.Loan or Kind.Medium) || x.Kind == Kind.Medium && x.Component))
                         throw new InvalidDataException("Element selection requires a direct aggregate origin.");
                     stack.Add(parent.Component()); break;
                 }

@@ -262,12 +262,42 @@ internal static class PortableTypedReference
                             aggregateAllocatedBytes += ins.AggregateContract.ByteCount;
                             break;
                         }
+                        case PortableTypedOperation.SelectSubtree:
+                        {
+                            var relative = ins.AggregateContract!.SelectSubtree(ins.Argument);
+                            var target = Pop();
+                            if (target is Operand.SubtreeDesignation ancestor)
+                            {
+                                if (ancestor.Selection.Contract!.Fingerprint != ins.AggregateContract.Fingerprint ||
+                                    storage.Describe(ancestor.Parent) != new EntityType.Aggregate(ancestor.Selection.ParentFingerprint))
+                                    throw new InvalidDataException("Compound ancestor contract mismatch.");
+                                stack.Add(new Operand.SubtreeDesignation(ancestor.Parent, ancestor.Selection.Descend(relative)));
+                            }
+                            else
+                            {
+                                var parent = Target(target);
+                                if (storage.Describe(parent) != ins.LiteralType!.ToEntityType())
+                                    throw new InvalidDataException("Compound parent contract mismatch.");
+                                stack.Add(new Operand.SubtreeDesignation(parent, relative));
+                            }
+                            break;
+                        }
                         case PortableTypedOperation.SelectElement:
                         case PortableTypedOperation.SelectElementDynamic:
                         {
                             int leaf = ins.Operation == PortableTypedOperation.SelectElementDynamic
                                 ? ins.AggregateContract!.CheckedIndex(RuntimeCellOperand.Scalar(Pop())) : ins.Argument;
-                            var parent = Target(Pop());
+                            var target = Pop();
+                            if (target is Operand.SubtreeDesignation subtree)
+                            {
+                                if (subtree.Selection.Contract!.Fingerprint != ins.AggregateContract!.Fingerprint ||
+                                    storage.Describe(subtree.Parent) != new EntityType.Aggregate(subtree.Selection.ParentFingerprint))
+                                    throw new InvalidDataException("Element ancestor contract mismatch.");
+                                var selected = subtree.Selection.Descend(ins.AggregateContract.PathForLeaf(leaf));
+                                stack.Add(new Operand.ElementDesignation(subtree.Parent, subtree.Selection.RootContract, selected.Offset));
+                                break;
+                            }
+                            var parent = Target(target);
                             if (storage.Describe(parent) != ins.LiteralType!.ToEntityType())
                                 throw new InvalidDataException("Element parent contract mismatch.");
                             stack.Add(new Operand.ElementDesignation(parent, ins.AggregateContract!, leaf));

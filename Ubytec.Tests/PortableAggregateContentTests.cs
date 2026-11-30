@@ -183,6 +183,12 @@ public sealed class PortableAggregateContentTests
         var leaf = inner.Descend([new Step.Field("Number")]);
         var right = root.Select([new Step.Field("Right")]);
         Assert.Equal(left.Offset, inner.Offset);
+        Assert.Equal(left, root.SelectSubtree(0));
+        Assert.Equal(inner, root.SelectSubtree(1));
+        Assert.Equal(right, root.SelectSubtree(2));
+        Assert.Equal(1, root.SubtreeOrdinal([new Step.Field("Left"), new Step.Field("Value")]));
+        Assert.Throws<InvalidDataException>(() => root.SelectSubtree(4));
+        Assert.Throws<InvalidDataException>(() => root.SubtreeOrdinal([new Step.Field("Left"), new Step.Field("Value"), new Step.Field("Number")]));
         Assert.Equal(left.CellCount, inner.CellCount);
         Assert.NotEqual(left.Path, inner.Path);
         Assert.True(left.Contains(inner));

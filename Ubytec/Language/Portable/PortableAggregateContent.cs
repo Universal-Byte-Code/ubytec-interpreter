@@ -24,9 +24,10 @@ internal sealed class PortableAggregateContract
 
     private sealed record Node(PrimitiveType? Scalar, int Leaves, Node? Element = null,
         int Length = 0, (string Name, Node Type)[]? Fields = null,
-        int DescriptorStart = 0, int DescriptorLength = 0);
+        int DescriptorStart = 0, int DescriptorLength = 0, int CompoundCount = 0);
     private readonly Node root;
     private readonly byte[] descriptor;
+    internal const int MaxSubtreeOrdinals = MaxDepth * MaxLeaves;
     internal const int MaxDescriptorBytes = 4 * 1024 * 1024;
     internal byte[] EncodeDescriptor() => (byte[])descriptor.Clone();
     internal string Fingerprint { get; }
@@ -97,7 +98,9 @@ internal sealed class PortableAggregateContract
             Node Finish(Node node) => node with
             {
                 DescriptorStart = start,
-                DescriptorLength = checked((int)wire.Length - start)
+                DescriptorLength = checked((int)wire.Length - start),
+                CompoundCount = node.Scalar.HasValue ? 0 : checked(1 + (node.Element is { } e
+                    ? e.CompoundCount * node.Length : node.Fields!.Sum(f => f.Type.CompoundCount)))
             };
             if (current.Type.DesignationDepth != 0 ||
                 (current.Type.Modifiers & (TypeModifiers.Nullable | TypeModifiers.NullableArray | TypeModifiers.NullableItems)) != 0)
@@ -286,6 +289,7 @@ internal sealed class PortableAggregateContract
 
         internal string ParentFingerprint => parent.Fingerprint;
         internal int ParentByteCount => parent.ByteCount;
+        internal PortableAggregateContract RootContract => parent;
         internal string Path { get; }
         internal int Offset { get; }
         internal int CellCount { get; }
@@ -311,6 +315,13 @@ internal sealed class PortableAggregateContract
             other.Path.StartsWith(Path, StringComparison.Ordinal) &&
             other.Offset >= Offset && other.Offset + other.CellCount <= Offset + CellCount;
 
+        internal Selection Descend(Selection relative)
+        {
+            if (Contract is null || relative.ParentFingerprint != Contract.Fingerprint)
+                throw Invalid("Relative selection contract mismatch.");
+            return Descend(relative.steps);
+        }
+
         internal Selection Descend(IReadOnlyList<Step> suffix)
         {
             if (suffix.Count == 0 || suffix.Count > MaxDepth - steps.Count || Contract is null)
@@ -327,6 +338,77 @@ internal sealed class PortableAggregateContract
     };
 
     internal Selection Select(IReadOnlyList<Step> path) => Selection.Bind(this, path);
+
+    // Preorder of compound descendants, excluding the root and scalar
+    // leaves. Array repetitions count separately without expanding layout.
+    internal Selection SelectSubtree(int ordinal)
+    {
+        if (ordinal < 0 || ordinal >= root.CompoundCount - 1)
+            throw Invalid("Compound selection ordinal out of range.");
+        int remaining = ordinal + 1;
+        Node node = root;
+        var path = new List<Step>();
+        while (remaining != 0)
+        {
+            remaining--;
+            if (node.Element is { } element)
+            {
+                if (element.CompoundCount == 0) throw Invalid("No compound array child.");
+                int index = remaining / element.CompoundCount;
+                if ((uint)index >= (uint)node.Length) throw Invalid("Invalid compound array ordinal.");
+                path.Add(new Step.Index(index));
+                remaining %= element.CompoundCount;
+                node = element;
+            }
+            else
+            {
+                bool found = false;
+                foreach (var field in node.Fields!)
+                {
+                    if (remaining < field.Type.CompoundCount)
+                    {
+                        path.Add(new Step.Field(field.Name));
+                        node = field.Type;
+                        found = true;
+                        break;
+                    }
+                    remaining -= field.Type.CompoundCount;
+                }
+                if (!found) throw Invalid("Invalid compound field ordinal.");
+            }
+        }
+        return Select(path);
+    }
+
+    internal int SubtreeOrdinal(IReadOnlyList<Step> path)
+    {
+        if (path.Count is < 1 or > MaxDepth) throw Invalid("Invalid compound path extent.");
+        int ordinal = -1;
+        Node node = root;
+        foreach (var step in path)
+        {
+            ordinal++;
+            if (step is Step.Index index && node.Element is { } element &&
+                (uint)index.Value < (uint)node.Length)
+            {
+                ordinal += index.Value * element.CompoundCount;
+                node = element;
+            }
+            else if (step is Step.Field field && node.Fields is { } fields)
+            {
+                bool found = false;
+                foreach (var candidate in fields)
+                {
+                    if (candidate.Name == field.Name) { node = candidate.Type; found = true; break; }
+                    ordinal += candidate.Type.CompoundCount;
+                }
+                if (!found) throw Invalid("Unknown compound field.");
+            }
+            else throw Invalid("Invalid compound selector.");
+            if (node.Scalar.HasValue) throw Invalid("Compound selection requires aggregate content.");
+        }
+        return ordinal;
+    }
 
     private (int Offset, Node Node, string Path) LocateNode(IReadOnlyList<Step> path)
     {
