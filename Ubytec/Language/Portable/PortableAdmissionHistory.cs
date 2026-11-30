@@ -14,9 +14,23 @@ internal sealed class PortableAdmissionHistory : IDisposable
     private int admitted;
     private bool disposed;
 
-    internal int Count => rounds.Count;
+    internal int Count
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            return rounds.Count;
+        }
+    }
     internal int PendingCount => Count - admitted;
-    internal ulong LastRound => rounds[^1];
+    internal ulong LastRound
+    {
+        get
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            return rounds[^1];
+        }
+    }
     internal ulong? NextRound => PendingCount == 0 ? null : rounds[admitted];
     internal IReadOnlyList<PortableJournalEntry> Committed => new Prefix(this);
 
@@ -57,7 +71,14 @@ internal sealed class PortableAdmissionHistory : IDisposable
 
     private sealed class Prefix(PortableAdmissionHistory owner) : IReadOnlyList<PortableJournalEntry>
     {
-        public int Count => owner.admitted;
+        public int Count
+        {
+            get
+            {
+                ObjectDisposedException.ThrowIf(owner.disposed, owner);
+                return owner.admitted;
+            }
+        }
         public PortableJournalEntry this[int index]
         {
             get

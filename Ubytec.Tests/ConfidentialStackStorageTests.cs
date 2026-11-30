@@ -39,6 +39,43 @@ public class ConfidentialStackStorageTests
     }
 
     [Fact]
+    public void ManagedPreparationRetirementErasesOwnedReferencesWithoutChangingLiveState()
+    {
+        var frame = new Frame();
+        var activation = new PortableActivationId(new PortableRuntimeContextId(Guid.NewGuid(), 1), 1);
+        frame.Activation = activation;
+        frame.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1),
+            _ => new(activation, 1), (_, _) => { });
+        frame.CompleteEntry();
+        var secret = RuntimeCellOperand.Typed(PrimitiveType.Int64, 42, PortableEventVisibility.Secret);
+        frame.AppendStack(secret);
+        var first = frame.OpenWorkspace();
+        var abandoned = first.Stack;
+        abandoned.Add(secret);
+        var old = first.Seal(1);
+        var current = frame.OpenWorkspace();
+        Assert.Empty(abandoned);
+        Assert.Equal(secret, Assert.Single(frame.Stack));
+        Assert.Throws<InvalidOperationException>(() => frame.CommitWorkspace(old));
+        var scratch = current.Stack;
+        frame.DiscardWorkspace();
+        Assert.Empty(scratch);
+        Assert.Throws<InvalidOperationException>(() => { _ = current.Stack; });
+        Assert.Equal(secret, Assert.Single(frame.Stack));
+
+        var accepted = frame.OpenWorkspace();
+        accepted.Stack.Add(secret);
+        frame.CommitWorkspace(accepted.Seal(2));
+        Assert.Equal(2, frame.Stack.Count);
+        var live = frame.Stack;
+        frame.RequestReturn(secret);
+        frame.RetireManagedReferences();
+        Assert.Empty(live);
+        Assert.Null(frame.Arguments);
+        Assert.Null(frame.Returned);
+    }
+
+    [Fact]
     public void LiveFrameMigrationPreservesStackReturnAndRejectsOldWorkspace()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;

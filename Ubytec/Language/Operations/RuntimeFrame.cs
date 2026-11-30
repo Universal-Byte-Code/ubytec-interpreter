@@ -22,6 +22,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
     private IRuntimeStackBacking<TOperand>? stackBacking;
     private IRuntimeStackBacking<TOperand>? stackScratch;
     private ulong workspaceGeneration;
+    private List<TOperand>? managedScratch;
 
     internal void AttachStackBacking(IRuntimeStackBacking<TOperand> backing,
         IRuntimeStackBacking<TOperand>? scratch = null)
@@ -46,6 +47,8 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
             throw new InvalidOperationException("Migration requires independent empty storage.");
         ulong generation = checked(workspaceGeneration + 1);
         backing.Replace(Stack);
+        managedScratch?.Clear();
+        managedScratch = null;
         Stack.Clear();
         stackBacking = backing;
         stackScratch = scratch;
@@ -126,9 +129,13 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
     {
         RequireExecutable();
         ulong generation = checked(++workspaceGeneration);
+        managedScratch?.Clear();
+        managedScratch = null;
         if (stackScratch is null)
-            return new(new List<TOperand>(stackBacking?.Snapshot() ?? Stack), this, Pc,
-                () => workspaceGeneration == generation);
+        {
+            managedScratch = stackBacking?.Snapshot() ?? new List<TOperand>(Stack);
+            return new(managedScratch, this, Pc, () => workspaceGeneration == generation);
+        }
         stackScratch.Clear();
         stackScratch.CopyFrom(stackBacking!);
         return new(stackScratch, this, Pc, () => workspaceGeneration == generation);
@@ -140,6 +147,21 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
     {
         workspaceGeneration = checked(workspaceGeneration + 1);
         stackScratch?.Clear();
+        managedScratch?.Clear();
+        managedScratch = null;
+    }
+
+    // Session owner calls this only after the continuation's return value
+    // was resolved and preparation workers joined. Native backing owners
+    // still have to dispose their own allocations.
+    internal void RetireManagedReferences()
+    {
+        workspaceGeneration = checked(workspaceGeneration + 1);
+        managedScratch?.Clear();
+        managedScratch = null;
+        Stack.Clear();
+        Arguments = null;
+        returned = null;
     }
 
     internal void CommitWorkspace(RuntimePreparedFrame<TOperand> prepared)
@@ -150,6 +172,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
         {
             Stack.Clear();
             Stack = (List<TOperand>)values;
+            managedScratch = null; // ownership transferred, not erased
             workspaceGeneration = checked(workspaceGeneration + 1);
         }
         else if (ReferenceEquals(values, stackScratch))
@@ -162,6 +185,8 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
         {
             stackBacking.Replace((IReadOnlyList<TOperand>)values);
             values.Clear();
+            managedScratch = null;
+            workspaceGeneration = checked(workspaceGeneration + 1);
         }
         Pc = prepared.NextPc;
     }

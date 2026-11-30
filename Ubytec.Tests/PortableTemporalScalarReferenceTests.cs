@@ -129,6 +129,14 @@ public sealed class PortableTemporalScalarReferenceTests
         Assert.Throws<InvalidOperationException>(() => first.Add("late", true));
         first.Dispose();
         Assert.Throws<ObjectDisposedException>(() => { _ = first[1]; });
+        Assert.Throws<ObjectDisposedException>(() => { _ = first.Count; });
+        Assert.Throws<ObjectDisposedException>(() => first.ToArray());
+        using var empty = new PortableProtectedSequence<string>();
+        empty.Seal();
+        empty.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => empty.ToArray());
+        Assert.Throws<ObjectDisposedException>(() =>
+            PortableProtectedSequence<string>.Copy(empty, _ => true));
 
         using var outcome = PortableTemporalScalarReference.RunCore(Image("push 42\nreturn"),
             [0], 1, 1000, 1000, false, 32, 8, PortableExecutionProfile.DirectOnly, null,

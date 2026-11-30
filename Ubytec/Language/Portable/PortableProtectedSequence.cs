@@ -19,7 +19,19 @@ internal sealed class PortableProtectedSequence<T> : IReadOnlyList<T>, IDisposab
     private ulong nonceOrdinal;
     private bool sealedSequence, disposed;
 
-    public int Count => entries.Count;
+    // A retired history must not compare equal to an empty live history.
+    // Count, enumeration and copying all fail closed after key retirement.
+    public int Count
+    {
+        get
+        {
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                return entries.Count;
+            }
+        }
+    }
 
     internal void Add(T value, bool secret)
     {

@@ -209,7 +209,6 @@ public static class PortableTemporalScalarReference
         // discard the old private proposal before borrowing the scratch again.
         internal BindingBank.Update BeginBindingUpdate()
         {
-            if (nativeOverlay is null) return Bindings!.BeginUpdate();
             pendingOverlay?.Discard();
             return pendingOverlay = Bindings!.BeginUpdate(nativeOverlay);
         }
@@ -227,6 +226,10 @@ public static class PortableTemporalScalarReference
             // Whole-buffer disposal also erases failed/abandoned preparation,
             // without attempting to publish it or depend on its version.
             ReleasePreparedTransfer();
+            pendingOverlay?.Discard();
+            pendingOverlay = null;
+            RetireManagedReferences();
+            Bindings = null;
             nativeTransfer?.Dispose();
             nativeTransfer = null;
             nativeOverlay?.Dispose();
@@ -817,20 +820,18 @@ public static class PortableTemporalScalarReference
         // Only the serial admission/commit path acquires or retires residence.
         // Prepare uses directory signatures and immutable call permissions.
         var residents = new Dictionary<uint, (Plan Plan, PortableLoadedInstanceId Instance, int Count)>();
-        var nativeFrames = new HashSet<Frame>();
+        var liveFrames = new HashSet<Frame>();
         Frame NewFrame(Plan plan, IReadOnlyList<Operand> arguments, PortableLoadedInstanceId? instance = null,
             ConfidentialPlaintextMemory inherited = ConfidentialPlaintextMemory.Managed)
         {
             var mode = (ConfidentialPlaintextMemory)Math.Max((int)inherited,
                 (int)(plan.ResidentCode?.Memory ?? ConfidentialPlaintextMemory.Managed));
             var frame = new Frame(plan, arguments, mode) { ResidentInstance = instance };
+            // Track every activation before any allocation, including
+            // managed-only frames and partially admitted calls.
+            liveFrames.Add(frame);
             if (mode != ConfidentialPlaintextMemory.Managed)
-            {
-                // Track before the frame becomes visible or acquires native
-                // argument storage; failed admission shares session cleanup.
-                nativeFrames.Add(frame);
                 frame.ProtectPendingTransfer();
-            }
             return frame;
         }
         Frame CreateFrame(uint index, IReadOnlyList<Operand> arguments,
@@ -919,7 +920,7 @@ public static class PortableTemporalScalarReference
         {
             publication.PublishScalar(identity.CloseObserved(frame.Activation!.Value, aborted), data, visibility);
             frame.DisposePrivateStorage();
-            nativeFrames.Remove(frame);
+            liveFrames.Remove(frame);
             if (frame.ResidentInstance is not { } instance) return;
             uint index = frame.Plan.Runtime.FunctionIndex;
             var live = residents[index];
@@ -946,7 +947,6 @@ public static class PortableTemporalScalarReference
             foreach (var frame in state.Frames.LiveFrames)
             {
                 if (frame.StorageMemory != ConfidentialPlaintextMemory.Managed) continue;
-                nativeFrames.Add(frame);
                 frame.PromoteStorage(state.GuardMemory, maxStackCells);
             }
         }
@@ -1085,7 +1085,7 @@ public static class PortableTemporalScalarReference
                         ConfidentialRevocationSchedule.Encode(request.Slot, request.Kind)));
             }, copyEvents: false);
         completedSnapshot = session.Snapshot;
-        if (residents.Count != 0 || nativeFrames.Count != 0)
+        if (residents.Count != 0 || liveFrames.Count != 0)
             throw new InvalidOperationException("Live confidential residency at normal termination.");
         trace.Seal();
         completedAuthority = coordinator.CreateObservationAuthority();
@@ -1111,8 +1111,8 @@ public static class PortableTemporalScalarReference
             }
             // Failed commit aborts this entire trusted session. Do not publish a
             // successful unwind or attempt to unload still-live identities.
-            foreach (var frame in nativeFrames) frame.DisposePrivateStorage();
-            nativeFrames.Clear();
+            foreach (var frame in liveFrames) frame.DisposePrivateStorage();
+            liveFrames.Clear();
             foreach (var live in residents.Values) ForgetPlan(live.Plan);
             residents.Clear();
             identity.DiscardGuardedEvidence();
