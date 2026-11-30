@@ -30,7 +30,11 @@ internal sealed partial class ManagedReferenceProgram
 
     internal static ManagedReferenceProgram Compile(string source)
     {
-        var module = SourceCompiler.ParseReferenceDeclarations(source);
+        return CompileModule(SourceCompiler.ParseReferenceDeclarations(source));
+    }
+
+    internal static ManagedReferenceProgram CompileModule(Ubytec.Language.HighLevel.Module module)
+    {
         Ubytec.Language.HighLevel.ConfidentialityGuard.RequireClearModule(module);
         if (module.Fields.Length != 0 || module.Properties.Length != 0 || module.Actions.Length != 0 ||
             module.Classes.Length != 0 || module.Structs.Length != 0 || module.Records.Length != 0 ||

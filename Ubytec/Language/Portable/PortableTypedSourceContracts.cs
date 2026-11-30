@@ -1,0 +1,109 @@
+using System.Text;
+using System.Text.RegularExpressions;
+using Ubytec.Language.AST;
+using Ubytec.Language.HighLevel;
+using Ubytec.Language.Operations;
+
+namespace Ubytec.Language.Portable;
+
+/// <summary>Typed contract frontend. Signatures are parsed by the ordinary
+/// function declaration parser, not reconstructed from scalar ABI carriers.
+/// The native/legacy ModuleContracts grammar remains isolated.</summary>
+internal static class PortableTypedSourceContracts
+{
+    internal sealed record Import(string Alias, string Module, string Symbol, PortableLoanSummary Limit);
+    internal sealed record Export(string Function, string Symbol);
+    private const string Name = @"[A-Za-z_][A-Za-z0-9_]{0,62}";
+    private const string Type = @"t_[A-Za-z0-9_]+&*";
+
+    // Explicit effect annotations apply to argument positions, not storage
+    // type modifiers. Return origins are zero-based argument ordinals.
+    internal static byte[] Compile(string source, string entry = "Main")
+    {
+        var body = new StringBuilder();
+        var declarations = new StringBuilder();
+        var imports = new List<Import>();
+        var exports = new List<Export>();
+        var aliases = new HashSet<string>(StringComparer.Ordinal);
+        var symbols = new HashSet<string>(StringComparer.Ordinal);
+        bool moduleSeen = false;
+        foreach (string line in source.ReplaceLineEndings("\n").Split('\n'))
+        {
+            if (Regex.IsMatch(line, @"^\s*(?:global\s+)?module\b")) moduleSeen = true;
+            if (!Regex.IsMatch(line, @"^\s*(import|export)\b"))
+            {
+                body.AppendLine(line);
+                continue;
+            }
+            if (moduleSeen) throw new InvalidDataException("Typed contracts must precede the module.");
+            var import = Regex.Match(line,
+                $@"^\s*import\s+({Name})\s+from\s+({Name})\.({Name})\s*\(([^)]*)\)\s*->\s*({Type})(?:\s+returns\s*\(([^)]*)\))?\s*$");
+            if (import.Success)
+            {
+                string alias = import.Groups[1].Value;
+                if (!aliases.Add(alias) || imports.Count >= 4096)
+                    throw new InvalidDataException("Duplicate or excessive typed imports.");
+                var arguments = import.Groups[4].Value.Trim().Length == 0
+                    ? Array.Empty<string>() : import.Groups[4].Value.Split(',', StringSplitOptions.TrimEntries);
+                if (arguments.Length > 4096) throw new InvalidDataException("Typed import argument limit.");
+                var access = new PortableLoanAccess[arguments.Length];
+                var signature = new string[arguments.Length];
+                for (int i = 0; i < arguments.Length; i++)
+                {
+                    var parameter = Regex.Match(arguments[i], $@"^({Type})(?:\s+(read|write|readwrite|identity))?$");
+                    if (!parameter.Success) throw new InvalidDataException("Invalid typed import parameter.");
+                    string type = parameter.Groups[1].Value, effect = parameter.Groups[2].Value;
+                    if (type.EndsWith('&') != (effect.Length != 0))
+                        throw new InvalidDataException("Designation arguments require explicit access; ordinary arguments cannot declare loans.");
+                    access[i] = effect switch
+                    {
+                        "read" => PortableLoanAccess.Read,
+                        "write" => PortableLoanAccess.Write,
+                        "readwrite" => PortableLoanAccess.Read | PortableLoanAccess.Write,
+                        _ => PortableLoanAccess.None
+                    };
+                    signature[i] = type + " arg" + i.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
+                string result = import.Groups[5].Value;
+                if (result.EndsWith('&') != import.Groups[6].Success)
+                    throw new InvalidDataException("Designation result requires an explicit returns clause.");
+                string originText = import.Groups[6].Value.Trim();
+                var origins = new List<int>();
+                if (originText.Length != 0)
+                    foreach (string item in originText.Split(',', StringSplitOptions.TrimEntries))
+                    {
+                        if (!int.TryParse(item, System.Globalization.NumberStyles.None,
+                            System.Globalization.CultureInfo.InvariantCulture, out int origin))
+                            throw new InvalidDataException("Invalid typed return origin.");
+                        origins.Add(origin);
+                    }
+                imports.Add(new(alias, import.Groups[2].Value, import.Groups[3].Value,
+                    new(Array.AsReadOnly(access), origins.AsReadOnly())));
+                declarations.AppendLine($"func {alias}({string.Join(", ", signature)}) -> {result}");
+                declarations.AppendLine("{\ntrap\n}");
+                continue;
+            }
+            var export = Regex.Match(line, $@"^\s*export\s+({Name})\s+as\s+({Name})\s*$");
+            if (!export.Success || exports.Count >= 4096 || !symbols.Add(export.Groups[2].Value))
+                throw new InvalidDataException("Invalid or duplicate typed export.");
+            exports.Add(new(export.Groups[1].Value, export.Groups[2].Value));
+        }
+
+        var module = SourceCompiler.ParseReferenceDeclarations(body.ToString());
+        if (module.Functions.Any(f => aliases.Contains(f.Name)) || aliases.Contains(entry))
+            throw new InvalidDataException("Typed import alias conflicts with a local function or entry.");
+        if (imports.Count != 0)
+        {
+            var stubs = SourceCompiler.ParseReferenceDeclarations(
+                "module (name:\"typed-imports\",version:\"0.1\",author:\"Ubytec\")\n{\n" +
+                declarations + "\n}");
+            module = new Module(module.Name, module.Version, module.Requires, module.Author,
+                module.Fields, module.Properties, [.. module.Functions, .. stubs.Functions],
+                module.Actions, module.Interfaces, module.Classes, module.Structs, module.Records,
+                module.Enums, module.SubModules, module.ID, module.LocalContext, module.GlobalContext, module.Modifiers);
+        }
+        var program = ManagedReferenceProgram.CompileModule(module);
+        var plan = program.LowerTypedModule(entry, imports.AsReadOnly(), exports.AsReadOnly());
+        return PortableTypedBinary.EncodeModule(PortableModuleFormat.Encode(module), plan);
+    }
+}

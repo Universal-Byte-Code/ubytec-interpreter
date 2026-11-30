@@ -14,10 +14,42 @@ internal sealed partial class ManagedReferenceProgram
     // another parser or a new source execution semantics.
     internal IReadOnlyList<PortableTypedFunction> LowerTyped()
     {
-        var ordered = plans.Values.OrderBy(p => p.Runtime.FunctionIndex).ToArray();
-        var functions = ordered.Select(LowerTypedFunction).ToArray();
+        var functions = LowerTypedFunctions();
         PortableDesignationProvenance.VerifyModule(functions);
-        return Array.AsReadOnly(functions);
+        return functions;
+    }
+
+    private IReadOnlyList<PortableTypedFunction> LowerTypedFunctions() =>
+        Array.AsReadOnly(plans.Values.OrderBy(p => p.Runtime.FunctionIndex).Select(LowerTypedFunction).ToArray());
+
+    internal PortableTypedBinaryPlan LowerTypedModule(string entry,
+        IReadOnlyList<PortableTypedSourceContracts.Import> imports,
+        IReadOnlyList<PortableTypedSourceContracts.Export> exports)
+    {
+        var functions = LowerTypedFunctions().ToArray();
+        int Index(string name) => checked((int)Find(name).Runtime.FunctionIndex);
+        var boundImports = imports.Select(import =>
+        {
+            int index = Index(import.Alias);
+            // Lowering adds a terminal fallback trap. Import signature-only
+            // stubs have exactly one instruction and no executable fallback.
+            var stub = functions[index];
+            if (stub.Code.Any(i => i.Operation != Op.Trap) ||
+                stub.Bindings.Count != stub.ArgumentCount)
+                throw Invalid("Invalid generated typed import stub.");
+            functions[index] = stub with
+            {
+                Code = Array.AsReadOnly(new[] { new PortableTypedInstruction(Op.Trap) }),
+                Lexical = null
+            };
+            return new PortableTypedImport(index, import.Module, import.Symbol, import.Limit);
+        }).ToArray();
+        var plan = new PortableTypedBinaryPlan(Index(entry), Array.AsReadOnly(functions),
+            Array.AsReadOnly(boundImports), Array.AsReadOnly(exports.Select(e =>
+                new PortableTypedExport(e.Symbol, Index(e.Function))).ToArray()));
+        var assumptions = PortableTypedModuleLinker.ValidateContracts(plan);
+        _ = PortableDesignationProvenance.InferModule(plan.Functions, importAssumptions: assumptions);
+        return plan;
     }
 
     internal PortableTypedExecutionResult RunTyped(string entry = "Main", int fuel = 100_000) =>
