@@ -62,6 +62,12 @@ internal sealed class PortableNominalCodeOwnership
         return residence;
     }
 
+    // A runtime bank is bound to this exact immutable receipt, not just
+    // the image digest: different policies may admit the same executable.
+    internal PortableNominalRuntimeAuthority CreateRuntimeAuthority() => new(this,
+        residence.ConfinedLoans.Select(g => (g.Function, g.Pc))
+            .Concat(residence.ConfinedReturns.Select(g => (g.Function, g.Pc))));
+
     internal sealed class Residence
     {
         private readonly int count;

@@ -27,12 +27,16 @@ internal static class PortableTypedReference
         RunCore(functions, entry, fuel, maxDepth, maxStack, null);
 
     internal static PortableTypedExecutionResult RunOwnedModule(ReadOnlySpan<byte> image,
-        PortableSourceNominalContracts nominal, PortableNominalCodeOwnership ownership, int fuel)
+        PortableSourceNominalContracts nominal, PortableNominalCodeOwnership ownership, int fuel,
+        PortableNominalRuntimeAuthority? runtimeAuthority = null)
     {
         var plan = PortableNominalAccessVerifier.Admit(image, nominal, ownership);
         if (plan.Entry == PortableTypedBinary.NoEntry)
             throw new InvalidDataException("Owned nominal library has no execution entry.");
-        return RunCore(plan.Functions, plan.Entry, fuel, 128, 4096, null, ownedAdmission: true);
+        var bank = runtimeAuthority ?? ownership.CreateRuntimeAuthority();
+        bank.RequireReceipt(ownership);
+        return RunCore(plan.Functions, plan.Entry, fuel, 128, 4096, null, ownedAdmission: true,
+            runtimeAuthority: bank);
     }
 
     // Link verified snapshots in memory. Do not accept producer-supplied
@@ -47,7 +51,8 @@ internal static class PortableTypedReference
     private static PortableTypedExecutionResult RunCore(IReadOnlyList<PortableTypedFunction> functions,
         int entry, int fuel, int maxDepth, int maxStack, PortableTypedLinkResult? linked,
         PortableRuntimeIdentity? persistentIdentity = null,
-        IReadOnlyDictionary<string, PortableTypedResidence>? persistentResidences = null, bool ownedAdmission = false)
+        IReadOnlyDictionary<string, PortableTypedResidence>? persistentResidences = null, bool ownedAdmission = false,
+        PortableNominalRuntimeAuthority? runtimeAuthority = null)
     {
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             (uint)entry >= (uint)functions.Count || functions.Count > PortableTypedFlow.MaxInstructions ||
@@ -420,6 +425,7 @@ internal static class PortableTypedReference
                         }
                         case PortableTypedOperation.Call:
                         {
+                            runtimeAuthority?.Require(index, pc);
                             var destination = Resolve(address.Module, ins.Argument);
                             var arguments = new Operand[modules[destination.Module].Functions[destination.Function].ArgumentCount];
                             for (int i = arguments.Length - 1; i >= 0; i--) arguments[i] = Pop();
@@ -437,6 +443,7 @@ internal static class PortableTypedReference
                             next = ins.Argument; break;
                         case PortableTypedOperation.Return:
                         {
+                            runtimeAuthority?.Require(index, pc);
                             var result = function.Result.Primitive == PrimitiveType.Void ? null :
                                 RuntimeCellOperand.CanonicalizeTyped(Pop());
                             if (result is Operand.Designation designation)

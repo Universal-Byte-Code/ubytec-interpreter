@@ -77,11 +77,14 @@ internal static class PortableTypedTemporal
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
         ReadOnlySpan<byte> image, PortableSourceNominalContracts nominal, PortableNominalCodeOwnership ownership,
-        int contexts = 1, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false)
+        int contexts = 1, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false,
+        PortableNominalRuntimeAuthority? runtimeAuthority = null)
     {
         if (contexts is < 1 or > 128)
             throw new InvalidDataException("Invalid owned nominal context count.");
         var plan = PortableNominalAccessVerifier.Admit(image, nominal, ownership);
+        var bank = runtimeAuthority ?? ownership.CreateRuntimeAuthority();
+        bank.RequireReceipt(ownership);
         if (plan.Entry == PortableTypedBinary.NoEntry)
             throw new InvalidDataException("Owned nominal library has no execution entry.");
         // Only the verified entry may be activated; arbitrary method
@@ -94,7 +97,7 @@ internal static class PortableTypedTemporal
         string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             PortableTypedBinary.EncodePayload(plan)));
         return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
-            closedDigest: digest, ownedAdmission: true);
+            closedDigest: digest, ownedAdmission: true, runtimeAuthority: bank);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(
@@ -230,7 +233,8 @@ internal static class PortableTypedTemporal
         IReadOnlyDictionary<string, PortableTypedResidence>? persistent = null, string? closedDigest = null,
         IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
         IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null,
-        IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null, bool ownedAdmission = false)
+        IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null, bool ownedAdmission = false,
+        PortableNominalRuntimeAuthority? runtimeAuthority = null)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth));
@@ -288,7 +292,7 @@ internal static class PortableTypedTemporal
             {
                 int index = admittedContexts++;
                 peers[index] = id;
-                return new Context(coordinator, dispatch, summaries, id, root, fuel, maxDepth, maxStack, peers, slots[index], aggregateSlots[index]);
+                return new Context(coordinator, dispatch, summaries, id, root, fuel, maxDepth, maxStack, peers, slots[index], aggregateSlots[index], runtimeAuthority);
             },
             state => state.Prepare(), (key, state, proposal) => state.Commit(key, proposal),
             state => state.Result(), parallel,
@@ -387,7 +391,8 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableLoanSummary> summaries, PortableRuntimeContextId context,
         int root, int initialFuel, int maxDepth, int maxStack, PortableRuntimeContextId[] peers,
         IReadOnlyDictionary<int, PortableTypedMediumSlot> sharedSlots,
-        IReadOnlyDictionary<int, PortableAggregateDesignation> aggregateSlots)
+        IReadOnlyDictionary<int, PortableAggregateDesignation> aggregateSlots,
+        PortableNominalRuntimeAuthority? runtimeAuthority)
     {
         private readonly RuntimeExecutionContext<Frame, Operand> execution = new();
         private RuntimeActivations<Frame> frames => execution.Frames;
@@ -909,6 +914,14 @@ internal static class PortableTypedTemporal
             {
                 if (!cleanup && fuel-- <= 0)
                     throw new InvalidDataException("Typed temporal fuel exhausted.");
+                // The authorization point is the committed call or return
+                // boundary, not a speculative preparation. A revocation
+                // before this check denies the pending operation.
+                if (!cleanup && decision.Kind is RuntimeTurnKind.Call or RuntimeTurnKind.ReturnPending)
+                {
+                    var current = frames.Peek();
+                    runtimeAuthority?.Require(current.Plan, current.Pc);
+                }
                 execution.CommitTurn(proposal, f => f, maxDepth,
                     () => Enter(key, new(root, [])),
                     _ => throw new InvalidOperationException("Typed activation must enter at call admission."),

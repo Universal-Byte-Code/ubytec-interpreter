@@ -55,9 +55,10 @@ internal static class PortableTypedBinary
     }
 
     internal static PortableTypedExecutionResult RunOwnedModule(ReadOnlySpan<byte> image,
-        PortableSourceNominalContracts nominal, PortableNominalCodeOwnership ownership, int fuel = 100_000)
+        PortableSourceNominalContracts nominal, PortableNominalCodeOwnership ownership, int fuel = 100_000,
+        PortableNominalRuntimeAuthority? runtimeAuthority = null)
     {
-        return PortableTypedReference.RunOwnedModule(image, nominal, ownership, fuel);
+        return PortableTypedReference.RunOwnedModule(image, nominal, ownership, fuel, runtimeAuthority);
     }
 
     private static void Verify(PortableTypedBinaryPlan plan)

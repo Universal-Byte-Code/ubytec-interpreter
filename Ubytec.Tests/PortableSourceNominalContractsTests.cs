@@ -1292,4 +1292,68 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Null(temporal.Results[0].Fault);
         Assert.Equal(1273L, temporal.Results[0].Value!.Value.Bits);
     }
+
+    [Fact]
+    public void RuntimeAuthorityRevokesExactLoanAndReturnSitesInBothExecutors()
+    {
+        const string source = """
+            module (name:"runtime-authority",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                class Counter
+                {
+                    private field t_int64 Value
+                    public func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n)
+                    }
+                    public func Read() -> t_int64
+                    {
+                        return Observe(this.Value<observeCapability>)
+                    }
+                    public func Expose() -> t_int64&
+                    {
+                        return this.Value<exposeCapability>
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter c = new Counter(12)
+                    t_int64 n = c.Read()
+                    t_int64& alias = c.Expose()
+                    return @n + @@alias
+                }
+            }
+            """;
+        PortableNominalLoanRequest? loan = null;
+        PortableNominalReturnRequest? returned = null;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: request => { loan = request; return PortableLoanAccess.Read; },
+            authorizeReturn: request => { returned = request; return [0]; });
+        Assert.NotNull(loan);
+        Assert.NotNull(returned);
+        var bank = compiled.Ownership.CreateRuntimeAuthority();
+        Assert.Equal(24L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership, runtimeAuthority: bank).Value!.Value.Bits);
+        foreach (var site in new[] { (loan!.Function, loan.Pc), (returned!.Function, returned.Pc) })
+        {
+            var revoked = compiled.Ownership.CreateRuntimeAuthority();
+            Assert.True(revoked.Revoke(site.Function, site.Pc));
+            Assert.False(revoked.Revoke(site.Function, site.Pc));
+            Assert.Throws<InvalidDataException>(() => revoked.Revoke(-1, -1));
+            Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunOwnedModule(compiled.Image,
+                compiled.Nominal, compiled.Ownership, runtimeAuthority: revoked));
+            var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal,
+                compiled.Ownership, contexts: 2, parallel: true, runtimeAuthority: revoked);
+            using var snapshot = temporal.Snapshot;
+            Assert.All(temporal.Results, result => Assert.NotNull(result.Fault));
+        }
+        var separate = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read, authorizeReturn: _ => [0]);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunOwnedModule(separate.Image,
+            separate.Nominal, separate.Ownership, runtimeAuthority: bank));
+    }
 }
