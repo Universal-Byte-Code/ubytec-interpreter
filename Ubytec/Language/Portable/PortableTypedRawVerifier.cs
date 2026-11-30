@@ -108,6 +108,12 @@ internal static class PortableTypedRawVerifier
                         if ((designation.Primitive != PrimitiveType.CustomType && !PortableCallableTable.IsScalarSignatureType(designation.Primitive, 0, 1, false)) || designation.Depth != 1 || (operation is Op.SendComponent or Op.ReceiveComponent) && designation.Primitive != PrimitiveType.CustomType)
                             throw Invalid("Invalid typed common-medium designation descriptor.");
                         break;
+                    case Op.SendAggregateValue: case Op.ReceiveAggregateValue:
+                        Index(scan.I32(), 128);
+                        var payload = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
+                        if (payload.Primitive != PrimitiveType.CustomType || payload.Depth != 0)
+                            throw Invalid("Invalid ordinary aggregate pipe descriptor.");
+                        break;
                     case Op.SharedRead: case Op.SharedWrite: case Op.SharedAdd: case Op.SharedCompareExchange:
                         Index(scan.I32(), 1024); break;
                     case Op.Send: case Op.TryReceive: case Op.Receive:
@@ -322,6 +328,19 @@ internal static class PortableTypedRawVerifier
                     Binder(ref scan); Binder(ref scan); _ = scan.Take(32);
                     if (scan.Byte() > 3) throw Invalid("Invalid aggregate edge mode.");
                 }
+            }
+        }
+        if (processes != 0 && primitives.Contains((byte)PrimitiveType.CustomType))
+        {
+            int valueCount = scan.Count(1024, 40), previousValue = -1;
+            for (int i = 0; i < valueCount; i++)
+            {
+                int source = scan.I32(), destination = scan.I32();
+                Index(source, processes); Index(destination, processes);
+                int pair = source * 128 + destination;
+                if (source == destination || pair <= previousValue) throw Invalid("Noncanonical aggregate value edge.");
+                previousValue = pair;
+                _ = scan.Take(32);
             }
         }
         var trusted = PortableTypedOpcodeCatalog.LinkBinding;

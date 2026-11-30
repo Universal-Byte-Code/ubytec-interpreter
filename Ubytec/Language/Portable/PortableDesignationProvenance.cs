@@ -315,9 +315,11 @@ internal static class PortableDesignationProvenance
                     if (!Pop().IsValue || !Pop().IsValue)
                         throw new InvalidDataException("Common-medium scalar compare-exchange requires values.");
                     stack.Add(OriginSet.Value); break;
+                case PortableTypedOperation.SendAggregateValue:
                 case PortableTypedOperation.Send:
                     if (!Pop().IsValue) throw new InvalidDataException("Pipe cannot carry a designation.");
                     break;
+                case PortableTypedOperation.ReceiveAggregateValue:
                 case PortableTypedOperation.Receive:
                     stack.Add(OriginSet.Value); break;
                 case PortableTypedOperation.TryReceive:

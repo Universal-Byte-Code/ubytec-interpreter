@@ -50,7 +50,8 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableTypedFunction> functions, IReadOnlyList<int> entries,
         int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false,
         IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
-        IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null)
+        IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null,
+        IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null)
     {
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -66,7 +67,7 @@ internal static class PortableTypedTemporal
         var roots = entries.ToArray();
         var eventBound = EventBound(roots.Length, fuel, maxDepth);
         using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length);
-        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia);
+        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(
@@ -81,7 +82,7 @@ internal static class PortableTypedTemporal
         using var coordinator = new PortableTemporalCoordinator(maxEvents: bound, maxContexts: roots.Length);
         return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
             closedDigest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot)),
-            pipes: topology.Pipes, media: topology.Media?.Select(m => m.Runtime()).ToArray(), aggregateMedia: topology.AllAggregateMedia());
+            pipes: topology.Pipes, media: topology.Media?.Select(m => m.Runtime()).ToArray(), aggregateMedia: topology.AllAggregateMedia(), aggregateValuePipes: topology.AggregateValuePipes);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunModules(
@@ -200,7 +201,8 @@ internal static class PortableTypedTemporal
         int fuel, int maxDepth, int maxStack, bool parallel, PortableTypedLinkResult? linked = null,
         IReadOnlyDictionary<string, PortableTypedResidence>? persistent = null, string? closedDigest = null,
         IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
-        IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null)
+        IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null,
+        IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null)
     {
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth));
         foreach (int root in roots)
@@ -243,6 +245,8 @@ internal static class PortableTypedTemporal
                 Edges = m.Edges.Take(1025).ToArray(), Resources = m.Resources?.Take(1025).ToArray(),
                 Slots = m.Slots?.Take(131073).Select(s => s with { Leaves = s.Leaves?.Take(4097).ToArray() }).ToArray() }).ToArray();
         PortableAggregateTopologyAdmission.Verify(admitted, admittedMedia, roots.Length, grants, aggregates);
+        var valuePipes = (aggregateValuePipes ?? []).Take(1025).ToArray();
+        PortableTypedProcessTopology.VerifyValuePipes(admitted, roots, grants, aggregates, valuePipes);
         var aggregateSlots = Enumerable.Range(0, roots.Length)
             .Select(_ => new Dictionary<int, PortableAggregateDesignation>()).ToArray();
         var peers = new PortableRuntimeContextId[roots.Length];
@@ -297,6 +301,8 @@ internal static class PortableTypedTemporal
                             bindings[(grant.Source, from)], from, to, common, grant.AllowCreated, grant.PayloadType);
                     }
                 }
+                foreach (var edge in valuePipes)
+                    coordinator.GrantAggregateValueChannel(peers[edge.Source], peers[edge.Destination], edge.Contract);
                 foreach (var aggregate in aggregates)
                 {
                     Guid witness = aggregate.ScalarMediumIndex is int anchor ? witnesses[anchor] : Guid.NewGuid();
@@ -335,7 +341,8 @@ internal static class PortableTypedTemporal
 
     private sealed record Pipe(bool Send, int Peer, ulong Payload, bool Blocking,
         EntityDomain.CommonMedium? Domain = null, PortableMediumDesignation? Designation = null,
-        PrimitiveType PayloadType = PrimitiveType.UInt64, string? AggregateContract = null, bool Component = false, int? Leaf = null);
+        PrimitiveType PayloadType = PrimitiveType.UInt64, string? AggregateContract = null, bool Component = false, int? Leaf = null,
+        bool IsAggregateValue = false, PortableAggregateValue? Value = null);
     private sealed record Shared(PortableTypedOperation Operation, PortableSharedLocationId Location,
         ulong Operand, ulong Expected, PortableTypedOperation? Occurrence = null,
         Operand? StoreResult = null, EntityDomain.CommonMedium? CreationDomain = null,
@@ -499,6 +506,26 @@ internal static class PortableTypedTemporal
                             return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                 reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
                                 shared: new(ins.Operation, slot.Location, operand, expected));
+                        }
+                        case PortableTypedOperation.SendAggregateValue:
+                        case PortableTypedOperation.ReceiveAggregateValue:
+                        {
+                            if ((uint)ins.Argument >= (uint)peers.Length)
+                                throw new InvalidDataException("Unknown aggregate value pipe peer.");
+                            bool send = ins.Operation == PortableTypedOperation.SendAggregateValue;
+                            PortableAggregateValue? value = null;
+                            if (send)
+                            {
+                                if (Pop() is not Operand.AggregateValue aggregate ||
+                                    aggregate.Content.Fingerprint != ins.AggregateContract!.Fingerprint)
+                                    throw new InvalidDataException("Expected exact ordinary aggregate content.");
+                                value = aggregate.Content;
+                            }
+                            else if (stack.Count >= maxStack)
+                                throw new InvalidDataException("Aggregate value receive stack limit.");
+                            return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
+                                reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
+                                pipe: new(send, ins.Argument, 0, !send, IsAggregateValue: true, Value: value));
                         }
                         case PortableTypedOperation.SendDesignation:
                         case PortableTypedOperation.ReceiveDesignation:
@@ -834,6 +861,21 @@ internal static class PortableTypedTemporal
                             proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
                             if (result is not null) frame.AppendStack(result);
                             aggregateAllocatedBytes += proposal.Metadata.AggregateBytes;
+                        }
+                        else if (proposal.Metadata.Pipe is { IsAggregateValue: true } valuePipe)
+                        {
+                            proposal.Bindings?.Validate(Storage);
+                            var instruction = dispatch.Sites[frame.Plan].Function.Code[frame.Pc];
+                            var typed = coordinator.AggregateInstruction(key, frame.Live, frame.Pc, instruction.Operation);
+                            var received = coordinator.CommitAggregateValuePipe(key, peers[valuePipe.Peer], valuePipe.Send,
+                                instruction.AggregateContract!, valuePipe.Value, typed);
+                            if (received.Waiting)
+                            {
+                                frame.DiscardWorkspace();
+                                return;
+                            }
+                            proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            if (received.Value is { } content) frame.AppendStack(new Operand.AggregateValue(content));
                         }
                         else if (proposal.Metadata.Pipe is { AggregateContract: { } contract } aggregatePipe)
                         {

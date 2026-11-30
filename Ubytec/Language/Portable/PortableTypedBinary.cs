@@ -118,7 +118,7 @@ internal static class PortableTypedBinary
                         Type(ins.LiteralType!); writer.Write(ins.LiteralBits); break;
                     case Op.CreateDesignation: case Op.RetireDesignation:
                         Type(ins.LiteralType!); break;
-                    case Op.SharedDesignate: case Op.SendDesignation: case Op.ReceiveDesignation: case Op.SendComponent: case Op.ReceiveComponent:
+                    case Op.SharedDesignate: case Op.SendDesignation: case Op.ReceiveDesignation: case Op.SendComponent: case Op.ReceiveComponent: case Op.SendAggregateValue: case Op.ReceiveAggregateValue:
                         writer.Write(ins.Argument); Type(ins.LiteralType!); break;
                     case Op.Send: case Op.TryReceive: case Op.Receive:
                         writer.Write(ins.Argument); writer.Write((byte)ins.PipeType); break;
@@ -303,6 +303,16 @@ internal static class PortableTypedBinary
                 Check();
             }
         }
+        if (plan.Topology is { } valueBatch && entries.Any(e => e.Type.IsAggregate))
+        {
+            var valuePipes = (valueBatch.AggregateValuePipes ?? []).OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray();
+            writer.Write(valuePipes.Length);
+            foreach (var e in valuePipes)
+            {
+                writer.Write(e.Source); writer.Write(e.Destination);
+                writer.Write(Convert.FromHexString(e.Contract.Fingerprint)); Check();
+            }
+        }
         writer.Write(PortableTypedOpcodeCatalog.LinkBinding.Length);
         writer.Write(PortableTypedOpcodeCatalog.LinkBinding);
         Check();
@@ -359,7 +369,7 @@ internal static class PortableTypedBinary
                 {
                     Op.Push => new(op, LiteralType: read.TypeIndex(table, usedTypes), LiteralBits: read.U64()),
                     Op.CreateDesignation or Op.RetireDesignation => new(op, LiteralType: read.TypeIndex(table, usedTypes)),
-                    Op.SharedDesignate or Op.SendDesignation or Op.ReceiveDesignation or Op.SendComponent or Op.ReceiveComponent => new(op, read.I32(), LiteralType: read.TypeIndex(table, usedTypes)),
+                    Op.SharedDesignate or Op.SendDesignation or Op.ReceiveDesignation or Op.SendComponent or Op.ReceiveComponent or Op.SendAggregateValue or Op.ReceiveAggregateValue => new(op, read.I32(), LiteralType: read.TypeIndex(table, usedTypes)),
                     Op.Send or Op.TryReceive or Op.Receive => new(op, read.I32(), PipeType: (PrimitiveType)read.Byte()),
                     Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse or
                     Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange => new(op, read.I32()),
@@ -536,6 +546,13 @@ internal static class PortableTypedBinary
             }
             topology = aggregates.Length == 1 ? topology with { AggregateMedium = aggregates[0] } :
                 topology with { AggregateMedia = Array.AsReadOnly(aggregates) };
+        }
+        if (topology is not null && contracts is not null)
+        {
+            var valuePipes = new PortableTypedAggregateValueEdge[read.Count(1024, 40)];
+            for (int i = 0; i < valuePipes.Length; i++)
+                valuePipes[i] = new(read.I32(), read.I32(), contracts.ResolveFingerprint(read.Fingerprint()));
+            topology = topology with { AggregateValuePipes = Array.AsReadOnly(valuePipes) };
         }
         read.RequireLinkBinding();
         if (!read.End) throw new InvalidDataException("Trailing typed executable payload.");

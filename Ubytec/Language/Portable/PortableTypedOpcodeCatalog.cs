@@ -48,7 +48,9 @@ internal static class PortableTypedOpcodeCatalog
         [Op.RetireDesignation] = Link.Resolve("typed-temporal", "RETIRE_DESIGNATION").Effective,
         [Op.CreateDesignation] = Link.Resolve("typed-temporal", "CREATE_DESIGNATION").Effective,
         [Op.SendComponent] = Link.Resolve("typed-temporal", "SEND_COMPONENT").Effective,
-        [Op.ReceiveComponent] = Link.Resolve("typed-temporal", "RECEIVE_COMPONENT").Effective
+        [Op.ReceiveComponent] = Link.Resolve("typed-temporal", "RECEIVE_COMPONENT").Effective,
+        [Op.SendAggregateValue] = Link.Resolve("typed-temporal", "SEND_AGGREGATE_VALUE").Effective,
+        [Op.ReceiveAggregateValue] = Link.Resolve("typed-temporal", "RECEIVE_AGGREGATE_VALUE").Effective
     };
     private static readonly Dictionary<OpcodeId, Op> Reverse = Fixed.ToDictionary(x => x.Value, x => x.Key);
 

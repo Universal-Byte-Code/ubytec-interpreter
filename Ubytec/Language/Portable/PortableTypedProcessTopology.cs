@@ -4,6 +4,7 @@ using Op = Ubytec.Language.Portable.PortableTypedOperation;
 
 namespace Ubytec.Language.Portable;
 
+internal sealed record PortableTypedAggregateValueEdge(int Source, int Destination, PortableAggregateContract Contract);
 internal sealed record PortableTypedProcessEntry(string Name, int Function);
 internal sealed record PortableTypedProcessResource(string Name, ulong Initial, PrimitiveType Primitive = PrimitiveType.UInt64);
 internal sealed record PortableTypedProcessMedium(string Name, IReadOnlyList<PortableTypedProcessResource> Resources,
@@ -21,11 +22,55 @@ internal sealed record PortableTypedProcessMedium(string Name, IReadOnlyList<Por
 /// Explicit host execution admits only fresh contexts of this batch.</summary>
 internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedProcessEntry> Processes,
     IReadOnlyList<PortableTypedPipeGrant> Pipes, IReadOnlyList<PortableTypedProcessMedium>? Media = null,
-    PortableTypedAggregateMedium? AggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? AggregateMedia = null)
+    PortableTypedAggregateMedium? AggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? AggregateMedia = null,
+    IReadOnlyList<PortableTypedAggregateValueEdge>? AggregateValuePipes = null)
 {
     internal IReadOnlyList<PortableTypedAggregateMedium> AllAggregateMedia() =>
         AggregateMedium is not null && AggregateMedia is not null ? throw new InvalidDataException("Ambiguous aggregate topology.") :
         AggregateMedia ?? (AggregateMedium is null ? [] : new[] { AggregateMedium });
+
+    internal static void VerifyValuePipes(IReadOnlyList<PortableTypedFunction> functions, IReadOnlyList<int> roots,
+        IReadOnlyList<PortableTypedPipeGrant> scalar, IReadOnlyList<PortableTypedAggregateMedium> media,
+        IReadOnlyList<PortableTypedAggregateValueEdge> values)
+    {
+        if (values.Count == 0 && !functions.Any(f => f.Code.Any(i =>
+            i.Operation is Op.SendAggregateValue or Op.ReceiveAggregateValue))) return;
+        var occupied = scalar.Select(e => (e.Source, e.Destination))
+            .Concat(media.SelectMany(m => m.Edges).Select(e => (e.Source, e.Destination))).ToHashSet();
+        if (occupied.Count + values.Count > 1024) throw new InvalidDataException("Aggregate value relation extent.");
+        var contracts = functions.SelectMany(f => f.Code).Where(i => i.AggregateContract is not null)
+            .Select(i => i.AggregateContract!.Fingerprint).ToHashSet(StringComparer.Ordinal);
+        var admitted = new Dictionary<(int, int), string>();
+        foreach (var edge in values)
+            if ((uint)edge.Source >= (uint)roots.Count || (uint)edge.Destination >= (uint)roots.Count ||
+                edge.Source == edge.Destination || !occupied.Add((edge.Source, edge.Destination)) ||
+                !contracts.Contains(edge.Contract.Fingerprint) ||
+                PortableAggregateContract.DecodeStructural(edge.Contract.EncodeDescriptor()).Fingerprint != edge.Contract.Fingerprint ||
+                !admitted.TryAdd((edge.Source, edge.Destination), edge.Contract.Fingerprint))
+                throw new InvalidDataException("Invalid aggregate value relation.");
+        long budget = 128L * PortableTypedFlow.MaxInstructions * 2;
+        for (int root = 0; root < roots.Count; root++)
+        {
+            var seen = new HashSet<int>();
+            var pending = new Stack<int>(); pending.Push(roots[root]);
+            while (pending.TryPop(out int index))
+            {
+                if (!seen.Add(index)) continue;
+                if ((uint)index >= (uint)functions.Count) throw new InvalidDataException("Invalid aggregate value call target.");
+                var code = functions[index].Code;
+                budget -= 1L + code.Count;
+                if (budget < 0) throw new InvalidDataException("Aggregate value relation evidence limit.");
+                foreach (var ins in code)
+                {
+                    if (ins.Operation == Op.Call) pending.Push(ins.Argument);
+                    if (ins.Operation is not (Op.SendAggregateValue or Op.ReceiveAggregateValue)) continue;
+                    var pair = ins.Operation == Op.SendAggregateValue ? (root, ins.Argument) : (ins.Argument, root);
+                    if (!admitted.TryGetValue(pair, out var fingerprint) || fingerprint != ins.LiteralType!.AggregateFingerprint)
+                        throw new InvalidDataException("Process has no exact aggregate value relation.");
+                }
+            }
+        }
+    }
 
     private static bool ValidName(string name) => !string.IsNullOrEmpty(name) && name.Length <= 63 &&
         (char.IsAsciiLetter(name[0]) || name[0] == '_') &&
@@ -57,6 +102,8 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
             topology.Processes.Count, topology.Pipes);
         PortableAggregateTopologyAdmission.Verify(plan.Functions, media.Select(m => m.Runtime()).ToArray(),
             topology.Processes.Count, topology.Pipes, topology.AllAggregateMedia());
+        VerifyValuePipes(plan.Functions, topology.Processes.Select(p => p.Function).ToArray(),
+            topology.Pipes, topology.AllAggregateMedia(), topology.AggregateValuePipes ?? []);
         var slots = media.SelectMany(m => m.Grants).ToDictionary(g => (g.Context, g.Slot));
         var slotTypes = media.SelectMany(m => m.Grants.Select(g => (g.Context, g.Slot, m.Resources[g.Location].Primitive)))
             .ToDictionary(g => (g.Context, g.Slot), g => g.Primitive);

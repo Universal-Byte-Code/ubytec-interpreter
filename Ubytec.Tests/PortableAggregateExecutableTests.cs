@@ -388,4 +388,52 @@ public sealed class PortableAggregateExecutableTests
              new(Op.Push, LiteralType: I), new(Op.Return)]);
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(new(-1, [fn])));
     }
+
+    [Fact]
+    public void AggregateValuePipeExecutesFromClosedBinaryWithoutMedium()
+    {
+        var contract = Contract(2);
+        var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint));
+        PortableTypedInstruction Push(long value) => new(Op.Push, LiteralType: I, LiteralBits: unchecked((ulong)value));
+        var producer = new PortableTypedFunction([], 0, I,
+            [Push(-73), Push(42), new(Op.Pack, LiteralType: type, AggregateContract: contract),
+             new(Op.SendAggregateValue, 1, LiteralType: type, AggregateContract: contract), Push(0), new(Op.Return)]);
+        var consumer = new PortableTypedFunction([], 0, I,
+            [new(Op.ReceiveAggregateValue, 0, LiteralType: type, AggregateContract: contract),
+             new(Op.Project, 0, LiteralType: type, AggregateContract: contract), new(Op.Return)]);
+        var topology = new PortableTypedProcessTopology([new("A", 0), new("B", 1)], [],
+            AggregateValuePipes: [new(0, 1, contract)]);
+        var plan = new PortableTypedBinaryPlan(-1, [producer, consumer], Topology: topology);
+        byte[] bytes = PortableTypedBinary.EncodePayload(plan);
+        PortableTypedRawVerifier.Verify(bytes);
+        var decoded = PortableTypedBinary.DecodePayload(bytes);
+        Assert.Equal(bytes, PortableTypedBinary.EncodePayload(decoded));
+        Assert.Empty(decoded.Topology!.AllAggregateMedia());
+        Assert.Equal(contract.Fingerprint, Assert.Single(decoded.Topology.AggregateValuePipes!).Contract.Fingerprint);
+        var serial = PortableTypedTemporal.Run(decoded.Functions, [0, 1], aggregateValuePipes: decoded.Topology.AggregateValuePipes);
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = PortableTypedTemporal.Run(decoded.Functions, [0, 1], parallel: true, aggregateValuePipes: decoded.Topology.AggregateValuePipes);
+        using var parallelSnapshot = parallel.Snapshot;
+        Assert.All(serial.Results, result => Assert.Null(result.Fault));
+        Assert.All(parallel.Results, result => Assert.Null(result.Fault));
+        Assert.Equal(-73L, parallel.Results[1].Value!.Value.Bits);
+        Assert.Equal(serialSnapshot.Trace.ToArray(), parallelSnapshot.Trace.ToArray());
+        var send = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+        var receive = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+        Assert.Equal(send.Effect!.AggregateValueMessage, receive.Effect!.AggregateValueMessage);
+        Assert.Contains(send.Id, receive.Effect!.Dependencies);
+        Assert.NotNull(receive.Effect.Typed?.Instruction);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
+        { Topology = topology with { AggregateValuePipes = [] } }));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
+        { Topology = topology with { AggregateValuePipes = [new(1, 0, contract)] } }));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
+        { Topology = topology with { AggregateValuePipes = [new(0, 1, Contract(3))] } }));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
+        { Topology = topology with { Pipes = [new(0, 1)] } }));
+        var wrong = producer.Code.ToArray();
+        wrong[3] = wrong[3] with { LiteralType = type.Designate() };
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
+        { Functions = [producer with { Code = wrong }, consumer] }));
+    }
 }
