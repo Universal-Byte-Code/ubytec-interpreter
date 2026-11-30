@@ -105,9 +105,13 @@ public sealed class ConfidentialPartitionSupervisor
         byte[] configuration = ReplayConfiguration(capability, quantum, maxEvents, maxInstructions,
             maxStackCells, maxDepth, rules, current);
         PortableTemporalSnapshot? snapshot = null;
-        var result = InvokeLazyCore(capability, quantum, maxEvents, maxInstructions, maxStackCells,
-            maxDepth, rules, externalRevocations, null, value => snapshot = value, current);
-        return new(result, new ConfidentialReplayReceipt(configuration, snapshot, result));
+        try
+        {
+            var result = InvokeLazyCore(capability, quantum, maxEvents, maxInstructions, maxStackCells,
+                maxDepth, rules, externalRevocations, null, value => snapshot = value, current);
+            return new(result, new ConfidentialReplayReceipt(configuration, snapshot, result));
+        }
+        finally { snapshot?.Dispose(); }
     }
 
     /// <summary>Replay a recorded invocation under freshly issued authority.
@@ -127,12 +131,16 @@ public sealed class ConfidentialPartitionSupervisor
         if (!CryptographicOperations.FixedTimeEquals(configuration, receipt.Configuration))
             throw new CryptographicException("Replay invocation configuration mismatch.");
         PortableTemporalSnapshot? snapshot = null;
-        var result = InvokeLazyCore(capability, quantum, maxEvents, maxInstructions, maxStackCells,
-            maxDepth, rules, null, receipt.Journal, value => snapshot = value, current);
-        if (!(snapshot?.Journal ?? Array.Empty<PortableJournalEntry>()).SequenceEqual(receipt.Journal) ||
-            !CryptographicOperations.FixedTimeEquals(ConfidentialReplayReceipt.Digest(snapshot, result), receipt.OutcomeDigest))
-            throw new CryptographicException("Replay journal or semantic outcome mismatch.");
-        return result;
+        try
+        {
+            var result = InvokeLazyCore(capability, quantum, maxEvents, maxInstructions, maxStackCells,
+                maxDepth, rules, null, receipt.Journal, value => snapshot = value, current);
+            if (!(snapshot?.Journal ?? Array.Empty<PortableJournalEntry>()).SequenceEqual(receipt.Journal) ||
+                !CryptographicOperations.FixedTimeEquals(ConfidentialReplayReceipt.Digest(snapshot, result), receipt.OutcomeDigest))
+                throw new CryptographicException("Replay journal or semantic outcome mismatch.");
+            return result;
+        }
+        finally { snapshot?.Dispose(); }
     }
 
     private static ConfidentialRevocation[] SnapshotRules(IEnumerable<ConfidentialRevocation>? revocations)
@@ -206,9 +214,13 @@ public sealed class ConfidentialPartitionSupervisor
         byte[] configuration = BatchReplayConfiguration(copy, quantum, maxEvents, maxInstructions,
             maxStackCells, maxDepth, rules, current);
         PortableTemporalSnapshot? snapshot = null;
-        var results = InvokeBatchCore(copy, quantum, maxEvents, maxInstructions, maxStackCells,
-            maxDepth, rules, externalRevocations, null, value => snapshot = value, current, parallel);
-        return new(results, new ConfidentialBatchReplayReceipt(configuration, snapshot, results));
+        try
+        {
+            var results = InvokeBatchCore(copy, quantum, maxEvents, maxInstructions, maxStackCells,
+                maxDepth, rules, externalRevocations, null, value => snapshot = value, current, parallel);
+            return new(results, new ConfidentialBatchReplayReceipt(configuration, snapshot, results));
+        }
+        finally { snapshot?.Dispose(); }
     }
 
     /// <summary>Reexecute under fresh independent capabilities. Preparation
@@ -231,12 +243,16 @@ public sealed class ConfidentialPartitionSupervisor
         if (!CryptographicOperations.FixedTimeEquals(configuration, receipt.Configuration))
             throw new CryptographicException("Replay batch configuration mismatch.");
         PortableTemporalSnapshot? snapshot = null;
-        var results = InvokeBatchCore(copy, quantum, maxEvents, maxInstructions, maxStackCells,
-            maxDepth, rules, null, receipt.Journal, value => snapshot = value, current, parallel);
-        if (!(snapshot?.Journal ?? Array.Empty<PortableJournalEntry>()).SequenceEqual(receipt.Journal) ||
-            !CryptographicOperations.FixedTimeEquals(ConfidentialBatchReplayReceipt.Digest(snapshot, results), receipt.OutcomeDigest))
-            throw new CryptographicException("Replay batch journal or semantic outcome mismatch.");
-        return results;
+        try
+        {
+            var results = InvokeBatchCore(copy, quantum, maxEvents, maxInstructions, maxStackCells,
+                maxDepth, rules, null, receipt.Journal, value => snapshot = value, current, parallel);
+            if (!(snapshot?.Journal ?? Array.Empty<PortableJournalEntry>()).SequenceEqual(receipt.Journal) ||
+                !CryptographicOperations.FixedTimeEquals(ConfidentialBatchReplayReceipt.Digest(snapshot, results), receipt.OutcomeDigest))
+                throw new CryptographicException("Replay batch journal or semantic outcome mismatch.");
+            return results;
+        }
+        finally { snapshot?.Dispose(); }
     }
 
     private byte[] BatchReplayConfiguration(IReadOnlyList<ConfidentialPartitionInvocation> capabilities,
@@ -355,7 +371,7 @@ public sealed class ConfidentialPartitionSupervisor
                 externalCount += copy.Length;
                 return batch.AsReadOnly();
             }
-            var result = PortableTemporalScalarReference.RunCore(image, entries, quantum, maxEvents,
+            using var result = PortableTemporalScalarReference.RunCore(image, entries, quantum, maxEvents,
                 maxInstructions, parallel, maxStackCells, maxDepth, PortableExecutionProfile.DirectOnly,
                 null, protectedSlots, slot =>
                 {
@@ -368,7 +384,6 @@ public sealed class ConfidentialPartitionSupervisor
                     sites[context].Contains(new(caller, ordinal, target)));
             if (replayJournal is not null && replayCursor != replayJournal.Count)
                 throw new CryptographicException("Replay has unused authority inputs.");
-            capture?.Invoke(result.SemanticState);
             // Context creation and result order are identical. Use actual
             // observed context identities rather than assuming an ordinal base.
             var contexts = result.Trace.Where(x => x.Kind == PortableScalarBoundaryKind.Enter)
@@ -384,6 +399,7 @@ public sealed class ConfidentialPartitionSupervisor
                         ? new(ConfidentialInvocationStatus.Trapped, null)
                         : new(ConfidentialInvocationStatus.Completed, result.Results[i]);
             }
+            if (capture is not null) capture(result.TakeSemanticState());
             return Array.AsReadOnly(outcomes);
         });
     }
@@ -453,7 +469,7 @@ public sealed class ConfidentialPartitionSupervisor
                     throw new CryptographicException("Partition grant is not an actual selected call site.");
                 sites.Add(new(caller, grant.InstructionOrdinal, target));
             }
-            var result = PortableTemporalScalarReference.RunCore(image, [entry], quantum, maxEvents,
+            using var result = PortableTemporalScalarReference.RunCore(image, [entry], quantum, maxEvents,
                 maxInstructions, false, maxStackCells, maxDepth, PortableExecutionProfile.DirectOnly,
                 (caller, ordinal, target) => !protectedSlots.Contains(target) ||
                     selected.Contains(target) && sites.Contains(new(caller, ordinal, target)),

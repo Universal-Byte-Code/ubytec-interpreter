@@ -30,7 +30,12 @@ public readonly record struct PortableFixedSteps(ulong Steps, ulong Remainder)
 public sealed record PortableTemporalSnapshot(ulong Round, IReadOnlyList<string> Trace,
     IReadOnlyList<string> Contexts, IReadOnlyList<PortableJournalEntry> Journal,
     IReadOnlyList<PortableClockObservation> Observations, IReadOnlyList<PortableJournalEntry> Pending,
-    string ClockPolicy, IReadOnlyList<string> Resources);
+    string ClockPolicy, IReadOnlyList<string> Resources) : IDisposable
+{
+    // Record copies share the trace owner, if any. Dispose only after all
+    // trusted replay consumers have finished reading that trace.
+    public void Dispose() => (Trace as IDisposable)?.Dispose();
+}
 
 /// <summary>Managed semantic coordinator; trusted host calls are serialized. Workers return values,
 /// never authority. One primary turn proposal; synthetic delivery is coordinator-owned.
@@ -549,7 +554,11 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     public PortableTemporalSnapshot Capture()
     {
         RequireBoundary();
-        var trace = Events.Select(e => JsonSerializer.Serialize(new
+        var trace = new PortableProtectedSequence<string>();
+        try
+        {
+        foreach (var e in Events)
+            trace.Add(JsonSerializer.Serialize(new
         {
             e.CommitSequence, e.LogicalTime, Context = e.Id.Context.Ordinal, e.Id.Sequence, e.Visibility,
             Lifecycle = e.Lifecycle?.Kind, Activation = e.Lifecycle?.Activation.Ordinal ?? e.Instruction?.Activation.Ordinal,
@@ -560,16 +569,19 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             Kind = e.Effect?.Kind, Round = e.Effect?.Round, Value = e.Effect?.Value, Aux = e.Effect?.Auxiliary,
             Shared = e.Effect?.Shared, Message = e.Effect?.Message,
             Dependencies = e.Effect?.Dependencies.Select(d => new[] { d.Context.Ordinal, d.Sequence }).ToArray()
-        })).ToArray();
+        }), e.Visibility == PortableEventVisibility.Secret);
+        trace.Seal();
         var contexts = _contexts.Select(pair => JsonSerializer.Serialize(new
         {
             Ordinal = pair.Key, pair.Value.Status, pair.Value.Clock, pair.Value.Timer,
             Deadline = _timers.TryGetValue(pair.Key, out var timer) ? (ulong?)timer.Deadline : null
         })).ToArray();
         string policy = JsonSerializer.Serialize(new { ClockDomain.Source, ClockDomain.ResolutionNanoseconds, ClockDomain.ExcludesSuspend });
-        return new(Round, Array.AsReadOnly(trace), Array.AsReadOnly(contexts),
+        return new(Round, trace, Array.AsReadOnly(contexts),
             Array.AsReadOnly(_journal.ToArray()), Array.AsReadOnly(_observations.ToArray()),
             Array.AsReadOnly(_pending.ToArray()), policy, CaptureResources());
+        }
+        catch { trace.Dispose(); throw; }
     }
 
     public void VerifyReplayComplete(PortableTemporalSnapshot expected)
@@ -577,7 +589,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         ArgumentNullException.ThrowIfNull(expected);
         RequireBoundary();
         if (_replay is null || _replay.Count != 0) throw new InvalidDataException("Replay has unused observations or no replay source.");
-        var actual = Capture();
+        using var actual = Capture();
         if (actual.Round != expected.Round || actual.ClockPolicy != expected.ClockPolicy ||
             !actual.Trace.SequenceEqual(expected.Trace) || !actual.Contexts.SequenceEqual(expected.Contexts) ||
             !actual.Journal.SequenceEqual(expected.Journal) || !actual.Observations.SequenceEqual(expected.Observations) ||

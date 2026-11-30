@@ -1,0 +1,115 @@
+using System.Buffers.Binary;
+using System.Collections;
+using System.Security.Cryptography;
+using System.Text.Json;
+
+namespace Ubytec.Language.Portable;
+
+/// <summary>Append-only trusted history, encrypted per secret record. One
+/// independent random key per history; ordinal nonces are never reused.
+/// Seal before publication. No ciphertext or keys enter replay serialization:
+/// enumeration deliberately yields the original authorized logical values.
+/// </summary>
+internal sealed class PortableProtectedSequence<T> : IReadOnlyList<T>, IDisposable where T : class
+{
+    private sealed record Entry(T? Clear, byte[]? Ciphertext, byte[]? Tag);
+    private readonly List<Entry> entries = new();
+    private readonly object gate = new();
+    private AesGcm? cipher;
+    private ulong nonceOrdinal;
+    private bool sealedSequence, disposed;
+    private readonly List<ulong> nonces = new();
+
+    public int Count => entries.Count;
+
+    internal void Add(T value, bool secret)
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (sealedSequence) throw new InvalidOperationException("History already sealed.");
+            ArgumentNullException.ThrowIfNull(value);
+            if (!secret)
+            {
+                entries.Add(new(value, null, null));
+                nonces.Add(0);
+                return;
+            }
+            if (cipher is null)
+            {
+                Span<byte> key = stackalloc byte[32];
+                try { RandomNumberGenerator.Fill(key); cipher = new AesGcm(key, 16); }
+                finally { CryptographicOperations.ZeroMemory(key); }
+            }
+            ulong ordinal = nonceOrdinal = checked(nonceOrdinal + 1);
+            Span<byte> nonce = stackalloc byte[12];
+            nonce.Clear();
+            BinaryPrimitives.WriteUInt64LittleEndian(nonce[4..], ordinal);
+            Span<byte> associated = stackalloc byte[8];
+            BinaryPrimitives.WriteUInt64LittleEndian(associated, (ulong)entries.Count);
+            byte[] plain = JsonSerializer.SerializeToUtf8Bytes(value);
+            try
+            {
+                byte[] encrypted = new byte[plain.Length], tag = new byte[16];
+                cipher.Encrypt(nonce, plain, encrypted, tag, associated);
+                entries.Add(new(null, encrypted, tag));
+                nonces.Add(ordinal);
+            }
+            finally { CryptographicOperations.ZeroMemory(plain); }
+        }
+    }
+
+    internal void Seal()
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            sealedSequence = true;
+        }
+    }
+
+    public T this[int index]
+    {
+        get
+        {
+            lock (gate)
+            {
+                ObjectDisposedException.ThrowIf(disposed, this);
+                var e = entries[index];
+                if (e.Clear is { } value) return value;
+                Span<byte> nonce = stackalloc byte[12];
+                nonce.Clear();
+                BinaryPrimitives.WriteUInt64LittleEndian(nonce[4..], nonces[index]);
+                Span<byte> associated = stackalloc byte[8];
+                BinaryPrimitives.WriteUInt64LittleEndian(associated, (ulong)index);
+                byte[] plain = new byte[e.Ciphertext!.Length];
+                try
+                {
+                    cipher!.Decrypt(nonce, e.Ciphertext, e.Tag!, plain, associated);
+                    return JsonSerializer.Deserialize<T>(plain) ??
+                        throw new CryptographicException("Invalid protected history entry.");
+                }
+                finally { CryptographicOperations.ZeroMemory(plain); }
+            }
+        }
+    }
+
+    public IEnumerator<T> GetEnumerator()
+    {
+        for (int i = 0; i < Count; i++) yield return this[i];
+    }
+    IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+
+    public void Dispose()
+    {
+        lock (gate)
+        {
+            if (disposed) return;
+            disposed = true;
+            cipher?.Dispose();
+            cipher = null;
+            entries.Clear();
+            nonces.Clear();
+        }
+    }
+}

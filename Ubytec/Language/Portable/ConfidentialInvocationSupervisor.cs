@@ -115,7 +115,7 @@ public sealed class ConfidentialInvocationSupervisor
                         throw new CryptographicException("Unknown protected invocation grant.");
                     privateSites.Add(site);
                 }
-                var outcome = PortableTemporalScalarReference.RunCore(image, [capability.Entry],
+                using var outcome = PortableTemporalScalarReference.RunCore(image, [capability.Entry],
                     quantum, maxEvents, maxInstructions, false, maxStackCells, maxDepth,
                     PortableExecutionProfile.DirectOnly, (caller, ordinal, target) =>
                         !module.IsProtected(target) || capability.Allows(new(caller, ordinal, target)) ||

@@ -23,6 +23,40 @@ public sealed class PortableTemporalScalarReferenceTests
     }
 
     [Fact]
+    public void ProtectedHistorySerializesLogicalValuesAndRetiresSecretReads()
+    {
+        using var first = new PortableProtectedSequence<string>();
+        using var second = new PortableProtectedSequence<string>();
+        foreach (var history in new[] { first, second })
+        {
+            history.Add("public", false);
+            history.Add("secret", true);
+            history.Seal();
+        }
+        Assert.Equal(first.ToArray(), second.ToArray());
+        Assert.Equal("[\"public\",\"secret\"]", System.Text.Json.JsonSerializer.Serialize((IReadOnlyList<string>)first));
+        Assert.Throws<InvalidOperationException>(() => first.Add("late", true));
+        first.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => { _ = first[1]; });
+
+        using var outcome = PortableTemporalScalarReference.RunCore(Image("push 42\nreturn"),
+            [0], 1, 1000, 1000, false, 32, 8, PortableExecutionProfile.DirectOnly, null,
+            isSecretFunction: _ => true);
+        Assert.IsType<PortableProtectedSequence<PortableScalarBoundary>>(outcome.Trace);
+        Assert.IsType<PortableProtectedSequence<string>>(outcome.SemanticState.Trace);
+        Assert.Contains(outcome.Trace, x => x.Result == 42);
+        var trace = outcome.Trace;
+        var replay = outcome.TakeSemanticState();
+        using (replay)
+        {
+            outcome.Dispose();
+            Assert.Throws<ObjectDisposedException>(() => { _ = trace[0]; });
+            Assert.NotEmpty(replay.Trace);
+        }
+        Assert.Throws<ObjectDisposedException>(() => { _ = replay.Trace[0]; });
+    }
+
+    [Fact]
     public void ObservationCapabilitiesRevealOnlyExactGrantedEventsAndPreserveOrder()
     {
         byte[] image = Image("push 42\nreturn");

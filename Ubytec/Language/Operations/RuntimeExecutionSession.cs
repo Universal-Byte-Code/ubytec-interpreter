@@ -14,7 +14,8 @@ internal static class RuntimeExecutionSession
         PortableTemporalCoordinator coordinator, PortableLoadedInstanceId loaded,
         IReadOnlyList<TEntry> entries, Func<PortableRuntimeContextId, TEntry, TState> create,
         Func<TState, TProposal> prepare, Action<PortableTurnKey, TState, TProposal> commit,
-        Func<TState, TResult> result, bool parallel, Action<PortableTemporalCoordinator>? beforeRound = null)
+        Func<TState, TResult> result, bool parallel, Action<PortableTemporalCoordinator>? beforeRound = null,
+        bool copyEvents = true)
     {
         if (entries.Count == 0 || coordinator.LiveCount != 0)
             throw new InvalidOperationException("Session requires a fresh coordinator and at least one entry.");
@@ -41,6 +42,6 @@ internal static class RuntimeExecutionSession
         // a successful session outcome. Normal completion proves retirement.
         coordinator.Identity.Unload(loaded);
         return new(Array.AsReadOnly(states.Select(result).ToArray()), coordinator.Capture(),
-            Array.AsReadOnly(coordinator.Events.ToArray()));
+            copyEvents ? Array.AsReadOnly(coordinator.Events.ToArray()) : Array.Empty<PortablePublishedEvent>());
     }
 }
