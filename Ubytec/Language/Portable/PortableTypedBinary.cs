@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Text;
 using Ubytec.Language.Operations;
 using Ubytec.Language.Operations.Extended;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
@@ -8,11 +9,13 @@ namespace Ubytec.Language.Portable;
 
 // Explicit critical candidate profile. The section is a closed executable,
 // not an extension to the untyped indexed instruction stream.
-internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<PortableTypedFunction> Functions);
+internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<PortableTypedFunction> Functions,
+    IReadOnlyList<PortableTypedImport>? Imports = null, IReadOnlyList<PortableTypedExport>? Exports = null);
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 3;
+    internal const uint Version = 4;
+    private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
     private const int MaxBytes = 16 * 1024 * 1024;
     internal static byte[] EncodeModule(ReadOnlySpan<byte> astOnlyModule, PortableTypedBinaryPlan plan)
@@ -35,6 +38,8 @@ internal static class PortableTypedBinary
     internal static PortableTypedExecutionResult RunModule(ReadOnlySpan<byte> bytes, int fuel = 100_000)
     {
         var plan = DecodeModule(bytes);
+        if (plan.Imports is { Count: > 0 })
+            throw new InvalidDataException("Unresolved typed imports require static linking before execution.");
         return PortableTypedReference.Run(plan.Functions, plan.Entry, fuel);
     }
 
@@ -43,7 +48,8 @@ internal static class PortableTypedBinary
         if ((uint)plan.Entry >= (uint)plan.Functions.Count ||
             plan.Functions[plan.Entry].ArgumentCount != 0 || plan.Functions[plan.Entry].Result.IsDesignation)
             throw new InvalidDataException("Typed executable requires a scalar/void zero-argument entry.");
-        PortableDesignationProvenance.VerifyModule(plan.Functions);
+        var assumptions = PortableTypedModuleLinker.ValidateContracts(plan);
+        _ = PortableDesignationProvenance.InferModule(plan.Functions, importAssumptions: assumptions);
     }
 
     internal static byte[] EncodePayload(PortableTypedBinaryPlan plan)
@@ -119,6 +125,33 @@ internal static class PortableTypedBinary
                     for (int i = 1; i < path.Count; i++) writer.Write(path[i]);
                 Check();
             }
+        }
+        void Name(string name)
+        {
+            byte[] utf8 = Utf8.GetBytes(name);
+            writer.Write(utf8.Length);
+            writer.Write(utf8);
+        }
+        var imports = (plan.Imports ?? []).OrderBy(i => i.Stub).ToArray();
+        writer.Write(imports.Length);
+        foreach (var import in imports)
+        {
+            writer.Write(import.Stub);
+            Name(import.Module);
+            Name(import.Symbol);
+            writer.Write(import.Limit.Access.Count);
+            foreach (var access in import.Limit.Access) writer.Write((byte)access);
+            writer.Write(import.Limit.ReturnArguments.Count);
+            foreach (int origin in import.Limit.ReturnArguments.OrderBy(i => i)) writer.Write(origin);
+            Check();
+        }
+        var exports = (plan.Exports ?? []).OrderBy(e => e.Symbol, StringComparer.Ordinal).ToArray();
+        writer.Write(exports.Length);
+        foreach (var export in exports)
+        {
+            Name(export.Symbol);
+            writer.Write(export.Function);
+            Check();
         }
         writer.Write(PortableTypedOpcodeCatalog.LinkBinding.Length);
         writer.Write(PortableTypedOpcodeCatalog.LinkBinding);
@@ -199,10 +232,37 @@ internal static class PortableTypedBinary
                 new PortableTypedLexicalLayout(Array.AsReadOnly(paths),
                     Array.AsReadOnly(owners), Array.AsReadOnly(iterations)));
         }
+        var imports = new PortableTypedImport[read.Count(count, 22)];
+        for (int i = 0; i < imports.Length; i++)
+        {
+            int stub = read.I32();
+            if (i > 0 && stub <= imports[i - 1].Stub)
+                throw new InvalidDataException("Noncanonical typed import order.");
+            string module = read.Name(), symbol = read.Name();
+            var access = new PortableLoanAccess[read.Count(4096, 1)];
+            for (int a = 0; a < access.Length; a++) access[a] = (PortableLoanAccess)read.Byte();
+            var origins = new int[read.Count(64, 4)];
+            for (int o = 0; o < origins.Length; o++)
+            {
+                origins[o] = read.I32();
+                if (o > 0 && origins[o] <= origins[o - 1])
+                    throw new InvalidDataException("Noncanonical typed return origins.");
+            }
+            imports[i] = new(stub, module, symbol, new(Array.AsReadOnly(access), Array.AsReadOnly(origins)));
+        }
+        var exports = new PortableTypedExport[read.Count(Max, 9)];
+        for (int i = 0; i < exports.Length; i++)
+        {
+            string symbol = read.Name();
+            if (i > 0 && StringComparer.Ordinal.Compare(exports[i - 1].Symbol, symbol) >= 0)
+                throw new InvalidDataException("Noncanonical typed export order.");
+            exports[i] = new(symbol, read.I32());
+        }
         read.RequireLinkBinding();
         if (!read.End) throw new InvalidDataException("Trailing typed executable payload.");
         if (usedTypes.Any(used => !used)) throw new InvalidDataException("Unused typed type table entry.");
-        var plan = new PortableTypedBinaryPlan(entry, Array.AsReadOnly(functions));
+        var plan = new PortableTypedBinaryPlan(entry, Array.AsReadOnly(functions),
+            Array.AsReadOnly(imports), Array.AsReadOnly(exports));
         Verify(plan);
         return plan;
     }
@@ -259,6 +319,12 @@ internal static class PortableTypedBinary
             var trusted = PortableTypedOpcodeCatalog.LinkBinding;
             if (I32() != trusted.Length || !Take(trusted.Length).SequenceEqual(trusted))
                 throw new InvalidDataException("Typed extension binding differs from trusted link.");
+        }
+        internal string Name()
+        {
+            int length = Count(4096, 1);
+            try { return Utf8.GetString(Take(length)); }
+            catch (DecoderFallbackException e) { throw new InvalidDataException("Invalid typed boundary UTF-8.", e); }
         }
         internal int I32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
         internal uint U32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));

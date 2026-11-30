@@ -10,8 +10,6 @@ namespace Ubytec.Language.Portable;
 internal sealed record PortableTypedImport(int Stub, string Module, string Symbol,
     PortableLoanSummary Limit);
 internal sealed record PortableTypedExport(string Symbol, int Function);
-internal sealed record PortableTypedLinkInput(PortableLinkInput Module,
-    IReadOnlyList<PortableTypedImport> Imports, IReadOnlyList<PortableTypedExport> Exports);
 internal sealed record PortableTypedFunctionMap(string Module, string SourceDigest,
     IReadOnlyList<int> Functions);
 internal sealed record PortableTypedLinkResult(PortableTypedBinaryPlan Plan,
@@ -23,11 +21,11 @@ internal static class PortableTypedModuleLinker
         PortableTypedImport[] Imports, PortableTypedExport[] Exports);
     private sealed record BoundImport(int CallerModule, int Stub, int Provider, PortableLoanSummary Limit);
 
-    internal static PortableTypedLinkResult Link(IEnumerable<PortableTypedLinkInput> modules, string entryModule)
+    internal static PortableTypedLinkResult Link(IEnumerable<PortableLinkInput> modules, string entryModule)
     {
         var supplied = modules.Take(257).ToArray();
         if (supplied.Length is < 1 or > 256 ||
-            supplied.Sum(x => (long)x.Module.Image.Length) > PortableModuleFormat.MaxModuleBytes)
+            supplied.Sum(x => (long)x.Image.Length) > PortableModuleFormat.MaxModuleBytes)
             throw new InvalidDataException("Typed link module extent.");
         RequireName(entryModule);
         var inputs = supplied.Select(Read).OrderBy(x => x.Name, StringComparer.Ordinal).ToArray();
@@ -67,19 +65,9 @@ internal static class PortableTypedModuleLinker
         for (int m = 0; m < inputs.Length; m++)
         {
             var input = inputs[m];
-            var assumptions = new Dictionary<int, PortableLoanSummary>();
             foreach (var import in input.Imports)
             {
-                RequireName(import.Module);
-                RequireName(import.Symbol);
-                if ((uint)import.Stub >= (uint)input.Plan.Functions.Count || import.Stub == input.Plan.Entry ||
-                    !assumptions.TryAdd(import.Stub, import.Limit))
-                    throw new InvalidDataException("Invalid or duplicate typed import slot.");
                 var stub = input.Plan.Functions[import.Stub];
-                if (stub.Code.Count != 1 || stub.Code[0] != new PortableTypedInstruction(Op.Trap) ||
-                    stub.Bindings.Count != stub.ArgumentCount)
-                    throw new InvalidDataException("Typed import must be a canonical signature-only trap stub.");
-                RequireLimit(stub, import.Limit);
                 if (!exports.TryGetValue((import.Module, import.Symbol), out var target))
                     throw new InvalidDataException("Unresolved typed import.");
                 var provider = inputs[target.Module].Plan.Functions[target.Function];
@@ -90,9 +78,7 @@ internal static class PortableTypedModuleLinker
                 resolved.Add((m, import.Stub), destination);
                 bound.Add(new(m, import.Stub, destination, import.Limit));
             }
-            // Check every consumer against its declared maximum effects,
-            // not the trap stub's vacuous implementation summary.
-            _ = PortableDesignationProvenance.InferModule(input.Plan.Functions, importAssumptions: assumptions);
+            // DecodeModule already verified consumer code against these contracts.
         }
 
         var functions = new PortableTypedFunction[count];
@@ -125,20 +111,46 @@ internal static class PortableTypedModuleLinker
         return new(result, Array.AsReadOnly(indexMaps));
     }
 
-    private static Input Read(PortableTypedLinkInput input)
+    private static Input Read(PortableLinkInput input)
     {
-        RequireName(input.Module.Module);
-        byte[] image = input.Module.Image.ToArray();
+        RequireName(input.Module);
+        byte[] image = input.Image.ToArray();
         var plan = PortableTypedBinary.DecodeModule(image);
-        if (input.Imports.Count > plan.Functions.Count || input.Exports.Count > PortableTypedFlow.MaxInstructions)
-            throw new InvalidDataException("Typed link contract extent.");
-        var imports = input.Imports.Select(i => i with
+        return new(input.Module, Convert.ToHexString(SHA256.HashData(image)), plan,
+            (plan.Imports ?? []).ToArray(), (plan.Exports ?? []).ToArray());
+    }
+
+    internal static IReadOnlyDictionary<int, PortableLoanSummary> ValidateContracts(PortableTypedBinaryPlan plan)
+    {
+        var imports = plan.Imports ?? [];
+        var exports = plan.Exports ?? [];
+        if (imports.Count > plan.Functions.Count || exports.Count > PortableTypedFlow.MaxInstructions)
+            throw new InvalidDataException("Typed contract extent.");
+        long budget = PortableTypedFlow.MaxEvidenceCells;
+        var assumptions = new Dictionary<int, PortableLoanSummary>();
+        foreach (var import in imports)
         {
-            Limit = new PortableLoanSummary(Array.AsReadOnly(i.Limit.Access.ToArray()),
-                Array.AsReadOnly(i.Limit.ReturnArguments.ToArray()))
-        }).ToArray();
-        return new(input.Module.Module, Convert.ToHexString(SHA256.HashData(image)), plan,
-            imports, input.Exports.ToArray());
+            RequireName(import.Module); RequireName(import.Symbol);
+            if ((uint)import.Stub >= (uint)plan.Functions.Count || import.Stub == plan.Entry ||
+                !assumptions.TryAdd(import.Stub, import.Limit))
+                throw new InvalidDataException("Invalid or duplicate typed import slot.");
+            var stub = plan.Functions[import.Stub];
+            if (stub.Code.Count != 1 || stub.Code[0] != new PortableTypedInstruction(Op.Trap) ||
+                stub.Bindings.Count != stub.ArgumentCount)
+                throw new InvalidDataException("Typed import must be a canonical signature-only trap stub.");
+            RequireLimit(stub, import.Limit);
+            budget -= 1L + import.Limit.Access.Count + import.Limit.ReturnArguments.Count;
+            if (budget < 0) throw new InvalidDataException("Typed contract evidence limit.");
+        }
+        var symbols = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var export in exports)
+        {
+            RequireName(export.Symbol);
+            if ((uint)export.Function >= (uint)plan.Functions.Count || assumptions.ContainsKey(export.Function) ||
+                !symbols.Add(export.Symbol))
+                throw new InvalidDataException("Invalid or duplicate typed export.");
+        }
+        return assumptions;
     }
 
     private static void RequireName(string name)

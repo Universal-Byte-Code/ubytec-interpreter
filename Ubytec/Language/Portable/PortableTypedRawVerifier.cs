@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Text;
 using Ubytec.Language.Operations;
 using Ubytec.Language.Operations.Extended;
 using Op = Ubytec.Language.Portable.PortableTypedOperation;
@@ -6,7 +7,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Independent structural preflight of typed section v3. Does not
+/// <summary>Independent structural preflight of typed section v4. Does not
 /// instantiate instructions, types, paths or normalized executable plans.
 /// Semantic admission still uses the shared typed flow/provenance verifier.
 /// </summary>
@@ -17,12 +18,13 @@ internal static class PortableTypedRawVerifier
     internal const int MaxInstructions = 100_000;
     internal const int MaxBindings = 4096;
     internal const int MaxTypes = 8192;
+    private static readonly UTF8Encoding Utf8 = new(false, true);
 
     internal static void Verify(ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length > MaxBytes) throw Invalid("Typed payload size limit.");
         var scan = new Cursor(bytes);
-        if (scan.U32() != 3) throw Invalid("Unknown typed executable version.");
+        if (scan.U32() != 4) throw Invalid("Unknown typed executable version.");
         int entry = scan.I32();
         int functions = scan.Count(MaxInstructions, 22);
         Index(entry, functions);
@@ -142,6 +144,37 @@ internal static class PortableTypedRawVerifier
                 }
             }
         }
+        int imports = scan.Count(functions, 22);
+        int previousStub = -1;
+        for (int i = 0; i < imports; i++)
+        {
+            int stub = scan.I32();
+            Index(stub, functions);
+            if (stub <= previousStub || stub == entry) throw Invalid("Invalid typed import order or entry.");
+            previousStub = stub;
+            scan.Name(); scan.Name();
+            int access = scan.Count(MaxBindings, 1);
+            Charge(ref cellsLeft, access + 1);
+            for (int a = 0; a < access; a++)
+                if (scan.Byte() > 3) throw Invalid("Invalid typed loan access flags.");
+            int origins = scan.Count(64, 4);
+            Charge(ref cellsLeft, origins);
+            int previousOrigin = -1;
+            for (int o = 0; o < origins; o++)
+            {
+                int origin = scan.I32();
+                if (origin <= previousOrigin || origin >= access)
+                    throw Invalid("Invalid typed return origin.");
+                previousOrigin = origin;
+            }
+        }
+        int exports = scan.Count(MaxInstructions, 9);
+        Charge(ref cellsLeft, exports);
+        for (int i = 0; i < exports; i++)
+        {
+            scan.Name();
+            Index(scan.I32(), functions);
+        }
         var trusted = PortableTypedOpcodeCatalog.LinkBinding;
         if (scan.I32() != trusted.Length || !scan.Take(trusted.Length).SequenceEqual(trusted))
             throw Invalid("Typed extension binding differs from trusted link.");
@@ -213,6 +246,17 @@ internal static class PortableTypedRawVerifier
             byte operation = Byte();
             if (operation == 255) throw Invalid("Reserved typed opcode byte.");
             return new(depth, value, operation);
+        }
+        internal void Name()
+        {
+            int length = Count(4096, 1);
+            if (length == 0) throw Invalid("Empty typed boundary name.");
+            try
+            {
+                if (Utf8.GetCharCount(Take(length)) > 1024)
+                    throw Invalid("Typed boundary name limit.");
+            }
+            catch (DecoderFallbackException e) { throw new InvalidDataException("Invalid typed boundary UTF-8.", e); }
         }
         internal uint U32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
         internal int I32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));

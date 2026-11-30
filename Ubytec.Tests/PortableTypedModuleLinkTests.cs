@@ -11,26 +11,26 @@ public sealed class PortableTypedModuleLinkTests
     private static PortableTypedInstruction Push(ulong bits) => new(Op.Push, LiteralType: I(), LiteralBits: bits);
     private static PortableTypedFunction Stub() => new([I(1)], 1, I(1), [new(Op.Trap)]);
     private static PortableTypedFunction Entry() => new([], 0, I(), [Push(0), new(Op.Return)]);
-    private static byte[] Image(params PortableTypedFunction[] functions)
+    private static byte[] Image(PortableTypedBinaryPlan plan)
     {
         byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
             [new((ushort)PortableModuleSectionKind.SemanticAst, PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
-        return PortableTypedBinary.EncodeModule(ast, new(0, functions));
+        return PortableTypedBinary.EncodeModule(ast, plan);
     }
 
-    private static PortableTypedLinkInput Consumer(PortableLoanAccess access, int[]? origins = null) =>
-        new(new("consumer", Image(
+    private static PortableLinkInput Consumer(PortableLoanAccess access, int[]? origins = null) =>
+        new("consumer", Image(new(0, [
             new([I()], 0, I(), [Push(42), new(Op.Initialize, 0), new(Op.Designate, 0),
-                new(Op.Call, 1), new(Op.Evaluate), new(Op.Return)]), Stub())),
-            [new(1, "provider", "change", new([access], origins ?? [0]))], []);
+                new(Op.Call, 1), new(Op.Evaluate), new(Op.Return)]), Stub()],
+            [new(1, "provider", "change", new([access], origins ?? [0]))], [])));
 
-    private static PortableTypedLinkInput Provider(bool write = true, bool export = true) =>
-        new(new("provider", Image(Entry(),
+    private static PortableLinkInput Provider(bool write = true, bool export = true) =>
+        new("provider", Image(new(0, [Entry(),
             new([I(1)], 1, I(1), write
                 ? [new(Op.Designate, 0), new(Op.Evaluate), Push(73), new(Op.Store),
                    new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]
-                : [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]))),
-            [], export ? [new("change", 1)] : []);
+                : [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)])],
+            [], export ? [new("change", 1)] : [])));
 
     [Fact]
     public void LinkedProviderMutatesAndReturnsSameBorrowedIndividual()
@@ -66,9 +66,36 @@ public sealed class PortableTypedModuleLinkTests
     }
 
     [Fact]
+    public void WireContractsRoundTripAndUnresolvedModuleCannotRun()
+    {
+        var consumer = Consumer(PortableLoanAccess.Read | PortableLoanAccess.Write);
+        var plan = PortableTypedBinary.DecodeModule(consumer.Image);
+        Assert.Single(plan.Imports!);
+        Assert.Equal("provider", plan.Imports![0].Module);
+        Assert.Equal(new[] { 0 }, plan.Imports[0].Limit.ReturnArguments);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunModule(consumer.Image));
+        var payload = PortableTypedBinary.EncodePayload(plan);
+        Assert.Equal(payload, PortableTypedBinary.EncodePayload(PortableTypedBinary.DecodePayload(payload)));
+        var linked = PortableTypedModuleLinker.Link([consumer, Provider()], "consumer");
+        Assert.Null(linked.Plan.Imports);
+        var closed = Image(linked.Plan);
+        Assert.Equal(73L, PortableTypedBinary.RunModule(closed).Value!.Value.Bits);
+    }
+
+    [Fact]
+    public void WireContractsRejectExportOfStubAndInvalidLoanFlags()
+    {
+        var plan = PortableTypedBinary.DecodeModule(Consumer(PortableLoanAccess.Read).Image);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(
+            plan with { Exports = [new("stub", 1)] }));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(
+            plan with { Imports = [new(1, "provider", "change", new([(PortableLoanAccess)255], [0]))] }));
+    }
+
+    [Fact]
     public void LinkRejectsWrongProviderSignatureEvenWhenNameMatches()
     {
-        var provider = new PortableTypedLinkInput(new("provider", Image(Entry())), [], [new("change", 0)]);
+        var provider = new PortableLinkInput("provider", Image(new(0, [Entry()], [], [new("change", 0)])));
         Assert.Throws<InvalidDataException>(() => PortableTypedModuleLinker.Link(
             [Consumer(PortableLoanAccess.Read), provider], "consumer"));
     }

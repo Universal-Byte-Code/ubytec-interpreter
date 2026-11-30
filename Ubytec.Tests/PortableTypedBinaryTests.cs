@@ -74,7 +74,7 @@ public sealed class PortableTypedBinaryTests
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(badIndex.AsSpan(74), 2);
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(badIndex));
         var oldVersion = (byte[])bytes.Clone();
-        oldVersion[0] = 2;
+        oldVersion[0] = 3;
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(oldVersion));
     }
 
@@ -85,7 +85,7 @@ public sealed class PortableTypedBinaryTests
         // Replace final RETURN tag with a NOP, leaving all framing intact.
         // End of instruction stream precedes owners (8), iterations (4),
         // and eight root-only path depth bytes.
-        bytes[bytes.Length - 21 - 4 - PortableTypedOpcodeCatalog.LinkBinding.Length] = 0x01;
+        bytes[bytes.Length - 21 - 8 - 4 - PortableTypedOpcodeCatalog.LinkBinding.Length] = 0x01;
         PortableTypedRawVerifier.Verify(bytes);
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(bytes));
     }
