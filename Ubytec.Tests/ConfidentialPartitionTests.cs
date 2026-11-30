@@ -194,16 +194,12 @@ public class ConfidentialPartitionTests
                 Assert.Empty(template.Functions[2].LocalTypeIndices);
                 Assert.Empty(template.Strings);
                 Assert.Empty(template.Constants);
-                byte[] restored = ConfidentialEntityPartitioner.OpenResidentImage(withLocal, image, 2, link,
+                using var restored = ConfidentialEntityPartitioner.OpenResidentImage(withLocal, image, 2, link,
                     Open(second), revision, directoryDigest);
-                try
-                {
-                    var actual = PortableBinaryCodec.Decode(restored).Executable!;
-                    Assert.Single(actual.Functions[2].LocalTypeIndices);
-                    Assert.Empty(actual.Functions[1].LocalTypeIndices);
-                    Assert.Equal(template.Types.ToArray(), actual.Types.ToArray());
-                }
-                finally { CryptographicOperations.ZeroMemory(restored); }
+                var actual = PortableBinaryCodec.Decode(restored.ReadOnlySpan).Executable!;
+                Assert.Single(actual.Functions[2].LocalTypeIndices);
+                Assert.Empty(actual.Functions[1].LocalTypeIndices);
+                Assert.Equal(template.Types.ToArray(), actual.Types.ToArray());
                 return true;
             });
         var localSupervisor = new ConfidentialPartitionSupervisor(withLocal, withLocal.ExportDigest(), link,

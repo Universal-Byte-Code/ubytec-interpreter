@@ -11,7 +11,8 @@ namespace Ubytec.Language.Portable;
 internal sealed class ConfidentialResidentInstructions : IDisposable
 {
     private readonly ConfidentialPlaintextBuffer bytes;
-    private readonly int[] offsets;
+    private readonly ConfidentialPlaintextBuffer offsets;
+    private readonly int count;
     internal ConfidentialPlaintextMemory Memory { get; }
 
     internal ConfidentialResidentInstructions(ReadOnlySpan<byte> code,
@@ -22,29 +23,46 @@ internal sealed class ConfidentialResidentInstructions : IDisposable
         if (sites.Count == 0 || code.IsEmpty || sites[0].InstructionOffset != 0)
             throw new InvalidDataException("Invalid resident instruction boundaries.");
         Memory = memory;
-        offsets = new int[sites.Count + 1];
-        for (int i = 0; i < sites.Count; i++)
-        {
-            uint offset = sites[i].InstructionOffset;
-            if (offset >= (uint)code.Length || i > 0 && offset <= (uint)offsets[i - 1])
-                throw new InvalidDataException("Invalid resident instruction order.");
-            offsets[i] = (int)offset;
-        }
-        offsets[^1] = code.Length;
-        bytes = new ConfidentialPlaintextBuffer(code.Length, memory);
+        count = sites.Count;
+        // Store the boundary index alongside the guarded code, not in a
+        // managed array. Admission's separate identity evidence remains live.
+        offsets = ConfidentialPlaintextBuffer.CreateModuleImage(checked((count + 1) * sizeof(int)), memory);
         try
         {
-            code.CopyTo(bytes.Span);
-            bytes.SealReadOnly();
+            uint previous = 0;
+            for (int i = 0; i < count; i++)
+            {
+                uint offset = sites[i].InstructionOffset;
+                if (offset >= (uint)code.Length || i > 0 && offset <= previous)
+                    throw new InvalidDataException("Invalid resident instruction order.");
+                BinaryPrimitives.WriteUInt32LittleEndian(offsets.Span[(i * sizeof(int))..], offset);
+                previous = offset;
+            }
+            BinaryPrimitives.WriteInt32LittleEndian(offsets.Span[(count * sizeof(int))..], code.Length);
+            offsets.SealReadOnly();
+            bytes = ConfidentialPlaintextBuffer.CreateModuleImage(code.Length, memory);
+            try
+            {
+                code.CopyTo(bytes.Span);
+                bytes.SealReadOnly();
+            }
+            catch { bytes.Dispose(); throw; }
         }
-        catch { bytes.Dispose(); throw; }
+        catch { offsets.Dispose(); throw; }
     }
 
     private ReadOnlySpan<byte> At(int site)
     {
-        if ((uint)site >= (uint)(offsets.Length - 1))
+        if ((uint)site >= (uint)count)
             throw new InvalidDataException("Unknown resident instruction.");
-        return bytes.ReadOnlySpan.Slice(offsets[site], offsets[site + 1] - offsets[site]);
+        try
+        {
+            var table = offsets.ReadOnlySpan;
+            int start = BinaryPrimitives.ReadInt32LittleEndian(table[(site * sizeof(int))..]);
+            int end = BinaryPrimitives.ReadInt32LittleEndian(table[((site + 1) * sizeof(int))..]);
+            return bytes.ReadOnlySpan.Slice(start, end - start);
+        }
+        finally { GC.KeepAlive(offsets); }
     }
 
     internal ulong ReadPush(int site)
@@ -102,5 +120,9 @@ internal sealed class ConfidentialResidentInstructions : IDisposable
         finally { GC.KeepAlive(bytes); }
     }
 
-    public void Dispose() => bytes.Dispose();
+    public void Dispose()
+    {
+        try { bytes.Dispose(); }
+        finally { offsets.Dispose(); }
+    }
 }
