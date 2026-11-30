@@ -13,10 +13,28 @@ internal static class PortableDesignationProvenance
 {
     private enum Kind { Value, Local, Loan, Unproven }
     private readonly record struct Origin(Kind Kind, int Index = 0);
-    private sealed record State(Origin[] Stack, Origin?[] Bindings);
+    // Immutable, bounded may-origin sets. A union never confers permission.
+    private sealed class OriginSet
+    {
+        internal const int Limit = 64;
+        internal static readonly OriginSet Value = new(new Origin(Kind.Value));
+        internal static readonly OriginSet Unproven = new(new Origin(Kind.Unproven));
+        internal Origin[] Items { get; }
+        internal OriginSet(Origin origin) => Items = [origin];
+        private OriginSet(Origin[] items) => Items = items;
+        internal bool IsValue => Items.Length == 1 && Items[0].Kind == Kind.Value;
+        internal OriginSet Union(OriginSet other)
+        {
+            if (ReferenceEquals(this, other) || other.Items.All(x => Items.Contains(x))) return this;
+            var items = Items.Concat(other.Items).Distinct().OrderBy(x => x.Kind).ThenBy(x => x.Index).ToArray();
+            if (items.Length > Limit) throw new InvalidDataException("Designation origin set limit.");
+            return new(items);
+        }
+    }
+    private sealed record State(OriginSet[] Stack, OriginSet?[] Bindings);
 
     // Check every function, including unused functions and recursive callees.
-    // A reference return can only forward an explicit same-typed loan.
+    // A reference return can only forward explicit same-typed loans.
     internal static void VerifyModule(IReadOnlyList<PortableTypedFunction> functions, int maxStack = 4096)
     {
         if (functions.Count == 0 ||
@@ -36,29 +54,48 @@ internal static class PortableDesignationProvenance
         var states = new Dictionary<int, State>();
         var frontier = new Queue<int>();
         int budget = PortableTypedFlow.MaxEvidenceCells;
-        var initial = new Origin?[function.Bindings.Count];
+        var initial = new OriginSet?[function.Bindings.Count];
         for (int i = 0; i < function.ArgumentCount; i++)
-            initial[i] = function.Bindings[i].IsDesignation ? new Origin(Kind.Loan, i) : default(Origin);
+            initial[i] = function.Bindings[i].IsDesignation ? new OriginSet(new(Kind.Loan, i)) : OriginSet.Value;
 
-        void Reach(int pc, List<Origin> stack, Origin?[] bindings)
+        void Reach(int pc, List<OriginSet> stack, OriginSet?[] bindings)
         {
             if (!types.TryGetValue(pc, out var expected) || expected.Count != stack.Count)
                 throw new InvalidDataException("Provenance differs from typed control flow.");
             for (int i = 0; i < stack.Count; i++)
-                if ((stack[i].Kind != Kind.Value) != (expected[i] is EntityType.Designation))
+                if ((!stack[i].IsValue) != (expected[i] is EntityType.Designation))
                     throw new InvalidDataException("Provenance category differs from operand type.");
             if (states.TryGetValue(pc, out var prior))
             {
-                // Fail closed on divergent provenance or initialization.
-                // Future joins can use bounded sets of possible identities.
-                if (!prior.Stack.SequenceEqual(stack) || !prior.Bindings.SequenceEqual(bindings))
-                    throw new InvalidDataException("Control-flow join has ambiguous designation provenance or initialization.");
-                return;
+                // Initialization remains exact; only provenance widens.
+                // Revisit successors whenever a possible origin is added.
+                stack = stack.ToList();
+                bindings = (OriginSet?[])bindings.Clone();
+                bool changed = false;
+                for (int i = 0; i < stack.Count; i++)
+                {
+                    var joined = prior.Stack[i].Union(stack[i]);
+                    changed |= !ReferenceEquals(joined, prior.Stack[i]);
+                    stack[i] = joined;
+                }
+                for (int i = 0; i < bindings.Length; i++)
+                {
+                    var previous = prior.Bindings[i];
+                    var incoming = bindings[i];
+                    if ((previous is null) != (incoming is null))
+                        throw new InvalidDataException("Control-flow join has divergent initialization.");
+                    if (previous is null) continue;
+                    var joined = previous.Union(incoming!);
+                    changed |= !ReferenceEquals(joined, previous);
+                    bindings[i] = joined;
+                }
+                if (!changed) return;
             }
-            int cost = checked(stack.Count + bindings.Length + 1);
+            int cost = checked(stack.Count + bindings.Length + 1 +
+                stack.Sum(x => x.Items.Length) + bindings.Sum(x => x?.Items.Length ?? 0));
             if (cost > budget) throw new InvalidDataException("Provenance evidence limit.");
             budget -= cost;
-            states.Add(pc, new(stack.ToArray(), (Origin?[])bindings.Clone()));
+            states[pc] = new(stack.ToArray(), (OriginSet?[])bindings.Clone());
             frontier.Enqueue(pc);
         }
 
@@ -67,30 +104,33 @@ internal static class PortableDesignationProvenance
         {
             var state = states[pc];
             var stack = state.Stack.ToList();
-            var cells = (Origin?[])state.Bindings.Clone();
+            var cells = (OriginSet?[])state.Bindings.Clone();
             var ins = function.Code[pc];
-            Origin Pop()
+            OriginSet Pop()
             {
                 if (stack.Count == 0) throw new InvalidDataException("Provenance stack underflow.");
                 var value = stack[^1];
                 stack.RemoveAt(stack.Count - 1);
                 return value;
             }
-            Origin RequireLocal(int binding) => cells[binding] ??
+            OriginSet RequireLocal(int binding) => cells[binding] ??
                 throw new InvalidDataException("Binding is not definitely initialized.");
-            void RequireDirect(Origin origin)
+            void RequireDirect(OriginSet origins)
             {
-                if (origin.Kind == Kind.Local) _ = RequireLocal(origin.Index);
-                else if (origin.Kind != Kind.Loan)
-                    throw new InvalidDataException("Designation has no proven direct authority origin.");
+                foreach (var origin in origins.Items)
+                    if (origin.Kind == Kind.Local) _ = RequireLocal(origin.Index);
+                    else if (origin.Kind != Kind.Loan)
+                        throw new InvalidDataException("Designation has no proven direct authority origin.");
             }
+            bool ReadOnlyLocal(Origin origin) => origin.Kind == Kind.Local &&
+                (function.Bindings[origin.Index].Modifiers & (TypeModifiers.ReadOnly | TypeModifiers.Const)) != 0;
             switch (ins.Operation)
             {
                 case PortableTypedOperation.Nop: break;
-                case PortableTypedOperation.Push: stack.Add(default); break;
+                case PortableTypedOperation.Push: stack.Add(OriginSet.Value); break;
                 case PortableTypedOperation.Designate:
                     _ = RequireLocal(ins.Argument);
-                    stack.Add(new(Kind.Local, ins.Argument)); break;
+                    stack.Add(new OriginSet(new(Kind.Local, ins.Argument))); break;
                 case PortableTypedOperation.Evaluate:
                 {
                     var target = Pop();
@@ -99,16 +139,22 @@ internal static class PortableDesignationProvenance
                     // referenced individual. It remains usable for identity
                     // comparison, but not further access or delegation.
                     bool designation = ((EntityType.Designation)types[pc][^1]).Content is EntityType.Designation;
-                    stack.Add(target.Kind == Kind.Local ? RequireLocal(target.Index) :
-                        designation ? new Origin(Kind.Unproven) : default);
+                    OriginSet? loaded = null;
+                    foreach (var origin in target.Items)
+                    {
+                        var candidate = origin.Kind == Kind.Local ? RequireLocal(origin.Index) :
+                            designation ? OriginSet.Unproven : OriginSet.Value;
+                        loaded = loaded is null ? candidate : loaded.Union(candidate);
+                    }
+                    stack.Add(loaded!);
                     break;
                 }
                 case PortableTypedOperation.Initialize:
                 {
                     var value = Pop();
-                    if (cells[ins.Argument].HasValue)
+                    if (cells[ins.Argument] is not null)
                         throw new InvalidDataException("Repeated root binding initialization.");
-                    if (value.Kind != Kind.Value) RequireDirect(value);
+                    if (!value.IsValue) RequireDirect(value);
                     cells[ins.Argument] = value;
                     break;
                 }
@@ -117,19 +163,21 @@ internal static class PortableDesignationProvenance
                     var value = Pop();
                     var target = Pop();
                     RequireDirect(target);
-                    if (value.Kind != Kind.Value) RequireDirect(value);
-                    if (target.Kind == Kind.Local)
+                    if (!value.IsValue) RequireDirect(value);
+                    // Check every possible destination before updating any cell.
+                    foreach (var origin in target.Items)
                     {
-                        if ((function.Bindings[target.Index].Modifiers &
-                            (TypeModifiers.ReadOnly | TypeModifiers.Const)) != 0)
+                        if (ReadOnlyLocal(origin))
                             throw new InvalidDataException("Cannot store into readonly binding.");
-                        cells[target.Index] = value;
+                        if (origin.Kind == Kind.Loan && !value.IsValue)
+                            throw new InvalidDataException("Designation store through loan may escape its activation.");
                     }
-                    else if (value.Kind != Kind.Value)
-                        // A borrowed destination may outlive this frame.
-                        // Until interprocedural effects are modeled, prohibit
-                        // reference writes through any borrowed destination.
-                        throw new InvalidDataException("Designation store through loan may escape its activation.");
+                    foreach (var origin in target.Items)
+                        if (origin.Kind == Kind.Local)
+                            // A singleton permits a strong update. Otherwise
+                            // every possible cell may retain its old content.
+                            cells[origin.Index] = target.Items.Length == 1 ? value :
+                                RequireLocal(origin.Index).Union(value);
                     break;
                 }
                 case PortableTypedOperation.Stack:
@@ -138,34 +186,36 @@ internal static class PortableDesignationProvenance
                 case PortableTypedOperation.Scalar:
                     _ = Pop();
                     if (!RuntimeCellOperand.IsUnary(ins.Opcode)) _ = Pop();
-                    stack.Add(default); break;
+                    stack.Add(OriginSet.Value); break;
                 case PortableTypedOperation.IdentityEqual:
                 case PortableTypedOperation.IdentityNotEqual:
-                    _ = Pop(); _ = Pop(); stack.Add(default); break;
+                    _ = Pop(); _ = Pop(); stack.Add(OriginSet.Value); break;
                 case PortableTypedOperation.Call:
                 {
                     var callee = functions[ins.Argument];
-                    Origin? forwarded = null;
-                    bool ambiguous = false;
+                    OriginSet? forwarded = null;
                     for (int i = callee.ArgumentCount - 1; i >= 0; i--)
                     {
                         var value = Pop();
                         if (!callee.Bindings[i].IsDesignation) continue;
                         RequireDirect(value);
+                        // Until read/write loan effects are modeled, do not
+                        // lend readonly locals to an unrestricted callee.
+                        if (value.Items.Any(ReadOnlyLocal))
+                            throw new InvalidDataException("Cannot lend readonly binding to unrestricted callable.");
                         if (callee.Result.IsDesignation &&
                             callee.Bindings[i].ToEntityType() == callee.Result.ToEntityType())
                         {
-                            if (forwarded.HasValue && forwarded.Value != value) ambiguous = true;
-                            forwarded = value;
+                            forwarded = forwarded is null ? value : forwarded.Union(value);
                         }
                     }
                     if (callee.Result.IsDesignation)
                     {
-                        if (!forwarded.HasValue || ambiguous)
-                            throw new InvalidDataException("Call has no unique proven reference-return origin.");
-                        stack.Add(forwarded.Value);
+                        if (forwarded is null)
+                            throw new InvalidDataException("Call has no proven reference-return origin.");
+                        stack.Add(forwarded);
                     }
-                    else if (callee.Result.Primitive != PrimitiveType.Void) stack.Add(default);
+                    else if (callee.Result.Primitive != PrimitiveType.Void) stack.Add(OriginSet.Value);
                     break;
                 }
                 case PortableTypedOperation.BranchFalse:
@@ -173,7 +223,7 @@ internal static class PortableDesignationProvenance
                 case PortableTypedOperation.Jump:
                     Reach(ins.Argument, stack, cells); continue;
                 case PortableTypedOperation.Return:
-                    if (function.Result.IsDesignation && Pop().Kind != Kind.Loan)
+                    if (function.Result.IsDesignation && Pop().Items.Any(x => x.Kind != Kind.Loan))
                         throw new InvalidDataException("Return cannot escape an activation-owned or unproven designation.");
                     continue;
                 case PortableTypedOperation.Trap: continue;

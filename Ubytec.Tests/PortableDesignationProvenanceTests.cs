@@ -54,7 +54,7 @@ public sealed class PortableDesignationProvenanceTests
     }
 
     [Fact]
-    public void UninitializedReadonlyAndDivergentOriginAreRejected()
+    public void UninitializedAndReadonlyAreRejectedButSafeDiamondJoins()
     {
         var uninitialized = new PortableTypedFunction([I()], 0, I(),
             [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]);
@@ -63,8 +63,62 @@ public sealed class PortableDesignationProvenanceTests
         var diamond = new PortableTypedFunction([I(), I()], 2, I(),
             [Literal(), new(Op.BranchFalse, 4), new(Op.Designate, 0), new(Op.Jump, 5),
              new(Op.Designate, 1), new(Op.Evaluate), new(Op.Return)]);
-        foreach (var function in new[] { uninitialized, readOnly, diamond })
+        foreach (var function in new[] { uninitialized, readOnly })
             Assert.Throws<InvalidDataException>(() => PortableDesignationProvenance.VerifyModule([function]));
+        PortableDesignationProvenance.VerifyModule([diamond]);
+    }
+
+    [Fact]
+    public void MultipleLoanReturnOriginsAreAdmittedButLocalAlternativesCannotEscape()
+    {
+        var select = new PortableTypedFunction([I(1), I(1)], 2, I(1),
+            [Literal(), new(Op.BranchFalse, 5), new(Op.Designate, 0), new(Op.Evaluate),
+             new(Op.Jump, 7), new(Op.Designate, 1), new(Op.Evaluate), new(Op.Return)]);
+        var caller = new PortableTypedFunction([I(), I()], 2, I(),
+            [new(Op.Designate, 0), new(Op.Designate, 1), new(Op.Call, 1), new(Op.Evaluate), new(Op.Return)]);
+        PortableDesignationProvenance.VerifyModule([caller, select]);
+
+        var escape = new PortableTypedFunction([I(1), I()], 2, I(1),
+            [Literal(), new(Op.BranchFalse, 5), new(Op.Designate, 0), new(Op.Evaluate),
+             new(Op.Jump, 6), new(Op.Designate, 1), new(Op.Return)]);
+        Assert.Throws<InvalidDataException>(() => PortableDesignationProvenance.VerifyModule([escape]));
+    }
+
+    [Fact]
+    public void AmbiguousReferenceStoreWeaklyUpdatesAllPossibleDestinations()
+    {
+        var function = new PortableTypedFunction([I(1), I(), I(1), I(1)], 2, I(1),
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Initialize, 2),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Initialize, 3),
+             Literal(), new(Op.BranchFalse, 10), new(Op.Designate, 2), new(Op.Jump, 11),
+             new(Op.Designate, 3), new(Op.Designate, 1), new(Op.Store),
+             new(Op.Designate, 2), new(Op.Evaluate), new(Op.Return)]);
+        Assert.Throws<InvalidDataException>(() => PortableDesignationProvenance.VerifyModule([function]));
+    }
+
+    [Fact]
+    public void BackEdgeWideningRevisitsAnInitiallySafeReturn()
+    {
+        var function = new PortableTypedFunction([I(1), I(), I(1)], 2, I(1),
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Initialize, 2),
+             Literal(), new(Op.BranchFalse, 9), new(Op.Designate, 2),
+             new(Op.Designate, 1), new(Op.Store), new(Op.Jump, 3),
+             new(Op.Designate, 2), new(Op.Evaluate), new(Op.Return)]);
+        Assert.Throws<InvalidDataException>(() => PortableDesignationProvenance.VerifyModule([function]));
+    }
+
+    [Fact]
+    public void AnyReadonlyAlternativeRejectsStoreOrUnrestrictedLoan()
+    {
+        var store = new PortableTypedFunction([I(), I(0, TypeModifiers.ReadOnly)], 2, Void,
+            [Literal(), new(Op.BranchFalse, 4), new(Op.Designate, 0), new(Op.Jump, 5),
+             new(Op.Designate, 1), Literal(), new(Op.Store), new(Op.Return)]);
+        Assert.Throws<InvalidDataException>(() => PortableDesignationProvenance.VerifyModule([store]));
+        var caller = new PortableTypedFunction([I(0, TypeModifiers.ReadOnly)], 1, Void,
+            [new(Op.Designate, 0), new(Op.Call, 1), new(Op.Return)]);
+        var writer = new PortableTypedFunction([I(1)], 1, Void,
+            [new(Op.Designate, 0), new(Op.Evaluate), Literal(), new(Op.Store), new(Op.Return)]);
+        Assert.Throws<InvalidDataException>(() => PortableDesignationProvenance.VerifyModule([caller, writer]));
     }
 
     [Fact]
