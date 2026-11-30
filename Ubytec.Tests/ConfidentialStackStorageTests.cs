@@ -281,4 +281,32 @@ public class ConfidentialStackStorageTests
         Assert.Equal(result, CoreInstruction.TakeReturn(stack, input: () => raw, normalize: Normalize));
         Assert.Empty(stack);
     }
+
+    [Fact]
+    public void RevocationDiscardInvalidatesBorrowedWorkspaceAndPreservesCommittedState()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        using var live = new ConfidentialStackStorage(4, ConfidentialPlaintextMemory.Guarded);
+        using var scratch = new ConfidentialStackStorage(4, ConfidentialPlaintextMemory.Guarded);
+        var frame = new Frame();
+        var activation = new PortableActivationId(new PortableRuntimeContextId(Guid.NewGuid(), 1), 1);
+        frame.Activation = activation;
+        frame.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1), _ => new(activation, 1), (_, _) => { });
+        frame.CompleteEntry();
+        frame.AttachStackBacking(live, scratch);
+        frame.AppendStack(RuntimeCellOperand.Raw(17));
+        var workspace = frame.OpenWorkspace();
+        workspace.Stack.Add(RuntimeCellOperand.Raw(42));
+        var prepared = workspace.Seal(1);
+        frame.DiscardWorkspace();
+        Assert.Empty(scratch);
+        Assert.Throws<InvalidOperationException>(() => frame.CommitWorkspace(prepared));
+        Assert.Equal(0, frame.Pc);
+        Assert.Equal(17UL, live.ReadScalar(0).UnsignedBits);
+        var fresh = frame.OpenWorkspace();
+        Assert.Equal(17UL, RuntimeCellOperand.Bits(Assert.Single(fresh.Stack)));
+        frame.CommitWorkspace(fresh.Seal(1));
+        Assert.Equal(1, frame.Pc);
+        Assert.Empty(scratch);
+    }
 }

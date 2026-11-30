@@ -98,6 +98,15 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
         return new(stackScratch, this, Pc, () => workspaceGeneration == generation);
     }
 
+    // Revocation/repreparation happens after workers have joined. Invalidate
+    // borrowed native workspaces before erasing them; live state is unchanged.
+    internal void DiscardWorkspace()
+    {
+        if (stackScratch is null) return;
+        workspaceGeneration = checked(workspaceGeneration + 1);
+        stackScratch.Clear();
+    }
+
     internal void CommitWorkspace(RuntimePreparedFrame<TOperand> prepared)
     {
         RequireExecutable();
@@ -226,9 +235,13 @@ internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : c
         Func<TFrame> root, Action<TFrame> enter, Action<TFrame, RuntimeScopeStep> scope,
         Action<TFrame> apply, Func<RuntimeCall<TPlan, TOperand>, TFrame> create,
         Action<TFrame, TOperand?> resume, Action<TFrame, TOperand?> validate,
-        Action<TFrame, bool> retire, Action fault, Action terminate)
+        Action<TFrame, bool> retire, Action fault, Action terminate,
+        Func<TOperand?>? admittedResult = null)
         where TBindings : class
     {
+        // An adapter that publishes result evidence may supply its already
+        // resolved commit-local operand. Never read the retired backing again.
+        TOperand? ResolveResult() => admittedResult is null ? proposal.Result : admittedResult();
         switch (proposal.Decision.Kind)
         {
             case RuntimeTurnKind.Start:
@@ -271,7 +284,7 @@ internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : c
                 // An implicit void return may carry a final private workspace.
                 if (proposal.Workspace is not null || proposal.Bindings is not null)
                     apply(active);
-                var result = aborted ? null : proposal.Result;
+                var result = aborted ? null : ResolveResult();
                 Frames.CloseInvocation<TPlan, TOperand, bool>(active, aborted, result,
                     () => { retire(active, aborted); return true; }, view, () => Complete(result));
                 break;
@@ -293,7 +306,7 @@ internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : c
                 if (Phase != RuntimeExecutionPhase.Running)
                     throw new InvalidOperationException("Cannot execute during abort.");
                 apply(active);
-                if (proposal.Decision.Kind == RuntimeTurnKind.ReturnPending) frame.RequestReturn(proposal.Result);
+                if (proposal.Decision.Kind == RuntimeTurnKind.ReturnPending) frame.RequestReturn(ResolveResult());
                 if (proposal.Decision.Kind == RuntimeTurnKind.Trap)
                 {
                     RequestFault();

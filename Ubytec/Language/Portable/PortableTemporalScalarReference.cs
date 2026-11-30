@@ -154,6 +154,14 @@ public static class PortableTemporalScalarReference
             return pendingOverlay = Bindings!.BeginUpdate(nativeOverlay);
         }
 
+        internal void DiscardPreparation()
+        {
+            ReleasePreparedTransfer();
+            pendingOverlay?.Discard();
+            pendingOverlay = null;
+            DiscardWorkspace();
+        }
+
         internal void DisposePrivateStorage()
         {
             // Whole-buffer disposal also erases failed/abandoned preparation,
@@ -806,6 +814,11 @@ public static class PortableTemporalScalarReference
                 if (boundary.Kind == PortableScalarBoundaryKind.Revoked)
                 {
                     coordinator.RevokeConfidentialScalar(key, boundary.RevokedSlot!.Value);
+                    // No preparation worker is still running. Discard only
+                    // speculative state; committed bindings and return slots
+                    // remain subject to normal ordered scope/activation unwind.
+                    foreach (var revokedFrame in state.Frames.LiveFrames)
+                        revokedFrame.DiscardPreparation();
                     state.Execution.RequestFault();
                     state.Execution.CommitFault();
                     trace.Add(new(coordinator.Round, boundary.Kind, coordinator.Events[^1],
@@ -817,8 +830,11 @@ public static class PortableTemporalScalarReference
                     next.Invocation is { } invocation && secretFunctions.Contains(invocation.Target.Runtime.FunctionIndex) ||
                     boundary.Fault == "ConfidentialInvocationDenied"
                     ? PortableEventVisibility.Secret : PortableEventVisibility.Public;
+                // Read a deferred native return exactly once on the serial
+                // commit path. The same operand supplies evidence and delivery.
+                var admittedResult = next.Result;
                 var data = new PortableScalarEventData(coordinator.Round, boundary.Kind, boundary.Fuel,
-                    boundary.Occurrence, RuntimeCellOperand.ProjectBits(next.Result), next.Invocation?.Target.Runtime.FunctionIndex, boundary.Fault);
+                    boundary.Occurrence, RuntimeCellOperand.ProjectBits(admittedResult), next.Invocation?.Target.Runtime.FunctionIndex, boundary.Fault);
                 state.Frames.TryPeek(out var preparedFrame);
                 state.Execution.CommitTurn(next, frame => frame, maxDepth,
                     () => throw new InvalidOperationException("Wire root must already be queued."),
@@ -850,7 +866,7 @@ public static class PortableTemporalScalarReference
                     },
                     (frame, aborted) => RetireFrame(frame, aborted, data, visibility),
                     () => throw new InvalidOperationException("Wire faults publish at the trap boundary."),
-                    () => coordinator.TerminateScalar(key, visibility));
+                    () => coordinator.TerminateScalar(key, visibility), admittedResult: () => admittedResult);
                 preparedFrame?.ReleasePreparedTransfer();
                 var published = coordinator.Events[^1];
                 // Return retirement may already have erased the source buffer.
