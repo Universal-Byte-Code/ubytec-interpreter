@@ -65,7 +65,7 @@ public sealed class PortableTypedFlowTests
         Assert.Throws<InvalidDataException>(() => Verify(new(Op.Designate, 0), new(Op.BranchFalse, 2), new(Op.Trap)));
         Assert.Throws<InvalidDataException>(() => Verify(new(Op.Designate, 0), new(Op.Return)));
         Assert.Throws<InvalidDataException>(() => Verify(new(Op.Push, LiteralType: I()), new(Op.Evaluate), new(Op.Return)));
-        Assert.Throws<InvalidDataException>(() => Verify(new(Op.Nop)));
+        Assert.Throws<InvalidDataException>(() => Verify(new PortableTypedInstruction(Op.Nop)));
         Assert.Throws<InvalidDataException>(() => Verify(new(Op.Trap), new(Op.Jump, 99)));
     }
 }
