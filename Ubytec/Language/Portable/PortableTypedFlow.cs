@@ -47,7 +47,7 @@ internal static class PortableTypedFlow
         for (int pc = 0; pc < function.Code.Count; pc++)
         {
             var ins = function.Code[pc];
-            if (!Enum.IsDefined(ins.Operation) ||
+            if (!Enum.IsDefined(typeof(PortableTypedOperation), ins.Operation) ||
                 (ins.Operation == PortableTypedOperation.Push) != (ins.LiteralType is not null) ||
                 ins.Operation is not (PortableTypedOperation.Stack or PortableTypedOperation.Scalar) && ins.Opcode != 0 ||
                 ins.Operation is not (PortableTypedOperation.Designate or PortableTypedOperation.Initialize or
