@@ -123,7 +123,7 @@ namespace Ubytec.Language.AST
                 bool namedMutation = !resolved &&
                     !currToken.Scopes.Helper.IsStorageType && !currToken.Scopes.Helper.IsModifier &&
                     EntityDesignation.StartsPathStatement(currLine);
-                if (namedMutation || statementKeyword.StartsWith('@') || statementKeyword is "++" or "--" || statementKeyword.StartsWith("++") || statementKeyword.StartsWith("--"))
+                if (namedMutation || !resolved && statementKeyword.StartsWith('(') || statementKeyword.StartsWith('@') || statementKeyword is "++" or "--" || statementKeyword.StartsWith("++") || statementKeyword.StartsWith("--"))
                 {
                     var expression = ScalarExpressions.Parse([.. currLine]);
                     if (!ScalarExpressions.IsMutation(expression))

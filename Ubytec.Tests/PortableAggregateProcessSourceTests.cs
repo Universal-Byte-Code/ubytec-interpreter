@@ -19,7 +19,7 @@ public sealed class PortableAggregateProcessSourceTests
             func Producer() -> t_int64
             {
                 [t_int64:2]&[M] d = create_M_int64_2(pack(12, 42))
-                @@d = pack(12, 99)
+                @d = pack(12, 99)
                 call send_B(@d)
                 return 0
             }
@@ -95,7 +95,7 @@ public sealed class PortableAggregateProcessSourceTests
     {
         Assert.Throws<InvalidDataException>(() => PortableTypedProcessSource.Compile(
             DynamicSource.Replace("grant B M resolve read+retire : [t_int64:2]", "")));
-        Assert.Throws<InvalidDataException>(() => PortableTypedProcessSource.Compile(
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() => PortableTypedProcessSource.Compile(
             DynamicSource.Replace("grant A M create 1 write : [t_int64:2]", "grant A M create 1 write : [t_int64:3]")));
     }
 }
