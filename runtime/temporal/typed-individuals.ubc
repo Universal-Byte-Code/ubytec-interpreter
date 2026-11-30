@@ -143,6 +143,15 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
     // All checks precede mutation, including capacity and token exhaustion.
     func TemporalTypedIndividualCreate(t_uint64 arena,t_uint64 context,t_uint64 activation,t_uint64 region,t_uint64 bindingIndex,t_uint64 key,t_uint64 bits) -> t_uint64
     {
+        if !TemporalTypedIndividualContentValid(@arena, @context, @activation, @key, @bits)
+            return 0
+        end
+        return TemporalTypedIndividualCreateVerified(@arena, @context, @activation, @region, @bindingIndex, @key, @bits)
+    }
+
+    // Private allocator; callers must have validated exact content authority.
+    func TemporalTypedIndividualCreateVerified(t_uint64 arena,t_uint64 context,t_uint64 activation,t_uint64 region,t_uint64 bindingIndex,t_uint64 key,t_uint64 bits) -> t_uint64
+    {
         local
         {
             t_uint64 i 0 t_uint64 row 0 t_uint64 freeRow 0 t_uint64 identity 0
@@ -150,7 +159,7 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
         if @activation == 0 || @bindingIndex >= 4096 || !TemporalTypedIndividualContext(@arena, @context)
             return 0
         end
-        if !TemporalTypedIndividualContentValid(@arena, @context, @activation, @key, @bits)
+        if !TemporalTypedIndividualKey(@key)
             return 0
         end
         if TemporalCellGet(@arena, 3) == 0xFFFF_FFFF_FFFF_FFFF

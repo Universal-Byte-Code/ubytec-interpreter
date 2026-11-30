@@ -1,0 +1,288 @@
+module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
+{
+    // Private context-local loan ledger. Header: initialized, context,
+    // capacity, last token. Row: token, borrower, caller, individual,
+    // exact content key, effect mask, parent loan token (0 for owner).
+    // No loan transfers ownership. The dispatcher alone supplies the
+    // verified direct caller and callee, inferred effects and policy slot.
+    func TemporalTypedLoanCells(t_uint64 capacity) -> t_uint64
+    {
+        if @capacity == 0 || @capacity > 65536
+            return 0
+        end
+        return 4 + @capacity * 7
+    }
+
+    func TemporalTypedLoanRow(t_uint64 ledger,t_uint64 index) -> t_uint64 => TemporalCellAddress(@ledger, 4 + @index * 7)
+
+    func TemporalTypedLoanInit(t_uint64 ledger,t_uint64 extent,t_uint64 context,t_uint64 capacity) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedLoanCells(@capacity)
+        t_uint64 i = 0
+        if @needed == 0 || @needed > @extent
+            return 0
+        end
+        while @i < @needed
+            call TemporalCellSet(@ledger, @i, 0)
+            ++i
+        end
+        call TemporalCellSet(@ledger, 1, @context)
+        call TemporalCellSet(@ledger, 2, @capacity)
+        call TemporalCellSet(@ledger, 0, 1)
+        return 1
+    }
+
+    func TemporalTypedLoanContext(t_uint64 ledger,t_uint64 context) -> t_uint64 => TemporalCellGet(@ledger, 0) == 1 && TemporalCellGet(@ledger, 1) == @context
+
+    func TemporalTypedLoanFind(t_uint64 ledger,t_uint64 token) -> t_uint64
+    {
+        t_uint64 i = 0
+        t_uint64 row = 0
+        if @token == 0
+            return 0
+        end
+        while @i < TemporalCellGet(@ledger, 2)
+            row = TemporalTypedLoanRow(@ledger, @i)
+            if TemporalCellGet(@row, 0) == @token
+                return @row
+            end
+            ++i
+        end
+        return 0
+    }
+
+    // Validate the entire loan lineage against the still-live original
+    // individual. A single lineage must cover the requested mask; never
+    // combine unrelated partial grants to synthesize a stronger loan.
+    func TemporalTypedLoanActive(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask,t_uint64 token) -> t_uint64
+    {
+        local
+        {
+            t_uint64 row 0 t_uint64 individual 0 t_uint64 depth 0
+            t_uint64 caller 0 t_uint64 parent 0 t_uint64 owner 0
+        }
+        if @borrower == 0 || @mask > 3 || @key >= 65536 || !TemporalTypedLoanContext(@ledger, @context)
+            return 0
+        end
+        individual = TemporalTypedIndividualFind(@arena, @context, @identity)
+        if @individual == 0 || TemporalCellGet(@individual, 4) != @key
+            return 0
+        end
+        if (@mask & 2) != 0 && (@key & 1536) != 0
+            return 0
+        end
+        owner = TemporalCellGet(@individual, 1)
+        while @depth < 128
+            row = TemporalTypedLoanFind(@ledger, @token)
+            if @row == 0
+                return 0
+            end
+            if TemporalCellGet(@row, 1) != @borrower || TemporalCellGet(@row, 3) != @identity || TemporalCellGet(@row, 4) != @key
+                return 0
+            end
+            if !TemporalAuthoritySubset(@mask, TemporalCellGet(@row, 5))
+                return 0
+            end
+            caller = TemporalCellGet(@row, 2)
+            parent = TemporalCellGet(@row, 6)
+            if @caller == 0 || @caller >= @borrower
+                return 0
+            end
+            if @parent == 0
+                return @caller == @owner
+            end
+            if @parent >= @token
+                return 0
+            end
+            // Preserve the full child's ceiling, not just this operation.
+            mask = TemporalCellGet(@row, 5)
+            borrower = @caller
+            token = @parent
+            ++depth
+        end
+        return 0
+    }
+
+    func TemporalTypedLoanSelect(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask) -> t_uint64
+    {
+        t_uint64 i = 0
+        t_uint64 token = 0
+        if !TemporalTypedLoanContext(@ledger, @context)
+            return 0
+        end
+        while @i < TemporalCellGet(@ledger, 2)
+            token = TemporalCellGet(TemporalTypedLoanRow(@ledger, @i), 0)
+            if @token != 0 && TemporalTypedLoanActive(@arena, @ledger, @context, @borrower, @identity, @key, @mask, @token)
+                return @token
+            end
+            ++i
+        end
+        return 0
+    }
+
+    // Called only at a committed, verified CALL edge. mask is the inferred
+    // required effect, not the entire capability ceiling. Zero permits
+    // identity forwarding without reading or writing content. The nominal
+    // capability check belongs to the call site; existing loans are not
+    // retroactively revoked by surrender of that site capability.
+    func TemporalTypedLoanEnter(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 caller,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask,t_uint64 bank,t_uint64 capabilityToken,t_uint64 ceiling) -> t_uint64
+    {
+        local
+        {
+            t_uint64 individual 0 t_uint64 parent 0 t_uint64 i 0
+            t_uint64 row 0 t_uint64 freeRow 0 t_uint64 token 0 t_uint64 depth 0
+            t_uint64 ancestor 0
+        }
+        if @caller == 0 || @borrower <= @caller || @key >= 65536 || @mask > 3 || @ceiling > 3 || !TemporalAuthoritySubset(@mask, @ceiling) || !TemporalTypedLoanContext(@ledger, @context)
+            return 0
+        end
+        if @capabilityToken != 0
+            if @bank == 0 || !TemporalAuthorityActive(@bank, @context, @caller, @capabilityToken)
+                return 0
+            end
+        else
+            if @bank != 0
+                return 0
+            end
+        end
+        individual = TemporalTypedIndividualFind(@arena, @context, @identity)
+        if @individual == 0 || TemporalCellGet(@individual, 4) != @key
+            return 0
+        end
+        if (@mask & 2) != 0 && (@key & 1536) != 0
+            return 0
+        end
+        if TemporalCellGet(@individual, 1) != @caller
+            parent = TemporalTypedLoanSelect(@arena, @ledger, @context, @caller, @identity, @key, @mask)
+            if @parent == 0
+                return 0
+            end
+            ancestor = @parent
+            while @ancestor != 0
+                ++depth
+                if @depth >= 128
+                    return 0
+                end
+                row = TemporalTypedLoanFind(@ledger, @ancestor)
+                ancestor = TemporalCellGet(@row, 6)
+            end
+        end
+        if TemporalCellGet(@ledger, 3) == 0xFFFF_FFFF_FFFF_FFFF
+            return 0
+        end
+        while @i < TemporalCellGet(@ledger, 2)
+            row = TemporalTypedLoanRow(@ledger, @i)
+            if TemporalCellGet(@row, 0) == 0 && @freeRow == 0
+                freeRow = @row
+            end
+            ++i
+        end
+        if @freeRow == 0
+            return 0
+        end
+        token = TemporalCellGet(@ledger, 3) + 1
+        call TemporalCellSet(@freeRow, 1, @borrower)
+        call TemporalCellSet(@freeRow, 2, @caller)
+        call TemporalCellSet(@freeRow, 3, @identity)
+        call TemporalCellSet(@freeRow, 4, @key)
+        call TemporalCellSet(@freeRow, 5, @mask)
+        call TemporalCellSet(@freeRow, 6, @parent)
+        call TemporalCellSet(@ledger, 3, @token)
+        call TemporalCellSet(@freeRow, 0, @token)
+        return @token
+    }
+
+    // A designation operand remains the individual identity. Resolve
+    // authority from private activation state, never from operand bits.
+    func TemporalTypedAccessRow(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 mask) -> t_uint64
+    {
+        if @mask > 3 || ((@mask & 2) != 0 && (@key & 1536) != 0)
+            return 0
+        end
+        t_uint64 row = TemporalTypedIndividualOwnRow(@arena, @context, @activation, @identity, @key)
+        if @row != 0
+            return @row
+        end
+        if TemporalTypedLoanSelect(@arena, @ledger, @context, @activation, @identity, @key, @mask) == 0
+            return 0
+        end
+        return TemporalTypedIndividualFind(@arena, @context, @identity)
+    }
+
+    // In this scalar loan profile, a local designation-valued binding can
+    // hold either an owned target or a verified incoming scalar loan.
+    func TemporalTypedAccessContentValid(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 key,t_uint64 bits) -> t_uint64
+    {
+        if !TemporalTypedIndividualKey(@key)
+            return 0
+        end
+        if @key >= 65536
+            return TemporalTypedAccessRow(@arena, @ledger, @context, @activation, @bits, @key - 65536, 0) != 0
+        end
+        return 1
+    }
+
+    func TemporalTypedAccessCreate(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 region,t_uint64 bindingIndex,t_uint64 key,t_uint64 bits) -> t_uint64
+    {
+        if !TemporalTypedAccessContentValid(@arena, @ledger, @context, @activation, @key, @bits)
+            return 0
+        end
+        return TemporalTypedIndividualCreateVerified(@arena, @context, @activation, @region, @bindingIndex, @key, @bits)
+    }
+
+    func TemporalTypedAccessRead(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 output) -> t_uint64
+    {
+        t_uint64 row = TemporalTypedAccessRow(@arena, @ledger, @context, @activation, @identity, @key, 1)
+        if @row == 0
+            return 0
+        end
+        t_uint64 bits = TemporalCellGet(@row, 5)
+        if !TemporalTypedAccessContentValid(@arena, @ledger, @context, @activation, @key, @bits)
+            return 0
+        end
+        call TemporalCellSet(@output, 0, @bits)
+        return 1
+    }
+
+    func TemporalTypedAccessWrite(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 bits) -> t_uint64
+    {
+        t_uint64 row = TemporalTypedAccessRow(@arena, @ledger, @context, @activation, @identity, @key, 2)
+        if @row == 0 || !TemporalTypedAccessContentValid(@arena, @ledger, @context, @activation, @key, @bits)
+            return 0
+        end
+        if @key >= 65536 && TemporalCellGet(@row, 1) != @activation
+            return 0
+        end
+        if @key < 65536
+            bits = TemporalTypedCanonical(@key & 255, @bits)
+        end
+        call TemporalCellSet(@row, 5, @bits)
+        return 1
+    }
+
+    // Closing an activation invalidates all its incoming loans. A
+    // descendant loan loses its lineage immediately, even before cleanup.
+    func TemporalTypedLoanClose(t_uint64 ledger,t_uint64 context,t_uint64 activation) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 row 0 t_uint64 removed 0
+        }
+        if @activation == 0 || !TemporalTypedLoanContext(@ledger, @context)
+            return 0
+        end
+        while @i < TemporalCellGet(@ledger, 2)
+            row = TemporalTypedLoanRow(@ledger, @i)
+            if TemporalCellGet(@row, 0) != 0 && (TemporalCellGet(@row, 1) == @activation || TemporalCellGet(@row, 2) == @activation)
+                j = 0
+                while @j < 7
+                    call TemporalCellSet(@row, @j, 0)
+                    ++j
+                end
+                ++removed
+            end
+            ++i
+        end
+        return @removed
+    }
+}

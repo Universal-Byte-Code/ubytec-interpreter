@@ -1832,6 +1832,56 @@ public sealed class PortableSelfHostedTemporalTests
         finally { Marshal.FreeHGlobal(output); Marshal.FreeHGlobal(arena); }
     }
 
+    [Fact]
+    public void NativeTypedLoansPreserveOwnerLineageAndAttenuation()
+    {
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(28 * 8), ledger = Marshal.AllocHGlobal(33 * 8), output = Marshal.AllocHGlobal(8);
+        try
+        {
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Enter(int caller, int borrower, int mask, int ceiling = 3) =>
+                Invoke("TemporalTypedLoanEnter", Address(arena), Address(ledger), "1", caller.ToString(), borrower.ToString(), "1", "11", mask.ToString(), "0", "0", ceiling.ToString());
+            long Read(int activation, int identity = 1, int key = 11) =>
+                Invoke("TemporalTypedAccessRead", Address(arena), Address(ledger), "1", activation.ToString(), identity.ToString(), key.ToString(), Address(output));
+            long Write(int activation, int bits) =>
+                Invoke("TemporalTypedAccessWrite", Address(arena), Address(ledger), "1", activation.ToString(), "1", "11", bits.ToString());
+            Assert.Equal(1L, Invoke("TemporalTypedIndividualInit", Address(arena), "28", "1", "4"));
+            Marshal.WriteInt64(ledger, 32 * 8, 123456);
+            Assert.Equal(1L, Invoke("TemporalTypedLoanInit", Address(ledger), "32", "1", "4"));
+            Assert.Equal(1L, Invoke("TemporalTypedIndividualCreate", Address(arena), "1", "1", "0", "0", "11", "42"));
+            Assert.Equal(0L, Read(2));
+            Assert.Equal(0L, Enter(1, 2, 2, 1));
+            Assert.Equal(1L, Enter(1, 2, 1));
+            Assert.Equal(1L, Read(2));
+            Assert.Equal(42L, Marshal.ReadInt64(output));
+            Assert.Equal(0L, Write(2, 99));
+            Assert.Equal(0L, Enter(2, 3, 2));
+            Assert.Equal(2L, Enter(2, 3, 1));
+            Assert.Equal(1L, Read(3));
+            Assert.Equal(0L, Read(4));
+            Assert.Equal(2L, Invoke("TemporalTypedAccessCreate", Address(arena), Address(ledger), "1", "2", "0", "0", "65547", "1"));
+            Assert.Equal(1L, Read(2, 2, 65547));
+            Assert.Equal(1L, Marshal.ReadInt64(output));
+            Assert.Equal(2L, Invoke("TemporalTypedLoanClose", Address(ledger), "1", "2"));
+            Assert.Equal(0L, Read(3));
+            Assert.Equal(0L, Read(2, 2, 65547));
+            Assert.Equal(3L, Enter(1, 4, 3));
+            Assert.Equal(1L, Write(4, 99));
+            Assert.Equal(1L, Read(1));
+            Assert.Equal(99L, Marshal.ReadInt64(output));
+            Assert.Equal(1L, Invoke("TemporalTypedIndividualRetire", Address(arena), "1", "1", "0", "1"));
+            Assert.Equal(0L, Read(4));
+            Assert.Equal(123456L, Marshal.ReadInt64(ledger, 32 * 8));
+        }
+        finally { Marshal.FreeHGlobal(output); Marshal.FreeHGlobal(ledger); Marshal.FreeHGlobal(arena); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
