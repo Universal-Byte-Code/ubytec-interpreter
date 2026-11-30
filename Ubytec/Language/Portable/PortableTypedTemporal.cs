@@ -35,6 +35,9 @@ internal sealed record PortableTypedAggregateMedium(IReadOnlyList<PortableTypedA
     IReadOnlyList<PortableTypedAggregateReceiver> Receivers, IReadOnlyList<PortableTypedAggregateEdge> Edges, int? ScalarMediumIndex = null,
     IReadOnlyList<PortableTypedAggregateResource>? Resources = null, IReadOnlyList<PortableTypedAggregateSlot>? Slots = null);
 
+// Trusted input, resolved against the exact ownership receipt before round one.
+internal sealed record PortableNominalRevocation(ulong Round, int Function, string Capability);
+
 internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exception? Fault)
 {
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
@@ -78,8 +81,13 @@ internal static class PortableTypedTemporal
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
         ReadOnlySpan<byte> image, PortableSourceNominalContracts nominal, PortableNominalCodeOwnership ownership,
         int contexts = 1, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false,
-        PortableNominalRuntimeAuthority? runtimeAuthority = null)
+        PortableNominalRuntimeAuthority? runtimeAuthority = null,
+        IReadOnlyList<PortableNominalRevocation>? revocations = null,
+        PortableTemporalSnapshot? expectedReplay = null)
     {
+        if ((revocations is not null || expectedReplay is not null) && runtimeAuthority is not null ||
+            revocations is not null && expectedReplay is not null)
+            throw new InvalidDataException("Journaled nominal execution requires a fresh receipt-owned authority bank.");
         if (contexts is < 1 or > 128)
             throw new InvalidDataException("Invalid owned nominal context count.");
         var plan = PortableNominalAccessVerifier.Admit(image, nominal, ownership);
@@ -94,11 +102,42 @@ internal static class PortableTypedTemporal
             throw new InvalidDataException("Invalid owned nominal execution extent.");
         int[] roots = Enumerable.Repeat(plan.Entry, contexts).ToArray();
         using var coordinator = new PortableTemporalCoordinator(maxEvents: EventBound(contexts, fuel, maxDepth),
-            maxContexts: contexts);
+            maxContexts: contexts, replay: expectedReplay?.Observations);
+        // Scheduled/replayed authority never shares mutable state with the
+        // host. The coordinator alone applies its admission journal.
+        if (revocations is not null || expectedReplay is not null)
+        {
+            coordinator.ConfigureNominalRevocations(bank);
+            if (expectedReplay is not null)
+            {
+                if (expectedReplay.Pending.Count != 0)
+                    throw new InvalidDataException("Nominal replay requires a completed journal.");
+                foreach (var entry in expectedReplay.Journal)
+                {
+                    if (entry.Kind != PortableAdmissionKind.RevokeNominalCapability)
+                        throw new InvalidDataException("Unexpected admission in nominal authority replay.");
+                    coordinator.QueueAdmission(entry);
+                }
+            }
+            else
+            {
+                ulong ordinal = 0;
+                foreach (var request in revocations!)
+                    coordinator.QueueAdmission(new(++ordinal, request.Round,
+                        PortableAdmissionKind.RevokeNominalCapability,
+                        bank.JournalSlot(request.Function, request.Capability)));
+            }
+        }
         string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
             PortableTypedBinary.EncodePayload(plan)));
-        return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
+        var outcome = RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
             closedDigest: digest, ownedAdmission: true, runtimeAuthority: bank);
+        if (expectedReplay is not null)
+        {
+            try { coordinator.VerifyReplayComplete(expectedReplay); }
+            catch { outcome.Snapshot.Dispose(); throw; }
+        }
+        return outcome;
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(

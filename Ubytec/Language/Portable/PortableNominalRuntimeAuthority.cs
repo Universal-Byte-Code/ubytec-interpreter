@@ -15,6 +15,7 @@ internal sealed class PortableNominalRuntimeAuthority
     private readonly Dictionary<(int Function, string Name), Capability> slots = [];
     private readonly Dictionary<(int Function, int Pc), HashSet<Capability>> dependencies = [];
     private readonly HashSet<Capability> revokedCapabilities = [];
+    private readonly Capability[] orderedSlots;
     private readonly HashSet<Capability> delegated = [];
     // Membership is identity-based and local to this bank. An activation
     // constructed by a host or issued by another receipt/bank is not live here.
@@ -70,6 +71,10 @@ internal sealed class PortableNominalRuntimeAuthority
                 dependencies.Add((use.Function, use.Pc), required = []);
             required.Add(capability);
         }
+        // Stable ordinals belong to this exact admitted receipt, never to
+        // a process address, a guest operand or a globally valid handle.
+        orderedSlots = slots.Values.OrderBy(c => c.Function)
+            .ThenBy(c => c.Name, StringComparer.Ordinal).ToArray();
         if (delegations.Count > PortableTypedFlow.MaxInstructions)
             throw new InvalidDataException("Capability delegation extent.");
         // Conservative ceiling: intersect every loan grant on every use
@@ -181,6 +186,22 @@ internal sealed class PortableNominalRuntimeAuthority
     internal Capability Resolve(int function, string name) =>
         slots.TryGetValue((function, name), out var capability) ? capability :
             throw new InvalidDataException("Unknown scoped capability.");
+
+    internal ulong JournalSlot(int function, string name)
+    {
+        var capability = Resolve(function, name);
+        int index = Array.IndexOf(orderedSlots, capability);
+        if (index < 0) throw new InvalidDataException("Unknown nominal journal slot.");
+        return checked((ulong)index + 1);
+    }
+
+    internal bool HasJournalSlot(ulong slot) => slot != 0 && slot <= (ulong)orderedSlots.Length;
+
+    internal void RevokeJournalSlot(ulong slot)
+    {
+        if (!HasJournalSlot(slot)) throw new InvalidDataException("Unknown nominal journal slot.");
+        _ = Revoke(orderedSlots[checked((int)(slot - 1))]);
+    }
 
     internal bool Revoke(Capability capability)
     {

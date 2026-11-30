@@ -12,7 +12,7 @@ public readonly record struct PortableTurnProposal(PortableTurnKey Key, Portable
     PortableSharedRequest? Shared = null, PortableMessageRequest? Message = null,
     PortableDeclassificationCapability? Release = null, uint? ReleaseSlot = null);
 public enum PortableRoundState { Progressed, Quiescent, Terminated }
-public enum PortableAdmissionKind { TimerSample, CancelWait, CancelContext, RevokeClock, RevokeConfidential }
+public enum PortableAdmissionKind { TimerSample, CancelWait, CancelContext, RevokeClock, RevokeConfidential, RevokeNominalCapability }
 public readonly record struct PortableJournalEntry(ulong Ordinal, ulong Round, PortableAdmissionKind Kind, ulong Value);
 public readonly record struct PortableClockObservation(ulong Round, ulong ContextOrdinal, ulong Nanoseconds, ulong RequestOrdinal);
 public readonly record struct PortableClockInstant(Guid Domain, ulong Nanoseconds);
@@ -84,6 +84,21 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     private PortableTurnKey? _committing;
     private ConfidentialRevocationSchedule? _confidentialRevocations;
     private IReadOnlySet<uint>? _confidentialSlots;
+    private PortableNominalRuntimeAuthority? _nominalAuthority;
+    private PortableRuntimeEventId? _lastNominalAdmission;
+
+    internal void ConfigureNominalRevocations(PortableNominalRuntimeAuthority bank)
+    {
+        RequireBoundary();
+        if (_started || _nominalAuthority is not null)
+            throw new InvalidOperationException("Nominal authority domain already configured or started.");
+        _nominalAuthority = bank;
+    }
+
+    // All turns after an admitted policy change are ordered after that
+    // change. Context zero's event chain orders earlier revocations too.
+    private PortableRuntimeEventId[] NominalAdmissionDependencies() =>
+        _lastNominalAdmission is { } admission ? [admission] : [];
 
     internal void ConfigureConfidentialRevocations(ConfidentialRevocationSchedule schedule, IReadOnlySet<uint> slots)
     {
@@ -298,6 +313,9 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             if (_confidentialSlots?.Contains(slot) != true)
                 throw new InvalidDataException("Unknown confidential admission domain or target.");
         }
+        if (entry.Kind == PortableAdmissionKind.RevokeNominalCapability &&
+            _nominalAuthority?.HasJournalSlot(entry.Value) != true)
+            throw new InvalidDataException("Unknown nominal admission domain or target.");
         _admissions.Append(entry);
     }
 
@@ -350,6 +368,16 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     private void Admit(PortableJournalEntry entry)
     {
         if (_live.Count == 0) throw new InvalidDataException("No admissions after termination.");
+        if (entry.Kind == PortableAdmissionKind.RevokeNominalCapability)
+        {
+            if (_nominalAuthority is not { } bank || !bank.HasJournalSlot(entry.Value))
+                throw new InvalidDataException("Unknown nominal admission target.");
+            var admission = Publish(0, PortableTemporalEffectKind.NominalCapabilityRevokeAdmission,
+                entry.Value, entry.Ordinal);
+            bank.RevokeJournalSlot(entry.Value);
+            _lastNominalAdmission = admission.Id;
+            return;
+        }
         if (entry.Kind == PortableAdmissionKind.RevokeConfidential)
         {
             var (slot, kind) = ConfidentialRevocationSchedule.Decode(entry.Value);
@@ -552,7 +580,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         var callee = Identity.CurrentTypedActivation(entry.Activation);
         Publication.Publish(new PortableTemporalEffect(entry.Id, call is null
             ? PortableTemporalEffectKind.TypedActivationEnter : PortableTemporalEffectKind.TypedCall,
-            key.Round, entry.Activation.Ordinal, [], function,
+            key.Round, entry.Activation.Ordinal, NominalAdmissionDependencies(), function,
             Typed: call is null ? new(callee) : new(call.Activation, call, callee)));
         return entry.Activation;
     }
@@ -576,14 +604,14 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign typed activation.");
         var site = Identity.CurrentTypedInstruction(activation, pc);
         Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
-            PortableTemporalEffectKind.TypedInstruction, key.Round, (ulong)pc, [], activation.Ordinal,
+            PortableTemporalEffectKind.TypedInstruction, key.Round, (ulong)pc, NominalAdmissionDependencies(), activation.Ordinal,
             Typed: new(site.Activation, site)));
     }
 
     internal void RecordTypedFault(PortableTurnKey key)
     {
         RequireCommitTurn(key);
-        Publish(key.Context.Ordinal, PortableTemporalEffectKind.TypedFault, 0);
+        Publish(key.Context.Ordinal, PortableTemporalEffectKind.TypedFault, 0, 0, NominalAdmissionDependencies());
         ClearTypedWait(key.Context.Ordinal);
     }
 

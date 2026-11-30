@@ -1863,4 +1863,68 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Throws<InvalidDataException>(() => compiled.Ownership.CreateRuntimeAuthority(
             [edges[0] with { Limit = PortableLoanAccess.Read | PortableLoanAccess.Write }]));
     }
+
+    [Fact]
+    public void NominalRevocationIsAnOrderedReplayableAdmissionBeforeWorkerTurns()
+    {
+        const string source = """
+            module (name:"temporal-revocation",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                func Child(t_int64& target) -> t_int64
+                {
+                    capability borrowed loan t_int64
+                    return Observe((@target)<borrowed>)
+                }
+                func Parent(t_int64& target) -> t_int64
+                {
+                    capability original loan t_int64
+                    t_int64 seen = Observe((@target)<original>)
+                    return @seen + Child(@target)<borrowed=original>
+                }
+                func Main() -> t_int64
+                {
+                    t_int64 n = 12
+                    return Parent(n)
+                }
+            }
+            """;
+        var edges = new List<PortableNominalCapabilityDelegation>();
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read,
+            authorizeDelegation: edge => { edges.Add(edge); return true; });
+        var edge = Assert.Single(edges);
+        var baseline = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership, contexts: 2);
+        using var baselineSnapshot = baseline.Snapshot;
+        Assert.All(baseline.Results, result => Assert.Equal(24L, result.Value!.Value.Bits));
+        ulong entryRound = baseline.Events.First(e => e.Effect is
+            { Kind: PortableTemporalEffectKind.TypedCall, Typed.Callee.FunctionIndex: var fn } && fn == (uint)edge.Callee).Effect!.Round;
+        // The child's lease already exists. Revocation of the ancestor at
+        // the next boundary must invalidate its later loan in both contexts.
+        var serial = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership,
+            contexts: 2, revocations: [new(entryRound + 1, edge.Caller, "original")]);
+        using var serialSnapshot = serial.Snapshot;
+        Assert.All(serial.Results, result => Assert.NotNull(result.Fault));
+        var admission = Assert.Single(serial.Events.Where(e => e.Effect?.Kind ==
+            PortableTemporalEffectKind.NominalCapabilityRevokeAdmission));
+        Assert.Equal(entryRound + 1, admission.Effect!.Round);
+        Assert.Equal(PortableAdmissionKind.RevokeNominalCapability, Assert.Single(serialSnapshot.Journal).Kind);
+        Assert.All(serial.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.TypedFault),
+            fault => Assert.Contains(admission.Id, fault.Effect!.Dependencies));
+        var replay = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership,
+            contexts: 2, parallel: true, expectedReplay: serialSnapshot);
+        using var replaySnapshot = replay.Snapshot;
+        Assert.All(replay.Results, result => Assert.NotNull(result.Fault));
+        Assert.True(serialSnapshot.Trace.SequenceEqual(replaySnapshot.Trace));
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.RunOwnedModule(
+            compiled.Image, compiled.Nominal, compiled.Ownership, revocations: [new(0, edge.Caller, "original")]));
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.RunOwnedModule(
+            compiled.Image, compiled.Nominal, compiled.Ownership, revocations: [new(1, edge.Caller, "missing")]));
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.RunOwnedModule(
+            compiled.Image, compiled.Nominal, compiled.Ownership, runtimeAuthority: compiled.Ownership.CreateRuntimeAuthority(),
+            expectedReplay: serialSnapshot));
+    }
 }
