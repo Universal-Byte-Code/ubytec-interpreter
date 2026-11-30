@@ -10,19 +10,26 @@ namespace Ubytec.Language.Portable;
 internal sealed class PortableSourceMediumEnvironment
 {
     internal sealed record Individual(int Slot, PortableEntityTypeEntry Type);
-    private readonly Dictionary<string, Individual> individuals = new(StringComparer.Ordinal);
-    internal string Name { get; }
+    private readonly Dictionary<(string Medium, string Name), Individual> individuals = new();
+    private readonly HashSet<string> namespaces = new(StringComparer.Ordinal);
 
-    internal PortableSourceMediumEnvironment(PortableTypedProcessMedium medium)
+    internal PortableSourceMediumEnvironment(IReadOnlyList<PortableTypedProcessMedium> media)
     {
-        Name = medium.Name;
-        var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0)
-            .Designate(new EntityDomain.CommonMedium(EntityDomain.SourceBinder(Name)));
-        for (int i = 0; i < medium.Resources.Count; i++)
-            if (!individuals.TryAdd(medium.Resources[i].Name, new(i, type)))
-                throw new InvalidDataException("Duplicate shared individual declaration.");
+        int slot = 0;
+        foreach (var medium in media)
+        {
+            if (!namespaces.Add(medium.Name))
+                throw new InvalidDataException("Duplicate medium namespace.");
+            var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0)
+                .Designate(new EntityDomain.CommonMedium(EntityDomain.SourceBinder(medium.Name)));
+            foreach (var resource in medium.Resources)
+                if (!individuals.TryAdd((medium.Name, resource.Name), new(slot++, type)))
+                    throw new InvalidDataException("Duplicate shared individual declaration.");
+        }
     }
 
-    internal Individual Resolve(string name) => individuals.TryGetValue(name, out var item) ? item :
-        throw new SyntaxException(0xBAD08C, $"Unknown individual '{Name}.{name}'.");
+    internal bool Contains(string name) => namespaces.Contains(name);
+    internal Individual Resolve(string medium, string name) =>
+        individuals.TryGetValue((medium, name), out var item) ? item :
+        throw new SyntaxException(0xBAD08C, $"Unknown individual '{medium}.{name}'.");
 }

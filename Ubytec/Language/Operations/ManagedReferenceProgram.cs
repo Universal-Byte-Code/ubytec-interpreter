@@ -115,14 +115,14 @@ internal sealed partial class ManagedReferenceProgram
     {
         if (medium is null || expression is not { Operator: "member", Value: { } member, Operands.Length: 1 } ||
             expression.Operands[0] is not { Operator: "symbol", Value: { } root, Operands.Length: 0 } ||
-            root != medium.Name)
+            !medium.Contains(root))
             return null;
         // The lexical name retains precedence over a namespace. An
         // unsupported lexical member must not resolve a shared individual.
         for (int i = 0; i < plan.Bindings.Length; i++)
             if (plan.Bindings[i].Name == root && plan.Runtime.Lexical.IsVisible(i, pc))
                 return null;
-        return medium.Resolve(member);
+        return medium.Resolve(root, member);
     }
 
     private EntityExpressionTypes Types(Plan plan, int pc) => new(

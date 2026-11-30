@@ -8,4 +8,4 @@ namespace Ubytec.Language.Portable;
 /// Only the temporal adapter resolves this operand against its slot table.</summary>
 internal sealed record PortableMediumDesignation(Guid Medium, PortableSharedLocationId Location,
     EntityDomain.CommonMedium Domain);
-internal readonly record struct PortableTypedMediumSlot(PortableSharedLocationId Location, Guid? DomainBinder);
+internal readonly record struct PortableTypedMediumSlot(PortableSharedLocationId Location, Guid? DomainBinder, Guid Medium);

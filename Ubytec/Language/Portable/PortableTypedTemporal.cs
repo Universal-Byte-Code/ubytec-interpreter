@@ -31,7 +31,8 @@ internal static class PortableTypedTemporal
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> Run(
         IReadOnlyList<PortableTypedFunction> functions, IReadOnlyList<int> entries,
         int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false,
-        IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null)
+        IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
+        IReadOnlyList<PortableTypedCommonMedium>? media = null)
     {
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -47,7 +48,7 @@ internal static class PortableTypedTemporal
         var roots = entries.ToArray();
         var eventBound = EventBound(roots.Length, fuel, maxDepth);
         using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length);
-        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium);
+        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(
@@ -62,7 +63,7 @@ internal static class PortableTypedTemporal
         using var coordinator = new PortableTemporalCoordinator(maxEvents: bound, maxContexts: roots.Length);
         return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
             closedDigest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot)),
-            pipes: topology.Pipes, medium: topology.Medium?.Runtime());
+            pipes: topology.Pipes, media: topology.Media?.Select(m => m.Runtime()).ToArray());
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunModules(
@@ -180,7 +181,8 @@ internal static class PortableTypedTemporal
         PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> admitted, int[] roots,
         int fuel, int maxDepth, int maxStack, bool parallel, PortableTypedLinkResult? linked = null,
         IReadOnlyDictionary<string, PortableTypedResidence>? persistent = null, string? closedDigest = null,
-        IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null)
+        IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
+        IReadOnlyList<PortableTypedCommonMedium>? media = null)
     {
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth));
         foreach (int root in roots)
@@ -195,21 +197,22 @@ internal static class PortableTypedTemporal
                 !PortableCallableTable.IsScalarSignatureType(g.PayloadType, 0, 1, false) ||
                 g.SourceBinder.HasValue && g.PayloadType != PrimitiveType.UInt64))
             throw new InvalidDataException("Invalid typed pipe grants.");
-        var initial = (medium?.InitialValues ?? []).Take(1025).ToArray();
-        var sharedGrants = (medium?.Grants ?? []).Take(131073).ToArray();
-        const PortableSharedRights allRights = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic;
-        if (initial.Length > 1024 || sharedGrants.Length > 131072 ||
-            sharedGrants.Any(g => (uint)g.Context >= (uint)roots.Length ||
-                (uint)g.Slot >= 1024 || (uint)g.Location >= (uint)initial.Length ||
-                (g.Rights == 0 && g.DomainBinder is null) || (g.Rights & ~allRights) != 0 || g.DomainBinder == Guid.Empty) ||
-            sharedGrants.Select(g => (g.Context, g.Slot)).Distinct().Count() != sharedGrants.Length ||
-            sharedGrants.Select(g => (g.Context, g.Location)).Distinct().Count() != sharedGrants.Length)
-            throw new InvalidDataException("Invalid typed common-medium admission.");
+        if (medium is not null && media is not null)
+            throw new InvalidDataException("Ambiguous common-medium admission.");
+        var admittedMedia = (media ?? (medium is null ? [] : new[] { medium })).Take(129)
+            .Select(m => new PortableTypedCommonMedium(m.InitialValues.Take(1025).ToArray(),
+                m.Grants.Take(131073).ToArray())).ToArray();
+        PortableTypedMediumAdmission.Verify(admittedMedia, roots.Length, grants);
         var slots = Enumerable.Range(0, roots.Length)
             .Select(_ => new Dictionary<int, PortableTypedMediumSlot>()).ToArray();
-        // One admitted medium per batch. This opaque witness is never
-        // serialized as a guest value or included in replay-local metadata.
-        Guid mediumInstance = Guid.NewGuid();
+        // Witnesses are independent even when the coordinator and nominal
+        // declarations are shared. They are never guest values or trace IDs.
+        var witnesses = admittedMedia.Select(_ => Guid.NewGuid()).ToArray();
+        var bindings = new Dictionary<(int Context, Guid Binder), Guid>();
+        for (int i = 0; i < admittedMedia.Length; i++)
+            foreach (var grant in admittedMedia[i].Grants)
+                if (grant.DomainBinder is Guid binder)
+                    bindings[(grant.Context, binder)] = witnesses[i];
         var peers = new PortableRuntimeContextId[roots.Length];
         int admittedContexts = 0;
         var summaries = PortableDesignationProvenance.InferModule(admitted, maxStack);
@@ -220,7 +223,7 @@ internal static class PortableTypedTemporal
             {
                 int index = admittedContexts++;
                 peers[index] = id;
-                return new Context(coordinator, dispatch, summaries, id, root, fuel, maxDepth, maxStack, peers, slots[index], mediumInstance);
+                return new Context(coordinator, dispatch, summaries, id, root, fuel, maxDepth, maxStack, peers, slots[index]);
             },
             state => state.Prepare(), (key, state, proposal) => state.Commit(key, proposal),
             state => state.Result(), parallel,
@@ -233,12 +236,16 @@ internal static class PortableTypedTemporal
             admitContext: coordinator.CreateTypedBatchContext,
             admitResources: _ =>
             {
-                var locations = initial.Select(value => coordinator.CreateSharedLocation(value)).ToArray();
-                foreach (var grant in sharedGrants)
+                for (int i = 0; i < admittedMedia.Length; i++)
                 {
-                    var location = locations[grant.Location];
-                    if (grant.Rights != 0) coordinator.GrantShared(peers[grant.Context], location, grant.Rights);
-                    slots[grant.Context].Add(grant.Slot, new(location, grant.DomainBinder));
+                    var admittedMedium = admittedMedia[i];
+                    var locations = admittedMedium.InitialValues.Select(value => coordinator.CreateSharedLocation(value)).ToArray();
+                    foreach (var grant in admittedMedium.Grants)
+                    {
+                        var location = locations[grant.Location];
+                        if (grant.Rights != 0) coordinator.GrantShared(peers[grant.Context], location, grant.Rights);
+                        slots[grant.Context].Add(grant.Slot, new(location, grant.DomainBinder, witnesses[i]));
+                    }
                 }
                 foreach (var grant in grants)
                 {
@@ -249,7 +256,7 @@ internal static class PortableTypedTemporal
                         var common = slots[grant.Source].Values.Where(s => s.DomainBinder == from).Select(s => s.Location)
                             .Intersect(slots[grant.Destination].Values.Where(s => s.DomainBinder == to).Select(s => s.Location));
                         coordinator.GrantDesignationChannel(peers[grant.Source], peers[grant.Destination],
-                            mediumInstance, from, to, common);
+                            bindings[(grant.Source, from)], from, to, common);
                     }
                 }
             }, resolveQuiescence: coordinator.ResolveTypedQuiescence);
@@ -274,7 +281,7 @@ internal static class PortableTypedTemporal
     private sealed class Context(PortableTemporalCoordinator coordinator, Dispatch dispatch,
         IReadOnlyList<PortableLoanSummary> summaries, PortableRuntimeContextId context,
         int root, int initialFuel, int maxDepth, int maxStack, PortableRuntimeContextId[] peers,
-        IReadOnlyDictionary<int, PortableTypedMediumSlot> sharedSlots, Guid mediumInstance)
+        IReadOnlyDictionary<int, PortableTypedMediumSlot> sharedSlots)
     {
         private readonly RuntimeExecutionContext<Frame, Operand> execution = new();
         private RuntimeActivations<Frame> frames => execution.Frames;
@@ -286,9 +293,9 @@ internal static class PortableTypedTemporal
 
         private PortableSharedLocationId ResolveMedium(PortableMediumDesignation designation)
         {
-            if (designation.Medium != mediumInstance || designation.Location.Session != coordinator.Session ||
+            if (designation.Location.Session != coordinator.Session ||
                 !sharedSlots.Values.Any(s => s.Location == designation.Location &&
-                    s.DomainBinder == designation.Domain.Binder))
+                    s.Medium == designation.Medium && s.DomainBinder == designation.Domain.Binder))
                 throw new InvalidDataException("Designation does not resolve in this admitted medium.");
             return designation.Location;
         }
@@ -343,7 +350,7 @@ internal static class PortableTypedTemporal
                             if (!sharedSlots.TryGetValue(ins.Argument, out var slot) ||
                                 slot.DomainBinder != domain.Binder)
                                 throw new InvalidDataException("Common-medium binder is not admitted for this slot.");
-                            stack.Add(new Operand.MediumDesignation(new(mediumInstance, slot.Location, domain)));
+                            stack.Add(new Operand.MediumDesignation(new(slot.Medium, slot.Location, domain)));
                             break;
                         }
                         case PortableTypedOperation.SharedRead:

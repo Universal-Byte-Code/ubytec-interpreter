@@ -27,7 +27,7 @@ public sealed class PortableTypedProcessMediumTests
     {
         var batch = PortableTypedProcessSource.Compile(Source);
         var plan = PortableTypedBinary.DecodeModule(batch.Image);
-        var medium = plan.Topology!.Medium!;
+        var medium = Assert.Single(plan.Topology!.Media!);
         Assert.Equal("M", medium.Name);
         Assert.Equal(new PortableTypedProcessResource("Counter", 10UL), Assert.Single(medium.Resources));
         Assert.Equal(2, medium.Grants.Count);
@@ -47,7 +47,7 @@ public sealed class PortableTypedProcessMediumTests
             Source.Replace("grant B M.Counter atomic", "grant B M.Counter read")));
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
         {
-            Topology = plan.Topology with { Medium = medium with { Grants = [medium.Grants[0]] } }
+            Topology = plan.Topology with { Media = [medium with { Grants = [medium.Grants[0]] }] }
         }));
     }
 
@@ -65,7 +65,7 @@ public sealed class PortableTypedProcessMediumTests
             new(Op.Evaluate), new(Op.Return)]);
         var medium = new PortableTypedProcessMedium("M", [new("X", 73UL)],
             [new(0, 7, 0, 0, a), new(1, 99, 0, PortableSharedRights.Read, b)]);
-        var topology = new PortableTypedProcessTopology([new("A", 0), new("B", 1)], [new(0, 1, a, b)], medium);
+        var topology = new PortableTypedProcessTopology([new("A", 0), new("B", 1)], [new(0, 1, a, b)], [medium]);
         var plan = new PortableTypedBinaryPlan(-1, [producer, consumer], Topology: topology);
         byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
             [new((ushort)PortableModuleSectionKind.SemanticAst, PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
@@ -80,7 +80,7 @@ public sealed class PortableTypedProcessMediumTests
         }));
         var noRead = plan with { Topology = topology with
         {
-            Medium = medium with { Grants = [medium.Grants[0], medium.Grants[1] with { Rights = 0 }] }
+            Media = [medium with { Grants = [medium.Grants[0], medium.Grants[1] with { Rights = 0 }] }]
         } };
         var denied = PortableTypedTemporal.RunProcessModule(PortableTypedBinary.EncodeModule(ast, noRead));
         using var deniedSnapshot = denied.Snapshot;

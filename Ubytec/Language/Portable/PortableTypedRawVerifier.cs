@@ -7,7 +7,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Independent structural preflight of typed section v14. Does not
+/// <summary>Independent structural preflight of typed section v15. Does not
 /// instantiate instructions, types, paths or normalized executable plans.
 /// Semantic admission still uses the shared typed flow/provenance verifier.
 /// </summary>
@@ -24,7 +24,7 @@ internal static class PortableTypedRawVerifier
     {
         if (bytes.Length > MaxBytes) throw Invalid("Typed payload size limit.");
         var scan = new Cursor(bytes);
-        if (scan.U32() != 14) throw Invalid("Unknown typed executable version.");
+        if (scan.U32() != 15) throw Invalid("Unknown typed executable version.");
         int entry = scan.I32();
         int functions = scan.Count(MaxInstructions, 22);
         if (functions == 0) throw Invalid("Empty typed module.");
@@ -209,19 +209,21 @@ internal static class PortableTypedRawVerifier
                         throw Invalid("Invalid process alias.");
                 Index(scan.I32(), functions);
             }
-            byte medium = scan.Byte();
-            if (medium > 1) throw Invalid("Invalid process medium flag.");
-            if (medium == 1)
+            int media = scan.Count(128, 13);
+            int resourcesLeft = 1024, grantsLeft = 131072;
+            for (int m = 0; m < media; m++)
             {
                 Identifier(ref scan);
-                int resources = scan.Count(1024, 13);
+                int resources = scan.Count(resourcesLeft, 13);
+                resourcesLeft -= resources;
                 if (resources == 0) throw Invalid("Empty process medium.");
                 for (int i = 0; i < resources; i++)
                 {
                     Identifier(ref scan);
                     _ = scan.Take(8);
                 }
-                int grants = scan.Count(131072, 14);
+                int grants = scan.Count(grantsLeft, 14);
+                grantsLeft -= grants;
                 int previousGrant = -1;
                 for (int i = 0; i < grants; i++)
                 {
@@ -248,7 +250,7 @@ internal static class PortableTypedRawVerifier
                 byte primitive = scan.Byte();
                 Scalar(primitive, false);
                 byte kind = scan.Byte();
-                if (kind > 1 || kind == 1 && (medium == 0 || primitive != (byte)PrimitiveType.UInt64))
+                if (kind > 1 || kind == 1 && (media == 0 || primitive != (byte)PrimitiveType.UInt64))
                     throw Invalid("Invalid designation relation contract.");
                 if (kind == 1) { Binder(ref scan); Binder(ref scan); }
             }

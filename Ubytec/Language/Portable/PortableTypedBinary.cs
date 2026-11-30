@@ -15,7 +15,7 @@ internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<Portable
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 14;
+    internal const uint Version = 15;
     internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
@@ -182,8 +182,8 @@ internal static class PortableTypedBinary
                 Name(process.Name);
                 writer.Write(process.Function);
             }
-            writer.Write(topology.Medium is null ? (byte)0 : (byte)1);
-            if (topology.Medium is { } medium)
+            writer.Write(topology.Media?.Count ?? 0);
+            foreach (var medium in topology.Media ?? [])
             {
                 Name(medium.Name);
                 writer.Write(medium.Resources.Count);
@@ -332,15 +332,16 @@ internal static class PortableTypedBinary
         {
             var roots = new PortableTypedProcessEntry[processes];
             for (int i = 0; i < roots.Length; i++) roots[i] = new(read.Name(), read.I32());
-            PortableTypedProcessMedium? medium = null;
-            byte hasMedium = read.Byte();
-            if (hasMedium > 1) throw new InvalidDataException("Invalid medium flag.");
-            if (hasMedium == 1)
+            var media = new PortableTypedProcessMedium[read.Count(128, 13)];
+            int resourcesLeft = 1024, grantsLeft = 131072;
+            for (int m = 0; m < media.Length; m++)
             {
                 string name = read.Name();
-                var resources = new PortableTypedProcessResource[read.Count(1024, 13)];
+                var resources = new PortableTypedProcessResource[read.Count(resourcesLeft, 13)];
+                resourcesLeft -= resources.Length;
                 for (int i = 0; i < resources.Length; i++) resources[i] = new(read.Name(), read.U64());
-                var grants = new PortableTypedSharedGrant[read.Count(131072, 14)];
+                var grants = new PortableTypedSharedGrant[read.Count(grantsLeft, 14)];
+                grantsLeft -= grants.Length;
                 int previousGrant = -1;
                 for (int i = 0; i < grants.Length; i++)
                 {
@@ -354,7 +355,7 @@ internal static class PortableTypedBinary
                     if (hasBinder > 1) throw new InvalidDataException("Invalid medium binder flag.");
                     grants[i] = new(context, slot, location, rights, hasBinder == 1 ? read.Binder() : null);
                 }
-                medium = new(name, Array.AsReadOnly(resources), Array.AsReadOnly(grants));
+                media[m] = new(name, Array.AsReadOnly(resources), Array.AsReadOnly(grants));
             }
             var edges = new PortableTypedPipeGrant[read.Count(1024, 10)];
             int previous = -1;
@@ -371,7 +372,7 @@ internal static class PortableTypedBinary
                 edges[i] = kind == 0 ? new(source, destination, PayloadType: primitive)
                     : new(source, destination, read.Binder(), read.Binder(), primitive);
             }
-            topology = new(Array.AsReadOnly(roots), Array.AsReadOnly(edges), medium);
+            topology = new(Array.AsReadOnly(roots), Array.AsReadOnly(edges), Array.AsReadOnly(media));
         }
         read.RequireLinkBinding();
         if (!read.End) throw new InvalidDataException("Trailing typed executable payload.");
