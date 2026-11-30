@@ -1173,6 +1173,76 @@ public sealed class PortableSelfHostedTemporalTests
         finally { Marshal.FreeHGlobal(typed); Marshal.FreeHGlobal(scratch); Marshal.FreeHGlobal(input); }
     }
 
+    [Fact]
+    public void NativeTypedOwnedPrefixReadsRealV23AndRejectsTamperedEnvelopeAndTypeTable()
+    {
+        const string source = """
+            module (name:"native-owned-prefix",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                func Main() -> t_bool
+                {
+                    capability original loan t_int64
+                    t_int64 n = 12
+                    t_int64 seen = Observe(n<original>)
+                    return capability_active(original)
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read);
+        byte[] image = compiled.Image.ToArray();
+        var managed = PortableTypedBinary.DecodeModule(image, compiled.Nominal.Trusted);
+        var runtime = NativeRuntime.Value;
+        nint input = Marshal.AllocHGlobal(image.Length + 1);
+        nint view = Marshal.AllocHGlobal(5 * 8);
+        nint directory = Marshal.AllocHGlobal(128 * 8);
+        nint scratch = Marshal.AllocHGlobal(352);
+        try
+        {
+            long Run(byte[] candidate, int extent = 128)
+            {
+                Marshal.Copy(candidate, 0, input, candidate.Length);
+                string[] args = [Address(input), candidate.Length.ToString(), Address(view), "4",
+                    Address(directory), extent.ToString(), Address(scratch), "352"];
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedOwnedPrefix"])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Marshal.WriteInt64(view, 32, 123456);
+            Assert.Equal(1L, Run(image));
+            int typedOffset = checked((int)Marshal.ReadInt64(view));
+            int descriptorOffset = checked((int)Marshal.ReadInt64(view, 16));
+            Assert.Equal(23L, Marshal.ReadInt64(directory));
+            Assert.Equal((long)managed.Entry, Marshal.ReadInt64(directory, 8));
+            Assert.Equal((long)managed.Functions.Count, Marshal.ReadInt64(directory, 16));
+            Assert.Equal(123456L, Marshal.ReadInt64(view, 32));
+            Assert.Equal(0L, Run(image, 5));
+            Assert.Equal(0L, Run([.. image, 0]));
+            byte[] bad = image.ToArray();
+            bad[typedOffset + 4] ^= 1;
+            Assert.Equal(0L, Run(bad));
+            bad = image.ToArray();
+            bad[descriptorOffset + 4] ^= 1;
+            Assert.Equal(0L, Run(bad));
+            bad = image.ToArray();
+            BinaryPrimitives.WriteUInt32LittleEndian(bad.AsSpan(typedOffset + 44), uint.MaxValue);
+            Assert.Equal(0L, Run(bad));
+            bad = image.ToArray();
+            bad[typedOffset + 52] = 2;
+            Assert.Equal(0L, Run(bad));
+            Assert.Equal(1L, Run(image));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(scratch); Marshal.FreeHGlobal(directory);
+            Marshal.FreeHGlobal(view); Marshal.FreeHGlobal(input);
+        }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
@@ -1196,7 +1266,7 @@ public sealed class PortableSelfHostedTemporalTests
             contractManifest: null, includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
             executionProfile: PortableExecutionProfile.UnsafeCells, omitSyntaxTokens: true);
         Assert.InRange(runtime.Length, 1, PortableModuleFormat.MaxModuleBytes);
-        var authorityEntries = functions.Where(f => f.Name.StartsWith("TemporalAuthority", StringComparison.Ordinal) || f.Name.StartsWith("Sha", StringComparison.Ordinal) || f.Name == "TemporalRunPreparedOwned")
+        var authorityEntries = functions.Where(f => f.Name.StartsWith("TemporalAuthority", StringComparison.Ordinal) || f.Name.StartsWith("Sha", StringComparison.Ordinal) || f.Name.StartsWith("TemporalTyped", StringComparison.Ordinal) || f.Name == "TemporalRunPreparedOwned")
             .ToDictionary(f => f.Name, f => Entry(f.Name), StringComparer.Ordinal);
         return new RuntimeCompilation(PortableX64Backend.Compile(runtime), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"), authorityEntries);
     });

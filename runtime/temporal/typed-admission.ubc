@@ -1,0 +1,199 @@
+module (name:"temporal_typed_admission",version:"0.1",author:"Ubytec")
+{
+    // Bounded owned PMF envelope reader. Only the exact three critical
+    // sections emitted by PortableTypedBinary.EncodeModule are accepted.
+    // AST is opaque here. Successful framing is NOT executable admission.
+    // View: typed offset, typed length, descriptor offset, descriptor length.
+    func TemporalTypedLocateOwned(t_uint64 image,t_uint64 length,t_uint64 view,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 cursor 12 t_uint64 i 0 t_uint64 expectedKind 0
+            t_uint64 sectionKind 0 t_uint64 flags 0 t_uint64 size 0
+            t_uint64 typedOffset 0 t_uint64 typedSize 0
+            t_uint64 descriptorOffset 0 t_uint64 descriptorSize 0
+        }
+        if @extent < 4 || @length < 48 || @length > 67_108_864
+            return 0
+        end
+        if TemporalReadU32(@image, 0) != 0x4D434255 || TemporalReadU32(@image, 4) != 0 || TemporalReadU32(@image, 8) != 3
+            return 0
+        end
+        while @i < 3
+            if @length - @cursor < 12
+                return 0
+            end
+            expectedKind = 1
+            if @i != 0
+                expectedKind = 26 + @i
+            end
+            sectionKind = TemporalAuthorityReadU16(@image, @cursor)
+            flags = TemporalAuthorityReadU16(@image, @cursor + 2)
+            push @image + @cursor + 4
+            load t_uint64
+            store size
+            cursor = @cursor + 12
+            if @sectionKind != @expectedKind || @flags != 1 || @size == 0 || @size > @length - @cursor
+                return 0
+            end
+            if @i == 1
+                typedOffset = @cursor
+                typedSize = @size
+            end
+            if @i == 2
+                descriptorOffset = @cursor
+                descriptorSize = @size
+            end
+            cursor = @cursor + @size
+            ++i
+        end
+        if @cursor != @length || @typedSize < 48 || @typedSize > 16_777_216 || @descriptorSize < 12 || @descriptorSize > 16_777_216
+            return 0
+        end
+        call TemporalCellSet(@view, 0, @typedOffset)
+        call TemporalCellSet(@view, 1, @typedSize)
+        call TemporalCellSet(@view, 2, @descriptorOffset)
+        call TemporalCellSet(@view, 3, @descriptorSize)
+        return 1
+    }
+
+    // Restricted bootstrap type grammar: ordinary scalar or contextual
+    // scalar designation, up to 128 layers. Reject aggregate/common-medium
+    // types until their independent contracts are admitted.
+    // Return depth + 1, or zero on rejection.
+    func TemporalTypedScalarType(t_uint64 bytes,t_uint64 size) -> t_uint64
+    {
+        local
+        {
+            t_uint64 depth 0 t_uint64 primitive 0 t_uint64 flags 0
+        }
+        if @size < 6 || @size > 134
+            return 0
+        end
+        while @depth < @size - 6
+            if TemporalAuthorityReadByte(@bytes, @depth) != 1
+                return 0
+            end
+            ++depth
+        end
+        if TemporalAuthorityReadByte(@bytes, @depth) != 0
+            return 0
+        end
+        primitive = TemporalAuthorityReadByte(@bytes, @depth + 1)
+        flags = TemporalReadU32(@bytes, @depth + 2)
+        if @primitive > 11 || (@flags & 1536) != @flags
+            return 0
+        end
+        if @primitive == 0 && (@depth != 0 || @flags != 0)
+            return 0
+        end
+        return @depth + 1
+    }
+
+    func TemporalTypedBytesLess(t_uint64 bytes,t_uint64 left,t_uint64 leftSize,t_uint64 right,t_uint64 rightSize) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 a 0 t_uint64 b 0
+        }
+        while @i < @leftSize && @i < @rightSize
+            a = TemporalAuthorityReadByte(@bytes, @left + @i)
+            b = TemporalAuthorityReadByte(@bytes, @right + @i)
+            if @a != @b
+                return @a < @b
+            end
+            ++i
+        end
+        return @leftSize < @rightSize
+    }
+
+    // Directory header: version, entry, function count, type count, first
+    // function offset. Type rows: byte offset, extent, primitive, depth.
+    func TemporalTypedTypeRow(t_uint64 directory,t_uint64 index) -> t_uint64 => TemporalCellAddress(@directory, 5 + @index * 4)
+
+    // Preflight prefix, then publish the header. Caller-owned nonoverlapping
+    // scratch may be dirty on failure; never consume it unless return == 1.
+    func TemporalTypedReadPrefix(t_uint64 bytes,t_uint64 length,t_uint64 directory,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 wireVersion 0 t_uint64 entryIndex 0 t_uint64 functionCount 0 t_uint64 typeCount 0
+            t_uint64 cursor 48 t_uint64 i 0 t_uint64 size 0 t_uint64 depthCode 0
+            t_uint64 previousOffset 0 t_uint64 previousSize 0 t_uint64 row 0
+        }
+        if @length < 48 || @length > 16_777_216 || @extent < 5
+            return 0
+        end
+        wireVersion = TemporalReadU32(@bytes, 0)
+        if @wireVersion < 21 || @wireVersion > 23
+            return 0
+        end
+        entryIndex = TemporalReadU32(@bytes, 36)
+        functionCount = TemporalReadU32(@bytes, 40)
+        typeCount = TemporalReadU32(@bytes, 44)
+        if @functionCount == 0 || @functionCount > 4096 || @entryIndex >= @functionCount || @typeCount == 0 || @typeCount > 8192
+            return 0
+        end
+        if 5 + @typeCount * 4 > @extent
+            return 0
+        end
+        call TemporalCellSet(@directory, 3, 0)
+        while @i < @typeCount
+            if @length - @cursor < 4
+                return 0
+            end
+            size = TemporalReadU32(@bytes, @cursor)
+            cursor = @cursor + 4
+            if @size > @length - @cursor
+                return 0
+            end
+            depthCode = TemporalTypedScalarType(@bytes + @cursor, @size)
+            if @depthCode == 0
+                return 0
+            end
+            if @i != 0 && !TemporalTypedBytesLess(@bytes, @previousOffset, @previousSize, @cursor, @size)
+                return 0
+            end
+            row = TemporalTypedTypeRow(@directory, @i)
+            call TemporalCellSet(@row, 0, @cursor)
+            call TemporalCellSet(@row, 1, @size)
+            call TemporalCellSet(@row, 2, TemporalAuthorityReadByte(@bytes, @cursor + @depthCode))
+            call TemporalCellSet(@row, 3, @depthCode - 1)
+            previousOffset = @cursor
+            previousSize = @size
+            cursor = @cursor + @size
+            ++i
+        end
+        // At least the minimum managed function record size must remain.
+        if @functionCount * 22 > @length - @cursor
+            return 0
+        end
+        call TemporalCellSet(@directory, 0, @wireVersion)
+        call TemporalCellSet(@directory, 1, @entryIndex)
+        call TemporalCellSet(@directory, 2, @functionCount)
+        call TemporalCellSet(@directory, 4, @cursor)
+        call TemporalCellSet(@directory, 3, @typeCount)
+        return 1
+    }
+
+    // Combined preflight of the envelope, bound descriptor, and typed
+    // prefix. This intentionally cannot dispatch or publish a guest plan.
+    func TemporalTypedOwnedPrefix(t_uint64 image,t_uint64 length,t_uint64 view,t_uint64 viewExtent,t_uint64 directory,t_uint64 directoryExtent,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 typedBytes 0 t_uint64 typedSize 0 t_uint64 descriptorBytes 0 t_uint64 descriptorSize 0
+        }
+        if !TemporalTypedLocateOwned(@image, @length, @view, @viewExtent)
+            return 0
+        end
+        typedBytes = @image + TemporalCellGet(@view, 0)
+        typedSize = TemporalCellGet(@view, 1)
+        descriptorBytes = @image + TemporalCellGet(@view, 2)
+        descriptorSize = TemporalCellGet(@view, 3)
+        if !TemporalAuthorityVerifyDigest(@descriptorBytes, @descriptorSize, @typedBytes, @typedSize, @scratch, @scratchExtent)
+            return 0
+        end
+        return TemporalTypedReadPrefix(@typedBytes, @typedSize, @directory, @directoryExtent)
+    }
+}
