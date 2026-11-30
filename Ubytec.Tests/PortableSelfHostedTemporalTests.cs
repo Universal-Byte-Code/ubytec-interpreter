@@ -1399,6 +1399,19 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Run(wrongFlow, descriptor));
             Assert.Equal(0L, VerifyFlow());
             Assert.Equal(123456L, Marshal.ReadInt64(flow, 270400 * 8));
+            nint origins = Allocate(1000001 * 8);
+            long VerifyProvenance()
+            {
+                string[] args = [Address(input), typed.Length.ToString(), Address(types), Address(functions),
+                    Address(sites), Address(flow), "270400", Address(origins), "1000000"];
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedVerifyProvenance"])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Run(typed, descriptor));
+            Marshal.WriteInt64(origins, 1000000 * 8, 123456);
+            Assert.Equal(1L, VerifyProvenance());
+            Assert.Equal(123456L, Marshal.ReadInt64(origins, 1000000 * 8));
             var use = Assert.Single(request.Uses);
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Pc = int.MaxValue }] }));
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Argument = 1 }] }));
@@ -1520,6 +1533,46 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Run(bad));
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
+    public void NativeOriginRetirementRejectsSurvivingTemplatesOnExitAndIterationReentry()
+    {
+        var runtime = NativeRuntime.Value;
+        nint bytes = Marshal.AllocHGlobal(16), lexical = Marshal.AllocHGlobal(9 * 8),
+            state = Marshal.AllocHGlobal(68 * 8);
+        try
+        {
+            // Path of PC 1: region 1; path of PC 2: activation root.
+            byte[] evidence = new byte[16];
+            evidence[0] = 1;
+            BinaryPrimitives.WriteUInt32LittleEndian(evidence.AsSpan(1), 1);
+            // Two binding owners: region 1 and activation root.
+            BinaryPrimitives.WriteUInt32LittleEndian(evidence.AsSpan(8), 1);
+            BinaryPrimitives.WriteUInt32LittleEndian(evidence.AsSpan(12), uint.MaxValue);
+            Marshal.Copy(evidence, 0, bytes, evidence.Length);
+            Marshal.Copy(new long[] { 5,0,0, 0,2,1, 5,0,0 }, 0, lexical, 9);
+            long Retire(int to, long stackOrigin, long survivingOrigin)
+            {
+                Marshal.WriteInt64(state, 2);
+                Marshal.WriteInt64(state, 8, stackOrigin);
+                Marshal.WriteInt64(state, 65 * 8, 1);
+                Marshal.WriteInt64(state, 66 * 8, survivingOrigin);
+                Marshal.WriteInt64(state, 67 * 8, 123456);
+                string[] args = [Address(bytes), Address(lexical), "8", "1", to.ToString(), Address(state), "2"];
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedOriginRetire"])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(0L, Retire(2, 2, 1)); // old local survives on stack
+            Assert.Equal(0L, Retire(2, 1, 2)); // old local survives in root binding
+            Assert.Equal(0L, Retire(1, 2, 1)); // iteration reentry
+            Assert.Equal(1L, Retire(2, 1, 4098)); // incoming loan is not this local
+            Assert.Equal(0L, Marshal.ReadInt64(state, 65 * 8));
+            Assert.Equal(4098L, Marshal.ReadInt64(state, 66 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(state, 67 * 8));
+        }
+        finally { Marshal.FreeHGlobal(state); Marshal.FreeHGlobal(lexical); Marshal.FreeHGlobal(bytes); }
     }
 
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,

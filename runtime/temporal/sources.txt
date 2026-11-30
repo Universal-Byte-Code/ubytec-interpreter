@@ -22,3 +22,4 @@ typed-functions.ubc
 typed-authority.ubc
 typed-flow.ubc
 typed-lexical.ubc
+typed-provenance.ubc
