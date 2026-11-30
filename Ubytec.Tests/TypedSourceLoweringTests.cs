@@ -86,10 +86,36 @@ public sealed class TypedSourceLoweringTests
     }
 
     [Fact]
-    public void UnsupportedBlockContractIsNotSilentlyDropped()
+    public void BlockContractConvertsAndProtectsPrefix()
     {
-        var program = Compile("push 42\nblock (t_int64) -> t_int64\nend\nreturn");
-        Assert.Equal(42L, program.Run().Bits);
-        Assert.Throws<SyntaxException>(() => program.LowerTyped());
+        var program = Compile("push 100\npush 2\npush 40\nblock checked (t_int64, t_int64) -> t_int16\nadd\nend\n" +
+            "block (t_int16) -> t_int64\nend\nadd\nreturn");
+        Assert.Equal(142L, program.Run().Bits);
+        Assert.Equal(142L, program.RunTyped().Value!.Value.Bits);
+    }
+
+    [Fact]
+    public void NonlocalBlockExitConvertsOnlyDestination()
+    {
+        var program = Compile("""
+            block checked 9 () -> t_int64
+                block checked () -> t_int16
+                    t_int64 inner 1
+                    push 65535
+                    break 9
+                end
+            end
+            return
+            """);
+        Assert.Equal(65535L, program.Run().Bits);
+        Assert.Equal(65535L, program.RunTyped().Value!.Value.Bits);
+    }
+
+    [Fact]
+    public void CheckedBlockConversionTrapsRatherThanTruncates()
+    {
+        var program = Compile("block checked () -> t_int16\npush 65535\nend\nreturn", result: "t_int16");
+        Assert.Throws<SyntaxException>(() => program.Run());
+        Assert.Throws<InvalidDataException>(() => program.RunTyped());
     }
 }

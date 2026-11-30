@@ -29,9 +29,14 @@ internal static class PortableTypedReference
         var snapshot = functions.Select(f => f with
         {
             Bindings = f.Bindings.ToArray(),
-            Code = f.Code.Select(ins => ins.Selection is { } table
-                ? ins with { Selection = new RuntimeSelection(table.Fallback, Array.AsReadOnly(table.Cases.ToArray())) }
-                : ins).ToArray(),
+            Code = f.Code.Select(ins => ins with
+            {
+                Selection = ins.Selection is { } table
+                    ? new RuntimeSelection(table.Fallback, Array.AsReadOnly(table.Cases.ToArray())) : null,
+                Block = ins.Block is { } block
+                    ? new RuntimeBlockContract(block.Inputs is { } inputs ? Array.AsReadOnly(inputs.ToArray()) : null,
+                        block.Result, block.Checked) : null
+            }).ToArray(),
             Lexical = f.Lexical is { } layout ? new PortableTypedLexicalLayout(
                 layout.Paths.Select(p => (IReadOnlyList<int>)p.ToArray()).ToArray(),
                 layout.BindingOwners.ToArray(), layout.IterationRegions.ToArray()) : null
@@ -127,6 +132,10 @@ internal static class PortableTypedReference
                     switch (ins.Operation)
                     {
                         case PortableTypedOperation.Nop: break;
+                        case PortableTypedOperation.EnterBlock:
+                            if (!RuntimeCellOperand.TryEnterBlock(stack, ins.Block!))
+                                throw new InvalidDataException("Checked BLOCK input conversion failed.");
+                            break;
                         case PortableTypedOperation.Push:
                             stack.Add(RuntimeCellOperand.Typed(ins.LiteralType!.Primitive, ins.LiteralBits)); break;
                         case PortableTypedOperation.Designate:
@@ -185,7 +194,11 @@ internal static class PortableTypedReference
                         case PortableTypedOperation.BranchFalse:
                             if (RuntimeCellOperand.Bits(Pop()) == 0) next = ins.Argument;
                             break;
-                        case PortableTypedOperation.Jump: next = ins.Argument; break;
+                        case PortableTypedOperation.Jump:
+                            if (ins.CompleteBlock is int header &&
+                                !RuntimeCellOperand.TryExitBlock(stack, function.Code[header].Block!))
+                                throw new InvalidDataException("Checked BLOCK result conversion failed.");
+                            next = ins.Argument; break;
                         case PortableTypedOperation.Return:
                         {
                             var result = function.Result.Primitive == PrimitiveType.Void ? null :

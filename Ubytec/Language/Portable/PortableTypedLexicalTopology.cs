@@ -22,7 +22,12 @@ internal sealed class PortableTypedLexicalTopology
 
     internal PortableTypedLexicalTopology(PortableTypedFunction function)
     {
-        if (function.Lexical is not { } lexical) return;
+        if (function.Lexical is not { } lexical)
+        {
+            if (function.Code.Any(i => i.Block is not null || i.CompleteBlock is not null))
+                throw new InvalidDataException("BLOCK contract requires lexical topology.");
+            return;
+        }
         if (lexical.Paths.Count != function.Code.Count ||
             lexical.BindingOwners.Count != function.Bindings.Count ||
             lexical.IterationRegions.Count > function.Code.Count)
@@ -70,19 +75,49 @@ internal sealed class PortableTypedLexicalTopology
             if (!last.ContainsKey(region) || !iterations.Add(region))
                 throw new InvalidDataException("Invalid typed iteration region.");
 
+        var blocks = new Dictionary<int, int>();
+        for (int pc = 0; pc < function.Code.Count; pc++)
+            if (function.Code[pc].Block is not null)
+            {
+                int region = pc + 1;
+                if (region >= paths.Length || !last.TryGetValue(region, out int end) ||
+                    !paths[region].SequenceEqual(paths[pc].Append(region)) ||
+                    iterations.Contains(region))
+                    throw new InvalidDataException("BLOCK header must admit its canonical lexical body.");
+                blocks.Add(region, end + 1);
+            }
+
+        void ValidateEdge(int from, int to)
+        {
+            int retained = RetainedDepth(from, to);
+            var before = Path(from);
+            var after = Path(to);
+            for (int i = retained; i < after.Count; i++)
+                if (blocks.ContainsKey(after[i]) && from != after[i] - 1)
+                    throw new InvalidDataException("Control transfer bypasses BLOCK input contract.");
+            for (int i = retained; i < before.Count; i++)
+                if (blocks.TryGetValue(before[i], out int end) && to == end &&
+                    function.Code[from].CompleteBlock != before[i] - 1)
+                    throw new InvalidDataException("Control transfer bypasses BLOCK result contract.");
+        }
+
         // Validate entry edges even in unreachable code. Only the normal
         // canonical entry may admit a new region; arbitrary jumps into its
         // middle would bypass initialization and individuation.
         for (int pc = 0; pc < function.Code.Count; pc++)
         {
             var ins = function.Code[pc];
+            if (ins.CompleteBlock is int header &&
+                (header < 0 || header >= pc || !blocks.TryGetValue(header + 1, out int end) ||
+                 !Path(pc).Contains(header + 1) || end != ins.Argument || end >= paths.Length))
+                throw new InvalidDataException("Invalid BLOCK completion destination.");
             if (ins.Operation is PortableTypedOperation.BranchFalse or PortableTypedOperation.Jump)
-                _ = RetainedDepth(pc, ins.Argument);
+                ValidateEdge(pc, ins.Argument);
             if (ins.Operation == PortableTypedOperation.Select)
-                foreach (int target in ins.Selection!.Targets) _ = RetainedDepth(pc, target);
+                foreach (int target in ins.Selection!.Targets) ValidateEdge(pc, target);
             if (ins.Operation is not (PortableTypedOperation.Jump or PortableTypedOperation.Return or PortableTypedOperation.Trap or PortableTypedOperation.Select) &&
                 pc + 1 < paths.Length)
-                _ = RetainedDepth(pc, pc + 1);
+                ValidateEdge(pc, pc + 1);
             if (ins.Operation is PortableTypedOperation.Designate or PortableTypedOperation.Initialize &&
                 !IsActive(pc, ins.Argument))
                 throw new InvalidDataException("Typed binding used outside its lexical region.");

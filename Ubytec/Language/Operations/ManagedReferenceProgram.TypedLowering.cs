@@ -152,8 +152,20 @@ internal sealed partial class ManagedReferenceProgram
                 pendingSelection = null;
             }
             var site = plan.Runtime.Instructions[pc];
-            if (site.EnterContract is not null || site.ExitContract is not null)
-                throw Invalid("Typed lowering does not yet admit BLOCK contracts.");
+            if (site.EnterContract is { } contract)
+            {
+                int header = Emit(Op.EnterBlock);
+                code[header] = code[header] with { Block = contract };
+                continue;
+            }
+            if (site.ExitContract is not null)
+            {
+                var edge = plan.Flow[pc];
+                int jump = Emit(Op.Jump);
+                code[jump] = code[jump] with { CompleteBlock = starts[edge.BlockExit!.Value] };
+                fixups.Add((jump, edge.Target));
+                continue;
+            }
             var core = site.Operation!.Value;
             var expression = site.Payload.Expression;
             if (plan.Body[pc] is FunctionOperations.CALL call)

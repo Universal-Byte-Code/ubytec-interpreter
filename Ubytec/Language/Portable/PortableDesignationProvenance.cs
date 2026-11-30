@@ -207,7 +207,8 @@ internal static class PortableDesignationProvenance
             }
             switch (ins.Operation)
             {
-                case PortableTypedOperation.Nop: break;
+                case PortableTypedOperation.Nop:
+                case PortableTypedOperation.EnterBlock: break;
                 case PortableTypedOperation.Push: stack.Add(OriginSet.Value); break;
                 case PortableTypedOperation.Designate:
                     _ = RequireLocal(ins.Argument);

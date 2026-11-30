@@ -10,10 +10,11 @@ namespace Ubytec.Language.Portable;
 internal enum PortableTypedOperation
 {
     Nop, Push, Designate, Evaluate, Store, StoreResult, Initialize, Stack, Scalar,
-    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select
+    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
-    int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null);
+    int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null,
+    RuntimeBlockContract? Block = null, int? CompleteBlock = null);
 
 internal sealed record PortableTypedFunction(
     IReadOnlyList<PortableEntityTypeEntry> Bindings, int ArgumentCount,
@@ -52,6 +53,8 @@ internal static class PortableTypedFlow
                 (ins.Operation == PortableTypedOperation.Push) != (ins.LiteralType is not null) ||
                 ins.Operation != PortableTypedOperation.Push && ins.LiteralBits != 0 ||
                 (ins.Operation == PortableTypedOperation.Select) != (ins.Selection is not null) ||
+                (ins.Operation == PortableTypedOperation.EnterBlock) != (ins.Block is not null) ||
+                ins.CompleteBlock is not null && ins.Operation != PortableTypedOperation.Jump ||
                 ins.Operation is not (PortableTypedOperation.Stack or PortableTypedOperation.Scalar) && ins.Opcode != 0 ||
                 ins.Operation is not (PortableTypedOperation.Designate or PortableTypedOperation.Initialize or
                     PortableTypedOperation.Stack or PortableTypedOperation.Call or
@@ -78,6 +81,12 @@ internal static class PortableTypedFlow
                     if ((uint)ins.Argument >= (uint)function.Code.Count)
                         throw new InvalidDataException("Invalid typed control target.");
                     break;
+                case PortableTypedOperation.EnterBlock:
+                    if (ins.Block!.Inputs is { } inputs &&
+                        (inputs.Count > maxStack || inputs.Any(t => !FunctionCode.IsCellType(new UType(t)))) ||
+                        ins.Block.Result != PrimitiveType.Void && !FunctionCode.IsCellType(new UType(ins.Block.Result)))
+                        throw new InvalidDataException("Invalid typed BLOCK contract.");
+                    break;
                 case PortableTypedOperation.Select:
                     if (ins.Selection!.Cases.Count > MaxInstructions ||
                         ins.Selection.Targets.Any(t => (uint)t >= (uint)function.Code.Count))
@@ -93,6 +102,13 @@ internal static class PortableTypedFlow
                         throw new InvalidDataException("Invalid typed scalar opcode.");
                     break;
             }
+        }
+
+        var lexical = new PortableTypedLexicalTopology(function);
+        void RequireCell(EntityType type)
+        {
+            if (type is not EntityType.Ordinary ordinary || !FunctionCode.IsCellType(ordinary.Type))
+                throw new InvalidDataException("BLOCK conversion requires ordinary scalar.");
         }
 
         void Reach(int pc, List<EntityType> stack)
@@ -118,9 +134,17 @@ internal static class PortableTypedFlow
         {
             var stack = states[pc].ToList();
             var ins = function.Code[pc];
+            int floor = 0;
+            foreach (int region in lexical.Path(pc))
+                if (region > 0 && function.Code[region - 1].Block?.Inputs is { } inputs)
+                {
+                    if (!states.TryGetValue(region - 1, out var header))
+                        throw new InvalidDataException("BLOCK entry has no verified predecessor.");
+                    floor = Math.Max(floor, header.Count - inputs.Count);
+                }
             EntityType Pop()
             {
-                if (stack.Count == 0) throw new InvalidDataException("Typed stack underflow.");
+                if (stack.Count <= floor) throw new InvalidDataException("Typed stack underflow or protected BLOCK prefix.");
                 var value = stack[^1];
                 stack.RemoveAt(stack.Count - 1);
                 return value;
@@ -147,10 +171,19 @@ internal static class PortableTypedFlow
                     RuntimeOperandTypes.RequireAssignable(bindings[ins.Argument], Pop());
                     break;
                 case PortableTypedOperation.Stack:
-                    RuntimeOperandTypes.ApplyStack(stack, ins.Opcode, ins.Argument, limit: maxStack);
+                    RuntimeOperandTypes.ApplyStack(stack, ins.Opcode, ins.Argument, floor, maxStack);
                     break;
                 case PortableTypedOperation.Scalar:
-                    RuntimeOperandTypes.ApplyScalar(stack, ins.Opcode); break;
+                    RuntimeOperandTypes.ApplyScalar(stack, ins.Opcode, floor); break;
+                case PortableTypedOperation.EnterBlock:
+                    if (ins.Block!.Inputs is { } inputs)
+                    {
+                        if (stack.Count - floor < inputs.Count)
+                            throw new InvalidDataException("BLOCK input underflow or protected prefix.");
+                        for (int i = inputs.Count - 1; i >= 0; i--) RequireCell(Pop());
+                        foreach (var type in inputs) stack.Add(EntityType.Of(type));
+                    }
+                    break;
                 case PortableTypedOperation.Power:
                 {
                     var right = Pop();
@@ -185,6 +218,21 @@ internal static class PortableTypedFlow
                     Reach(ins.Argument, stack);
                     break;
                 case PortableTypedOperation.Jump:
+                    if (ins.CompleteBlock is int header)
+                    {
+                        var contract = function.Code[header].Block!;
+                        int prefix = states[header].Count - (contract.Inputs?.Count ?? 0);
+                        int count = contract.Result == PrimitiveType.Void ? 0 : 1;
+                        if (stack.Count != prefix + count)
+                            throw new InvalidDataException("BLOCK exit has incompatible stack depth.");
+                        if (count != 0)
+                        {
+                            // Nonlocal exit completes only the destination's
+                            // contract, not abandoned intermediate contracts.
+                            RequireCell(stack[^1]);
+                            stack[^1] = EntityType.Of(contract.Result);
+                        }
+                    }
                     Reach(ins.Argument, stack);
                     continue;
                 case PortableTypedOperation.Return:
