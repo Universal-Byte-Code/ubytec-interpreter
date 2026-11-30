@@ -62,7 +62,7 @@ public sealed class PortableAggregateProcessSourceTests
             medium N
             shared M.Pair : [t_int64:2] = pack(-73, 42)
             shared N.Pair : [t_int64:2] = pack(12, 99)
-            grant A M.Pair identity
+            grant A M.Pair write
             grant B M.Pair read
             grant A N.Pair read
             A >-> B : [t_int64:2]&[M]
@@ -70,13 +70,14 @@ public sealed class PortableAggregateProcessSourceTests
             {
                 func Producer() -> t_int64
                 {
+                    M.Pair[1] = 123
                     call send_B(M.Pair)
-                    return project(@N.Pair, 1)
+                    return @N.Pair[1]
                 }
                 func Consumer() -> t_int64
                 {
                     [t_int64:2]&[M] d = receive_A()
-                    return project(@@d, 0)
+                    return @(@d)[1]
                 }
             }
             """;
@@ -87,7 +88,7 @@ public sealed class PortableAggregateProcessSourceTests
         using var snapshot = execution.Snapshot;
         Assert.All(execution.Results, x => Assert.Null(x.Fault));
         Assert.Equal(99L, execution.Results[0].Value!.Value.Bits);
-        Assert.Equal(-73L, execution.Results[1].Value!.Value.Bits);
+        Assert.Equal(123L, execution.Results[1].Value!.Value.Bits);
     }
 
     [Fact]

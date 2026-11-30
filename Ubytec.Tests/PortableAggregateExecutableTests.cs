@@ -319,4 +319,73 @@ public sealed class PortableAggregateExecutableTests
         }
         Assert.Equal(serialSnapshot.Trace.ToArray(), parallelSnapshot.Trace.ToArray());
     }
+
+    [Fact]
+    public void CommonMediumComponentEffectsUseParentIdentityAndIndependentRights()
+    {
+        var contract = Contract(2);
+        var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint));
+        Guid m = EntityDomain.SourceBinder("M");
+        var parent = type.Designate(new EntityDomain.CommonMedium(m));
+        var leafType = I.Designate(new EntityDomain.CommonMedium(m));
+        PortableTypedInstruction Slot() => new(Op.SharedDesignate, 0, LiteralType: parent, AggregateContract: contract);
+        PortableTypedInstruction Select(int leaf) => new(Op.SelectElement, leaf, LiteralType: type, AggregateContract: contract);
+        PortableTypedInstruction Push(long value) => new(Op.Push, LiteralType: I, LiteralBits: unchecked((ulong)value));
+        var writer = new PortableTypedFunction([], 0, I,
+            [Slot(), Select(1), Push(99), new(Op.Store),
+             Slot(), new(Op.SendDesignation, 1, LiteralType: parent, AggregateContract: contract),
+             Push(0), new(Op.Return)]);
+        var reader = new PortableTypedFunction([leafType], 0, I,
+            [new(Op.ReceiveDesignation, 0, LiteralType: parent, AggregateContract: contract),
+             Push(1), new(Op.SelectElementDynamic, LiteralType: type, AggregateContract: contract),
+             new(Op.Initialize, 0), new(Op.Designate, 0), new(Op.Evaluate), new(Op.Evaluate), new(Op.Return)]);
+        var medium = new PortableTypedAggregateMedium([], [],
+            [new(0, 1, m, m, contract, false)],
+            Resources: [new("Pair", contract, new PortableAggregateValue(contract,
+                [new(PrimitiveType.Int32, -73), new(PrimitiveType.Int32, 42)]))],
+            Slots: [new(0, 0, 0, m, PortableSharedRights.Write), new(1, 0, 0, m, PortableSharedRights.Read)]);
+        var topology = new PortableTypedProcessTopology([new("A", 0), new("B", 1)], [], AggregateMedia: [medium]);
+        var plan = new PortableTypedBinaryPlan(-1, [writer, reader], Topology: topology);
+        byte[] bytes = PortableTypedBinary.EncodePayload(plan);
+        PortableTypedRawVerifier.Verify(bytes);
+        var decoded = PortableTypedBinary.DecodePayload(bytes);
+        Assert.Equal(bytes, PortableTypedBinary.EncodePayload(decoded));
+        var serial = PortableTypedTemporal.Run(decoded.Functions, [0, 1], aggregateMedia: decoded.Topology!.AllAggregateMedia());
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = PortableTypedTemporal.Run(decoded.Functions, [0, 1], aggregateMedia: decoded.Topology.AllAggregateMedia(), parallel: true);
+        using var parallelSnapshot = parallel.Snapshot;
+        Assert.All(serial.Results, x => Assert.Null(x.Fault));
+        Assert.All(parallel.Results, x => Assert.Null(x.Fault));
+        Assert.Equal(99L, parallel.Results[1].Value!.Value.Bits);
+        Assert.Equal(serialSnapshot.Trace.ToArray(), parallelSnapshot.Trace.ToArray());
+        var write = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateWrite);
+        var read = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateRead);
+        Assert.Equal(1, write.Effect!.Aggregate!.Leaf);
+        Assert.Null(write.Effect.Aggregate.Before);
+        Assert.Equal(99UL, write.Effect.Aggregate.After);
+        Assert.Equal(write.Effect.Aggregate.Location, read.Effect!.Aggregate!.Location);
+        Assert.Equal(1, read.Effect.Aggregate.Leaf);
+        Assert.Contains(write.Id, read.Effect.Dependencies);
+        var denied = PortableTypedTemporal.Run(decoded.Functions, [0, 1], aggregateMedium: medium with
+        { Slots = [new(0, 0, 0, m, PortableSharedRights.Write), new(1, 0, 0, m, 0)] });
+        using var deniedSnapshot = denied.Snapshot;
+        Assert.IsType<InvalidDataException>(denied.Results[1].Fault);
+        Assert.DoesNotContain(denied.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateRead);
+    }
+
+    [Fact]
+    public void MediumComponentCannotRetireAnIndependentScalarIndividual()
+    {
+        var contract = Contract(2);
+        var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint));
+        var domain = new EntityDomain.CommonMedium(EntityDomain.SourceBinder("M"));
+        var parent = type.Designate(domain);
+        var leaf = I.Designate(domain);
+        var fn = new PortableTypedFunction([], 0, I,
+            [new(Op.SharedDesignate, 0, LiteralType: parent, AggregateContract: contract),
+             new(Op.SelectElement, 1, LiteralType: type, AggregateContract: contract),
+             new(Op.RetireDesignation, LiteralType: leaf),
+             new(Op.Push, LiteralType: I), new(Op.Return)]);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(new(-1, [fn])));
+    }
 }
