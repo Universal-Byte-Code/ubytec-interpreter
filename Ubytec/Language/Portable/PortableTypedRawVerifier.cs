@@ -274,6 +274,28 @@ internal static class PortableTypedRawVerifier
                 if (kind != 0) { Binder(ref scan); Binder(ref scan); }
             }
         }
+        if (processes != 0 && primitives.Contains((byte)PrimitiveType.CustomType))
+        {
+            byte present = scan.Byte();
+            if (present > 1) throw Invalid("Invalid aggregate topology presence.");
+            if (present == 1)
+            {
+                int anchor = scan.I32();
+                if (anchor < -1 || anchor >= 128) throw Invalid("Invalid aggregate medium anchor.");
+                AggregateGrants(ref scan, processes, true);
+                AggregateGrants(ref scan, processes, false);
+                int count = scan.Count(1024, 72), previous = -1;
+                for (int i = 0; i < count; i++)
+                {
+                    int source = scan.I32(), destination = scan.I32();
+                    Index(source, processes); Index(destination, processes);
+                    int pair = source * 128 + destination;
+                    if (source == destination || pair <= previous) throw Invalid("Noncanonical aggregate edge.");
+                    previous = pair;
+                    Binder(ref scan); Binder(ref scan); _ = scan.Take(32);
+                }
+            }
+        }
         var trusted = PortableTypedOpcodeCatalog.LinkBinding;
         if (scan.I32() != trusted.Length || !scan.Take(trusted.Length).SequenceEqual(trusted))
             throw Invalid("Typed extension binding differs from trusted link.");
@@ -352,6 +374,27 @@ internal static class PortableTypedRawVerifier
             previousContext = context;
             previousBinder = binder;
             previousPrimitive = primitive;
+        }
+    }
+
+    private static void AggregateGrants(ref Cursor scan, int processes, bool creation)
+    {
+        int count = scan.Count(16384, creation ? 57 : 53);
+        int priorContext = -1;
+        Guid priorBinder = default;
+        ReadOnlySpan<byte> priorContract = default;
+        for (int i = 0; i < count; i++)
+        {
+            int context = scan.I32(); Index(context, processes);
+            var binder = new Guid(scan.Take(16), bigEndian: true);
+            var contract = scan.Take(32);
+            if (binder == Guid.Empty || context < priorContext ||
+                context == priorContext && (binder.CompareTo(priorBinder) < 0 ||
+                    binder == priorBinder && priorContract.SequenceCompareTo(contract) >= 0))
+                throw Invalid("Noncanonical aggregate authority.");
+            if ((scan.Byte() & ~11) != 0) throw Invalid("Invalid aggregate rights.");
+            if (creation && scan.I32() is < 1 or > 1024) throw Invalid("Invalid aggregate creation quota.");
+            priorContext = context; priorBinder = binder; priorContract = contract;
         }
     }
 

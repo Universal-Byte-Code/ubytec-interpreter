@@ -33,6 +33,9 @@ internal sealed class PortableAggregateContractTable
         type.AggregateFingerprint is string fingerprint && entries.TryGetValue(fingerprint, out var contract)
             ? contract : throw Invalid("Unadmitted aggregate type reference.");
 
+    internal PortableAggregateContract ResolveFingerprint(string fingerprint) =>
+        entries.TryGetValue(fingerprint, out var contract) ? contract : throw Invalid("Unknown aggregate topology contract.");
+
     internal byte[] Encode()
     {
         using var stream = new MemoryStream();

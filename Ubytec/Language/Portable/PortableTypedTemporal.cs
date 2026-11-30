@@ -28,7 +28,7 @@ internal sealed record PortableTypedAggregateCreator(int Context, Guid Binder, P
 internal sealed record PortableTypedAggregateReceiver(int Context, Guid Binder, PortableAggregateContract Contract, PortableSharedRights Rights);
 internal sealed record PortableTypedAggregateEdge(int Source, int Destination, Guid From, Guid To, PortableAggregateContract Contract);
 internal sealed record PortableTypedAggregateMedium(IReadOnlyList<PortableTypedAggregateCreator> Creators,
-    IReadOnlyList<PortableTypedAggregateReceiver> Receivers, IReadOnlyList<PortableTypedAggregateEdge> Edges);
+    IReadOnlyList<PortableTypedAggregateReceiver> Receivers, IReadOnlyList<PortableTypedAggregateEdge> Edges, int? ScalarMediumIndex = null);
 
 internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exception? Fault)
 {
@@ -76,7 +76,7 @@ internal static class PortableTypedTemporal
         using var coordinator = new PortableTemporalCoordinator(maxEvents: bound, maxContexts: roots.Length);
         return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
             closedDigest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot)),
-            pipes: topology.Pipes, media: topology.Media?.Select(m => m.Runtime()).ToArray());
+            pipes: topology.Pipes, media: topology.Media?.Select(m => m.Runtime()).ToArray(), aggregateMedium: topology.AggregateMedium);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunModules(
@@ -239,7 +239,8 @@ internal static class PortableTypedTemporal
             receivers.Any(c => (uint)c.Context >= (uint)roots.Length) ||
             aggregateEdges.Any(e => (uint)e.Source >= (uint)roots.Length || (uint)e.Destination >= (uint)roots.Length))
             throw new InvalidDataException("Invalid aggregate medium admission extent.");
-        var aggregateWitness = Guid.NewGuid();
+        PortableAggregateTopologyAdmission.Verify(admitted, admittedMedia, roots.Length, grants, aggregateMedium);
+        var aggregateWitness = aggregateMedium?.ScalarMediumIndex is int index ? witnesses[index] : Guid.NewGuid();
         var peers = new PortableRuntimeContextId[roots.Length];
         int admittedContexts = 0;
         var summaries = PortableDesignationProvenance.InferModule(admitted, maxStack);

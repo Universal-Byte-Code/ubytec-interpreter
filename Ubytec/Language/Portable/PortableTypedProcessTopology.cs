@@ -20,7 +20,8 @@ internal sealed record PortableTypedProcessMedium(string Name, IReadOnlyList<Por
 /// of the process table determines batch-local slots. Edges are directed.
 /// Explicit host execution admits only fresh contexts of this batch.</summary>
 internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedProcessEntry> Processes,
-    IReadOnlyList<PortableTypedPipeGrant> Pipes, IReadOnlyList<PortableTypedProcessMedium>? Media = null)
+    IReadOnlyList<PortableTypedPipeGrant> Pipes, IReadOnlyList<PortableTypedProcessMedium>? Media = null,
+    PortableTypedAggregateMedium? AggregateMedium = null)
 {
     private static bool ValidName(string name) => !string.IsNullOrEmpty(name) && name.Length <= 63 &&
         (char.IsAsciiLetter(name[0]) || name[0] == '_') &&
@@ -50,6 +51,8 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
             throw new InvalidDataException("Invalid named process media.");
         PortableTypedMediumAdmission.Verify(media.Select(m => m.Runtime()).ToArray(),
             topology.Processes.Count, topology.Pipes);
+        PortableAggregateTopologyAdmission.Verify(plan.Functions, media.Select(m => m.Runtime()).ToArray(),
+            topology.Processes.Count, topology.Pipes, topology.AggregateMedium);
         var slots = media.SelectMany(m => m.Grants).ToDictionary(g => (g.Context, g.Slot));
         var slotTypes = media.SelectMany(m => m.Grants.Select(g => (g.Context, g.Slot, m.Resources[g.Location].Primitive)))
             .ToDictionary(g => (g.Context, g.Slot), g => g.Primitive);
@@ -89,8 +92,11 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                 foreach (var ins in code)
                 {
                     
-                    if (ins.LiteralType is { IsAggregate: true, HasCommonDomains: true })
-                        throw new InvalidDataException("Aggregate medium topology requires explicit host admission in this revision.");
+                    if (ins.LiteralType is { IsAggregate: true, HasCommonDomains: true } aggregate)
+                    {
+                        PortableAggregateTopologyAdmission.RequireOperation(topology.AggregateMedium, root, ins, aggregate);
+                        continue;
+                    }
                     switch (ins.Operation)
                     {
                         case Op.Call: pending.Push(ins.Argument); break;
