@@ -118,4 +118,37 @@ public sealed class TypedSourceLoweringTests
         Assert.Throws<SyntaxException>(() => program.Run());
         Assert.Throws<InvalidDataException>(() => program.RunTyped());
     }
+
+    [Fact]
+    public void FixedArraySourceLowersToTypedValuesAndContextualLoans()
+    {
+        var program = Compile("""
+            [t_int64:2] x = pack(12, 42)
+            [t_int64:2] y = Copy(@x)
+            call Change(x)
+            return project(@x, 1) - project(@y, 1)
+            """, """
+            func Copy([t_int64:2] input) -> [t_int64:2]
+            {
+                return @input
+            }
+            func Change([t_int64:2]& target) -> t_void
+            {
+                @target = pack(12, 99)
+                return
+            }
+            """);
+        Assert.Equal(57L, program.RunTyped().Value!.Value.Bits);
+        Assert.Throws<SyntaxException>(() => program.Run());
+    }
+
+    [Theory]
+    [InlineData("[t_int64:2] x = pack(1, 2, 3)\nreturn 0")]
+    [InlineData("[t_int64:2] x = pack(1, true)\nreturn 0")]
+    [InlineData("[t_int64:2] x = pack(1, 2)\nreturn project(@x, 2)")]
+    [InlineData("[t_int64:2] x = pack(1, 2)\nt_int64 i 1\nreturn project(@x, @i)")]
+    public void InvalidAggregateSourceIsRejected(string body)
+    {
+        Assert.Throws<SyntaxException>(() => Compile(body));
+    }
 }
