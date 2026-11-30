@@ -247,3 +247,7 @@ See [integration backlog](integration-backlog.md) for open contracts and
 coverage gaps. The UBC implementation remains the autonomous runtime target;
 an optional self-contained managed runtime is also acceptable, subject to
 the same semantic contracts and differential validation.
+
+### Explicit nominal construction (managed candidate)
+
+`new Point(12, 42)` is a distinct source expression, not a call to a function named Point. The trusted declaration environment resolves the nominal type and validates each positional scalar leaf. For the current inline struct profile, construction lowers to PACK with the exact nominal contract; initializing a binding creates its ordinary context-owned individual, whereas a temporary constructed value carries no transferable designation. No heap allocation, shared-medium authority, class lifecycle or user-defined constructor body is implied. Bare `Point(12, 42)` is exclusively a function call and fails if no such callable exists. Nested constructor arguments and named member access are separate pending extensions.

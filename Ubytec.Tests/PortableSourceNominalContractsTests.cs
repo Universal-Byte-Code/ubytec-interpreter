@@ -93,13 +93,17 @@ public sealed class PortableSourceNominalContractsTests
                 }
                 func Main() -> t_int64
                 {
-                    t_Point p = Point(12, 42)
+                    t_Point p = new Point(12, 42)
                     t_Point q = Copy(@p)
                     return Read(q)
                 }
             }
             """;
         var compiled = PortableTypedSourceContracts.CompileNominal(source, "test-authority");
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominal(source.Replace("new Point(12, 42)", "Point(12, 42)"), "test-authority"));
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominal(source.Replace("new Point(12, 42)", "new Missing(12, 42)"), "test-authority"));
         Assert.Throws<InvalidDataException>(() => PortableBinaryVerifier.Verify(compiled.Image));
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodeModule(compiled.Image));
         PortableBinaryVerifier.VerifyNominal(compiled.Image, compiled.Nominal.Trusted);
@@ -110,6 +114,6 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Null(serial.Results[0].Fault);
         Assert.Equal(42L, serial.Results[0].Value!.Value.Bits);
         Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
-            PortableTypedSourceContracts.CompileNominal(source.Replace("Point(12, 42)", "Point(true, 42)"), "test-authority"));
+            PortableTypedSourceContracts.CompileNominal(source.Replace("new Point(12, 42)", "new Point(true, 42)"), "test-authority"));
     }
 }

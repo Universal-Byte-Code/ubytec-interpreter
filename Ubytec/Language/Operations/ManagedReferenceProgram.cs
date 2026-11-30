@@ -186,11 +186,11 @@ internal sealed partial class ManagedReferenceProgram
     private (PortableAggregateContract Contract, int? Leaf)? AggregateIntrinsic(
         ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
     {
-        if (node.Operator != "call" || node.Value is not string name || plans.ContainsKey(name))
-            return null;
-        var declaration = nominal?.Catalog.Declarations.SingleOrDefault(d => d.DisplayName == name);
-        if (declaration is not null)
+        if (node.Value is not string name) return null;
+        if (node.Operator == "new")
         {
+            var declaration = nominal?.Catalog.Declarations.SingleOrDefault(d => d.DisplayName == name)
+                ?? throw Invalid($"Unknown or unadmitted nominal constructor '{name}'.");
             var target = nominal!.ByDeclaration[declaration.Identity.DeclarationId];
             if (node.Operands.Length != target.CellCount)
                 throw Invalid("Nominal constructor requires exactly the flattened logical scalar fields.");
@@ -199,7 +199,7 @@ internal sealed partial class ManagedReferenceProgram
                     throw Invalid("Nominal constructor field type mismatch.");
             return (target, null);
         }
-        if (name is not ("pack" or "project")) return null;
+        if (node.Operator != "call" || plans.ContainsKey(name) || name is not ("pack" or "project")) return null;
         if (node.Value == "pack")
         {
             if (node.Operands.Length is < 1 or > PortableAggregateContract.MaxLeaves ||

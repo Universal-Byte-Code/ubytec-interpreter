@@ -25,7 +25,8 @@ internal static class ScalarExpressions
     {
         var body = tokens.ToArray();
         if (body.Length == 0) return false;
-        if (body[0].Source.Equals("declassify", StringComparison.OrdinalIgnoreCase)) return true;
+        if (body[0].Source.Equals("declassify", StringComparison.OrdinalIgnoreCase) ||
+            body[0].Source == "new") return true;
         if (body.Any(t => t.Scopes.DataSource.Any(s => s.StartsWith("string.quoted.double.")))) return false;
         if (body.Any(t => t.Source.Any(ch => "@!=<>&|()+*/%^".Contains(ch)) ||
             t.Source.Contains("--") || t.Source.Contains("++") ||
@@ -132,6 +133,25 @@ internal static class ScalarExpressions
             parts[cursor].End == parts[cursor + 1].Start &&
             parts[cursor + 1].End == parts[cursor + 2].Start;
 
+        ScalarExpressionFragment[] ReadArguments(string name, int depth)
+        {
+            if (Peek() != "(") throw Invalid($"Expected argument list for '{name}'.");
+            cursor++;
+            var arguments = new List<ScalarExpressionFragment>();
+            if (Peek() != ")")
+            {
+                while (true)
+                {
+                    arguments.Add(Read(0, depth + 1));
+                    if (Peek() != ",") break;
+                    cursor++;
+                }
+            }
+            if (Peek() != ")") throw Invalid($"Unclosed argument list for '{name}'.");
+            cursor++;
+            return [.. arguments];
+        }
+
         ScalarExpressionFragment Read(int minimum, int depth)
         {
             if (depth > 128 || cursor >= parts.Count) throw Invalid("Missing or excessively nested operand.");
@@ -151,6 +171,15 @@ internal static class ScalarExpressions
                     throw Invalid("DECLASSIFY requires 'using' and a named release authority.");
                 cursor++;
                 left = Node("declassify", null, start, subject, ReadAuthority());
+            }
+            else if (first == "new")
+            {
+                if (!Regex.IsMatch(Peek(), @"\A[A-Za-z_]\w*\z", RegexOptions.CultureInvariant) ||
+                    Peek() is "new" or "true" or "false")
+                    throw Invalid("NEW requires a nominal type name.");
+                string name = FunctionCode.Identifier(parts[cursor++].Text);
+                var arguments = ReadArguments(name, depth);
+                left = Node("new", name, start, arguments);
             }
             else if (first == "@")
             {
@@ -178,22 +207,7 @@ internal static class ScalarExpressions
                 if (Peek() != "(")
                     left = Node("symbol", name, start);
                 else
-                {
-                cursor++;
-                var arguments = new List<ScalarExpressionFragment>();
-                if (Peek() != ")")
-                {
-                    while (true)
-                    {
-                        arguments.Add(Read(0, depth + 1));
-                        if (Peek() != ",") break;
-                        cursor++;
-                    }
-                }
-                if (Peek() != ")") throw Invalid($"Unclosed argument list for '{name}'.");
-                cursor++;
-                left = Node("call", name, start, [.. arguments]);
-                }
+                    left = Node("call", name, start, ReadArguments(name, depth));
             }
             else throw Invalid($"Unexpected scalar operand '{first}'.");
 
@@ -328,6 +342,8 @@ internal static class ScalarExpressions
         // as arithmetic or a numeric capability index.
         static void RequireScalarOnly(ScalarExpressionFragment node)
         {
+            if (node.Operator == "new")
+                throw Invalid("Nominal construction requires an admitted aggregate execution profile.");
             if (node.Operator is "declassify" or "authority-apply" or "authority")
                 throw Invalid("Authority expressions require a capability-aware execution profile.");
             foreach (var child in node.Operands) RequireScalarOnly(child);
