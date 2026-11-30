@@ -42,6 +42,38 @@ public sealed class PortableRuntimeIdentityTests
     }
 
     [Fact]
+    public void AdmissionEvidenceRegistersFreshInstancesWithoutRetainingExecutableBytes()
+    {
+        byte[] image = BindingImage();
+        var verified = PortableBinaryVerifier.Admit(image, 1000, PortableExecutionProfile.DirectOnly);
+        Assert.Equal(new uint[] { 2 }, verified.BindingCounts.ToArray());
+        Assert.Equal(PortableBinaryVerifier.IdentifyInstructions(image, 1000,
+            PortableExecutionProfile.DirectOnly).ToArray(), verified.Sites.ToArray());
+        Assert.Throws<InvalidDataException>(() => PortableBinaryVerifier.Admit(image, 1,
+            PortableExecutionProfile.DirectOnly));
+        Array.Clear(image);
+        Assert.Throws<InvalidDataException>(() => PortableBinaryVerifier.Admit(image, 1000,
+            PortableExecutionProfile.DirectOnly));
+
+        var runtime = new PortableRuntimeIdentity();
+        var first = runtime.RegisterVerified(verified);
+        var second = runtime.RegisterVerified(verified);
+        Assert.NotEqual(first, second);
+        var context = runtime.CreateContext();
+        var activation = runtime.Enter(context, first, 0);
+        var root = runtime.EnterScope(activation);
+        Assert.Equal(1u, runtime.ResolveScopedBindingIdentity(root, 1).BindingIndex);
+        Assert.Throws<ArgumentOutOfRangeException>(() => runtime.ResolveScopedBindingIdentity(root, 2));
+        var site = verified.Sites[0];
+        Assert.Equal(site, runtime.Record(activation, site.InstructionOffset).Occurrence);
+        runtime.LeaveScope(root);
+        runtime.Leave(activation);
+        runtime.RetireContext(context);
+        runtime.Unload(first);
+        runtime.Unload(second);
+    }
+
+    [Fact]
     public void SourceScopesShareIdentityDomainButCannotMasqueradeAsVerifiedInstructions()
     {
         var runtime = new PortableRuntimeIdentity();

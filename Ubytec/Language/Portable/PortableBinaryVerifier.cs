@@ -31,18 +31,43 @@ public static class PortableBinaryVerifier
     public static IReadOnlyList<PortableInstructionOccurrence> IdentifyInstructions(
         ReadOnlySpan<byte> bytes, int maxInstructions, PortableExecutionProfile? requiredProfile = null)
     {
-        if (maxInstructions <= 0)
-            throw new ArgumentOutOfRangeException(nameof(maxInstructions));
-        var probe = new OccurrenceProbe(0, 0, maxInstructions);
-        VerifyCore(bytes, requiredProfile, probe);
-        return Array.AsReadOnly(probe.Boundaries!.Select(site =>
-            new PortableInstructionOccurrence(probe.Digest!, site.Function, site.Offset)).ToArray());
+        return Admit(bytes, maxInstructions, requiredProfile).Sites;
     }
+
+    // Only successful raw verification can construct this evidence. No code
+    // bytes, literals or decoder objects survive in the admission record.
+    internal sealed class VerifiedExecutable
+    {
+        private VerifiedExecutable(OccurrenceProbe probe)
+        {
+            Sites = Array.AsReadOnly(probe.Boundaries!.Select(site =>
+                new PortableInstructionOccurrence(probe.Digest!, site.Function, site.Offset)).ToArray());
+            BindingCounts = Array.AsReadOnly(probe.BindingCounts!);
+        }
+
+        internal IReadOnlyList<PortableInstructionOccurrence> Sites { get; }
+        internal IReadOnlyList<uint> BindingCounts { get; }
+
+        internal static VerifiedExecutable Admit(ReadOnlySpan<byte> bytes, int maxInstructions,
+            PortableExecutionProfile? requiredProfile)
+        {
+            if (maxInstructions <= 0)
+                throw new ArgumentOutOfRangeException(nameof(maxInstructions));
+            var probe = new OccurrenceProbe(0, 0, maxInstructions);
+            VerifyCore(bytes, requiredProfile, probe);
+            return new VerifiedExecutable(probe);
+        }
+    }
+
+    internal static VerifiedExecutable Admit(ReadOnlySpan<byte> bytes, int maxInstructions,
+        PortableExecutionProfile? requiredProfile = null) =>
+        VerifiedExecutable.Admit(bytes, maxInstructions, requiredProfile);
 
     private sealed class OccurrenceProbe(uint functionIndex, uint instructionOffset, int maxInstructions = 0)
     {
         internal bool Found { get; private set; }
         internal string? Digest { get; set; }
+        internal uint[]? BindingCounts { get; set; }
         internal List<(uint Function, uint Offset)>? Boundaries { get; } = maxInstructions == 0 ? null : new();
 
         internal void Observe(int function, int offset)
@@ -291,6 +316,8 @@ public static class PortableBinaryVerifier
         ParseConstantTable(constantsPayload);
         VerifyFunctionRanges(functions, codePayload.Length);
         VerifyCode(functions, imports, types, codePayload, contexts, callables, probe);
+        if (probe?.Boundaries is not null)
+            probe.BindingCounts = functions.Select(f => checked(f.ArgumentCount + f.LocalCount)).ToArray();
         if (entry is not null)
         {
             if (entry.Flags != PortableModuleSectionFlags.None || entry.Length != 4)

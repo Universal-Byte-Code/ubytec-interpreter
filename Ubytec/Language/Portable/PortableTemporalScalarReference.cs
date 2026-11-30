@@ -644,9 +644,9 @@ public static class PortableTemporalScalarReference
             throw new ArgumentOutOfRangeException(nameof(quantum), "Invalid reference limits or context count.");
         uint[] selected = functions.ToArray();
         byte[] bytes = image.ToArray();
-        var verified = PortableBinaryVerifier.IdentifyInstructions(bytes, maxInstructions, profile);
+        var verified = PortableBinaryVerifier.Admit(bytes, maxInstructions, profile);
         var module = PortableBinaryCodec.Decode(bytes).Executable!;
-        var byFunction = verified.GroupBy(site => site.FunctionIndex).ToDictionary(g => g.Key, g => g.ToArray());
+        var byFunction = verified.Sites.GroupBy(site => site.FunctionIndex).ToDictionary(g => g.Key, g => g.ToArray());
         var plans = new Dictionary<uint, Plan>();
         foreach (uint index in selected)
         {
@@ -676,7 +676,7 @@ public static class PortableTemporalScalarReference
         var coordinator = new PortableTemporalCoordinator(maxEvents);
         if (revocations is not null) coordinator.ConfigureConfidentialRevocations(revocations, lazySlots!);
         var identity = coordinator.Identity;
-        var loaded = identity.Load(bytes, profile, maxInstructions);
+        var loaded = identity.RegisterVerified(verified);
         var publication = coordinator.Publication;
         var trace = new List<PortableScalarBoundary>();
         // Only the serial admission/commit path acquires or retires residence.
@@ -712,8 +712,8 @@ public static class PortableTemporalScalarReference
             bool transferred = false;
             try
             {
-                var bodySites = PortableBinaryVerifier.IdentifyInstructions(bodyImage, maxInstructions, profile)
-                    .Where(x => x.FunctionIndex == index).ToArray();
+                var bodyEvidence = PortableBinaryVerifier.Admit(bodyImage, maxInstructions, profile);
+                var bodySites = bodyEvidence.Sites.Where(x => x.FunctionIndex == index).ToArray();
                 bodyModule = PortableBinaryCodec.Decode(bodyImage).Executable!;
                 if (opened.Memory != ConfidentialPlaintextMemory.Managed)
                     residentCode = new ConfidentialResidentInstructions(
@@ -724,7 +724,7 @@ public static class PortableTemporalScalarReference
                     !plan.Runtime.Bindings.Take(plan.Runtime.ArgumentCount).SequenceEqual(
                         plans[index].Runtime.Bindings.Take(plans[index].Runtime.ArgumentCount)))
                     throw new InvalidDataException("Resident plan differs from directory callable signature.");
-                var instance = identity.Load(bodyImage, profile, maxInstructions);
+                var instance = identity.RegisterVerified(bodyEvidence);
                 residents.Add(index, (plan, instance, 1));
                 transferred = true;
                 return NewFrame(plan, arguments, instance);

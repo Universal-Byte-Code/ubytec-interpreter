@@ -96,16 +96,21 @@ public sealed class PortableRuntimeIdentity
         byte[] snapshot = bytes.ToArray();
         try
         {
-            var sites = PortableBinaryVerifier.IdentifyInstructions(snapshot, maxInstructions, profile)
-                .ToDictionary(site => (site.FunctionIndex, site.InstructionOffset));
-            var bindingCounts = PortableBinaryCodec.Decode(snapshot).Executable!.Functions
-                .Select(function => checked((uint)function.ArgumentTypeIndices.Count + (uint)function.LocalTypeIndices.Count))
-                .ToArray();
-            var id = new PortableLoadedInstanceId(Session, Next(ref _nextInstance));
-            _instances.Add(id, new Loaded(bindingCounts, sites));
-            return id;
+            return RegisterVerified(PortableBinaryVerifier.Admit(snapshot, maxInstructions, profile));
         }
         finally { CryptographicOperations.ZeroMemory(snapshot); }
+    }
+
+    // Internal registration consumes only evidence produced by the independent
+    // verifier. Repeated residency still creates a new dynamic loaded identity.
+    internal PortableLoadedInstanceId RegisterVerified(PortableBinaryVerifier.VerifiedExecutable verified)
+    {
+        ArgumentNullException.ThrowIfNull(verified);
+        var sites = verified.Sites.ToDictionary(site => (site.FunctionIndex, site.InstructionOffset));
+        var bindingCounts = verified.BindingCounts.ToArray();
+        var id = new PortableLoadedInstanceId(Session, Next(ref _nextInstance));
+        _instances.Add(id, new Loaded(bindingCounts, sites));
+        return id;
     }
 
     // Internal registration of an already admitted managed source plan.
