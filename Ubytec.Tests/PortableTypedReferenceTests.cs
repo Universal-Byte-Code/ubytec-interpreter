@@ -24,6 +24,14 @@ public sealed class PortableTypedReferenceTests
         Assert.Equal(55L, result.Value!.Value.Bits);
         Assert.Equal(2, result.Scopes.Count(s => s.Enter));
         Assert.Equal(2, result.Scopes.Count(s => !s.Enter));
+        var temporal = PortableTypedTemporal.Run([root, change], [0, 0], parallel: true);
+        using var trace = temporal.Snapshot;
+        Assert.All(temporal.Results, item =>
+        {
+            Assert.Null(item.Fault);
+            Assert.Equal(55L, item.Value!.Value.Bits);
+        });
+        Assert.NotEmpty(temporal.Events);
     }
 
     [Fact]
@@ -57,6 +65,10 @@ public sealed class PortableTypedReferenceTests
         Assert.Equal(2, iterations.Length);
         Assert.NotEqual(iterations[0], iterations[1]);
         Assert.Equal(iterations, result.Scopes.Where(s => s.Region == 2 && !s.Enter).Select(s => s.Scope).ToArray());
+        var temporal = PortableTypedTemporal.Run([root], [0]);
+        using var trace = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(0L, temporal.Results[0].Value!.Value.Bits);
     }
 
     [Fact]
@@ -73,6 +85,9 @@ public sealed class PortableTypedReferenceTests
     {
         var loop = new PortableTypedFunction([], 0, I(), [new(Op.Jump, 0)]);
         Assert.Throws<InvalidDataException>(() => PortableTypedReference.Run([loop], fuel: 10));
+        var temporal = PortableTypedTemporal.Run([loop], [0, 0], fuel: 10);
+        using var trace = temporal.Snapshot;
+        Assert.All(temporal.Results, item => Assert.IsType<InvalidDataException>(item.Fault));
         var trap = loop with { Code = [new(Op.Trap)] };
         Assert.Throws<InvalidDataException>(() => PortableTypedReference.Run([trap]));
         var good = loop with { Code = [Number(1), new(Op.Return)] };
