@@ -81,7 +81,8 @@ public sealed partial class PortableTemporalCoordinator
         if (_started) throw new InvalidOperationException("Initial resource admission closed.");
     }
 
-    private void CommitShared(ulong context, PortableTurnKind kind, PortableSharedRequest request)
+    private void CommitShared(ulong context, PortableTurnKind kind, PortableSharedRequest request,
+        PortableTypedEventData? typed = null)
     {
         if (request.Location.Session != Session || !_cells.TryGetValue(request.Location.Ordinal, out var cell))
             throw new UnauthorizedAccessException("Unknown shared location.");
@@ -124,7 +125,7 @@ public sealed partial class PortableTemporalCoordinator
         Publication.RequireCapacity();
         var nextValue = written ? _resourceCipher.Seal(after, cell.Visibility, 1, request.Location.Ordinal, 0, version) : cell.Value;
         var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(Id(context)),
-            effect, Round, after, Array.AsReadOnly(deps), Shared: detail), cell.Visibility);
+            effect, Round, after, Array.AsReadOnly(deps), Shared: detail, Typed: typed), cell.Visibility);
         RaiseContextVisibility(context, cell.Visibility);
         if (written)
         {
@@ -132,6 +133,41 @@ public sealed partial class PortableTemporalCoordinator
             cell.Version = version;
             cell.Writer = evt.Id;
         }
+    }
+
+    // A slot is resolved by the admitted adapter, not converted from guest
+    // integer data. The actual location and rights belong to this medium.
+    internal PortableSharedEffectData CommitTypedShared(PortableTurnKey key,
+        PortableActivationId activation, int pc, PortableTypedOperation operation,
+        PortableSharedLocationId location, ulong operand, ulong expected)
+    {
+        RequireCommitTurn(key);
+        if (activation.Context != key.Context || location.Session != Session ||
+            !_cells.TryGetValue(location.Ordinal, out var cell) ||
+            cell.Visibility != PortableEventVisibility.Public ||
+            ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
+            throw new InvalidDataException("Typed public common-medium location not admitted.");
+        var site = Identity.CurrentTypedInstruction(activation, pc);
+        if (site.Opcode != Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(operation).Encode()))
+            throw new InvalidDataException("Invalid typed common-medium occurrence.");
+        var kind = operation switch
+        {
+            PortableTypedOperation.SharedRead => PortableTurnKind.SharedRead,
+            PortableTypedOperation.SharedWrite => PortableTurnKind.SharedWrite,
+            PortableTypedOperation.SharedAdd => PortableTurnKind.SharedAdd,
+            PortableTypedOperation.SharedCompareExchange => PortableTurnKind.SharedCompareExchange,
+            _ => throw new InvalidDataException("Invalid typed shared operation.")
+        };
+        try
+        {
+            CommitShared(key.Context.Ordinal, kind, new(location, operand, expected),
+                new(site.Activation, site));
+        }
+        catch (UnauthorizedAccessException error)
+        {
+            throw new InvalidDataException("Typed common-medium authority not granted.", error);
+        }
+        return Publication.Events[^1].Effect!.Shared!;
     }
 
     private void CommitMessage(ulong context, PortableTurnKind kind, PortableMessageRequest request,

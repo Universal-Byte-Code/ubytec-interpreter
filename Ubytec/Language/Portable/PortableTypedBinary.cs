@@ -14,7 +14,7 @@ internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<Portable
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 7;
+    internal const uint Version = 8;
     internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
@@ -93,6 +93,7 @@ internal static class PortableTypedBinary
                         Type(ins.LiteralType!); writer.Write(ins.LiteralBits); break;
                     case Op.Designate: case Op.Initialize: case Op.Call: case Op.BranchFalse:
                     case Op.Send: case Op.TryReceive: case Op.Receive:
+                    case Op.SharedRead: case Op.SharedWrite: case Op.SharedAdd: case Op.SharedCompareExchange:
                         writer.Write(ins.Argument); break;
                     case Op.Jump:
                         writer.Write(ins.Argument); writer.Write(ins.CompleteBlock ?? -1); break;
@@ -203,7 +204,8 @@ internal static class PortableTypedBinary
                 code[pc] = op switch
                 {
                     Op.Push => new(op, LiteralType: read.TypeIndex(table, usedTypes), LiteralBits: read.U64()),
-                    Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse or Op.Send or Op.TryReceive or Op.Receive => new(op, read.I32()),
+                    Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse or Op.Send or Op.TryReceive or Op.Receive or
+                    Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange => new(op, read.I32()),
                     Op.Jump => new(op, read.I32(), CompleteBlock: read.Optional()),
                     Op.Stack => new(op, PortableTypedOpcodeCatalog.HasStackIndex(opcode) ? read.I32() : 0, opcode),
                     Op.Scalar => new(op, Opcode: opcode),

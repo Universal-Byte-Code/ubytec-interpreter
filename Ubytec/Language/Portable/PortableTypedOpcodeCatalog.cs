@@ -33,7 +33,11 @@ internal static class PortableTypedOpcodeCatalog
         [Op.Power] = Extension("POWER"),
         [Op.Send] = Link.Resolve("typed-temporal", "SEND").Effective,
         [Op.TryReceive] = Link.Resolve("typed-temporal", "TRY_RECEIVE").Effective,
-        [Op.Receive] = Link.Resolve("typed-temporal", "RECEIVE").Effective
+        [Op.Receive] = Link.Resolve("typed-temporal", "RECEIVE").Effective,
+        [Op.SharedRead] = Link.Resolve("typed-temporal", "SHARED_READ").Effective,
+        [Op.SharedWrite] = Link.Resolve("typed-temporal", "SHARED_WRITE").Effective,
+        [Op.SharedAdd] = Link.Resolve("typed-temporal", "SHARED_ADD").Effective,
+        [Op.SharedCompareExchange] = Link.Resolve("typed-temporal", "SHARED_CAS").Effective
     };
     private static readonly Dictionary<OpcodeId, Op> Reverse = Fixed.ToDictionary(x => x.Value, x => x.Key);
 

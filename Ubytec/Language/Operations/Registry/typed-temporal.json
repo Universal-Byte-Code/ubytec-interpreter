@@ -3,7 +3,7 @@
   "registryVersion": 1,
   "authority": "Universal-Byte-Code",
   "namespace": "typed-temporal",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "binding": "relocatable",
   "groups": [
     {
@@ -21,6 +21,22 @@
         {
           "mnemonic": "RECEIVE",
           "opcode": 2
+        },
+        {
+          "mnemonic": "SHARED_READ",
+          "opcode": 3
+        },
+        {
+          "mnemonic": "SHARED_WRITE",
+          "opcode": 4
+        },
+        {
+          "mnemonic": "SHARED_ADD",
+          "opcode": 5
+        },
+        {
+          "mnemonic": "SHARED_CAS",
+          "opcode": 6
         }
       ]
     }

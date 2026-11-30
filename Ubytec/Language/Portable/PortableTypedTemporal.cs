@@ -9,6 +9,12 @@ using Update = Ubytec.Language.Operations.EntityBindingStorage<Ubytec.Language.P
 namespace Ubytec.Language.Portable;
 
 internal readonly record struct PortableTypedPipeGrant(int Source, int Destination);
+// Host-local common-medium declarations. Slots are per-context aliases
+// of one admitted location; neither a slot nor a location is a guest value.
+internal readonly record struct PortableTypedSharedGrant(int Context, int Slot, int Location,
+    PortableSharedRights Rights);
+internal sealed record PortableTypedCommonMedium(IReadOnlyList<ulong> InitialValues,
+    IReadOnlyList<PortableTypedSharedGrant> Grants);
 
 internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exception? Fault)
 {
@@ -24,7 +30,7 @@ internal static class PortableTypedTemporal
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> Run(
         IReadOnlyList<PortableTypedFunction> functions, IReadOnlyList<int> entries,
         int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false,
-        IReadOnlyList<PortableTypedPipeGrant>? pipes = null)
+        IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null)
     {
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -40,7 +46,7 @@ internal static class PortableTypedTemporal
         var roots = entries.ToArray();
         var eventBound = EventBound(roots.Length, fuel, maxDepth);
         using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length);
-        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes);
+        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunModules(
@@ -158,7 +164,7 @@ internal static class PortableTypedTemporal
         PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> admitted, int[] roots,
         int fuel, int maxDepth, int maxStack, bool parallel, PortableTypedLinkResult? linked = null,
         IReadOnlyDictionary<string, PortableTypedResidence>? persistent = null, string? closedDigest = null,
-        IReadOnlyList<PortableTypedPipeGrant>? pipes = null)
+        IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null)
     {
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth));
         foreach (int root in roots)
@@ -169,6 +175,18 @@ internal static class PortableTypedTemporal
         if (grants.Length > 1024 || grants.Distinct().Count() != grants.Length ||
             grants.Any(g => (uint)g.Source >= (uint)roots.Length || (uint)g.Destination >= (uint)roots.Length))
             throw new InvalidDataException("Invalid typed pipe grants.");
+        var initial = (medium?.InitialValues ?? []).Take(1025).ToArray();
+        var sharedGrants = (medium?.Grants ?? []).Take(131073).ToArray();
+        const PortableSharedRights allRights = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic;
+        if (initial.Length > 1024 || sharedGrants.Length > 131072 ||
+            sharedGrants.Any(g => (uint)g.Context >= (uint)roots.Length ||
+                (uint)g.Slot >= 1024 || (uint)g.Location >= (uint)initial.Length ||
+                g.Rights == 0 || (g.Rights & ~allRights) != 0) ||
+            sharedGrants.Select(g => (g.Context, g.Slot)).Distinct().Count() != sharedGrants.Length ||
+            sharedGrants.Select(g => (g.Context, g.Location)).Distinct().Count() != sharedGrants.Length)
+            throw new InvalidDataException("Invalid typed common-medium admission.");
+        var slots = Enumerable.Range(0, roots.Length)
+            .Select(_ => new Dictionary<int, PortableSharedLocationId>()).ToArray();
         var peers = new PortableRuntimeContextId[roots.Length];
         int admittedContexts = 0;
         var summaries = PortableDesignationProvenance.InferModule(admitted, maxStack);
@@ -177,8 +195,9 @@ internal static class PortableTypedTemporal
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
             {
-                peers[admittedContexts++] = id;
-                return new Context(coordinator, dispatch, summaries, id, root, fuel, maxDepth, maxStack, peers);
+                int index = admittedContexts++;
+                peers[index] = id;
+                return new Context(coordinator, dispatch, summaries, id, root, fuel, maxDepth, maxStack, peers, slots[index]);
             },
             state => state.Prepare(), (key, state, proposal) => state.Commit(key, proposal),
             state => state.Result(), parallel,
@@ -193,6 +212,13 @@ internal static class PortableTypedTemporal
             {
                 foreach (var grant in grants)
                     coordinator.GrantChannel(peers[grant.Source], peers[grant.Destination]);
+                var locations = initial.Select(value => coordinator.CreateSharedLocation(value)).ToArray();
+                foreach (var grant in sharedGrants)
+                {
+                    var location = locations[grant.Location];
+                    coordinator.GrantShared(peers[grant.Context], location, grant.Rights);
+                    slots[grant.Context].Add(grant.Slot, location);
+                }
             }, resolveQuiescence: coordinator.ResolveTypedQuiescence);
     }
 
@@ -204,11 +230,15 @@ internal static class PortableTypedTemporal
     }
 
     private sealed record Pipe(bool Send, int Peer, ulong Payload, bool Blocking);
-    private sealed record Boundary(Exception? Error = null, int? Reentry = null, Pipe? Pipe = null);
+    private sealed record Shared(PortableTypedOperation Operation, PortableSharedLocationId Location,
+        ulong Operand, ulong Expected);
+    private sealed record Boundary(Exception? Error = null, int? Reentry = null, Pipe? Pipe = null,
+        Shared? Shared = null);
 
     private sealed class Context(PortableTemporalCoordinator coordinator, Dispatch dispatch,
         IReadOnlyList<PortableLoanSummary> summaries, PortableRuntimeContextId context,
-        int root, int initialFuel, int maxDepth, int maxStack, PortableRuntimeContextId[] peers)
+        int root, int initialFuel, int maxDepth, int maxStack, PortableRuntimeContextId[] peers,
+        IReadOnlyDictionary<int, PortableSharedLocationId> sharedSlots)
     {
         private readonly RuntimeExecutionContext<Frame, Operand> execution = new();
         private RuntimeActivations<Frame> frames => execution.Frames;
@@ -231,8 +261,8 @@ internal static class PortableTypedTemporal
         private static RuntimePreparedTurn<int, Operand, Update, Boundary> Proposal(
             RuntimeTurnDecision decision, int? pc = null, RuntimePreparedFrame<Operand>? workspace = null,
             Update? bindings = null, Operand? result = null, RuntimeCall<int, Operand>? invocation = null,
-            Exception? error = null, int? reentry = null, Pipe? pipe = null) =>
-            new(decision, new(error, reentry, pipe), pc, workspace, bindings, result, invocation);
+            Exception? error = null, int? reentry = null, Pipe? pipe = null, Shared? shared = null) =>
+            new(decision, new(error, reentry, pipe, shared), pc, workspace, bindings, result, invocation);
 
         internal RuntimePreparedTurn<int, Operand, Update, Boundary> Prepare()
         {
@@ -255,6 +285,23 @@ internal static class PortableTypedTemporal
                     switch (ins.Operation)
                     {
                         case PortableTypedOperation.Nop: break;
+                        case PortableTypedOperation.SharedRead:
+                        case PortableTypedOperation.SharedWrite:
+                        case PortableTypedOperation.SharedAdd:
+                        case PortableTypedOperation.SharedCompareExchange:
+                        {
+                            if (!sharedSlots.TryGetValue(ins.Argument, out var location))
+                                throw new InvalidDataException("Unknown common-medium slot.");
+                            ulong operand = ins.Operation == PortableTypedOperation.SharedRead
+                                ? 0 : RuntimeCellOperand.Scalar(Pop()).UnsignedBits;
+                            ulong expected = ins.Operation == PortableTypedOperation.SharedCompareExchange
+                                ? RuntimeCellOperand.Scalar(Pop()).UnsignedBits : 0;
+                            if (ins.Operation != PortableTypedOperation.SharedWrite && stack.Count >= maxStack)
+                                throw new InvalidDataException("Typed shared result stack limit.");
+                            return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
+                                reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
+                                shared: new(ins.Operation, location, operand, expected));
+                        }
                         case PortableTypedOperation.Send:
                         case PortableTypedOperation.TryReceive:
                         case PortableTypedOperation.Receive:
@@ -384,7 +431,18 @@ internal static class PortableTypedTemporal
                     frame =>
                     {
                         // CALL publishes the callee entry as its primary event.
-                        if (proposal.Metadata.Pipe is { } pipe)
+                        if (proposal.Metadata.Shared is { } shared)
+                        {
+                            proposal.Bindings?.Validate(Storage);
+                            var effect = coordinator.CommitTypedShared(key, frame.Live, frame.Pc,
+                                shared.Operation, shared.Location, shared.Operand, shared.Expected);
+                            proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            if (shared.Operation == PortableTypedOperation.SharedCompareExchange)
+                                frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, effect.Written ? 1UL : 0UL));
+                            else if (shared.Operation != PortableTypedOperation.SharedWrite)
+                                frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.UInt64, effect.After));
+                        }
+                        else if (proposal.Metadata.Pipe is { } pipe)
                         {
                             // Resource effects are ordered exclusively at commit.
                             // A receive appends its result only after publication.

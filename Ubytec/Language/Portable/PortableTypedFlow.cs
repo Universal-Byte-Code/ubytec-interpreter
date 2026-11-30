@@ -10,7 +10,7 @@ namespace Ubytec.Language.Portable;
 internal enum PortableTypedOperation
 {
     Nop, Push, Designate, Evaluate, Store, StoreResult, Initialize, Stack, Scalar,
-    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive
+    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
     int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null,
@@ -59,7 +59,9 @@ internal static class PortableTypedFlow
                 ins.Operation is not (PortableTypedOperation.Designate or PortableTypedOperation.Initialize or
                     PortableTypedOperation.Stack or PortableTypedOperation.Call or
                     PortableTypedOperation.BranchFalse or PortableTypedOperation.Jump or
-                    PortableTypedOperation.Send or PortableTypedOperation.TryReceive or PortableTypedOperation.Receive) && ins.Argument != 0)
+                    PortableTypedOperation.Send or PortableTypedOperation.TryReceive or PortableTypedOperation.Receive or
+                    PortableTypedOperation.SharedRead or PortableTypedOperation.SharedWrite or
+                    PortableTypedOperation.SharedAdd or PortableTypedOperation.SharedCompareExchange) && ins.Argument != 0)
                 throw new InvalidDataException("Noncanonical typed instruction.");
             switch (ins.Operation)
             {
@@ -72,6 +74,13 @@ internal static class PortableTypedFlow
                     if ((uint)ins.Argument >= (uint)bindings.Length ||
                         ins.Operation == PortableTypedOperation.Initialize && ins.Argument < function.ArgumentCount)
                         throw new InvalidDataException("Invalid typed binding index.");
+                    break;
+                case PortableTypedOperation.SharedRead:
+                case PortableTypedOperation.SharedWrite:
+                case PortableTypedOperation.SharedAdd:
+                case PortableTypedOperation.SharedCompareExchange:
+                    if ((uint)ins.Argument >= 1024)
+                        throw new InvalidDataException("Invalid typed common-medium slot.");
                     break;
                 case PortableTypedOperation.Send:
                 case PortableTypedOperation.TryReceive:
@@ -159,6 +168,21 @@ internal static class PortableTypedFlow
             switch (ins.Operation)
             {
                 case PortableTypedOperation.Nop: break;
+                case PortableTypedOperation.SharedRead:
+                    stack.Add(EntityType.Of(PrimitiveType.UInt64));
+                    break;
+                case PortableTypedOperation.SharedWrite:
+                    RuntimeOperandTypes.RequireAssignable(EntityType.Of(PrimitiveType.UInt64), Pop());
+                    break;
+                case PortableTypedOperation.SharedAdd:
+                    RuntimeOperandTypes.RequireAssignable(EntityType.Of(PrimitiveType.UInt64), Pop());
+                    stack.Add(EntityType.Of(PrimitiveType.UInt64));
+                    break;
+                case PortableTypedOperation.SharedCompareExchange:
+                    RuntimeOperandTypes.RequireAssignable(EntityType.Of(PrimitiveType.UInt64), Pop());
+                    RuntimeOperandTypes.RequireAssignable(EntityType.Of(PrimitiveType.UInt64), Pop());
+                    stack.Add(EntityType.Of(PrimitiveType.Bool));
+                    break;
                 case PortableTypedOperation.Send:
                     RuntimeOperandTypes.RequireAssignable(EntityType.Of(PrimitiveType.UInt64), Pop());
                     break;

@@ -249,6 +249,18 @@ internal static class PortableDesignationProvenance
             {
                 case PortableTypedOperation.Nop:
                 case PortableTypedOperation.EnterBlock: break;
+                case PortableTypedOperation.SharedRead:
+                    stack.Add(OriginSet.Value); break;
+                case PortableTypedOperation.SharedWrite:
+                    if (!Pop().IsValue) throw new InvalidDataException("Common-medium scalar write requires a value.");
+                    break;
+                case PortableTypedOperation.SharedAdd:
+                    if (!Pop().IsValue) throw new InvalidDataException("Common-medium scalar add requires a value.");
+                    stack.Add(OriginSet.Value); break;
+                case PortableTypedOperation.SharedCompareExchange:
+                    if (!Pop().IsValue || !Pop().IsValue)
+                        throw new InvalidDataException("Common-medium scalar compare-exchange requires values.");
+                    stack.Add(OriginSet.Value); break;
                 case PortableTypedOperation.Send:
                     if (!Pop().IsValue) throw new InvalidDataException("Pipe cannot carry a designation.");
                     break;
