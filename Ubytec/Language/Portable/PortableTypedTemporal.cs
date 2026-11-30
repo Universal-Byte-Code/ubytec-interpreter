@@ -107,9 +107,11 @@ internal static class PortableTypedTemporal
         // host. The coordinator alone applies its admission journal.
         if (revocations is not null || expectedReplay is not null)
         {
-            coordinator.ConfigureNominalRevocations(bank);
+            coordinator.ConfigureNominalRevocations(bank, ownership.PolicyDigest);
             if (expectedReplay is not null)
             {
+                if (!string.Equals(expectedReplay.NominalPolicyDigest, ownership.PolicyDigest, StringComparison.Ordinal))
+                    throw new InvalidDataException("Nominal replay authority policy mismatch.");
                 if (expectedReplay.Pending.Count != 0)
                     throw new InvalidDataException("Nominal replay requires a completed journal.");
                 foreach (var entry in expectedReplay.Journal)

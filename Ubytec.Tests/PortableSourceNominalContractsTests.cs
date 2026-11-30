@@ -1919,6 +1919,19 @@ public sealed class PortableSourceNominalContractsTests
         using var replaySnapshot = replay.Snapshot;
         Assert.All(replay.Results, result => Assert.NotNull(result.Fault));
         Assert.True(serialSnapshot.Trace.SequenceEqual(replaySnapshot.Trace));
+        Assert.Equal(compiled.Ownership.PolicyDigest, serialSnapshot.NominalPolicyDigest);
+        var equivalent = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true);
+        Assert.Equal(compiled.Ownership.PolicyDigest, equivalent.Ownership.PolicyDigest);
+        var wider = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read | PortableLoanAccess.Write, authorizeDelegation: _ => true);
+        Assert.True(compiled.Image.SequenceEqual(wider.Image));
+        Assert.NotEqual(compiled.Ownership.PolicyDigest, wider.Ownership.PolicyDigest);
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.RunOwnedModule(
+            wider.Image, wider.Nominal, wider.Ownership, contexts: 2, expectedReplay: serialSnapshot));
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.RunOwnedModule(
+            compiled.Image, compiled.Nominal, compiled.Ownership, contexts: 2,
+            expectedReplay: serialSnapshot with { NominalPolicyDigest = null }));
         Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.RunOwnedModule(
             compiled.Image, compiled.Nominal, compiled.Ownership, revocations: [new(0, edge.Caller, "original")]));
         Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.RunOwnedModule(

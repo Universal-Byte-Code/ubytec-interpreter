@@ -33,6 +33,9 @@ public sealed record PortableTemporalSnapshot(ulong Round, IReadOnlyList<string>
     IReadOnlyList<PortableClockObservation> Observations, IReadOnlyList<PortableJournalEntry> Pending,
     string ClockPolicy, IReadOnlyList<string> Resources) : IDisposable
 {
+    // Trusted replay metadata; not guest authority or a portable signature.
+    internal string? NominalPolicyDigest { get; init; }
+
     // Record copies share the trace owner, if any. Dispose only after all
     // trusted replay consumers have finished reading that trace.
     public void Dispose()
@@ -85,14 +88,16 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     private ConfidentialRevocationSchedule? _confidentialRevocations;
     private IReadOnlySet<uint>? _confidentialSlots;
     private PortableNominalRuntimeAuthority? _nominalAuthority;
+    private string? _nominalPolicyDigest;
     private PortableRuntimeEventId? _lastNominalAdmission;
 
-    internal void ConfigureNominalRevocations(PortableNominalRuntimeAuthority bank)
+    internal void ConfigureNominalRevocations(PortableNominalRuntimeAuthority bank, string policyDigest)
     {
         RequireBoundary();
         if (_started || _nominalAuthority is not null)
             throw new InvalidOperationException("Nominal authority domain already configured or started.");
         _nominalAuthority = bank;
+        _nominalPolicyDigest = policyDigest;
     }
 
     // All turns after an admitted policy change are ordered after that
@@ -372,10 +377,10 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         {
             if (_nominalAuthority is not { } bank || !bank.HasJournalSlot(entry.Value))
                 throw new InvalidDataException("Unknown nominal admission target.");
-            var admission = Publish(0, PortableTemporalEffectKind.NominalCapabilityRevokeAdmission,
+            var nominalAdmission = Publish(0, PortableTemporalEffectKind.NominalCapabilityRevokeAdmission,
                 entry.Value, entry.Ordinal);
             bank.RevokeJournalSlot(entry.Value);
-            _lastNominalAdmission = admission.Id;
+            _lastNominalAdmission = nominalAdmission.Id;
             return;
         }
         if (entry.Kind == PortableAdmissionKind.RevokeConfidential)
@@ -760,7 +765,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         pending = _admissions.CopyPending();
         return new(Round, trace, contexts,
             journal, Array.AsReadOnly(_observations.ToArray()),
-            pending, policy, CaptureResources());
+            pending, policy, CaptureResources()) { NominalPolicyDigest = _nominalPolicyDigest };
         }
         catch
         {
@@ -779,6 +784,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         if (_replay is null || _replay.Count != 0) throw new InvalidDataException("Replay has unused observations or no replay source.");
         using var actual = Capture();
         if (actual.Round != expected.Round || actual.ClockPolicy != expected.ClockPolicy ||
+            !string.Equals(actual.NominalPolicyDigest, expected.NominalPolicyDigest, StringComparison.Ordinal) ||
             !actual.Trace.SequenceEqual(expected.Trace) || !actual.Contexts.SequenceEqual(expected.Contexts) ||
             !actual.Journal.SequenceEqual(expected.Journal) || !actual.Observations.SequenceEqual(expected.Observations) ||
             !actual.Pending.SequenceEqual(expected.Pending) || !actual.Resources.SequenceEqual(expected.Resources))

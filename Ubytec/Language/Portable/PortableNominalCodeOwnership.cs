@@ -15,6 +15,7 @@ internal sealed class PortableNominalCodeOwnership
     private readonly byte[] digest;
     private readonly Residence residence;
     private readonly IReadOnlyList<PortableNominalCapabilityDelegation> sourceDelegations;
+    internal string PolicyDigest { get; }
 
     internal PortableNominalCodeOwnership(ReadOnlySpan<byte> admittedImage, int count,
         string authority, string module, string version, IReadOnlyDictionary<int, NominalTypeIdentity> owners,
@@ -79,6 +80,71 @@ internal sealed class PortableNominalCodeOwnership
         residence = new Residence(count, authority, module, version,
             new ReadOnlyDictionary<int, NominalTypeIdentity>(copy),
             new ReadOnlyDictionary<int, TypeModifiers>(flags), Array.AsReadOnly(loans), Array.AsReadOnly(returns), Array.AsReadOnly(uses));
+        // A replay must bind the policy as well as the executable. Canonical
+        // ordering and explicit lengths make this independent of collection
+        // enumeration, process identity and runtime object hashes.
+        using var buffer = new MemoryStream();
+        using (var writer = new BinaryWriter(buffer, new System.Text.UTF8Encoding(false, true), leaveOpen: true))
+        {
+            writer.Write("UBYTEC-NOMINAL-AUTHORITY-POLICY-V0");
+            writer.Write(digest);
+            writer.Write(count);
+            writer.Write(authority);
+            writer.Write(module);
+            writer.Write(version);
+            writer.Write(copy.Count);
+            foreach (var (index, owner) in copy.OrderBy(p => p.Key))
+            {
+                writer.Write(index);
+                writer.Write(owner.DeclarationId.ToByteArray());
+                writer.Write((ulong)flags.GetValueOrDefault(index));
+            }
+            writer.Write(loans.Length);
+            foreach (var loan in loans.OrderBy(x => x.Function).ThenBy(x => x.Pc)
+                .ThenBy(x => x.Argument).ThenBy(x => x.Access))
+            {
+                writer.Write(loan.Function); writer.Write(loan.Pc);
+                writer.Write(loan.Argument); writer.Write((int)loan.Access);
+            }
+            writer.Write(returns.Length);
+            foreach (var grant in returns.OrderBy(x => x.Function).ThenBy(x => x.Pc).ThenBy(x => x.Argument))
+            {
+                writer.Write(grant.Function); writer.Write(grant.Pc); writer.Write(grant.Argument);
+            }
+            writer.Write(uses.Length);
+            foreach (var use in uses.OrderBy(x => x.Function).ThenBy(x => x.Pc)
+                .ThenBy(x => x.Name, StringComparer.Ordinal))
+            {
+                writer.Write(use.Function); writer.Write(use.Pc); writer.Write(use.Name);
+                writer.Write((int)use.Kind);
+                // Admission already requires a single-layer contextual
+                // designation. Encode its exact semantic content explicitly.
+                switch (((EntityType.Designation)use.Subject).Content)
+                {
+                    case EntityType.Aggregate aggregate:
+                        writer.Write((byte)1); writer.Write(aggregate.Fingerprint); break;
+                    case EntityType.Ordinary ordinary:
+                        writer.Write((byte)2); writer.Write((int)ordinary.Type.Type);
+                        writer.Write((ulong)ordinary.Type.Modifiers);
+                        writer.Write(ordinary.Type.FixedArraySize);
+                        writer.Write(ordinary.Type.ID.HasValue);
+                        if (ordinary.Type.ID is Guid id) writer.Write(id.ToByteArray());
+                        break;
+                    default: throw new InvalidDataException("Unsupported nominal authority subject.");
+                }
+            }
+            writer.Write(edges.Length);
+            foreach (var edge in edges.OrderBy(x => x.Caller).ThenBy(x => x.Pc).ThenBy(x => x.Callee)
+                .ThenBy(x => x.ChildName, StringComparer.Ordinal).ThenBy(x => x.ParentName, StringComparer.Ordinal)
+                .ThenBy(x => x.Limit))
+            {
+                writer.Write(edge.Caller); writer.Write(edge.Pc); writer.Write(edge.Callee);
+                writer.Write(edge.ChildName); writer.Write(edge.ParentName);
+                writer.Write(edge.Limit.HasValue);
+                if (edge.Limit is { } limit) writer.Write((int)limit);
+            }
+        }
+        PolicyDigest = Convert.ToHexString(SHA256.HashData(buffer.GetBuffer().AsSpan(0, checked((int)buffer.Length))));
     }
 
     // Callers must own a stable snapshot of the admitted image. Admission
