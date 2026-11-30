@@ -7,7 +7,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Independent structural preflight of typed section v11. Does not
+/// <summary>Independent structural preflight of typed section v12. Does not
 /// instantiate instructions, types, paths or normalized executable plans.
 /// Semantic admission still uses the shared typed flow/provenance verifier.
 /// </summary>
@@ -24,7 +24,7 @@ internal static class PortableTypedRawVerifier
     {
         if (bytes.Length > MaxBytes) throw Invalid("Typed payload size limit.");
         var scan = new Cursor(bytes);
-        if (scan.U32() != 11) throw Invalid("Unknown typed executable version.");
+        if (scan.U32() != 12) throw Invalid("Unknown typed executable version.");
         int entry = scan.I32();
         int functions = scan.Count(MaxInstructions, 22);
         if (functions == 0) throw Invalid("Empty typed module.");
@@ -193,6 +193,33 @@ internal static class PortableTypedRawVerifier
             scan.Name();
             Index(scan.I32(), functions);
         }
+        int processes = scan.Count(128, 9);
+        if (processes != 0)
+        {
+            if (entry != -1 || imports != 0) throw Invalid("Process batch must be closed and entryless.");
+            for (int i = 0; i < processes; i++)
+            {
+                // ASCII identifier, checked without allocating source strings.
+                int length = scan.Count(63, 1);
+                var name = scan.Take(length);
+                if (name.IsEmpty || !(Letter(name[0]) || name[0] == (byte)'_'))
+                    throw Invalid("Invalid process alias.");
+                foreach (byte ch in name)
+                    if (!(Letter(ch) || ch == (byte)'_' || ch is >= (byte)'0' and <= (byte)'9'))
+                        throw Invalid("Invalid process alias.");
+                Index(scan.I32(), functions);
+            }
+            int edges = scan.Count(1024, 8);
+            int previous = -1;
+            for (int i = 0; i < edges; i++)
+            {
+                int source = scan.I32(), destination = scan.I32();
+                Index(source, processes); Index(destination, processes);
+                int pair = source * 128 + destination;
+                if (source == destination || pair <= previous) throw Invalid("Noncanonical process relation.");
+                previous = pair;
+            }
+        }
         var trusted = PortableTypedOpcodeCatalog.LinkBinding;
         if (scan.I32() != trusted.Length || !scan.Take(trusted.Length).SequenceEqual(trusted))
             throw Invalid("Typed extension binding differs from trusted link.");
@@ -240,6 +267,8 @@ internal static class PortableTypedRawVerifier
         cells -= depth;
         return (primitive, depth);
     }
+
+    private static bool Letter(byte ch) => ch is >= (byte)'A' and <= (byte)'Z' or >= (byte)'a' and <= (byte)'z';
 
     private static void Index(int index, int count)
     {

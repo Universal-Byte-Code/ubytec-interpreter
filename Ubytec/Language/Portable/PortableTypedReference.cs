@@ -384,6 +384,8 @@ internal static class PortableTypedReference
                     throw new InvalidDataException("Duplicate typed residence or session extent limit.");
                 byte[] snapshot = image.ToArray();
                 var plan = PortableTypedBinary.DecodeModule(snapshot);
+                if (plan.Topology is not null)
+                    throw new InvalidDataException("Closed process topology requires its batch executor.");
                 var dependencies = (plan.Imports ?? []).Select(i => i.Module)
                     .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
                 string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot));

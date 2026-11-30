@@ -43,9 +43,65 @@ public sealed class PortableTypedProcessSourceTests
         var sent = Assert.Single(run.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend));
         var received = Assert.Single(run.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive));
         Assert.Contains(sent.Id, received.Effect!.Dependencies);
-        var serial = PortableTypedProcessSource.Run(batch);
+        var decoded = PortableTypedBinary.DecodeModule(batch.Image);
+        Assert.Equal(batch.Plan.Topology!.Processes.ToArray(), decoded.Topology!.Processes.ToArray());
+        Assert.Equal(batch.Pipes.ToArray(), decoded.Topology.Pipes.ToArray());
+        var payload = PortableTypedBinary.EncodePayload(decoded);
+        Assert.Equal(payload, PortableTypedBinary.EncodePayload(PortableTypedBinary.DecodePayload(payload)));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunModule(batch.Image));
+        Assert.Throws<InvalidDataException>(() => PortableTypedModuleLinker.Link([new("batch", batch.Image)], "batch"));
+        using var session = new PortableTypedReference.Session(temporalExecution: true);
+        Assert.Throws<InvalidDataException>(() => session.Load("batch", batch.Image));
+        var serial = PortableTypedTemporal.RunProcessModule(batch.Image);
         using var serialSnapshot = serial.Snapshot;
         Assert.Equal(snapshot.Trace.ToArray(), serialSnapshot.Trace.ToArray());
+    }
+
+    [Fact]
+    public void BinaryTopologyIsVerifiedIndependentlyOfSource()
+    {
+        var batch = PortableTypedProcessSource.Compile(Source);
+        var plan = PortableTypedBinary.DecodeModule(batch.Image);
+        var topology = plan.Topology!;
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
+        {
+            Topology = topology with { Pipes = [new(1, 0)] }
+        }));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
+        {
+            Topology = topology with { Processes = [topology.Processes[0], topology.Processes[0]] }
+        }));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with { Entry = batch.Entries[0] }));
+        // Locate the topology immediately before the final link binding.
+        byte[] payload = PortableTypedBinary.EncodePayload(plan);
+        int edge = payload.Length - PortableTypedOpcodeCatalog.LinkBinding.Length - 4 - 8;
+        var invalid = (byte[])payload.Clone();
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(invalid.AsSpan(edge), 2);
+        Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalid));
+        var reversed = (byte[])payload.Clone();
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(reversed.AsSpan(edge), 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(reversed.AsSpan(edge + 4), 0);
+        PortableTypedRawVerifier.Verify(reversed);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(reversed));
+    }
+
+    [Fact]
+    public void CliCompilesAndRunsWithoutSourceOrExternalTopology()
+    {
+        string directory = Path.Combine(Path.GetTempPath(), "ubytec-process-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(directory);
+        try
+        {
+            string source = Path.Combine(directory, "batch.ubc"), image = Path.Combine(directory, "batch.ubcm");
+            File.WriteAllText(source, Source);
+            Assert.Equal(0, CommandLineDriver.Run(["--compile-processes", source, "-o", image]));
+            File.Delete(source);
+            Assert.Equal(0, CommandLineDriver.Run(["--verify-module", image]));
+            Assert.Equal(1, CommandLineDriver.Run(["--run-typed", image]));
+            Assert.Equal(0, CommandLineDriver.Run(["--run-processes", image, "--parallel"]));
+            Assert.Equal(PortableTypedProcessSource.Compile(Source).Image, File.ReadAllBytes(image));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
     }
 
     [Fact]

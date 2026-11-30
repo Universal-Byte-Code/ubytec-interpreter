@@ -10,11 +10,12 @@ namespace Ubytec.Language.Portable;
 // Explicit critical candidate profile. The section is a closed executable,
 // not an extension to the untyped indexed instruction stream.
 internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<PortableTypedFunction> Functions,
-    IReadOnlyList<PortableTypedImport>? Imports = null, IReadOnlyList<PortableTypedExport>? Exports = null);
+    IReadOnlyList<PortableTypedImport>? Imports = null, IReadOnlyList<PortableTypedExport>? Exports = null,
+    PortableTypedProcessTopology? Topology = null);
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 11;
+    internal const uint Version = 12;
     internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
@@ -39,6 +40,8 @@ internal static class PortableTypedBinary
     internal static PortableTypedExecutionResult RunModule(ReadOnlySpan<byte> bytes, int fuel = 100_000)
     {
         var plan = DecodeModule(bytes);
+        if (plan.Topology is not null)
+            throw new InvalidDataException("Typed process topology requires temporal batch execution.");
         if (plan.Entry == NoEntry)
             throw new InvalidDataException("Typed library has no execution entry.");
         if (plan.Imports is { Count: > 0 })
@@ -54,6 +57,7 @@ internal static class PortableTypedBinary
             throw new InvalidDataException("Typed entry must be a scalar/void zero-argument function.");
         var assumptions = PortableTypedModuleLinker.ValidateContracts(plan);
         _ = PortableDesignationProvenance.InferModule(plan.Functions, importAssumptions: assumptions);
+        PortableTypedProcessTopology.Verify(plan);
     }
 
     internal static byte[] EncodePayload(PortableTypedBinaryPlan plan)
@@ -167,6 +171,24 @@ internal static class PortableTypedBinary
             writer.Write(export.Function);
             Check();
         }
+        // Zero process count denotes a conventional module. A topology
+        // is an executable closed batch and its order determines peer slots.
+        writer.Write(plan.Topology?.Processes.Count ?? 0);
+        if (plan.Topology is { } topology)
+        {
+            foreach (var process in topology.Processes)
+            {
+                Name(process.Name);
+                writer.Write(process.Function);
+            }
+            var edges = topology.Pipes.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray();
+            writer.Write(edges.Length);
+            foreach (var edge in edges)
+            {
+                writer.Write(edge.Source);
+                writer.Write(edge.Destination);
+            }
+        }
         writer.Write(PortableTypedOpcodeCatalog.LinkBinding.Length);
         writer.Write(PortableTypedOpcodeCatalog.LinkBinding);
         Check();
@@ -274,11 +296,30 @@ internal static class PortableTypedBinary
                 throw new InvalidDataException("Noncanonical typed export order.");
             exports[i] = new(symbol, read.I32());
         }
+        int processes = read.Count(128, 9);
+        PortableTypedProcessTopology? topology = null;
+        if (processes != 0)
+        {
+            var roots = new PortableTypedProcessEntry[processes];
+            for (int i = 0; i < roots.Length; i++) roots[i] = new(read.Name(), read.I32());
+            var edges = new PortableTypedPipeGrant[read.Count(1024, 8)];
+            int previous = -1;
+            for (int i = 0; i < edges.Length; i++)
+            {
+                int source = read.I32(), destination = read.I32();
+                if ((uint)source >= (uint)processes || (uint)destination >= (uint)processes ||
+                    source == destination || source * 128 + destination <= previous)
+                    throw new InvalidDataException("Noncanonical process relation.");
+                previous = source * 128 + destination;
+                edges[i] = new(source, destination);
+            }
+            topology = new(Array.AsReadOnly(roots), Array.AsReadOnly(edges));
+        }
         read.RequireLinkBinding();
         if (!read.End) throw new InvalidDataException("Trailing typed executable payload.");
         if (usedTypes.Any(used => !used)) throw new InvalidDataException("Unused typed type table entry.");
         var plan = new PortableTypedBinaryPlan(entry, Array.AsReadOnly(functions),
-            Array.AsReadOnly(imports), Array.AsReadOnly(exports));
+            Array.AsReadOnly(imports), Array.AsReadOnly(exports), topology);
         Verify(plan);
         return plan;
     }

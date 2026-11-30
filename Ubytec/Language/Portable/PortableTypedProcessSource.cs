@@ -16,7 +16,7 @@ internal static class PortableTypedProcessSource
     internal sealed record Relation(string Left, Direction Operator, string Right);
     internal sealed record Topology(IReadOnlyList<Process> Processes, IReadOnlyList<Relation> Relations);
     internal sealed record Batch(Topology Source, PortableTypedBinaryPlan Plan,
-        IReadOnlyList<int> Entries, IReadOnlyList<PortableTypedPipeGrant> Pipes);
+        IReadOnlyList<int> Entries, IReadOnlyList<PortableTypedPipeGrant> Pipes, byte[] Image);
 
     private const string Name = @"[A-Za-z_][A-Za-z0-9_]{0,62}";
     // Process aliases must also fit the generated source signature names.
@@ -105,43 +105,23 @@ internal static class PortableTypedProcessSource
         if (plan.Imports is { Count: > 0 }) throw new InvalidDataException("Unexpected unresolved process imports.");
         var exports = plan.Exports!.ToDictionary(e => e.Symbol, e => e.Function, StringComparer.Ordinal);
         var entries = processes.Select(p => exports["process_" + p.Name]).ToArray();
-        foreach (int entry in entries)
-            if (plan.Functions[entry].ArgumentCount != 0 || plan.Functions[entry].Result.IsDesignation)
-                throw new InvalidDataException("Process root requires zero arguments and scalar or void result.");
-        // Verify that each root's transitive call graph uses only the
-        // directional edges declared for that process instance. A helper
-        // may be reused, but cannot smuggle another process's pipe access.
-        for (int root = 0; root < entries.Length; root++)
-        {
-            var visited = new HashSet<int>();
-            var pending = new Stack<int>();
-            pending.Push(entries[root]);
-            while (pending.TryPop(out int function))
-            {
-                if (!visited.Add(function)) continue;
-                foreach (var ins in plan.Functions[function].Code)
-                    switch (ins.Operation)
-                    {
-                        case Op.Call: pending.Push(ins.Argument); break;
-                        case Op.Send:
-                            if (!edges.Contains(new(root, ins.Argument)))
-                                throw new InvalidDataException("Process has no declared outgoing relation.");
-                            break;
-                        case Op.Receive:
-                            if (!edges.Contains(new(ins.Argument, root)))
-                                throw new InvalidDataException("Process has no declared incoming relation.");
-                            break;
-                    }
-            }
-        }
-        return new(new(processes.AsReadOnly(), relations.AsReadOnly()), plan, Array.AsReadOnly(entries),
+        var topology = new PortableTypedProcessTopology(
+            Array.AsReadOnly(processes.Select((p, i) => new PortableTypedProcessEntry(p.Name, entries[i])).ToArray()),
             Array.AsReadOnly(edges.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray()));
+        plan = plan with { Topology = topology };
+        // Preserve the compiler's semantic AST, replace only the admitted
+        // typed section. The topology is now part of the executable bytes.
+        var module = PortableModuleFormat.Decode(image);
+        byte[] ast = PortableBinaryCodec.Encode(new(module.MajorVersion, module.MinorVersion,
+            [module.GetRequiredSection(PortableModuleSectionKind.SemanticAst)], null));
+        byte[] binary = PortableTypedBinary.EncodeModule(ast, plan);
+        return new(new(processes.AsReadOnly(), relations.AsReadOnly()), plan, Array.AsReadOnly(entries),
+            topology.Pipes, binary);
     }
 
     // Explicit host admission. The declarations do not create external
     // endpoints or confer access to any pre-existing session.
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> Run(Batch batch,
         int fuel = 100_000, bool parallel = false) =>
-        PortableTypedTemporal.Run(batch.Plan.Functions, batch.Entries, fuel: fuel,
-            parallel: parallel, pipes: batch.Pipes);
+        PortableTypedTemporal.RunProcessModule(batch.Image, fuel: fuel, parallel: parallel);
 }

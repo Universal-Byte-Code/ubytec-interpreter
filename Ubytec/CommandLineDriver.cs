@@ -66,7 +66,7 @@ internal static class CommandLineDriver
         if (args.Length == 2 && string.Equals(args[0], "--verify-callable-local", StringComparison.Ordinal))
             return VerifyPortableModule(args[1], PortableExecutionProfile.CallableLocal);
 
-        if (args.Length > 0 && args[0] is "--compile-typed" or "--link-typed" or "--run-typed" or "--run-typed-modules")
+        if (args.Length > 0 && args[0] is "--compile-typed" or "--link-typed" or "--run-typed" or "--run-typed-modules" or "--compile-processes" or "--run-processes")
             return RunTypedCommand(args);
 
         if (NeedsHelp(args))
@@ -96,6 +96,41 @@ internal static class CommandLineDriver
         {
             switch (args[0])
             {
+                case "--compile-processes":
+                {
+                    if (args.Length != 4 || args[2] != "-o")
+                        throw new ArgumentException("Usage: --compile-processes source.ubc -o batch.ubcm");
+                    RequireDistinctTypedOutput(args[3], [args[1]]);
+                    var batch = PortableTypedProcessSource.Compile(File.ReadAllText(args[1]));
+                    File.WriteAllBytes(args[3], batch.Image);
+                    Console.WriteLine($"Typed process UBCM written to {Path.GetFullPath(args[3])}");
+                    return 0;
+                }
+                case "--run-processes":
+                {
+                    if (args.Length is not (2 or 3) || args.Length == 3 && args[2] != "--parallel")
+                        throw new ArgumentException("Usage: --run-processes batch.ubcm [--parallel]");
+                    byte[] image = File.ReadAllBytes(args[1]);
+                    var plan = PortableTypedBinary.DecodeModule(image);
+                    var topology = plan.Topology ?? throw new InvalidDataException("Missing process topology.");
+                    var result = PortableTypedTemporal.RunProcessModule(image, parallel: args.Length == 3);
+                    using var snapshot = result.Snapshot;
+                    bool failed = false;
+                    for (int i = 0; i < result.Results.Count; i++)
+                    {
+                        var item = result.Results[i];
+                        string name = topology.Processes[i].Name;
+                        if (item.Fault is { } fault)
+                        {
+                            Console.Error.WriteLine($"{name}: {fault.Message}");
+                            failed = true;
+                        }
+                        else if (item.Value is { } value)
+                            Console.WriteLine($"{name}: {value.Bits.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+                        else Console.WriteLine($"{name}: void");
+                    }
+                    return failed ? 1 : 0;
+                }
                 case "--compile-typed":
                 {
                     if (args.Length is not (4 or 5 or 6) || args[2] != "-o")
@@ -579,7 +614,9 @@ internal static class CommandLineDriver
         Console.WriteLine("       ubytec --link-typed entryModule -o output.ubcm name=module.ubcm ...");
         Console.WriteLine("       ubytec --run-typed module.ubcm");
         Console.WriteLine("       ubytec --run-typed-modules entryModule name=module.ubcm ...");
-        Console.WriteLine("Typed commands use the managed serial reference profile, not native x64 or the temporal runtime.");
+        Console.WriteLine("       ubytec --compile-processes source.ubc -o batch.ubcm");
+        Console.WriteLine("       ubytec --run-processes batch.ubcm [--parallel]");
+        Console.WriteLine("Ordinary typed commands use the managed serial reference profile; process commands use the managed temporal runtime.");
         Console.WriteLine("       ubytec --verify-module <module.ubcm>");
         Console.WriteLine("       ubytec --verify-direct-only <module.ubcm>");
         Console.WriteLine("       ubytec --verify-callable-local <module.ubcm>");

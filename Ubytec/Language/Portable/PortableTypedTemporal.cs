@@ -50,6 +50,21 @@ internal static class PortableTypedTemporal
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium);
     }
 
+    internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(
+        ReadOnlySpan<byte> image, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096,
+        bool parallel = false)
+    {
+        byte[] snapshot = image.ToArray();
+        var plan = PortableTypedBinary.DecodeModule(snapshot);
+        var topology = plan.Topology ?? throw new InvalidDataException("Typed binary has no process topology.");
+        int[] roots = topology.Processes.Select(p => p.Function).ToArray();
+        int bound = EventBound(roots.Length, fuel, maxDepth);
+        using var coordinator = new PortableTemporalCoordinator(maxEvents: bound, maxContexts: roots.Length);
+        return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
+            closedDigest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot)),
+            pipes: topology.Pipes);
+    }
+
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunModules(
         IEnumerable<PortableLinkInput> modules, string entryModule, int contexts = 1,
         int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false)
