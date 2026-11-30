@@ -7,7 +7,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Independent structural preflight of typed section v8. Does not
+/// <summary>Independent structural preflight of typed section v9. Does not
 /// instantiate instructions, types, paths or normalized executable plans.
 /// Semantic admission still uses the shared typed flow/provenance verifier.
 /// </summary>
@@ -24,28 +24,35 @@ internal static class PortableTypedRawVerifier
     {
         if (bytes.Length > MaxBytes) throw Invalid("Typed payload size limit.");
         var scan = new Cursor(bytes);
-        if (scan.U32() != 8) throw Invalid("Unknown typed executable version.");
+        if (scan.U32() != 9) throw Invalid("Unknown typed executable version.");
         int entry = scan.I32();
         int functions = scan.Count(MaxInstructions, 22);
         if (functions == 0) throw Invalid("Empty typed module.");
         if (entry != -1) Index(entry, functions);
-        int typeCount = scan.Count(MaxTypes, 25);
+        int typeCount = scan.Count(MaxTypes, 10);
         if (typeCount == 0) throw Invalid("Empty typed type table.");
-        var table = scan.Take(typeCount * 25);
         Span<byte> used = stackalloc byte[(typeCount + 7) / 8];
         used.Clear();
-        for (int i = 0; i < typeCount; i++)
-        {
-            var type = table.Slice(i * 25, 25);
-            _ = TypeEntry(type);
-            if (i > 0 && table.Slice((i - 1) * 25, 25).SequenceCompareTo(type) >= 0)
-                throw Invalid("Typed type entries must be unique and sorted.");
-        }
+        Span<byte> primitives = stackalloc byte[typeCount];
+        Span<byte> depths = stackalloc byte[typeCount];
         int codeLeft = MaxInstructions, cellsLeft = MaxCells, edgesLeft = MaxCells;
         void Charge(ref int left, int amount)
         {
             if (amount > left) throw Invalid("Typed aggregate evidence limit.");
             left -= amount;
+        }
+        ReadOnlySpan<byte> previousType = default;
+        for (int i = 0; i < typeCount; i++)
+        {
+            int length = scan.Count(6 + 128 * 17, 1);
+            var encoded = scan.Take(length);
+            var type = TypeEntry(encoded);
+            if (i > 0 && previousType.SequenceCompareTo(encoded) >= 0)
+                throw Invalid("Typed type entries must be unique and sorted.");
+            previousType = encoded;
+            primitives[i] = (byte)type.Primitive;
+            depths[i] = (byte)type.Depth;
+            Charge(ref cellsLeft, type.Depth + 1);
         }
         for (int f = 0; f < functions; f++)
         {
@@ -54,9 +61,9 @@ internal static class PortableTypedRawVerifier
             if (args < 0 || args > bindings || f == entry && args != 0)
                 throw Invalid("Invalid typed argument count.");
             Charge(ref cellsLeft, bindings + 1);
-            var result = TypeReference(ref scan, table, used, true, ref cellsLeft);
+            var result = TypeReference(ref scan, primitives, depths, used, true, ref cellsLeft);
             if (f == entry && result.Depth != 0) throw Invalid("Invalid typed entry result.");
-            for (int b = 0; b < bindings; b++) _ = TypeReference(ref scan, table, used, false, ref cellsLeft);
+            for (int b = 0; b < bindings; b++) _ = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
             int length = scan.Count(codeLeft, 1);
             if (length == 0) throw Invalid("Empty typed function.");
             codeLeft -= length;
@@ -69,7 +76,7 @@ internal static class PortableTypedRawVerifier
                     case Op.Return: case Op.Trap: case Op.Power:
                         break;
                     case Op.Push:
-                        var type = TypeReference(ref scan, table, used, false, ref cellsLeft);
+                        var type = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
                         if (type.Depth != 0) throw Invalid("Invalid typed literal type.");
                         _ = scan.Take(8);
                         break;
@@ -188,31 +195,44 @@ internal static class PortableTypedRawVerifier
             if ((used[i / 8] & (1 << (i % 8))) == 0) throw Invalid("Unused typed type table entry.");
     }
 
+    // Independent structural scan: no semantic domain objects are allocated.
     private static (PrimitiveType Primitive, int Depth) TypeEntry(ReadOnlySpan<byte> t)
     {
-        var primitive = (PrimitiveType)t[0];
-        uint modifiers = BinaryPrimitives.ReadUInt32LittleEndian(t[1..]);
-        uint depth = BinaryPrimitives.ReadUInt32LittleEndian(t[17..]);
-        if (depth > 128 ||
-            BinaryPrimitives.ReadUInt64LittleEndian(t[5..]) != 1 ||
-            BinaryPrimitives.ReadUInt32LittleEndian(t[13..]) != uint.MaxValue ||
-            BinaryPrimitives.ReadUInt32LittleEndian(t[21..]) != 0 ||
-            !PortableCallableTable.IsScalarSignatureType(primitive, modifiers, 1, depth == 0))
+        int depth = 0;
+        while (!t.IsEmpty && t[0] != 0)
+        {
+            if (++depth > 128) throw Invalid("Portable designation depth limit.");
+            byte tag = t[0];
+            t = t[1..];
+            if (tag == 1) continue;
+            if (tag != 2 || t.Length < 16) throw Invalid("Invalid portable designation layer.");
+            bool nonzero = false;
+            foreach (byte value in t[..16]) nonzero |= value != 0;
+            if (!nonzero) throw Invalid("Empty common-medium binder.");
+            t = t[16..];
+        }
+        if (t.Length != 6 || t[0] != 0)
+            throw Invalid("Invalid terminal typed entity entry.");
+        var primitive = (PrimitiveType)t[1];
+        uint modifiers = BinaryPrimitives.ReadUInt32LittleEndian(t[2..]);
+        if (!PortableCallableTable.IsScalarSignatureType(primitive, modifiers, 1, depth == 0))
             throw Invalid("Invalid typed entity entry.");
-        return (primitive, (int)depth);
+        return (primitive, depth);
     }
 
     private static (PrimitiveType Primitive, int Depth) TypeReference(ref Cursor scan,
-        ReadOnlySpan<byte> table, scoped Span<byte> used, bool allowVoid, ref int cells)
+        scoped ReadOnlySpan<byte> primitives, scoped ReadOnlySpan<byte> depths,
+        scoped Span<byte> used, bool allowVoid, ref int cells)
     {
         int index = scan.I32();
-        Index(index, table.Length / 25);
+        Index(index, primitives.Length);
         used[index / 8] |= (byte)(1 << (index % 8));
-        var type = TypeEntry(table.Slice(index * 25, 25));
-        if (!allowVoid && type.Primitive == PrimitiveType.Void || type.Depth > cells)
+        var primitive = (PrimitiveType)primitives[index];
+        int depth = depths[index];
+        if (!allowVoid && primitive == PrimitiveType.Void || depth > cells)
             throw Invalid("Invalid typed type reference.");
-        cells -= type.Depth;
-        return type;
+        cells -= depth;
+        return (primitive, depth);
     }
 
     private static void Index(int index, int count)

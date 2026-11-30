@@ -39,6 +39,12 @@ internal static class PortableTypedFlow
             function.Bindings.Count > MaxEvidenceCells ||
             function.Code.Count is < 1 or > MaxInstructions)
             throw new InvalidDataException("Invalid typed function extent.");
+        // The wire codec can represent domain-indexed types, but the
+        // current execution representation has no common-medium designation
+        // operands, resolution authority or lifetime admission.
+        if (function.Result.HasCommonDomains || function.Bindings.Any(b => b.HasCommonDomains) ||
+            function.Code.Any(i => i.LiteralType?.HasCommonDomains == true))
+            throw new InvalidDataException("Common-medium designation execution is not admitted.");
         var bindings = function.Bindings.Select(x => x.ToEntityType()).ToArray();
         EntityType? result = Result(function.Result);
         var states = new Dictionary<int, IReadOnlyList<EntityType>>();

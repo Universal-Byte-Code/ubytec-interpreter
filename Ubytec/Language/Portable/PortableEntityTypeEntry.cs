@@ -4,31 +4,55 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Candidate scalar/designation type entry for a future explicitly
-/// reference-capable portable profile. Identical 25-byte layout to the current
-/// indexed type entry, with the first four reserved bytes carrying the exact
-/// outer designation depth and the remaining four reserved bytes zero.
-/// This codec does NOT admit such entries into existing executable profiles.
-/// A designation describes a semantic operand, not an address or storage width.
-/// </summary>
+/// <summary>Canonical recursive scalar/designation type descriptor.
+/// Outer layers precede their content: contextual tag 1, common-medium
+/// tag 2 followed by a nominal binder in RFC byte order, and terminal
+/// tag 0 followed by primitive and declaration modifiers. A binder is
+/// not a runtime medium instance, location, or authority.</summary>
 internal sealed record PortableEntityTypeEntry
 {
-    internal const int EncodedSize = 25;
+    internal const int MinEncodedSize = 6;
     internal const int MaxDesignationDepth = 128;
+    internal const int MaxEncodedSize = MinEncodedSize + MaxDesignationDepth * 17;
+    internal sealed record Layer(EntityDomain Domain, Layer? Inner);
     internal PrimitiveType Primitive { get; }
     internal TypeModifiers Modifiers { get; }
+    internal Layer? Domains { get; }
     internal int DesignationDepth { get; }
-    internal bool IsDesignation => DesignationDepth != 0;
-    internal bool IsScalarCell => DesignationDepth == 0 && Primitive != PrimitiveType.Void;
+    internal bool HasCommonDomains { get; }
+    internal bool IsDesignation => Domains is not null;
+    internal bool IsScalarCell => !IsDesignation && Primitive != PrimitiveType.Void;
 
     internal PortableEntityTypeEntry(PrimitiveType primitive, TypeModifiers modifiers, int designationDepth)
+        : this(primitive, modifiers, ContextualLayers(designationDepth)) { }
+
+    internal PortableEntityTypeEntry(PrimitiveType primitive, TypeModifiers modifiers, Layer? domains)
     {
-        if (designationDepth is < 0 or > MaxDesignationDepth ||
-            !PortableCallableTable.IsScalarSignatureType(primitive, (uint)modifiers, 1, result: designationDepth == 0))
+        int depth = 0;
+        bool common = false;
+        for (var layer = domains; layer is not null; layer = layer.Inner)
+        {
+            if (++depth > MaxDesignationDepth ||
+                layer.Domain is not (EntityDomain.Contextual or EntityDomain.CommonMedium))
+                throw new InvalidDataException("Invalid portable designation domain layers.");
+            common |= layer.Domain is EntityDomain.CommonMedium;
+        }
+        if (!PortableCallableTable.IsScalarSignatureType(primitive, (uint)modifiers, 1, result: depth == 0))
             throw new InvalidDataException("Unsupported portable entity type.");
         Primitive = primitive;
         Modifiers = modifiers;
-        DesignationDepth = designationDepth;
+        Domains = domains;
+        DesignationDepth = depth;
+        HasCommonDomains = common;
+    }
+
+    private static Layer? ContextualLayers(int depth)
+    {
+        if (depth is < 0 or > MaxDesignationDepth)
+            throw new InvalidDataException("Portable designation depth exceeds limit.");
+        Layer? result = null;
+        for (int i = 0; i < depth; i++) result = new(EntityDomain.Local, result);
+        return result;
     }
 
     internal static PortableEntityTypeEntry FromDeclared(UType type)
@@ -38,48 +62,85 @@ internal sealed record PortableEntityTypeEntry
         return new(type.Type, type.Modifiers, type.DesignationDepth);
     }
 
-    internal UType ToDeclared() => new(Primitive, Modifiers, designationDepth: DesignationDepth);
-    internal EntityType ToEntityType() => Primitive == PrimitiveType.Void
-        ? throw new InvalidDataException("Void is a result contract, not an operand type.")
-        : EntityType.FromDeclared(ToDeclared());
+    // The source declaration representation is contextual only. Do not
+    // silently erase a noncontextual domain by reducing it to depth.
+    internal UType ToDeclared() => HasCommonDomains
+        ? throw new InvalidDataException("Source declaration cannot express common-medium domains.")
+        : new(Primitive, Modifiers, designationDepth: DesignationDepth);
 
-    // Declaration modifiers do not affect identity of the designated content.
-    // They remain in the wire declaration so storage policy can enforce them.
-    internal PortableEntityTypeEntry Designate()
+    internal EntityType ToEntityType()
+    {
+        if (Primitive == PrimitiveType.Void)
+            throw new InvalidDataException("Void is a result contract, not an operand type.");
+        EntityType Build(Layer? layer) => layer is null
+            ? EntityType.FromDeclared(new UType(Primitive, Modifiers))
+            : new EntityType.Designation(Build(layer.Inner), layer.Domain);
+        return Build(Domains);
+    }
+
+    internal PortableEntityTypeEntry Designate(EntityDomain? domain = null)
     {
         if (Primitive == PrimitiveType.Void || DesignationDepth == MaxDesignationDepth)
             throw new InvalidDataException("Cannot designate this type.");
-        return new(Primitive, Modifiers, DesignationDepth + 1);
+        return new(Primitive, Modifiers, new Layer(domain ?? EntityDomain.Local, Domains));
     }
 
     internal PortableEntityTypeEntry Evaluate()
     {
-        if (!IsDesignation) throw new InvalidDataException("Evaluation requires a designation.");
-        return new(Primitive, Modifiers, DesignationDepth - 1);
+        if (Domains is null) throw new InvalidDataException("Evaluation requires a designation.");
+        return new(Primitive, Modifiers, Domains.Inner);
     }
 
     internal byte[] Encode()
     {
-        var data = new byte[EncodedSize];
-        data[0] = (byte)Primitive;
-        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(1), (uint)Modifiers);
-        BinaryPrimitives.WriteUInt64LittleEndian(data.AsSpan(5), 1);
-        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(13), uint.MaxValue);
-        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(17), (uint)DesignationDepth);
+        int size = MinEncodedSize;
+        for (var layer = Domains; layer is not null; layer = layer.Inner)
+            size += layer.Domain is EntityDomain.CommonMedium ? 17 : 1;
+        var data = new byte[size];
+        int offset = 0;
+        for (var layer = Domains; layer is not null; layer = layer.Inner)
+        {
+            if (layer.Domain is EntityDomain.CommonMedium common)
+            {
+                data[offset++] = 2;
+                if (!common.Binder.TryWriteBytes(data.AsSpan(offset, 16), bigEndian: true, out int written) || written != 16)
+                    throw new InvalidDataException("Cannot encode common-medium binder.");
+                offset += 16;
+            }
+            else data[offset++] = 1;
+        }
+        data[offset++] = 0;
+        data[offset++] = (byte)Primitive;
+        BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(offset), (uint)Modifiers);
         return data;
     }
 
     internal static PortableEntityTypeEntry Decode(ReadOnlySpan<byte> data)
     {
-        if (data.Length != EncodedSize ||
-            BinaryPrimitives.ReadUInt64LittleEndian(data[5..]) != 1 ||
-            BinaryPrimitives.ReadUInt32LittleEndian(data[13..]) != uint.MaxValue ||
-            BinaryPrimitives.ReadUInt32LittleEndian(data[21..]) != 0)
-            throw new InvalidDataException("Noncanonical portable entity type entry.");
-        uint depth = BinaryPrimitives.ReadUInt32LittleEndian(data[17..]);
-        if (depth > MaxDesignationDepth)
-            throw new InvalidDataException("Portable designation depth exceeds limit.");
-        return new((PrimitiveType)data[0],
-            (TypeModifiers)BinaryPrimitives.ReadUInt32LittleEndian(data[1..]), (int)depth);
+        if (data.Length is < MinEncodedSize or > MaxEncodedSize)
+            throw new InvalidDataException("Invalid portable entity type extent.");
+        var domains = new List<EntityDomain>();
+        while (!data.IsEmpty && data[0] != 0)
+        {
+            if (domains.Count >= MaxDesignationDepth)
+                throw new InvalidDataException("Portable designation depth exceeds limit.");
+            byte tag = data[0];
+            data = data[1..];
+            if (tag == 1) domains.Add(EntityDomain.Local);
+            else if (tag == 2 && data.Length >= 16)
+            {
+                var binder = new Guid(data[..16], bigEndian: true);
+                if (binder == Guid.Empty) throw new InvalidDataException("Empty common-medium binder.");
+                domains.Add(new EntityDomain.CommonMedium(binder));
+                data = data[16..];
+            }
+            else throw new InvalidDataException("Unknown or truncated portable designation layer.");
+        }
+        if (data.Length != MinEncodedSize || data[0] != 0)
+            throw new InvalidDataException("Invalid terminal portable entity type.");
+        Layer? layers = null;
+        for (int i = domains.Count - 1; i >= 0; i--) layers = new(domains[i], layers);
+        return new((PrimitiveType)data[1],
+            (TypeModifiers)BinaryPrimitives.ReadUInt32LittleEndian(data[2..]), layers);
     }
 }

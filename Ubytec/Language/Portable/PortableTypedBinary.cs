@@ -14,7 +14,7 @@ internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<Portable
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 8;
+    internal const uint Version = 9;
     internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
@@ -76,7 +76,13 @@ internal static class PortableTypedBinary
         writer.Write(Version);
         writer.Write(plan.Entry);
         writer.Write(plan.Functions.Count);
-        writer.Write(IndexedExecutableFormat.EncodeTypeTable(entries.Select(x => x.Bytes).ToArray()));
+        writer.Write(entries.Length);
+        foreach (var item in entries)
+        {
+            writer.Write(item.Bytes.Length);
+            writer.Write(item.Bytes);
+            Check();
+        }
         foreach (var f in plan.Functions)
         {
             writer.Write(f.ArgumentCount);
@@ -182,7 +188,7 @@ internal static class PortableTypedBinary
         int entry = read.I32();
         int count = read.Count(Max, 22);
         if (count == 0) throw new InvalidDataException("Empty typed executable.");
-        var table = new PortableEntityTypeEntry[read.Count(PortableTypedRawVerifier.MaxTypes, PortableEntityTypeEntry.EncodedSize)];
+        var table = new PortableEntityTypeEntry[read.Count(PortableTypedRawVerifier.MaxTypes, 4 + PortableEntityTypeEntry.MinEncodedSize)];
         for (int i = 0; i < table.Length; i++) table[i] = read.Type();
         var usedTypes = new bool[table.Length];
         var functions = new PortableTypedFunction[count];
@@ -336,7 +342,8 @@ internal static class PortableTypedBinary
         internal int I32() => BinaryPrimitives.ReadInt32LittleEndian(Take(4));
         internal uint U32() => BinaryPrimitives.ReadUInt32LittleEndian(Take(4));
         internal ulong U64() => BinaryPrimitives.ReadUInt64LittleEndian(Take(8));
-        internal PortableEntityTypeEntry Type() => PortableEntityTypeEntry.Decode(Take(PortableEntityTypeEntry.EncodedSize));
+        internal PortableEntityTypeEntry Type() =>
+            PortableEntityTypeEntry.Decode(Take(Count(PortableEntityTypeEntry.MaxEncodedSize, 1)));
         internal PortableEntityTypeEntry TypeIndex(PortableEntityTypeEntry[] table, bool[] used)
         {
             int index = I32();

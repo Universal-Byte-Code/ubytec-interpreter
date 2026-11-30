@@ -1,4 +1,6 @@
+using System.Buffers.Binary;
 using Ubytec.Language.Operations;
+using Ubytec.Language.Syntax.TypeSystem;
 using Ubytec.Language.Portable;
 using Xunit;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
@@ -14,6 +16,15 @@ public sealed class PortableTypedBinaryTests
             [new(Op.Push, LiteralType: I(), LiteralBits: 42), new(Op.Initialize, 0),
              new(Op.Designate, 0), new(Op.Initialize, 1), new(Op.Designate, 1),
              new(Op.Evaluate), new(Op.Evaluate), new(Op.Return)])]);
+
+    private static int FunctionHeader(byte[] bytes)
+    {
+        int offset = 16;
+        int count = BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(12));
+        for (int i = 0; i < count; i++)
+            offset += 4 + BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(offset));
+        return offset;
+    }
 
     [Fact]
     public void PayloadRoundTripExecutesWithoutNumericDesignationEncoding()
@@ -43,18 +54,18 @@ public sealed class PortableTypedBinaryTests
     public void StructuralPreflightRejectsCorruptTypeAndInstructionIndex()
     {
         byte[] bytes = PortableTypedBinary.EncodePayload(Plan());
-        // Header 12, type count 4, two 25-byte entries, function header
-        // (argument/binding counts, result and two binding type indices, code count).
-        // First instruction tag at 90.
+        // Variable-width canonical entries; the first leaf starts after
+        // its length prefix. The function header still has six i32 fields.
+        int code = FunctionHeader(bytes) + 24;
         byte[] invalidType = (byte[])bytes.Clone();
-        invalidType[16 + 21] = 1;
+        invalidType[20] = 255;
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalidType));
         byte[] invalidTag = (byte[])bytes.Clone();
-        invalidTag[90] = 0xFE;
+        invalidTag[code] = 0xFE;
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalidTag));
         byte[] invalidIndex = (byte[])bytes.Clone();
         // PUSH is tag + 4 type-index bytes + 8 bits; INIT follows.
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(invalidIndex.AsSpan(106), int.MaxValue);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(invalidIndex.AsSpan(code + 16), int.MaxValue);
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalidIndex));
     }
 
@@ -63,18 +74,17 @@ public sealed class PortableTypedBinaryTests
     {
         byte[] bytes = PortableTypedBinary.EncodePayload(Plan());
         Assert.Equal(2, System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(12)));
-        var duplicate = (byte[])bytes.Clone();
-        duplicate.AsSpan(16, 25).CopyTo(duplicate.AsSpan(41, 25));
+        int second = 16 + 4 + BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(16));
+        int header = FunctionHeader(bytes);
+        byte[] duplicate = [.. bytes[..second], .. bytes[16..second], .. bytes[header..]];
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(duplicate));
-        var reversed = (byte[])bytes.Clone();
-        bytes.AsSpan(16, 25).CopyTo(reversed.AsSpan(41, 25));
-        bytes.AsSpan(41, 25).CopyTo(reversed.AsSpan(16, 25));
+        byte[] reversed = [.. bytes[..16], .. bytes[second..header], .. bytes[16..second], .. bytes[header..]];
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(reversed));
         var badIndex = (byte[])bytes.Clone();
-        System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(badIndex.AsSpan(74), 2);
+        BinaryPrimitives.WriteInt32LittleEndian(badIndex.AsSpan(header + 8), 2);
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(badIndex));
         var oldVersion = (byte[])bytes.Clone();
-        oldVersion[0] = 7;
+        oldVersion[0] = 8;
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(oldVersion));
     }
 
@@ -94,8 +104,9 @@ public sealed class PortableTypedBinaryTests
     public void UsesCoreIdentitiesAndHostSelectedRelocatableExtension()
     {
         byte[] bytes = PortableTypedBinary.EncodePayload(Plan());
-        Assert.Equal((byte)0x11, bytes[90]);
-        Assert.Equal(new byte[] { 0xFF, 0xF0, 2 }, bytes.AsSpan(103, 3).ToArray());
+        int code = FunctionHeader(bytes) + 24;
+        Assert.Equal((byte)0x11, bytes[code]);
+        Assert.Equal(new byte[] { 0xFF, 0xF0, 2 }, bytes.AsSpan(code + 13, 3).ToArray());
         Assert.Equal(new byte[] { 0x50 }, PortableTypedOpcodeCatalog.Identity(Op.Evaluate).Encode());
         Assert.Equal(new byte[] { 0x20 }, PortableTypedOpcodeCatalog.Identity(Op.Scalar, 0x20).Encode());
         Assert.Equal(new byte[] { 0x13 }, PortableTypedOpcodeCatalog.Identity(Op.Stack, 0x13).Encode());
@@ -103,8 +114,31 @@ public sealed class PortableTypedBinaryTests
         forged[^1] ^= 1;
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(forged));
         var foreign = (byte[])bytes.Clone();
-        foreign[104] = 0xF2;
+        foreign[code + 14] = 0xF2;
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(foreign));
+    }
+
+    [Fact]
+    public void StructurallyValidCommonDomainDoesNotAdmitExecution()
+    {
+        byte[] bytes = PortableTypedBinary.EncodePayload(Plan());
+        int second = 16 + 4 + BinaryPrimitives.ReadInt32LittleEndian(bytes.AsSpan(16));
+        int header = FunctionHeader(bytes);
+        var shared = I().Designate(new EntityDomain.CommonMedium(Guid.Parse("00112233-4455-6677-8899-aabbccddeeff")));
+        byte[] encoded = shared.Encode();
+        byte[] length = new byte[4];
+        BinaryPrimitives.WriteInt32LittleEndian(length, encoded.Length);
+        // Keep the indices and canonical ordering; replace contextual type
+        // with a structurally valid but not executable common-medium type.
+        byte[] candidate = [.. bytes[..second], .. length, .. encoded, .. bytes[header..]];
+        PortableTypedRawVerifier.Verify(candidate);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(candidate));
+        var function = Plan().Functions[0] with { Bindings = [I(), shared] };
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(new(0, [function])));
+        Assert.Throws<InvalidDataException>(() => PortableTypedReference.Run([function]));
+        // Nominal binder must not be empty even in structural preflight.
+        Array.Clear(candidate, second + 5, 16);
+        Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(candidate));
     }
 
     [Fact]
