@@ -23,7 +23,8 @@ internal sealed class PortableAggregateContract
     }
 
     private sealed record Node(PrimitiveType? Scalar, int Leaves, Node? Element = null,
-        int Length = 0, (string Name, Node Type)[]? Fields = null);
+        int Length = 0, (string Name, Node Type)[]? Fields = null,
+        int DescriptorStart = 0, int DescriptorLength = 0);
     private readonly Node root;
     private readonly byte[] descriptor;
     internal const int MaxDescriptorBytes = 4 * 1024 * 1024;
@@ -92,6 +93,12 @@ internal sealed class PortableAggregateContract
         {
             if (depth > MaxDepth || --nodes < 0)
                 throw Invalid("Aggregate descriptor complexity limit.");
+            int start = checked((int)wire.Length);
+            Node Finish(Node node) => node with
+            {
+                DescriptorStart = start,
+                DescriptorLength = checked((int)wire.Length - start)
+            };
             if (current.Type.DesignationDepth != 0 ||
                 (current.Type.Modifiers & (TypeModifiers.Nullable | TypeModifiers.NullableArray | TypeModifiers.NullableItems)) != 0)
                 throw Invalid("Reference-bearing or nullable aggregate content is not admitted.");
@@ -103,7 +110,7 @@ internal sealed class PortableAggregateContract
                 var child = Build(element, depth + 1);
                 long total = (long)child.Leaves * (long)count;
                 if (total > MaxLeaves) throw Invalid("Aggregate content cell limit.");
-                return new(null, (int)total, child, (int)count);
+                return Finish(new(null, (int)total, child, (int)count));
             }
             if (current.Type.Type == PrimitiveType.CustomType)
             {
@@ -130,13 +137,13 @@ internal sealed class PortableAggregateContract
                     if (leaves > MaxLeaves) throw Invalid("Aggregate content cell limit.");
                     fields[i] = (member.Name, child);
                 }
-                return new(null, leaves, Fields: fields);
+                return Finish(new(null, leaves, Fields: fields));
             }
             var scalar = current.Type.Type;
             if (!PortableCallableTable.IsScalarSignatureType(scalar, 0, 1, false))
                 throw Invalid("Unsupported aggregate scalar leaf.");
             Int(0); Int((byte)scalar);
-            return new(scalar, 1);
+            return Finish(new(scalar, 1));
         }
         var root = Build(layout, 0);
         if (root.Scalar.HasValue) throw Invalid("Aggregate contract requires an array or nominal aggregate.");
@@ -255,25 +262,89 @@ internal sealed class PortableAggregateContract
         return new(primitive, BinaryPrimitives.ReadInt64LittleEndian(bytes[(index * 8)..]));
     }
 
-    internal (int Offset, PrimitiveType Primitive) Locate(IReadOnlyList<Step> path)
+    // Each selection is bound to the exact original contract and a
+    // canonical logical path, not merely a flattened storage interval.
+    // In particular a one-field wrapper and its child may have identical
+    // storage extents while denoting distinct individuals.
+    internal sealed class Selection
+    {
+        private readonly PortableAggregateContract parent;
+        private readonly IReadOnlyList<Step> steps;
+        private Selection(PortableAggregateContract parent, IReadOnlyList<Step> steps,
+            string path, int offset, Node node)
+        {
+            this.parent = parent;
+            this.steps = steps;
+            Path = path;
+            Offset = offset;
+            CellCount = node.Leaves;
+            Primitive = node.Scalar;
+            if (node.Scalar is null)
+                Contract = new(Rebase(node, node.DescriptorStart),
+                    parent.descriptor.AsSpan(node.DescriptorStart, node.DescriptorLength).ToArray());
+        }
+
+        internal string ParentFingerprint => parent.Fingerprint;
+        internal string Path { get; }
+        internal int Offset { get; }
+        internal int CellCount { get; }
+        internal PrimitiveType? Primitive { get; }
+        internal PortableAggregateContract? Contract { get; }
+
+        internal static Selection Bind(PortableAggregateContract parent, IReadOnlyList<Step> path)
+        {
+            var owned = Array.AsReadOnly(path.Take(MaxDepth + 1).ToArray());
+            var (offset, node, key) = parent.LocateNode(owned);
+            return new(parent, owned, key, offset, node);
+        }
+
+        // This is a containment predicate, not an authority grant. A loan
+        // adapter must additionally match the live parent individual.
+        internal bool Contains(Selection other) =>
+            ParentFingerprint == other.ParentFingerprint &&
+            other.Path.StartsWith(Path, StringComparison.Ordinal) &&
+            other.Offset >= Offset && other.Offset + other.CellCount <= Offset + CellCount;
+
+        internal Selection Descend(IReadOnlyList<Step> suffix)
+        {
+            if (suffix.Count == 0 || suffix.Count > MaxDepth - steps.Count || Contract is null)
+                throw Invalid("Invalid aggregate descendant path.");
+            return Bind(parent, steps.Concat(suffix).ToArray());
+        }
+    }
+
+    private static Node Rebase(Node node, int origin) => node with
+    {
+        DescriptorStart = node.DescriptorStart - origin,
+        Element = node.Element is { } element ? Rebase(element, origin) : null,
+        Fields = node.Fields?.Select(f => (f.Name, Rebase(f.Type, origin))).ToArray()
+    };
+
+    internal Selection Select(IReadOnlyList<Step> path) => Selection.Bind(this, path);
+
+    private (int Offset, Node Node, string Path) LocateNode(IReadOnlyList<Step> path)
     {
         if (path.Count is < 1 or > MaxDepth) throw Invalid("Invalid aggregate projection extent.");
         Node node = root;
         int offset = 0;
+        var key = new StringBuilder();
         foreach (var step in path)
         {
             switch (step)
             {
                 case Step.Index index when node.Element is { } child && (uint)index.Value < (uint)node.Length:
+                    key.Append('i').Append(index.Value.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('/');
                     offset += index.Value * child.Leaves;
                     node = child;
                     break;
                 case Step.Field field when node.Fields is { } fields:
                     bool found = false;
-                    foreach (var candidate in fields)
+                    for (int i = 0; i < fields.Length; i++)
                     {
+                        var candidate = fields[i];
                         if (StringComparer.Ordinal.Equals(candidate.Name, field.Name))
                         {
+                            key.Append('f').Append(i.ToString(System.Globalization.CultureInfo.InvariantCulture)).Append('/');
                             node = candidate.Type; found = true; break;
                         }
                         offset += candidate.Type.Leaves;
@@ -283,8 +354,46 @@ internal sealed class PortableAggregateContract
                 default: throw Invalid("Projection does not match the aggregate shape.");
             }
         }
+        return (offset, node, key.ToString());
+    }
+
+    internal (int Offset, PrimitiveType Primitive) Locate(IReadOnlyList<Step> path)
+    {
+        var (offset, node, _) = LocateNode(path);
         return node.Scalar is PrimitiveType primitive ? (offset, primitive)
             : throw Invalid("Scalar projection required.");
+    }
+
+    private PortableAggregateContract RequireSubtree(Selection selection)
+    {
+        if (selection.ParentFingerprint != Fingerprint || selection.Contract is not { } child ||
+            selection.Offset < 0 || selection.CellCount > CellCount - selection.Offset ||
+            child.CellCount != selection.CellCount)
+            throw Invalid("Selection does not identify a compound component of this contract.");
+        return child;
+    }
+
+    internal byte[] ReadSubtree(ReadOnlySpan<byte> bytes, Selection selection)
+    {
+        var child = RequireSubtree(selection);
+        Validate(bytes);
+        byte[] result = bytes.Slice(selection.Offset * sizeof(ulong), child.ByteCount).ToArray();
+        child.Validate(result);
+        return result;
+    }
+
+    internal byte[] ReplaceSubtree(ReadOnlySpan<byte> bytes, Selection selection,
+        PortableAggregateContract replacementContract, ReadOnlySpan<byte> replacement)
+    {
+        var child = RequireSubtree(selection);
+        if (child.Fingerprint != replacementContract.Fingerprint ||
+            !child.descriptor.AsSpan().SequenceEqual(replacementContract.descriptor))
+            throw Invalid("Compound replacement requires the exact selected contract.");
+        Validate(bytes);
+        child.Validate(replacement);
+        byte[] result = bytes.ToArray();
+        replacement.CopyTo(result.AsSpan(selection.Offset * sizeof(ulong), child.ByteCount));
+        return result;
     }
 
     internal byte[] Encode(IReadOnlyList<RuntimeCellValue> cells)

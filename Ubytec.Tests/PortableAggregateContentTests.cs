@@ -117,4 +117,88 @@ public sealed class PortableAggregateContentTests
         Assert.Throws<InvalidDataException>(() => contract.PathForLeaf(3));
         Assert.Throws<InvalidDataException>(() => { _ = contract.ArrayElementType; });
     }
+
+    [Fact]
+    public void CompoundSelectionPreservesExactSubcontractAndDoesNotMutateSiblings()
+    {
+        var parent = PortableAggregateContract.Bind(Layout(8), Catalog, Claims);
+        var child = PortableAggregateContract.Bind(
+            StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new(PrimitiveType.Int32), 1), 2),
+            Catalog, Claims);
+        var selection = parent.Select([new Step.Field("Numbers")]);
+        Assert.Equal(child.Fingerprint, selection.Contract!.Fingerprint);
+        Assert.Equal(child.EncodeDescriptor(), selection.Contract.EncodeDescriptor());
+        Assert.Equal(1, selection.Offset);
+        Assert.Equal(2, selection.CellCount);
+        var leaf = selection.Descend([new Step.Index(1)]);
+        Assert.Equal(2, leaf.Offset);
+        Assert.Equal(PrimitiveType.Int32, leaf.Primitive);
+        Assert.True(selection.Contains(leaf));
+        Assert.False(leaf.Contains(selection));
+        Assert.False(selection.Contains(parent.Select([new Step.Field("Flag")])));
+        var original = new PortableAggregateValue(parent,
+            [new(PrimitiveType.Bool, 1), new(PrimitiveType.Int32, 12), new(PrimitiveType.Int32, 42)]);
+        var snapshot = original.Read(selection);
+        Assert.Equal(42L, snapshot.Read(1).Bits);
+        var updated = original.Replace(selection, snapshot.Replace(1, new(PrimitiveType.Int32, 99)));
+        Assert.Equal(42L, original.Read(2).Bits);
+        Assert.Equal(99L, updated.Read(2).Bits);
+        Assert.Equal(1L, updated.Read(0).Bits);
+        var wrong = PortableAggregateContract.Bind(
+            StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new(PrimitiveType.UInt32), 1), 2),
+            Catalog, Claims);
+        Assert.Throws<InvalidDataException>(() => original.Replace(selection,
+            new(wrong, [new(PrimitiveType.UInt32, 12), new(PrimitiveType.UInt32, 42)])));
+        Assert.Throws<InvalidDataException>(() => original.Read(leaf));
+        var unrelated = PortableAggregateContract.Bind(Layout(8, true), Catalog, Claims);
+        Assert.False(selection.Contains(unrelated.Select([new Step.Field("Numbers")])));
+        Assert.Throws<InvalidDataException>(() => original.Read(unrelated.Select([new Step.Field("Numbers")])));
+    }
+
+    [Fact]
+    public void EqualStorageExtentDoesNotCollapseNestedIndividualPaths()
+    {
+        var module = Ubytec.Language.AST.SourceCompiler.ParseReferenceDeclarations("""
+            module (name:"subtree",version:"1",author:"Ubytec")
+            {
+                struct Root
+                {
+                    field t_Wrapper Left
+                    field t_Wrapper Right
+                }
+                struct Wrapper
+                {
+                    field t_Inner Value
+                }
+                struct Inner
+                {
+                    field t_int64 Number
+                }
+            }
+            """);
+        var environment = PortableSourceNominalContracts.Bind(module, "origin");
+        var root = environment.ByDeclaration[module.Structs[0].ID];
+        var left = root.Select([new Step.Field("Left")]);
+        var inner = left.Descend([new Step.Field("Value")]);
+        var leaf = inner.Descend([new Step.Field("Number")]);
+        var right = root.Select([new Step.Field("Right")]);
+        Assert.Equal(left.Offset, inner.Offset);
+        Assert.Equal(left.CellCount, inner.CellCount);
+        Assert.NotEqual(left.Path, inner.Path);
+        Assert.True(left.Contains(inner));
+        Assert.True(left.Contains(leaf));
+        Assert.False(inner.Contains(left));
+        Assert.False(left.Contains(right));
+        Assert.Equal(environment.ByDeclaration[module.Structs[2].ID].Fingerprint, inner.Contract!.Fingerprint);
+        // Rebase embedded descriptor coordinates when using a projected
+        // contract as a new independent ordinary value.
+        Assert.Equal(inner.Contract.Fingerprint,
+            left.Contract!.Select([new Step.Field("Value")]).Contract!.Fingerprint);
+        var value = new PortableAggregateValue(root, [new(PrimitiveType.Int64, 12), new(PrimitiveType.Int64, 42)]);
+        Assert.Equal(12L, value.Read(left).Read(left.Contract.Select([new Step.Field("Value")])).Read(0).Bits);
+        var changed = value.Replace(inner, new(inner.Contract, [new(PrimitiveType.Int64, 73)]));
+        Assert.Equal(73L, changed.Read(0).Bits);
+        Assert.Equal(42L, changed.Read(1).Bits);
+        Assert.Equal(12L, value.Read(0).Bits);
+    }
 }

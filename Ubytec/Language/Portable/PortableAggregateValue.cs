@@ -34,4 +34,13 @@ internal sealed class PortableAggregateValue
         new(contract, contract.Replace(content, contract.PathForLeaf(index), value));
 
     internal RuntimeCellValue Read(int index) => contract.ReadLeaf(content, index);
+
+    internal PortableAggregateValue Read(PortableAggregateContract.Selection selection)
+    {
+        var bytes = contract.ReadSubtree(content, selection);
+        return new(selection.Contract!, bytes);
+    }
+
+    internal PortableAggregateValue Replace(PortableAggregateContract.Selection selection, PortableAggregateValue replacement) =>
+        new(contract, contract.ReplaceSubtree(content, selection, replacement.contract, replacement.content));
 }
