@@ -115,6 +115,22 @@ public class PortableCodeObjectTests
                 [new PortableOperandFreeInstruction(Ubytec.Language.Operations.CoreOperations.TRAP.OP)] };
             byte[] directory = PortableBinaryCodec.Encode(decoded with { Executable = executable with { Functions = stubs } });
             Assert.Equal(expected, ConfidentialResidentImage.Rebuild(directory, slot, body, link, 1));
+            if (OperatingSystem.IsWindows() || OperatingSystem.IsLinux())
+            {
+                using var guarded = ConfidentialResidentImage.RebuildOwned(directory, slot, body, link, 1,
+                    ConfidentialPlaintextMemory.Guarded);
+                Assert.True(guarded.ReadOnlySpan.SequenceEqual(expected));
+                Assert.Throws<InvalidOperationException>(() => { _ = guarded.Span.Length; });
+                Assert.Throws<InvalidOperationException>(() => guarded.DetachManaged());
+                var privateFunction = PortableBinaryCodec.DecodeVerifiedResidentFunction(guarded.ReadOnlySpan,
+                    slot, stubs[(int)slot], redactLiterals: true);
+                Assert.Equal(fn.LocalTypeIndices.ToArray(), privateFunction.LocalTypeIndices.ToArray());
+                Assert.Equal(fn.Instructions.Select(x => x.OpCode), privateFunction.Instructions.Select(x => x.OpCode));
+                Assert.All(privateFunction.Instructions.OfType<PortablePushInstruction>(), x => Assert.Empty(x.Immediate));
+                Assert.All(privateFunction.Instructions.OfType<PortableVariableInstruction>(), x => Assert.Equal(0UL, x.InitialCell));
+                guarded.Dispose();
+                Assert.Throws<ObjectDisposedException>(() => { _ = guarded.ReadOnlySpan.Length; });
+            }
             Assert.Throws<InvalidDataException>(() => ConfidentialResidentImage.Rebuild(directory, slot, body[..^1], link, 1));
             Assert.Throws<InvalidDataException>(() => ConfidentialResidentImage.Rebuild(directory, slot, body, Target(), 1));
         }

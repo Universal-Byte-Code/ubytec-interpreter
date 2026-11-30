@@ -335,7 +335,7 @@ public static class ConfidentialEntityPartitioner
 
     // Called only by trusted lazy admission after the directory and package
     // have been authenticated. Return a fresh verifier image for one body.
-    internal static byte[] OpenResidentImage(ConfidentialPartitionSource package, byte[] directoryImage,
+    internal static ConfidentialPlaintextBuffer OpenResidentImage(ConfidentialPartitionSource package, byte[] directoryImage,
         uint slot, ExtensionOpcodeLink link, ConfidentialEntityOpenPolicy policy, uint directoryVersion,
         byte[] directoryDigest)
     {
@@ -346,7 +346,7 @@ public static class ConfidentialEntityPartitioner
             policy.Policy, slot, directoryDigest), policy);
         try
         {
-            return ConfidentialResidentImage.Rebuild(directoryImage, slot, obj.ReadOnlySpan, link, directoryVersion);
+            return ConfidentialResidentImage.RebuildOwned(directoryImage, slot, obj.ReadOnlySpan, link, directoryVersion, policy.PlaintextMemory);
         }
         finally { GC.KeepAlive(obj); }
     }

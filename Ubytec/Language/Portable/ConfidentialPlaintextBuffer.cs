@@ -23,8 +23,16 @@ internal sealed unsafe class ConfidentialPlaintextBuffer : IDisposable
     private bool disposed;
 
     internal ConfidentialPlaintextBuffer(int length, ConfidentialPlaintextMemory mode)
+        : this(length, mode, PortableConfidentialEnvelope.MaxPayloadBytes) { }
+
+    // A reconstructed PMF may include a directory and body, each independently
+    // bounded by the envelope limit. Keep that limit for decrypted envelopes.
+    internal static ConfidentialPlaintextBuffer CreateModuleImage(int length, ConfidentialPlaintextMemory mode) =>
+        new(length, mode, PortableModuleFormat.MaxModuleBytes);
+
+    private ConfidentialPlaintextBuffer(int length, ConfidentialPlaintextMemory mode, int maximumLength)
     {
-        if (length is < 1 or > PortableConfidentialEnvelope.MaxPayloadBytes)
+        if (length < 1 || length > maximumLength)
             throw new ArgumentOutOfRangeException(nameof(length));
         this.length = length;
         switch (mode)

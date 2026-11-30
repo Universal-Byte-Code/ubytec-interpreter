@@ -623,7 +623,7 @@ public static class PortableTemporalScalarReference
         int quantum, int maxEvents, int maxInstructions, bool parallel, int maxStackCells, int maxDepth,
         PortableExecutionProfile profile, Func<uint, uint, uint, bool>? allowCall,
         IReadOnlySet<uint>? lazySlots = null,
-        Func<uint, (byte[] Image, ConfidentialPlaintextMemory Memory)>? openResident = null,
+        Func<uint, (ConfidentialPlaintextBuffer Image, ConfidentialPlaintextMemory Memory)>? openResident = null,
         ConfidentialRevocationSchedule? revocations = null,
         Func<ulong, IReadOnlyList<(uint Slot, ConfidentialRevocationKind Kind)>>? externalRevocations = null,
         Func<int, uint, uint, uint, bool>? allowContextCall = null,
@@ -706,16 +706,22 @@ public static class PortableTemporalScalarReference
                 return NewFrame(live.Plan, arguments, live.Instance);
             }
             var opened = openResident!(index);
-            byte[] bodyImage = opened.Image;
+            using var bodyOwner = opened.Image;
             ConfidentialResidentInstructions? residentCode = null;
-            PortableExecutableModule? bodyModule = null;
+            PortableExecutableFunction? bodyFunction = null;
             bool transferred = false;
             try
             {
+                ReadOnlySpan<byte> bodyImage = bodyOwner.ReadOnlySpan;
                 var bodyEvidence = PortableBinaryVerifier.Admit(bodyImage, maxInstructions, profile);
                 var bodySites = bodyEvidence.Sites.Where(x => x.FunctionIndex == index).ToArray();
-                bodyModule = PortableBinaryCodec.Decode(bodyImage).Executable!;
-                if (opened.Memory != ConfidentialPlaintextMemory.Managed)
+                bool guarded = opened.Memory != ConfidentialPlaintextMemory.Managed;
+                bodyFunction = PortableBinaryCodec.DecodeVerifiedResidentFunction(bodyImage, index,
+                    module.Functions[(int)index], redactLiterals: guarded);
+                var restored = module.Functions.ToArray();
+                restored[(int)index] = bodyFunction;
+                var bodyModule = module with { Functions = restored };
+                if (guarded)
                     residentCode = new ConfidentialResidentInstructions(
                         PortableBinaryCodec.BorrowVerifiedFunctionCode(bodyImage, index), bodySites, opened.Memory);
                 var plan = BuildPlan(bodyModule, index, bodySites, maxStackCells, residentCode);
@@ -733,13 +739,11 @@ public static class PortableTemporalScalarReference
             {
                 // In guarded mode decoded PUSH arrays are temporary; in the
                 // managed mode the selected plan owns them until retirement.
-                if (bodyModule is not null)
-                    for (int i = 0; i < bodyModule.Functions.Count; i++)
-                        if (!transferred || residentCode is not null || (uint)i != index)
-                            foreach (var push in bodyModule.Functions[i].Instructions.OfType<PortablePushInstruction>())
-                                CryptographicOperations.ZeroMemory(push.Immediate);
+                if (bodyFunction is not null && (!transferred || residentCode is not null))
+                    foreach (var push in bodyFunction.Instructions.OfType<PortablePushInstruction>())
+                        CryptographicOperations.ZeroMemory(push.Immediate);
                 if (!transferred) residentCode?.Dispose();
-                CryptographicOperations.ZeroMemory(bodyImage);
+                GC.KeepAlive(bodyOwner);
             }
         }
         void ForgetPlan(Plan plan)

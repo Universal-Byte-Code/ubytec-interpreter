@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
-using System.Security.Cryptography;
+using Ubytec.Language.Operations;
+using Ubytec.Language.Operations.Extended;
 using static Ubytec.Language.Operations.CoreOperations;
 
 namespace Ubytec.Language.Portable;
@@ -19,6 +20,13 @@ internal static class ConfidentialResidentImage
 
     internal static byte[] Rebuild(ReadOnlySpan<byte> directory, uint slot, ReadOnlySpan<byte> body,
         ExtensionOpcodeLink link, uint revision)
+    {
+        using var owner = RebuildOwned(directory, slot, body, link, revision, ConfidentialPlaintextMemory.Managed);
+        return owner.DetachManaged();
+    }
+
+    internal static ConfidentialPlaintextBuffer RebuildOwned(ReadOnlySpan<byte> directory, uint slot,
+        ReadOnlySpan<byte> body, ExtensionOpcodeLink link, uint revision, ConfidentialPlaintextMemory memory)
     {
         // The directory has already verified; check all bounds used by this
         // raw splice independently before allocating or writing output.
@@ -92,18 +100,19 @@ internal static class ConfidentialResidentImage
         long total = (long)directory.Length + localDelta + codeDelta;
         if (total > PortableModuleFormat.MaxModuleBytes)
             throw new InvalidDataException("Resident image exceeds size limit.");
-        byte[] output = new byte[(int)total];
+        var owner = ConfidentialPlaintextBuffer.CreateModuleImage((int)total, memory);
         try
         {
+            Span<byte> output = owner.Span;
             directory[..12].CopyTo(output);
             int dest = 12;
             foreach (var section in sections)
             {
-                directory.Slice(section.Header, 12).CopyTo(output.AsSpan(dest));
+                directory.Slice(section.Header, 12).CopyTo(output.Slice(dest));
                 int length = section.Length + (section == table ? localDelta : section == code ? codeDelta : 0);
-                BinaryPrimitives.WriteUInt64LittleEndian(output.AsSpan(dest + 4), (ulong)length);
+                BinaryPrimitives.WriteUInt64LittleEndian(output.Slice(dest + 4), (ulong)length);
                 dest += 12;
-                var target = output.AsSpan(dest, length);
+                var target = output.Slice(dest, length);
                 var original = directory.Slice(section.Offset, section.Length);
                 if (section == table)
                 {
@@ -135,12 +144,14 @@ internal static class ConfidentialResidentImage
                 dest += length;
             }
             PortableBinaryVerifier.Verify(output, PortableExecutionProfile.DirectOnly);
-            return output;
+            if (memory != ConfidentialPlaintextMemory.Managed) owner.SealReadOnly();
+            return owner;
         }
         catch
         {
-            CryptographicOperations.ZeroMemory(output);
+            owner.Dispose();
             throw;
         }
+        finally { GC.KeepAlive(owner); }
     }
 }

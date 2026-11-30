@@ -230,7 +230,8 @@ public static class PortableBinaryCodec
     // Trusted internal adapter: input must already pass the independent verifier.
     // Only borrow the requested function's exact instruction extent, never own
     // a second serialized copy of the confidential code section.
-    internal static ReadOnlySpan<byte> BorrowVerifiedFunctionCode(ReadOnlySpan<byte> image, uint functionIndex)
+    internal static ReadOnlySpan<byte> BorrowVerifiedFunctionCode(ReadOnlySpan<byte> image, uint functionIndex,
+        Action<uint, uint[], uint[]>? readSignature = null)
     {
         if (image.Length < HeaderSize || !image[..4].SequenceEqual(Magic))
             throw new InvalidDataException("Invalid verified image.");
@@ -256,7 +257,7 @@ public static class PortableBinaryCodec
         if (functionIndex >= count) throw new InvalidDataException("Unknown verified function.");
         for (uint i = 0; i < count; i++)
         {
-            _ = reader.ReadUInt32();
+            uint resultType = reader.ReadUInt32();
             uint args = reader.ReadUInt32(), locals = reader.ReadUInt32();
             uint start = reader.ReadUInt32(), length = reader.ReadUInt32();
             _ = reader.ReadUInt32();
@@ -264,11 +265,34 @@ public static class PortableBinaryCodec
             {
                 if ((ulong)start + length > (ulong)code.Length)
                     throw new InvalidDataException("Invalid verified function extent.");
+                if (readSignature is not null)
+                {
+                    var arguments = new uint[checked((int)args)];
+                    var localTypes = new uint[checked((int)locals)];
+                    for (int a = 0; a < arguments.Length; a++) arguments[a] = reader.ReadUInt32();
+                    for (int l = 0; l < localTypes.Length; l++) localTypes[l] = reader.ReadUInt32();
+                    readSignature(resultType, arguments, localTypes);
+                }
                 return code.Slice((int)start, (int)length);
             }
             _ = reader.ReadBytes(checked((int)(((ulong)args + locals) * 4)));
         }
         throw new InvalidDataException("Unknown verified function.");
+    }
+
+    // Trusted partition splice changes only the selected function row/code.
+    // All other types and functions remain in the authenticated directory model.
+    internal static PortableExecutableFunction DecodeVerifiedResidentFunction(ReadOnlySpan<byte> image,
+        uint index, PortableExecutableFunction stub, bool redactLiterals)
+    {
+        uint[]? locals = null;
+        var code = BorrowVerifiedFunctionCode(image, index, (result, args, localTypes) =>
+        {
+            if (result != stub.ReturnTypeIndex || !args.SequenceEqual(stub.ArgumentTypeIndices))
+                throw new InvalidDataException("Resident function signature differs from directory.");
+            locals = localTypes;
+        });
+        return stub with { LocalTypeIndices = locals!, Instructions = DecodeInstructions(code, redactLiterals) };
     }
 
     private static PortableExecutableModule DecodeExecutable(PortableModuleImage image)
@@ -484,7 +508,7 @@ public static class PortableBinaryCodec
         return result;
     }
 
-    internal static List<PortableInstruction> DecodeInstructions(ReadOnlySpan<byte> body)
+    internal static List<PortableInstruction> DecodeInstructions(ReadOnlySpan<byte> body, bool redactLiterals = false)
     {
         var reader = new Reader(body);
         var result = new List<PortableInstruction>();
@@ -541,7 +565,8 @@ public static class PortableBinaryCodec
                     break;
 
                 case BRANCH.OP:
-                    result.Add(new PortableBranchInstruction(reader.ReadUInt64()));
+                    ulong branchValue = reader.ReadUInt64();
+                    result.Add(new PortableBranchInstruction(redactLiterals ? 0UL : branchValue));
                     break;
 
                 case RETURN.OP:
@@ -552,13 +577,16 @@ public static class PortableBinaryCodec
                 }
 
                 case VariableOpcode:
-                    result.Add(new PortableVariableInstruction(reader.ReadUInt32(), reader.ReadUInt64()));
+                    uint bindingIndex = reader.ReadUInt32();
+                    ulong initialCell = reader.ReadUInt64();
+                    result.Add(new PortableVariableInstruction(bindingIndex, redactLiterals ? 0UL : initialCell));
                     break;
 
                 case StackOperations.PUSH.OP:
                 {
                     int length = reader.ReadByte();
-                    result.Add(new PortablePushInstruction(reader.ReadBytes(length).ToArray()));
+                    var immediate = reader.ReadBytes(length);
+                    result.Add(new PortablePushInstruction(redactLiterals ? Array.Empty<byte>() : immediate.ToArray()));
                     break;
                 }
 
