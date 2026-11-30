@@ -105,7 +105,8 @@ internal static class PortableTypedRawVerifier
                         if (operation is not (Op.RetireDesignation or Op.CreateDesignation))
                             Index(scan.I32(), operation == Op.SharedDesignate ? 1024 : 128);
                         var designation = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
-                        if (!PortableCallableTable.IsScalarSignatureType(designation.Primitive, 0, 1, false) || designation.Depth != 1)
+                        if ((designation.Primitive == PrimitiveType.CustomType ? operation == Op.SharedDesignate :
+                            !PortableCallableTable.IsScalarSignatureType(designation.Primitive, 0, 1, false)) || designation.Depth != 1)
                             throw Invalid("Invalid typed common-medium designation descriptor.");
                         break;
                     case Op.SharedRead: case Op.SharedWrite: case Op.SharedAdd: case Op.SharedCompareExchange:

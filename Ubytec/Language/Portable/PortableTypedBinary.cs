@@ -316,6 +316,8 @@ internal static class PortableTypedBinary
                     Op.EnterBlock => new(op, Block: ReadBlock(ref read)),
                     _ => new(op)
                 };
+                if (code[pc].LiteralType is { IsAggregate: true } aggregate)
+                    code[pc] = code[pc] with { AggregateContract = (contracts ?? throw new InvalidDataException("Missing aggregate table.")).Resolve(aggregate) };
             }
             var owners = new int[bindingCount];
             for (int i = 0; i < owners.Length; i++) owners[i] = read.I32();

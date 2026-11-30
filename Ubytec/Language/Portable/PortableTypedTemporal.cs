@@ -24,6 +24,12 @@ internal sealed record PortableTypedCommonMedium(IReadOnlyList<ulong> InitialVal
     internal PrimitiveType TypeAt(int index) => InitialTypes?[index] ?? PrimitiveType.UInt64;
 }
 
+internal sealed record PortableTypedAggregateCreator(int Context, Guid Binder, PortableAggregateContract Contract, PortableSharedRights Rights, int Limit);
+internal sealed record PortableTypedAggregateReceiver(int Context, Guid Binder, PortableAggregateContract Contract, PortableSharedRights Rights);
+internal sealed record PortableTypedAggregateEdge(int Source, int Destination, Guid From, Guid To, PortableAggregateContract Contract);
+internal sealed record PortableTypedAggregateMedium(IReadOnlyList<PortableTypedAggregateCreator> Creators,
+    IReadOnlyList<PortableTypedAggregateReceiver> Receivers, IReadOnlyList<PortableTypedAggregateEdge> Edges);
+
 internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exception? Fault)
 {
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
@@ -39,7 +45,7 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableTypedFunction> functions, IReadOnlyList<int> entries,
         int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false,
         IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
-        IReadOnlyList<PortableTypedCommonMedium>? media = null)
+        IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null)
     {
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -55,7 +61,7 @@ internal static class PortableTypedTemporal
         var roots = entries.ToArray();
         var eventBound = EventBound(roots.Length, fuel, maxDepth);
         using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length);
-        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media);
+        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(
@@ -189,7 +195,7 @@ internal static class PortableTypedTemporal
         int fuel, int maxDepth, int maxStack, bool parallel, PortableTypedLinkResult? linked = null,
         IReadOnlyDictionary<string, PortableTypedResidence>? persistent = null, string? closedDigest = null,
         IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
-        IReadOnlyList<PortableTypedCommonMedium>? media = null)
+        IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null)
     {
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth));
         foreach (int root in roots)
@@ -225,6 +231,15 @@ internal static class PortableTypedTemporal
             foreach (var resolution in admittedMedia[i].DynamicResolution ?? [])
                 bindings[(resolution.Context, resolution.Binder)] = witnesses[i];
         }
+        var creators = aggregateMedium?.Creators.Take(16385).ToArray() ?? [];
+        var receivers = aggregateMedium?.Receivers.Take(16385).ToArray() ?? [];
+        var aggregateEdges = aggregateMedium?.Edges.Take(1025).ToArray() ?? [];
+        if (creators.Length > 16384 || receivers.Length > 16384 || aggregateEdges.Length > 1024 ||
+            creators.Any(c => (uint)c.Context >= (uint)roots.Length) ||
+            receivers.Any(c => (uint)c.Context >= (uint)roots.Length) ||
+            aggregateEdges.Any(e => (uint)e.Source >= (uint)roots.Length || (uint)e.Destination >= (uint)roots.Length))
+            throw new InvalidDataException("Invalid aggregate medium admission extent.");
+        var aggregateWitness = Guid.NewGuid();
         var peers = new PortableRuntimeContextId[roots.Length];
         int admittedContexts = 0;
         var summaries = PortableDesignationProvenance.InferModule(admitted, maxStack);
@@ -277,6 +292,15 @@ internal static class PortableTypedTemporal
                             bindings[(grant.Source, from)], from, to, common, grant.AllowCreated, grant.PayloadType);
                     }
                 }
+                foreach (var creator in creators)
+                    coordinator.GrantAggregateCreation(peers[creator.Context], aggregateWitness, creator.Binder,
+                        creator.Contract, creator.Rights, creator.Limit);
+                foreach (var receiver in receivers)
+                    coordinator.GrantAggregateDynamicResolution(peers[receiver.Context], aggregateWitness, receiver.Binder,
+                        receiver.Contract, receiver.Rights);
+                foreach (var edge in aggregateEdges)
+                    coordinator.GrantAggregateChannel(peers[edge.Source], peers[edge.Destination], aggregateWitness,
+                        edge.From, edge.To, edge.Contract, [], true);
             }, resolveQuiescence: coordinator.ResolveTypedQuiescence);
     }
 
@@ -289,13 +313,15 @@ internal static class PortableTypedTemporal
 
     private sealed record Pipe(bool Send, int Peer, ulong Payload, bool Blocking,
         EntityDomain.CommonMedium? Domain = null, PortableMediumDesignation? Designation = null,
-        PrimitiveType PayloadType = PrimitiveType.UInt64);
+        PrimitiveType PayloadType = PrimitiveType.UInt64, string? AggregateContract = null);
     private sealed record Shared(PortableTypedOperation Operation, PortableSharedLocationId Location,
         ulong Operand, ulong Expected, PortableTypedOperation? Occurrence = null,
         Operand? StoreResult = null, EntityDomain.CommonMedium? CreationDomain = null,
         PrimitiveType Primitive = PrimitiveType.UInt64);
     private sealed record Boundary(Exception? Error = null, int? Reentry = null, Pipe? Pipe = null,
-        Shared? Shared = null);
+        Shared? Shared = null, AggregateBoundary? Aggregate = null);
+    private sealed record AggregateBoundary(PortableTypedOperation Operation, PortableAggregateDesignation? Target = null,
+        PortableAggregateCreationRequest? Creation = null, PortableAggregateValue? Value = null);
 
     private sealed class Context(PortableTemporalCoordinator coordinator, Dispatch dispatch,
         IReadOnlyList<PortableLoanSummary> summaries, PortableRuntimeContextId context,
@@ -313,10 +339,10 @@ internal static class PortableTypedTemporal
 
         private PortableSharedLocationId ResolveMedium(PortableMediumDesignation designation)
         {
-            if (!designation.IsScalar || designation.Location.Session != coordinator.Session ||
+            if (designation.Location.Session != coordinator.Session ||
                 !dynamicDesignations.Contains(designation) &&
-                !sharedSlots.Values.Any(s => s.Location == designation.Location &&
-                    s.Medium == designation.Medium && s.DomainBinder == designation.Domain.Binder && s.Primitive == designation.Primitive))
+                (!designation.IsScalar || !sharedSlots.Values.Any(s => s.Location == designation.Location &&
+                    s.Medium == designation.Medium && s.DomainBinder == designation.Domain.Binder && s.Primitive == designation.Primitive)))
                 throw new InvalidDataException("Designation does not resolve in this admitted medium.");
             return designation.Location;
         }
@@ -342,8 +368,8 @@ internal static class PortableTypedTemporal
         private static RuntimePreparedTurn<int, Operand, Update, Boundary> Proposal(
             RuntimeTurnDecision decision, int? pc = null, RuntimePreparedFrame<Operand>? workspace = null,
             Update? bindings = null, Operand? result = null, RuntimeCall<int, Operand>? invocation = null,
-            Exception? error = null, int? reentry = null, Pipe? pipe = null, Shared? shared = null) =>
-            new(decision, new(error, reentry, pipe, shared), pc, workspace, bindings, result, invocation);
+            Exception? error = null, int? reentry = null, Pipe? pipe = null, Shared? shared = null, AggregateBoundary? aggregate = null) =>
+            new(decision, new(error, reentry, pipe, shared, aggregate), pc, workspace, bindings, result, invocation);
 
         internal RuntimePreparedTurn<int, Operand, Update, Boundary> Prepare()
         {
@@ -378,7 +404,16 @@ internal static class PortableTypedTemporal
                         case PortableTypedOperation.CreateDesignation:
                         {
                             var domain = (EntityDomain.CommonMedium)ins.LiteralType!.Domains!.Domain;
-                            var initial = RuntimeCellOperand.Scalar(Pop());
+                            var content = Pop();
+                            if (ins.LiteralType.IsAggregate)
+                            {
+                                if (content is not Operand.AggregateValue value || value.Content.Fingerprint != ins.LiteralType.AggregateFingerprint)
+                                    throw new InvalidDataException("Aggregate creation content mismatch.");
+                                return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
+                                    reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
+                                    aggregate: new(ins.Operation, Creation: new(domain.Binder, value.Content)));
+                            }
+                            var initial = RuntimeCellOperand.Scalar(content);
                             if (initial.Type != ins.LiteralType!.Primitive || initial.Visibility != PortableEventVisibility.Public)
                                 throw new InvalidDataException("Invalid common-medium initial content.");
                             return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
@@ -389,8 +424,15 @@ internal static class PortableTypedTemporal
                         case PortableTypedOperation.RetireDesignation:
                         {
                             if (Pop() is not Operand.MediumDesignation target ||
-                                target.Identity.Domain != ins.LiteralType!.Domains!.Domain || target.Identity.Primitive != ins.LiteralType.Primitive)
+                                target.Identity.DescribeType() != ins.LiteralType!.ToEntityType())
                                 throw new InvalidDataException("Retirement requires a matching common-medium designation.");
+                            if (target.Identity is PortableAggregateDesignation aggregate)
+                            {
+                                _ = ResolveMedium(aggregate);
+                                return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
+                                    reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
+                                    aggregate: new(ins.Operation, aggregate));
+                            }
                             return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                 reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
                                 shared: new(ins.Operation, ResolveMedium(target.Identity), 0, 0, Primitive: target.Identity.Primitive));
@@ -422,7 +464,7 @@ internal static class PortableTypedTemporal
                             PortableMediumDesignation? designation = null;
                             if (send)
                             {
-                                if (Pop() is not Operand.MediumDesignation target || target.Identity.Domain != domain || target.Identity.Primitive != ins.LiteralType!.Primitive)
+                                if (Pop() is not Operand.MediumDesignation target || target.Identity.DescribeType() != ins.LiteralType!.ToEntityType())
                                     throw new InvalidDataException("Expected admitted common-medium designation.");
                                 _ = ResolveMedium(target.Identity);
                                 designation = target.Identity;
@@ -431,7 +473,7 @@ internal static class PortableTypedTemporal
                                 throw new InvalidDataException("Designation receive stack limit.");
                             return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                 reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
-                                pipe: new(send, ins.Argument, 0, !send, domain, designation, ins.LiteralType!.Primitive));
+                                pipe: new(send, ins.Argument, 0, !send, domain, designation, ins.LiteralType!.Primitive, ins.LiteralType.AggregateFingerprint));
                         }
                         case PortableTypedOperation.Send:
                         case PortableTypedOperation.TryReceive:
@@ -483,6 +525,12 @@ internal static class PortableTypedTemporal
                         case PortableTypedOperation.Evaluate:
                         {
                             var target = Pop();
+                            if (target is Operand.MediumDesignation { Identity: PortableAggregateDesignation aggregate })
+                            {
+                                _ = ResolveMedium(aggregate);
+                                return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
+                                    reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next), aggregate: new(ins.Operation, aggregate));
+                            }
                             if (target is Operand.MediumDesignation medium)
                                 return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                     reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
@@ -498,6 +546,14 @@ internal static class PortableTypedTemporal
                         {
                             var value = RuntimeCellOperand.CanonicalizeTyped(Pop());
                             var target = Pop();
+                            if (target is Operand.MediumDesignation { Identity: PortableAggregateDesignation aggregate })
+                            {
+                                _ = ResolveMedium(aggregate);
+                                if (value is not Operand.AggregateValue content || content.Content.Fingerprint != aggregate.Contract)
+                                    throw new InvalidDataException("Aggregate store content mismatch.");
+                                return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
+                                    reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next), aggregate: new(ins.Operation, aggregate, Value: content.Content));
+                            }
                             if (target is Operand.MediumDesignation medium)
                                 return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                     reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
@@ -538,7 +594,7 @@ internal static class PortableTypedTemporal
                             bool equal;
                             if (left is Operand.MediumDesignation a && right is Operand.MediumDesignation b)
                             {
-                                if (a.Identity.Domain != b.Identity.Domain || a.Identity.Primitive != b.Identity.Primitive)
+                                if (a.Identity.DescribeType() != b.Identity.DescribeType())
                                     throw new InvalidDataException("Identity comparison crosses common-medium domains.");
                                 equal = ResolveMedium(a.Identity) == ResolveMedium(b.Identity);
                             }
@@ -610,7 +666,50 @@ internal static class PortableTypedTemporal
                     frame =>
                     {
                         // CALL publishes the callee entry as its primary event.
-                        if (proposal.Metadata.Shared is { } shared)
+                        if (proposal.Metadata.Aggregate is { } aggregate)
+                        {
+                            proposal.Bindings?.Validate(Storage);
+                            var typed = coordinator.AggregateInstruction(key, frame.Live, frame.Pc, aggregate.Operation);
+                            Operand? result = null;
+                            if (aggregate.Creation is { } creation)
+                            {
+                                var created = coordinator.CommitAggregateCreation(key, creation, typed);
+                                dynamicDesignations.Add(created);
+                                result = new Operand.MediumDesignation(created);
+                            }
+                            else if (aggregate.Operation == PortableTypedOperation.RetireDesignation)
+                                _ = coordinator.CommitAggregate(key, new(PortableAggregateOperation.Retire, aggregate.Target!), typed);
+                            else
+                            {
+                                var value = coordinator.CommitWholeAggregate(key, aggregate.Target!, aggregate.Value, typed);
+                                if (aggregate.Operation is PortableTypedOperation.Evaluate or PortableTypedOperation.StoreResult)
+                                    result = new Operand.AggregateValue(value);
+                            }
+                            proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            if (result is not null) frame.AppendStack(result);
+                        }
+                        else if (proposal.Metadata.Pipe is { AggregateContract: { } contract } aggregatePipe)
+                        {
+                            proposal.Bindings?.Validate(Storage);
+                            var typed = coordinator.AggregateInstruction(key, frame.Live, frame.Pc,
+                                aggregatePipe.Send ? PortableTypedOperation.SendDesignation : PortableTypedOperation.ReceiveDesignation);
+                            var received = coordinator.CommitAggregatePipe(key, peers[aggregatePipe.Peer], aggregatePipe.Send,
+                                aggregatePipe.Domain!.Binder, contract, aggregatePipe.Designation as PortableAggregateDesignation, typed);
+                            if (received.Status == PortableAggregateDeliveryStatus.Waiting)
+                            {
+                                frame.DiscardWorkspace();
+                                return;
+                            }
+                            if (received.Status == PortableAggregateDeliveryStatus.Invalidated)
+                                throw new InvalidDataException("Retired aggregate identity cannot be delivered.");
+                            proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            if (received.Designation is { } designation)
+                            {
+                                dynamicDesignations.Add(designation);
+                                frame.AppendStack(new Operand.MediumDesignation(designation));
+                            }
+                        }
+                        else if (proposal.Metadata.Shared is { } shared)
                         {
                             proposal.Bindings?.Validate(Storage);
                             if (shared.Operation == PortableTypedOperation.CreateDesignation)

@@ -44,6 +44,13 @@ internal sealed class PortableAggregateCreationRequest
     private readonly byte[] initial;
     internal ReadOnlySpan<byte> Initial => initial;
 
+    internal PortableAggregateCreationRequest(Guid binder, PortableAggregateValue value)
+    {
+        Binder = binder;
+        Contract = value.Fingerprint;
+        initial = value.Bytes.ToArray();
+    }
+
     internal PortableAggregateCreationRequest(Guid binder, PortableAggregateContract contract,
         IReadOnlyList<RuntimeCellValue> cells)
     {
@@ -155,7 +162,7 @@ public sealed partial class PortableTemporalCoordinator
     }
 
     internal PortableAggregateDesignation CommitAggregateCreation(PortableTurnKey key,
-        PortableAggregateCreationRequest request)
+        PortableAggregateCreationRequest request, PortableTypedEventData? typed = null)
     {
         RequireCommitTurn(key);
         ArgumentNullException.ThrowIfNull(request);
@@ -176,7 +183,7 @@ public sealed partial class PortableTemporalCoordinator
             null, null, 0, 0, null, null, Convert.ToHexString(owned));
         Publication.RequireCapacity();
         var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
-            PortableTemporalEffectKind.AggregateCreate, Round, ordinal, [], Aggregate: detail));
+            PortableTemporalEffectKind.AggregateCreate, Round, ordinal, [], Typed: typed, Aggregate: detail));
         cell.Writer = evt.Id;
         _aggregateCells.Add(ordinal, cell);
         _nextSharedLocation = ordinal;
@@ -187,7 +194,7 @@ public sealed partial class PortableTemporalCoordinator
 
     // Only the trusted serial adapter may commit a prepared aggregate
     // operation. No worker obtains mutable aggregate storage.
-    internal RuntimeCellValue? CommitAggregate(PortableTurnKey key, PortableAggregateRequest request)
+    internal RuntimeCellValue? CommitAggregate(PortableTurnKey key, PortableAggregateRequest request, PortableTypedEventData? typed = null)
     {
         RequireCommitTurn(key);
         ArgumentNullException.ThrowIfNull(request);
@@ -245,7 +252,7 @@ public sealed partial class PortableTemporalCoordinator
 
         Publication.RequireCapacity();
         var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context), kind,
-            Round, target.Location.Ordinal, deps, Aggregate: detail));
+            Round, target.Location.Ordinal, deps, Typed: typed, Aggregate: detail));
         // Mutation follows successful publication, using the exact current
         // committed value rather than a speculative copy of the individual.
         if (next is not null)
@@ -260,6 +267,49 @@ public sealed partial class PortableTemporalCoordinator
             _aggregateCells.Remove(target.Location.Ordinal);
         }
         return result;
+    }
+
+    internal PortableTypedEventData AggregateInstruction(PortableTurnKey key, PortableActivationId activation,
+        int pc, PortableTypedOperation operation)
+    {
+        RequireCommitTurn(key);
+        if (activation.Context != key.Context) throw new InvalidDataException("Foreign aggregate activation.");
+        var site = Identity.CurrentTypedInstruction(activation, pc);
+        if (site.Opcode != Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(operation).Encode()))
+            throw new InvalidDataException("Invalid aggregate instruction occurrence.");
+        return new(site.Activation, site);
+    }
+
+    internal PortableAggregateValue CommitWholeAggregate(PortableTurnKey key, PortableAggregateDesignation target,
+        PortableAggregateValue? replacement, PortableTypedEventData typed)
+    {
+        RequireCommitTurn(key);
+        var required = replacement is null ? PortableSharedRights.Read : PortableSharedRights.Write;
+        if (target.Location.Session != Session || !_aggregateCells.TryGetValue(target.Location.Ordinal, out var cell) ||
+            target.Medium != cell.Medium || target.Contract != cell.Contract.Fingerprint ||
+            !_mediumBindings.TryGetValue((key.Context.Ordinal, target.Domain.Binder), out var witness) || witness != cell.Medium ||
+            !cell.Grants.TryGetValue((key.Context.Ordinal, target.Domain.Binder), out var rights) ||
+            (rights & required) != required || ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public ||
+            replacement is not null && replacement.Fingerprint != target.Contract)
+            throw new InvalidDataException("Aggregate content access is not admitted.");
+        byte[] next = replacement is null ? cell.Value : replacement.Bytes.ToArray();
+        cell.Contract.Validate(next);
+        ulong version = replacement is null ? cell.Version : checked(cell.Version + 1);
+        var deps = Array.AsReadOnly(cell.Writer is { } writer ? new[] { writer } : Array.Empty<PortableRuntimeEventId>());
+        var detail = new PortableAggregateEffectData(target.Location.Ordinal, target.Contract,
+            null, null, cell.Version, version, null, null,
+            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(next)));
+        Publication.RequireCapacity();
+        var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+            replacement is null ? PortableTemporalEffectKind.AggregateRead : PortableTemporalEffectKind.AggregateWrite,
+            Round, target.Location.Ordinal, deps, Typed: typed, Aggregate: detail));
+        if (replacement is not null)
+        {
+            cell.Value = next;
+            cell.Version = version;
+            cell.Writer = evt.Id;
+        }
+        return replacement ?? PortableAggregateValue.FromCommitted(cell.Contract, next);
     }
 
     private void CaptureAggregateResources(PortableProtectedSequence<string> rows)

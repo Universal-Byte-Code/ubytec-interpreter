@@ -18,5 +18,14 @@ internal sealed class PortableAggregateValue
         content = contract.Encode(cells);
     }
 
+    internal ReadOnlySpan<byte> Bytes => content;
+    internal static PortableAggregateValue FromCommitted(PortableAggregateContract contract, byte[] immutableContent) => new(contract, immutableContent);
+    private PortableAggregateValue(PortableAggregateContract contract, byte[] immutableContent)
+    {
+        this.contract = contract;
+        contract.Validate(immutableContent);
+        content = immutableContent; // coordinator replaces arrays, never mutates them
+    }
+
     internal RuntimeCellValue Read(int index) => contract.ReadLeaf(content, index);
 }

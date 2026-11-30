@@ -89,6 +89,8 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                 foreach (var ins in code)
                 {
                     
+                    if (ins.LiteralType is { IsAggregate: true, HasCommonDomains: true })
+                        throw new InvalidDataException("Aggregate medium topology requires explicit host admission in this revision.");
                     switch (ins.Operation)
                     {
                         case Op.Call: pending.Push(ins.Argument); break;

@@ -78,7 +78,7 @@ public sealed partial class PortableTemporalCoordinator
     }
 
     internal PortableAggregateDelivery CommitAggregatePipe(PortableTurnKey key, PortableRuntimeContextId peer,
-        bool send, Guid binder, string contract, PortableAggregateDesignation? designation = null)
+        bool send, Guid binder, string contract, PortableAggregateDesignation? designation = null, PortableTypedEventData? typed = null)
     {
         RequireCommitTurn(key);
         if (peer.Session != Session || ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
@@ -88,7 +88,7 @@ public sealed partial class PortableTemporalCoordinator
             binder != (send ? queue.From : queue.To) || contract != queue.Contract)
             throw new InvalidDataException("Aggregate channel contract not admitted.");
         _typedWaits.TryGetValue(key.Context.Ordinal, out var waiting);
-        if (waiting is not null && (send || waiting.Peer != peer || waiting.Site is not null))
+        if (waiting is not null && (send || waiting.Peer != peer || waiting.Site != typed?.Instruction))
             throw new InvalidDataException("Aggregate receive differs from retained wait.");
         PortableAggregateMessageEffectData Detail(ulong? location) =>
             new(channel.Item1, channel.Item2, queue.From, queue.To, queue.Contract, location);
@@ -107,7 +107,7 @@ public sealed partial class PortableTemporalCoordinator
                 !Valid(designation, cell) || !_live.Contains(peer.Ordinal) || _messageCount >= _maxMessages)
                 throw new InvalidDataException("Aggregate designation cannot be delivered by this channel.");
             var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
-                PortableTemporalEffectKind.MessageSend, Round, 0, [], AggregateMessage: Detail(designation.Location.Ordinal)));
+                PortableTemporalEffectKind.MessageSend, Round, 0, [], Typed: typed, AggregateMessage: Detail(designation.Location.Ordinal)));
             queue.Enqueue(new(designation, evt.Id));
             _messageCount++;
             return new(PortableAggregateDeliveryStatus.Sent);
@@ -119,8 +119,8 @@ public sealed partial class PortableTemporalCoordinator
                 throw new InvalidDataException("Aggregate channel source retired or closed batch deadlocked.");
             if (waiting is not null) throw new InvalidOperationException("Blocked aggregate receive scheduled without a message.");
             var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
-                PortableTemporalEffectKind.MessageReceiveWait, Round, 0, [], AggregateMessage: Detail(null)));
-            _typedWaits.Add(key.Context.Ordinal, new(peer, null, evt.Id));
+                PortableTemporalEffectKind.MessageReceiveWait, Round, 0, [], Typed: typed, AggregateMessage: Detail(null)));
+            _typedWaits.Add(key.Context.Ordinal, new(peer, typed?.Instruction, evt.Id));
             return new(PortableAggregateDeliveryStatus.Waiting);
         }
         var deps = new List<PortableRuntimeEventId> { message.Send };
@@ -130,7 +130,7 @@ public sealed partial class PortableTemporalCoordinator
             deps.Add(retirement);
             Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
                 PortableTemporalEffectKind.MessageReceiveInvalidated, Round, 0, deps.AsReadOnly(),
-                AggregateMessage: Detail(message.Identity.Location.Ordinal)));
+                Typed: typed, AggregateMessage: Detail(message.Identity.Location.Ordinal)));
             queue.Dequeue(); _messageCount--; ClearTypedWait(key.Context.Ordinal);
             return new(PortableAggregateDeliveryStatus.Invalidated);
         }
@@ -139,7 +139,7 @@ public sealed partial class PortableTemporalCoordinator
         var result = message.Identity with { Domain = new(queue.To) };
         Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
             PortableTemporalEffectKind.MessageReceive, Round, 0, deps.AsReadOnly(),
-            AggregateMessage: Detail(result.Location.Ordinal)));
+            Typed: typed, AggregateMessage: Detail(result.Location.Ordinal)));
         if (DynamicAllowed(live))
         {
             var rights = _aggregateResolution[(key.Context.Ordinal, queue.To, queue.Contract)].Rights;

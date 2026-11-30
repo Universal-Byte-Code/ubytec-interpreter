@@ -46,7 +46,7 @@ internal static class PortableTypedFlow
         static bool AdmittedMedium(PortableEntityTypeEntry type)
         {
             if (!type.HasCommonDomains) return true;
-            if (!PortableCallableTable.IsScalarSignatureType(type.Primitive, 0, 1, false)) return false;
+            if (!type.IsAggregate && !PortableCallableTable.IsScalarSignatureType(type.Primitive, 0, 1, false)) return false;
             var layer = type.Domains;
             while (layer?.Domain is EntityDomain.Contextual) layer = layer.Inner;
             return layer is { Domain: EntityDomain.CommonMedium, Inner: null };
@@ -69,8 +69,7 @@ internal static class PortableTypedFlow
             if (!Enum.IsDefined(typeof(PortableTypedOperation), ins.Operation) ||
                 (ins.Operation is PortableTypedOperation.Push or PortableTypedOperation.SharedDesignate or
                     PortableTypedOperation.SendDesignation or PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.RetireDesignation or PortableTypedOperation.CreateDesignation or PortableTypedOperation.Pack or PortableTypedOperation.Project) != (ins.LiteralType is not null) ||
-                (ins.Operation is PortableTypedOperation.Pack or PortableTypedOperation.Project) != (ins.AggregateContract is not null) ||
-                ins.LiteralType?.IsAggregate == true && ins.AggregateContract is null ||
+                (ins.LiteralType?.IsAggregate == true) != (ins.AggregateContract is not null) ||
                 ins.Operation != PortableTypedOperation.Push && ins.LiteralBits != 0 ||
                 (ins.Operation == PortableTypedOperation.Select) != (ins.Selection is not null) ||
                 (ins.Operation == PortableTypedOperation.EnterBlock) != (ins.Block is not null) ||
@@ -87,6 +86,10 @@ internal static class PortableTypedFlow
                     PortableTypedOperation.SharedDesignate or PortableTypedOperation.SendDesignation or
                     PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.Project) && ins.Argument != 0)
                 throw new InvalidDataException("Noncanonical typed instruction.");
+            if (ins.AggregateContract is { } contract &&
+                (contract.Fingerprint != ins.LiteralType!.AggregateFingerprint ||
+                 PortableAggregateContract.DecodeStructural(contract.EncodeDescriptor()).Fingerprint != contract.Fingerprint))
+                throw new InvalidDataException("Invalid aggregate contract evidence.");
             switch (ins.Operation)
             {
                 case PortableTypedOperation.Pack:
@@ -111,7 +114,7 @@ internal static class PortableTypedFlow
                 case PortableTypedOperation.RetireDesignation:
                     if (ins.LiteralType is not { Modifiers: TypeModifiers.None,
                         Domains: { Domain: EntityDomain.CommonMedium, Inner: null } } type ||
-                        !PortableCallableTable.IsScalarSignatureType(type.Primitive, 0, 1, false))
+                        !type.IsAggregate && !PortableCallableTable.IsScalarSignatureType(type.Primitive, 0, 1, false))
                         throw new InvalidDataException("Invalid retired designation type.");
                     break;
                 case PortableTypedOperation.SharedDesignate:
@@ -119,7 +122,8 @@ internal static class PortableTypedFlow
                 case PortableTypedOperation.ReceiveDesignation:
                     if ((uint)ins.Argument >= (ins.Operation == PortableTypedOperation.SharedDesignate ? 1024u : 128u) ||
                         ins.LiteralType is not { Modifiers: TypeModifiers.None, Domains: { Domain: EntityDomain.CommonMedium, Inner: null } } designator ||
-                        !PortableCallableTable.IsScalarSignatureType(designator.Primitive, 0, 1, false))
+                        (designator.IsAggregate ? ins.Operation == PortableTypedOperation.SharedDesignate :
+                            !PortableCallableTable.IsScalarSignatureType(designator.Primitive, 0, 1, false)))
                         throw new InvalidDataException("Invalid common-medium designation type or slot.");
                     break;
                 case PortableTypedOperation.SharedRead:
@@ -226,7 +230,7 @@ internal static class PortableTypedFlow
                     stack.Add(EntityType.Of(ins.AggregateContract!.LeafType(ins.Argument)));
                     break;
                 case PortableTypedOperation.CreateDesignation:
-                    RuntimeOperandTypes.RequireAssignable(EntityType.Of(ins.LiteralType!.Primitive), Pop());
+                    RuntimeOperandTypes.RequireAssignable(ins.LiteralType!.Evaluate().ToEntityType(), Pop());
                     stack.Add(ins.LiteralType!.ToEntityType());
                     break;
                 case PortableTypedOperation.RetireDesignation:
