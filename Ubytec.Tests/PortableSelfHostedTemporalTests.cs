@@ -1575,6 +1575,64 @@ public sealed class PortableSelfHostedTemporalTests
         finally { Marshal.FreeHGlobal(state); Marshal.FreeHGlobal(lexical); Marshal.FreeHGlobal(bytes); }
     }
 
+    [Fact]
+    public void NativeTypedEffectsReachTransitiveFixedPointAcrossFunctionOrder()
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var loan = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 1);
+        var none = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Void,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        PortableTypedInstruction Designate() => new(PortableTypedOperation.Designate, 0);
+        PortableTypedInstruction Eval() => new(PortableTypedOperation.Evaluate);
+        PortableTypedInstruction Ret() => new(PortableTypedOperation.Return);
+        PortableTypedInstruction Call(int target) => new(PortableTypedOperation.Call, target);
+        PortableTypedFunction[] plan =
+        [
+            new([], 0, integer, [new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 0), Ret()], RequiresOwnedAuthority: true),
+            new([loan], 1, none, [Designate(), Eval(), Call(2), Ret()], RequiresOwnedAuthority: true),
+            new([loan], 1, none, [Designate(), Eval(), Call(3), Ret()], RequiresOwnedAuthority: true),
+            new([loan], 1, none, [Designate(), Eval(), new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 7), new(PortableTypedOperation.Store), Ret()], RequiresOwnedAuthority: true),
+            new([loan], 1, integer, [Designate(), Eval(), Eval(), Ret()], RequiresOwnedAuthority: true)
+        ];
+        var expected = PortableDesignationProvenance.InferModule(plan);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(0, plan, AuthorityDigest: new string('0', 64)));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(21).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int size) { nint p = Marshal.AllocHGlobal(size); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(128 * 8),
+                functions = Alloc(128 * 8), sites = Alloc(128 * 8), flow = Alloc(1024 * 8),
+                origins = Alloc(1024 * 8), effects = Alloc(12 * 8);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedReadFunctions", Address(input), bytes.Length.ToString(), Address(types), "128", Address(functions), "128", Address(trusted), binding.Length.ToString()));
+            Assert.Equal(1L, Invoke("TemporalTypedBuildSites", Address(input), bytes.Length.ToString(), Address(types), Address(functions), Address(sites), "128"));
+            Marshal.WriteInt64(effects, 11 * 8, 123456);
+            long Infer(string extent) => Invoke("TemporalTypedInferEffects", Address(input), bytes.Length.ToString(), Address(types), Address(functions), Address(sites), Address(flow), "1024", Address(origins), "1024", Address(effects), extent);
+            Assert.Equal(0L, Infer("10"));
+            Assert.Equal(1L, Infer("11"));
+            for (int fn = 1; fn < plan.Length; fn++)
+                Assert.Equal((long)expected[fn].Access[0], Invoke("TemporalTypedEffectGet", Address(effects), fn.ToString(), "0"));
+            Assert.Equal(2L, Invoke("TemporalTypedEffectGet", Address(effects), "1", "0"));
+            Assert.Equal(1L, Invoke("TemporalTypedEffectGet", Address(effects), "4", "0"));
+            Assert.Equal(123456L, Marshal.ReadInt64(effects, 11 * 8));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

@@ -156,11 +156,86 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         return 1
     }
 
+    // Effects are inferred, never granted: read=1, write=2. The table
+    // starts with function count and changed flag, followed by one base
+    // index per function, then one mask per formal argument.
+    func TemporalTypedEffectCells(t_uint64 functions) -> t_uint64
+    {
+        t_uint64 count = TemporalCellGet(@functions, 0)
+        t_uint64 total = 2 + @count
+        t_uint64 fn = 0
+        if @count == 0 || @count > 4096
+            return 0
+        end
+        while @fn < @count
+            total = @total + TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 0)
+            if @total > 1_000_000
+                return 0
+            end
+            ++fn
+        end
+        return @total
+    }
+
+    func TemporalTypedEffectInit(t_uint64 functions,t_uint64 effects,t_uint64 extent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedEffectCells(@functions)
+        t_uint64 count = TemporalCellGet(@functions, 0)
+        t_uint64 fn = 0
+        t_uint64 cursor = 2 + @count
+        t_uint64 i = 0
+        if @needed == 0 || @needed > @extent
+            return 0
+        end
+        while @i < @needed
+            call TemporalCellSet(@effects, @i, 0)
+            ++i
+        end
+        while @fn < @count
+            call TemporalCellSet(@effects, 2 + @fn, @cursor)
+            cursor = @cursor + TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 0)
+            ++fn
+        end
+        call TemporalCellSet(@effects, 0, @count)
+        return 1
+    }
+
+    func TemporalTypedEffectGet(t_uint64 effects,t_uint64 fn,t_uint64 argumentIndex) -> t_uint64 => TemporalCellGet(@effects, TemporalCellGet(@effects, 2 + @fn) + @argumentIndex)
+
+    func TemporalTypedEffectAdd(t_uint64 effects,t_uint64 fn,t_uint64 argumentIndex,t_uint64 mask) -> t_void
+    {
+        t_uint64 index = TemporalCellGet(@effects, 2 + @fn) + @argumentIndex
+        t_uint64 previous = TemporalCellGet(@effects, @index)
+        // Union of two two-bit masks without a guest-visible permission.
+        t_uint64 merged = @previous + @mask - (@previous & @mask)
+        if @merged != @previous
+            call TemporalCellSet(@effects, @index, @merged)
+            call TemporalCellSet(@effects, 1, 1)
+        end
+        return
+    }
+
+    func TemporalTypedOriginAccess(t_uint64 bytes,t_uint64 types,t_uint64 row,t_uint64 current,t_uint64 codeValue,t_uint64 bindings,t_uint64 effects,t_uint64 fn,t_uint64 mask) -> t_uint64
+    {
+        if !TemporalTypedOriginDirect(@current, @codeValue, @bindings)
+            return 0
+        end
+        if (@mask & 2) != 0 && !TemporalTypedOriginWritable(@bytes, @types, @row, @current, @codeValue, @bindings)
+            return 0
+        end
+        if TemporalTypedOriginLoan(@codeValue)
+            if @codeValue - 4098 >= TemporalCellGet(@row, 0)
+                return 0
+            end
+            call TemporalTypedEffectAdd(@effects, @fn, @codeValue - 4098, @mask)
+        end
+        return 1
+    }
+
     // The verified type snapshots from FlowFunction are still in flow.
-    // This first profile accepts singleton origins and scalar/void returns;
-    // calls conservatively require writable direct loans until inferred
-    // transitive effects replace that conservative approximation.
-    func TemporalTypedProvenanceFunction(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent) -> t_uint64
+    // Singleton origins and scalar/void returns remain conservative.
+    // Each call propagates the callee's current inferred effect mask.
+    func TemporalTypedProvenanceFunction(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent,t_uint64 effects) -> t_uint64
     {
         local
         {
@@ -169,7 +244,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
             t_uint64 i 0 t_uint64 pc 0 t_uint64 head 0 t_uint64 tail 0 t_uint64 nextTail 0
             t_uint64 height 0 t_uint64 offset 0 t_uint64 op 0 t_uint64 codeValue 0 t_uint64 targetOrigin 0
             t_uint64 bindingIndex 0 t_uint64 key 0 t_uint64 arity 0 t_uint64 calleeRow 0 t_uint64 target 0
-            t_uint64 typeState 0 t_uint64 caseCount 0 t_uint64 stackIndex 0
+            t_uint64 typeState 0 t_uint64 caseCount 0 t_uint64 stackIndex 0 t_uint64 mask 0
         }
         row = TemporalTypedFunctionRow(@functions, @fn)
         count = TemporalCellGet(@row, 4)
@@ -248,7 +323,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
             end
             if @op == 80
                 codeValue = TemporalCellGet(@current, @height - 1)
-                if !TemporalTypedOriginDirect(@current, @codeValue, @bindings)
+                if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @codeValue, @bindings, @effects, @fn, 1)
                     return 0
                 end
                 if TemporalTypedOriginLocal(@codeValue)
@@ -276,7 +351,7 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                     height = @height - 1
                 else
                     targetOrigin = TemporalCellGet(@current, @height - 2)
-                    if !TemporalTypedOriginWritable(@bytes, @types, @row, @current, @targetOrigin, @bindings)
+                    if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @targetOrigin, @bindings, @effects, @fn, 2)
                         return 0
                     end
                     if TemporalTypedOriginLoan(@targetOrigin)
@@ -319,8 +394,15 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                 i = 0
                 while @i < @arity
                     codeValue = TemporalCellGet(@current, @height - @arity + @i)
-                    if @codeValue != 1 && !TemporalTypedOriginWritable(@bytes, @types, @row, @current, @codeValue, @bindings)
-                        return 0
+                    mask = TemporalTypedEffectGet(@effects, @target, @i)
+                    if @codeValue != 1
+                        if !TemporalTypedOriginAccess(@bytes, @types, @row, @current, @codeValue, @bindings, @effects, @fn, @mask)
+                            return 0
+                        end
+                    else
+                        if @mask != 0
+                            return 0
+                        end
                     end
                     ++i
                 end
@@ -375,18 +457,49 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         return 1
     }
 
-    func TemporalTypedVerifyProvenance(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent) -> t_uint64
+    // Monotone fixed point over the closed call graph, including recursive
+    // and unused functions. A bounded full sweep avoids a separate reverse
+    // graph allocation. The independent effect table is usable only on success.
+    func TemporalTypedInferEffects(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent,t_uint64 effects,t_uint64 effectExtent) -> t_uint64
     {
-        t_uint64 fn = 0
+        local
+        {
+            t_uint64 fn 0 t_uint64 row 0 t_uint64 cost 0 t_uint64 budget 10_000_000
+        }
         if TemporalCellGet(@functions, 0) == 0 || TemporalCellGet(@functions, 0) != TemporalCellGet(@sites, 0)
             return 0
         end
-        while @fn < TemporalCellGet(@functions, 0)
-            if !TemporalTypedProvenanceFunction(@bytes, @length, @types, @functions, @sites, @fn, @flow, @flowExtent, @work, @extent)
-                return 0
+        if !TemporalTypedEffectInit(@functions, @effects, @effectExtent)
+            return 0
+        end
+        call TemporalCellSet(@effects, 1, 1)
+        while TemporalCellGet(@effects, 1) != 0
+            call TemporalCellSet(@effects, 1, 0)
+            fn = 0
+            while @fn < TemporalCellGet(@functions, 0)
+                row = TemporalTypedFunctionRow(@functions, @fn)
+                cost = (TemporalCellGet(@row, 4) + 1) * (65 + TemporalCellGet(@row, 1))
+                if @cost > @budget
+                    return 0
+                end
+                budget = @budget - @cost
+                if !TemporalTypedProvenanceFunction(@bytes, @length, @types, @functions, @sites, @fn, @flow, @flowExtent, @work, @extent, @effects)
+                    return 0
+                end
+                ++fn
             end
-            ++fn
         end
         return 1
+    }
+
+    // Compatibility entry reserves a separate effect table at the tail
+    // of the caller-owned scratch. No partial result is exposed as authority.
+    func TemporalTypedVerifyProvenance(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedEffectCells(@functions)
+        if @needed == 0 || @needed >= @extent
+            return 0
+        end
+        return TemporalTypedInferEffects(@bytes, @length, @types, @functions, @sites, @flow, @flowExtent, @work, @extent - @needed, TemporalCellAddress(@work, @extent - @needed), @needed)
     }
 }
