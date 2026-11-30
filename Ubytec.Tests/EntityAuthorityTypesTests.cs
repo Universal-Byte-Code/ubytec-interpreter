@@ -28,17 +28,17 @@ public class EntityAuthorityTypesTests
         });
 
     [Theory]
-    [InlineData("declassify @x using release", 0u, EntityAuthorityOperation.Release, "evaluate")]
-    [InlineData("@x<release>", 0u, EntityAuthorityOperation.Release, "evaluate")]
-    [InlineData("@x<read>", 1u, EntityAuthorityOperation.Read, "symbol")]
-    [InlineData("@u<decrypt>", 2u, EntityAuthorityOperation.Decrypt, "evaluate")]
-    public void ResolveByDeclaredOperationNotSpelling(string source, uint slot, EntityAuthorityOperation operation, string subject)
+    [InlineData("declassify @x using release", 0u, "Release", "evaluate")]
+    [InlineData("@x<release>", 0u, "Release", "evaluate")]
+    [InlineData("@x<read>", 1u, "Read", "symbol")]
+    [InlineData("@u<decrypt>", 2u, "Decrypt", "evaluate")]
+    public void ResolveByDeclaredOperationNotSpelling(string source, uint slot, string operation, string subject)
     {
         var types = Types();
         var expression = Parse(source);
         var use = types.ResolveAuthority(expression);
         Assert.Equal(slot, use.Signature.Slot);
-        Assert.Equal(operation, use.Signature.Operation);
+        Assert.Equal(operation, use.Signature.Operation.ToString());
         Assert.Equal(subject, use.Subject.Operator);
         Assert.Equal(I64, types.Infer(expression));
     }

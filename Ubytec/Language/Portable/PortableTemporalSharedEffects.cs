@@ -229,6 +229,7 @@ public sealed partial class PortableTemporalCoordinator
         _channels.Clear();
         _blocked.Clear();
         _messageCount = 0;
+        _releaseSlots.Clear();
         _releases.Clear();
     }
 }

@@ -1,4 +1,7 @@
 using Ubytec.Language.Portable;
+using Ubytec.Language.Operations;
+using Ubytec.Language.Syntax.TypeSystem;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
 using Xunit;
 
 namespace Ubytec.Tests;
@@ -52,6 +55,63 @@ public sealed class PortableTemporalSharedEffectsTests
         Assert.Equal(before, c.Events.Count);
         Assert.Equal(0, c.QueuedMessageCount);
         Assert.Equal(0, c.BlockedReceiveCount);
+    }
+
+    [Fact]
+    public void TypedReleaseSlotResolvesOnlyHostAdmittedAuthorityAndReplays()
+    {
+        static PortableTemporalSnapshot Run(PortableTemporalCoordinator c, bool parallel)
+        {
+            var a = c.CreateContext();
+            var x = c.CreateSharedLocation(42, PortableEventVisibility.Secret);
+            c.GrantShared(a, x, All);
+            c.RunRound(k => Mem(k, PortableTurnKind.SharedRead, x), parallel);
+            var source = c.Events[^1];
+            var cap = c.GrantDeclassification(a, source.Id, c.Round + 1);
+            var u64 = EntityType.Of(PrimitiveType.UInt64);
+            var i64 = EntityType.Of(PrimitiveType.Int64);
+            Assert.Throws<UnauthorizedAccessException>(() => c.BindReleaseSlot(a,
+                new(7, EntityAuthorityOperation.Release, i64, i64), cap));
+            Assert.Throws<UnauthorizedAccessException>(() => c.BindReleaseSlot(a,
+                new(7, EntityAuthorityOperation.Read, new EntityType.Designation(u64), u64), cap));
+            var signature = new EntityAuthoritySignature(7, EntityAuthorityOperation.Release, u64, u64);
+            c.BindReleaseSlot(a, signature, cap);
+            Assert.Throws<InvalidOperationException>(() => c.BindReleaseSlot(a, signature, cap));
+            c.RunRound(k => new(k, PortableTurnKind.Declassify, ReleaseSlot: 7), parallel);
+            Assert.Equal(42UL, c.Events[^1].Effect!.Value);
+            Assert.Equal(PortableEventVisibility.Public, c.Events[^1].Visibility);
+            Assert.Contains(source.Id, c.Events[^1].Effect!.Dependencies);
+            c.RunRound(End, parallel);
+            return c.Capture();
+        }
+        using var serial = new PortableTemporalCoordinator();
+        using var expected = Run(serial, false);
+        using var replay = new PortableTemporalCoordinator(replay: expected.Observations);
+        using var actual = Run(replay, true);
+        replay.VerifyReplayComplete(expected);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnboundOrRevokedReleaseSlotCannotPublish(bool revoked)
+    {
+        using var c = new PortableTemporalCoordinator();
+        var a = c.CreateContext();
+        var x = c.CreateSharedLocation(42, PortableEventVisibility.Secret);
+        c.GrantShared(a, x, All);
+        c.RunRound(k => Mem(k, PortableTurnKind.SharedRead, x));
+        if (revoked)
+        {
+            var cap = c.GrantDeclassification(a, c.Events[^1].Id, c.Round + 1);
+            var u64 = EntityType.Of(PrimitiveType.UInt64);
+            c.BindReleaseSlot(a, new(7, EntityAuthorityOperation.Release, u64, u64), cap);
+            c.RevokeDeclassification(cap);
+        }
+        int prior = c.Events.Count;
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            c.RunRound(k => new(k, PortableTurnKind.Declassify, ReleaseSlot: 7)));
+        Assert.Equal(prior, c.Events.Count);
     }
 
     [Fact]

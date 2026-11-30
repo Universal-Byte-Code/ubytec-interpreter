@@ -1,4 +1,7 @@
 using System.Text.Json;
+using Ubytec.Language.Operations;
+using Ubytec.Language.Syntax.TypeSystem;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
@@ -25,6 +28,40 @@ public sealed partial class PortableTemporalCoordinator
     }
 
     private readonly SortedDictionary<ulong, ReleaseGrant> _releases = new();
+    // Static slot addresses are local to the admitted context, never bearer
+    // authority. This semantic adapter admits only UInt64 shared/message
+    // observations; guest scalar slots need typed provenance and activation
+    // lifetime in the portable verifier before they can be exposed.
+    private readonly SortedDictionary<(ulong Context, uint Slot), PortableDeclassificationCapability> _releaseSlots = new();
+
+    internal void BindReleaseSlot(PortableRuntimeContextId context, EntityAuthoritySignature signature,
+        PortableDeclassificationCapability capability)
+    {
+        RequireBoundary();
+        ArgumentNullException.ThrowIfNull(signature);
+        var grant = ResolveRelease(capability);
+        if (context.Session != Session || !_live.Contains(context.Ordinal) || grant.Context != context ||
+            grant.Revoked is not null || grant.Consumed is not null || Round >= grant.Through ||
+            signature.Operation != EntityAuthorityOperation.Release ||
+            signature.Slot >= PortableCallableTable.MaxSlotsPerFunction ||
+            signature.Subject != EntityType.Of(PrimitiveType.UInt64) || signature.Result != signature.Subject)
+            throw new UnauthorizedAccessException("Incompatible release slot admission.");
+        var source = Publication.ReadCommitted(grant.Source);
+        if (source.Effect?.Kind is not (PortableTemporalEffectKind.SharedRead or PortableTemporalEffectKind.MessageReceive))
+            throw new UnauthorizedAccessException("Release slot requires a typed UInt64 observation.");
+        if (_releaseSlots.Count >= _maxEvents ||
+            _releaseSlots.ContainsKey((context.Ordinal, signature.Slot)))
+            throw new InvalidOperationException("Release slot already admitted or bank limit exceeded.");
+        _releaseSlots.Add((context.Ordinal, signature.Slot), capability);
+    }
+
+    private PortableDeclassificationCapability ResolveReleaseSlot(PortableTurnKey key, uint slot)
+    {
+        RequireCommitTurn(key);
+        if (!_releaseSlots.TryGetValue((key.Context.Ordinal, slot), out var capability))
+            throw new UnauthorizedAccessException("No authority admitted to this context slot.");
+        return capability;
+    }
 
     // Host authorization between rounds. No raw scalar supplied by the
     // requestor: the capability selects one immutable observation, not an
@@ -93,6 +130,13 @@ public sealed partial class PortableTemporalCoordinator
 
     private void CaptureDeclassification(PortableProtectedSequence<string> rows)
     {
+        foreach (var pair in _releaseSlots)
+            rows.Add(JsonSerializer.Serialize(new
+            {
+                AuthorityContext = pair.Key.Context, AuthoritySlot = pair.Key.Slot,
+                ReleaseOrdinal = pair.Value.Ordinal, Operation = EntityAuthorityOperation.Release,
+                Subject = PrimitiveType.UInt64
+            }), true);
         foreach (var pair in _releases)
         {
             var g = pair.Value;
