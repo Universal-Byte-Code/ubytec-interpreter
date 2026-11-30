@@ -1940,4 +1940,60 @@ public sealed class PortableSourceNominalContractsTests
             compiled.Image, compiled.Nominal, compiled.Ownership, runtimeAuthority: compiled.Ownership.CreateRuntimeAuthority(),
             expectedReplay: serialSnapshot));
     }
+
+    [Fact]
+    public void AuthorityRequestDescriptorIsCanonicalAndBoundToExactTypedSites()
+    {
+        const string source = """
+            module (name:"authority-descriptor",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                func Child(t_int64& target) -> t_int64
+                {
+                    capability borrowed loan t_int64
+                    return Observe((@target)<borrowed>)
+                }
+                func Parent(t_int64& target) -> t_int64
+                {
+                    capability original loan t_int64
+                    t_int64 seen = Observe((@target)<original>)
+                    return @seen + Child(@target)<borrowed=original.read>
+                }
+                func Main() -> t_int64
+                {
+                    t_int64 n = 12
+                    return Parent(n)
+                }
+            }
+            """;
+        var requests = new List<PortableNominalLoanRequest>();
+        var edges = new List<PortableNominalCapabilityDelegation>();
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: r => { requests.Add(r); return PortableLoanAccess.Read; },
+            authorizeDelegation: edge => { edges.Add(edge); return true; });
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        var descriptor = PortableNominalAuthorityDescriptor.FromRequests(requests, [], edges);
+        var bytes = descriptor.Encode();
+        var decoded = PortableNominalAuthorityDescriptor.Decode(bytes);
+        decoded.Verify(plan.Functions);
+        Assert.Equal(bytes, decoded.Encode());
+        Assert.Equal(bytes, PortableNominalAuthorityDescriptor.FromRequests(requests.AsEnumerable().Reverse(), [], edges).Encode());
+        Assert.Throws<InvalidDataException>(() => PortableNominalAuthorityDescriptor.Decode(bytes[..^1]));
+        Assert.Throws<InvalidDataException>(() => PortableNominalAuthorityDescriptor.Decode([.. bytes, 0]));
+        Assert.Throws<InvalidDataException>(() => (decoded with
+        {
+            Edges = [edges[0] with { Pc = -1 }]
+        }).Verify(plan.Functions));
+        Assert.Throws<InvalidDataException>(() => (decoded with
+        {
+            Uses = [.. decoded.Uses, decoded.Uses[0]]
+        }).Verify(plan.Functions));
+        Assert.Throws<InvalidDataException>(() => (decoded with
+        {
+            Uses = [decoded.Uses[0] with { Argument = int.MaxValue }, .. decoded.Uses.Skip(1)]
+        }).Verify(plan.Functions));
+    }
 }
