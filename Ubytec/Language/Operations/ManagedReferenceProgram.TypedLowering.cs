@@ -184,8 +184,14 @@ internal sealed partial class ManagedReferenceProgram
                 code[site] = code[site] with { AggregateContract = selection.Contract };
                 return;
             }
-            if (AggregateIntrinsic(node, Types(plan, pc).Infer) is { } aggregate)
+            if (AggregateIntrinsic(plan, node, Types(plan, pc).Infer) is { } aggregate)
             {
+                if (aggregate.Constructor is { } constructor)
+                {
+                    foreach (var argument in node.Operands) Expression(argument);
+                    Emit(Op.Call, checked((int)constructor.Runtime.FunctionIndex));
+                    return;
+                }
                 var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(aggregate.Contract.Fingerprint));
                 int site;
                 if (aggregate.Leaf is int leaf)
@@ -198,7 +204,7 @@ internal sealed partial class ManagedReferenceProgram
                     foreach (var operand in node.Operands)
                     {
                         Expression(operand);
-                        if (node.Operator != "new" || Types(plan, pc).Infer(operand) is not EntityType.Aggregate child)
+                        if (node.Operator is not ("new" or "construct") || Types(plan, pc).Infer(operand) is not EntityType.Aggregate child)
                             continue;
                         // Evaluate the argument exactly once. Project its
                         // immutable snapshot in leaf order, then discard

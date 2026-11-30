@@ -263,4 +263,40 @@ public sealed class PortableSourceNominalContractsTests
             PortableTypedSourceContracts.CompileNominal(source.Replace("@sub = new Inner(73)",
                 "@sub = new Wrapper(new Inner(73))"), "test-authority"));
     }
+
+    [Fact]
+    public void UserInitializerIsInvokedOnlyThroughNewAndConstructsCompleteNominalResult()
+    {
+        const string source = """
+            module (name:"initializer",version:"1",author:"Ubytec")
+            {
+                struct Point
+                {
+                    field t_int64 X
+                    field t_int64 Y
+                    func init(t_int64 n) -> t_Point
+                    {
+                        t_int64 doubled = @n * 2
+                        return construct Point(@n, @doubled)
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Point p = new Point(21)
+                    return @p.X + @p.Y
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominal(source, "test-authority");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.Equal(63L, PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.Run(plan.Functions, [plan.Entry], trustedAggregates: compiled.Nominal.Trusted);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(63L, temporal.Results[0].Value!.Value.Bits);
+        foreach (var invalid in new[] { "new Point(21, 42)", "new Point(true)", "construct Point(21, 42)", "init(21)" })
+            Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+                PortableTypedSourceContracts.CompileNominal(source.Replace("new Point(21)", invalid), "test-authority"));
+    }
 }

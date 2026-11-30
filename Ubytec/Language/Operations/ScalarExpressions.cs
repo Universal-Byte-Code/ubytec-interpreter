@@ -26,7 +26,7 @@ internal static class ScalarExpressions
         var body = tokens.ToArray();
         if (body.Length == 0) return false;
         if (body[0].Source.Equals("declassify", StringComparison.OrdinalIgnoreCase) ||
-            body[0].Source == "new") return true;
+            body[0].Source is "new" or "construct") return true;
         if (body.Any(t => t.Scopes.DataSource.Any(s => s.StartsWith("string.quoted.double.")))) return false;
         if (body.Any(t => t.Source.Any(ch => "@!=<>&|()+*/%^".Contains(ch)) ||
             t.Source.Contains("--") || t.Source.Contains("++") ||
@@ -172,14 +172,14 @@ internal static class ScalarExpressions
                 cursor++;
                 left = Node("declassify", null, start, subject, ReadAuthority());
             }
-            else if (first == "new")
+            else if (first is "new" or "construct")
             {
                 if (!Regex.IsMatch(Peek(), @"\A[A-Za-z_]\w*\z", RegexOptions.CultureInvariant) ||
                     Peek() is "new" or "true" or "false")
                     throw Invalid("NEW requires a nominal type name.");
                 string name = FunctionCode.Identifier(parts[cursor++].Text);
                 var arguments = ReadArguments(name, depth);
-                left = Node("new", name, start, arguments);
+                left = Node(first, name, start, arguments);
             }
             else if (first == "@")
             {
@@ -342,7 +342,7 @@ internal static class ScalarExpressions
         // as arithmetic or a numeric capability index.
         static void RequireScalarOnly(ScalarExpressionFragment node)
         {
-            if (node.Operator == "new")
+            if (node.Operator is "new" or "construct")
                 throw Invalid("Nominal construction requires an admitted aggregate execution profile.");
             if (node.Operator is "declassify" or "authority-apply" or "authority")
                 throw Invalid("Authority expressions require a capability-aware execution profile.");

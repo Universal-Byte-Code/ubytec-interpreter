@@ -24,6 +24,10 @@ internal sealed partial class ManagedReferenceProgram
     private sealed record Plan(string Name, FrameBindingLayout.Binding[] Bindings,
         IOpCode[] Body, ManagedControlFlow Flow, RuntimeFunctionPlan<SourceOperands, EntityType, EntityType?> Runtime);
 
+    // Constructor plans live in an internal namespace that cannot be
+    // spelled as a source identifier or ordinary CALL target.
+    private static string ConstructorName(Guid id) => "$ctor:" + id.ToString("N");
+
     private sealed record SourceOperands(ScalarExpressionFragment? Expression = null, Operand? Initial = null);
     private readonly Dictionary<string, Plan> plans;
     private readonly PortableSourceMediumEnvironment? medium;
@@ -56,7 +60,10 @@ internal sealed partial class ManagedReferenceProgram
 
         var plans = new Dictionary<string, Plan>(StringComparer.Ordinal);
         var program = new ManagedReferenceProgram(plans, medium, nominal);
-        foreach (SourceFunction function in module.Functions)
+        var functions = module.Functions.Select(f => (Name: f.Name, Function: f))
+            .Concat((nominal?.Constructors ?? new Dictionary<Guid, SourceFunction>())
+                .OrderBy(p => p.Key).Select(p => (Name: ConstructorName(p.Key), Function: p.Value))).ToArray();
+        foreach (var (name, function) in functions)
         {
             if (function.Definition is null || function.Locals is not null)
                 throw Invalid("Managed reference profile requires a body without nested contexts.");
@@ -76,13 +83,13 @@ internal sealed partial class ManagedReferenceProgram
             var runtime = new RuntimeFunctionPlan<SourceOperands, EntityType, EntityType?>(
                 checked((uint)plans.Count), instructions, contents, function.Arguments.Length,
                 program.ResultType(function.ReturnType), lexical);
-            var plan = new Plan(function.Name, bindings, body, flow, runtime);
-            if (!plans.TryAdd(function.Name, plan))
-                throw Invalid($"Duplicate function '{function.Name}'.");
+            var plan = new Plan(name, bindings, body, flow, runtime);
+            if (!plans.TryAdd(name, plan))
+                throw Invalid($"Duplicate function '{name}'.");
         }
-        foreach (var function in module.Functions)
+        foreach (var (name, function) in functions)
         {
-            foreach (var type in plans[function.Name].Bindings.Select(b => b.Type).Append(function.ReturnType))
+            foreach (var type in plans[name].Bindings.Select(b => b.Type).Append(function.ReturnType))
                 if (type.IsArray) program.RememberArray(type.Type, checked((int)type.FixedArraySize));
         }
         foreach (var contract in medium?.AggregateContracts ?? []) program.aggregateContracts.TryAdd(contract.Fingerprint, contract);
@@ -183,16 +190,34 @@ internal sealed partial class ManagedReferenceProgram
         return existing;
     }
 
-    private (PortableAggregateContract Contract, int? Leaf)? AggregateIntrinsic(
+    private sealed record AggregateOperation(PortableAggregateContract Contract, int? Leaf, Plan? Constructor = null);
+
+    private AggregateOperation? AggregateIntrinsic(Plan plan,
         ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
     {
         if (node.Value is not string name) return null;
-        if (node.Operator == "new")
+        if (node.Operator is "new" or "construct")
         {
             var declaration = nominal?.Catalog.Declarations.SingleOrDefault(d => d.DisplayName == name)
                 ?? throw Invalid($"Unknown or unadmitted nominal constructor '{name}'.");
-            var target = nominal!.ByDeclaration[declaration.Identity.DeclarationId];
-            var fields = nominal.ConstructorFields[declaration.Identity.DeclarationId];
+            var id = declaration.Identity.DeclarationId;
+            var target = nominal!.ByDeclaration[id];
+            if (node.Operator == "construct")
+            {
+                if (!nominal.Constructors.ContainsKey(id) || plan.Name != ConstructorName(id))
+                    throw Invalid("CONSTRUCT is restricted to the owning nominal initializer.");
+            }
+            else if (nominal.Constructors.ContainsKey(id))
+            {
+                var constructor = Find(ConstructorName(id));
+                if (node.Operands.Length != constructor.Runtime.ArgumentCount)
+                    throw Invalid("Nominal initializer argument count mismatch.");
+                for (int i = 0; i < node.Operands.Length; i++)
+                    if (infer(node.Operands[i]) != constructor.Runtime.Bindings[i])
+                        throw Invalid("Nominal initializer argument type mismatch.");
+                return new(target, null, constructor);
+            }
+            var fields = nominal.ConstructorFields[id];
             if (node.Operands.Length != fields.Count)
                 throw Invalid("Nominal constructor requires one ordinary value per declared field.");
             for (int i = 0; i < fields.Count; i++)
@@ -204,7 +229,7 @@ internal sealed partial class ManagedReferenceProgram
                 if (field.IsArray && field.Type != PrimitiveType.CustomType)
                     _ = RememberArray(field.Type, checked((int)field.FixedArraySize));
             }
-            return (target, null);
+            return new(target, null);
         }
         if (node.Operator != "call" || plans.ContainsKey(name) || name is not ("pack" or "project")) return null;
         if (node.Value == "pack")
@@ -213,7 +238,7 @@ internal sealed partial class ManagedReferenceProgram
                 infer(node.Operands[0]) is not EntityType.Ordinary first || first.Type.Modifiers != TypeModifiers.None ||
                 node.Operands.Any(n => infer(n) != first))
                 throw Invalid("PACK requires homogeneous ordinary scalar operands.");
-            return (RememberArray(first.Type.Type, node.Operands.Length), null);
+            return new(RememberArray(first.Type.Type, node.Operands.Length), null);
         }
         if (node.Operands.Length != 2 || infer(node.Operands[0]) is not EntityType.Aggregate aggregate ||
             !aggregateContracts.TryGetValue(aggregate.Fingerprint, out var contract) ||
@@ -221,7 +246,7 @@ internal sealed partial class ManagedReferenceProgram
             !int.TryParse(index, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int leaf) ||
             (uint)leaf >= (uint)contract.CellCount)
             throw Invalid("PROJECT requires an ordinary aggregate and an in-range constant leaf ordinal.");
-        return (contract, leaf);
+        return new(contract, leaf);
     }
 
     private sealed record AggregateSelection(PortableAggregateContract Contract, int? Leaf,
@@ -302,7 +327,7 @@ internal sealed partial class ManagedReferenceProgram
             ? new EntityType.Designation(selection.SelectedContract is { } child
                 ? new EntityType.Aggregate(child.Fingerprint)
                 : EntityType.Of(selection.Leaf is int leafOrdinal ? selection.Contract.LeafType(leafOrdinal) : selection.Contract.ArrayElementType), selection.Domain)
-            : AggregateIntrinsic(node, infer) is { } operation
+            : AggregateIntrinsic(plan, node, infer) is { } operation
                 ? operation.Leaf is int leaf ? EntityType.Of(operation.Contract.LeafType(leaf)) : new EntityType.Aggregate(operation.Contract.Fingerprint)
                 : null);
 
