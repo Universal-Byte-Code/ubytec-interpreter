@@ -80,7 +80,8 @@ internal sealed class PortableAggregateContractTable
         if (!bytes.IsEmpty) throw Invalid("Trailing aggregate contract table bytes.");
     }
 
-    internal static PortableAggregateContractTable DecodeStructural(ReadOnlySpan<byte> bytes)
+    internal static PortableAggregateContractTable DecodeStructural(ReadOnlySpan<byte> bytes,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trusted = null)
     {
         VerifyRaw(bytes);
         int count = BinaryPrimitives.ReadInt32LittleEndian(bytes);
@@ -88,9 +89,13 @@ internal sealed class PortableAggregateContractTable
         var contracts = new PortableAggregateContract[count];
         for (int i = 0; i < count; i++)
         {
+            string fingerprint = Convert.ToHexString(bytes[..32]);
             int length = BinaryPrimitives.ReadInt32LittleEndian(bytes[32..]);
             bytes = bytes[36..];
-            contracts[i] = PortableAggregateContract.DecodeStructural(bytes[..length]);
+            contracts[i] = trusted is not null && trusted.ContainsKey(fingerprint)
+                ? PortableAggregateContract.ResolveDescriptor(bytes[..length], trusted)
+                : PortableAggregateContract.DecodeStructural(bytes[..length]);
+            contracts[i].RequireExecutable();
             bytes = bytes[length..];
         }
         return new(contracts);

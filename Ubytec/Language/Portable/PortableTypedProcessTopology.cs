@@ -45,7 +45,6 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
             if ((uint)edge.Source >= (uint)roots.Count || (uint)edge.Destination >= (uint)roots.Count ||
                 edge.Source == edge.Destination || !occupied.Add((edge.Source, edge.Destination)) ||
                 !contracts.Contains(edge.Contract.Fingerprint) ||
-                PortableAggregateContract.DecodeStructural(edge.Contract.EncodeDescriptor()).Fingerprint != edge.Contract.Fingerprint ||
                 !admitted.TryAdd((edge.Source, edge.Destination), edge.Contract.Fingerprint))
                 throw new InvalidDataException("Invalid aggregate value relation.");
         long budget = 128L * PortableTypedFlow.MaxInstructions * 2;

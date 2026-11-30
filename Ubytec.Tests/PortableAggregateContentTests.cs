@@ -73,4 +73,48 @@ public sealed class PortableAggregateContentTests
         var unsupported = StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new(PrimitiveType.Float64), 8), 2);
         Assert.Throws<InvalidDataException>(() => PortableAggregateContract.Bind(unsupported, Catalog, Claims));
     }
+
+    [Fact]
+    public void NominalExecutableAdmissionRequiresIndependentExactContract()
+    {
+        var contract = PortableAggregateContract.Bind(Layout(8), Catalog, Claims);
+        var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint));
+        var i32 = new PortableEntityTypeEntry(PrimitiveType.Int32, TypeModifiers.None, 0);
+        var boolean = new PortableEntityTypeEntry(PrimitiveType.Bool, TypeModifiers.None, 0);
+        var op = new PortableTypedFunction([type], 0, i32,
+            [new(PortableTypedOperation.Push, LiteralType: boolean, LiteralBits: 1),
+             new(PortableTypedOperation.Push, LiteralType: i32, LiteralBits: 12),
+             new(PortableTypedOperation.Push, LiteralType: i32, LiteralBits: 42),
+             new(PortableTypedOperation.Pack, LiteralType: type, AggregateContract: contract),
+             new(PortableTypedOperation.Initialize, 0),
+             new(PortableTypedOperation.Designate, 0),
+             new(PortableTypedOperation.SelectElement, 2, LiteralType: type, AggregateContract: contract),
+             new(PortableTypedOperation.Push, LiteralType: i32, LiteralBits: 99),
+             new(PortableTypedOperation.Store),
+             new(PortableTypedOperation.Designate, 0), new(PortableTypedOperation.Evaluate),
+             new(PortableTypedOperation.Project, 2, LiteralType: type, AggregateContract: contract),
+             new(PortableTypedOperation.Return)]);
+        var plan = new PortableTypedBinaryPlan(0, [op]);
+        byte[] payload = PortableTypedBinary.EncodePayload(plan);
+        PortableTypedRawVerifier.Verify(payload);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(payload));
+        var reversed = PortableAggregateContract.Bind(Layout(8, true), Catalog, Claims);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(payload,
+            new Dictionary<string, PortableAggregateContract> { [reversed.Fingerprint] = reversed }));
+        var trusted = new Dictionary<string, PortableAggregateContract> { [contract.Fingerprint] = contract };
+        var decoded = PortableTypedBinary.DecodePayload(payload, trusted);
+        Assert.Equal(payload, PortableTypedBinary.EncodePayload(decoded));
+        Assert.Equal(99L, PortableTypedReference.Run(decoded.Functions, 0).Value!.Value.Bits);
+        var serial = PortableTypedTemporal.Run(decoded.Functions, [0], trustedAggregates: trusted);
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = PortableTypedTemporal.Run(decoded.Functions, [0], parallel: true, trustedAggregates: trusted);
+        using var parallelSnapshot = parallel.Snapshot;
+        Assert.Null(serial.Results[0].Fault);
+        Assert.Null(parallel.Results[0].Fault);
+        Assert.Equal(99L, parallel.Results[0].Value!.Value.Bits);
+        Assert.Equal(serialSnapshot.Trace.ToArray(), parallelSnapshot.Trace.ToArray());
+        Assert.Equal(new Step[] { new Step.Field("Numbers"), new Step.Index(1) }, contract.PathForLeaf(2).ToArray());
+        Assert.Throws<InvalidDataException>(() => contract.PathForLeaf(3));
+        Assert.Throws<InvalidDataException>(() => { _ = contract.ArrayElementType; });
+    }
 }

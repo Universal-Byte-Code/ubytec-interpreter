@@ -86,10 +86,12 @@ internal static class PortableTypedFlow
                     PortableTypedOperation.SharedDesignate or PortableTypedOperation.SendDesignation or
                     PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.Project or PortableTypedOperation.SelectElement or PortableTypedOperation.SendComponent or PortableTypedOperation.ReceiveComponent or PortableTypedOperation.SendAggregateValue or PortableTypedOperation.ReceiveAggregateValue) && ins.Argument != 0)
                 throw new InvalidDataException("Noncanonical typed instruction.");
-            if (ins.AggregateContract is { } contract &&
-                (contract.Fingerprint != ins.LiteralType!.AggregateFingerprint ||
-                 PortableAggregateContract.DecodeStructural(contract.EncodeDescriptor()).Fingerprint != contract.Fingerprint))
-                throw new InvalidDataException("Invalid aggregate contract evidence.");
+            if (ins.AggregateContract is { } contract)
+            {
+                if (contract.Fingerprint != ins.LiteralType!.AggregateFingerprint)
+                    throw new InvalidDataException("Invalid aggregate contract evidence.");
+                contract.RequireExecutable();
+            }
             switch (ins.Operation)
             {
                 case PortableTypedOperation.Pack:
@@ -98,7 +100,6 @@ internal static class PortableTypedFlow
                 case PortableTypedOperation.SelectElementDynamic:
                     if (ins.LiteralType is not { IsAggregate: true, IsDesignation: false } aggregate ||
                         ins.AggregateContract!.Fingerprint != aggregate.AggregateFingerprint ||
-                        PortableAggregateContract.DecodeStructural(ins.AggregateContract.EncodeDescriptor()).Fingerprint != aggregate.AggregateFingerprint ||
                         (ins.Operation is PortableTypedOperation.Project or PortableTypedOperation.SelectElement) && (uint)ins.Argument >= (uint)ins.AggregateContract.CellCount)
                         throw new InvalidDataException("Invalid aggregate operation contract.");
                     break;

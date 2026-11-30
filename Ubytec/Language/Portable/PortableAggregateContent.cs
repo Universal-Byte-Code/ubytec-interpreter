@@ -161,6 +161,59 @@ internal sealed class PortableAggregateContract
         return result;
     }
 
+    // The only construction paths are Bind (independent catalog/layout)
+    // and DecodeStructural (self-describing scalar array). Nominal content
+    // must enter a wire decoder via an explicit trusted contract table.
+    internal void RequireExecutable()
+    {
+        if (root.Fields is null && root.Element?.Scalar is not null)
+        {
+            _ = DecodeStructural(descriptor);
+            return;
+        }
+        // A bound logical contract supports heterogeneous flattened leaves.
+        // Dynamic selection and component pipes retain their separate
+        // homogeneous-array checks.
+        if (root.Scalar.HasValue || CellCount is < 1 or > MaxLeaves)
+            throw Invalid("Invalid executable aggregate content.");
+    }
+
+    // Canonical flattened ordinal -> logical projection path. This is
+    // not a native byte address; nested fields preserve their declaration
+    // order independently of native layout and padding.
+    internal IReadOnlyList<Step> PathForLeaf(int index)
+    {
+        if ((uint)index >= (uint)CellCount) throw Invalid("Aggregate leaf index out of range.");
+        var path = new List<Step>();
+        Node node = root;
+        while (node.Scalar is null)
+        {
+            if (node.Element is { } element)
+            {
+                path.Add(new Step.Index(index / element.Leaves));
+                index %= element.Leaves;
+                node = element;
+            }
+            else
+            {
+                bool found = false;
+                foreach (var field in node.Fields!)
+                {
+                    if (index < field.Type.Leaves)
+                    {
+                        path.Add(new Step.Field(field.Name));
+                        node = field.Type;
+                        found = true;
+                        break;
+                    }
+                    index -= field.Type.Leaves;
+                }
+                if (!found) throw Invalid("Invalid aggregate leaf path.");
+            }
+        }
+        return path.AsReadOnly();
+    }
+
     internal PrimitiveType ArrayElementType => root.Element?.Scalar ?? throw Invalid("Dynamic selection requires a homogeneous scalar array.");
 
     internal int CheckedIndex(RuntimeCellValue value)

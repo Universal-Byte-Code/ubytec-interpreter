@@ -51,7 +51,8 @@ internal static class PortableTypedTemporal
         int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false,
         IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
         IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null,
-        IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null)
+        IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -61,7 +62,7 @@ internal static class PortableTypedTemporal
         // Canonical binary roundtrip provides an owned immutable decoded plan,
         // with the same admission rules as the standalone typed executable.
         var payload = PortableTypedBinary.EncodePayload(new(PortableTypedBinary.NoEntry, functions));
-        var plan = PortableTypedBinary.DecodePayload(payload);
+        var plan = PortableTypedBinary.DecodePayload(payload, trustedAggregates);
         string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
         var admitted = plan.Functions;
         var roots = entries.ToArray();
@@ -72,10 +73,10 @@ internal static class PortableTypedTemporal
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(
         ReadOnlySpan<byte> image, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096,
-        bool parallel = false)
+        bool parallel = false, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         byte[] snapshot = image.ToArray();
-        var plan = PortableTypedBinary.DecodeModule(snapshot);
+        var plan = PortableTypedBinary.DecodeModule(snapshot, trustedAggregates);
         var topology = plan.Topology ?? throw new InvalidDataException("Typed binary has no process topology.");
         int[] roots = topology.Processes.Select(p => p.Function).ToArray();
         int bound = EventBound(roots.Length, fuel, maxDepth);
@@ -351,7 +352,8 @@ internal static class PortableTypedTemporal
         Shared? Shared = null, AggregateBoundary? Aggregate = null, int AggregateBytes = 0);
     private sealed record AggregateBoundary(PortableTypedOperation Operation, PortableAggregateDesignation? Target = null,
         PortableAggregateCreationRequest? Creation = null, PortableAggregateValue? Value = null,
-        int? Leaf = null, RuntimeCellValue? LeafValue = null);
+        int? Leaf = null, RuntimeCellValue? LeafValue = null,
+        PortableAggregateContract? LeafContract = null);
 
     private sealed class Context(PortableTemporalCoordinator coordinator, Dispatch dispatch,
         IReadOnlyList<PortableLoanSummary> summaries, PortableRuntimeContextId context,
@@ -635,7 +637,7 @@ internal static class PortableTypedTemporal
                                 _ = ResolveComponent(component);
                                 return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                     reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
-                                    aggregate: new(ins.Operation, component.Parent, Leaf: component.Leaf));
+                                    aggregate: new(ins.Operation, component.Parent, Leaf: component.Leaf, LeafContract: component.Contract));
                             }
                             if (target is Operand.MediumDesignation { Identity: PortableAggregateDesignation aggregate })
                             {
@@ -674,7 +676,7 @@ internal static class PortableTypedTemporal
                                 return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                     reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
                                     aggregate: new(ins.Operation, component.Parent, Leaf: component.Leaf,
-                                        LeafValue: RuntimeCellOperand.Scalar(value)), aggregateBytes: bytes);
+                                        LeafValue: RuntimeCellOperand.Scalar(value), LeafContract: component.Contract), aggregateBytes: bytes);
                             }
                             if (target is Operand.MediumDesignation { Identity: PortableAggregateDesignation aggregate })
                             {
@@ -847,7 +849,7 @@ internal static class PortableTypedTemporal
                             {
                                 bool read = aggregate.Operation == PortableTypedOperation.Evaluate;
                                 var value = coordinator.CommitAggregate(key, new(read ? PortableAggregateOperation.Read : PortableAggregateOperation.Write,
-                                    aggregate.Target!, [new PortableAggregateContract.Step.Index(leaf)], aggregate.LeafValue), typed);
+                                    aggregate.Target!, aggregate.LeafContract!.PathForLeaf(leaf), aggregate.LeafValue), typed);
                                 if (read) result = new Operand.Value(value!.Value);
                                 else if (aggregate.Operation == PortableTypedOperation.StoreResult)
                                     result = new Operand.Value(aggregate.LeafValue!.Value);

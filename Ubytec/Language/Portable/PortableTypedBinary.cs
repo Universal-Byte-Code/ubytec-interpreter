@@ -31,15 +31,17 @@ internal static class PortableTypedBinary
         return PortableBinaryCodec.Encode(new(image.MajorVersion, image.MinorVersion, sections, null));
     }
 
-    internal static PortableTypedBinaryPlan DecodeModule(ReadOnlySpan<byte> bytes)
+    internal static PortableTypedBinaryPlan DecodeModule(ReadOnlySpan<byte> bytes,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         var image = PortableModuleFormat.Decode(bytes);
-        return DecodePayload(image.GetRequiredSection(PortableModuleSectionKind.TypedDesignationExecutable).Payload.Span);
+        return DecodePayload(image.GetRequiredSection(PortableModuleSectionKind.TypedDesignationExecutable).Payload.Span, trustedAggregates);
     }
 
-    internal static PortableTypedExecutionResult RunModule(ReadOnlySpan<byte> bytes, int fuel = 100_000)
+    internal static PortableTypedExecutionResult RunModule(ReadOnlySpan<byte> bytes, int fuel = 100_000,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
-        var plan = DecodeModule(bytes);
+        var plan = DecodeModule(bytes, trustedAggregates);
         if (plan.Topology is not null)
             throw new InvalidDataException("Typed process topology requires temporal batch execution.");
         if (plan.Entry == NoEntry)
@@ -321,7 +323,8 @@ internal static class PortableTypedBinary
         return payload;
     }
 
-    internal static PortableTypedBinaryPlan DecodePayload(ReadOnlySpan<byte> bytes)
+    internal static PortableTypedBinaryPlan DecodePayload(ReadOnlySpan<byte> bytes,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         PortableTypedRawVerifier.Verify(bytes);
         return DecodePreflightedPayload(bytes);
@@ -339,7 +342,7 @@ internal static class PortableTypedBinary
         var table = new PortableEntityTypeEntry[read.Count(PortableTypedRawVerifier.MaxTypes, 4 + PortableEntityTypeEntry.MinEncodedSize)];
         for (int i = 0; i < table.Length; i++) table[i] = read.Type();
         var contracts = table.Any(t => t.IsAggregate)
-            ? PortableAggregateContractTable.DecodeStructural(read.AggregateTable()) : null;
+            ? PortableAggregateContractTable.DecodeStructural(read.AggregateTable(), trustedAggregates) : null;
         contracts?.RequireExactReferences(table);
         var usedTypes = new bool[table.Length];
         var functions = new PortableTypedFunction[count];

@@ -31,7 +31,7 @@ internal sealed class PortableAggregateValue
     }
 
     internal PortableAggregateValue Replace(int index, RuntimeCellValue value) =>
-        new(contract, contract.Replace(content, [new PortableAggregateContract.Step.Index(index)], value));
+        new(contract, contract.Replace(content, contract.PathForLeaf(index), value));
 
     internal RuntimeCellValue Read(int index) => contract.ReadLeaf(content, index);
 }
