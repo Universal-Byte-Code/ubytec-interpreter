@@ -70,4 +70,63 @@ public sealed class PortableSharedCreationTests
         Assert.Single(noRead.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedCreate);
         Assert.DoesNotContain(noRead.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedRead);
     }
+
+    [Fact]
+    public void TwoCreatorsInOneMediumCommitDistinctIndividualsInTheSameOrder()
+    {
+        var function = new PortableTypedFunction([], 0, U,
+            [Push(73), Create(), new(Op.Evaluate), new(Op.Return)]);
+        var medium = new PortableTypedCommonMedium([], [],
+            [new(0, Binder, PortableSharedRights.Read, 1), new(1, Binder, PortableSharedRights.Read, 1)]);
+        var run = PortableTypedTemporal.Run([function], [0, 0], medium: medium, parallel: true);
+        using var snapshot = run.Snapshot;
+        Assert.All(run.Results, result =>
+        {
+            Assert.Null(result.Fault);
+            Assert.Equal(73L, result.Value!.Value.Bits);
+        });
+        var births = run.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.SharedCreate).ToArray();
+        Assert.Equal(new[] { 1UL, 2UL }, births.Select(e => e.Effect!.Value).ToArray());
+        Assert.NotEqual(births[0].Id.Context, births[1].Id.Context);
+        foreach (var birth in births)
+        {
+            var read = Assert.Single(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedRead &&
+                e.Id.Context == birth.Id.Context);
+            Assert.Contains(birth.Id, read.Effect!.Dependencies);
+        }
+        var serial = PortableTypedTemporal.Run([function], [0, 0], medium: medium);
+        using var serialSnapshot = serial.Snapshot;
+        Assert.Equal(snapshot.Trace.ToArray(), serialSnapshot.Trace.ToArray());
+    }
+
+    [Fact]
+    public void CreationDoesNotImplicitlyEnlargeAdmittedPipeMembership()
+    {
+        var sender = new PortableTypedFunction([], 0, U,
+            [Push(73), Create(), new(Op.SendDesignation, 1, LiteralType: D), Push(0), new(Op.Return)]);
+        var receiver = new PortableTypedFunction([], 0, U,
+            [new(Op.ReceiveDesignation, 0, LiteralType: D), new(Op.Evaluate), new(Op.Return)]);
+        var medium = new PortableTypedCommonMedium([1UL],
+            [new(0, 0, 0, 0, Binder), new(1, 0, 0, PortableSharedRights.Read, Binder)],
+            [new(0, Binder, PortableSharedRights.Read, 1)]);
+        var run = PortableTypedTemporal.Run([sender, receiver], [0, 1], medium: medium,
+            pipes: [new(0, 1, Binder, Binder)], parallel: true);
+        using var snapshot = run.Snapshot;
+        Assert.IsType<InvalidDataException>(run.Results[0].Fault);
+        Assert.IsType<InvalidDataException>(run.Results[1].Fault);
+        Assert.Single(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedCreate);
+        Assert.DoesNotContain(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+    }
+
+    [Fact]
+    public void AmbiguousOrDuplicateCreationAuthorityIsRejectedDuringAdmission()
+    {
+        var function = new PortableTypedFunction([], 0, U,
+            [Push(73), Create(), new(Op.Evaluate), new(Op.Return)]);
+        var grant = new PortableTypedCreationGrant(0, Binder, PortableSharedRights.Read, 1);
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.Run([function], [0],
+            media: [new([], [], [grant]), new([], [], [grant])]));
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.Run([function], [0],
+            medium: new([], [], [grant, grant])));
+    }
 }
