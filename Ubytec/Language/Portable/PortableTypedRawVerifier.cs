@@ -7,7 +7,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Independent structural preflight of typed section v13. Does not
+/// <summary>Independent structural preflight of typed section v14. Does not
 /// instantiate instructions, types, paths or normalized executable plans.
 /// Semantic admission still uses the shared typed flow/provenance verifier.
 /// </summary>
@@ -24,7 +24,7 @@ internal static class PortableTypedRawVerifier
     {
         if (bytes.Length > MaxBytes) throw Invalid("Typed payload size limit.");
         var scan = new Cursor(bytes);
-        if (scan.U32() != 13) throw Invalid("Unknown typed executable version.");
+        if (scan.U32() != 14) throw Invalid("Unknown typed executable version.");
         int entry = scan.I32();
         int functions = scan.Count(MaxInstructions, 22);
         if (functions == 0) throw Invalid("Empty typed module.");
@@ -209,7 +209,34 @@ internal static class PortableTypedRawVerifier
                         throw Invalid("Invalid process alias.");
                 Index(scan.I32(), functions);
             }
-            int edges = scan.Count(1024, 9);
+            byte medium = scan.Byte();
+            if (medium > 1) throw Invalid("Invalid process medium flag.");
+            if (medium == 1)
+            {
+                Identifier(ref scan);
+                int resources = scan.Count(1024, 13);
+                if (resources == 0) throw Invalid("Empty process medium.");
+                for (int i = 0; i < resources; i++)
+                {
+                    Identifier(ref scan);
+                    _ = scan.Take(8);
+                }
+                int grants = scan.Count(131072, 14);
+                int previousGrant = -1;
+                for (int i = 0; i < grants; i++)
+                {
+                    int context = scan.I32(), slot = scan.I32();
+                    Index(context, processes); Index(slot, 1024); Index(scan.I32(), resources);
+                    int pair = context * 1024 + slot;
+                    if (pair <= previousGrant) throw Invalid("Noncanonical process medium grant.");
+                    previousGrant = pair;
+                    byte rights = scan.Byte(), binder = scan.Byte();
+                    if (rights > 7 || binder > 1 || rights == 0 && binder == 0)
+                        throw Invalid("Invalid process medium grant flags.");
+                    if (binder == 1) Binder(ref scan);
+                }
+            }
+            int edges = scan.Count(1024, 10);
             int previous = -1;
             for (int i = 0; i < edges; i++)
             {
@@ -218,7 +245,12 @@ internal static class PortableTypedRawVerifier
                 int pair = source * 128 + destination;
                 if (source == destination || pair <= previous) throw Invalid("Noncanonical process relation.");
                 previous = pair;
-                Scalar(scan.Byte(), false);
+                byte primitive = scan.Byte();
+                Scalar(primitive, false);
+                byte kind = scan.Byte();
+                if (kind > 1 || kind == 1 && (medium == 0 || primitive != (byte)PrimitiveType.UInt64))
+                    throw Invalid("Invalid designation relation contract.");
+                if (kind == 1) { Binder(ref scan); Binder(ref scan); }
             }
         }
         var trusted = PortableTypedOpcodeCatalog.LinkBinding;
@@ -267,6 +299,24 @@ internal static class PortableTypedRawVerifier
             throw Invalid("Invalid typed type reference.");
         cells -= depth;
         return (primitive, depth);
+    }
+
+    private static void Identifier(ref Cursor scan)
+    {
+        int length = scan.Count(63, 1);
+        var name = scan.Take(length);
+        if (name.IsEmpty || !(Letter(name[0]) || name[0] == (byte)'_'))
+            throw Invalid("Invalid process medium identifier.");
+        foreach (byte ch in name)
+            if (!(Letter(ch) || ch == (byte)'_' || ch is >= (byte)'0' and <= (byte)'9'))
+                throw Invalid("Invalid process medium identifier.");
+    }
+
+    private static void Binder(ref Cursor scan)
+    {
+        bool nonzero = false;
+        foreach (byte value in scan.Take(16)) nonzero |= value != 0;
+        if (!nonzero) throw Invalid("Empty process medium binder.");
     }
 
     private static bool Letter(byte ch) => ch is >= (byte)'A' and <= (byte)'Z' or >= (byte)'a' and <= (byte)'z';

@@ -54,18 +54,30 @@ internal sealed partial class ManagedReferenceProgram
             foreach (var import in imports)
             {
                 if (!intrinsics.TryGetValue(import.Alias, out var instruction)) continue;
-                if (import.Module != "pipe_intrinsic" ||
-                    instruction.Operation is not (Op.Send or Op.Receive))
-                    throw Invalid("Invalid compiler-owned pipe intrinsic.");
+                bool pipe = instruction.Operation is Op.Send or Op.Receive;
+                if (pipe ? import.Module != "pipe_intrinsic" :
+                    import.Module != "medium_intrinsic" ||
+                    instruction.Operation is not (Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange))
+                    throw Invalid("Invalid compiler-owned temporal intrinsic.");
                 int index = Index(import.Alias);
                 var stub = functions[index];
-                bool send = instruction.Operation == Op.Send;
-                var payload = new PortableEntityTypeEntry(instruction.PipeType, TypeModifiers.None, 0);
-                var result = new PortableEntityTypeEntry(send ? PrimitiveType.Void : instruction.PipeType,
+                int arguments = instruction.Operation switch
+                {
+                    Op.Send or Op.SharedWrite or Op.SharedAdd => 1,
+                    Op.SharedCompareExchange => 2,
+                    _ => 0
+                };
+                var payload = new PortableEntityTypeEntry(pipe ? instruction.PipeType : PrimitiveType.UInt64,
                     TypeModifiers.None, 0);
-                if (stub.ArgumentCount != (send ? 1 : 0) || stub.Result != result ||
-                    send && stub.Bindings[0] != payload)
-                    throw Invalid("Invalid pipe intrinsic signature.");
+                var result = new PortableEntityTypeEntry(instruction.Operation switch
+                {
+                    Op.Send or Op.SharedWrite => PrimitiveType.Void,
+                    Op.SharedCompareExchange => PrimitiveType.Bool,
+                    _ => payload.Primitive
+                }, TypeModifiers.None, 0);
+                if (stub.ArgumentCount != arguments || stub.Result != result ||
+                    stub.Bindings.Any(b => b != payload))
+                    throw Invalid("Invalid temporal intrinsic signature.");
                 replacements.Add(index, instruction);
             }
             if (replacements.Count != intrinsics.Count)

@@ -14,7 +14,10 @@ internal static class PortableTypedProcessSource
     internal enum Direction { Both, In, Out }
     internal sealed record Process(string Name, string Function);
     internal sealed record Relation(string Left, Direction Operator, string Right, PrimitiveType PayloadType);
-    internal sealed record Topology(IReadOnlyList<Process> Processes, IReadOnlyList<Relation> Relations);
+    internal sealed record Resource(string Name, ulong Initial);
+    internal sealed record Grant(string Process, string Resource, PortableSharedRights Rights);
+    internal sealed record Topology(IReadOnlyList<Process> Processes, IReadOnlyList<Relation> Relations,
+        string? Medium = null, IReadOnlyList<Resource>? Resources = null, IReadOnlyList<Grant>? Grants = null);
     internal sealed record Batch(Topology Source, PortableTypedBinaryPlan Plan,
         IReadOnlyList<int> Entries, IReadOnlyList<PortableTypedPipeGrant> Pipes, byte[] Image);
 
@@ -27,6 +30,10 @@ internal static class PortableTypedProcessSource
         ArgumentNullException.ThrowIfNull(source);
         var processes = new List<Process>();
         var relations = new List<Relation>();
+        string? mediumName = null;
+        var resources = new List<Resource>();
+        var resourceNames = new HashSet<string>(StringComparer.Ordinal);
+        var sourceGrants = new List<Grant>();
         var body = new StringBuilder();
         var names = new HashSet<string>(StringComparer.Ordinal);
         bool moduleSeen = false;
@@ -43,13 +50,50 @@ internal static class PortableTypedProcessSource
                     processes.Add(new(process.Groups[1].Value, process.Groups[2].Value));
                     continue;
                 }
+                var medium = Regex.Match(line, $@"^\s*medium\s+({Alias})\s*$");
+                if (medium.Success)
+                {
+                    if (mediumName is not null) throw new InvalidDataException("Only one batch medium is admitted.");
+                    mediumName = medium.Groups[1].Value;
+                    continue;
+                }
+                var resource = Regex.Match(line,
+                    $@"^\s*shared\s+({Alias})\.({Alias})\s*:\s*t_uint64\s*=\s*({ScalarLiterals.IntegerPattern})\s*$");
+                if (resource.Success)
+                {
+                    if (mediumName != resource.Groups[1].Value || resources.Count >= 1024 ||
+                        !resourceNames.Add(resource.Groups[2].Value))
+                        throw new InvalidDataException("Invalid or duplicate shared resource.");
+                    string literal = resource.Groups[3].Value;
+                    if (ScalarLiterals.ExplicitIntegerType(literal) is not PrimitiveType.UInt64)
+                        throw new InvalidDataException("Shared initial value requires an explicit unsigned literal.");
+                    resources.Add(new(resource.Groups[2].Value, unchecked((ulong)ScalarLiterals.Cell(literal))));
+                    continue;
+                }
+                var grant = Regex.Match(line,
+                    $@"^\s*grant\s+({Alias})\s+({Alias})\.({Alias})\s+(identity|read|write|readwrite|atomic)\s*$");
+                if (grant.Success)
+                {
+                    if (mediumName != grant.Groups[2].Value || sourceGrants.Count >= 131072)
+                        throw new InvalidDataException("Invalid shared grant.");
+                    var rights = grant.Groups[4].Value switch
+                    {
+                        "identity" => (PortableSharedRights)0,
+                        "read" => PortableSharedRights.Read,
+                        "write" => PortableSharedRights.Write,
+                        "readwrite" => PortableSharedRights.Read | PortableSharedRights.Write,
+                        _ => PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic
+                    };
+                    sourceGrants.Add(new(grant.Groups[1].Value, grant.Groups[3].Value, rights));
+                    continue;
+                }
                 var relation = Regex.Match(line,
                     $@"^\s*({Alias})\s*(<->|<-<|>->)\s*({Alias})\s*:\s*(t_[A-Za-z0-9_]+)\s*$");
                 if (relation.Success)
                 {
                     if (relations.Count >= 1024) throw new InvalidDataException("Process relation limit.");
                     string type = relation.Groups[4].Value;
-                    if (!Enum.TryParse<PrimitiveType>(type[2..], true, out var primitive) ||
+                    if (!System.Enum.TryParse<PrimitiveType>(type[2..], true, out var primitive) ||
                         type != TypeName(primitive) ||
                         !PortableCallableTable.IsScalarSignatureType(primitive, 0, 1, false))
                         throw new InvalidDataException("Unsupported scalar process payload type.");
@@ -59,7 +103,7 @@ internal static class PortableTypedProcessSource
                     }, relation.Groups[3].Value, primitive));
                     continue;
                 }
-                if (Regex.IsMatch(line, @"^\s*(process|import|export)\b") ||
+                if (Regex.IsMatch(line, @"^\s*(process|medium|shared|grant|import|export)\b") ||
                     line.Contains("<->") || line.Contains("<-<") || line.Contains(">->"))
                     throw new InvalidDataException("Invalid or unsupported typed process contract.");
             }
@@ -85,6 +129,29 @@ internal static class PortableTypedProcessSource
             int left = Slot(relation.Left), right = Slot(relation.Right);
             if (relation.Operator != Direction.In) Edge(left, right, relation.PayloadType);
             if (relation.Operator != Direction.Out) Edge(right, left, relation.PayloadType);
+        }
+
+        PortableTypedProcessMedium? common = null;
+        if (mediumName is not null)
+        {
+            if (resources.Count == 0) throw new InvalidDataException("Empty declared common medium.");
+            var resourceIndex = resources.Select((item, i) => (item.Name, i))
+                .ToDictionary(x => x.Name, x => x.i, StringComparer.Ordinal);
+            // Nominal binder, not a dynamic medium identity. The runtime
+            // creates a fresh instance on every execution of this image.
+            var hash = System.Security.Cryptography.SHA256.HashData(
+                Encoding.UTF8.GetBytes("ubytec:process-medium:" + mediumName));
+            var binder = new Guid(hash.AsSpan(0, 16), bigEndian: true);
+            var grants = sourceGrants.Select(g =>
+            {
+                if (!resourceIndex.TryGetValue(g.Resource, out int location))
+                    throw new InvalidDataException("Unknown shared resource: " + g.Resource);
+                return new PortableTypedSharedGrant(Slot(g.Process), location, location, g.Rights, binder);
+            }).OrderBy(g => g.Context).ThenBy(g => g.Slot).ToArray();
+            if (grants.Select(g => (g.Context, g.Slot)).Distinct().Count() != grants.Length)
+                throw new InvalidDataException("Duplicate shared grant.");
+            common = new(mediumName, Array.AsReadOnly(resources.Select(x =>
+                new PortableTypedProcessResource(x.Name, x.Initial)).ToArray()), Array.AsReadOnly(grants));
         }
 
         // Compiler-owned signatures use the existing function type checker.
@@ -113,6 +180,22 @@ internal static class PortableTypedProcessSource
             Declare(true, edges.Values.Where(e => e.Destination == i).Select(e => e.PayloadType).Distinct().OrderBy(t => t).ToArray());
             Declare(false, edges.Values.Where(e => e.Source == i).Select(e => e.PayloadType).Distinct().OrderBy(t => t).ToArray());
         }
+        if (common is not null)
+            for (int i = 0; i < common.Resources.Count; i++)
+            {
+                string suffix = common.Name + "_" + common.Resources[i].Name;
+                void DeclareShared(string prefix, Op op, string parameters, string result)
+                {
+                    string name = prefix + "_" + suffix;
+                    if (name.Length > 63 || !intrinsics.TryAdd(name, new(op, i)))
+                        throw new InvalidDataException("Invalid or ambiguous shared operation name.");
+                    preamble.AppendLine($"import {name} from medium_intrinsic.{prefix} ({parameters}) -> {result}");
+                }
+                DeclareShared("read", Op.SharedRead, "", "t_uint64");
+                DeclareShared("write", Op.SharedWrite, "t_uint64", "t_void");
+                DeclareShared("add", Op.SharedAdd, "t_uint64", "t_uint64");
+                DeclareShared("cas", Op.SharedCompareExchange, "t_uint64, t_uint64", "t_bool");
+            }
         var image = PortableTypedSourceContracts.CompileCore(preamble.ToString() + body.ToString(), null, intrinsics);
         var plan = PortableTypedBinary.DecodeModule(image);
         if (plan.Imports is { Count: > 0 }) throw new InvalidDataException("Unexpected unresolved process imports.");
@@ -120,7 +203,7 @@ internal static class PortableTypedProcessSource
         var entries = processes.Select(p => exports["process_" + p.Name]).ToArray();
         var topology = new PortableTypedProcessTopology(
             Array.AsReadOnly(processes.Select((p, i) => new PortableTypedProcessEntry(p.Name, entries[i])).ToArray()),
-            Array.AsReadOnly(edges.Values.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray()));
+            Array.AsReadOnly(edges.Values.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray()), common);
         plan = plan with { Topology = topology };
         // Preserve the compiler's semantic AST, replace only the admitted
         // typed section. The topology is now part of the executable bytes.
@@ -128,7 +211,7 @@ internal static class PortableTypedProcessSource
         byte[] ast = PortableBinaryCodec.Encode(new(module.MajorVersion, module.MinorVersion,
             [module.GetRequiredSection(PortableModuleSectionKind.SemanticAst)], null));
         byte[] binary = PortableTypedBinary.EncodeModule(ast, plan);
-        return new(new(processes.AsReadOnly(), relations.AsReadOnly()), plan, Array.AsReadOnly(entries),
+        return new(new(processes.AsReadOnly(), relations.AsReadOnly(), mediumName, resources.AsReadOnly(), sourceGrants.AsReadOnly()), plan, Array.AsReadOnly(entries),
             topology.Pipes, binary);
     }
 

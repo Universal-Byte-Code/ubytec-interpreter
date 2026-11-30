@@ -75,7 +75,7 @@ public sealed class PortableTypedProcessSourceTests
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with { Entry = batch.Entries[0] }));
         // Locate the topology immediately before the final link binding.
         byte[] payload = PortableTypedBinary.EncodePayload(plan);
-        int edge = payload.Length - PortableTypedOpcodeCatalog.LinkBinding.Length - 4 - 9;
+        int edge = payload.Length - PortableTypedOpcodeCatalog.LinkBinding.Length - 4 - 10;
         var invalid = (byte[])payload.Clone();
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(invalid.AsSpan(edge), 2);
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalid));

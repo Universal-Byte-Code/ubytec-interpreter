@@ -141,3 +141,21 @@ module (name:"processes",version:"0.1",author:"Ubytec")
 The pre-module typed topology grammar separates process instances from callable functions. Declaration order establishes batch peer slots; different process names can instantiate the same function. A >-> B declares A-to-B, A <-< B declares B-to-A, and A <-> B declares two directional edges. These operators declare relations, never move a value. Compiler-owned send_NAME and receive_NAME signatures use normal call/type admission, then lower to SEND and blocking RECEIVE (not runtime function calls). The compiler checks all reachable call graphs against each process instance's declared edges. Runtime grants are still independently checked. The host explicitly runs the compiled batch using PortableTypedProcessSource.Run. Current profile: one closed module, public scalar relations, no external imports/exports or common-medium source type syntax. Topology is embedded in the v13 typed executable, independently verified from its code. Compile with `ubytec --compile-processes source.ubc -o batch.ubcm`; execute with `ubytec --run-processes batch.ubcm [--parallel]`. Ordinary module linking and serial execution reject the closed batch profile. Fully general pipe operands and designation relation source syntax remain pending.
 
 Scalar pipe contracts admit the same ordinary primitive set as the scalar executable signature profile (Bool, Char8/16, Byte/SByte, signed and unsigned 16/32/64-bit integers). Each directed edge and SEND/RECEIVE/TRY_RECEIVE instruction carries the exact primitive; no implicit conversion or contextual designation transport. A peer with heterogeneous incoming or outgoing payloads uses type-suffixed operations (e.g. send_B_int64, receive_A_bool); homogeneous peers retain the short spelling. This naming is a provisional source frontend convention, not a new ISA. Values are canonicalized at the communication boundary. One contract per directed pair. Common-medium declaration syntax and general payloads are pending.
+
+#### Common medium declarations (initial closed batch profile)
+
+```ubytec
+process A = First
+process B = Second
+medium M
+shared M.Counter : t_uint64 = 10UL
+grant A M.Counter atomic
+grant B M.Counter atomic
+module (name:"medium",version:"0.1",author:"Ubytec")
+{
+    func First() -> t_uint64 => add_M_Counter(2UL);
+    func Second() -> t_uint64 => add_M_Counter(3UL);
+}
+```
+
+A medium declares fresh public UInt64 individuals and grants per process; identity, read, write, readwrite and atomic are distinct access choices (atomic grants read/write/atomic). Compiler-owned read_M_Counter, write_M_Counter, add_M_Counter and cas_M_Counter lower to existing ordered shared operations. The binary checks each reachable direct shared access against the corresponding process grant. The initial source profile uses one named batch medium and resource-name-derived local slots; arbitrary endpoint-local slots and domain binder mappings are representable in the executable. Designation channels and medium designations can be represented in v14 binary topology; the general source type syntax for domain-indexed designation operands and pipes is still pending. No new runtime identity is derived from a numeric guest value.
