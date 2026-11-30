@@ -792,4 +792,69 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Equal(12L, PortableTypedBinary.RunOwnedModule(protectedVersion.Image, protectedVersion.Nominal,
             protectedVersion.Ownership).Value!.Value.Bits);
     }
+
+    [Fact]
+    public void RestrictedDesignationMayBeExplicitlyLentWithinVerifiedEffectLimit()
+    {
+        const string source = """
+            module (name:"delegated-field",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                class Counter
+                {
+                    private field t_int64 Value
+                    public func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n)
+                    }
+                    public func Read(t_Counter& self) -> t_int64
+                    {
+                        return Observe((@self).Value)
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter c = new Counter(12)
+                    return c.Read()
+                }
+            }
+            """;
+        IReadOnlyList<PortableNominalLoanGrant> Grant(IReadOnlyList<PortableTypedFunction> functions,
+            PortableLoanAccess limit)
+        {
+            var site = Assert.Single(functions.SelectMany((f, index) =>
+                f.Code.Select((ins, pc) => (ins, index, pc)))
+                .Where(s => s.ins.Operation == PortableTypedOperation.Call &&
+                    functions[s.index].Code.Any(i => i.Operation == PortableTypedOperation.SelectElement)));
+            return [new(site.index, site.pc, 0, limit)];
+        }
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(source, "origin"));
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            selectLoans: functions => Grant(functions, PortableLoanAccess.Read));
+        Assert.Equal(12L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(12L, temporal.Results[0].Value!.Value.Bits);
+        var writing = source.Replace("return @@target", "@target = 73\n                    return @@target");
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(writing, "origin",
+            selectLoans: functions => Grant(functions, PortableLoanAccess.Read)));
+        var writable = PortableTypedSourceContracts.CompileNominalOwned(writing, "origin",
+            selectLoans: functions => Grant(functions, PortableLoanAccess.Read | PortableLoanAccess.Write));
+        Assert.Equal(73L, PortableTypedBinary.RunOwnedModule(writable.Image, writable.Nominal,
+            writable.Ownership).Value!.Value.Bits);
+        var forwarding = source.Replace("func Observe(t_int64& target)", """
+            func Forward(t_int64& value) -> t_int64
+            {
+                return @@value
+            }
+            func Observe(t_int64& target)
+            """).Replace("return @@target", "return Forward(@target)");
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(forwarding, "origin",
+            selectLoans: functions => Grant(functions, PortableLoanAccess.Read)));
+    }
 }

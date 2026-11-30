@@ -52,9 +52,11 @@ internal static class PortableDesignationProvenance
     internal static IReadOnlyList<PortableLoanSummary> InferModule(
         IReadOnlyList<PortableTypedFunction> functions, int maxStack = 4096,
         IReadOnlyDictionary<int, PortableLoanSummary>? importAssumptions = null,
-        IReadOnlySet<(int Function, int Pc)>? confinedSelections = null)
+        IReadOnlySet<(int Function, int Pc)>? confinedSelections = null,
+        IReadOnlyList<PortableNominalLoanGrant>? confinedLoans = null)
     {
-        if (confinedSelections is { Count: > 0 } && importAssumptions is { Count: > 0 })
+        if ((confinedSelections is { Count: > 0 } || confinedLoans is { Count: > 0 }) &&
+            importAssumptions is { Count: > 0 })
             throw new InvalidDataException("Confined designation admission requires a closed call graph.");
         if (confinedSelections is not null)
             foreach (var (function, pc) in confinedSelections)
@@ -69,6 +71,28 @@ internal static class PortableDesignationProvenance
             if (function.Bindings.Count > 4096 || function.ArgumentCount < 0 ||
                 function.ArgumentCount > function.Bindings.Count || function.Code.Count == 0)
                 throw new InvalidDataException("Invalid provenance binding or function extent.");
+
+        var delegations = new Dictionary<(int Function, int Pc, int Argument), PortableLoanAccess>();
+        var confinedParameters = new HashSet<(int Function, int Argument)>();
+        foreach (var grant in confinedLoans ?? [])
+        {
+            if (delegations.Count >= PortableTypedFlow.MaxInstructions ||
+                (uint)grant.Function >= (uint)functions.Count ||
+                (uint)grant.Pc >= (uint)functions[grant.Function].Code.Count ||
+                (grant.Access & ~(PortableLoanAccess.Read | PortableLoanAccess.Write)) != 0)
+                throw new InvalidDataException("Invalid confined loan grant.");
+            var call = functions[grant.Function].Code[grant.Pc];
+            if (call.Operation != PortableTypedOperation.Call || (uint)call.Argument >= (uint)functions.Count)
+                throw new InvalidDataException("Confined loan grant must identify an exact call.");
+            var callee = functions[call.Argument];
+            if ((uint)grant.Argument >= (uint)callee.ArgumentCount ||
+                callee.Bindings[grant.Argument].DesignationDepth != 1 ||
+                !delegations.TryAdd((grant.Function, grant.Pc, grant.Argument), grant.Access))
+                throw new InvalidDataException("Invalid or duplicate confined loan argument.");
+            // Conservative: the selected callee parameter is confined in
+            // every invocation, so no alternate call can erase its policy.
+            confinedParameters.Add((call.Argument, grant.Argument));
+        }
 
         // Every aggregate referenced in a direct in-memory plan must have
         // admitted structural descriptor evidence in the closed module.
@@ -141,7 +165,7 @@ internal static class PortableDesignationProvenance
             budget -= functions[index].Code.Count + functions[index].Bindings.Count + 1L;
             if (budget < 0) throw new InvalidDataException("Interprocedural provenance analysis limit.");
             var next = VerifyFunction(functions, index,
-                PortableTypedFlow.Verify(functions, index, maxStack), summaries, maxStack, ref budget, confinedSelections);
+                PortableTypedFlow.Verify(functions, index, maxStack), summaries, maxStack, ref budget, confinedSelections, delegations, confinedParameters);
             var previous = summaries[index];
             var access = previous.Access.Zip(next.Access, (l, r) => l | r).ToArray();
             var returns = previous.ReturnArguments.Concat(next.ReturnArguments).Distinct().OrderBy(x => x).ToArray();
@@ -162,7 +186,9 @@ internal static class PortableDesignationProvenance
 
     private static PortableLoanSummary VerifyFunction(IReadOnlyList<PortableTypedFunction> functions, int index,
         IReadOnlyDictionary<int, IReadOnlyList<EntityType>> types, IReadOnlyList<PortableLoanSummary> summaries,
-        int maxStack, ref long moduleBudget, IReadOnlySet<(int Function, int Pc)>? confinedSelections)
+        int maxStack, ref long moduleBudget, IReadOnlySet<(int Function, int Pc)>? confinedSelections,
+        IReadOnlyDictionary<(int Function, int Pc, int Argument), PortableLoanAccess> delegations,
+        IReadOnlySet<(int Function, int Argument)> confinedParameters)
     {
         var function = functions[index];
         var lexical = new PortableTypedLexicalTopology(function);
@@ -174,7 +200,9 @@ internal static class PortableDesignationProvenance
         var returned = new HashSet<int>();
         var initial = new OriginSet?[function.Bindings.Count];
         for (int i = 0; i < function.ArgumentCount; i++)
-            initial[i] = function.Bindings[i].IsDesignation ? new OriginSet(new(Kind.Loan, i)) : OriginSet.Value;
+            initial[i] = function.Bindings[i].IsDesignation
+                ? new OriginSet(new(Kind.Loan, i, Confined: confinedParameters.Contains((index, i))))
+                : OriginSet.Value;
 
         void Reach(int pc, List<OriginSet> stack, OriginSet?[] bindings, int? predecessor = null)
         {
@@ -422,11 +450,13 @@ internal static class PortableDesignationProvenance
                     for (int i = callee.ArgumentCount - 1; i >= 0; i--)
                     {
                         var value = arguments[i] = Pop();
-                        // Restricted component selection is an activation-local
-                        // privilege, not a transferable designation capability.
-                        // Even same-owner calls must reselect from a parent loan.
-                        if (value.HasConfined)
-                            throw new InvalidDataException("Confined member designation cannot cross a call boundary.");
+                        // Exact call-site delegation is selected by the host;
+                        // its limit is checked against the growing verified
+                        // effect summary, including transitive writes.
+                        if (value.HasConfined &&
+                            (!delegations.TryGetValue((index, pc, i), out var limit) ||
+                             (summary.Access[i] & ~limit) != 0))
+                            throw new InvalidDataException("Confined member designation cannot cross a call boundary without an adequate grant.");
                         if (value.Items.Any(o => o.Kind == Kind.Medium && o.Component))
                             throw new InvalidDataException("Common-medium component loans are not admitted yet.");
                         if (callee.Bindings[i].IsDesignation)

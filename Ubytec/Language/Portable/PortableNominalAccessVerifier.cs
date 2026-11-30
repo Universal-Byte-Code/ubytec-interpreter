@@ -94,8 +94,9 @@ internal static class PortableNominalAccessVerifier
                 if (selection && confined) confinedSelections.Add((function, pc));
             }
         }
-        if (confinedSelections.Count != 0)
-            _ = PortableDesignationProvenance.InferModule(plan.Functions, confinedSelections: confinedSelections);
+        if (confinedSelections.Count != 0 || residence.ConfinedLoans.Count != 0)
+            _ = PortableDesignationProvenance.InferModule(plan.Functions, confinedSelections: confinedSelections,
+                confinedLoans: residence.ConfinedLoans);
         return plan;
     }
 }

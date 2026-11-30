@@ -33,11 +33,13 @@ internal static class PortableTypedSourceContracts
     // Only the host-selected compilation path issues this evidence. The
     // guest image carries no claim granting ownership to a function.
     internal static (byte[] Image, PortableSourceNominalContracts Nominal, PortableNominalCodeOwnership Ownership)
-        CompileNominalOwned(string source, string authority, string entry = "Main") =>
-        CompileNominalCore(source, authority, entry, admitRestricted: true);
+        CompileNominalOwned(string source, string authority, string entry = "Main",
+            Func<IReadOnlyList<PortableTypedFunction>, IReadOnlyList<PortableNominalLoanGrant>>? selectLoans = null) =>
+        CompileNominalCore(source, authority, entry, admitRestricted: true, selectLoans: selectLoans);
 
     private static (byte[] Image, PortableSourceNominalContracts Nominal, PortableNominalCodeOwnership Ownership)
-        CompileNominalCore(string source, string authority, string entry, bool admitRestricted)
+        CompileNominalCore(string source, string authority, string entry, bool admitRestricted,
+            Func<IReadOnlyList<PortableTypedFunction>, IReadOnlyList<PortableNominalLoanGrant>>? selectLoans = null)
     {
         var module = SourceCompiler.ParseReferenceDeclarations(source);
         var nominal = PortableSourceNominalContracts.Bind(module, authority, admitRestricted);
@@ -45,8 +47,11 @@ internal static class PortableTypedSourceContracts
         var plan = program.LowerTypedModule(entry, [], []);
         byte[] image = PortableTypedBinary.EncodeModule(PortableModuleFormat.Encode(module), plan, nominal.Trusted);
         PortableBinaryVerifier.VerifyNominal(image, nominal.Trusted);
+        // Only the trusted host may select grants after inspecting the
+        // exact normalized call graph. No source annotation is a grant.
+        var loans = selectLoans?.Invoke(plan.Functions);
         var ownership = new PortableNominalCodeOwnership(image, plan.Functions.Count,
-            authority, module.Name, module.Version, program.NominalOwners(), program.NominalCallableVisibility());
+            authority, module.Name, module.Version, program.NominalOwners(), program.NominalCallableVisibility(), loans);
         PortableNominalAccessVerifier.Verify(image, nominal, ownership);
         return (image, nominal, ownership);
     }
