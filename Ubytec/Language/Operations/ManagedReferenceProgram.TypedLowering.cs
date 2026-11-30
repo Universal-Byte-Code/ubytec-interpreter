@@ -55,16 +55,16 @@ internal sealed partial class ManagedReferenceProgram
             {
                 if (!intrinsics.TryGetValue(import.Alias, out var instruction)) continue;
                 bool pipe = instruction.Operation is Op.Send or Op.Receive or Op.SendDesignation or Op.ReceiveDesignation;
-                bool designation = instruction.Operation is Op.SendDesignation or Op.ReceiveDesignation or Op.SharedDesignate or Op.RetireDesignation;
+                bool designation = instruction.Operation is Op.SendDesignation or Op.ReceiveDesignation or Op.SharedDesignate or Op.RetireDesignation or Op.CreateDesignation;
                 if (pipe ? import.Module != "pipe_intrinsic" :
                     import.Module != "medium_intrinsic" ||
-                    instruction.Operation is not (Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange or Op.SharedDesignate or Op.RetireDesignation))
+                    instruction.Operation is not (Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange or Op.SharedDesignate or Op.RetireDesignation or Op.CreateDesignation))
                     throw Invalid("Invalid compiler-owned temporal intrinsic.");
                 int index = Index(import.Alias);
                 var stub = functions[index];
                 int arguments = instruction.Operation switch
                 {
-                    Op.Send or Op.SendDesignation or Op.SharedWrite or Op.SharedAdd or Op.RetireDesignation => 1,
+                    Op.Send or Op.SendDesignation or Op.SharedWrite or Op.SharedAdd or Op.RetireDesignation or Op.CreateDesignation => 1,
                     Op.SharedCompareExchange => 2,
                     _ => 0
                 };
@@ -78,7 +78,8 @@ internal sealed partial class ManagedReferenceProgram
                     _ => payload
                 };
                 if (stub.ArgumentCount != arguments || stub.Result != result ||
-                    stub.Bindings.Any(b => b != payload))
+                    stub.Bindings.Any(b => b != (instruction.Operation == Op.CreateDesignation
+                        ? new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0) : payload)))
                     throw Invalid("Invalid temporal intrinsic signature.");
                 replacements.Add(index, instruction);
                 // A compiler intrinsic is not a callable boundary. Erase

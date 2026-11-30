@@ -7,10 +7,11 @@ namespace Ubytec.Language.Portable;
 internal sealed record PortableTypedProcessEntry(string Name, int Function);
 internal sealed record PortableTypedProcessResource(string Name, ulong Initial);
 internal sealed record PortableTypedProcessMedium(string Name, IReadOnlyList<PortableTypedProcessResource> Resources,
-    IReadOnlyList<PortableTypedSharedGrant> Grants)
+    IReadOnlyList<PortableTypedSharedGrant> Grants, IReadOnlyList<PortableTypedCreationGrant>? Creations = null,
+    IReadOnlyList<PortableTypedDynamicResolutionGrant>? DynamicResolution = null)
 {
     internal PortableTypedCommonMedium Runtime() =>
-        new(Array.AsReadOnly(Resources.Select(r => r.Initial).ToArray()), Grants);
+        new(Array.AsReadOnly(Resources.Select(r => r.Initial).ToArray()), Grants, Creations, DynamicResolution);
 }
 
 /// <summary>Closed public scalar process topology, part of executable
@@ -49,11 +50,14 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
         PortableTypedMediumAdmission.Verify(media.Select(m => m.Runtime()).ToArray(),
             topology.Processes.Count, topology.Pipes);
         var slots = media.SelectMany(m => m.Grants).ToDictionary(g => (g.Context, g.Slot));
+        var creators = media.SelectMany(m => m.Creations ?? []).ToDictionary(g => (g.Context, g.Binder));
+        var domains = slots.Values.Where(g => g.DomainBinder.HasValue).Select(g => (g.Context, g.DomainBinder!.Value))
+            .Concat(creators.Keys).Concat(media.SelectMany(m => m.DynamicResolution ?? []).Select(g => (g.Context, g.Binder))).ToHashSet();
         var edges = new Dictionary<(int Source, int Destination), PortableTypedPipeGrant>();
         foreach (var edge in topology.Pipes)
             if ((uint)edge.Source >= (uint)topology.Processes.Count ||
                 (uint)edge.Destination >= (uint)topology.Processes.Count ||
-                edge.Source == edge.Destination || edge.AllowCreated ||
+                edge.Source == edge.Destination ||
                 edge.SourceBinder.HasValue != edge.DestinationBinder.HasValue ||
                 edge.SourceBinder == Guid.Empty || edge.DestinationBinder == Guid.Empty ||
                 edge.SourceBinder.HasValue && edge.PayloadType != PrimitiveType.UInt64 ||
@@ -103,12 +107,15 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                             break;
                         }
                         case Op.CreateDesignation:
-                            throw new InvalidDataException("Dynamic creation authority is not yet a portable process topology contract.");
+                            if (ins.LiteralType!.Domains!.Domain is not EntityDomain.CommonMedium createdDomain ||
+                                !creators.ContainsKey((root, createdDomain.Binder)))
+                                throw new InvalidDataException("Process has no declared creation authority.");
+                            break;
                         case Op.RetireDesignation:
                             // Identity-specific authority is checked on the actual
                             // operand at commit, not inferred from its type.
                             if (ins.LiteralType!.Domains!.Domain is not EntityDomain.CommonMedium retiredDomain ||
-                                !slots.Any(pair => pair.Key.Context == root && pair.Value.DomainBinder == retiredDomain.Binder))
+                                !domains.Contains((root, retiredDomain.Binder)))
                                 throw new InvalidDataException("Process has no declared retirement domain.");
                             break;
                         case Op.SharedDesignate:

@@ -15,7 +15,7 @@ internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<Portable
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 17;
+    internal const uint Version = 18;
     internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
@@ -203,6 +203,20 @@ internal static class PortableTypedBinary
                     if (grant.DomainBinder is Guid binder) writer.Write(binder.ToByteArray(bigEndian: true));
                     Check();
                 }
+                var creators = (medium.Creations ?? []).OrderBy(g => g.Context).ThenBy(g => g.Binder).ToArray();
+                writer.Write(creators.Length);
+                foreach (var grant in creators)
+                {
+                    writer.Write(grant.Context); writer.Write(grant.Binder.ToByteArray(bigEndian: true));
+                    writer.Write((byte)grant.Rights); writer.Write(grant.Limit); Check();
+                }
+                var resolutions = (medium.DynamicResolution ?? []).OrderBy(g => g.Context).ThenBy(g => g.Binder).ToArray();
+                writer.Write(resolutions.Length);
+                foreach (var grant in resolutions)
+                {
+                    writer.Write(grant.Context); writer.Write(grant.Binder.ToByteArray(bigEndian: true));
+                    writer.Write((byte)grant.Rights); Check();
+                }
             }
             var edges = topology.Pipes.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray();
             writer.Write(edges.Length);
@@ -211,7 +225,7 @@ internal static class PortableTypedBinary
                 writer.Write(edge.Source);
                 writer.Write(edge.Destination);
                 writer.Write((byte)edge.PayloadType);
-                writer.Write(edge.SourceBinder.HasValue ? (byte)1 : (byte)0);
+                writer.Write(edge.SourceBinder.HasValue ? (edge.AllowCreated ? (byte)2 : (byte)1) : (byte)0);
                 if (edge.SourceBinder is Guid from)
                 {
                     writer.Write(from.ToByteArray(bigEndian: true));
@@ -335,8 +349,8 @@ internal static class PortableTypedBinary
         {
             var roots = new PortableTypedProcessEntry[processes];
             for (int i = 0; i < roots.Length; i++) roots[i] = new(read.Name(), read.I32());
-            var media = new PortableTypedProcessMedium[read.Count(128, 13)];
-            int resourcesLeft = 1024, grantsLeft = 131072;
+            var media = new PortableTypedProcessMedium[read.Count(128, 21)];
+            int resourcesLeft = 1024, grantsLeft = 131072, creatorsLeft = 16384, resolutionsLeft = 16384;
             for (int m = 0; m < media.Length; m++)
             {
                 string name = read.Name();
@@ -358,7 +372,16 @@ internal static class PortableTypedBinary
                     if (hasBinder > 1) throw new InvalidDataException("Invalid medium binder flag.");
                     grants[i] = new(context, slot, location, rights, hasBinder == 1 ? read.Binder() : null);
                 }
-                media[m] = new(name, Array.AsReadOnly(resources), Array.AsReadOnly(grants));
+                var creators = new PortableTypedCreationGrant[read.Count(creatorsLeft, 25)];
+                creatorsLeft -= creators.Length;
+                for (int i = 0; i < creators.Length; i++)
+                    creators[i] = new(read.I32(), read.Binder(), (PortableSharedRights)read.Byte(), read.I32());
+                var resolutions = new PortableTypedDynamicResolutionGrant[read.Count(resolutionsLeft, 21)];
+                resolutionsLeft -= resolutions.Length;
+                for (int i = 0; i < resolutions.Length; i++)
+                    resolutions[i] = new(read.I32(), read.Binder(), (PortableSharedRights)read.Byte());
+                media[m] = new(name, Array.AsReadOnly(resources), Array.AsReadOnly(grants),
+                    Array.AsReadOnly(creators), Array.AsReadOnly(resolutions));
             }
             var edges = new PortableTypedPipeGrant[read.Count(1024, 10)];
             int previous = -1;
@@ -371,9 +394,9 @@ internal static class PortableTypedBinary
                 previous = source * 128 + destination;
                 var primitive = (PrimitiveType)read.Byte();
                 byte kind = read.Byte();
-                if (kind > 1) throw new InvalidDataException("Invalid process relation kind.");
+                if (kind > 2) throw new InvalidDataException("Invalid process relation kind.");
                 edges[i] = kind == 0 ? new(source, destination, PayloadType: primitive)
-                    : new(source, destination, read.Binder(), read.Binder(), primitive);
+                    : new(source, destination, read.Binder(), read.Binder(), primitive, AllowCreated: kind == 2);
             }
             topology = new(Array.AsReadOnly(roots), Array.AsReadOnly(edges), Array.AsReadOnly(media));
         }

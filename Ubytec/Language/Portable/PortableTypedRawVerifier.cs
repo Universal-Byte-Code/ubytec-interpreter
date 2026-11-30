@@ -210,14 +210,13 @@ internal static class PortableTypedRawVerifier
                         throw Invalid("Invalid process alias.");
                 Index(scan.I32(), functions);
             }
-            int media = scan.Count(128, 13);
-            int resourcesLeft = 1024, grantsLeft = 131072;
+            int media = scan.Count(128, 21);
+            int resourcesLeft = 1024, grantsLeft = 131072, creatorsLeft = 16384, resolutionsLeft = 16384;
             for (int m = 0; m < media; m++)
             {
                 Identifier(ref scan);
                 int resources = scan.Count(resourcesLeft, 13);
                 resourcesLeft -= resources;
-                if (resources == 0) throw Invalid("Empty process medium.");
                 for (int i = 0; i < resources; i++)
                 {
                     Identifier(ref scan);
@@ -238,6 +237,13 @@ internal static class PortableTypedRawVerifier
                         throw Invalid("Invalid process medium grant flags.");
                     if (binder == 1) Binder(ref scan);
                 }
+                int creators = scan.Count(creatorsLeft, 25);
+                creatorsLeft -= creators;
+                if (resources == 0 && creators == 0) throw Invalid("Empty process medium.");
+                DynamicGrants(ref scan, creators, processes, true);
+                int resolutions = scan.Count(resolutionsLeft, 21);
+                resolutionsLeft -= resolutions;
+                DynamicGrants(ref scan, resolutions, processes, false);
             }
             int edges = scan.Count(1024, 10);
             int previous = -1;
@@ -251,9 +257,9 @@ internal static class PortableTypedRawVerifier
                 byte primitive = scan.Byte();
                 Scalar(primitive, false);
                 byte kind = scan.Byte();
-                if (kind > 1 || kind == 1 && (media == 0 || primitive != (byte)PrimitiveType.UInt64))
+                if (kind > 2 || kind != 0 && (media == 0 || primitive != (byte)PrimitiveType.UInt64))
                     throw Invalid("Invalid designation relation contract.");
-                if (kind == 1) { Binder(ref scan); Binder(ref scan); }
+                if (kind != 0) { Binder(ref scan); Binder(ref scan); }
             }
         }
         var trusted = PortableTypedOpcodeCatalog.LinkBinding;
@@ -313,6 +319,23 @@ internal static class PortableTypedRawVerifier
         foreach (byte ch in name)
             if (!(Letter(ch) || ch == (byte)'_' || ch is >= (byte)'0' and <= (byte)'9'))
                 throw Invalid("Invalid process medium identifier.");
+    }
+
+    private static void DynamicGrants(ref Cursor scan, int count, int contexts, bool creation)
+    {
+        int previousContext = -1;
+        Guid previousBinder = Guid.Empty;
+        for (int i = 0; i < count; i++)
+        {
+            int context = scan.I32(); Index(context, contexts);
+            var binder = new Guid(scan.Take(16), bigEndian: true);
+            if (binder == Guid.Empty || context < previousContext ||
+                context == previousContext && binder.CompareTo(previousBinder) <= 0 || scan.Byte() > 15)
+                throw Invalid("Invalid or noncanonical dynamic medium grant.");
+            if (creation && scan.I32() is < 1 or > 1024) throw Invalid("Invalid creation quota.");
+            previousContext = context;
+            previousBinder = binder;
+        }
     }
 
     private static void Binder(ref Cursor scan)

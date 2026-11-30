@@ -183,4 +183,50 @@ public sealed class PortableSharedCreationTests
             media: [new([], [], [new(0, Binder, 0, 1)]),
                 new([1UL], [], DynamicResolution: [new(1, other, PortableSharedRights.Read)])], pipes: [pipe]));
     }
+
+    [Fact]
+    public void SourceCompilesDynamicAuthorityAndRunsFromPortableBytes()
+    {
+        const string source = """
+            process A = Producer
+            process B = Consumer
+            medium M
+            grant A M create 2 identity
+            grant B M resolve read
+            A >-> B : t_uint64&[M] dynamic
+            module (name:"dynamic",version:"0.1",author:"Ubytec")
+            {
+                func Producer() -> t_uint64
+                {
+                    t_uint64&[M] d create_M(73UL)
+                    call send_B(@d)
+                    return 0UL
+                }
+                func Consumer() -> t_uint64
+                {
+                    t_uint64&[M] d receive_A()
+                    return @(@d)
+                }
+            }
+            """;
+        var batch = PortableTypedProcessSource.Compile(source);
+        var plan = PortableTypedBinary.DecodeModule(batch.Image);
+        var common = Assert.Single(plan.Topology!.Media!);
+        Assert.Equal(2, Assert.Single(common.Creations!).Limit);
+        Assert.Equal(PortableSharedRights.Read, Assert.Single(common.DynamicResolution!).Rights);
+        Assert.True(Assert.Single(plan.Topology.Pipes).AllowCreated);
+        var payload = PortableTypedBinary.EncodePayload(plan);
+        Assert.Equal(payload, PortableTypedBinary.EncodePayload(PortableTypedBinary.DecodePayload(payload)));
+        var run = PortableTypedTemporal.RunProcessModule(batch.Image, parallel: true);
+        using var snapshot = run.Snapshot;
+        Assert.All(run.Results, result => Assert.Null(result.Fault));
+        Assert.Equal(73L, run.Results[1].Value!.Value.Bits);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunModule(batch.Image));
+        var noCreation = plan with { Topology = plan.Topology with {
+            Media = [common with { Creations = [] }] } };
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(noCreation));
+        var noResolution = plan with { Topology = plan.Topology with {
+            Media = [common with { DynamicResolution = [] }] } };
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(noResolution));
+    }
 }
