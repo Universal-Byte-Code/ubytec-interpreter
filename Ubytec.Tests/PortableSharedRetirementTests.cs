@@ -106,4 +106,60 @@ public sealed class PortableSharedRetirementTests
         Assert.Null(run.Results[0].Fault);
         Assert.Equal(1L, run.Results[0].Value!.Value.Bits);
     }
+
+    [Theory]
+    [InlineData(Op.SharedRead, PortableTemporalEffectKind.SharedRead)]
+    [InlineData(Op.SharedWrite, PortableTemporalEffectKind.SharedWrite)]
+    [InlineData(Op.SharedAdd, PortableTemporalEffectKind.SharedAdd)]
+    [InlineData(Op.SharedCompareExchange, PortableTemporalEffectKind.SharedCompareExchange)]
+    public void RetiredSlotRejectsEveryDirectContentEffect(Op operation, PortableTemporalEffectKind effect)
+    {
+        var prefix = new List<PortableTypedInstruction> { Designate(), Retire() };
+        if (operation != Op.SharedRead) prefix.Add(Zero());
+        if (operation == Op.SharedCompareExchange) prefix.Add(Zero());
+        prefix.Add(new(operation, 0));
+        if (operation == Op.SharedWrite) prefix.Add(Zero());
+        prefix.Add(new(Op.Return));
+        var result = operation == Op.SharedCompareExchange
+            ? new PortableEntityTypeEntry(PrimitiveType.Bool, TypeModifiers.None, 0) : U;
+        var function = new PortableTypedFunction([], 0, result, prefix.ToArray());
+        var run = PortableTypedTemporal.Run([function], [0],
+            medium: Medium(PortableSharedRights.Read | PortableSharedRights.Write |
+                PortableSharedRights.Atomic | PortableSharedRights.Retire));
+        using var snapshot = run.Snapshot;
+        Assert.IsType<InvalidDataException>(run.Results[0].Fault);
+        Assert.Single(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedRetire);
+        Assert.DoesNotContain(run.Events, e => e.Effect?.Kind == effect);
+    }
+
+    [Fact]
+    public void HistoricalDesignationCannotWriteOrEnterANewMessage()
+    {
+        var store = new PortableTypedFunction([], 0, U,
+            [Designate(), Designate(), Retire(), Zero(), new(Op.Store), Zero(), new(Op.Return)]);
+        var denied = PortableTypedTemporal.Run([store], [0],
+            medium: Medium(PortableSharedRights.Write | PortableSharedRights.Retire));
+        using var deniedSnapshot = denied.Snapshot;
+        Assert.IsType<InvalidDataException>(denied.Results[0].Fault);
+        Assert.Single(denied.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedRetire);
+        Assert.DoesNotContain(denied.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedWrite);
+
+        var sender = new PortableTypedFunction([], 0, U,
+            [Designate(), Designate(), Retire(), new(Op.SendDesignation, 1, LiteralType: D), Zero(), new(Op.Return)]);
+        var receiver = new PortableTypedFunction([], 0, U,
+            [new(Op.ReceiveDesignation, 0, LiteralType: D), new(Op.Evaluate), new(Op.Return)]);
+        var medium = new PortableTypedCommonMedium([73UL],
+            [new(0, 0, 0, PortableSharedRights.Retire, Binder), new(1, 0, 0, PortableSharedRights.Read, Binder)]);
+        var run = PortableTypedTemporal.Run([sender, receiver], [0, 1], medium: medium,
+            pipes: [new(0, 1, Binder, Binder)], parallel: true);
+        using var snapshot = run.Snapshot;
+        Assert.IsType<InvalidDataException>(run.Results[0].Fault);
+        Assert.Single(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedRetire);
+        Assert.DoesNotContain(run.Events, e => e.Effect?.Kind is PortableTemporalEffectKind.MessageSend
+            or PortableTemporalEffectKind.MessageReceive or PortableTemporalEffectKind.MessageReceiveInvalidated);
+        var serial = PortableTypedTemporal.Run([sender, receiver], [0, 1], medium: medium,
+            pipes: [new(0, 1, Binder, Binder)]);
+        using var serialSnapshot = serial.Snapshot;
+        Assert.Equal(snapshot.Trace.ToArray(), serialSnapshot.Trace.ToArray());
+    }
 }
