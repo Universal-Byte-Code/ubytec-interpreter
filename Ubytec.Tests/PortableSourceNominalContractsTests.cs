@@ -1356,4 +1356,69 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunOwnedModule(separate.Image,
             separate.Nominal, separate.Ownership, runtimeAuthority: bank));
     }
+
+    [Fact]
+    public void NamedCapabilitiesHaveScopedRuntimeIdentityAndRevokeAllBoundUses()
+    {
+        const string source = """
+            module (name:"capability-individual",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                class Counter
+                {
+                    private field t_int64 Value
+                    public func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n)
+                    }
+                    public func ReadTwice() -> t_int64
+                    {
+                        return Observe(this.Value<observeCapability>) + Observe(this.Value<observeCapability>)
+                    }
+                    public func ReadOnce() -> t_int64
+                    {
+                        return Observe(this.Value<observeCapability>)
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter c = new Counter(12)
+                    return c.ReadTwice() + c.ReadOnce()
+                }
+            }
+            """;
+        var requests = new List<PortableNominalLoanRequest>();
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: request => { requests.Add(request); return PortableLoanAccess.Read; });
+        var twice = requests.Where(r => r.CallerName.EndsWith(":ReadTwice", StringComparison.Ordinal)).ToArray();
+        var once = Assert.Single(requests.Where(r => r.CallerName.EndsWith(":ReadOnce", StringComparison.Ordinal)));
+        Assert.Equal(2, twice.Length);
+        var bank = compiled.Ownership.CreateRuntimeAuthority();
+        var handle = bank.Resolve(twice[0].Function, "observeCapability");
+        Assert.Same(handle, bank.Resolve(twice[1].Function, "observeCapability"));
+        Assert.NotSame(handle, bank.Resolve(once.Function, "observeCapability"));
+        Assert.Equal(PortableNominalCapabilityKind.Loan, handle.Kind);
+        Assert.Equal(new EntityType.Designation(EntityType.Of(PrimitiveType.Int64)), handle.Subject);
+        Assert.Equal(36L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership, runtimeAuthority: bank).Value!.Value.Bits);
+        var another = compiled.Ownership.CreateRuntimeAuthority();
+        Assert.Throws<InvalidDataException>(() => another.Revoke(handle));
+        Assert.Throws<InvalidDataException>(() => bank.Revoke(new PortableNominalRuntimeAuthority.Capability(
+            new(twice[0].Function, twice[0].Pc, handle.Name, handle.Kind, handle.Subject))));
+        Assert.True(bank.Revoke(handle));
+        Assert.False(bank.Revoke(handle));
+        Assert.All(twice, site => Assert.Throws<InvalidDataException>(() => bank.Require(site.Function, site.Pc)));
+        bank.Require(once.Function, once.Pc);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunOwnedModule(compiled.Image,
+            compiled.Nominal, compiled.Ownership, runtimeAuthority: bank));
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership, runtimeAuthority: bank);
+        using var snapshot = temporal.Snapshot;
+        Assert.NotNull(temporal.Results[0].Fault);
+        Assert.Equal(36L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership, runtimeAuthority: another).Value!.Value.Bits);
+    }
 }

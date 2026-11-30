@@ -19,7 +19,8 @@ internal sealed class PortableNominalCodeOwnership
         string authority, string module, string version, IReadOnlyDictionary<int, NominalTypeIdentity> owners,
         IReadOnlyDictionary<int, TypeModifiers>? visibility = null,
         IReadOnlyList<PortableNominalLoanGrant>? confinedLoans = null,
-        IReadOnlyList<PortableNominalReturnGrant>? confinedReturns = null)
+        IReadOnlyList<PortableNominalReturnGrant>? confinedReturns = null,
+        IReadOnlyList<PortableNominalCapabilityUse>? capabilityUses = null)
     {
         if (admittedImage.IsEmpty || admittedImage.Length > PortableModuleFormat.MaxModuleBytes ||
             count is < 1 or > PortableTypedFlow.MaxInstructions ||
@@ -45,10 +46,33 @@ internal sealed class PortableNominalCodeOwnership
         var returns = (confinedReturns ?? []).Take(PortableTypedFlow.MaxInstructions + 1).ToArray();
         if (returns.Length > PortableTypedFlow.MaxInstructions)
             throw new InvalidDataException("Confined return grant limit.");
+        var uses = (capabilityUses ?? []).Take(PortableTypedFlow.MaxInstructions + 1).ToArray();
+        if (uses.Length > PortableTypedFlow.MaxInstructions)
+            throw new InvalidDataException("Nominal capability use limit.");
+        var loanSites = loans.Select(g => (g.Function, g.Pc)).ToHashSet();
+        var returnSites = returns.Select(g => (g.Function, g.Pc)).ToHashSet();
+        var signatures = new Dictionary<(int Function, string Name), (PortableNominalCapabilityKind Kind, EntityType Subject)>();
+        foreach (var use in uses)
+        {
+            if (string.IsNullOrEmpty(use.Name) || use.Name.Length > 1024 ||
+                use.Subject is not EntityType.Designation { Domain: EntityDomain.Contextual, Content: not EntityType.Designation } ||
+                !(use.Kind switch
+                {
+                    PortableNominalCapabilityKind.Loan => loanSites.Contains((use.Function, use.Pc)),
+                    PortableNominalCapabilityKind.Exposure => returnSites.Contains((use.Function, use.Pc)),
+                    _ => false
+                }))
+                throw new InvalidDataException("Capability use requires matching admitted authority.");
+            var key = (use.Function, use.Name);
+            var signature = (use.Kind, use.Subject);
+            if (signatures.TryGetValue(key, out var previous) && previous != signature)
+                throw new InvalidDataException("A scoped capability must have one exact operation and subject contract.");
+            signatures[key] = signature;
+        }
         digest = SHA256.HashData(admittedImage);
         residence = new Residence(count, authority, module, version,
             new ReadOnlyDictionary<int, NominalTypeIdentity>(copy),
-            new ReadOnlyDictionary<int, TypeModifiers>(flags), Array.AsReadOnly(loans), Array.AsReadOnly(returns));
+            new ReadOnlyDictionary<int, TypeModifiers>(flags), Array.AsReadOnly(loans), Array.AsReadOnly(returns), Array.AsReadOnly(uses));
     }
 
     // Callers must own a stable snapshot of the admitted image. Admission
@@ -66,7 +90,7 @@ internal sealed class PortableNominalCodeOwnership
     // the image digest: different policies may admit the same executable.
     internal PortableNominalRuntimeAuthority CreateRuntimeAuthority() => new(this,
         residence.ConfinedLoans.Select(g => (g.Function, g.Pc))
-            .Concat(residence.ConfinedReturns.Select(g => (g.Function, g.Pc))));
+            .Concat(residence.ConfinedReturns.Select(g => (g.Function, g.Pc))), residence.CapabilityUses);
 
     internal sealed class Residence
     {
@@ -76,9 +100,11 @@ internal sealed class PortableNominalCodeOwnership
         private readonly IReadOnlyDictionary<int, TypeModifiers> visibility;
         internal IReadOnlyList<PortableNominalLoanGrant> ConfinedLoans { get; }
         internal IReadOnlyList<PortableNominalReturnGrant> ConfinedReturns { get; }
+        internal IReadOnlyList<PortableNominalCapabilityUse> CapabilityUses { get; }
         internal Residence(int count, string authority, string module, string version,
             IReadOnlyDictionary<int, NominalTypeIdentity> owners, IReadOnlyDictionary<int, TypeModifiers> visibility,
-            IReadOnlyList<PortableNominalLoanGrant> confinedLoans, IReadOnlyList<PortableNominalReturnGrant> confinedReturns)
+            IReadOnlyList<PortableNominalLoanGrant> confinedLoans, IReadOnlyList<PortableNominalReturnGrant> confinedReturns,
+            IReadOnlyList<PortableNominalCapabilityUse> capabilityUses)
         {
             this.count = count;
             this.authority = authority;
@@ -88,6 +114,7 @@ internal sealed class PortableNominalCodeOwnership
             this.visibility = visibility;
             ConfinedLoans = confinedLoans;
             ConfinedReturns = confinedReturns;
+            CapabilityUses = capabilityUses;
         }
 
         internal NominalTypeIdentity? OwnerOf(int function)

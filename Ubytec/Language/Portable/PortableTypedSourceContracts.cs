@@ -58,6 +58,7 @@ internal static class PortableTypedSourceContracts
         var loans = (selectLoans?.Invoke(plan.Functions) ?? []).Take(PortableTypedFlow.MaxInstructions + 1).ToList();
         if (loans.Count > PortableTypedFlow.MaxInstructions)
             throw new InvalidDataException("Host loan grant limit.");
+        var capabilityUses = new List<PortableNominalCapabilityUse>();
         foreach (var request in requests ?? [])
         {
             // The name is a request to the host's capability policy,
@@ -66,6 +67,8 @@ internal static class PortableTypedSourceContracts
             if (limit is null || loans.Count >= PortableTypedFlow.MaxInstructions)
                 throw new InvalidDataException("Source loan authority not admitted.");
             loans.Add(new(request.Function, request.Pc, request.Argument, limit.Value));
+            capabilityUses.Add(new(request.Function, request.Pc, request.Authority,
+                PortableNominalCapabilityKind.Loan, request.Subject));
         }
         var returns = new List<PortableNominalReturnGrant>();
         foreach (var request in returnRequests ?? [])
@@ -76,9 +79,11 @@ internal static class PortableTypedSourceContracts
                 throw new InvalidDataException("Source return authority not admitted.");
             foreach (int argument in origins)
                 returns.Add(new(request.Function, request.Pc, argument));
+            capabilityUses.Add(new(request.Function, request.Pc, request.Authority,
+                PortableNominalCapabilityKind.Exposure, request.Subject));
         }
         var ownership = new PortableNominalCodeOwnership(image, plan.Functions.Count,
-            authority, module.Name, module.Version, program.NominalOwners(), program.NominalCallableVisibility(), loans, returns);
+            authority, module.Name, module.Version, program.NominalOwners(), program.NominalCallableVisibility(), loans, returns, capabilityUses);
         PortableNominalAccessVerifier.Verify(image, nominal, ownership);
         return (image, nominal, ownership);
     }

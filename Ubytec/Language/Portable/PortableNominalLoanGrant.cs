@@ -21,3 +21,11 @@ internal readonly record struct PortableNominalReturnGrant(int Function, int Pc,
 
 internal sealed record PortableNominalReturnRequest(int Function, int Pc,
     string Authority, EntityType Subject, string FunctionName);
+
+// A capability slot is scoped to the normalized caller function. Its name
+// never acts as a bearer token. A slot may authorize several exact sites,
+// each with its independently verified effects and permitted origins.
+internal enum PortableNominalCapabilityKind { Loan, Exposure }
+
+internal sealed record PortableNominalCapabilityUse(int Function, int Pc,
+    string Name, PortableNominalCapabilityKind Kind, EntityType Subject);
