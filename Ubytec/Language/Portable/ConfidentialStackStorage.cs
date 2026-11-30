@@ -121,12 +121,13 @@ internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, 
         finally { GC.KeepAlive(bytes); }
     }
 
-    public void Insert(int index, Operand item)
+    public void Insert(int index, Operand item) => InsertScalar(index, Scalar(item));
+
+    private void InsertScalar(int index, RuntimeCellValue value)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if ((uint)index > (uint)count) throw new ArgumentOutOfRangeException(nameof(index));
         if (count >= capacity) throw new InvalidOperationException("Evaluation stack limit.");
-        var value = Scalar(item);
         try
         {
             var target = bytes.Span;
@@ -234,17 +235,61 @@ internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, 
         finally { GC.KeepAlive(bytes); }
     }
 
-    public void Append(Operand value)
+    public void Append(Operand value) => AppendScalar(Scalar(value));
+
+    internal void AppendScalar(RuntimeCellValue cell)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (count >= capacity) throw new InvalidOperationException("Evaluation stack limit.");
-        var cell = Scalar(value);
         try
         {
             Write(bytes.Span.Slice(count * Width, Width), cell);
             count++;
         }
         finally { GC.KeepAlive(bytes); }
+    }
+
+    // A private typed view over the same storage, not a second stack.
+    // It contains no scalar payload and preserves the common kernel's moves.
+    private ScalarList? scalarView;
+    internal IList<RuntimeCellValue> ScalarView => scalarView ??= new(this);
+
+    private sealed class ScalarList(ConfidentialStackStorage owner) : IList<RuntimeCellValue>, IRuntimeStackMoves
+    {
+        public int Count => owner.Count;
+        public bool IsReadOnly => false;
+        public RuntimeCellValue this[int index] { get => owner.ReadScalar(index); set => owner.WriteScalar(index, value); }
+        public void Add(RuntimeCellValue value) => owner.AppendScalar(value);
+        public void Clear() => owner.Clear();
+        public void RemoveAt(int index) => owner.RemoveAt(index);
+        public void CopyCellToTop(int index) => owner.CopyCellToTop(index);
+        public void MoveCellToTop(int index) => owner.MoveCellToTop(index);
+        public int IndexOf(RuntimeCellValue value)
+        {
+            for (int i = 0; i < Count; i++) if (this[i] == value) return i;
+            return -1;
+        }
+        public bool Contains(RuntimeCellValue value) => IndexOf(value) >= 0;
+        public bool Remove(RuntimeCellValue value)
+        {
+            int index = IndexOf(value);
+            if (index < 0) return false;
+            RemoveAt(index);
+            return true;
+        }
+        public void Insert(int index, RuntimeCellValue value) => owner.InsertScalar(index, value);
+        public void CopyTo(RuntimeCellValue[] array, int arrayIndex)
+        {
+            ArgumentNullException.ThrowIfNull(array);
+            if (arrayIndex < 0 || arrayIndex > array.Length || Count > array.Length - arrayIndex)
+                throw new ArgumentOutOfRangeException(nameof(arrayIndex));
+            for (int i = 0; i < Count; i++) array[arrayIndex + i] = this[i];
+        }
+        public IEnumerator<RuntimeCellValue> GetEnumerator()
+        {
+            for (int i = 0; i < Count; i++) yield return this[i];
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     public void Dispose()

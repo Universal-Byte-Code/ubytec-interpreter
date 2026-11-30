@@ -2,7 +2,6 @@ using System.Buffers.Binary;
 using System.Security.Cryptography;
 using Ubytec.Language.Operations;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
-using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
 namespace Ubytec.Language.Portable;
 
@@ -11,7 +10,7 @@ namespace Ubytec.Language.Portable;
 /// The verified lexical layout admits at most one live scope per binding index.
 /// No guest address, designation or managed-host isolation is provided.</summary>
 internal sealed class ConfidentialBindingStorage :
-    IRuntimeBindingBacking<PortableScopedBindingInstanceId, PrimitiveType, Operand>, IDisposable
+    IRuntimeBindingBacking<PortableScopedBindingInstanceId, PrimitiveType, RuntimeCellValue>, IDisposable
 {
     private readonly ConfidentialPlaintextBuffer bytes;
     private readonly int count;
@@ -32,30 +31,30 @@ internal sealed class ConfidentialBindingStorage :
         return checked((int)identity.BindingIndex * sizeof(ulong));
     }
 
-    public void Validate(PortableScopedBindingInstanceId identity, PrimitiveType content, Operand value)
+    public void Validate(PortableScopedBindingInstanceId identity, PrimitiveType content, RuntimeCellValue value)
     {
         _ = Offset(identity);
-        if (value is not Operand.Value scalar || scalar.Content.Type != content)
+        if (value.Type != content)
             throw new InvalidOperationException("Native binding requires a matching scalar value.");
     }
 
-    public void Write(PortableScopedBindingInstanceId identity, PrimitiveType content, Operand value)
+    public void Write(PortableScopedBindingInstanceId identity, PrimitiveType content, RuntimeCellValue value)
     {
         Validate(identity, content, value);
         try
         {
             BinaryPrimitives.WriteUInt64LittleEndian(bytes.Span.Slice(Offset(identity), sizeof(ulong)),
-                RuntimeCellOperand.Bits(value));
+                value.UnsignedBits);
         }
         finally { GC.KeepAlive(bytes); }
     }
 
-    public Operand Read(PortableScopedBindingInstanceId identity, PrimitiveType content)
+    public RuntimeCellValue Read(PortableScopedBindingInstanceId identity, PrimitiveType content)
     {
         try
         {
-            return RuntimeCellOperand.Typed(content,
-                BinaryPrimitives.ReadUInt64LittleEndian(bytes.ReadOnlySpan.Slice(Offset(identity), sizeof(ulong))));
+            return new RuntimeCellValue(content,
+                BinaryPrimitives.ReadInt64LittleEndian(bytes.ReadOnlySpan.Slice(Offset(identity), sizeof(ulong))));
         }
         finally { GC.KeepAlive(bytes); }
     }

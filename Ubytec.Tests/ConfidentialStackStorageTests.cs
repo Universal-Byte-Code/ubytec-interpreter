@@ -235,4 +235,27 @@ public class ConfidentialStackStorageTests
         discard.Apply(native, 0);
         Assert.Empty(native);
     }
+
+    [Fact]
+    public void ScalarViewUsesCommonCoreWithoutOperandWrappers()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        using var native = new ConfidentialStackStorage(4, ConfidentialPlaintextMemory.Guarded);
+        var stack = native.ScalarView;
+        var value = new RuntimeCellValue(PrimitiveType.Int64, 42);
+        var push = new CoreInstruction(CoreInstructionKind.Push);
+        push.Apply(stack, 1, 4, input: () => value);
+        var store = new CoreInstruction(CoreInstructionKind.Store);
+        RuntimeCellValue stored = default;
+        store.Apply(stack, 2, 4, write: v => stored = v);
+        Assert.Equal(value, stored);
+        Assert.Empty(stack);
+        new CoreInstruction(CoreInstructionKind.Load).Apply(stack, 3, 4, read: () => stored);
+        Assert.Equal(value, native.ReadScalar(0));
+        new CoreInstruction(CoreInstructionKind.Stack, Opcode: 0x13).Apply(stack, 4, 4);
+        Assert.Equal(new[] { value, value }, stack.ToArray());
+        Assert.Equal(7, new CoreInstruction(CoreInstructionKind.Select).Apply(stack, 5, 4, select: v => v == value ? 7 : 9));
+        Assert.Equal(6, new CoreInstruction(CoreInstructionKind.BranchFalse, 10).Apply(stack, 6, 4, truth: v => v.Bits != 0));
+        Assert.Empty(native);
+    }
 }

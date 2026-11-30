@@ -106,7 +106,8 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
 
     internal void Set(TIdentity identity, TValue value)
     {
-        var cell = Get(identity);
+        if (!cells.TryGetValue(identity, out var cell))
+            throw new InvalidOperationException("Binding storage is not declared.");
         cell.Slot.Set(value);
         backing?.Validate(identity, cell.Content, value);
         ulong next = checked(version + 1);
@@ -155,9 +156,18 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
             TryGet(identity, out var cell) ? cell :
                 throw new InvalidOperationException("Binding storage is not declared.");
 
+        private RuntimeBindingCell<TContent, TValue> Metadata(TIdentity identity)
+        {
+            RequireCurrent();
+            if (changed.TryGetValue(identity, out var cell) || owner.cells.TryGetValue(identity, out cell)) return cell;
+            throw new InvalidOperationException("Binding storage is not declared.");
+        }
+
+        internal bool IsInitialized(TIdentity identity) => Metadata(identity).Slot.Initialized;
+
         internal void Set(TIdentity identity, TValue value)
         {
-            var cell = Get(identity);
+            var cell = Metadata(identity);
             cell.Slot.Set(value);
             owner.ValidateBacking(identity, cell.Content, value);
             if (scratch is not null)

@@ -2,7 +2,6 @@ using Ubytec.Language.Operations;
 using Ubytec.Language.Portable;
 using Xunit;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
-using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
 namespace Ubytec.Tests;
 
@@ -13,7 +12,7 @@ public class ConfidentialBindingStorageTests
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
         using var backing = new ConfidentialBindingStorage(2, ConfidentialPlaintextMemory.Guarded);
-        var bank = new RuntimeBindingBank<PortableScopedBindingInstanceId, PrimitiveType, Operand>(backing);
+        var bank = new RuntimeBindingBank<PortableScopedBindingInstanceId, PrimitiveType, RuntimeCellValue>(backing);
         var activation = new PortableActivationId(new PortableRuntimeContextId(Guid.NewGuid(), 1), 1);
         var first = new PortableScopedBindingInstanceId(new PortableScopeInstanceId(activation, 1), 0);
         var next = new PortableScopedBindingInstanceId(new PortableScopeInstanceId(activation, 2), 0);
@@ -21,11 +20,11 @@ public class ConfidentialBindingStorageTests
         Assert.True(bank.TryDeclare(first, PrimitiveType.UInt64));
         Assert.True(bank.TryDeclare(other, PrimitiveType.UInt64));
         Assert.False(bank.Get(first).Slot.Initialized);
-        Operand Value(ulong bits) => RuntimeCellOperand.Typed(PrimitiveType.UInt64, bits);
-        ulong Read(RuntimeBindingCell<PrimitiveType, Operand> cell)
+        RuntimeCellValue Value(ulong bits) => new(PrimitiveType.UInt64, unchecked((long)bits));
+        ulong Read(RuntimeBindingCell<PrimitiveType, RuntimeCellValue> cell)
         {
             Assert.True(cell.Slot.TryRead(out var value));
-            return RuntimeCellOperand.Bits(value);
+            return value.UnsignedBits;
         }
         bank.Set(first, Value(17));
         bank.Set(other, Value(99));
@@ -34,14 +33,14 @@ public class ConfidentialBindingStorageTests
         update.Set(first, Value(42));
         abandoned.Set(first, Value(100));
         Assert.Equal(17UL, Read(bank.Get(first)));
-        Assert.Equal(17UL, RuntimeCellOperand.Bits(backing.Read(first, PrimitiveType.UInt64)));
+        Assert.Equal(17UL, backing.Read(first, PrimitiveType.UInt64).UnsignedBits);
         Assert.Equal(42UL, Read(update.Get(first)));
         update.Commit(bank);
         Assert.Equal(42UL, Read(bank.Get(first)));
-        Assert.Equal(42UL, RuntimeCellOperand.Bits(backing.Read(first, PrimitiveType.UInt64)));
+        Assert.Equal(42UL, backing.Read(first, PrimitiveType.UInt64).UnsignedBits);
         Assert.Throws<InvalidOperationException>(() => abandoned.Commit(bank));
         Assert.True(bank.Remove(first));
-        Assert.Equal(0UL, RuntimeCellOperand.Bits(backing.Read(first, PrimitiveType.UInt64)));
+        Assert.Equal(0UL, backing.Read(first, PrimitiveType.UInt64).UnsignedBits);
         Assert.Equal(99UL, Read(bank.Get(other)));
         Assert.True(bank.TryDeclare(next, PrimitiveType.UInt64));
         Assert.False(bank.Get(next).Slot.Initialized);
@@ -58,17 +57,17 @@ public class ConfidentialBindingStorageTests
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
         using var live = new ConfidentialBindingStorage(1, ConfidentialPlaintextMemory.Guarded);
         using var scratch = new ConfidentialBindingStorage(1, ConfidentialPlaintextMemory.Guarded);
-        var bank = new RuntimeBindingBank<PortableScopedBindingInstanceId, PrimitiveType, Operand>(live);
+        var bank = new RuntimeBindingBank<PortableScopedBindingInstanceId, PrimitiveType, RuntimeCellValue>(live);
         var activation = new PortableActivationId(new PortableRuntimeContextId(Guid.NewGuid(), 1), 1);
         var key = new PortableScopedBindingInstanceId(new PortableScopeInstanceId(activation, 1), 0);
         Assert.True(bank.TryDeclare(key, PrimitiveType.UInt64));
-        Operand Value(ulong bits) => RuntimeCellOperand.Typed(PrimitiveType.UInt64, bits);
+        RuntimeCellValue Value(ulong bits) => new(PrimitiveType.UInt64, unchecked((long)bits));
         ulong Native(ConfidentialBindingStorage storage) =>
-            RuntimeCellOperand.Bits(storage.Read(key, PrimitiveType.UInt64));
-        ulong Read(RuntimeBindingCell<PrimitiveType, Operand> cell)
+            storage.Read(key, PrimitiveType.UInt64).UnsignedBits;
+        ulong Read(RuntimeBindingCell<PrimitiveType, RuntimeCellValue> cell)
         {
             Assert.True(cell.Slot.TryRead(out var value));
-            return RuntimeCellOperand.Bits(value);
+            return value.UnsignedBits;
         }
 
         Assert.Throws<InvalidOperationException>(() => bank.BeginUpdate(live));

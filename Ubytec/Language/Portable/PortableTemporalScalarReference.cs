@@ -1,7 +1,7 @@
 using System.Security.Cryptography;
 using Ubytec.Language.Operations;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
-using BindingBank = Ubytec.Language.Operations.RuntimeBindingBank<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType, Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>>;
+using BindingBank = Ubytec.Language.Operations.RuntimeBindingBank<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType, Ubytec.Language.Operations.RuntimeCellValue>;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using static Ubytec.Language.Operations.CoreOperations;
 
@@ -97,7 +97,8 @@ public static class PortableTemporalScalarReference
                 throw new InvalidOperationException("Duplicate live binding.");
             Owned.Add(index, key);
             if (Arguments is { } args && index < args.Count)
-                Bindings.Set(key, RuntimeCellOperand.Typed(Plan.Runtime.Bindings[index], RuntimeCellOperand.Bits(args[index])));
+                Bindings.Set(key, new RuntimeCellValue(Plan.Runtime.Bindings[index],
+                    args is ConfidentialStackStorage native ? native.ReadScalar(index).Bits : RuntimeCellOperand.Scalar(args[index]).Bits));
         }
 
         internal void CommitScope(PortableTemporalCoordinator coordinator, PortableTurnKey turn, RuntimeScopeStep step,
@@ -266,6 +267,7 @@ public static class PortableTemporalScalarReference
         frame.ReleasePreparedTransfer();
         var workspace = frame.OpenWorkspace();
         var stack = workspace.Stack;
+        var scalarStack = (stack as ConfidentialStackStorage)?.ScalarView;
         var bindings = frame.BeginBindingUpdate();
         PortableScopedBindingInstanceId Binding(int index) => frame.Owned[index];
         var slots = (uint?[])frame.Slots.Clone();
@@ -297,42 +299,55 @@ public static class PortableTemporalScalarReference
             if (admitted.Operation is { } common)
             {
                 int index = common.Argument;
-                if (common.Kind == CoreInstructionKind.Load && !bindings.Get(Binding(index)).Slot.Initialized)
+                if (common.Kind == CoreInstructionKind.Load && !bindings.IsInitialized(Binding(index)))
                     return Fault("UninitializedBinding");
                 if (common.Kind == CoreInstructionKind.Initialize &&
-                    bindings.Get(Binding(index)).Slot.Initialized)
+                    bindings.IsInitialized(Binding(index)))
                     throw new InvalidDataException("Scoped binding initialized twice.");
-                var prepared = workspace.Execute(common, pc, maxStackCells,
-                    input: common.Kind switch
-                    {
-                        CoreInstructionKind.Push => () => RuntimeCellOperand.Raw(plan.ResidentCode is { } resident
-                            ? resident.ReadPush(site)
-                            : StackCode.DecodeImmediate(((PortablePushInstruction)admitted.Payload.Instruction!).Immediate)),
-                        CoreInstructionKind.Initialize => () => RuntimeCellOperand.Raw(plan.ResidentCode is { } resident
-                            ? resident.ReadInitializer(site)
-                            : ((PortableVariableInstruction)admitted.Payload.Instruction!).InitialCell),
-                        _ => null
-                    },
-                    read: () => bindings.Get(Binding(index)).Slot.TryRead(out Operand value)
-                        ? RuntimeCellOperand.Typed(plan.Runtime.Bindings[index], RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], RuntimeCellOperand.Bits(value)))
-                        : throw new InvalidOperationException("Uninitialized binding."),
-                    write: value => bindings.Set(Binding(index), RuntimeCellOperand.Typed(plan.Runtime.Bindings[index],
-                        common.Kind == CoreInstructionKind.Initialize ? RuntimeCellOperand.Bits(value)
-                            : RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], RuntimeCellOperand.Bits(value)))),
-                    truth: value => RuntimeCellOperand.Bits(value) != 0,
-                    scalar: (values, opcode) => RuntimeCellOperand.TryApplyScalar(values, opcode, PrimitiveType.Default),
-                    select: value =>
-                    {
-                        ulong cell = RuntimeCellOperand.Bits(value);
-                        var selection = admitted.Selection!;
-                        if (plan.ResidentCode is not { } resident) return selection.Resolve(cell);
-                        foreach (var candidate in selection.Cases)
-                            if (resident.ReadBranch(candidate.Target - 1) == cell) return candidate.Target;
-                        return selection.Fallback;
-                    });
-                if (prepared.Faulted)
-                    return Fault(common.Kind == CoreInstructionKind.Trap ? "ExplicitTrap" : "ArithmeticFault");
-                pc = prepared.NextPc;
+                RuntimeCellValue Input() => new(PrimitiveType.Default, unchecked((long)(common.Kind switch
+                {
+                    CoreInstructionKind.Push => plan.ResidentCode is { } resident
+                        ? resident.ReadPush(site)
+                        : StackCode.DecodeImmediate(((PortablePushInstruction)admitted.Payload.Instruction!).Immediate),
+                    CoreInstructionKind.Initialize => plan.ResidentCode is { } resident
+                        ? resident.ReadInitializer(site)
+                        : ((PortableVariableInstruction)admitted.Payload.Instruction!).InitialCell,
+                    _ => throw new InvalidOperationException("Missing scalar input.")
+                })));
+                RuntimeCellValue Read() => bindings.Get(Binding(index)).Slot.TryRead(out var value)
+                    ? new(plan.Runtime.Bindings[index], unchecked((long)RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], value.UnsignedBits)))
+                    : throw new InvalidOperationException("Uninitialized binding.");
+                void Write(RuntimeCellValue value) => bindings.Set(Binding(index), new(plan.Runtime.Bindings[index],
+                    common.Kind == CoreInstructionKind.Initialize ? value.Bits :
+                        unchecked((long)RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], value.UnsignedBits))));
+                int Select(RuntimeCellValue value)
+                {
+                    ulong cell = value.UnsignedBits;
+                    var selection = admitted.Selection!;
+                    if (plan.ResidentCode is not { } resident) return selection.Resolve(cell);
+                    foreach (var candidate in selection.Cases)
+                        if (resident.ReadBranch(candidate.Target - 1) == cell) return candidate.Target;
+                    return selection.Fallback;
+                }
+                // The same generic transition consumes value cells or ordinary
+                // operands; policy callbacks and canonicalization are shared.
+                if (scalarStack is not null && common.Kind is not (CoreInstructionKind.Trap or CoreInstructionKind.Scalar or CoreInstructionKind.Return))
+                    pc = common.Apply(scalarStack, pc, maxStackCells, input:
+                        common.Kind is CoreInstructionKind.Push or CoreInstructionKind.Initialize ? Input : null,
+                        read: Read, write: Write, truth: value => value.Bits != 0, select: Select);
+                else
+                {
+                    var prepared = workspace.Execute(common, pc, maxStackCells,
+                        input: common.Kind is CoreInstructionKind.Push or CoreInstructionKind.Initialize ? () => new Operand.Value(Input()) : null,
+                        read: () => new Operand.Value(Read()),
+                        write: value => Write(RuntimeCellOperand.Scalar(value)),
+                        truth: value => RuntimeCellOperand.Bits(value) != 0,
+                        scalar: (values, opcode) => RuntimeCellOperand.TryApplyScalar(values, opcode, PrimitiveType.Default),
+                        select: value => Select(RuntimeCellOperand.Scalar(value)));
+                    if (prepared.Faulted)
+                        return Fault(common.Kind == CoreInstructionKind.Trap ? "ExplicitTrap" : "ArithmeticFault");
+                    pc = prepared.NextPc;
+                }
             }
             else switch (plan.ResidentCode is { } residentCode
                 ? residentCode.Decode(site) : admitted.Payload.Instruction!)
