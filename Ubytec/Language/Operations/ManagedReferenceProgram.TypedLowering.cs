@@ -167,6 +167,14 @@ internal sealed partial class ManagedReferenceProgram
                 if (evaluated) Emit(Op.Evaluate);
                 return;
             }
+            if (ElementSelector(node, Types(plan, pc).Infer) is { } selection)
+            {
+                Expression(node.Operands[0]);
+                var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(selection.Contract.Fingerprint));
+                int site = Emit(Op.SelectElement, selection.Leaf, literal: type);
+                code[site] = code[site] with { AggregateContract = selection.Contract };
+                return;
+            }
             if (AggregateIntrinsic(node, Types(plan, pc).Infer) is { } aggregate)
             {
                 var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(aggregate.Contract.Fingerprint));

@@ -191,6 +191,20 @@ internal sealed partial class ManagedReferenceProgram
         return (contract, leaf);
     }
 
+    private (PortableAggregateContract Contract, int Leaf)? ElementSelector(
+        ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
+    {
+        if (node.Operator != "index") return null;
+        if (node.Operands.Length != 2 ||
+            infer(node.Operands[0]) is not EntityType.Designation { Content: EntityType.Aggregate aggregate, Domain: EntityDomain.Contextual } ||
+            !aggregateContracts.TryGetValue(aggregate.Fingerprint, out var contract) ||
+            node.Operands[1] is not { Operator: "value", Value: { } index, Operands.Length: 0 } ||
+            !int.TryParse(index, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int leaf) ||
+            (uint)leaf >= (uint)contract.CellCount)
+            throw Invalid("Element selection requires a contextual aggregate designation and in-range constant index.");
+        return (contract, leaf);
+    }
+
     private EntityExpressionTypes Types(Plan plan, int pc) => new(
         name => plan.Runtime.Bindings[VisibleBinding(plan, name, pc)],
         callable: name =>
@@ -199,9 +213,11 @@ internal sealed partial class ManagedReferenceProgram
             return new(target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).ToArray(),
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation,
-        special: (node, infer) => AggregateIntrinsic(node, infer) is { } operation
-            ? operation.Leaf is int leaf ? EntityType.Of(operation.Contract.LeafType(leaf)) : new EntityType.Aggregate(operation.Contract.Fingerprint)
-            : null);
+        special: (node, infer) => ElementSelector(node, infer) is { } selection
+            ? new EntityType.Designation(EntityType.Of(selection.Contract.LeafType(selection.Leaf)))
+            : AggregateIntrinsic(node, infer) is { } operation
+                ? operation.Leaf is int leaf ? EntityType.Of(operation.Contract.LeafType(leaf)) : new EntityType.Aggregate(operation.Contract.Fingerprint)
+                : null);
 
     private static Operand Literal(string text)
     {

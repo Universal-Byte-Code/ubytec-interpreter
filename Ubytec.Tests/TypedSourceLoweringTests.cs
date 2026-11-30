@@ -151,4 +151,58 @@ public sealed class TypedSourceLoweringTests
     {
         Assert.Throws<SyntaxException>(() => Compile(body));
     }
+
+    [Fact]
+    public void IndexedPlacesPreserveParentIdentityAndSupportWrites()
+    {
+        var program = Compile("""
+            [t_int64:2] x = pack(12, 42)
+            [t_int64:2] y = pack(12, 42)
+            if x[0] == y[0]
+                return -1
+            end
+            if x[0] == x[1]
+                return -2
+            end
+            if x[0] != x[0]
+                return -3
+            end
+            x[1] = 99
+            return @x[1] - @y[1]
+            """);
+        Assert.Equal(57L, program.RunTyped().Value!.Value.Bits);
+    }
+
+    [Fact]
+    public void IndexedPlaceCanModifyThroughAggregateLoan()
+    {
+        var program = Compile("""
+            [t_int64:2] x = pack(12, 42)
+            call Change(x)
+            return @x[1]
+            """, """
+            func Change([t_int64:2]& target) -> t_void
+            {
+                (@target)[1] = 99
+                return
+            }
+            """);
+        Assert.Equal(99L, program.RunTyped().Value!.Value.Bits);
+    }
+
+    [Fact]
+    public void ComponentDesignationCannotBeStoredOrLentYet()
+    {
+        var stored = Compile("[t_int64:2] x = pack(12, 42)\nt_int64& d = x[1]\nreturn @@d");
+        Assert.Throws<InvalidDataException>(() => stored.LowerTyped());
+        var lent = Compile("[t_int64:2] x = pack(12, 42)\nreturn Read(x[1])",
+            """
+            func Read(t_int64& target) -> t_int64
+            {
+                return @@target
+            }
+            """);
+        Assert.Throws<InvalidDataException>(() => lent.LowerTyped());
+        Assert.Throws<SyntaxException>(() => Compile("[t_int64:2] x = pack(12, 42)\nreturn @x[2]"));
+    }
 }
