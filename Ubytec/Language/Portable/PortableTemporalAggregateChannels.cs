@@ -14,7 +14,7 @@ internal readonly record struct PortableAggregateDelivery(PortableAggregateDeliv
 
 public sealed partial class PortableTemporalCoordinator
 {
-    private sealed record AggregateResolution(Guid Medium, PortableSharedRights Rights);
+    private sealed record AggregateResolution(Guid Medium, PortableSharedRights Rights, IReadOnlyDictionary<int, PortableSharedRights> Leaves);
     private sealed record AggregateMessage(PortableAggregateDesignation Identity, PortableRuntimeEventId Send);
     private sealed class AggregateChannel(Guid medium, Guid from, Guid to, string contract,
         HashSet<PortableSharedLocationId> locations, bool allowCreated) : Queue<AggregateMessage>
@@ -30,7 +30,7 @@ public sealed partial class PortableTemporalCoordinator
     private readonly SortedDictionary<(ulong Source, ulong Destination), AggregateChannel> _aggregateChannels = new();
 
     internal void GrantAggregateDynamicResolution(PortableRuntimeContextId context, Guid medium, Guid binder,
-        PortableAggregateContract contract, PortableSharedRights rights)
+        PortableAggregateContract contract, PortableSharedRights rights, IReadOnlyList<PortableTypedAggregateLeafGrant>? leaves = null)
     {
         RequireInitial();
         ArgumentNullException.ThrowIfNull(contract);
@@ -40,8 +40,9 @@ public sealed partial class PortableTemporalCoordinator
             !MediumBindingCompatible(context.Ordinal, binder, medium) || (rights & ~all) != 0 ||
             _aggregateResolution.Count >= 16384 || _aggregateResolution.ContainsKey(key))
             throw new InvalidDataException("Invalid aggregate dynamic resolution authority.");
+        var policy = AdmitAggregatePolicyLeaves(contract, leaves);
         BindTypedMedium(context, binder, medium);
-        _aggregateResolution.Add(key, new(medium, rights));
+        _aggregateResolution.Add(key, new(medium, rights, policy));
     }
 
     internal void GrantAggregateChannel(PortableRuntimeContextId source, PortableRuntimeContextId destination,
@@ -145,6 +146,7 @@ public sealed partial class PortableTemporalCoordinator
             var rights = _aggregateResolution[(key.Context.Ordinal, queue.To, queue.Contract)].Rights;
             var grant = (key.Context.Ordinal, queue.To);
             live.Grants[grant] = live.Grants.GetValueOrDefault(grant) | rights;
+            live.Resolved.Add(grant);
         }
         queue.Dequeue(); _messageCount--; ClearTypedWait(key.Context.Ordinal);
         return new(PortableAggregateDeliveryStatus.Received, result);
@@ -155,7 +157,8 @@ public sealed partial class PortableTemporalCoordinator
         foreach (var pair in _aggregateResolution.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder)
                      .ThenBy(p => p.Key.Contract, StringComparer.Ordinal))
             rows.Add(JsonSerializer.Serialize(new { AggregateReceiver = pair.Key.Context, pair.Key.Binder,
-                pair.Key.Contract, Medium = _mediumOrdinals[pair.Value.Medium], Rights = (int)pair.Value.Rights }), false);
+                pair.Key.Contract, Medium = _mediumOrdinals[pair.Value.Medium], Rights = (int)pair.Value.Rights,
+                 Leaves = pair.Value.Leaves.Select(l => new { Leaf = l.Key, Rights = (int)l.Value }).ToArray() }), false);
         foreach (var pair in _aggregateChannels)
             rows.Add(JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination,
                 AggregateContract = pair.Value.Contract, pair.Value.From, pair.Value.To,

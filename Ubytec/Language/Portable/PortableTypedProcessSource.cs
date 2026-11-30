@@ -18,8 +18,8 @@ internal static class PortableTypedProcessSource
         string? Domain = null, bool AllowCreated = false, int Extent = 0);
     internal sealed record Resource(string Medium, string Name, ulong Initial, PrimitiveType Primitive = PrimitiveType.UInt64, PortableAggregateValue? Aggregate = null, int Extent = 0);
     internal sealed record Grant(string Process, string Medium, string Resource, PortableSharedRights Rights, int? Leaf = null);
-    internal sealed record Creation(string Process, string Medium, int Limit, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64, int Extent = 0);
-    internal sealed record Resolution(string Process, string Medium, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64, int Extent = 0);
+    internal sealed record Creation(string Process, string Medium, int Limit, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64, int Extent = 0, IReadOnlyList<PortableTypedAggregateLeafGrant>? Leaves = null);
+    internal sealed record Resolution(string Process, string Medium, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64, int Extent = 0, IReadOnlyList<PortableTypedAggregateLeafGrant>? Leaves = null);
     internal sealed record Topology(IReadOnlyList<Process> Processes, IReadOnlyList<Relation> Relations,
         IReadOnlyList<string>? Media = null, IReadOnlyList<Resource>? Resources = null, IReadOnlyList<Grant>? Grants = null,
         IReadOnlyList<Creation>? Creations = null, IReadOnlyList<Resolution>? Resolutions = null);
@@ -94,23 +94,36 @@ internal static class PortableTypedProcessSource
                     continue;
                 }
                 var dynamicGrant = Regex.Match(line,
-                    $@"^\s*grant\s+({Alias})\s+({Alias})\s+(create\s+([0-9]{{1,4}})|resolve)\s+(identity|read|write|readwrite|atomic|retire)(\+retire)?(?:\s*:\s*({Payload}))?\s*$");
+                    $@"^\s*grant\s+({Alias})\s+({Alias})\s+(create\s+([0-9]{{1,4}})|resolve)\s+(identity|read|write|readwrite|atomic|retire)(\+retire)?(?:\s*:\s*({Payload}))?(?:\s+leaves\s+([0-9,:a-z]+))?\s*$");
                 if (dynamicGrant.Success)
                 {
                     string processName = dynamicGrant.Groups[1].Value, mediumName = dynamicGrant.Groups[2].Value;
                     if (!mediumSet.Contains(mediumName)) throw new InvalidDataException("Unknown dynamic grant medium.");
                     var rights = ParseRights(dynamicGrant.Groups[5].Value, dynamicGrant.Groups[6].Success);
                     var (grantType, extent) = dynamicGrant.Groups[7].Success ? ParsePayload(dynamicGrant.Groups[7].Value) : (PrimitiveType.UInt64, 0);
+                    var leaves = new List<PortableTypedAggregateLeafGrant>();
+                    if (dynamicGrant.Groups[8].Success)
+                    {
+                        if (extent == 0) throw new InvalidDataException("Scalar policy cannot declare leaves.");
+                        foreach (var entry in dynamicGrant.Groups[8].Value.Split(','))
+                        {
+                            var parts = entry.Split(':');
+                            if (parts.Length != 2 || !int.TryParse(parts[0], out int leaf) || (uint)leaf >= (uint)extent ||
+                                parts[1] is not ("read" or "write" or "readwrite"))
+                                throw new InvalidDataException("Invalid dynamic leaf grant.");
+                            leaves.Add(new(leaf, ParseRights(parts[1], false)));
+                        }
+                    }
                     if (dynamicGrant.Groups[4].Success)
                     {
                         if (creations.Count >= 16384 || !int.TryParse(dynamicGrant.Groups[4].Value, out int limit) || limit is < 1 or > 1024)
                             throw new InvalidDataException("Invalid creation quota.");
-                        creations.Add(new(processName, mediumName, limit, rights, grantType, extent));
+                        creations.Add(new(processName, mediumName, limit, rights, grantType, extent, leaves.AsReadOnly()));
                     }
                     else
                     {
                         if (resolutions.Count >= 16384) throw new InvalidDataException("Dynamic resolution grant limit.");
-                        resolutions.Add(new(processName, mediumName, rights, grantType, extent));
+                        resolutions.Add(new(processName, mediumName, rights, grantType, extent, leaves.AsReadOnly()));
                     }
                     continue;
                 }
@@ -231,9 +244,9 @@ internal static class PortableTypedProcessSource
                         group.Where(g => g.Leaf.HasValue).Select(g => new PortableTypedAggregateLeafGrant(g.Leaf!.Value, g.Rights)).ToArray());
                 }).ToArray();
             var creatorGrants = creations.Where(g => g.Medium == mediumName && g.Extent != 0)
-                .Select(g => new PortableTypedAggregateCreator(Slot(g.Process), binder, Contract(g.Primitive, g.Extent), g.Rights, g.Limit)).ToArray();
+                .Select(g => new PortableTypedAggregateCreator(Slot(g.Process), binder, Contract(g.Primitive, g.Extent), g.Rights, g.Limit, g.Leaves)).ToArray();
             var resolutionGrants = resolutions.Where(g => g.Medium == mediumName && g.Extent != 0)
-                .Select(g => new PortableTypedAggregateReceiver(Slot(g.Process), binder, Contract(g.Primitive, g.Extent), g.Rights)).ToArray();
+                .Select(g => new PortableTypedAggregateReceiver(Slot(g.Process), binder, Contract(g.Primitive, g.Extent), g.Rights, g.Leaves)).ToArray();
             var directed = aggregateEdges.Values.Where(e => e.Medium == mediumName).Select(e => e.Edge).ToArray();
             if (members.Length == 0 && creatorGrants.Length == 0 && resolutionGrants.Length == 0 && directed.Length == 0)
             {

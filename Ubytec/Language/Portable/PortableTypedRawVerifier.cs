@@ -309,8 +309,8 @@ internal static class PortableTypedRawVerifier
                         priorLeaf = leaf;
                     }
                 }
-                creatorsLeft -= AggregateGrants(ref scan, processes, true, creatorsLeft);
-                receiversLeft -= AggregateGrants(ref scan, processes, false, receiversLeft);
+                creatorsLeft -= AggregateGrants(ref scan, processes, true, creatorsLeft, ref leafGrantsLeft);
+                receiversLeft -= AggregateGrants(ref scan, processes, false, receiversLeft, ref leafGrantsLeft);
                 int count = scan.Count(aggregateEdgesLeft, 73), previous = -1; aggregateEdgesLeft -= count;
                 for (int i = 0; i < count; i++)
                 {
@@ -405,9 +405,9 @@ internal static class PortableTypedRawVerifier
         }
     }
 
-    private static int AggregateGrants(ref Cursor scan, int processes, bool creation, int limit)
+    private static int AggregateGrants(ref Cursor scan, int processes, bool creation, int limit, ref int leafGrantsLeft)
     {
-        int count = scan.Count(limit, creation ? 57 : 53);
+        int count = scan.Count(limit, creation ? 61 : 57);
         int priorContext = -1;
         Guid priorBinder = default;
         ReadOnlySpan<byte> priorContract = default;
@@ -422,6 +422,14 @@ internal static class PortableTypedRawVerifier
                 throw Invalid("Noncanonical aggregate authority.");
             if ((scan.Byte() & ~11) != 0) throw Invalid("Invalid aggregate rights.");
             if (creation && scan.I32() is < 1 or > 1024) throw Invalid("Invalid aggregate creation quota.");
+            int leaves = scan.Count(Math.Min(leafGrantsLeft, 4096), 5); leafGrantsLeft -= leaves;
+            int priorLeaf = -1;
+            for (int j = 0; j < leaves; j++)
+            {
+                int leaf = scan.I32(); Index(leaf, PortableAggregateContract.MaxLeaves);
+                if (leaf <= priorLeaf || scan.Byte() is not (1 or 2 or 3)) throw Invalid("Noncanonical dynamic aggregate leaf grant.");
+                priorLeaf = leaf;
+            }
             priorContext = context; priorBinder = binder; priorContract = contract;
         }
         return count;

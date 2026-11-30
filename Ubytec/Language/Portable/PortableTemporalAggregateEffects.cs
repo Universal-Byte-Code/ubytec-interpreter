@@ -78,13 +78,15 @@ public sealed partial class PortableTemporalCoordinator
         internal PortableRuntimeEventId? Writer;
         internal readonly SortedDictionary<(ulong Context, Guid Binder), PortableSharedRights> Grants = new();
         internal readonly SortedDictionary<(ulong Context, Guid Binder, int Leaf), PortableSharedRights> LeafGrants = new();
+        internal (ulong Context, Guid Binder)? Creator;
+        internal readonly HashSet<(ulong Context, Guid Binder)> Resolved = [];
         internal bool Created;
     }
     private readonly SortedDictionary<ulong, AggregateCell> _aggregateCells = new();
     private readonly Dictionary<Guid, ulong> _mediumOrdinals = new();
     private readonly Dictionary<(ulong Context, Guid Binder), Guid> _mediumBindings = new();
     private sealed record AggregateCreationAuthority(Guid Medium, PortableAggregateContract Contract,
-        PortableSharedRights Rights, int Remaining);
+        PortableSharedRights Rights, int Remaining, IReadOnlyDictionary<int, PortableSharedRights> Leaves);
     private readonly Dictionary<(ulong Context, Guid Binder, string Contract), AggregateCreationAuthority> _aggregateCreators = new();
 
     // Shared scalar/aggregate nominal binder admission. The witness is
@@ -159,8 +161,23 @@ public sealed partial class PortableTemporalCoordinator
             throw new InvalidDataException("Invalid aggregate leaf authority.");
     }
 
+    private int _aggregatePolicyLeaves;
+    private IReadOnlyDictionary<int, PortableSharedRights> AdmitAggregatePolicyLeaves(PortableAggregateContract contract,
+        IReadOnlyList<PortableTypedAggregateLeafGrant>? leaves)
+    {
+        var result = new SortedDictionary<int, PortableSharedRights>();
+        if ((leaves?.Count ?? 0) > Math.Min(contract.CellCount, 131072 - _aggregatePolicyLeaves))
+            throw new InvalidDataException("Aggregate dynamic leaf policy extent.");
+        foreach (var leaf in leaves ?? [])
+            if ((uint)leaf.Leaf >= (uint)contract.CellCount || leaf.Rights == 0 ||
+                (leaf.Rights & ~(PortableSharedRights.Read | PortableSharedRights.Write)) != 0 || !result.TryAdd(leaf.Leaf, leaf.Rights))
+                throw new InvalidDataException("Invalid dynamic aggregate leaf policy.");
+        _aggregatePolicyLeaves += result.Count;
+        return new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableSharedRights>(result);
+    }
+
     internal void GrantAggregateCreation(PortableRuntimeContextId context, Guid medium, Guid binder,
-        PortableAggregateContract contract, PortableSharedRights rights, int limit)
+        PortableAggregateContract contract, PortableSharedRights rights, int limit, IReadOnlyList<PortableTypedAggregateLeafGrant>? leaves = null)
     {
         RequireInitial();
         ArgumentNullException.ThrowIfNull(contract);
@@ -170,8 +187,9 @@ public sealed partial class PortableTemporalCoordinator
             !MediumBindingCompatible(context.Ordinal, binder, medium) || limit is < 1 or > 1024 ||
             (rights & ~all) != 0 || _aggregateCreators.Count >= 16384 || _aggregateCreators.ContainsKey(key))
             throw new InvalidDataException("Invalid aggregate creation authority.");
+        var policy = AdmitAggregatePolicyLeaves(contract, leaves);
         BindTypedMedium(context, binder, medium);
-        _aggregateCreators.Add(key, new(medium, contract, rights, limit));
+        _aggregateCreators.Add(key, new(medium, contract, rights, limit, policy));
     }
 
     internal PortableAggregateDesignation CommitAggregateCreation(PortableTurnKey key,
@@ -192,6 +210,7 @@ public sealed partial class PortableTemporalCoordinator
         var cell = new AggregateCell(authority.Medium, _mediumOrdinals[authority.Medium], authority.Contract, owned);
         cell.Grants.Add((key.Context.Ordinal, request.Binder), authority.Rights);
         cell.Created = true;
+        cell.Creator = (key.Context.Ordinal, request.Binder);
         var detail = new PortableAggregateEffectData(ordinal, authority.Contract.Fingerprint,
             null, null, 0, 0, null, null, Convert.ToHexString(owned));
         Publication.RequireCapacity();
@@ -229,7 +248,13 @@ public sealed partial class PortableTemporalCoordinator
         if (request.Operation != PortableAggregateOperation.Retire)
         {
             var (leaf, _) = cell.Contract.Locate(request.Path);
-            grant |= cell.LeafGrants.GetValueOrDefault((key.Context.Ordinal, target.Domain.Binder, leaf));
+            var principal = (key.Context.Ordinal, target.Domain.Binder);
+            grant |= cell.LeafGrants.GetValueOrDefault((principal.Item1, principal.Item2, leaf));
+            var policyKey = (principal.Item1, principal.Item2, cell.Contract.Fingerprint);
+            if (cell.Creator == principal && _aggregateCreators.TryGetValue(policyKey, out var creator))
+                grant |= creator.Leaves.GetValueOrDefault(leaf);
+            if (cell.Resolved.Contains(principal) && _aggregateResolution.TryGetValue(policyKey, out var receiver))
+                grant |= receiver.Leaves.GetValueOrDefault(leaf);
         }
         if ((grant & required) != required)
             throw new InvalidDataException("Aggregate access authority not granted.");
@@ -339,7 +364,8 @@ public sealed partial class PortableTemporalCoordinator
                      .ThenBy(p => p.Key.Contract, StringComparer.Ordinal))
             rows.Add(JsonSerializer.Serialize(new { AggregateCreator = pair.Key.Context, pair.Key.Binder,
                 pair.Key.Contract, Medium = _mediumOrdinals[pair.Value.Medium],
-                Rights = (int)pair.Value.Rights, pair.Value.Remaining }), false);
+                Rights = (int)pair.Value.Rights, pair.Value.Remaining,
+                 Leaves = pair.Value.Leaves.Select(l => new { Leaf = l.Key, Rights = (int)l.Value }).ToArray() }), false);
         foreach (var pair in _aggregateCells)
         {
             var cell = pair.Value;
@@ -347,7 +373,8 @@ public sealed partial class PortableTemporalCoordinator
                 Contract = cell.Contract.Fingerprint, Initial = Convert.ToHexString(cell.Initial),
                 Value = Convert.ToHexString(cell.Value), cell.Version,
                 Writer = cell.Writer is { } writer ? new[] { writer.Context.Ordinal, writer.Sequence } : null,
-                cell.Created, Grants = cell.Grants.Select(g => new { g.Key.Context, g.Key.Binder, Rights = (int)g.Value }).ToArray(),
+                cell.Created, Creator = cell.Creator is { } creator ? new { creator.Context, creator.Binder } : null,
+                 Resolved = cell.Resolved.OrderBy(p => p.Context).ThenBy(p => p.Binder).Select(p => new { p.Context, p.Binder }).ToArray(), Grants = cell.Grants.Select(g => new { g.Key.Context, g.Key.Binder, Rights = (int)g.Value }).ToArray(),
                  LeafGrants = cell.LeafGrants.Select(g => new { g.Key.Context, g.Key.Binder, g.Key.Leaf, Rights = (int)g.Value }).ToArray() }), false);
         }
         CaptureAggregateChannels(rows);
@@ -365,5 +392,6 @@ public sealed partial class PortableTemporalCoordinator
         _mediumOrdinals.Clear();
         _mediumBindings.Clear();
         _aggregateAllocatedBytes = 0;
+        _aggregatePolicyLeaves = 0;
     }
 }

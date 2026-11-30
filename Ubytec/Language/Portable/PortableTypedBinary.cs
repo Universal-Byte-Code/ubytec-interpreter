@@ -280,6 +280,8 @@ internal static class PortableTypedBinary
                 {
                     writer.Write(g.Context); writer.Write(g.Binder.ToByteArray(bigEndian: true));
                     writer.Write(Convert.FromHexString(g.Contract.Fingerprint)); writer.Write((byte)g.Rights); writer.Write(g.Limit);
+                    var leaves = (g.Leaves ?? []).OrderBy(l => l.Leaf).ToArray(); writer.Write(leaves.Length);
+                    foreach (var leaf in leaves) { writer.Write(leaf.Leaf); writer.Write((byte)leaf.Rights); Check(); }
                 }
                 var receivers = aggregate.Receivers.OrderBy(g => g.Context).ThenBy(g => g.Binder).ThenBy(g => g.Contract.Fingerprint, StringComparer.Ordinal).ToArray();
                 writer.Write(receivers.Length);
@@ -287,6 +289,8 @@ internal static class PortableTypedBinary
                 {
                     writer.Write(g.Context); writer.Write(g.Binder.ToByteArray(bigEndian: true));
                     writer.Write(Convert.FromHexString(g.Contract.Fingerprint)); writer.Write((byte)g.Rights);
+                    var leaves = (g.Leaves ?? []).OrderBy(l => l.Leaf).ToArray(); writer.Write(leaves.Length);
+                    foreach (var leaf in leaves) { writer.Write(leaf.Leaf); writer.Write((byte)leaf.Rights); Check(); }
                 }
                 var edges = aggregate.Edges.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray();
                 writer.Write(edges.Length);
@@ -511,14 +515,14 @@ internal static class PortableTypedBinary
                     for (int j = 0; j < leaves.Length; j++) leaves[j] = new(read.I32(), (PortableSharedRights)read.Byte());
                     slots[i] = new(context, slot, location, binder, rights, Array.AsReadOnly(leaves));
                 }
-                var creators = new PortableTypedAggregateCreator[read.Count(16384, 57)];
+                var creators = new PortableTypedAggregateCreator[read.Count(16384, 61)];
                 for (int i = 0; i < creators.Length; i++)
                     creators[i] = new(read.I32(), read.Binder(), contracts.ResolveFingerprint(read.Fingerprint()),
-                        (PortableSharedRights)read.Byte(), read.I32());
-                var receivers = new PortableTypedAggregateReceiver[read.Count(16384, 53)];
+                        (PortableSharedRights)read.Byte(), read.I32(), read.LeafGrants());
+                var receivers = new PortableTypedAggregateReceiver[read.Count(16384, 57)];
                 for (int i = 0; i < receivers.Length; i++)
                     receivers[i] = new(read.I32(), read.Binder(), contracts.ResolveFingerprint(read.Fingerprint()),
-                        (PortableSharedRights)read.Byte());
+                        (PortableSharedRights)read.Byte(), read.LeafGrants());
                 var edges = new PortableTypedAggregateEdge[read.Count(1024, 73)];
                 for (int i = 0; i < edges.Length; i++)
                     edges[i] = new(read.I32(), read.I32(), read.Binder(), read.Binder(), contracts.ResolveFingerprint(read.Fingerprint()), read.Byte() == 1);
@@ -575,6 +579,12 @@ internal static class PortableTypedBinary
         {
             if (I32() != expected) throw new InvalidDataException("Invalid aggregate content extent.");
             return Take(expected).ToArray();
+        }
+        internal IReadOnlyList<PortableTypedAggregateLeafGrant> LeafGrants()
+        {
+            var leaves = new PortableTypedAggregateLeafGrant[Count(4096, 5)];
+            for (int i = 0; i < leaves.Length; i++) leaves[i] = new(I32(), (PortableSharedRights)Byte());
+            return Array.AsReadOnly(leaves);
         }
         internal string Fingerprint() => Convert.ToHexString(Take(32));
         internal byte Byte() => Take(1)[0];

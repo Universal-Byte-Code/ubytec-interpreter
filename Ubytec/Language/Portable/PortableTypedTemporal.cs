@@ -24,8 +24,8 @@ internal sealed record PortableTypedCommonMedium(IReadOnlyList<ulong> InitialVal
     internal PrimitiveType TypeAt(int index) => InitialTypes?[index] ?? PrimitiveType.UInt64;
 }
 
-internal sealed record PortableTypedAggregateCreator(int Context, Guid Binder, PortableAggregateContract Contract, PortableSharedRights Rights, int Limit);
-internal sealed record PortableTypedAggregateReceiver(int Context, Guid Binder, PortableAggregateContract Contract, PortableSharedRights Rights);
+internal sealed record PortableTypedAggregateCreator(int Context, Guid Binder, PortableAggregateContract Contract, PortableSharedRights Rights, int Limit, IReadOnlyList<PortableTypedAggregateLeafGrant>? Leaves = null);
+internal sealed record PortableTypedAggregateReceiver(int Context, Guid Binder, PortableAggregateContract Contract, PortableSharedRights Rights, IReadOnlyList<PortableTypedAggregateLeafGrant>? Leaves = null);
 internal sealed record PortableTypedAggregateEdge(int Source, int Destination, Guid From, Guid To, PortableAggregateContract Contract, bool AllowCreated = true);
 internal sealed record PortableTypedAggregateResource(string Name, PortableAggregateContract Contract, PortableAggregateValue Initial);
 internal sealed record PortableTypedAggregateLeafGrant(int Leaf, PortableSharedRights Rights);
@@ -239,7 +239,7 @@ internal static class PortableTypedTemporal
         if (aggregateMedium is not null && aggregateMedia is not null)
             throw new InvalidDataException("Ambiguous aggregate medium admission.");
         var aggregates = (aggregateMedia ?? (aggregateMedium is null ? [] : new[] { aggregateMedium })).Take(129)
-            .Select(m => m with { Creators = m.Creators.Take(16385).ToArray(), Receivers = m.Receivers.Take(16385).ToArray(),
+            .Select(m => m with { Creators = m.Creators.Take(16385).Select(c => c with { Leaves = c.Leaves?.Take(4097).ToArray() }).ToArray(), Receivers = m.Receivers.Take(16385).Select(c => c with { Leaves = c.Leaves?.Take(4097).ToArray() }).ToArray(),
                 Edges = m.Edges.Take(1025).ToArray(), Resources = m.Resources?.Take(1025).ToArray(),
                 Slots = m.Slots?.Take(131073).Select(s => s with { Leaves = s.Leaves?.Take(4097).ToArray() }).ToArray() }).ToArray();
         PortableAggregateTopologyAdmission.Verify(admitted, admittedMedia, roots.Length, grants, aggregates);
@@ -310,10 +310,10 @@ internal static class PortableTypedTemporal
                     }
                     foreach (var creator in aggregate.Creators)
                         coordinator.GrantAggregateCreation(peers[creator.Context], witness, creator.Binder,
-                            creator.Contract, creator.Rights, creator.Limit);
+                            creator.Contract, creator.Rights, creator.Limit, creator.Leaves);
                     foreach (var receiver in aggregate.Receivers)
                         coordinator.GrantAggregateDynamicResolution(peers[receiver.Context], witness, receiver.Binder,
-                            receiver.Contract, receiver.Rights);
+                            receiver.Contract, receiver.Rights, receiver.Leaves);
                     foreach (var edge in aggregate.Edges)
                     {
                         var common = aggregateSlots[edge.Source].Values.Where(s => s.Medium == witness && s.Domain.Binder == edge.From && s.Contract == edge.Contract.Fingerprint)

@@ -81,6 +81,17 @@ internal static class PortableAggregateTopologyAdmission
                 binders[(context, binder)] = medium;
                 domains.Add((context, binder, contract.Fingerprint));
             }
+            void RequireLeaves(PortableAggregateContract contract, IReadOnlyList<PortableTypedAggregateLeafGrant>? policy)
+            {
+                var leaves = policy ?? [];
+                if (leaves.Count > leafGrantsLeft) throw Invalid("Aggregate leaf grant budget.");
+                leafGrantsLeft -= leaves.Count;
+                var seen = new HashSet<int>();
+                foreach (var leaf in leaves)
+                    if ((uint)leaf.Leaf >= (uint)contract.CellCount || !seen.Add(leaf.Leaf) ||
+                        leaf.Rights == 0 || (leaf.Rights & ~(PortableSharedRights.Read | PortableSharedRights.Write)) != 0)
+                        throw Invalid("Invalid aggregate leaf grant.");
+            }
             var resolutions = new HashSet<(int Context, Guid Binder, int Location)>();
             foreach (var g in grants)
             {
@@ -88,24 +99,19 @@ internal static class PortableAggregateTopologyAdmission
                     !slots.Add((g.Context, g.Slot)) || !resolutions.Add((g.Context, g.Binder, g.Location)))
                     throw Invalid("Invalid or duplicate aggregate slot.");
                 Bind(g.Context, g.Binder, resources[g.Location].Contract, g.Rights);
-                var leaves = g.Leaves ?? [];
-                if (leaves.Count > leafGrantsLeft) throw Invalid("Aggregate leaf grant budget.");
-                leafGrantsLeft -= leaves.Count;
-                var seen = new HashSet<int>();
-                foreach (var leaf in leaves)
-                    if ((uint)leaf.Leaf >= (uint)resources[g.Location].Contract.CellCount || !seen.Add(leaf.Leaf) ||
-                        leaf.Rights == 0 || (leaf.Rights & ~(PortableSharedRights.Read | PortableSharedRights.Write)) != 0)
-                        throw Invalid("Invalid aggregate leaf grant.");
+                RequireLeaves(resources[g.Location].Contract, g.Leaves);
             }
             foreach (var g in aggregate.Creators)
             {
                 Bind(g.Context, g.Binder, g.Contract, g.Rights);
+                RequireLeaves(g.Contract, g.Leaves);
                 if (g.Limit is < 1 or > 1024 || !creators.Add((g.Context, g.Binder, g.Contract.Fingerprint)))
                     throw Invalid("Invalid aggregate creation quota or duplicate.");
             }
             foreach (var g in aggregate.Receivers)
             {
                 Bind(g.Context, g.Binder, g.Contract, g.Rights);
+                RequireLeaves(g.Contract, g.Leaves);
                 if (!receivers.Add((g.Context, g.Binder, g.Contract.Fingerprint)))
                     throw Invalid("Duplicate aggregate resolution policy.");
             }
