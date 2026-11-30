@@ -113,7 +113,7 @@ internal sealed class PortableAggregateContract
         return new(root, Convert.ToHexString(hash.GetHashAndReset()));
     }
 
-    private (int Offset, PrimitiveType Primitive) Locate(IReadOnlyList<Step> path)
+    internal (int Offset, PrimitiveType Primitive) Locate(IReadOnlyList<Step> path)
     {
         if (path.Count is < 1 or > MaxDepth) throw Invalid("Invalid aggregate projection extent.");
         Node node = root;

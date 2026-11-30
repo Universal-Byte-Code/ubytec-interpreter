@@ -573,6 +573,7 @@ public sealed partial class PortableTemporalCoordinator
                     ? JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants, c.Visibility })
                     : JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants, c.Primitive }), secret);
             }
+            CaptureAggregateResources(rows);
             foreach (var pair in _creationAuthorities.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder).ThenBy(p => p.Key.Primitive))
                 rows.Add(JsonSerializer.Serialize(new { Creator = pair.Key.Context, pair.Key.Binder, pair.Key.Primitive,
                     Rights = (int)pair.Value.Rights, pair.Value.Remaining }), false);
@@ -625,6 +626,7 @@ public sealed partial class PortableTemporalCoordinator
     {
         _resourceCipher.Dispose();
         _cells.Clear();
+        RetireAggregateResources();
         _retiredCells.Clear();
         _creationAuthorities.Clear();
         _dynamicResolution.Clear();

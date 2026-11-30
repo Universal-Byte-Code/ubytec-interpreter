@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 namespace Ubytec.Language.Portable;
 
 public enum PortableTemporalEffectKind { ClockSample, TimerSample, TimerRegister, TimerExpire, TimerCancel, ContextCreated, ContextTerminated, ContextCancelled, CancelAdmission, Yield, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, MessageSend, MessageReceive, ReceiveCancel, ClockRevokeAdmission, ClockGrantRevoked, SourceActivationEnter, SourceActivationLeave,
-    SourceActivationAbort, ScopeEnter, ScopeLeave, SourceStatement, SourceExpression, SourceFault, ConfidentialRevocation, ConfidentialRevokeAdmission, Declassify, TypedActivationEnter, TypedActivationLeave, TypedActivationAbort, TypedInstruction, TypedCall, TypedFault, MessageReceiveEmpty, MessageReceiveWait, SharedRetire, MessageReceiveInvalidated, SharedCreate }
+    SourceActivationAbort, ScopeEnter, ScopeLeave, SourceStatement, SourceExpression, SourceFault, ConfidentialRevocation, ConfidentialRevokeAdmission, Declassify, TypedActivationEnter, TypedActivationLeave, TypedActivationAbort, TypedInstruction, TypedCall, TypedFault, MessageReceiveEmpty, MessageReceiveWait, SharedRetire, MessageReceiveInvalidated, SharedCreate, AggregateRead, AggregateWrite, AggregateRetire }
 public enum PortableEventDomain { Diagnostic, Semantic }
 public enum PortableEventVisibility { Public, Secret }
 
@@ -25,7 +25,8 @@ public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableT
     PortableSharedEffectData? Shared = null, PortableMessageEffectData? Message = null,
     PortableTypedEventData? Typed = null,
     PortableDesignationMessageEffectData? DesignationMessage = null,
-    Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType? ReferentType = null);
+    Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType? ReferentType = null,
+    PortableAggregateEffectData? Aggregate = null);
 
 public sealed record PortableScalarEventData(ulong Round, PortableScalarBoundaryKind Kind,
     ulong Fuel, PortableInstructionOccurrence? Occurrence, ulong? Result,
