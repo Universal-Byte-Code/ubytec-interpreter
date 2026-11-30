@@ -1243,6 +1243,84 @@ public sealed class PortableSelfHostedTemporalTests
         }
     }
 
+    [Fact]
+    public void NativeTypedFunctionReaderMatchesManagedV23FunctionDirectory()
+    {
+        const string source = """
+            module (name:"native-function-reader",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                func Main() -> t_bool
+                {
+                    capability original loan t_int64
+                    t_int64 n = 12
+                    t_int64 seen = Observe(n<original>)
+                    t_bool before = capability_active(original)
+                    surrender original
+                    return @before && !capability_active(original)
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read);
+        var managed = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        byte[] payload = PortableModuleFormat.Decode(compiled.Image, compiled.Nominal.Trusted)
+            .GetRequiredSection(PortableModuleSectionKind.TypedDesignationExecutable).Payload.ToArray();
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(23).ToArray();
+        Assert.Equal(new byte[] { 255, 240, 14 },
+            PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.CapabilityActive).Encode());
+        nint input = Marshal.AllocHGlobal(payload.Length + 1);
+        nint directory = Marshal.AllocHGlobal(128 * 8);
+        nint functions = Marshal.AllocHGlobal(129 * 8);
+        nint trusted = Marshal.AllocHGlobal(binding.Length);
+        try
+        {
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            var runtime = NativeRuntime.Value;
+            long Run(byte[] candidate, int extent = 128)
+            {
+                Marshal.Copy(candidate, 0, input, candidate.Length);
+                string[] args = [Address(input), candidate.Length.ToString(), Address(directory), "128",
+                    Address(functions), extent.ToString(), Address(trusted), binding.Length.ToString()];
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedReadFunctions"])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Marshal.WriteInt64(functions, 128 * 8, 123456);
+            Assert.Equal(1L, Run(payload));
+            Assert.Equal((long)managed.Functions.Count, Marshal.ReadInt64(functions));
+            Assert.Equal((long)managed.Functions.Sum(f => f.Code.Count), Marshal.ReadInt64(functions, 8));
+            for (int i = 0; i < managed.Functions.Count; i++)
+            {
+                int row = (3 + i * 8) * 8;
+                Assert.Equal((long)managed.Functions[i].ArgumentCount, Marshal.ReadInt64(functions, row));
+                Assert.Equal((long)managed.Functions[i].Bindings.Count, Marshal.ReadInt64(functions, row + 8));
+                Assert.Equal((long)managed.Functions[i].Code.Count, Marshal.ReadInt64(functions, row + 32));
+            }
+            int codeOffset = checked((int)Marshal.ReadInt64(functions, 8 * 8));
+            int bindingOffset = checked((int)Marshal.ReadInt64(functions, 16));
+            byte[] bad = payload.ToArray();
+            bad[codeOffset] = 254;
+            Assert.Equal(0L, Run(bad));
+            bad = payload.ToArray();
+            bad[bindingOffset] ^= 1;
+            Assert.Equal(0L, Run(bad));
+            Assert.Equal(0L, Run(payload[..^1]));
+            Assert.Equal(0L, Run([.. payload, 0]));
+            Assert.Equal(0L, Run(payload, 3));
+            Assert.Equal(1L, Run(payload));
+            Assert.Equal(123456L, Marshal.ReadInt64(functions, 128 * 8));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(trusted); Marshal.FreeHGlobal(functions);
+            Marshal.FreeHGlobal(directory); Marshal.FreeHGlobal(input);
+        }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
