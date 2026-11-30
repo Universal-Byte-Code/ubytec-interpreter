@@ -39,6 +39,36 @@ public class ConfidentialStackStorageTests
     }
 
     [Fact]
+    public void LiveFrameMigrationPreservesStackReturnAndRejectsOldWorkspace()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        var frame = new Frame();
+        var activation = new PortableActivationId(new PortableRuntimeContextId(Guid.NewGuid(), 1), 1);
+        frame.Activation = activation;
+        frame.ScopeStack.Commit(new RuntimeScopeStep(RuntimeScopeChange.Enter, -1),
+            _ => new PortableScopeInstanceId(activation, 1), (_, _) => { }, (_, _) => { });
+        frame.CompleteEntry();
+        var secret = RuntimeCellOperand.Typed(PrimitiveType.Int64, 42, PortableEventVisibility.Secret);
+        frame.AppendStack(secret);
+        var old = frame.OpenWorkspace().Seal(1);
+        using var live = new ConfidentialStackStorage(4, ConfidentialPlaintextMemory.Guarded);
+        using var scratch = new ConfidentialStackStorage(4, ConfidentialPlaintextMemory.Guarded);
+        using var transfer = new ConfidentialStackStorage(1, ConfidentialPlaintextMemory.Guarded);
+        frame.MigrateStackBacking(live, scratch);
+        frame.MigrateTransferBacking(transfer);
+        Assert.Empty(frame.Stack);
+        Assert.Equal(secret, live[0]);
+        Assert.Throws<InvalidOperationException>(() => frame.CommitWorkspace(old));
+        var workspace = frame.OpenWorkspace();
+        Assert.Equal(secret, workspace.Stack[0]);
+        frame.CommitWorkspace(workspace.Seal(1));
+        frame.RequestReturn(secret);
+        Assert.Equal(secret, frame.Returned);
+        Assert.Equal(secret, transfer[0]);
+        Assert.Equal(activation, frame.Activation);
+    }
+
+    [Fact]
     public void ScalarLabelsSurviveNativeCopiesArithmeticAndConversions()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;

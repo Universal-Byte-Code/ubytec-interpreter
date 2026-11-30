@@ -77,8 +77,11 @@ public static class PortableTemporalScalarReference
         ConfidentialLexicalStorage? ResidentLexical = null,
         ConfidentialTypeStorage? ResidentTypes = null,
         ConfidentialInstructionStorage<WireOperands>? ResidentInstructions = null);
-    private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan, arguments, borrowArguments: plan.ResidentCode is not null)
+    private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments,
+        ConfidentialPlaintextMemory memory) : RuntimeFrame<Plan, Operand>(plan, arguments,
+            borrowArguments: memory != ConfidentialPlaintextMemory.Managed)
     {
+        internal ConfidentialPlaintextMemory StorageMemory { get; private set; } = memory;
         internal PortableLoadedInstanceId? ResidentInstance;
         internal BindingBank? Bindings;
         internal ConfidentialBindingStorage? NativeBindings;
@@ -98,12 +101,12 @@ public static class PortableTemporalScalarReference
         internal RuntimeCall<Plan, Operand> PrepareCall(Plan target, IList<Operand> stack)
         {
             int arity = target.Runtime.ArgumentCount;
-            if (Plan.ResidentCode is not { } resident)
+            if (StorageMemory == ConfidentialPlaintextMemory.Managed)
                 return RuntimeCall<Plan, Operand>.FromStack(target, stack, arity);
             if (stack is not ConfidentialStackStorage native || arity < 0 || arity > native.Count)
                 throw new InvalidOperationException("Invalid guarded call arguments.");
             if (preparedTransfer is not null) throw new InvalidOperationException("Transfer already prepared.");
-            var buffer = preparedTransfer = new ConfidentialStackStorage(Math.Max(1, arity), resident.Memory);
+            var buffer = preparedTransfer = new ConfidentialStackStorage(Math.Max(1, arity), StorageMemory);
             buffer.CopyRangeFrom(native, native.Count - arity, arity);
             for (int i = 0; i < arity; i++) native.RemoveAt(native.Count - 1);
             return RuntimeCall<Plan, Operand>.BorrowPreparedArguments(target, buffer);
@@ -111,9 +114,10 @@ public static class PortableTemporalScalarReference
 
         internal Func<Operand?> PrepareGuardedReturn(RuntimeCellValue result)
         {
-            var resident = Plan.ResidentCode ?? throw new InvalidOperationException("Guarded return requires resident code.");
+            if (StorageMemory == ConfidentialPlaintextMemory.Managed)
+                throw new InvalidOperationException("Guarded return requires protected storage.");
             if (preparedTransfer is not null) throw new InvalidOperationException("Transfer already prepared.");
-            var buffer = preparedTransfer = new ConfidentialStackStorage(1, resident.Memory);
+            var buffer = preparedTransfer = new ConfidentialStackStorage(1, StorageMemory);
             buffer.AppendScalar(result);
             // Only the commit path materializes the common continuation operand.
             return () => buffer[0];
@@ -121,8 +125,8 @@ public static class PortableTemporalScalarReference
 
         internal void ProtectPendingTransfer()
         {
-            if (Plan.ResidentCode is not { } resident) return;
-            nativeTransfer = new ConfidentialStackStorage(Math.Max(1, Plan.Runtime.ArgumentCount), resident.Memory);
+            if (StorageMemory == ConfidentialPlaintextMemory.Managed) return;
+            nativeTransfer = new ConfidentialStackStorage(Math.Max(1, Plan.Runtime.ArgumentCount), StorageMemory);
             AttachTransferBacking(nativeTransfer);
         }
         internal uint?[] Slots = new uint?[plan.CallableSlots];
@@ -168,18 +172,36 @@ public static class PortableTemporalScalarReference
         {
             if (Activation is null || Bindings is not null)
                 throw new InvalidOperationException("Invalid binding admission.");
-            if (Plan.ResidentCode is { } resident)
+            if (StorageMemory != ConfidentialPlaintextMemory.Managed)
             {
-                if (Plan.Runtime.Bindings.Count != 0)
-                {
-                    NativeBindings = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Count, resident.Memory);
-                    nativeOverlay = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Count, resident.Memory);
-                }
-                NativeStack = new ConfidentialStackStorage(maxStackCells, resident.Memory);
-                nativeStackScratch = new ConfidentialStackStorage(maxStackCells, resident.Memory);
-                AttachStackBacking(NativeStack, nativeStackScratch);
+                AllocateStateStorage(maxStackCells);
+                AttachStackBacking(NativeStack!, nativeStackScratch);
             }
             Bindings = new BindingBank(NativeBindings);
+        }
+
+        private void AllocateStateStorage(int maxStackCells)
+        {
+            if (Plan.Runtime.Bindings.Count != 0)
+            {
+                NativeBindings = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Count, StorageMemory);
+                nativeOverlay = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Count, StorageMemory);
+            }
+            NativeStack = new ConfidentialStackStorage(maxStackCells, StorageMemory);
+            nativeStackScratch = new ConfidentialStackStorage(maxStackCells, StorageMemory);
+        }
+
+        internal void PromoteStorage(ConfidentialPlaintextMemory mode, int maxStackCells)
+        {
+            if (StorageMemory != ConfidentialPlaintextMemory.Managed ||
+                mode == ConfidentialPlaintextMemory.Managed) return;
+            StorageMemory = mode;
+            nativeTransfer = new ConfidentialStackStorage(Math.Max(1, Plan.Runtime.ArgumentCount), mode);
+            MigrateTransferBacking(nativeTransfer);
+            if (Bindings is null) return; // pending activation; Enter allocates the rest
+            AllocateStateStorage(maxStackCells);
+            MigrateStackBacking(NativeStack!, nativeStackScratch!);
+            if (NativeBindings is not null) Bindings.MigrateBacking(NativeBindings);
         }
 
         // At most one worker prepares a given context at a time. A reprepare
@@ -221,6 +243,7 @@ public static class PortableTemporalScalarReference
     private sealed class State
     {
         internal PortableEventVisibility Visibility;
+        internal ConfidentialPlaintextMemory GuardMemory;
         internal readonly RuntimeExecutionContext<Frame, Operand> Execution = new();
         internal RuntimeActivations<Frame> Frames => Execution.Frames;
         internal State(Frame root, int ordinal)
@@ -795,10 +818,13 @@ public static class PortableTemporalScalarReference
         // Prepare uses directory signatures and immutable call permissions.
         var residents = new Dictionary<uint, (Plan Plan, PortableLoadedInstanceId Instance, int Count)>();
         var nativeFrames = new HashSet<Frame>();
-        Frame NewFrame(Plan plan, IReadOnlyList<Operand> arguments, PortableLoadedInstanceId? instance = null)
+        Frame NewFrame(Plan plan, IReadOnlyList<Operand> arguments, PortableLoadedInstanceId? instance = null,
+            ConfidentialPlaintextMemory inherited = ConfidentialPlaintextMemory.Managed)
         {
-            var frame = new Frame(plan, arguments) { ResidentInstance = instance };
-            if (plan.ResidentCode is not null)
+            var mode = (ConfidentialPlaintextMemory)Math.Max((int)inherited,
+                (int)(plan.ResidentCode?.Memory ?? ConfidentialPlaintextMemory.Managed));
+            var frame = new Frame(plan, arguments, mode) { ResidentInstance = instance };
+            if (mode != ConfidentialPlaintextMemory.Managed)
             {
                 // Track before the frame becomes visible or acquires native
                 // argument storage; failed admission shares session cleanup.
@@ -807,15 +833,16 @@ public static class PortableTemporalScalarReference
             }
             return frame;
         }
-        Frame CreateFrame(uint index, IReadOnlyList<Operand> arguments)
+        Frame CreateFrame(uint index, IReadOnlyList<Operand> arguments,
+            ConfidentialPlaintextMemory inherited = ConfidentialPlaintextMemory.Managed)
         {
-            if (lazySlots?.Contains(index) != true) return NewFrame(plans[index], arguments);
+            if (lazySlots?.Contains(index) != true) return NewFrame(plans[index], arguments, inherited: inherited);
             if (revocations?.BlocksActivation(index, coordinator.Round, residents.ContainsKey(index)) == true)
                 throw new System.Security.Cryptography.CryptographicException("Confidential admission revoked.");
             if (residents.TryGetValue(index, out var live))
             {
                 residents[index] = (live.Plan, live.Instance, checked(live.Count + 1));
-                return NewFrame(live.Plan, arguments, live.Instance);
+                return NewFrame(live.Plan, arguments, live.Instance, inherited);
             }
             var opened = openResident!(index);
             using var bodyOwner = opened.Image;
@@ -846,7 +873,7 @@ public static class PortableTemporalScalarReference
                 var instance = identity.RegisterVerified(bodyEvidence, opened.Memory);
                 residents.Add(index, (plan, instance, 1));
                 transferred = true;
-                return NewFrame(plan, arguments, instance);
+                return NewFrame(plan, arguments, instance, inherited);
             }
             finally
             {
@@ -906,6 +933,24 @@ public static class PortableTemporalScalarReference
                 ForgetPlan(live.Plan);
             }
         }
+        void PromoteContext(State state)
+        {
+            // A guarded residence establishes a context storage floor. Keep
+            // the explicit Managed-only policy as an alternative. New frames
+            // inherit the strongest observed mode; existing guarded frames
+            // are not remapped merely to strengthen page locking.
+            foreach (var frame in state.Frames.LiveFrames)
+                state.GuardMemory = (ConfidentialPlaintextMemory)Math.Max((int)state.GuardMemory,
+                    (int)frame.StorageMemory);
+            if (state.GuardMemory == ConfidentialPlaintextMemory.Managed) return;
+            foreach (var frame in state.Frames.LiveFrames)
+            {
+                if (frame.StorageMemory != ConfidentialPlaintextMemory.Managed) continue;
+                nativeFrames.Add(frame);
+                frame.PromoteStorage(state.GuardMemory, maxStackCells);
+            }
+        }
+
         bool Allows(State state, uint caller, uint ordinal, uint target) =>
             (allowCall?.Invoke(caller, ordinal, target) ?? true) &&
             (allowContextCall?.Invoke(state.Ordinal, caller, ordinal, target) ?? true) &&
@@ -1008,7 +1053,7 @@ public static class PortableTemporalScalarReference
                         if (next.Decision.Kind == RuntimeTurnKind.ScopeTransfer)
                             frame.Reenter = boundary.Reenter;
                     },
-                    call => CreateFrame(call.Target.Runtime.FunctionIndex, call.Arguments),
+                    call => CreateFrame(call.Target.Runtime.FunctionIndex, call.Arguments, state.GuardMemory),
                     (caller, result) =>
                     {
                         if (result is not null) caller.AppendStack(new Operand.Value(RuntimeCellOperand.Scalar(result).Classify(state.Visibility)));
@@ -1021,6 +1066,7 @@ public static class PortableTemporalScalarReference
                     () => throw new InvalidOperationException("Wire faults publish at the trap boundary."),
                     () => coordinator.TerminateScalar(key, visibility), admittedResult: () => admittedResult);
                 preparedFrame?.ReleasePreparedTransfer();
+                PromoteContext(state);
                 var published = coordinator.Events[^1];
                 // Return retirement may already have erased the source buffer.
                 // Use the authorized scalar projection made before retirement.

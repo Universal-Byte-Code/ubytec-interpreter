@@ -8,6 +8,33 @@ namespace Ubytec.Tests;
 public class ConfidentialBindingStorageTests
 {
     [Fact]
+    public void ManagedBindingMigrationPreservesIdentityAndInvalidatesOldOverlay()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        using var backing = new ConfidentialBindingStorage(2, ConfidentialPlaintextMemory.Guarded);
+        var bank = new RuntimeBindingBank<PortableScopedBindingInstanceId, PrimitiveType, RuntimeCellValue>();
+        var activation = new PortableActivationId(new PortableRuntimeContextId(Guid.NewGuid(), 1), 1);
+        var scope = new PortableScopeInstanceId(activation, 1);
+        var initialized = new PortableScopedBindingInstanceId(scope, 0);
+        var empty = new PortableScopedBindingInstanceId(scope, 1);
+        Assert.True(bank.TryDeclare(initialized, PrimitiveType.Int64));
+        Assert.True(bank.TryDeclare(empty, PrimitiveType.Int64));
+        var secret = new RuntimeCellValue(PrimitiveType.Int64, 42, PortableEventVisibility.Secret);
+        bank.Set(initialized, secret);
+        var stale = bank.BeginUpdate();
+        stale.Set(initialized, new(PrimitiveType.Int64, 7));
+        bank.MigrateBacking(backing);
+        Assert.Throws<InvalidOperationException>(() => stale.Commit(bank));
+        stale.Discard();
+        Assert.True(bank.Get(initialized).Slot.TryRead(out var actual));
+        Assert.Equal(secret, actual);
+        Assert.Equal(secret, backing.Read(initialized, PrimitiveType.Int64));
+        Assert.False(bank.Get(empty).Slot.Initialized);
+        Assert.True(bank.Remove(initialized));
+        Assert.Equal(default, backing.Read(initialized, PrimitiveType.Int64).Bits);
+    }
+
+    [Fact]
     public void GuardedBindingLabelSurvivesSpeculationCommitAndErasure()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;

@@ -60,18 +60,43 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
 {
     private readonly Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>> cells = new();
     private ulong version;
+    private IRuntimeBindingBacking<TIdentity, TContent, TValue>? storage = backing;
 
-    // A scratch backing is exclusive to one outstanding update; the adapter
+    // A scratch storage is exclusive to one outstanding update; the adapter
     // owns its lifetime and must discard an earlier update before reusing it.
     internal Update BeginUpdate(IRuntimeBindingBacking<TIdentity, TContent, TValue>? scratch = null)
     {
-        if (scratch is not null && ReferenceEquals(backing, scratch))
+        if (scratch is not null && ReferenceEquals(storage, scratch))
             throw new InvalidOperationException("Binding overlay cannot alias committed storage.");
         return new(this, scratch);
     }
 
+    // The serial owner has consumed the last overlay. No identity or
+    // declaration changes; the version invalidates outstanding updates.
+    internal void MigrateBacking(IRuntimeBindingBacking<TIdentity, TContent, TValue> destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        if (storage is not null) throw new InvalidOperationException("Binding bank already backed.");
+        ulong next = checked(version + 1);
+        foreach (var pair in cells)
+            if (pair.Value.Slot.TryRead(out var value))
+                destination.Validate(pair.Key, pair.Value.Content, value);
+        foreach (var pair in cells)
+            if (pair.Value.Slot.TryRead(out var value))
+                destination.Write(pair.Key, pair.Value.Content, value);
+        foreach (var key in cells.Keys.ToArray())
+        {
+            var cell = cells[key];
+            if (!cell.Slot.Initialized) continue;
+            cell.Slot.MarkExternallyInitialized();
+            cells[key] = cell;
+        }
+        storage = destination;
+        version = next;
+    }
+
     private void ValidateBacking(TIdentity identity, TContent content, TValue value) =>
-        backing?.Validate(identity, content, value);
+        storage?.Validate(identity, content, value);
 
     internal bool TryDeclare(TIdentity identity, TContent content, bool readOnly = false)
     {
@@ -85,8 +110,8 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
     internal bool TryGet(TIdentity identity, out RuntimeBindingCell<TContent, TValue> cell)
     {
         if (!cells.TryGetValue(identity, out cell)) return false;
-        if (backing is not null && cell.Slot.Initialized)
-            cell.Slot.Set(backing.Read(identity, cell.Content));
+        if (storage is not null && cell.Slot.Initialized)
+            cell.Slot.Set(storage.Read(identity, cell.Content));
         return true;
     }
 
@@ -96,9 +121,9 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
 
     private void Publish(TIdentity identity, RuntimeBindingCell<TContent, TValue> cell)
     {
-        if (backing is not null && cell.Slot.TryRead(out var value))
+        if (storage is not null && cell.Slot.TryRead(out var value))
         {
-            backing.Write(identity, cell.Content, value);
+            storage.Write(identity, cell.Content, value);
             cell.Slot.MarkExternallyInitialized();
         }
         cells[identity] = cell;
@@ -109,7 +134,7 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
         if (!cells.TryGetValue(identity, out var cell))
             throw new InvalidOperationException("Binding storage is not declared.");
         cell.Slot.Set(value);
-        backing?.Validate(identity, cell.Content, value);
+        storage?.Validate(identity, cell.Content, value);
         ulong next = checked(version + 1);
         Publish(identity, cell);
         version = next;
@@ -119,7 +144,7 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
     {
         if (!cells.ContainsKey(identity)) return false;
         ulong next = checked(version + 1);
-        backing?.Erase(identity);
+        storage?.Erase(identity);
         cells.Remove(identity);
         version = next;
         return true;
@@ -174,7 +199,7 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
             {
                 scratch.Validate(identity, cell.Content, value);
                 // Reserve metadata before writing so Discard can erase a slot
-                // even if its backing write fails and the session aborts.
+                // even if its storage write fails and the session aborts.
                 cell.Slot.MarkExternallyInitialized();
                 changed[identity] = cell;
                 scratch.Write(identity, cell.Content, value);

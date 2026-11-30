@@ -35,6 +35,23 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
         stackScratch = scratch;
     }
 
+    // Only after the admitted proposal has been consumed and workers joined.
+    // Preserve PC, activation, lexical ownership and suspended continuation.
+    internal void MigrateStackBacking(IRuntimeStackBacking<TOperand> backing,
+        IRuntimeStackBacking<TOperand> scratch)
+    {
+        if (stackBacking is not null || backing.Count != 0 || scratch.Count != 0 ||
+            ReferenceEquals(backing, scratch) || ReferenceEquals(backing, transferBacking) ||
+            ReferenceEquals(scratch, transferBacking))
+            throw new InvalidOperationException("Migration requires independent empty storage.");
+        ulong generation = checked(workspaceGeneration + 1);
+        backing.Replace(Stack);
+        Stack.Clear();
+        stackBacking = backing;
+        stackScratch = scratch;
+        workspaceGeneration = generation;
+    }
+
     internal void ReserveStack(int count, int limit)
     {
         if (count < 0 || count > limit - (stackBacking?.Count ?? Stack.Count))
@@ -74,6 +91,23 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
         Arguments = readOnly;
     }
 
+    internal void MigrateTransferBacking(IRuntimeStackBacking<TOperand> backing)
+    {
+        if (transferBacking is not null || backing.Count != 0 ||
+            ReferenceEquals(backing, stackBacking) || ReferenceEquals(backing, stackScratch) ||
+            backing is not IReadOnlyList<TOperand> readOnly)
+            throw new InvalidOperationException("Migration requires independent empty transfer storage.");
+        if (Arguments is { } args)
+        {
+            if (args is IRuntimeStackBacking<TOperand> native) backing.CopyFrom(native);
+            else backing.Replace(args);
+            Arguments = readOnly;
+        }
+        else if (Returning && returned is { } result) backing.Append(result);
+        returned = null;
+        transferBacking = backing;
+    }
+
     internal void CompleteEntry()
     {
         if (Activation is null || Arguments is null || ScopeStack.Count == 0)
@@ -91,8 +125,10 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
     internal RuntimeInstructionWorkspace<TOperand> OpenWorkspace()
     {
         RequireExecutable();
-        if (stackScratch is null) return new(stackBacking?.Snapshot() ?? Stack, this, Pc);
         ulong generation = checked(++workspaceGeneration);
+        if (stackScratch is null)
+            return new(new List<TOperand>(stackBacking?.Snapshot() ?? Stack), this, Pc,
+                () => workspaceGeneration == generation);
         stackScratch.Clear();
         stackScratch.CopyFrom(stackBacking!);
         return new(stackScratch, this, Pc, () => workspaceGeneration == generation);
@@ -102,16 +138,20 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
     // borrowed native workspaces before erasing them; live state is unchanged.
     internal void DiscardWorkspace()
     {
-        if (stackScratch is null) return;
         workspaceGeneration = checked(workspaceGeneration + 1);
-        stackScratch.Clear();
+        stackScratch?.Clear();
     }
 
     internal void CommitWorkspace(RuntimePreparedFrame<TOperand> prepared)
     {
         RequireExecutable();
         var values = prepared.Take(this, Pc);
-        if (stackBacking is null) Stack = (List<TOperand>)values;
+        if (stackBacking is null)
+        {
+            Stack.Clear();
+            Stack = (List<TOperand>)values;
+            workspaceGeneration = checked(workspaceGeneration + 1);
+        }
         else if (ReferenceEquals(values, stackScratch))
         {
             stackBacking.CopyFrom(stackScratch!);
