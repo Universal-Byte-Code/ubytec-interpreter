@@ -611,6 +611,20 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Throws<InvalidDataException>(() => compiled.Ownership.Admit(altered.Image));
         Assert.Throws<InvalidDataException>(() => PortableNominalAccessVerifier.Verify(
             altered.Image, compiled.Nominal, compiled.Ownership));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunOwnedModule(
+            altered.Image, compiled.Nominal, compiled.Ownership));
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.RunOwnedModule(
+            altered.Image, compiled.Nominal, compiled.Ownership));
+        Assert.Equal(12L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership, contexts: 2);
+        using var snapshot = temporal.Snapshot;
+        Assert.All(temporal.Results, result =>
+        {
+            Assert.Null(result.Fault);
+            Assert.Equal(12L, result.Value!.Value.Bits);
+        });
         var corrupt = compiled.Image.ToArray();
         corrupt[^1] ^= 1;
         Assert.Throws<InvalidDataException>(() => compiled.Ownership.Admit(corrupt));
@@ -636,5 +650,42 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Contains((outerOwner, "Flag"), root.ConstructionMembers());
         Assert.Contains((innerOwner, "Number"), root.ConstructionMembers());
         Assert.Equal(3, root.ConstructionMembers().Count);
+    }
+
+    [Fact]
+    public void WholeContentStoreIsAdmittedFromVerifiedDestinationType()
+    {
+        const string source = """
+            module (name:"whole-content",version:"1",author:"Ubytec")
+            {
+                struct Inner
+                {
+                    public field t_int64 Value
+                }
+                struct Outer
+                {
+                    internal field t_Inner Left
+                    public field t_Inner Right
+                }
+                func Main() -> t_int64
+                {
+                    t_Outer p = new Outer(new Inner(12), new Inner(42))
+                    t_Outer q = new Outer(new Inner(73), new Inner(21))
+                    @p = @q
+                    p.Left = new Inner(99)
+                    return @p.Left.Value + @p.Right.Value
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin");
+        var admitted = PortableNominalAccessVerifier.Admit(compiled.Image, compiled.Nominal, compiled.Ownership);
+        Assert.Contains(admitted.Functions.SelectMany(f => f.Code), i =>
+            i.Operation is PortableTypedOperation.Store or PortableTypedOperation.StoreResult);
+        Assert.Equal(120L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(120L, temporal.Results[0].Value!.Value.Bits);
     }
 }

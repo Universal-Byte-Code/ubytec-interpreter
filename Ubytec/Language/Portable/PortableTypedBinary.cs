@@ -53,6 +53,15 @@ internal static class PortableTypedBinary
         return PortableTypedReference.Run(plan.Functions, plan.Entry, fuel);
     }
 
+    internal static PortableTypedExecutionResult RunOwnedModule(ReadOnlySpan<byte> image,
+        PortableSourceNominalContracts nominal, PortableNominalCodeOwnership ownership, int fuel = 100_000)
+    {
+        var plan = PortableNominalAccessVerifier.Admit(image, nominal, ownership);
+        if (plan.Entry == NoEntry)
+            throw new InvalidDataException("Owned nominal library has no execution entry.");
+        return PortableTypedReference.Run(plan.Functions, plan.Entry, fuel);
+    }
+
     private static void Verify(PortableTypedBinaryPlan plan)
     {
         if (plan.Entry != NoEntry &&

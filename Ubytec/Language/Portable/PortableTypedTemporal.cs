@@ -74,6 +74,21 @@ internal static class PortableTypedTemporal
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes);
     }
 
+    internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
+        ReadOnlySpan<byte> image, PortableSourceNominalContracts nominal, PortableNominalCodeOwnership ownership,
+        int contexts = 1, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false)
+    {
+        if (contexts is < 1 or > 128)
+            throw new InvalidDataException("Invalid owned nominal context count.");
+        var plan = PortableNominalAccessVerifier.Admit(image, nominal, ownership);
+        if (plan.Entry == PortableTypedBinary.NoEntry)
+            throw new InvalidDataException("Owned nominal library has no execution entry.");
+        // Only the verified entry may be activated; arbitrary method
+        // indices must not become independent execution roots.
+        return Run(plan.Functions, Enumerable.Repeat(plan.Entry, contexts).ToArray(),
+            fuel, maxDepth, maxStack, parallel, trustedAggregates: nominal.Trusted);
+    }
+
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(
         ReadOnlySpan<byte> image, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096,
         bool parallel = false, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
