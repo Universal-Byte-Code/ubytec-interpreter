@@ -1620,4 +1620,58 @@ public sealed class PortableSourceNominalContractsTests
                 ? PortableLoanAccess.Read | PortableLoanAccess.Write : PortableLoanAccess.Read,
             authorizeDelegation: _ => true));
     }
+
+    [Fact]
+    public void MultipleSourceDelegationsShareOneCallAndAllRequireApproval()
+    {
+        const string source = """
+            module (name:"multiple-delegations",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                func Child(t_int64& target) -> t_int64
+                {
+                    capability a loan t_int64
+                    capability b loan t_int64
+                    t_int64 first = Observe((@target)<a>)
+                    return @first + Observe((@target)<b>)
+                }
+                func Parent(t_int64& target) -> t_int64
+                {
+                    capability x loan t_int64
+                    capability y loan t_int64
+                    t_int64 first = Observe((@target)<x>)
+                    t_int64 second = Observe((@target)<y>)
+                    return @first + @second + Child(@target)<a=x,b=y>
+                }
+                func Main() -> t_int64
+                {
+                    t_int64 n = 12
+                    return Parent(n)
+                }
+            }
+            """;
+        var edges = new List<PortableNominalCapabilityDelegation>();
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read,
+            authorizeDelegation: edge => { edges.Add(edge); return true; });
+        Assert.Equal(2, edges.Count);
+        Assert.Equal((edges[0].Caller, edges[0].Pc, edges[0].Callee),
+            (edges[1].Caller, edges[1].Pc, edges[1].Callee));
+        Assert.Equal(new[] { "a", "b" }, edges.Select(edge => edge.ChildName).ToArray());
+        Assert.Equal(48L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(48L, temporal.Results[0].Value!.Value.Bits);
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read,
+            authorizeDelegation: edge => edge.ChildName == "a"));
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominalOwned(source.Replace("<a=x,b=y>", "<a=x,a=y>"), "origin",
+                authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true));
+    }
 }

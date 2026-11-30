@@ -134,13 +134,23 @@ internal static class ScalarExpressions
             parts[cursor + 1].End == parts[cursor + 2].Start;
 
         // Named binding is distinct from applying a capability to a designation.
-        // The entire suffix is contiguous: destination=source.
-        bool HasDelegationSuffix() =>
-            cursor > 0 && cursor + 4 < parts.Count &&
-            parts[cursor].Text == "<" && AuthorityName(parts[cursor + 1].Text) &&
-            parts[cursor + 2].Text == "=" && AuthorityName(parts[cursor + 3].Text) &&
-            parts[cursor + 4].Text == ">" &&
-            Enumerable.Range(cursor - 1, 5).All(i => parts[i].End == parts[i + 1].Start);
+        // Recognize a contiguous named binding list without consuming any
+        // tokens. Commas here are not ordinary call argument separators.
+        bool HasDelegationSuffix()
+        {
+            if (cursor == 0 || Peek() != "<" || parts[cursor - 1].End != parts[cursor].Start)
+                return false;
+            for (int i = cursor + 1; i + 3 < parts.Count; i += 4)
+            {
+                if (!AuthorityName(parts[i].Text) || parts[i + 1].Text != "=" ||
+                    !AuthorityName(parts[i + 2].Text) ||
+                    !Enumerable.Range(i - 1, 4).All(j => parts[j].End == parts[j + 1].Start))
+                    return false;
+                if (parts[i + 3].Text == ">") return true;
+                if (parts[i + 3].Text != ",") return false;
+            }
+            return false;
+        }
 
         ScalarExpressionFragment[] ReadArguments(string name, int depth)
         {
@@ -258,11 +268,15 @@ internal static class ScalarExpressions
                 if (minimum <= 10 && left.Operator == "call" && HasDelegationSuffix())
                 {
                     cursor++;
-                    var destination = ReadAuthority();
-                    cursor++; // =
-                    var sourceAuthority = ReadAuthority();
-                    cursor++; // >
-                    left = Node("delegate-call", null, start, left, destination, sourceAuthority);
+                    var operands = new List<ScalarExpressionFragment> { left };
+                    do
+                    {
+                        operands.Add(ReadAuthority()); // destination
+                        cursor++; // =
+                        operands.Add(ReadAuthority()); // source
+                    }
+                    while (parts[cursor++].Text == ",");
+                    left = Node("delegate-call", null, start, [.. operands]);
                     continue;
                 }
                 if (minimum <= 10 &&

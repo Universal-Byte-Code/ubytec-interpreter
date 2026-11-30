@@ -88,4 +88,18 @@ public class AuthorityExpressionSyntaxTests
         Assert.Equal("original", delegation.Operands[2].Value);
         Assert.All(delegation.Operands.Skip(1), n => Assert.Equal("authority", n.Operator));
     }
+
+    [Fact]
+    public void MultipleDelegationsDoNotSplitTheEnclosingArgumentList()
+    {
+        var node = Parse("Outer(Child(@target)<a=x,b=y>,2)");
+        Assert.Equal("call", node.Operator);
+        Assert.Equal(2, node.Operands.Length);
+        var delegation = node.Operands[0];
+        Assert.Equal("delegate-call", delegation.Operator);
+        Assert.Equal(5, delegation.Operands.Length);
+        Assert.Equal(new[] { "a", "x", "b", "y" },
+            delegation.Operands.Skip(1).Select(n => n.Value).ToArray());
+        Assert.All(delegation.Operands.Skip(1), n => Assert.Equal("authority", n.Operator));
+    }
 }

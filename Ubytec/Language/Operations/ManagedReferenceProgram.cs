@@ -516,19 +516,28 @@ internal sealed partial class ManagedReferenceProgram
         return subject;
     }
 
-    private (Plan Target, string ParentName, string ChildName) DelegatedCall(Plan plan, ScalarExpressionFragment node)
+    private (Plan Target, IReadOnlyList<(string ParentName, string ChildName)> Bindings) DelegatedCall(
+        Plan plan, ScalarExpressionFragment node)
     {
-        if (nominal is null || node.Operands.Length != 3 ||
-            node.Operands[0] is not { Operator: "call", Value: { } function } ||
-            node.Operands[1] is not { Operator: "authority", Value: { } childName, Operands.Length: 0 } ||
-            node.Operands[2] is not { Operator: "authority", Value: { } parentName, Operands.Length: 0 })
-            throw Invalid("Delegation requires an owned nominal call and two named capability slots.");
+        if (nominal is null || node.Operands.Length < 3 || node.Operands.Length % 2 == 0 ||
+            node.Operands[0] is not { Operator: "call", Value: { } function })
+            throw Invalid("Delegation requires an owned nominal call and named capability bindings.");
         var target = Find(function);
-        if (!plan.Capabilities.TryGetValue(parentName, out var parent) ||
-            !target.Capabilities.TryGetValue(childName, out var child) ||
-            parent.Kind != PortableNominalCapabilityKind.Loan || parent != child)
-            throw Invalid("Delegation requires matching explicitly declared loan capabilities.");
-        return (target, parentName, childName);
+        var bindings = new List<(string ParentName, string ChildName)>();
+        var destinations = new HashSet<string>(StringComparer.Ordinal);
+        for (int i = 1; i < node.Operands.Length; i += 2)
+        {
+            if (node.Operands[i] is not { Operator: "authority", Value: { } childName, Operands.Length: 0 } ||
+                node.Operands[i + 1] is not { Operator: "authority", Value: { } parentName, Operands.Length: 0 } ||
+                !plan.Capabilities.TryGetValue(parentName, out var parent) ||
+                !target.Capabilities.TryGetValue(childName, out var child) ||
+                parent.Kind != PortableNominalCapabilityKind.Loan || parent != child)
+                throw Invalid("Delegation requires matching explicitly declared loan capabilities.");
+            if (!destinations.Add(childName))
+                throw Invalid("Duplicate delegated destination capability.");
+            bindings.Add((parentName, childName));
+        }
+        return (target, bindings.AsReadOnly());
     }
 
     private EntityExpressionTypes Types(Plan plan, int pc) => new(

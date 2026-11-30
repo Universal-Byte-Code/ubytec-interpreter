@@ -238,12 +238,17 @@ internal sealed partial class ManagedReferenceProgram
         {
             if (node.Operator == "delegate-call")
             {
-                if (delegationRequests is null || delegationRequests.Count >= PortableTypedFlow.MaxInstructions)
+                if (delegationRequests is null)
                     throw Invalid("Delegation requires explicit host admission.");
                 var edge = DelegatedCall(plan, node);
+                if (edge.Bindings.Count > PortableTypedFlow.MaxInstructions - delegationRequests.Count)
+                    throw Invalid("Source capability delegation limit.");
                 int site = EmitCall(edge.Target, CallArguments(node.Operands[0].Operands));
-                delegationRequests.Add(new(checked((int)plan.Runtime.FunctionIndex), site,
-                    edge.ParentName, checked((int)edge.Target.Runtime.FunctionIndex), edge.ChildName));
+                // All bindings share one verified call occurrence; evaluate
+                // the ordinary arguments once, irrespective of binding count.
+                foreach (var binding in edge.Bindings)
+                    delegationRequests.Add(new(checked((int)plan.Runtime.FunctionIndex), site,
+                        binding.ParentName, checked((int)edge.Target.Runtime.FunctionIndex), binding.ChildName));
                 return;
             }
             if (node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply")
