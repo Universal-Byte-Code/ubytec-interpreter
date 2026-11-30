@@ -216,7 +216,7 @@ public sealed class TypedSourceLoweringTests
     }
 
     [Fact]
-    public void NewlyDerivedComponentCannotEscapeThroughWholeParentReturnSummary()
+    public void NewlyDerivedComponentHasSeparateVerifiedReturnOrigin()
     {
         var program = Compile("[t_int64:2] x = pack(12, 42)\nreturn @SelectLeaf(x)",
             """
@@ -225,7 +225,12 @@ public sealed class TypedSourceLoweringTests
                 return (@target)[1]
             }
             """);
-        Assert.Throws<InvalidDataException>(() => program.LowerTyped());
+        var functions = program.LowerTyped();
+        var summary = Assert.Single(PortableDesignationProvenance.InferModule(functions)
+            .Where(s => s.DerivedReturns.Count != 0));
+        Assert.Empty(summary.ReturnArguments);
+        Assert.Equal(0, Assert.Single(summary.DerivedReturns));
+        Assert.Equal(42L, program.RunTyped().Value!.Value.Bits);
         Assert.Throws<SyntaxException>(() => Compile("[t_int64:2] x = pack(12, 42)\nreturn @x[2]"));
     }
 

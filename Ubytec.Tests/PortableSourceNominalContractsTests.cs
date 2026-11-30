@@ -1141,4 +1141,57 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Null(temporal.Results[0].Fault);
         Assert.Equal(1273L, temporal.Results[0].Value!.Value.Bits);
     }
+
+    [Fact]
+    public void HeterogeneousMemberSelectionFiltersByExactScalarOrNominalContentType()
+    {
+        const string source = """
+            module (name:"typed-member",version:"1",author:"Ubytec")
+            {
+                struct Inner
+                {
+                    field t_int64 Value
+                }
+                struct Other
+                {
+                    field t_int64 Value
+                }
+                struct Outer
+                {
+                    field t_int64 Number
+                    field t_bool Flag
+                    field t_Inner Left
+                    field t_Other Right
+                }
+                func Main() -> t_int64
+                {
+                    t_Outer p = new Outer(12, true, new Inner(42), new Other(99))
+                    t_int64 i = 2
+                    t_Inner& sub = member(p, @i, t_Inner)
+                    (@sub).Value = 73
+                    t_int64& number = member(p, 0, t_int64)
+                    @number = 21
+                    return @p.Number * 100 + @p.Left.Value
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin");
+        Assert.Equal(2173L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(2173L, temporal.Results[0].Value!.Value.Bits);
+        foreach (var ordinal in new[] { "0", "1", "3", "4", "-1" })
+        {
+            var invalid = PortableTypedSourceContracts.CompileNominalOwned(
+                source.Replace("t_int64 i = 2", "t_int64 i = " + ordinal), "origin");
+            Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunOwnedModule(invalid.Image,
+                invalid.Nominal, invalid.Ownership));
+        }
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominalOwned(source.Replace(", t_Inner)", ")"), "origin"));
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominalOwned(source.Replace(", t_Inner)", ", t_Missing)"), "origin"));
+    }
 }

@@ -326,12 +326,29 @@ internal sealed partial class ManagedReferenceProgram
     private sealed record DynamicMemberOperation(PortableAggregateContract Contract,
         EntityType.Designation Result, IReadOnlyList<DynamicMemberCase> Cases);
 
+    private EntityType ResolveMemberContentType(ScalarExpressionFragment operand)
+    {
+        if (operand is not { Operator: "symbol", Value: { } spelling, Operands.Length: 0 } ||
+            !spelling.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
+            throw Invalid("MEMBER type filter must be a static scalar or nominal type spelling.");
+        string name = spelling[2..];
+        if (Enum.TryParse<PrimitiveType>(name, true, out var primitive) && Enum.IsDefined(primitive))
+        {
+            if (!FunctionCode.IsCellType(new UType(primitive)))
+                throw Invalid("MEMBER type filter requires an admitted scalar type.");
+            return EntityType.Of(primitive);
+        }
+        var declaration = nominal?.Catalog.Declarations.SingleOrDefault(d => d.DisplayName == name)
+            ?? throw Invalid("Unknown nominal MEMBER type filter.");
+        return new EntityType.Aggregate(nominal!.ByDeclaration[declaration.Identity.DeclarationId].Fingerprint);
+    }
+
     private DynamicMemberOperation? DynamicMember(Plan plan, ScalarExpressionFragment node,
         Func<ScalarExpressionFragment, EntityType> infer)
     {
         if (node is not { Operator: "call", Value: "member" } || plans.ContainsKey("member"))
             return null;
-        if (nominal is null || node.Operands.Length != 2 ||
+        if (nominal is null || node.Operands.Length is not (2 or 3) ||
             infer(node.Operands[0]) is not EntityType.Designation
                 { Domain: EntityDomain.Contextual, Content: EntityType.Aggregate aggregate } ||
             !aggregateContracts.TryGetValue(aggregate.Fingerprint, out var contract))
@@ -339,7 +356,8 @@ internal sealed partial class ManagedReferenceProgram
         try { RuntimeOperandTypes.RequireIndex(infer(node.Operands[1])); }
         catch (InvalidDataException error) { throw Invalid(error.Message); }
         var cases = new List<DynamicMemberCase>();
-        EntityType? result = null;
+        EntityType? expected = node.Operands.Length == 3 ? ResolveMemberContentType(node.Operands[2]) : null;
+        EntityType? result = expected;
         foreach (var member in contract.DirectMembers())
         {
             if (!nominal.FieldVisibility.TryGetValue((member.Owner, member.Name), out var flags))
@@ -353,22 +371,21 @@ internal sealed partial class ManagedReferenceProgram
             var selected = contract.Select(path);
             EntityType content;
             if (selected.Contract is { } child)
-            {
-                aggregateContracts.TryAdd(child.Fingerprint, child);
                 content = new EntityType.Aggregate(child.Fingerprint);
+            else content = EntityType.Of(contract.LeafType(selected.Offset));
+            if (expected is not null && content != expected) continue;
+            if (result is not null && result != content)
+                throw Invalid("Dynamic MEMBER alternatives require an explicit exact content type filter.");
+            result = content;
+            if (selected.Contract is { } selectedChild)
+            {
+                aggregateContracts.TryAdd(selectedChild.Fingerprint, selectedChild);
                 cases.Add(new(member.Ordinal, contract.SubtreeOrdinal(path), true));
             }
-            else
-            {
-                content = EntityType.Of(contract.LeafType(selected.Offset));
-                cases.Add(new(member.Ordinal, selected.Offset, false));
-            }
-            if (result is not null && result != content)
-                throw Invalid("Dynamic MEMBER alternatives must have the same exact content type.");
-            result = content;
+            else cases.Add(new(member.Ordinal, selected.Offset, false));
         }
-        if (result is null)
-            throw Invalid("No visible nominal member alternatives.");
+        if (result is null || cases.Count == 0)
+            throw Invalid("No visible nominal member alternatives of the requested type.");
         return new(contract, new EntityType.Designation(result), cases.AsReadOnly());
     }
 
