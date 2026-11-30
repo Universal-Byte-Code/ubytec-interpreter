@@ -9,6 +9,13 @@ namespace Ubytec.Language.Portable;
 /// current instance of their owning region. Loan origins are not permissions.
 /// The executor must independently check dynamic identities and rights.
 /// </summary>
+[Flags]
+internal enum PortableLoanAccess : byte { None = 0, Read = 1, Write = 2 }
+
+// These are inferred requirements and possible return origins, never grants.
+internal sealed record PortableLoanSummary(
+    IReadOnlyList<PortableLoanAccess> Access, IReadOnlyList<int> ReturnArguments);
+
 internal static class PortableDesignationProvenance
 {
     private enum Kind { Value, Local, Loan, Unproven }
@@ -35,26 +42,71 @@ internal static class PortableDesignationProvenance
 
     // Check every function, including unused functions and recursive callees.
     // A reference return can only forward explicit same-typed loans.
-    internal static void VerifyModule(IReadOnlyList<PortableTypedFunction> functions, int maxStack = 4096)
+    internal static void VerifyModule(IReadOnlyList<PortableTypedFunction> functions, int maxStack = 4096) =>
+        _ = InferModule(functions, maxStack);
+
+    internal static IReadOnlyList<PortableLoanSummary> InferModule(
+        IReadOnlyList<PortableTypedFunction> functions, int maxStack = 4096)
     {
-        if (functions.Count == 0 ||
+        if (functions.Count == 0 || functions.Count > PortableTypedFlow.MaxInstructions ||
             functions.Sum(f => (long)f.Code.Count) > PortableTypedFlow.MaxInstructions)
             throw new InvalidDataException("Invalid provenance module extent.");
         foreach (var function in functions)
-            if (function.Bindings.Count > 4096)
-                throw new InvalidDataException("Provenance binding limit.");
+            if (function.Bindings.Count > 4096 || function.ArgumentCount < 0 ||
+                function.ArgumentCount > function.Bindings.Count || function.Code.Count == 0)
+                throw new InvalidDataException("Invalid provenance binding or function extent.");
+
+        var summaries = functions.Select(f => new PortableLoanSummary(
+            Array.AsReadOnly(new PortableLoanAccess[f.ArgumentCount]), Array.Empty<int>())).ToArray();
+        var callers = Enumerable.Range(0, functions.Count).Select(_ => new HashSet<int>()).ToArray();
         for (int i = 0; i < functions.Count; i++)
-            VerifyFunction(functions, i, PortableTypedFlow.Verify(functions, i, maxStack), maxStack);
+            foreach (var ins in functions[i].Code)
+                if (ins.Operation == PortableTypedOperation.Call && (uint)ins.Argument < (uint)functions.Count)
+                    callers[ins.Argument].Add(i);
+
+        // Start at bottom and grow only observed effects and return origins.
+        // A reference call with no known returning path has no continuation
+        // yet. Discovering one requeues its callers, including itself.
+        var pending = new Queue<int>(Enumerable.Range(0, functions.Count));
+        var queued = Enumerable.Repeat(true, functions.Count).ToArray();
+        long budget = 10L * PortableTypedFlow.MaxEvidenceCells;
+        while (pending.TryDequeue(out int index))
+        {
+            queued[index] = false;
+            budget -= functions[index].Code.Count + functions[index].Bindings.Count + 1L;
+            if (budget < 0) throw new InvalidDataException("Interprocedural provenance analysis limit.");
+            var next = VerifyFunction(functions, index,
+                PortableTypedFlow.Verify(functions, index, maxStack), summaries, maxStack, ref budget);
+            var previous = summaries[index];
+            var access = previous.Access.Zip(next.Access, (l, r) => l | r).ToArray();
+            var returns = previous.ReturnArguments.Concat(next.ReturnArguments).Distinct().OrderBy(x => x).ToArray();
+            if (returns.Length > OriginSet.Limit)
+                throw new InvalidDataException("Reference return origin limit.");
+            if (previous.Access.SequenceEqual(access) && previous.ReturnArguments.SequenceEqual(returns))
+                continue;
+            summaries[index] = new(Array.AsReadOnly(access), Array.AsReadOnly(returns));
+            foreach (int caller in callers[index].OrderBy(x => x))
+                if (!queued[caller])
+                {
+                    queued[caller] = true;
+                    pending.Enqueue(caller);
+                }
+        }
+        return Array.AsReadOnly(summaries);
     }
 
-    private static void VerifyFunction(IReadOnlyList<PortableTypedFunction> functions, int index,
-        IReadOnlyDictionary<int, IReadOnlyList<EntityType>> types, int maxStack)
+    private static PortableLoanSummary VerifyFunction(IReadOnlyList<PortableTypedFunction> functions, int index,
+        IReadOnlyDictionary<int, IReadOnlyList<EntityType>> types, IReadOnlyList<PortableLoanSummary> summaries,
+        int maxStack, ref long moduleBudget)
     {
         var function = functions[index];
         var lexical = new PortableTypedLexicalTopology(function);
         var states = new Dictionary<int, State>();
         var frontier = new Queue<int>();
-        int budget = PortableTypedFlow.MaxEvidenceCells;
+        int budget = (int)Math.Min(PortableTypedFlow.MaxEvidenceCells, moduleBudget);
+        int initialBudget = budget;
+        var access = new PortableLoanAccess[function.ArgumentCount];
+        var returned = new HashSet<int>();
         var initial = new OriginSet?[function.Bindings.Count];
         for (int i = 0; i < function.ArgumentCount; i++)
             initial[i] = function.Bindings[i].IsDesignation ? new OriginSet(new(Kind.Loan, i)) : OriginSet.Value;
@@ -143,6 +195,16 @@ internal static class PortableDesignationProvenance
             }
             bool ReadOnlyLocal(Origin origin) => origin.Kind == Kind.Local &&
                 (function.Bindings[origin.Index].Modifiers & (TypeModifiers.ReadOnly | TypeModifiers.Const)) != 0;
+            void RequireAccess(OriginSet origins, PortableLoanAccess required)
+            {
+                RequireDirect(origins);
+                foreach (var origin in origins.Items)
+                {
+                    if (origin.Kind == Kind.Loan) access[origin.Index] |= required;
+                    else if ((required & PortableLoanAccess.Write) != 0 && ReadOnlyLocal(origin))
+                        throw new InvalidDataException("Cannot write readonly binding through designation or call.");
+                }
+            }
             switch (ins.Operation)
             {
                 case PortableTypedOperation.Nop: break;
@@ -153,7 +215,7 @@ internal static class PortableDesignationProvenance
                 case PortableTypedOperation.Evaluate:
                 {
                     var target = Pop();
-                    RequireDirect(target);
+                    RequireAccess(target, PortableLoanAccess.Read);
                     // Reading a reference through a loan does not lend the
                     // referenced individual. It remains usable for identity
                     // comparison, but not further access or delegation.
@@ -181,13 +243,11 @@ internal static class PortableDesignationProvenance
                 {
                     var value = Pop();
                     var target = Pop();
-                    RequireDirect(target);
+                    RequireAccess(target, PortableLoanAccess.Write);
                     if (!value.IsValue) RequireDirect(value);
                     // Check every possible destination before updating any cell.
                     foreach (var origin in target.Items)
                     {
-                        if (ReadOnlyLocal(origin))
-                            throw new InvalidDataException("Cannot store into readonly binding.");
                         if (origin.Kind == Kind.Loan && !value.IsValue)
                             throw new InvalidDataException("Designation store through loan may escape its activation.");
                     }
@@ -212,26 +272,23 @@ internal static class PortableDesignationProvenance
                 case PortableTypedOperation.Call:
                 {
                     var callee = functions[ins.Argument];
-                    OriginSet? forwarded = null;
+                    var summary = summaries[ins.Argument];
+                    var arguments = new OriginSet[callee.ArgumentCount];
                     for (int i = callee.ArgumentCount - 1; i >= 0; i--)
                     {
-                        var value = Pop();
-                        if (!callee.Bindings[i].IsDesignation) continue;
-                        RequireDirect(value);
-                        // Until read/write loan effects are modeled, do not
-                        // lend readonly locals to an unrestricted callee.
-                        if (value.Items.Any(ReadOnlyLocal))
-                            throw new InvalidDataException("Cannot lend readonly binding to unrestricted callable.");
-                        if (callee.Result.IsDesignation &&
-                            callee.Bindings[i].ToEntityType() == callee.Result.ToEntityType())
-                        {
-                            forwarded = forwarded is null ? value : forwarded.Union(value);
-                        }
+                        var value = arguments[i] = Pop();
+                        if (callee.Bindings[i].IsDesignation)
+                            RequireAccess(value, summary.Access[i]);
                     }
                     if (callee.Result.IsDesignation)
                     {
-                        if (forwarded is null)
-                            throw new InvalidDataException("Call has no proven reference-return origin.");
+                        OriginSet? forwarded = null;
+                        foreach (int argument in summary.ReturnArguments)
+                        {
+                            var value = arguments[argument];
+                            forwarded = forwarded is null ? value : forwarded.Union(value);
+                        }
+                        if (forwarded is null) continue;
                         stack.Add(forwarded);
                     }
                     else if (callee.Result.Primitive != PrimitiveType.Void) stack.Add(OriginSet.Value);
@@ -242,13 +299,22 @@ internal static class PortableDesignationProvenance
                 case PortableTypedOperation.Jump:
                     Reach(ins.Argument, stack, cells, pc); continue;
                 case PortableTypedOperation.Return:
-                    if (function.Result.IsDesignation && Pop().Items.Any(x => x.Kind != Kind.Loan))
-                        throw new InvalidDataException("Return cannot escape an activation-owned or unproven designation.");
+                    if (function.Result.IsDesignation)
+                    {
+                        var origins = Pop();
+                        if (origins.Items.Any(x => x.Kind != Kind.Loan))
+                            throw new InvalidDataException("Return cannot escape an activation-owned or unproven designation.");
+                        foreach (var origin in origins.Items) returned.Add(origin.Index);
+                        if (returned.Count > OriginSet.Limit)
+                            throw new InvalidDataException("Reference return origin limit.");
+                    }
                     continue;
                 case PortableTypedOperation.Trap: continue;
                 default: throw new InvalidDataException("Unsupported provenance transition.");
             }
             Reach(pc + 1, stack, cells, pc);
         }
+        moduleBudget -= initialBudget - budget;
+        return new(Array.AsReadOnly(access), Array.AsReadOnly(returned.OrderBy(x => x).ToArray()));
     }
 }

@@ -122,6 +122,66 @@ public sealed class PortableDesignationProvenanceTests
     }
 
     [Fact]
+    public void ReadOnlyLoanIsAdmittedAndWriteEffectsPropagateThroughCalls()
+    {
+        var caller = new PortableTypedFunction([I(0, TypeModifiers.ReadOnly)], 1, I(),
+            [new(Op.Designate, 0), new(Op.Call, 1), new(Op.Return)]);
+        var relay = new PortableTypedFunction([I(1)], 1, I(),
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Call, 2), new(Op.Return)]);
+        var reader = new PortableTypedFunction([I(1)], 1, I(),
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Evaluate), new(Op.Return)]);
+        var summaries = PortableDesignationProvenance.InferModule([caller, relay, reader]);
+        Assert.Equal(PortableLoanAccess.Read, summaries[1].Access[0]);
+        Assert.Equal(PortableLoanAccess.Read, summaries[2].Access[0]);
+        var writer = reader with { Code =
+            [new(Op.Designate, 0), new(Op.Evaluate), Literal(), new(Op.Store), Literal(), new(Op.Return)] };
+        Assert.Throws<InvalidDataException>(() => PortableDesignationProvenance.VerifyModule([caller, relay, writer]));
+    }
+
+    [Fact]
+    public void ExactReturnSummaryDoesNotConfuseUnusedLocalArgumentWithForwardedLoan()
+    {
+        var caller = new PortableTypedFunction([I(1), I()], 2, I(1),
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Designate, 1), new(Op.Call, 1), new(Op.Return)]);
+        var first = new PortableTypedFunction([I(1), I(1)], 2, I(1),
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]);
+        var summaries = PortableDesignationProvenance.InferModule([caller, first]);
+        Assert.Equal(0, Assert.Single(summaries[0].ReturnArguments));
+        Assert.Equal(0, Assert.Single(summaries[1].ReturnArguments));
+        Assert.All(summaries[1].Access, x => Assert.Equal(PortableLoanAccess.None, x));
+        var second = first with { Code = [new(Op.Designate, 1), new(Op.Evaluate), new(Op.Return)] };
+        Assert.Throws<InvalidDataException>(() => PortableDesignationProvenance.VerifyModule([caller, second]));
+    }
+
+    [Fact]
+    public void RecursiveReturnAndReadRequirementsReachFixedPoint()
+    {
+        var recur = new PortableTypedFunction([I(1), I(1)], 2, I(1),
+            [Literal(), new(Op.BranchFalse, 5), new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return),
+             new(Op.Designate, 1), new(Op.Evaluate), new(Op.Evaluate), new(Op.Stack, Opcode: 0x12),
+             new(Op.Designate, 1), new(Op.Evaluate), new(Op.Designate, 0), new(Op.Evaluate),
+             new(Op.Call, 0), new(Op.Return)]);
+        var summary = Assert.Single(PortableDesignationProvenance.InferModule([recur]));
+        Assert.Equal(new[] { 0, 1 }, summary.ReturnArguments.ToArray());
+        Assert.All(summary.Access, x => Assert.Equal(PortableLoanAccess.Read, x));
+    }
+
+    [Fact]
+    public void AliasedArgumentsDoNotCreateExclusiveRightsOrBypassReadonly()
+    {
+        var caller = new PortableTypedFunction([I()], 1, Void,
+            [new(Op.Designate, 0), new(Op.Designate, 0), new(Op.Call, 1), new(Op.Return)]);
+        var callee = new PortableTypedFunction([I(1), I(1)], 2, Void,
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Evaluate), new(Op.Stack, Opcode: 0x12),
+             new(Op.Designate, 1), new(Op.Evaluate), Literal(), new(Op.Store), new(Op.Return)]);
+        var summaries = PortableDesignationProvenance.InferModule([caller, callee]);
+        Assert.Equal(PortableLoanAccess.Read, summaries[1].Access[0]);
+        Assert.Equal(PortableLoanAccess.Write, summaries[1].Access[1]);
+        Assert.Throws<InvalidDataException>(() => PortableDesignationProvenance.VerifyModule(
+            [caller with { Bindings = [I(0, TypeModifiers.ReadOnly)] }, callee]));
+    }
+
+    [Fact]
     public void EveryFunctionIsCheckedEvenIfNeverCalled()
     {
         var good = new PortableTypedFunction([], 0, I(), [Literal(), new(Op.Return)]);
