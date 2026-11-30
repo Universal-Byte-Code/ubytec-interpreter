@@ -332,7 +332,7 @@ internal sealed partial class ManagedReferenceProgram
             !spelling.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
             throw Invalid("MEMBER type filter must be a static scalar or nominal type spelling.");
         string name = spelling[2..];
-        if (Enum.TryParse<PrimitiveType>(name, true, out var primitive) && Enum.IsDefined(primitive))
+        if (System.Enum.TryParse<PrimitiveType>(name, true, out var primitive) && System.Enum.IsDefined(primitive))
         {
             if (!FunctionCode.IsCellType(new UType(primitive)))
                 throw Invalid("MEMBER type filter requires an admitted scalar type.");
@@ -364,9 +364,7 @@ internal sealed partial class ManagedReferenceProgram
                 throw Invalid("Missing nominal member visibility.");
             // This is only a producer-side candidate filter. Every emitted
             // selection is independently rechecked against owned evidence.
-            bool sameOwner = plan.Name == ConstructorName(member.Owner.DeclarationId) ||
-                plan.Name.StartsWith("$method:" + member.Owner.DeclarationId.ToString("N") + ":", StringComparison.Ordinal);
-            if (PortableNominalVisibility.RequiresOwnedAdmission(flags) && !sameOwner) continue;
+            if (!CandidateVisible(plan, member.Owner.DeclarationId, flags)) continue;
             var path = new PortableAggregateContract.Step[] { new PortableAggregateContract.Step.Field(member.Name) };
             var selected = contract.Select(path);
             EntityType content;
@@ -387,6 +385,55 @@ internal sealed partial class ManagedReferenceProgram
         if (result is null || cases.Count == 0)
             throw Invalid("No visible nominal member alternatives of the requested type.");
         return new(contract, new EntityType.Designation(result), cases.AsReadOnly());
+    }
+
+    private static bool CandidateVisible(Plan plan, Guid owner, TypeModifiers flags) =>
+        !PortableNominalVisibility.RequiresOwnedAdmission(flags) ||
+        plan.Name == ConstructorName(owner) ||
+        plan.Name.StartsWith("$method:" + owner.ToString("N") + ":", StringComparison.Ordinal);
+
+    private sealed record DynamicInvokeOperation(EntityType Result,
+        IReadOnlyList<(int Ordinal, Plan Target)> Cases);
+
+    private DynamicInvokeOperation? DynamicInvoke(Plan plan, ScalarExpressionFragment node,
+        Func<ScalarExpressionFragment, EntityType> infer)
+    {
+        if (node is not { Operator: "call", Value: "invoke" } || plans.ContainsKey("invoke"))
+            return null;
+        if (nominal is null || node.Operands.Length < 2 ||
+            infer(node.Operands[0]) is not EntityType.Designation
+                { Domain: EntityDomain.Contextual, Content: EntityType.Aggregate aggregate })
+            throw Invalid("INVOKE requires a contextual nominal receiver and a method ordinal.");
+        try { RuntimeOperandTypes.RequireIndex(infer(node.Operands[1])); }
+        catch (InvalidDataException error) { throw Invalid(error.Message); }
+        var owner = nominal.ByDeclaration.SingleOrDefault(p => p.Value.Fingerprint == aggregate.Fingerprint).Key;
+        if (!nominal.ByDeclaration.ContainsKey(owner))
+            throw Invalid("INVOKE requires an exact admitted nominal owner.");
+        var supplied = new[] { infer(node.Operands[0]) }.Concat(node.Operands.Skip(2).Select(infer)).ToArray();
+        // Ordinals match the canonical name order pinned by the nominal
+        // definition digest, including inaccessible and incompatible methods.
+        var methods = nominal.Methods.Where(p => p.Key.Owner == owner)
+            .OrderBy(p => p.Key.Name, StringComparer.Ordinal).ToArray();
+        var cases = new List<(int Ordinal, Plan Target)>();
+        EntityType? result = null;
+        for (int ordinal = 0; ordinal < methods.Length; ordinal++)
+        {
+            var method = methods[ordinal];
+            if (!CandidateVisible(plan, owner, method.Value.Modifiers)) continue;
+            var target = Find(MethodName(owner, method.Key.Name));
+            if (target.Runtime.ArgumentCount != supplied.Length ||
+                !target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).SequenceEqual(supplied))
+                continue;
+            if (target.Runtime.Result is not { } targetResult)
+                throw Invalid("Dynamic INVOKE expression requires a value or designation result.");
+            if (result is not null && result != targetResult)
+                throw Invalid("Dynamic INVOKE alternatives require the same exact result contract.");
+            result = targetResult;
+            cases.Add((ordinal, target));
+        }
+        if (result is null)
+            throw Invalid("No visible nominal method alternatives match the exact argument signature.");
+        return new(result, cases.AsReadOnly());
     }
 
     private Plan? InstanceMethod(ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
@@ -438,6 +485,7 @@ internal sealed partial class ManagedReferenceProgram
             : node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply"
                 ? LoanSubject(node, infer)
             : DynamicMember(plan, node, infer) is { } dynamicMember ? dynamicMember.Result
+            : DynamicInvoke(plan, node, infer) is { } dynamicInvoke ? dynamicInvoke.Result
             : InstanceMethod(node, infer) is { } method
             ? method.Runtime.Result ?? throw Invalid("Void instance method cannot be used as a value.")
             : ElementSelector(plan, pc, node, infer) is { } selection

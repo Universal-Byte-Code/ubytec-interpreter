@@ -192,7 +192,8 @@ internal sealed partial class ManagedReferenceProgram
             Push(Primitive(node), 0);
             Emit(Op.Scalar, opcode: negate ? (byte)0x40 : (byte)0x41);
         }
-        void Call(Plan target, IReadOnlyList<ScalarExpressionFragment>? arguments)
+        List<(int Argument, string Authority, EntityType Subject)> CallArguments(
+            IReadOnlyList<ScalarExpressionFragment>? arguments, int argumentOffset = 0)
         {
             var requests = new List<(int Argument, string Authority, EntityType Subject)>();
             if (arguments is not null)
@@ -207,9 +208,13 @@ internal sealed partial class ManagedReferenceProgram
                     if (loanRequests is null)
                         throw Invalid("LEND requires explicit host loan admission.");
                     var subject = LoanSubject(argument, Types(plan, pc).Infer);
-                    requests.Add((i, argument.Operands[1].Value!, subject));
+                    requests.Add((i + argumentOffset, argument.Operands[1].Value!, subject));
                     Expression(argument.Operands[0]);
                 }
+            return requests;
+        }
+        void EmitCall(Plan target, IReadOnlyList<(int Argument, string Authority, EntityType Subject)> requests)
+        {
             int site = Emit(Op.Call, checked((int)target.Runtime.FunctionIndex));
             foreach (var request in requests)
             {
@@ -220,6 +225,9 @@ internal sealed partial class ManagedReferenceProgram
                     request.Subject, plan.Name, target.Name));
             }
         }
+        void Call(Plan target, IReadOnlyList<ScalarExpressionFragment>? arguments) =>
+            EmitCall(target, CallArguments(arguments));
+
         void Expression(ScalarExpressionFragment node)
         {
             if (node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply")
@@ -241,6 +249,34 @@ internal sealed partial class ManagedReferenceProgram
             {
                 Emit(Op.Designate, VisibleBinding(plan, name, pc));
                 if (evaluated) Emit(Op.Evaluate);
+                return;
+            }
+            if (DynamicInvoke(plan, node, Types(plan, pc).Infer) is { } dynamicInvoke)
+            {
+                // Evaluate receiver, ordinal and arguments exactly once in
+                // source order. Move only the ordinal above the arguments.
+                Expression(node.Operands[0]);
+                Expression(node.Operands[1]);
+                var arguments = node.Operands.Skip(2).ToArray();
+                var requests = CallArguments(arguments, argumentOffset: 1);
+                if (arguments.Length != 0) Stack(0x1E, arguments.Length);
+                int dispatch = Emit(Op.Select);
+                int fallback = Emit(Op.Trap);
+                var targets = new List<(ulong Cell, int Target)>();
+                var joins = new List<int>();
+                foreach (var alternative in dynamicInvoke.Cases)
+                {
+                    targets.Add(((ulong)alternative.Ordinal, code.Count));
+                    // Every potential call has independently verified
+                    // ownership, effects, and explicit loan requests.
+                    EmitCall(alternative.Target, requests);
+                    joins.Add(Emit(Op.Jump));
+                }
+                foreach (int join in joins) Patch(join, code.Count);
+                code[dispatch] = code[dispatch] with
+                {
+                    Selection = new RuntimeSelection(fallback, targets.AsReadOnly())
+                };
                 return;
             }
             if (DynamicMember(plan, node, Types(plan, pc).Infer) is { } dynamicMember)

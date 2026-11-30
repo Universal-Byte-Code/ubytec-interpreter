@@ -1194,4 +1194,102 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
             PortableTypedSourceContracts.CompileNominalOwned(source.Replace(", t_Inner)", ", t_Missing)"), "origin"));
     }
+
+    [Fact]
+    public void DynamicInvokePreservesReceiverAndEvaluatesArgumentsExactlyOnce()
+    {
+        const string source = """
+            module (name:"dynamic-invoke",version:"1",author:"Ubytec")
+            {
+                class Counter
+                {
+                    private field t_int64 Value
+                    public func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n)
+                    }
+                    public func Add(t_int64 n) -> t_int64
+                    {
+                        this.Value = @this.Value + @n
+                        return @this.Value
+                    }
+                    private func Hidden(t_int64 n) -> t_int64
+                    {
+                        return @this.Value + @n
+                    }
+                    public func Mismatch(t_bool flag) -> t_int64
+                    {
+                        return @this.Value
+                    }
+                    public func Subtract(t_int64 n) -> t_int64
+                    {
+                        this.Value = @this.Value - @n
+                        return @this.Value
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter c = new Counter(12)
+                    t_int64 i = 3
+                    t_int64 count = 2
+                    t_int64 result = invoke(c, @i, ++count)
+                    return @result * 100 + @count
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin");
+        Assert.Equal(903L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(903L, temporal.Results[0].Value!.Value.Bits);
+        var add = PortableTypedSourceContracts.CompileNominalOwned(source.Replace("t_int64 i = 3", "t_int64 i = 0"), "origin");
+        Assert.Equal(1503L, PortableTypedBinary.RunOwnedModule(add.Image, add.Nominal, add.Ownership).Value!.Value.Bits);
+        foreach (var ordinal in new[] { "1", "2", "4", "-1" })
+        {
+            var invalid = PortableTypedSourceContracts.CompileNominalOwned(
+                source.Replace("t_int64 i = 3", "t_int64 i = " + ordinal), "origin");
+            Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunOwnedModule(invalid.Image,
+                invalid.Nominal, invalid.Ownership));
+        }
+    }
+
+    [Fact]
+    public void DynamicInvokeCanReturnDesignationWithoutChangingItsOrigin()
+    {
+        const string source = """
+            module (name:"dynamic-invoke-return",version:"1",author:"Ubytec")
+            {
+                struct Pair
+                {
+                    field t_int64 Left
+                    field t_int64 Right
+                    func GetLeft() -> t_int64&
+                    {
+                        return this.Left
+                    }
+                    func GetRight() -> t_int64&
+                    {
+                        return this.Right
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Pair p = new Pair(12, 42)
+                    t_int64 i = 1
+                    t_int64& alias = invoke(p, @i)
+                    @alias = 73
+                    return @p.Left * 100 + @p.Right
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin");
+        Assert.Equal(1273L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(1273L, temporal.Results[0].Value!.Value.Bits);
+    }
 }
