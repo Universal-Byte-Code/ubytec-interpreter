@@ -28,6 +28,7 @@ public class AuthorityExpressionSyntaxTests
         Assert.Equal("releaseCapability", expression.Operands[1].Value);
         Assert.Empty(expression.Operands[1].Operands);
         Assert.Equal(new[] { "value" }, ScalarExpressions.References(expression).ToArray());
+        Assert.Equal(new[] { "releaseCapability" }, ScalarExpressions.AuthorityReferences(expression).ToArray());
     }
 
     [Fact]

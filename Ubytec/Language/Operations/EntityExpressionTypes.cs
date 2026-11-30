@@ -16,9 +16,39 @@ internal sealed class EntityExpressionTypes(
     Func<EntityType, string, EntityType>? memberContent = null,
     Func<EntityType, EntityType, EntityType>? indexContent = null,
     Func<string, EntityExpressionTypes.EntityCallableSignature>? callable = null,
-    Func<EntityType.Ordinary, EntityType.Ordinary, bool>? canAssignOrdinary = null)
+    Func<EntityType.Ordinary, EntityType.Ordinary, bool>? canAssignOrdinary = null,
+    Func<string, EntityAuthoritySignature>? authority = null)
 {
     internal sealed record EntityCallableSignature(IReadOnlyList<EntityType> Arguments, EntityType Result);
+
+    // Resolve a declared capability slot, not a runtime token. This is a
+    // pure typing operation and cannot consume or exercise any authority.
+    internal EntityAuthorityUse ResolveAuthority(ScalarExpressionFragment node)
+    {
+        if (node.Operator is not ("authority-apply" or "declassify") ||
+            node.Operands.Length != 2 ||
+            node.Operands[1] is not { Operator: "authority", Value: { } name, Operands.Length: 0 })
+            throw Invalid("Invalid authority application.");
+        var signature = (authority ?? throw Invalid("Missing admitted capability typing environment."))(name)
+            ?? throw Invalid("Unknown authority.");
+        if (node.Operator == "declassify" && signature.Operation != EntityAuthorityOperation.Release)
+            throw Invalid("DECLASSIFY requires a release capability.");
+
+        var subject = node.Operands[0];
+        // A read capability must mediate the load itself, not inspect an
+        // already evaluated value. Keep the designation until authorization.
+        if (signature.Operation == EntityAuthorityOperation.Read)
+        {
+            if (subject.Operator != "evaluate" || subject.Operands.Length != 1)
+                throw Invalid("Read authority requires an explicit evaluation of a designation.");
+            subject = subject.Operands[0];
+        }
+        // Authority signatures are invariant even if ordinary arithmetic
+        // assignment admits conversions.
+        if (Infer(subject) != signature.Subject)
+            throw Invalid("Authority subject type mismatch.");
+        return new(signature, subject);
+    }
 
     internal static EntityType Load(EntityType operand) =>
         operand is EntityType.Designation designation ? designation.Content
@@ -48,8 +78,10 @@ internal sealed class EntityExpressionTypes(
         }
         switch (node.Operator)
         {
-            case "authority-apply" or "declassify" or "authority":
-                throw Invalid("Authority expressions require an admitted capability typing environment.");
+            case "authority-apply" or "declassify":
+                return ResolveAuthority(node).Signature.Result;
+            case "authority":
+                throw Invalid("A capability is not an ordinary value or designation.");
             case "value" when node.Value is { } text && node.Operands.Length == 0:
                 return literalType?.Invoke(text) ?? ScalarLiteralType(text);
             case "evaluate" when node.Operands.Length == 1:

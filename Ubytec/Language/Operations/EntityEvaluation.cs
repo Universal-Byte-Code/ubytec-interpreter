@@ -154,6 +154,16 @@ internal sealed class EntityEvaluation<TIdentity, TValue>(
     internal Continuation Begin(ScalarExpressionFragment node)
     {
         _ = types?.Infer(node);
+        // No effectful authority execution in a forkable evaluator until
+        // it can emit a proposal for the serial coordinator. Reject before
+        // resolving or evaluating any nested subject (including mutations).
+        static void RequireReferenceProfile(ScalarExpressionFragment expression)
+        {
+            if (expression.Operator is "authority-apply" or "declassify" or "authority")
+                throw Invalid("Authority execution requires a commit-mediated capability environment.");
+            foreach (var child in expression.Operands) RequireReferenceProfile(child);
+        }
+        RequireReferenceProfile(node);
         return new(node);
     }
 

@@ -302,6 +302,17 @@ internal static class ScalarExpressions
                 yield return name;
     }
 
+    // Authority dependencies occupy a separate namespace; ordinary binding
+    // discovery must never silently turn a capability into a value.
+    internal static IEnumerable<string> AuthorityReferences(ScalarExpressionFragment node)
+    {
+        if (node is { Operator: "authority", Value: { } name, Operands.Length: 0 })
+            yield return name;
+        foreach (var child in node.Operands)
+            foreach (var reference in AuthorityReferences(child))
+                yield return reference;
+    }
+
     internal static bool IsMutation(ScalarExpressionFragment node) =>
         node.Operator is "=" or "pre++" or "pre--" or "post++" or "post--";
 
