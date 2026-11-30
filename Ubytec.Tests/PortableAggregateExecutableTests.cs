@@ -276,4 +276,47 @@ public sealed class PortableAggregateExecutableTests
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
         { Topology = topology with { AggregateMedia = [a with { Edges = [new(0, 1, m, alias, contract, true)] }, b] } }));
     }
+
+    [Theory]
+    [InlineData(0L, -73L)]
+    [InlineData(1L, 42L)]
+    [InlineData(-1L, null)]
+    [InlineData(2L, null)]
+    [InlineData(4294967296L, null)]
+    public void DynamicSelectionHasIdenticalBoundsInBothExecutors(long index, long? expected)
+    {
+        var contract = Contract(2);
+        var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint));
+        var indexType = new PortableEntityTypeEntry(PrimitiveType.Int64, TypeModifiers.None, 0);
+        var fn = new PortableTypedFunction([type], 0, I,
+            [new(Op.Push, LiteralType: I, LiteralBits: unchecked((ulong)-73L)),
+             new(Op.Push, LiteralType: I, LiteralBits: 42),
+             new(Op.Pack, LiteralType: type, AggregateContract: contract), new(Op.Initialize, 0),
+             new(Op.Designate, 0), new(Op.Push, LiteralType: indexType, LiteralBits: unchecked((ulong)index)),
+             new(Op.SelectElementDynamic, LiteralType: type, AggregateContract: contract),
+             new(Op.Evaluate), new(Op.Return)]);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new(0, [fn]));
+        PortableTypedRawVerifier.Verify(bytes);
+        var decoded = PortableTypedBinary.DecodePayload(bytes);
+        Assert.Equal(bytes, PortableTypedBinary.EncodePayload(decoded));
+        var serial = PortableTypedTemporal.Run(decoded.Functions, [0]);
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = PortableTypedTemporal.Run(decoded.Functions, [0], parallel: true);
+        using var parallelSnapshot = parallel.Snapshot;
+        if (expected.HasValue)
+        {
+            Assert.Equal(expected.Value, PortableTypedReference.Run(decoded.Functions, 0).Value!.Value.Bits);
+            Assert.Null(serial.Results[0].Fault);
+            Assert.Null(parallel.Results[0].Fault);
+            Assert.Equal(expected.Value, serial.Results[0].Value!.Value.Bits);
+            Assert.Equal(expected.Value, parallel.Results[0].Value!.Value.Bits);
+        }
+        else
+        {
+            Assert.Throws<InvalidDataException>(() => PortableTypedReference.Run(decoded.Functions, 0));
+            Assert.IsType<InvalidDataException>(serial.Results[0].Fault);
+            Assert.IsType<InvalidDataException>(parallel.Results[0].Fault);
+        }
+        Assert.Equal(serialSnapshot.Trace.ToArray(), parallelSnapshot.Trace.ToArray());
+    }
 }

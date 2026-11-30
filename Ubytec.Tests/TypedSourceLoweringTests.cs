@@ -228,4 +228,28 @@ public sealed class TypedSourceLoweringTests
         Assert.Throws<InvalidDataException>(() => program.LowerTyped());
         Assert.Throws<SyntaxException>(() => Compile("[t_int64:2] x = pack(12, 42)\nreturn @x[2]"));
     }
+
+    [Fact]
+    public void DynamicIndexCapturesIdentityRatherThanIndexVariable()
+    {
+        var program = Compile("""
+            [t_int64:2] x = pack(12, 42)
+            t_int64 i 1
+            t_int64& d = x[@i]
+            i = 0
+            @d = 99
+            return @x[@i] + @@d
+            """);
+        Assert.Equal(111L, program.RunTyped().Value!.Value.Bits);
+    }
+
+    [Theory]
+    [InlineData("-1")]
+    [InlineData("2")]
+    [InlineData("9223372036854775807")]
+    public void DynamicIndexTrapsOutsideArray(string index)
+    {
+        var program = Compile("[t_int64:2] x = pack(12, 42)\nt_int64 i " + index + "\nreturn @x[@i]");
+        Assert.Throws<InvalidDataException>(() => program.RunTyped());
+    }
 }
