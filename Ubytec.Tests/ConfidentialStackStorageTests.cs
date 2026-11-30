@@ -258,4 +258,27 @@ public class ConfidentialStackStorageTests
         Assert.Equal(6, new CoreInstruction(CoreInstructionKind.BranchFalse, 10).Apply(stack, 6, 4, truth: v => v.Bits != 0));
         Assert.Empty(native);
     }
+
+    [Fact]
+    public void ReturnExtractionSharesNormalizationAndFailureAtomicity()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        using var native = new ConfidentialStackStorage(3, ConfidentialPlaintextMemory.Guarded);
+        var stack = native.ScalarView;
+        var raw = new RuntimeCellValue(PrimitiveType.Default, 65535);
+        stack.Add(raw);
+        Assert.Throws<InvalidOperationException>(() => CoreInstruction.TakeReturn(stack,
+            normalize: _ => throw new InvalidOperationException("rejected")));
+        Assert.Equal(raw, Assert.Single(stack));
+        RuntimeCellValue Normalize(RuntimeCellValue value) => new(PrimitiveType.Int16,
+            unchecked((long)RuntimeCellOperand.Canonical(PrimitiveType.Int16, value.UnsignedBits)));
+        var managed = new List<RuntimeCellValue> { raw };
+        var result = CoreInstruction.TakeReturn(stack, normalize: Normalize);
+        Assert.Equal(CoreInstruction.TakeReturn(managed, normalize: Normalize), result);
+        Assert.Equal(new RuntimeCellValue(PrimitiveType.Int16, -1), result);
+        Assert.Empty(stack);
+        Assert.Throws<InvalidOperationException>(() => CoreInstruction.TakeReturn(stack));
+        Assert.Equal(result, CoreInstruction.TakeReturn(stack, input: () => raw, normalize: Normalize));
+        Assert.Empty(stack);
+    }
 }

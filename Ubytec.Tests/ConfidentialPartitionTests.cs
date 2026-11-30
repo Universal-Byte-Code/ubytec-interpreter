@@ -124,6 +124,29 @@ public class ConfidentialPartitionTests
                 directSupervisor.Issue(main, [firstGrant, secondGrant])], guardedBatch.Receipt,
                 parallel: false).ToArray());
 
+            var argumentSource = source.Replace("call B", "push 19\npush 23\ncall B", StringComparison.Ordinal)
+                .Replace("func B()", "func B(t_int64 x, t_int64 y)", StringComparison.Ordinal)
+                .Replace("push 42", "load x\nload y\nadd", StringComparison.Ordinal);
+            var argumentIds = Ubytec.Language.AST.SourceCompiler.ParseReferenceDeclarations(argumentSource)
+                .Functions.ToDictionary(x => x.Name, x => x.ID);
+            var argumentPackage = ConfidentialEntityPartitioner.Compile(argumentSource, "vendor", link, Policy(directory),
+                entry => Policy(entry.Name == "A" ? first : second), sender);
+            var argumentSupervisor = new ConfidentialPartitionSupervisor(argumentPackage, argumentPackage.ExportDigest(), link,
+                Guarded(directory), id => Guarded(id == argumentIds["A"] ? first : second));
+            ConfidentialProtectedCallGrant[] argumentGrants = [new(argumentIds["Main"], 0, argumentIds["A"]),
+                new(argumentIds["A"], 2, argumentIds["B"])];
+            var argumentBatch = argumentSupervisor.RecordBatchLazy([
+                argumentSupervisor.Issue(argumentIds["Main"], argumentGrants),
+                argumentSupervisor.Issue(argumentIds["Main"], argumentGrants)], parallel: true);
+            Assert.All(argumentBatch.Results, result =>
+                Assert.Equal(new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42), result));
+            var managedArguments = new ConfidentialPartitionSupervisor(argumentPackage, argumentPackage.ExportDigest(), link,
+                Open(directory), id => Open(id == argumentIds["A"] ? first : second));
+            Assert.Equal(argumentBatch.Results.ToArray(), managedArguments.ReplayBatchLazy([
+                managedArguments.Issue(argumentIds["Main"], argumentGrants),
+                managedArguments.Issue(argumentIds["Main"], argumentGrants)], argumentBatch.Receipt,
+                parallel: false).ToArray());
+
             const string guardedBody = """
                 t_int64 hidden 2
                 load hidden

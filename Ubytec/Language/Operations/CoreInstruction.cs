@@ -25,6 +25,18 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
         return value;
     }
 
+    // Return extraction shares validation and pop order for all value and
+    // reference representations. A void return does not call this method.
+    internal static T TakeReturn<T>(IList<T> stack, Func<T>? input = null, Func<T, T>? normalize = null)
+    {
+        if (input is null && stack.Count == 0)
+            throw new InvalidOperationException("Evaluation stack underflow.");
+        T value = input is null ? stack[^1] : input();
+        if (normalize is not null) value = normalize(value);
+        if (input is null) stack.RemoveAt(stack.Count - 1);
+        return value;
+    }
+
     internal static void Reserve<T>(IList<T> stack, int count, int limit)
     {
         if (count < 0 || count > limit - stack.Count)
@@ -190,16 +202,7 @@ internal sealed class RuntimeInstructionWorkspace<T> where T : class
             return new(nextPc, Faulted: !(scalar ?? throw new InvalidOperationException("Missing scalar policy."))(values, operation.Opcode));
         if (operation.Kind != CoreInstructionKind.Return)
             return new(operation.Apply(values, nextPc, limit, input, write: write, read: read, truth: truth, select: select));
-        T? result = null;
-        if (returnsValue)
-        {
-            if (input is null && values.Count == 0)
-                throw new InvalidOperationException("Evaluation stack underflow.");
-            result = input is null ? values[^1] : input();
-            if (normalizeReturn is not null) result = normalizeReturn(result);
-            if (input is null) values.RemoveAt(values.Count - 1);
-        }
-        return new(nextPc, true, result);
+        return new(nextPc, true, returnsValue ? CoreInstruction.TakeReturn(values, input, normalizeReturn) : null);
     }
 
     internal RuntimePreparedFrame<T> Seal(int nextPc)

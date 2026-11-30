@@ -73,12 +73,13 @@ public static class PortableTemporalScalarReference
             return RuntimeCall<Plan, Operand>.BorrowPreparedArguments(target, buffer);
         }
 
-        internal Func<Operand?>? PrepareReturn(Operand? result)
+        internal Func<Operand?> PrepareGuardedReturn(RuntimeCellValue result)
         {
-            if (result is null || Plan.ResidentCode is not { } resident) return null;
+            var resident = Plan.ResidentCode ?? throw new InvalidOperationException("Guarded return requires resident code.");
             if (preparedTransfer is not null) throw new InvalidOperationException("Transfer already prepared.");
             var buffer = preparedTransfer = new ConfidentialStackStorage(1, resident.Memory);
-            buffer.Append(result);
+            buffer.AppendScalar(result);
+            // Only the commit path materializes the common continuation operand.
             return () => buffer[0];
         }
 
@@ -220,13 +221,24 @@ public static class PortableTemporalScalarReference
         CoreInstruction.Reserve(stack, count, limit);
     }
 
+    private static RuntimeCellValue ReadScalarAt(IList<Operand> stack, int index) =>
+        stack is IRuntimeScalarStack native ? native.ReadScalar(index) : RuntimeCellOperand.Scalar(stack[index]);
+
+    private static void PushRaw(IList<Operand> stack, ulong bits, int limit)
+    {
+        Reserve(stack, 1, limit);
+        if (stack is ConfidentialStackStorage native)
+            native.AppendScalar(new(PrimitiveType.Default, unchecked((long)bits)));
+        else stack.Add(RuntimeCellOperand.Raw(bits));
+    }
+
     private static void ApplyIndexed(IList<Operand> stack, byte op, int index, int limit, bool extendedWord = false)
     {
         if (extendedWord)
         {
             Reserve(stack, 1, limit);
-            ulong ReadByte(int offset) => (RuntimeCellOperand.Bits(stack[stack.Count - 1 - offset / 8]) >> (8 * (offset % 8))) & 255UL;
-            stack.Add(RuntimeCellOperand.Raw(ReadByte(index) | (ReadByte(index + 1) << 8)));
+            ulong ReadByte(int offset) => (ReadScalarAt(stack, stack.Count - 1 - offset / 8).UnsignedBits >> (8 * (offset % 8))) & 255UL;
+            PushRaw(stack, ReadByte(index) | (ReadByte(index + 1) << 8), limit);
             return;
         }
         _ = new CoreInstruction(CoreInstructionKind.Stack, index, op).Apply(stack, 0, limit);
@@ -361,8 +373,7 @@ public static class PortableTemporalScalarReference
                     break;
 
                 case PortableOperandFreeInstruction op when op.OpCode == DEFAULT.OP:
-                    Reserve(stack, 1, maxStackCells);
-                    stack.Add(RuntimeCellOperand.Raw(1));
+                    PushRaw(stack, 1, maxStackCells);
                     break;
 
                 case PortableOperandFreeInstruction op when op.OpCode == END.OP:
@@ -378,8 +389,7 @@ public static class PortableTemporalScalarReference
                     ApplyIndexed(stack, extended.Operation, extended.Index, maxStackCells, extendedWord: extended.Operation == 0x11);
                     break;
                 case PortableOperandFreeInstruction op when op.OpCode == 0x0F:
-                    Reserve(stack, 1, maxStackCells);
-                    stack.Add(RuntimeCellOperand.Raw(0));
+                    PushRaw(stack, 0, maxStackCells);
                     break;
                 case PortableCallInstruction call:
                     return Call(call.TargetIndex);
@@ -403,14 +413,20 @@ public static class PortableTemporalScalarReference
                     }
                     break;
                 case PortableReturnInstruction:
+                    RuntimeCellValue Normalize(RuntimeCellValue value) => new(plan.Runtime.Result,
+                        unchecked((long)RuntimeCellOperand.Canonical(plan.Runtime.Result, value.UnsignedBits)));
+                    if (scalarStack is not null)
+                    {
+                        Func<Operand?>? readResult = plan.Runtime.Result == PrimitiveType.Void ? null :
+                            frame.PrepareGuardedReturn(CoreInstruction.TakeReturn(scalarStack, normalize: Normalize));
+                        return Proposal(PortableScalarBoundaryKind.ReturnPending, pc, fuel,
+                            workspace.Seal(pc), bindings, occurrence, null, Slots: slots, ReadResult: readResult);
+                    }
                     var returning = workspace.Execute(new CoreInstruction(CoreInstructionKind.Return), pc, maxStackCells,
                         returnsValue: plan.Runtime.Result != PrimitiveType.Void,
-                        normalizeReturn: value => RuntimeCellOperand.Typed(plan.Runtime.Result,
-                            RuntimeCellOperand.Canonical(plan.Runtime.Result, RuntimeCellOperand.Bits(value))));
-                    var readResult = frame.PrepareReturn(returning.Result);
+                        normalizeReturn: value => new Operand.Value(Normalize(RuntimeCellOperand.Scalar(value))));
                     return Proposal(PortableScalarBoundaryKind.ReturnPending, returning.NextPc, fuel,
-                        workspace.Seal(returning.NextPc), bindings, occurrence,
-                        readResult is null ? returning.Result : null, Slots: slots, ReadResult: readResult);
+                        workspace.Seal(returning.NextPc), bindings, occurrence, returning.Result, Slots: slots);
                 default:
                     throw new InvalidDataException("Unexpected admitted instruction.");
             }
