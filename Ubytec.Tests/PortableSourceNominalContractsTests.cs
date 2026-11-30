@@ -211,4 +211,56 @@ public sealed class PortableSourceNominalContractsTests
             Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
                 PortableTypedSourceContracts.CompileNominal(source.Replace("new Outer(Make(count), 9)", invalid), "test-authority"));
     }
+
+    [Fact]
+    public void CompoundFieldsCompileAndExecuteThroughLocalLoans()
+    {
+        const string source = """
+            module (name:"subtree-source",version:"1",author:"Ubytec")
+            {
+                struct Inner
+                {
+                    field t_int64 Number
+                }
+                struct Wrapper
+                {
+                    field t_Inner Value
+                }
+                struct Outer
+                {
+                    field t_Wrapper Left
+                    field t_Wrapper Right
+                }
+                func Update(t_Wrapper& target) -> t_void
+                {
+                    t_Inner& sub = (@target).Value
+                    @sub = new Inner(73)
+                    (@sub).Number = 99
+                }
+                func Main() -> t_int64
+                {
+                    t_Outer p = new Outer(new Wrapper(new Inner(12)), new Wrapper(new Inner(42)))
+                    t_Wrapper& left = p.Left
+                    t_Inner before = @p.Left.Value
+                    call Update(@left)
+                    return @p.Left.Value.Number + @p.Right.Value.Number + @before.Number
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominal(source, "test-authority");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.Contains(plan.Functions.SelectMany(f => f.Code), i => i.Operation == PortableTypedOperation.SelectSubtree);
+        Assert.Equal(153L, PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.Run(plan.Functions, [plan.Entry], trustedAggregates: compiled.Nominal.Trusted);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(153L, temporal.Results[0].Value!.Value.Bits);
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominal(source.Replace("t_Inner& sub = (@target).Value",
+                "t_Inner& sub = (@target).Missing"), "test-authority"));
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominal(source.Replace("@sub = new Inner(73)",
+                "@sub = new Wrapper(new Inner(73))"), "test-authority"));
+    }
 }

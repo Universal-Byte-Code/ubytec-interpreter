@@ -65,8 +65,14 @@ internal static class PortableDesignationProvenance
             .Concat(f.Code.Where(i => i.LiteralType is not null).Select(i => i.LiteralType!))).Where(t => t.IsAggregate).Distinct().ToArray();
         if (aggregateTypes.Length != 0)
         {
+            var referenced = aggregateTypes.Select(t => t.AggregateFingerprint!).ToHashSet(StringComparer.Ordinal);
             var contracts = new PortableAggregateContractTable(functions.SelectMany(f => f.Code)
-                .Where(i => i.AggregateContract is not null).Select(i => i.AggregateContract!).DistinctBy(c => c.Fingerprint));
+                .Where(i => i.AggregateContract is not null).Select(i => i.AggregateContract!)
+                .Concat(functions.SelectMany(f => f.Code)
+                    .Where(i => i.Operation == PortableTypedOperation.SelectSubtree)
+                    .Select(i => i.AggregateContract!.SelectSubtree(i.Argument).Contract!)
+                    .Where(c => referenced.Contains(c.Fingerprint)))
+                .DistinctBy(c => c.Fingerprint));
             contracts.RequireExactReferences(aggregateTypes);
         }
 

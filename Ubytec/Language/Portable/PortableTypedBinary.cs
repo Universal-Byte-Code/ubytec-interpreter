@@ -93,8 +93,13 @@ internal static class PortableTypedBinary
         }
         if (entries.Any(e => e.Type.IsAggregate))
         {
+            var referenced = entries.Where(e => e.Type.IsAggregate).Select(e => e.Type.AggregateFingerprint!).ToHashSet(StringComparer.Ordinal);
             var contracts = new PortableAggregateContractTable(plan.Functions.SelectMany(f => f.Code)
                 .Where(i => i.AggregateContract is not null).Select(i => i.AggregateContract!)
+                .Concat(plan.Functions.SelectMany(f => f.Code)
+                    .Where(i => i.Operation == Op.SelectSubtree)
+                    .Select(i => i.AggregateContract!.SelectSubtree(i.Argument).Contract!)
+                    .Where(c => referenced.Contains(c.Fingerprint)))
                 .Concat(plan.AggregateContracts ?? []).DistinctBy(c => c.Fingerprint));
             contracts.RequireExactReferences(entries.Select(e => e.Type));
             byte[] table = contracts.Encode();
