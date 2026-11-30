@@ -99,4 +99,59 @@ public sealed class PortableAggregateProcessSourceTests
         Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() => PortableTypedProcessSource.Compile(
             DynamicSource.Replace("grant A M create 1 write : [t_int64:2]", "grant A M create 1 write : [t_int64:3]")));
     }
+
+    [Fact]
+    public void StaticComponentGrantsDoNotAuthorizeParentOrSibling()
+    {
+        const string source = """
+            process A = Writer
+            process B = Reader
+            medium M
+            shared M.Pair : [t_int64:2] = pack(12, 42)
+            grant A M.Pair[1] write
+            grant B M.Pair[1] read
+            A >-> B : [t_int64:2]&[M]
+            module (name:"component-authority",version:"0.1",author:"Ubytec")
+            {
+                func Writer() -> t_int64
+                {
+                    M.Pair[1] = 123
+                    call send_B(M.Pair)
+                    return 0
+                }
+                func Reader() -> t_int64
+                {
+                    [t_int64:2]&[M] d = receive_A()
+                    return @(@d)[1]
+                }
+            }
+            """;
+        var batch = PortableTypedProcessSource.Compile(source);
+        var plan = PortableTypedBinary.DecodeModule(batch.Image);
+        var medium = Assert.Single(plan.Topology!.AllAggregateMedia());
+        Assert.All(medium.Slots!, slot => Assert.Equal(0, (int)slot.Rights));
+        Assert.All(medium.Slots!, slot => Assert.Equal(1, Assert.Single(slot.Leaves!).Leaf));
+        var serial = PortableTypedProcessSource.Run(batch);
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = PortableTypedProcessSource.Run(batch, parallel: true);
+        using var parallelSnapshot = parallel.Snapshot;
+        Assert.All(serial.Results, x => Assert.Null(x.Fault));
+        Assert.All(parallel.Results, x => Assert.Null(x.Fault));
+        Assert.Equal(123L, parallel.Results[1].Value!.Value.Bits);
+        Assert.Equal(serialSnapshot.Trace.ToArray(), parallelSnapshot.Trace.ToArray());
+        var write = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateWrite);
+        Assert.Null(write.Effect!.Aggregate!.Before);
+        foreach (string forbidden in new[] { "return @(@d)[0]", "return project(@@d, 1)" })
+        {
+            var denied = PortableTypedProcessSource.Run(PortableTypedProcessSource.Compile(
+                source.Replace("return @(@d)[1]", forbidden)));
+            using var snapshot = denied.Snapshot;
+            Assert.IsType<InvalidDataException>(denied.Results[1].Fault);
+            Assert.DoesNotContain(denied.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateRead);
+        }
+        Assert.Throws<InvalidDataException>(() => PortableTypedProcessSource.Compile(
+            source.Replace("M.Pair[1] write", "M.Pair[2] write")));
+        Assert.Throws<InvalidDataException>(() => PortableTypedProcessSource.Compile(
+            source.Replace("M.Pair[1] write", "M.Pair[1] retire")));
+    }
 }

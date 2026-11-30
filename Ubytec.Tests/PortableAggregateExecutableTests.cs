@@ -367,7 +367,7 @@ public sealed class PortableAggregateExecutableTests
         Assert.Equal(1, read.Effect.Aggregate.Leaf);
         Assert.Contains(write.Id, read.Effect.Dependencies);
         var denied = PortableTypedTemporal.Run(decoded.Functions, [0, 1], aggregateMedium: medium with
-        { Slots = [new(0, 0, 0, m, PortableSharedRights.Write), new(1, 0, 0, m, 0)] });
+        { Slots = [new(0, 0, 0, m, 0, [new(1, PortableSharedRights.Write)]), new(1, 0, 0, m, 0)] });
         using var deniedSnapshot = denied.Snapshot;
         Assert.IsType<InvalidDataException>(denied.Results[1].Fault);
         Assert.DoesNotContain(denied.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateRead);
