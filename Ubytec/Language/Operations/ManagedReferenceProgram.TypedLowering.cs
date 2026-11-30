@@ -20,9 +20,10 @@ internal sealed partial class ManagedReferenceProgram
     }
 
     private IReadOnlyList<PortableTypedFunction> LowerTypedFunctions(List<PortableNominalLoanRequest>? loanRequests = null,
-        List<PortableNominalReturnRequest>? returnRequests = null) =>
+        List<PortableNominalReturnRequest>? returnRequests = null,
+        List<PortableNominalCapabilityDelegation>? delegationRequests = null) =>
         Array.AsReadOnly(plans.Values.OrderBy(p => p.Runtime.FunctionIndex)
-            .Select(p => LowerTypedFunction(p, loanRequests, returnRequests)).ToArray());
+            .Select(p => LowerTypedFunction(p, loanRequests, returnRequests, delegationRequests)).ToArray());
 
     internal IReadOnlyDictionary<int, NominalTypeIdentity> NominalOwners()
     {
@@ -55,11 +56,12 @@ internal sealed partial class ManagedReferenceProgram
         IReadOnlyList<PortableTypedSourceContracts.Export> exports,
         IReadOnlyDictionary<string, PortableTypedInstruction>? intrinsics = null,
         List<PortableNominalLoanRequest>? loanRequests = null,
-        List<PortableNominalReturnRequest>? returnRequests = null)
+        List<PortableNominalReturnRequest>? returnRequests = null,
+        List<PortableNominalCapabilityDelegation>? delegationRequests = null)
     {
-        if ((loanRequests is not null || returnRequests is not null) && (nominal is null || imports.Count != 0 || exports.Count != 0 || intrinsics is not null))
+        if ((loanRequests is not null || returnRequests is not null || delegationRequests is not null) && (nominal is null || imports.Count != 0 || exports.Count != 0 || intrinsics is not null))
             throw Invalid("Source loan requests require the closed nominal profile.");
-        var functions = LowerTypedFunctions(loanRequests, returnRequests).ToArray();
+        var functions = LowerTypedFunctions(loanRequests, returnRequests, delegationRequests).ToArray();
         int Index(string name) => checked((int)Find(name).Runtime.FunctionIndex);
         var boundImports = imports.Select(import =>
         {
@@ -152,7 +154,7 @@ internal sealed partial class ManagedReferenceProgram
         PortableTypedReference.Run(LowerTyped(), checked((int)Find(entry).Runtime.FunctionIndex), fuel);
 
     private PortableTypedFunction LowerTypedFunction(Plan plan, List<PortableNominalLoanRequest>? loanRequests,
-        List<PortableNominalReturnRequest>? returnRequests)
+        List<PortableNominalReturnRequest>? returnRequests, List<PortableNominalCapabilityDelegation>? delegationRequests)
     {
         if (plan.Capabilities.Count != 0 && (loanRequests is null || returnRequests is null))
             throw Invalid("Explicit capability declarations require owned nominal admission.");
@@ -216,7 +218,7 @@ internal sealed partial class ManagedReferenceProgram
                 }
             return requests;
         }
-        void EmitCall(Plan target, IReadOnlyList<(int Argument, string Authority, EntityType Subject)> requests)
+        int EmitCall(Plan target, IReadOnlyList<(int Argument, string Authority, EntityType Subject)> requests)
         {
             int site = Emit(Op.Call, checked((int)target.Runtime.FunctionIndex));
             foreach (var request in requests)
@@ -227,12 +229,23 @@ internal sealed partial class ManagedReferenceProgram
                     checked((int)target.Runtime.FunctionIndex), request.Argument, request.Authority,
                     request.Subject, plan.Name, target.Name));
             }
+            return site;
         }
         void Call(Plan target, IReadOnlyList<ScalarExpressionFragment>? arguments) =>
             EmitCall(target, CallArguments(arguments));
 
         void Expression(ScalarExpressionFragment node)
         {
+            if (node.Operator == "delegate-call")
+            {
+                if (delegationRequests is null || delegationRequests.Count >= PortableTypedFlow.MaxInstructions)
+                    throw Invalid("Delegation requires explicit host admission.");
+                var edge = DelegatedCall(plan, node);
+                int site = EmitCall(edge.Target, CallArguments(node.Operands[0].Operands));
+                delegationRequests.Add(new(checked((int)plan.Runtime.FunctionIndex), site,
+                    edge.ParentName, checked((int)edge.Target.Runtime.FunctionIndex), edge.ChildName));
+                return;
+            }
             if (node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply")
                 throw Invalid("Loan authority application must be an immediate call argument.");
             if (node.Operator == "this")

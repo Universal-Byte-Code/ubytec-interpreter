@@ -1566,4 +1566,58 @@ public sealed class PortableSourceNominalContractsTests
                 ? PortableLoanAccess.Read | PortableLoanAccess.Write : PortableLoanAccess.Read);
         Assert.Throws<InvalidDataException>(() => wider.Ownership.CreateRuntimeAuthority([edge]));
     }
+
+    [Fact]
+    public void SourceDelegationBindsExactCallAndRequiresIndependentHostAdmission()
+    {
+        const string source = """
+            module (name:"source-delegation",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                func Child(t_int64& target) -> t_int64
+                {
+                    capability borrowed loan t_int64
+                    return Observe((@target)<borrowed>)
+                }
+                func Parent(t_int64& target) -> t_int64
+                {
+                    capability original loan t_int64
+                    t_int64 seen = Observe((@target)<original>)
+                    return @seen + Child(@target)<borrowed=original>
+                }
+                func Main() -> t_int64
+                {
+                    t_int64 n = 12
+                    return Parent(n)
+                }
+            }
+            """;
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
+            source, "origin", authorizeLoan: _ => PortableLoanAccess.Read));
+        var edges = new List<PortableNominalCapabilityDelegation>();
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read,
+            authorizeDelegation: edge => { edges.Add(edge); return true; });
+        var edge = Assert.Single(edges);
+        Assert.Equal("original", edge.ParentName);
+        Assert.Equal("borrowed", edge.ChildName);
+        Assert.Throws<InvalidDataException>(() => compiled.Ownership.CreateRuntimeAuthority([]));
+        Assert.Equal(24L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(24L, temporal.Results[0].Value!.Value.Bits);
+        var bank = compiled.Ownership.CreateRuntimeAuthority();
+        Assert.True(bank.Revoke(bank.Resolve(edge.Caller, "original")));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunOwnedModule(compiled.Image,
+            compiled.Nominal, compiled.Ownership, runtimeAuthority: bank));
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: request => request.CallerName == "Child"
+                ? PortableLoanAccess.Read | PortableLoanAccess.Write : PortableLoanAccess.Read,
+            authorizeDelegation: _ => true));
+    }
 }

@@ -516,6 +516,21 @@ internal sealed partial class ManagedReferenceProgram
         return subject;
     }
 
+    private (Plan Target, string ParentName, string ChildName) DelegatedCall(Plan plan, ScalarExpressionFragment node)
+    {
+        if (nominal is null || node.Operands.Length != 3 ||
+            node.Operands[0] is not { Operator: "call", Value: { } function } ||
+            node.Operands[1] is not { Operator: "authority", Value: { } childName, Operands.Length: 0 } ||
+            node.Operands[2] is not { Operator: "authority", Value: { } parentName, Operands.Length: 0 })
+            throw Invalid("Delegation requires an owned nominal call and two named capability slots.");
+        var target = Find(function);
+        if (!plan.Capabilities.TryGetValue(parentName, out var parent) ||
+            !target.Capabilities.TryGetValue(childName, out var child) ||
+            parent.Kind != PortableNominalCapabilityKind.Loan || parent != child)
+            throw Invalid("Delegation requires matching explicitly declared loan capabilities.");
+        return (target, parentName, childName);
+    }
+
     private EntityExpressionTypes Types(Plan plan, int pc) => new(
         name => plan.Runtime.Bindings[VisibleBinding(plan, name, pc)],
         callable: name =>
@@ -524,7 +539,10 @@ internal sealed partial class ManagedReferenceProgram
             return new(target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).ToArray(),
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation,
-        special: (node, infer) => node.Operator == "this" ? InstanceReceiver(plan)
+        special: (node, infer) => node.Operator == "delegate-call"
+            ? DelegatedCall(plan, node).Target.Runtime.Result is not null
+                ? infer(node.Operands[0]) : throw Invalid("Void delegated call cannot be used as a value.")
+            : node.Operator == "this" ? InstanceReceiver(plan)
             : node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply"
                 ? LoanSubject(node, infer)
             : DynamicMember(plan, node, infer) is { } dynamicMember ? dynamicMember.Result

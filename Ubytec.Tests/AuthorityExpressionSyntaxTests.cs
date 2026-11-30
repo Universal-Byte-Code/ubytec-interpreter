@@ -75,4 +75,17 @@ public class AuthorityExpressionSyntaxTests
             _ => emitted++, _ => emitted++, _ => emitted++, _ => emitted++));
         Assert.Equal(0, emitted);
     }
+
+    [Fact]
+    public void NamedDelegationIsDistinctFromAuthorityApplicationAndAssignment()
+    {
+        var node = Parse("Child(@target)<borrowed=original> + 1");
+        Assert.Equal("+", node.Operator);
+        var delegation = node.Operands[0];
+        Assert.Equal("delegate-call", delegation.Operator);
+        Assert.Equal("call", delegation.Operands[0].Operator);
+        Assert.Equal("borrowed", delegation.Operands[1].Value);
+        Assert.Equal("original", delegation.Operands[2].Value);
+        Assert.All(delegation.Operands.Skip(1), n => Assert.Equal("authority", n.Operator));
+    }
 }

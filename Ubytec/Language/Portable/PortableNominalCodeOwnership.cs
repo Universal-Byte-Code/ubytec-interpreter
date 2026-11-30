@@ -14,13 +14,15 @@ internal sealed class PortableNominalCodeOwnership
 {
     private readonly byte[] digest;
     private readonly Residence residence;
+    private readonly IReadOnlyList<PortableNominalCapabilityDelegation> sourceDelegations;
 
     internal PortableNominalCodeOwnership(ReadOnlySpan<byte> admittedImage, int count,
         string authority, string module, string version, IReadOnlyDictionary<int, NominalTypeIdentity> owners,
         IReadOnlyDictionary<int, TypeModifiers>? visibility = null,
         IReadOnlyList<PortableNominalLoanGrant>? confinedLoans = null,
         IReadOnlyList<PortableNominalReturnGrant>? confinedReturns = null,
-        IReadOnlyList<PortableNominalCapabilityUse>? capabilityUses = null)
+        IReadOnlyList<PortableNominalCapabilityUse>? capabilityUses = null,
+        IReadOnlyList<PortableNominalCapabilityDelegation>? delegations = null)
     {
         if (admittedImage.IsEmpty || admittedImage.Length > PortableModuleFormat.MaxModuleBytes ||
             count is < 1 or > PortableTypedFlow.MaxInstructions ||
@@ -69,6 +71,10 @@ internal sealed class PortableNominalCodeOwnership
                 throw new InvalidDataException("A scoped capability must have one exact operation and subject contract.");
             signatures[key] = signature;
         }
+        var edges = (delegations ?? []).Take(PortableTypedFlow.MaxInstructions + 1).ToArray();
+        if (edges.Length > PortableTypedFlow.MaxInstructions)
+            throw new InvalidDataException("Source capability delegation limit.");
+        sourceDelegations = Array.AsReadOnly(edges);
         digest = SHA256.HashData(admittedImage);
         residence = new Residence(count, authority, module, version,
             new ReadOnlyDictionary<int, NominalTypeIdentity>(copy),
@@ -89,10 +95,16 @@ internal sealed class PortableNominalCodeOwnership
     // A runtime bank is bound to this exact immutable receipt, not just
     // the image digest: different policies may admit the same executable.
     internal PortableNominalRuntimeAuthority CreateRuntimeAuthority(
-        IReadOnlyList<PortableNominalCapabilityDelegation>? delegations = null) => new(this,
-        residence.ConfinedLoans.Select(g => (g.Function, g.Pc))
+        IReadOnlyList<PortableNominalCapabilityDelegation>? delegations = null)
+    {
+        // An explicit source policy is receipt-bound. Do not let a caller
+        // remove it or introduce alternate edges for the same destination.
+        if (sourceDelegations.Count != 0 && delegations is not null)
+            throw new InvalidDataException("Source capability delegation policy cannot be replaced.");
+        return new(this, residence.ConfinedLoans.Select(g => (g.Function, g.Pc))
             .Concat(residence.ConfinedReturns.Select(g => (g.Function, g.Pc))), residence.CapabilityUses,
-        residence.ConfinedLoans, delegations ?? []);
+            residence.ConfinedLoans, delegations ?? sourceDelegations);
+    }
 
     internal sealed class Residence
     {

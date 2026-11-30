@@ -133,6 +133,15 @@ internal static class ScalarExpressions
             parts[cursor].End == parts[cursor + 1].Start &&
             parts[cursor + 1].End == parts[cursor + 2].Start;
 
+        // Named binding is distinct from applying a capability to a designation.
+        // The entire suffix is contiguous: destination=source.
+        bool HasDelegationSuffix() =>
+            cursor > 0 && cursor + 4 < parts.Count &&
+            parts[cursor].Text == "<" && AuthorityName(parts[cursor + 1].Text) &&
+            parts[cursor + 2].Text == "=" && AuthorityName(parts[cursor + 3].Text) &&
+            parts[cursor + 4].Text == ">" &&
+            Enumerable.Range(cursor - 1, 5).All(i => parts[i].End == parts[i + 1].Start);
+
         ScalarExpressionFragment[] ReadArguments(string name, int depth)
         {
             if (Peek() != "(") throw Invalid($"Expected argument list for '{name}'.");
@@ -244,6 +253,16 @@ internal static class ScalarExpressions
                     if (Peek() != "]") throw Invalid("Unclosed index expression.");
                     cursor++;
                     left = Node("index", null, start, left, index);
+                    continue;
+                }
+                if (minimum <= 10 && left.Operator == "call" && HasDelegationSuffix())
+                {
+                    cursor++;
+                    var destination = ReadAuthority();
+                    cursor++; // =
+                    var sourceAuthority = ReadAuthority();
+                    cursor++; // >
+                    left = Node("delegate-call", null, start, left, destination, sourceAuthority);
                     continue;
                 }
                 if (minimum <= 10 &&
@@ -359,7 +378,7 @@ internal static class ScalarExpressions
         {
             if (node.Operator is "new" or "construct" or "method-call" or "this")
                 throw Invalid("Nominal construction requires an admitted aggregate execution profile.");
-            if (node.Operator is "declassify" or "authority-apply" or "authority" or "lend" or "capability-declaration" or "capability-kind")
+            if (node.Operator is "declassify" or "authority-apply" or "authority" or "lend" or "delegate-call" or "capability-declaration" or "capability-kind")
                 throw Invalid("Authority expressions require a capability-aware execution profile.");
             foreach (var child in node.Operands) RequireScalarOnly(child);
         }
