@@ -123,8 +123,8 @@ public sealed partial class PortableTemporalCoordinator
         if (source.Session != Session || destination.Session != Session ||
             !_live.Contains(source.Ordinal) || !_live.Contains(destination.Ordinal))
             throw new InvalidDataException("Invalid channel endpoints.");
-        if (_channels.Count + _designationChannels.Count + _aggregateChannels.Count >= _maxChannels ||
-            _designationChannels.ContainsKey((source.Ordinal, destination.Ordinal)) || _aggregateChannels.ContainsKey((source.Ordinal, destination.Ordinal)))
+        if (_channels.Count + _designationChannels.Count + _aggregateChannels.Count + _aggregateValueChannels.Count >= _maxChannels ||
+            _designationChannels.ContainsKey((source.Ordinal, destination.Ordinal)) || _aggregateChannels.ContainsKey((source.Ordinal, destination.Ordinal)) || _aggregateValueChannels.ContainsKey((source.Ordinal, destination.Ordinal)))
             throw new InvalidOperationException("Channel limit or conflicting channel contract.");
         PortableResourceCipher.ValidateVisibility(visibility);
         _channels.Add((source.Ordinal, destination.Ordinal), new(visibility, payloadType));
@@ -138,8 +138,8 @@ public sealed partial class PortableTemporalCoordinator
         if (source.Session != Session || destination.Session != Session ||
             !_live.Contains(source.Ordinal) || !_live.Contains(destination.Ordinal) ||
             medium == Guid.Empty || sourceBinder == Guid.Empty || destinationBinder == Guid.Empty ||
-            _channels.ContainsKey(key) || _designationChannels.ContainsKey(key) || _aggregateChannels.ContainsKey(key) ||
-            _channels.Count + _designationChannels.Count + _aggregateChannels.Count >= _maxChannels)
+            _channels.ContainsKey(key) || _designationChannels.ContainsKey(key) || _aggregateChannels.ContainsKey(key) || _aggregateValueChannels.ContainsKey(key) ||
+            _channels.Count + _designationChannels.Count + _aggregateChannels.Count + _aggregateValueChannels.Count >= _maxChannels)
             throw new InvalidDataException("Invalid designation channel contract.");
         var allowed = locations.ToHashSet();
         if (allowed.Any(id => id.Session != Session || !_cells.TryGetValue(id.Ordinal, out var cell) ||
@@ -548,7 +548,8 @@ public sealed partial class PortableTemporalCoordinator
         _typedDeadlocked.Contains(context) || !_live.Contains(waiting.Peer.Ordinal) ||
         (_channels.TryGetValue((waiting.Peer.Ordinal, context), out var scalar) && scalar.Count != 0) ||
         (_designationChannels.TryGetValue((waiting.Peer.Ordinal, context), out var designations) && designations.Count != 0) ||
-        (_aggregateChannels.TryGetValue((waiting.Peer.Ordinal, context), out var aggregates) && aggregates.Count != 0);
+        (_aggregateChannels.TryGetValue((waiting.Peer.Ordinal, context), out var aggregates) && aggregates.Count != 0) ||
+        (_aggregateValueChannels.TryGetValue((waiting.Peer.Ordinal, context), out var values) && values.Count != 0);
 
     // Only the closed managed batch adapter invokes this at quiescence.
     // No external producer exists in this profile. Wake blocked contexts
@@ -586,6 +587,7 @@ public sealed partial class PortableTemporalCoordinator
                     : JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants, c.Primitive }), secret);
             }
             CaptureAggregateResources(rows);
+            CaptureAggregateValueChannels(rows);
             foreach (var pair in _creationAuthorities.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder).ThenBy(p => p.Key.Primitive))
                 rows.Add(JsonSerializer.Serialize(new { Creator = pair.Key.Context, pair.Key.Binder, pair.Key.Primitive,
                     Rights = (int)pair.Value.Rights, pair.Value.Remaining }), false);
@@ -646,6 +648,8 @@ public sealed partial class PortableTemporalCoordinator
         _dynamicResolved.Clear();
         _channels.Clear();
         _designationChannels.Clear();
+        _aggregateValueChannels.Clear();
+        _aggregateValueQueuedBytes = 0;
         _blocked.Clear();
         _typedWaits.Clear();
         _typedDeadlocked.Clear();

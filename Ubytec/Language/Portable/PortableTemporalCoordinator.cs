@@ -711,6 +711,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             DesignationMessage = e.Effect?.DesignationMessage,
             ReferentType = e.Effect?.ReferentType, Aggregate = e.Effect?.Aggregate,
             AggregateMessage = e.Effect?.AggregateMessage,
+            AggregateValueMessage = e.Effect?.AggregateValueMessage,
             Dependencies = e.Effect?.Dependencies.Select(d => new[] { d.Context.Ordinal, d.Sequence }).ToArray()
         }), e.Visibility == PortableEventVisibility.Secret);
         trace.Seal();

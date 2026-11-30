@@ -27,7 +27,8 @@ public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableT
     PortableDesignationMessageEffectData? DesignationMessage = null,
     Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType? ReferentType = null,
     PortableAggregateEffectData? Aggregate = null,
-    PortableAggregateMessageEffectData? AggregateMessage = null);
+    PortableAggregateMessageEffectData? AggregateMessage = null,
+    PortableAggregateValueMessageEffectData? AggregateValueMessage = null);
 
 public sealed record PortableScalarEventData(ulong Round, PortableScalarBoundaryKind Kind,
     ulong Fuel, PortableInstructionOccurrence? Occurrence, ulong? Result,

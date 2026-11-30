@@ -57,8 +57,8 @@ public sealed partial class PortableTemporalCoordinator
             !_live.Contains(source.Ordinal) || !_live.Contains(destination.Ordinal) ||
             !_mediumBindings.TryGetValue((source.Ordinal, from), out var sourceMedium) || sourceMedium != medium ||
             !_mediumBindings.TryGetValue((destination.Ordinal, to), out var destinationMedium) || destinationMedium != medium ||
-            _channels.ContainsKey(key) || _designationChannels.ContainsKey(key) || _aggregateChannels.ContainsKey(key) ||
-            _channels.Count + _designationChannels.Count + _aggregateChannels.Count >= _maxChannels)
+            _channels.ContainsKey(key) || _designationChannels.ContainsKey(key) || _aggregateChannels.ContainsKey(key) || _aggregateValueChannels.ContainsKey(key) ||
+            _channels.Count + _designationChannels.Count + _aggregateChannels.Count + _aggregateValueChannels.Count >= _maxChannels)
             throw new InvalidDataException("Aggregate channel endpoints require an admitted common medium.");
         var allowed = locations.Take(_maxLocations == int.MaxValue ? _maxLocations : _maxLocations + 1).ToArray();
         if (allowed.Length > _maxLocations || allowed.Distinct().Count() != allowed.Length ||
