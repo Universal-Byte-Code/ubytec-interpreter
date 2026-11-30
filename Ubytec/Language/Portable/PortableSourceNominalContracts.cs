@@ -1,6 +1,7 @@
 using System.Collections.ObjectModel;
 using System.Text;
 using Ubytec.Language.HighLevel;
+using Ubytec.Language.HighLevel.Interfaces;
 using Ubytec.Language.Syntax.TypeSystem;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 
@@ -39,37 +40,60 @@ internal sealed class PortableSourceNominalContracts
         return contract;
     }
 
+    private sealed record InlineMember(string Name, UType Type, TypeModifiers Modifiers);
+    private sealed record InlineDeclaration(IUbytecContextEntity Entity, InlineMember[] Fields,
+        Ubytec.Language.HighLevel.Func[] Functions, string DefinitionTag);
+
     internal static PortableSourceNominalContracts Bind(Module module, string authority)
     {
         if (string.IsNullOrWhiteSpace(authority)) throw new InvalidDataException("Nominal origin must be selected independently.");
         ConfidentialityGuard.RequireClearModule(module);
-        if (module.Structs.Length > PortableAggregateContractTable.MaxContracts)
+        if ((long)module.Structs.Length + module.Records.Length > PortableAggregateContractTable.MaxContracts)
             throw new InvalidDataException("Nominal declaration count limit.");
 
-        // This profile deliberately admits only plain inline struct fields.
-        // Properties, methods, class identity and access restrictions require
-        // their own semantic admission, not a guessed storage representation.
-        var declarations = new Dictionary<Guid, Struct>();
+        // Struct fields and accessor-free record properties are ordinary
+        // inline storage. Explicit accessors must not be bypassed by
+        // treating their properties as raw fields.
+        var declarations = new Dictionary<Guid, InlineDeclaration>();
         var constructors = new Dictionary<Guid, Ubytec.Language.HighLevel.Func>();
         var claims = new Dictionary<Guid, NominalTypeUse>();
         var descriptions = new List<NominalTypeDeclaration>();
+        var candidates = new List<InlineDeclaration>();
         foreach (var declaration in module.Structs)
         {
+            if (declaration.Properties.Length != 0 || declaration.Actions.Length != 0 ||
+                declaration.Locals is not null || declaration.Globals is not null ||
+                declaration.Fields.Any(f => f.Value is not null))
+                throw new InvalidDataException("Unsupported inline struct members.");
+            candidates.Add(new(declaration,
+                declaration.Fields.Select(f => new InlineMember(f.Name, f.Type, f.Modifiers)).ToArray(),
+                declaration.Functions, "UBYTEC-SOURCE-INLINE-STRUCT-V0"));
+        }
+        foreach (var declaration in module.Records)
+        {
+            if (declaration.Actions.Length != 0 || declaration.Locals is not null ||
+                declaration.Globals is not null || declaration.Properties.Any(p => p.AccessorContext.ToArray().Length != 0))
+                throw new InvalidDataException("Only accessor-free inline record properties are admitted.");
+            candidates.Add(new(declaration,
+                declaration.Properties.Select(p => new InlineMember(p.Name, p.Type, p.Modifiers)).ToArray(),
+                declaration.Functions, "UBYTEC-SOURCE-INLINE-RECORD-V0"));
+        }
+        foreach (var candidate in candidates)
+        {
+            var declaration = candidate.Entity;
             if (declaration.Modifiers != TypeModifiers.None ||
-                declaration.Fields.Length is < 1 or > PortableAggregateContract.MaxLeaves ||
-                declaration.Properties.Length != 0 || declaration.Functions.Length > 1 ||
-                declaration.Actions.Length != 0 || declaration.Locals is not null || declaration.Globals is not null ||
-                !declarations.TryAdd(declaration.ID, declaration))
-                throw new InvalidDataException("Unsupported or duplicate inline struct declaration.");
+                candidate.Fields.Length is < 1 or > PortableAggregateContract.MaxLeaves ||
+                candidate.Functions.Length > 1 || !declarations.TryAdd(declaration.ID, candidate))
+                throw new InvalidDataException("Unsupported or duplicate inline nominal declaration.");
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream, new UTF8Encoding(false, true));
-            writer.Write("UBYTEC-SOURCE-INLINE-STRUCT-V0");
+            writer.Write(candidate.DefinitionTag);
             writer.Write(declaration.Name);
-            writer.Write(declaration.Fields.Length);
-            foreach (var field in declaration.Fields)
+            writer.Write(candidate.Fields.Length);
+            foreach (var field in candidate.Fields)
             {
                 var type = field.Type;
-                if (field.Modifiers != TypeModifiers.None || field.Value is not null ||
+                if (field.Modifiers != TypeModifiers.None ||
                     type.DesignationDepth != 0 ||
                     (type.Modifiers & ~TypeModifiers.IsArray) != 0 ||
                     type.FixedArraySize is < 1 or > PortableAggregateContract.MaxLeaves ||
@@ -82,9 +106,9 @@ internal sealed class PortableSourceNominalContracts
                 writer.Write(type.ID.HasValue);
                 if (type.ID is Guid id) writer.Write(id.ToByteArray(bigEndian: true));
             }
-            if (declaration.Functions.Length == 1)
+            if (candidate.Functions.Length == 1)
             {
-                var constructor = declaration.Functions[0];
+                var constructor = candidate.Functions[0];
                 var result = constructor.ReturnType;
                 if (constructor.Name != "init" || constructor.Modifiers != TypeModifiers.None ||
                     constructor.Definition is null || constructor.Locals is not null ||
@@ -155,8 +179,9 @@ internal sealed class PortableSourceNominalContracts
 
         var contracts = new Dictionary<Guid, PortableAggregateContract>();
         long totalBytes = 4;
-        foreach (var declaration in declarations.Values)
+        foreach (var candidate in declarations.Values)
         {
+            var declaration = candidate.Entity;
             var layout = Build(new(PrimitiveType.CustomType, id: declaration.ID, name: declaration.Name), 0);
             var contract = PortableAggregateContract.Bind(layout, catalog, claims);
             totalBytes += 36L + contract.EncodeDescriptor().Length;

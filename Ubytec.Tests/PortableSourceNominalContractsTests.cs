@@ -299,4 +299,44 @@ public sealed class PortableSourceNominalContractsTests
             Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
                 PortableTypedSourceContracts.CompileNominal(source.Replace("new Point(21)", invalid), "test-authority"));
     }
+
+    [Fact]
+    public void PositionalRecordsUseExactNominalContentAndComposeWithStructs()
+    {
+        const string source = """
+            module (name:"records",version:"1",author:"Ubytec")
+            {
+                record Point(t_int64 X, t_int64 Y)
+                struct PointLike
+                {
+                    field t_int64 X
+                    field t_int64 Y
+                }
+                record Pair(t_Point Left, t_Point Right)
+                func Update(t_Point& target) -> t_void
+                {
+                    (@target).Y = 73
+                }
+                func Main() -> t_int64
+                {
+                    t_Pair p = new Pair(new Point(12, 42), new Point(9, 21))
+                    t_Point old = @p.Left
+                    call Update(p.Left)
+                    return @p.Left.Y + @p.Right.Y + @old.Y
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominal(source, "test-authority");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.Contains(compiled.Nominal.Catalog.Declarations, d =>
+            d.DisplayName == "Point" && d.Kind == NominalDeclarationKind.Record);
+        Assert.Equal(136L, PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.Run(plan.Functions, [plan.Entry], trustedAggregates: compiled.Nominal.Trusted);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(136L, temporal.Results[0].Value!.Value.Bits);
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominal(source.Replace("new Point(12, 42)", "new PointLike(12, 42)"), "test-authority"));
+    }
 }
