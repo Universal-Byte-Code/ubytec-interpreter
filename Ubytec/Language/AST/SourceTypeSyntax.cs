@@ -48,8 +48,8 @@ internal static class SourceTypeSyntax
                 {
                     int end = token.Source.IndexOf(']', offset + 1);
                     if (end < 0) throw new SyntaxException(0xBAD06A, "Unterminated designation domain.");
-                    string name = token.Source[(offset + 1)..end];
-                    try { binder = EntityDomain.SourceBinder(name); }
+                    string domainName = token.Source[(offset + 1)..end];
+                    try { binder = EntityDomain.SourceBinder(domainName); }
                     catch (ArgumentException) { throw new SyntaxException(0xBAD06A, "Invalid designation domain."); }
                     offset = end + 1;
                 }

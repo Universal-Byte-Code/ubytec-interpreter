@@ -14,7 +14,8 @@ internal static class PortableTypedProcessSource
 {
     internal enum Direction { Both, In, Out }
     internal sealed record Process(string Name, string Function);
-    internal sealed record Relation(string Left, Direction Operator, string Right, PrimitiveType PayloadType);
+    internal sealed record Relation(string Left, Direction Operator, string Right, PrimitiveType PayloadType,
+        string? Domain = null);
     internal sealed record Resource(string Name, ulong Initial);
     internal sealed record Grant(string Process, string Resource, PortableSharedRights Rights);
     internal sealed record Topology(IReadOnlyList<Process> Processes, IReadOnlyList<Relation> Relations,
@@ -89,7 +90,7 @@ internal static class PortableTypedProcessSource
                     continue;
                 }
                 var relation = Regex.Match(line,
-                    $@"^\s*({Alias})\s*(<->|<-<|>->)\s*({Alias})\s*:\s*(t_[A-Za-z0-9_]+)\s*$");
+                    $@"^\s*({Alias})\s*(<->|<-<|>->)\s*({Alias})\s*:\s*(t_[A-Za-z0-9_]+)(?:&\[({Name})\])?\s*$");
                 if (relation.Success)
                 {
                     if (relations.Count >= 1024) throw new InvalidDataException("Process relation limit.");
@@ -98,10 +99,13 @@ internal static class PortableTypedProcessSource
                         type != TypeName(primitive) ||
                         !PortableCallableTable.IsScalarSignatureType(primitive, 0, 1, false))
                         throw new InvalidDataException("Unsupported scalar process payload type.");
+                    string? domain = relation.Groups[5].Success ? relation.Groups[5].Value : null;
+                    if (domain is not null && primitive != PrimitiveType.UInt64)
+                        throw new InvalidDataException("Current common-medium referents must be UInt64.");
                     relations.Add(new(relation.Groups[1].Value, relation.Groups[2].Value switch
                     {
                         "<->" => Direction.Both, "<-<" => Direction.In, _ => Direction.Out
-                    }, relation.Groups[3].Value, primitive));
+                    }, relation.Groups[3].Value, primitive, domain));
                     continue;
                 }
                 if (Regex.IsMatch(line, @"^\s*(process|medium|shared|grant|import|export)\b") ||
@@ -119,17 +123,20 @@ internal static class PortableTypedProcessSource
         int Slot(string name) => index.TryGetValue(name, out int i) ? i :
             throw new InvalidDataException("Unknown process endpoint: " + name);
         var edges = new Dictionary<(int Source, int Destination), PortableTypedPipeGrant>();
-        void Edge(int from, int to, PrimitiveType type)
+        void Edge(int from, int to, PrimitiveType type, string? domain)
         {
+            if (domain is not null && domain != mediumName)
+                throw new InvalidDataException("Designation relation requires its declared common medium.");
+            Guid? binder = domain is null ? null : EntityDomain.SourceBinder(domain);
             if (from == to || edges.Count >= 1024 ||
-                !edges.TryAdd((from, to), new(from, to, PayloadType: type)))
+                !edges.TryAdd((from, to), new(from, to, binder, binder, type)))
                 throw new InvalidDataException("Self, duplicate or excessive process relation.");
         }
         foreach (var relation in relations)
         {
             int left = Slot(relation.Left), right = Slot(relation.Right);
-            if (relation.Operator != Direction.In) Edge(left, right, relation.PayloadType);
-            if (relation.Operator != Direction.Out) Edge(right, left, relation.PayloadType);
+            if (relation.Operator != Direction.In) Edge(left, right, relation.PayloadType, relation.Domain);
+            if (relation.Operator != Direction.Out) Edge(right, left, relation.PayloadType, relation.Domain);
         }
 
         PortableTypedProcessMedium? common = null;
@@ -161,23 +168,34 @@ internal static class PortableTypedProcessSource
         {
             string alias = processes[i].Name;
             preamble.AppendLine($"export {processes[i].Function} as process_{alias}");
-            void Declare(bool send, PrimitiveType[] types)
+            void Declare(bool send, (PrimitiveType Type, Guid? Binder)[] types)
             {
                 string prefix = (send ? "send_" : "receive_") + alias;
-                foreach (var type in types)
+                foreach (var (type, binder) in types)
                 {
-                    // A homogeneous endpoint has the short spelling. A
-                    // heterogeneous endpoint uses explicit type suffixes.
-                    string name = types.Length == 1 ? prefix : prefix + "_" + TypeName(type)[2..];
-                    if (!intrinsics.TryAdd(name, new(send ? Op.Send : Op.Receive, i, PipeType: type)))
+                    bool designation = binder.HasValue;
+                    string spelling = TypeName(type) + (designation ? $"&[{mediumName}]" : "");
+                    string suffix = TypeName(type)[2..] + (designation ? "_designation" : "");
+                    string name = types.Length == 1 ? prefix : prefix + "_" + suffix;
+                    var instruction = designation
+                        ? new PortableTypedInstruction(send ? Op.SendDesignation : Op.ReceiveDesignation, i,
+                            LiteralType: new PortableEntityTypeEntry(type, TypeModifiers.None, 0)
+                                .Designate(new EntityDomain.CommonMedium(binder!.Value)))
+                        : new PortableTypedInstruction(send ? Op.Send : Op.Receive, i, PipeType: type);
+                    if (name.Length > 63 || !intrinsics.TryAdd(name, instruction))
                         throw new InvalidDataException("Ambiguous generated process operation name.");
+                    // Identity annotation is a typing signature, not a
+                    // transferable read/write loan. The intrinsic call is
+                    // erased before executable loan admission.
                     preamble.AppendLine(send
-                        ? $"import {name} from pipe_intrinsic.send ({TypeName(type)}) -> t_void"
-                        : $"import {name} from pipe_intrinsic.receive () -> {TypeName(type)}");
+                        ? $"import {name} from pipe_intrinsic.send ({spelling}{(designation ? " identity" : "")}) -> t_void"
+                        : $"import {name} from pipe_intrinsic.receive () -> {spelling}{(designation ? " returns ()" : "")}");
                 }
             }
-            Declare(true, edges.Values.Where(e => e.Destination == i).Select(e => e.PayloadType).Distinct().OrderBy(t => t).ToArray());
-            Declare(false, edges.Values.Where(e => e.Source == i).Select(e => e.PayloadType).Distinct().OrderBy(t => t).ToArray());
+            Declare(true, edges.Values.Where(e => e.Destination == i)
+                .Select(e => (e.PayloadType, e.SourceBinder)).Distinct().OrderBy(t => t.PayloadType).ThenBy(t => t.SourceBinder).ToArray());
+            Declare(false, edges.Values.Where(e => e.Source == i)
+                .Select(e => (e.PayloadType, e.DestinationBinder)).Distinct().OrderBy(t => t.PayloadType).ThenBy(t => t.DestinationBinder).ToArray());
         }
         if (common is not null)
             for (int i = 0; i < common.Resources.Count; i++)

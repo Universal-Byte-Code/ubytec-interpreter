@@ -54,7 +54,8 @@ internal sealed partial class ManagedReferenceProgram
             foreach (var import in imports)
             {
                 if (!intrinsics.TryGetValue(import.Alias, out var instruction)) continue;
-                bool pipe = instruction.Operation is Op.Send or Op.Receive;
+                bool pipe = instruction.Operation is Op.Send or Op.Receive or Op.SendDesignation or Op.ReceiveDesignation;
+                bool designation = instruction.Operation is Op.SendDesignation or Op.ReceiveDesignation or Op.SharedDesignate;
                 if (pipe ? import.Module != "pipe_intrinsic" :
                     import.Module != "medium_intrinsic" ||
                     instruction.Operation is not (Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange or Op.SharedDesignate))
@@ -63,19 +64,19 @@ internal sealed partial class ManagedReferenceProgram
                 var stub = functions[index];
                 int arguments = instruction.Operation switch
                 {
-                    Op.Send or Op.SharedWrite or Op.SharedAdd => 1,
+                    Op.Send or Op.SendDesignation or Op.SharedWrite or Op.SharedAdd => 1,
                     Op.SharedCompareExchange => 2,
                     _ => 0
                 };
-                var payload = new PortableEntityTypeEntry(pipe ? instruction.PipeType : PrimitiveType.UInt64,
-                    TypeModifiers.None, 0);
-                var result = instruction.Operation == Op.SharedDesignate ? instruction.LiteralType! :
-                    new PortableEntityTypeEntry(instruction.Operation switch
-                    {
-                        Op.Send or Op.SharedWrite => PrimitiveType.Void,
-                        Op.SharedCompareExchange => PrimitiveType.Bool,
-                        _ => payload.Primitive
-                    }, TypeModifiers.None, 0);
+                var payload = designation ? instruction.LiteralType! :
+                    new PortableEntityTypeEntry(pipe ? instruction.PipeType : PrimitiveType.UInt64,
+                        TypeModifiers.None, 0);
+                var result = instruction.Operation switch
+                {
+                    Op.Send or Op.SendDesignation or Op.SharedWrite => new PortableEntityTypeEntry(PrimitiveType.Void, TypeModifiers.None, 0),
+                    Op.SharedCompareExchange => new PortableEntityTypeEntry(PrimitiveType.Bool, TypeModifiers.None, 0),
+                    _ => payload
+                };
                 if (stub.ArgumentCount != arguments || stub.Result != result ||
                     stub.Bindings.Any(b => b != payload))
                     throw Invalid("Invalid temporal intrinsic signature.");
@@ -83,7 +84,7 @@ internal sealed partial class ManagedReferenceProgram
                 // A compiler intrinsic is not a callable boundary. Erase
                 // its temporary signature after validating it; retain an
                 // inert trap at the same local index.
-                if (instruction.Operation == Op.SharedDesignate)
+                if (designation)
                     functions[index] = new([], 0, new(PrimitiveType.Void, TypeModifiers.None, 0),
                         [new(Op.Trap)]);
             }
