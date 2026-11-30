@@ -178,7 +178,10 @@ public static class PortableBinaryCodec
     }
 
     /// <summary>Encodes a typed PMF model and verifies the resulting canonical image.</summary>
-    public static byte[] Encode(PortableBinaryModule module)
+    public static byte[] Encode(PortableBinaryModule module) => Encode(module, null);
+
+    internal static byte[] Encode(PortableBinaryModule module,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates)
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(module.ContainerSections);
@@ -223,7 +226,7 @@ public static class PortableBinaryCodec
             offset += section.Payload.Length;
         }
 
-        PortableModuleFormat.Verify(output);
+        _ = PortableModuleFormat.Decode(output, trustedAggregates);
         return output;
     }
 

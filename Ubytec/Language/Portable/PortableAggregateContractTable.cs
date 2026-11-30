@@ -29,6 +29,8 @@ internal sealed class PortableAggregateContractTable
         }
     }
 
+    internal IReadOnlyList<PortableAggregateContract> Contracts => Array.AsReadOnly(entries.Values.ToArray());
+
     internal PortableAggregateContract Resolve(PortableEntityTypeEntry type) =>
         type.AggregateFingerprint is string fingerprint && entries.TryGetValue(fingerprint, out var contract)
             ? contract : throw Invalid("Unadmitted aggregate type reference.");

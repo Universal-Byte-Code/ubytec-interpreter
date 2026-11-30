@@ -143,8 +143,11 @@ public static class PortableBinaryVerifier
     public static void Verify(ReadOnlySpan<byte> bytes, PortableExecutionProfile requiredProfile) =>
         VerifyCore(bytes, requiredProfile);
 
+    internal static void VerifyNominal(ReadOnlySpan<byte> bytes, IReadOnlyDictionary<string, PortableAggregateContract> trustedAggregates) =>
+        VerifyCore(bytes, null, trustedAggregates: trustedAggregates);
+
     private static void VerifyCore(ReadOnlySpan<byte> bytes, PortableExecutionProfile? requiredProfile,
-        OccurrenceProbe? probe = null)
+        OccurrenceProbe? probe = null, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         if (bytes.Length > PortableModuleFormat.MaxModuleBytes)
             throw new InvalidDataException($"Portable module exceeds the {PortableModuleFormat.MaxModuleBytes}-byte runtime limit.");
@@ -191,7 +194,7 @@ public static class PortableBinaryVerifier
             int length = checked((int)rawLength);
             // Store bounds only. The caller-owned input remains borrowed for
             // this synchronous verification, including the executable digest.
-            VerifySectionPayload(kind, flags, bytes.Slice(offset, length));
+            VerifySectionPayload(kind, flags, bytes.Slice(offset, length), trustedAggregates);
             sections.Add(new RawSection(kind, flags, offset, length));
             offset += length;
         }
@@ -228,7 +231,7 @@ public static class PortableBinaryVerifier
     private static void VerifySectionPayload(
         ushort kind,
         PortableModuleSectionFlags flags,
-        ReadOnlySpan<byte> payload)
+        ReadOnlySpan<byte> payload, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         bool critical = (flags & PortableModuleSectionFlags.Critical) != 0;
         switch ((PortableModuleSectionKind)kind)
@@ -256,7 +259,7 @@ public static class PortableBinaryVerifier
                 if (flags != PortableModuleSectionFlags.Critical)
                     throw new InvalidDataException("Typed designation executable must be critical.");
                 PortableTypedRawVerifier.Verify(payload);
-                _ = PortableTypedBinary.DecodePreflightedPayload(payload);
+                _ = PortableTypedBinary.DecodePreflightedPayload(payload, trustedAggregates);
                 break;
 
             case PortableModuleSectionKind.IndexedExtensionBindings:

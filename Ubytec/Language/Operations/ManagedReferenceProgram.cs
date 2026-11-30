@@ -27,11 +27,15 @@ internal sealed partial class ManagedReferenceProgram
     private sealed record SourceOperands(ScalarExpressionFragment? Expression = null, Operand? Initial = null);
     private readonly Dictionary<string, Plan> plans;
     private readonly PortableSourceMediumEnvironment? medium;
+    private readonly PortableSourceNominalContracts? nominal;
     private readonly Dictionary<string, PortableAggregateContract> aggregateContracts = new(StringComparer.Ordinal);
-    private ManagedReferenceProgram(Dictionary<string, Plan> plans, PortableSourceMediumEnvironment? medium)
+    private ManagedReferenceProgram(Dictionary<string, Plan> plans, PortableSourceMediumEnvironment? medium,
+        PortableSourceNominalContracts? nominal)
     {
         this.plans = plans;
         this.medium = medium;
+        this.nominal = nominal;
+        foreach (var contract in nominal?.Trusted.Values ?? []) aggregateContracts.Add(contract.Fingerprint, contract);
     }
 
     internal static ManagedReferenceProgram Compile(string source)
@@ -40,17 +44,18 @@ internal sealed partial class ManagedReferenceProgram
     }
 
     internal static ManagedReferenceProgram CompileModule(Ubytec.Language.HighLevel.Module module,
-        PortableSourceMediumEnvironment? medium = null)
+        PortableSourceMediumEnvironment? medium = null, PortableSourceNominalContracts? nominal = null)
     {
         Ubytec.Language.HighLevel.ConfidentialityGuard.RequireClearModule(module);
         if (module.Fields.Length != 0 || module.Properties.Length != 0 || module.Actions.Length != 0 ||
-            module.Classes.Length != 0 || module.Structs.Length != 0 || module.Records.Length != 0 ||
+            module.Classes.Length != 0 || (module.Structs.Length != 0 && nominal is null) || module.Records.Length != 0 ||
             module.Enums.Length != 0 || module.Interfaces.Length != 0 || module.SubModules.Length != 0 ||
             module.LocalContext is not null || module.GlobalContext is not null ||
             (module.Requires?.Length ?? 0) != 0)
             throw Invalid("Managed reference profile admits module-level functions only.");
 
         var plans = new Dictionary<string, Plan>(StringComparer.Ordinal);
+        var program = new ManagedReferenceProgram(plans, medium, nominal);
         foreach (SourceFunction function in module.Functions)
         {
             if (function.Definition is null || function.Locals is not null)
@@ -61,7 +66,7 @@ internal sealed partial class ManagedReferenceProgram
             int[] sites = bindings.Select(binding => binding.IsLocal
                 ? Array.FindIndex(body, op => op is VAR varOp && varOp.Variable.Name == binding.Name)
                 : -1).ToArray();
-            var contents = bindings.Select(binding => Declared(binding.Type)).ToArray();
+            var contents = bindings.Select(binding => program.Declared(binding.Type)).ToArray();
             var lexical = new RuntimeLexicalPlan(
                 Enumerable.Range(0, body.Length).Select(pc => flow.Regions(pc).ToArray()).ToArray(),
                 sites, Enumerable.Range(0, body.Length).Select(pc =>
@@ -70,12 +75,11 @@ internal sealed partial class ManagedReferenceProgram
             var instructions = body.Select((op, pc) => LowerCore(bindings, contents, flow, body, op, pc)).ToArray();
             var runtime = new RuntimeFunctionPlan<SourceOperands, EntityType, EntityType?>(
                 checked((uint)plans.Count), instructions, contents, function.Arguments.Length,
-                ResultType(function.ReturnType), lexical);
+                program.ResultType(function.ReturnType), lexical);
             var plan = new Plan(function.Name, bindings, body, flow, runtime);
             if (!plans.TryAdd(function.Name, plan))
                 throw Invalid($"Duplicate function '{function.Name}'.");
         }
-        var program = new ManagedReferenceProgram(plans, medium);
         foreach (var function in module.Functions)
         {
             foreach (var type in plans[function.Name].Bindings.Select(b => b.Type).Append(function.ReturnType))
@@ -87,18 +91,28 @@ internal sealed partial class ManagedReferenceProgram
     }
 
     // Void is absence of a result, not an operand type or a fabricated cell.
-    private static EntityType? ResultType(UType type) =>
+    private EntityType? ResultType(UType type) =>
         type.Type == PrimitiveType.Void && type.DesignationDepth == 0 && type.Modifiers == TypeModifiers.None
             ? null : Declared(type);
 
-    private static EntityType Declared(UType type)
+    private EntityType Declared(UType type)
     {
-        if (type.IsArray)
+        if (type.IsArray || type.Type == PrimitiveType.CustomType)
         {
-            if (type.Modifiers != TypeModifiers.IsArray || type.Type == PrimitiveType.CustomType ||
-                !FunctionCode.IsCellType(new UType(type.Type)) || type.FixedArraySize is < 1 or > 4096)
-                throw Invalid("Only nonnullable fixed scalar arrays are admitted in the typed source profile.");
-            EntityType result = new EntityType.Aggregate(ArrayContract(type.Type, checked((int)type.FixedArraySize)).Fingerprint);
+            PortableAggregateContract contract;
+            if (type.Type == PrimitiveType.CustomType)
+            {
+                if (nominal is null) throw Invalid("Nominal type requires an independently selected source catalog.");
+                contract = nominal.Resolve(type);
+            }
+            else
+            {
+                if (type.Modifiers != TypeModifiers.IsArray ||
+                    !FunctionCode.IsCellType(new UType(type.Type)) || type.FixedArraySize is < 1 or > 4096)
+                    throw Invalid("Only nonnullable fixed scalar arrays are admitted in the typed source profile.");
+                contract = ArrayContract(type.Type, checked((int)type.FixedArraySize));
+            }
+            EntityType result = new EntityType.Aggregate(contract.Fingerprint);
             if (type.DesignationDomains is null)
                 for (int i = 0; i < type.DesignationDepth; i++) result = new EntityType.Designation(result);
             else
@@ -172,8 +186,20 @@ internal sealed partial class ManagedReferenceProgram
     private (PortableAggregateContract Contract, int? Leaf)? AggregateIntrinsic(
         ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
     {
-        if (node.Operator != "call" || node.Value is not ("pack" or "project") || plans.ContainsKey(node.Value))
+        if (node.Operator != "call" || node.Value is not string name || plans.ContainsKey(name))
             return null;
+        var declaration = nominal?.Catalog.Declarations.SingleOrDefault(d => d.DisplayName == name);
+        if (declaration is not null)
+        {
+            var target = nominal!.ByDeclaration[declaration.Identity.DeclarationId];
+            if (node.Operands.Length != target.CellCount)
+                throw Invalid("Nominal constructor requires exactly the flattened logical scalar fields.");
+            for (int i = 0; i < node.Operands.Length; i++)
+                if (infer(node.Operands[i]) != EntityType.Of(target.LeafType(i)))
+                    throw Invalid("Nominal constructor field type mismatch.");
+            return (target, null);
+        }
+        if (name is not ("pack" or "project")) return null;
         if (node.Value == "pack")
         {
             if (node.Operands.Length is < 1 or > PortableAggregateContract.MaxLeaves ||
@@ -199,6 +225,7 @@ internal sealed partial class ManagedReferenceProgram
             infer(node.Operands[0]) is not EntityType.Designation { Content: EntityType.Aggregate aggregate } parent ||
             !aggregateContracts.TryGetValue(aggregate.Fingerprint, out var contract))
             throw Invalid("Element selection requires an aggregate designation.");
+        _ = contract.ArrayElementType; // source indexing remains array-only
         var index = node.Operands[1];
         try { RuntimeOperandTypes.RequireIndex(infer(index)); }
         catch (InvalidDataException error) { throw Invalid(error.Message); }

@@ -71,4 +71,45 @@ public sealed class PortableSourceNominalContractsTests
         var recursive = SourceCompiler.ParseReferenceDeclarations(Source.Replace("t_int64 Number", "t_Outer Number"));
         Assert.Throws<InvalidDataException>(() => PortableSourceNominalContracts.Bind(recursive, "origin"));
     }
+
+    [Fact]
+    public void NominalVariablesArgumentsAndReturnsCompileThroughTrustedModule()
+    {
+        const string source = """
+            module (name:"point",version:"1",author:"Ubytec")
+            {
+                struct Point
+                {
+                    field t_int64 X
+                    field t_int64 Y
+                }
+                func Copy(t_Point p) -> t_Point
+                {
+                    return @p
+                }
+                func Read(t_Point& p) -> t_int64
+                {
+                    return project(@@p, 1)
+                }
+                func Main() -> t_int64
+                {
+                    t_Point p = Point(12, 42)
+                    t_Point q = Copy(@p)
+                    return Read(q)
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominal(source, "test-authority");
+        Assert.Throws<InvalidDataException>(() => PortableBinaryVerifier.Verify(compiled.Image));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodeModule(compiled.Image));
+        PortableBinaryVerifier.VerifyNominal(compiled.Image, compiled.Nominal.Trusted);
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.Equal(42L, PortableTypedBinary.RunModule(compiled.Image, trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
+        var serial = PortableTypedTemporal.Run(plan.Functions, [plan.Entry], trustedAggregates: compiled.Nominal.Trusted);
+        using var snapshot = serial.Snapshot;
+        Assert.Null(serial.Results[0].Fault);
+        Assert.Equal(42L, serial.Results[0].Value!.Value.Bits);
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+            PortableTypedSourceContracts.CompileNominal(source.Replace("Point(12, 42)", "Point(true, 42)"), "test-authority"));
+    }
 }

@@ -11,7 +11,8 @@ namespace Ubytec.Language.Portable;
 // not an extension to the untyped indexed instruction stream.
 internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<PortableTypedFunction> Functions,
     IReadOnlyList<PortableTypedImport>? Imports = null, IReadOnlyList<PortableTypedExport>? Exports = null,
-    PortableTypedProcessTopology? Topology = null);
+    PortableTypedProcessTopology? Topology = null,
+    IReadOnlyList<PortableAggregateContract>? AggregateContracts = null);
 
 internal static class PortableTypedBinary
 {
@@ -20,7 +21,8 @@ internal static class PortableTypedBinary
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
     private const int MaxBytes = 16 * 1024 * 1024;
-    internal static byte[] EncodeModule(ReadOnlySpan<byte> astOnlyModule, PortableTypedBinaryPlan plan)
+    internal static byte[] EncodeModule(ReadOnlySpan<byte> astOnlyModule, PortableTypedBinaryPlan plan,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         var image = PortableModuleFormat.Decode(astOnlyModule);
         if (image.Sections.Count != 1)
@@ -28,13 +30,13 @@ internal static class PortableTypedBinary
         var sections = image.Sections.Append(new PortableModuleSection(
             (ushort)PortableModuleSectionKind.TypedDesignationExecutable,
             PortableModuleSectionFlags.Critical, EncodePayload(plan))).ToArray();
-        return PortableBinaryCodec.Encode(new(image.MajorVersion, image.MinorVersion, sections, null));
+        return PortableBinaryCodec.Encode(new(image.MajorVersion, image.MinorVersion, sections, null), trustedAggregates);
     }
 
     internal static PortableTypedBinaryPlan DecodeModule(ReadOnlySpan<byte> bytes,
         IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
-        var image = PortableModuleFormat.Decode(bytes);
+        var image = PortableModuleFormat.Decode(bytes, trustedAggregates);
         return DecodePayload(image.GetRequiredSection(PortableModuleSectionKind.TypedDesignationExecutable).Payload.Span, trustedAggregates);
     }
 
@@ -93,7 +95,7 @@ internal static class PortableTypedBinary
         {
             var contracts = new PortableAggregateContractTable(plan.Functions.SelectMany(f => f.Code)
                 .Where(i => i.AggregateContract is not null).Select(i => i.AggregateContract!)
-                .DistinctBy(c => c.Fingerprint));
+                .Concat(plan.AggregateContracts ?? []).DistinctBy(c => c.Fingerprint));
             contracts.RequireExactReferences(entries.Select(e => e.Type));
             byte[] table = contracts.Encode();
             writer.Write(table.Length);
@@ -562,7 +564,7 @@ internal static class PortableTypedBinary
         if (!read.End) throw new InvalidDataException("Trailing typed executable payload.");
         if (usedTypes.Any(used => !used)) throw new InvalidDataException("Unused typed type table entry.");
         var plan = new PortableTypedBinaryPlan(entry, Array.AsReadOnly(functions),
-            Array.AsReadOnly(imports), Array.AsReadOnly(exports), topology);
+            Array.AsReadOnly(imports), Array.AsReadOnly(exports), topology, contracts?.Contracts);
         Verify(plan);
         return plan;
     }

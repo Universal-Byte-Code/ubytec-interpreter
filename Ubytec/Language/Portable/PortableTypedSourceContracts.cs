@@ -21,6 +21,20 @@ internal static class PortableTypedSourceContracts
     internal static byte[] Compile(string source, string? entry = "Main") =>
         CompileCore(source, entry, null);
 
+    // The host chooses the declaration origin explicitly. Source author
+    // metadata is not authentication and an arbitrary UBCM never creates trust.
+    internal static (byte[] Image, PortableSourceNominalContracts Nominal) CompileNominal(
+        string source, string authority, string entry = "Main")
+    {
+        var module = SourceCompiler.ParseReferenceDeclarations(source);
+        var nominal = PortableSourceNominalContracts.Bind(module, authority);
+        var program = ManagedReferenceProgram.CompileModule(module, nominal: nominal);
+        var plan = program.LowerTypedModule(entry, [], []);
+        byte[] image = PortableTypedBinary.EncodeModule(PortableModuleFormat.Encode(module), plan, nominal.Trusted);
+        PortableBinaryVerifier.VerifyNominal(image, nominal.Trusted);
+        return (image, nominal);
+    }
+
     internal static byte[] CompileCore(string source, string? entry,
         IReadOnlyDictionary<string, PortableTypedInstruction>? intrinsics,
         PortableSourceMediumEnvironment? medium = null)

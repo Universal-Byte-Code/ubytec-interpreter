@@ -107,7 +107,10 @@ internal sealed partial class ManagedReferenceProgram
         }
         var plan = new PortableTypedBinaryPlan(entry is null ? PortableTypedBinary.NoEntry : Index(entry), Array.AsReadOnly(functions),
             Array.AsReadOnly(boundImports), Array.AsReadOnly(exports.Select(e =>
-                new PortableTypedExport(e.Symbol, Index(e.Function))).ToArray()));
+                new PortableTypedExport(e.Symbol, Index(e.Function))).ToArray()),
+            AggregateContracts: functions.SelectMany(f => f.Bindings.Append(f.Result))
+                .Where(t => t.IsAggregate).Select(t => t.AggregateFingerprint!).Distinct(StringComparer.Ordinal)
+                .Select(fingerprint => aggregateContracts[fingerprint]).ToArray());
         var assumptions = PortableTypedModuleLinker.ValidateContracts(plan);
         _ = PortableDesignationProvenance.InferModule(plan.Functions, importAssumptions: assumptions);
         return plan;
@@ -355,7 +358,7 @@ internal sealed partial class ManagedReferenceProgram
         // lexical retirement already creates a fresh scope on each entry.
         var lexical = new PortableTypedLexicalLayout(paths.ToArray(), owners, []);
         var resultType = PortableEntityTypeEntry.FromSemantic(plan.Runtime.Result);
-        return new(plan.Bindings.Select(b => b.Type.IsArray ? PortableEntityTypeEntry.FromSemantic(Declared(b.Type)) : PortableEntityTypeEntry.FromDeclared(b.Type)).ToArray(),
+        return new(plan.Bindings.Select(b => b.Type.IsArray || b.Type.Type == PrimitiveType.CustomType ? PortableEntityTypeEntry.FromSemantic(Declared(b.Type)) : PortableEntityTypeEntry.FromDeclared(b.Type)).ToArray(),
             plan.Runtime.ArgumentCount, resultType, code.ToArray(), lexical);
     }
 }

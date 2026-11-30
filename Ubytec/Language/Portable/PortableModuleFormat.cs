@@ -194,7 +194,10 @@ public static class PortableModuleFormat
     }
 
     /// <summary>Decodes and verifies PMF v0 framing and canonical standard-section payloads.</summary>
-    public static PortableModuleImage Decode(ReadOnlySpan<byte> bytes)
+    public static PortableModuleImage Decode(ReadOnlySpan<byte> bytes) => Decode(bytes, null);
+
+    internal static PortableModuleImage Decode(ReadOnlySpan<byte> bytes,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates)
     {
         if (bytes.Length > MaxModuleBytes)
             throw new InvalidDataException($"Portable module exceeds the {MaxModuleBytes}-byte runtime limit.");
@@ -241,7 +244,7 @@ public static class PortableModuleFormat
             byte[] payload = bytes.Slice(offset, length).ToArray();
             offset += length;
 
-            ValidateSection(kind, flags, payload);
+            ValidateSection(kind, flags, payload, trustedAggregates);
             sections.Add(new PortableModuleSection(kind, flags, payload));
         }
 
@@ -299,7 +302,7 @@ public static class PortableModuleFormat
     private static void ValidateSection(
         ushort kind,
         PortableModuleSectionFlags flags,
-        ReadOnlySpan<byte> payload)
+        ReadOnlySpan<byte> payload, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         bool critical = (flags & PortableModuleSectionFlags.Critical) != 0;
         switch ((PortableModuleSectionKind)kind)
@@ -330,7 +333,7 @@ public static class PortableModuleFormat
             case PortableModuleSectionKind.TypedDesignationExecutable:
                 if (flags != PortableModuleSectionFlags.Critical)
                     throw new InvalidDataException("Typed designation executable must be critical.");
-                _ = PortableTypedBinary.DecodePayload(payload);
+                _ = PortableTypedBinary.DecodePayload(payload, trustedAggregates);
                 break;
 
             case PortableModuleSectionKind.IndexedExtensionBindings:

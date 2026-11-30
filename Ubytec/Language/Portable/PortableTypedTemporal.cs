@@ -61,7 +61,10 @@ internal static class PortableTypedTemporal
             throw new InvalidDataException("Invalid typed temporal execution extent.");
         // Canonical binary roundtrip provides an owned immutable decoded plan,
         // with the same admission rules as the standalone typed executable.
-        var payload = PortableTypedBinary.EncodePayload(new(PortableTypedBinary.NoEntry, functions));
+        var referenced = functions.SelectMany(f => f.Bindings.Append(f.Result))
+            .Where(t => t.IsAggregate).Select(t => t.AggregateFingerprint!).ToHashSet(StringComparer.Ordinal);
+        var evidence = trustedAggregates?.Values.Where(c => referenced.Contains(c.Fingerprint)).ToArray();
+        var payload = PortableTypedBinary.EncodePayload(new(PortableTypedBinary.NoEntry, functions, AggregateContracts: evidence));
         var plan = PortableTypedBinary.DecodePayload(payload, trustedAggregates);
         string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
         var admitted = plan.Functions;
