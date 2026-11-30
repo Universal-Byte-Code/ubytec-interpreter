@@ -26,3 +26,4 @@ typed-provenance.ubc
 typed-policy.ubc
 typed-individuals.ubc
 typed-loans.ubc
+typed-activations.ubc

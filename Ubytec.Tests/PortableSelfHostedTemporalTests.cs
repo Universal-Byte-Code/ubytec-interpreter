@@ -1882,6 +1882,55 @@ public sealed class PortableSelfHostedTemporalTests
         finally { Marshal.FreeHGlobal(output); Marshal.FreeHGlobal(ledger); Marshal.FreeHGlobal(arena); }
     }
 
+    [Fact]
+    public void NativeTypedActivationCallAndReturnPreserveBorrowedIdentity()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint frames = Alloc(17), arena = Alloc(28), ledger = Alloc(32), args = Alloc(10), output = Alloc(2);
+            long Invoke(string name, params string[] operands)
+            {
+                string body = string.Join("\n", operands.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {operands.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Call(int target, long site, int count) =>
+                Invoke("TemporalTypedActivationCall", Address(frames), Address(arena), Address(ledger), "0", "0", "0",
+                    target.ToString(), site.ToString(), Address(args), count.ToString(), "7", "0");
+            long Return(int key, int bits) =>
+                Invoke("TemporalTypedActivationReturn", Address(frames), Address(arena), Address(ledger), "0", key.ToString(), bits.ToString(), Address(output));
+            Assert.Equal(1L, Invoke("TemporalTypedActivationInit", Address(frames), "17", "1", "3"));
+            Assert.Equal(1L, Invoke("TemporalTypedIndividualInit", Address(arena), "28", "1", "4"));
+            Assert.Equal(1L, Invoke("TemporalTypedLoanInit", Address(ledger), "32", "1", "4"));
+            Assert.Equal(1L, Call(0, uint.MaxValue, 0));
+            Assert.Equal(1L, Invoke("TemporalTypedIndividualCreate", Address(arena), "1", "1", "0", "0", "11", "42"));
+            // Second argument is an invalid loan. Do not publish a child.
+            Marshal.Copy(new long[] { 65547,1,1,1,0, 65547,999,1,1,0 }, 0, args, 10);
+            Assert.Equal(0L, Call(1, 3, 2));
+            Assert.Equal(1L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(frames, 7 * 8)); // parent's PC
+            Assert.Equal(0L, Marshal.ReadInt64(ledger, 3 * 8));
+            Assert.Equal(2L, Call(1, 3, 1));
+            Assert.Equal(2L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(7L, Marshal.ReadInt64(frames, 7 * 8));
+            Assert.Equal(2L, Invoke("TemporalTypedIndividualBinding", Address(arena), "1", "2", "0", "0"));
+            // Child-owned parameter binding may not escape as its own identity.
+            Assert.Equal(0L, Return(65547, 2));
+            Assert.Equal(2L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(1L, Return(65547, 1));
+            Assert.Equal(65547L, Marshal.ReadInt64(output));
+            Assert.Equal(1L, Marshal.ReadInt64(output, 8));
+            Assert.Equal(1L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(0L, Invoke("TemporalTypedIndividualBinding", Address(arena), "1", "2", "0", "0"));
+            Assert.Equal(1L, Return(11, 42));
+            Assert.Equal(0L, Marshal.ReadInt64(frames, 3 * 8));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
