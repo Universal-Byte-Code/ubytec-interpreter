@@ -207,12 +207,8 @@ internal sealed class ManagedReferenceProgram
     // decision, never encoded in an identity or inferred from a bit pattern.
     private static PrimitiveType ScalarResult(byte opcode, EntityType left, EntityType right)
     {
-        if (left is not EntityType.Ordinary l || right is not EntityType.Ordinary r ||
-            l.Type.Type != r.Type.Type ||
-            (!RuntimeCellOperand.IsInteger(l.Type.Type) &&
-                !(l.Type.Type == PrimitiveType.Bool && opcode is 0x40 or 0x41)))
-            throw Invalid("Scalar opcode requires compatible ordinary operands.");
-        return opcode is >= 0x40 and <= 0x49 ? PrimitiveType.Bool : l.Type.Type;
+        try { return RuntimeOperandTypes.ScalarResult(opcode, left, right); }
+        catch (InvalidDataException error) { throw Invalid(error.Message); }
     }
 
     private void Validate(Plan plan)
@@ -231,8 +227,8 @@ internal sealed class ManagedReferenceProgram
             var snapshot = state.Reverse().ToArray();
             if (entries.TryGetValue(target, out var prior))
             {
-                if (!prior.SequenceEqual(snapshot))
-                    throw Invalid("Control-flow join has incompatible evaluation stack types.");
+                try { RuntimeOperandTypes.RequireJoin(prior, snapshot); }
+                catch (InvalidDataException error) { throw Invalid(error.Message); }
             }
             else { entries.Add(target, snapshot); pending.Enqueue(target); }
         }
@@ -372,20 +368,19 @@ internal sealed class ManagedReferenceProgram
                     break;
                 case IOpCode scalar when RuntimeCellOperand.IsScalar(scalar.OpCode):
                 {
-                    var right = Pop();
-                    var left = RuntimeCellOperand.IsUnary(scalar.OpCode) ? right : Pop();
-                    stack.Push(EntityType.Of(ScalarResult(scalar.OpCode, left, right)));
+                    var values = stack.Reverse().ToList();
+                    try { RuntimeOperandTypes.ApplyScalar(values, scalar.OpCode, floor); }
+                    catch (InvalidDataException error) { throw Invalid(error.Message); }
+                    stack = new Stack<EntityType>(values);
                     break;
                 }
                 case IOpCode op when CoreInstruction.IsStack(op.OpCode):
                 {
-                    var prefix = stack.Reverse().Take(floor).ToArray();
-                    var values = stack.Reverse().Skip(floor).ToList();
-                    if (floor != 0 && op.OpCode == 0x0D)
-                        throw Invalid("CLEAR cannot discard a protected BLOCK prefix.");
-                    try { _ = plan.Runtime.Instructions[pc].Operation!.Value.Apply(values, pc + 1); }
-                    catch (InvalidOperationException error) { throw Invalid(error.Message); }
-                    stack = new Stack<EntityType>(prefix.Concat(values));
+                    var values = stack.Reverse().ToList();
+                    try { RuntimeOperandTypes.ApplyStack(values, op.OpCode,
+                        plan.Runtime.Instructions[pc].Operation!.Value.Argument, floor); }
+                    catch (InvalidDataException error) { throw Invalid(error.Message); }
+                    stack = new Stack<EntityType>(values);
                     break;
                 }
                 default:
@@ -397,10 +392,8 @@ internal sealed class ManagedReferenceProgram
 
     private static void RequirePredicate(EntityType type)
     {
-        if (type is not EntityType.Ordinary ordinary ||
-            ordinary.Type.Modifiers != TypeModifiers.None ||
-            !(ordinary.Type.Type == PrimitiveType.Bool || RuntimeCellOperand.IsInteger(ordinary.Type.Type)))
-            throw Invalid("Predicate requires an ordinary boolean or integer.");
+        try { RuntimeOperandTypes.RequirePredicate(type); }
+        catch (InvalidDataException error) { throw Invalid(error.Message); }
     }
 
     internal sealed record ObservedResult(CellValue Result, PortableTemporalSnapshot Snapshot,

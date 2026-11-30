@@ -50,9 +50,11 @@ internal sealed class EntityExpressionTypes(
         return new(signature, subject);
     }
 
-    internal static EntityType Load(EntityType operand) =>
-        operand is EntityType.Designation designation ? designation.Content
-            : throw Invalid("Operation requires a designation-valued operand.");
+    internal static EntityType Load(EntityType operand)
+    {
+        try { return RuntimeOperandTypes.Evaluate(operand); }
+        catch (InvalidDataException error) { throw Invalid(error.Message); }
+    }
 
     internal EntityType Store(EntityType target, EntityType value)
     {
@@ -63,17 +65,15 @@ internal sealed class EntityExpressionTypes(
 
     internal void RequireAssignable(EntityType expected, EntityType actual)
     {
-        if (expected == actual) return;
-        if (expected is EntityType.Ordinary left && actual is EntityType.Ordinary right &&
-            canAssignOrdinary?.Invoke(left, right) == true) return;
-        throw Invalid("Incompatible semantic operand types.");
+        try { RuntimeOperandTypes.RequireAssignable(expected, actual, canAssignOrdinary); }
+        catch (InvalidDataException error) { throw Invalid(error.Message); }
     }
 
     internal EntityType Infer(ScalarExpressionFragment node)
     {
         if (EntityDesignation.TryRoot(node, out string name, out bool evaluated))
         {
-            var type = new EntityType.Designation(bindingContent(name));
+            var type = RuntimeOperandTypes.Designate(bindingContent(name));
             return evaluated ? Load(type) : type;
         }
         switch (node.Operator)
