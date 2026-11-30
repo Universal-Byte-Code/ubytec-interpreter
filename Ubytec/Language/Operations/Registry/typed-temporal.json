@@ -3,7 +3,7 @@
   "registryVersion": 1,
   "authority": "Universal-Byte-Code",
   "namespace": "typed-temporal",
-  "version": "0.4.0",
+  "version": "0.5.0",
   "binding": "relocatable",
   "groups": [
     {
@@ -41,6 +41,14 @@
         {
           "mnemonic": "SHARED_DESIGNATE",
           "opcode": 7
+        },
+        {
+          "mnemonic": "SEND_DESIGNATION",
+          "opcode": 8
+        },
+        {
+          "mnemonic": "RECEIVE_DESIGNATION",
+          "opcode": 9
         }
       ]
     }

@@ -249,6 +249,15 @@ internal static class PortableDesignationProvenance
             {
                 case PortableTypedOperation.Nop:
                 case PortableTypedOperation.EnterBlock: break;
+                case PortableTypedOperation.SendDesignation:
+                {
+                    var sent = Pop();
+                    if (sent.Items.Any(o => o.Kind != Kind.Medium))
+                        throw new InvalidDataException("Designation pipe requires a proven common-medium origin.");
+                    break;
+                }
+                case PortableTypedOperation.ReceiveDesignation:
+                    stack.Add(new OriginSet(new(Kind.Medium, ins.Argument))); break;
                 case PortableTypedOperation.SharedDesignate:
                     // The origin is a declared slot; actual resolution and
                     // authority remain independent runtime checks.

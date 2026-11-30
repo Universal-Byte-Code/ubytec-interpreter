@@ -10,7 +10,7 @@ namespace Ubytec.Language.Portable;
 internal enum PortableTypedOperation
 {
     Nop, Push, Designate, Evaluate, Store, StoreResult, Initialize, Stack, Scalar,
-    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, SharedDesignate
+    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, SharedDesignate, SendDesignation, ReceiveDesignation
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
     int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null,
@@ -65,7 +65,8 @@ internal static class PortableTypedFlow
         {
             var ins = function.Code[pc];
             if (!Enum.IsDefined(typeof(PortableTypedOperation), ins.Operation) ||
-                (ins.Operation is PortableTypedOperation.Push or PortableTypedOperation.SharedDesignate) != (ins.LiteralType is not null) ||
+                (ins.Operation is PortableTypedOperation.Push or PortableTypedOperation.SharedDesignate or
+                    PortableTypedOperation.SendDesignation or PortableTypedOperation.ReceiveDesignation) != (ins.LiteralType is not null) ||
                 ins.Operation != PortableTypedOperation.Push && ins.LiteralBits != 0 ||
                 (ins.Operation == PortableTypedOperation.Select) != (ins.Selection is not null) ||
                 (ins.Operation == PortableTypedOperation.EnterBlock) != (ins.Block is not null) ||
@@ -77,7 +78,8 @@ internal static class PortableTypedFlow
                     PortableTypedOperation.Send or PortableTypedOperation.TryReceive or PortableTypedOperation.Receive or
                     PortableTypedOperation.SharedRead or PortableTypedOperation.SharedWrite or
                     PortableTypedOperation.SharedAdd or PortableTypedOperation.SharedCompareExchange or
-                    PortableTypedOperation.SharedDesignate) && ins.Argument != 0)
+                    PortableTypedOperation.SharedDesignate or PortableTypedOperation.SendDesignation or
+                    PortableTypedOperation.ReceiveDesignation) && ins.Argument != 0)
                 throw new InvalidDataException("Noncanonical typed instruction.");
             switch (ins.Operation)
             {
@@ -92,7 +94,10 @@ internal static class PortableTypedFlow
                         throw new InvalidDataException("Invalid typed binding index.");
                     break;
                 case PortableTypedOperation.SharedDesignate:
-                    if ((uint)ins.Argument >= 1024 || ins.LiteralType is not { Primitive: PrimitiveType.UInt64,
+                case PortableTypedOperation.SendDesignation:
+                case PortableTypedOperation.ReceiveDesignation:
+                    if ((uint)ins.Argument >= (ins.Operation == PortableTypedOperation.SharedDesignate ? 1024u : 128u) ||
+                        ins.LiteralType is not { Primitive: PrimitiveType.UInt64,
                         Modifiers: TypeModifiers.None, Domains: { Domain: EntityDomain.CommonMedium, Inner: null } })
                         throw new InvalidDataException("Invalid common-medium designation type or slot.");
                     break;
@@ -189,6 +194,10 @@ internal static class PortableTypedFlow
             switch (ins.Operation)
             {
                 case PortableTypedOperation.Nop: break;
+                case PortableTypedOperation.SendDesignation:
+                    RuntimeOperandTypes.RequireAssignable(ins.LiteralType!.ToEntityType(), Pop());
+                    break;
+                case PortableTypedOperation.ReceiveDesignation:
                 case PortableTypedOperation.SharedDesignate:
                     stack.Add(ins.LiteralType!.ToEntityType());
                     break;

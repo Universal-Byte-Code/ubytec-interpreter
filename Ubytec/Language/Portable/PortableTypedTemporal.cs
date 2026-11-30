@@ -8,7 +8,8 @@ using Update = Ubytec.Language.Operations.EntityBindingStorage<Ubytec.Language.P
 
 namespace Ubytec.Language.Portable;
 
-internal readonly record struct PortableTypedPipeGrant(int Source, int Destination);
+internal readonly record struct PortableTypedPipeGrant(int Source, int Destination,
+    Guid? SourceBinder = null, Guid? DestinationBinder = null);
 // Host-local common-medium declarations. Slots are per-context aliases
 // of one admitted location; neither a slot nor a location is a guest value.
 internal readonly record struct PortableTypedSharedGrant(int Context, int Slot, int Location,
@@ -172,8 +173,10 @@ internal static class PortableTypedTemporal
                 admitted[root].Result.IsDesignation)
                 throw new InvalidDataException("Invalid typed temporal root.");
         var grants = (pipes ?? []).Take(1025).ToArray();
-        if (grants.Length > 1024 || grants.Distinct().Count() != grants.Length ||
-            grants.Any(g => (uint)g.Source >= (uint)roots.Length || (uint)g.Destination >= (uint)roots.Length))
+        if (grants.Length > 1024 || grants.Select(g => (g.Source, g.Destination)).Distinct().Count() != grants.Length ||
+            grants.Any(g => (uint)g.Source >= (uint)roots.Length || (uint)g.Destination >= (uint)roots.Length ||
+                g.SourceBinder.HasValue != g.DestinationBinder.HasValue ||
+                g.SourceBinder == Guid.Empty || g.DestinationBinder == Guid.Empty))
             throw new InvalidDataException("Invalid typed pipe grants.");
         var initial = (medium?.InitialValues ?? []).Take(1025).ToArray();
         var sharedGrants = (medium?.Grants ?? []).Take(131073).ToArray();
@@ -181,7 +184,7 @@ internal static class PortableTypedTemporal
         if (initial.Length > 1024 || sharedGrants.Length > 131072 ||
             sharedGrants.Any(g => (uint)g.Context >= (uint)roots.Length ||
                 (uint)g.Slot >= 1024 || (uint)g.Location >= (uint)initial.Length ||
-                g.Rights == 0 || (g.Rights & ~allRights) != 0 || g.DomainBinder == Guid.Empty) ||
+                (g.Rights == 0 && g.DomainBinder is null) || (g.Rights & ~allRights) != 0 || g.DomainBinder == Guid.Empty) ||
             sharedGrants.Select(g => (g.Context, g.Slot)).Distinct().Count() != sharedGrants.Length ||
             sharedGrants.Select(g => (g.Context, g.Location)).Distinct().Count() != sharedGrants.Length)
             throw new InvalidDataException("Invalid typed common-medium admission.");
@@ -213,14 +216,24 @@ internal static class PortableTypedTemporal
             admitContext: coordinator.CreateTypedBatchContext,
             admitResources: _ =>
             {
-                foreach (var grant in grants)
-                    coordinator.GrantChannel(peers[grant.Source], peers[grant.Destination]);
                 var locations = initial.Select(value => coordinator.CreateSharedLocation(value)).ToArray();
                 foreach (var grant in sharedGrants)
                 {
                     var location = locations[grant.Location];
-                    coordinator.GrantShared(peers[grant.Context], location, grant.Rights);
+                    if (grant.Rights != 0) coordinator.GrantShared(peers[grant.Context], location, grant.Rights);
                     slots[grant.Context].Add(grant.Slot, new(location, grant.DomainBinder));
+                }
+                foreach (var grant in grants)
+                {
+                    if (grant.SourceBinder is not Guid from || grant.DestinationBinder is not Guid to)
+                        coordinator.GrantChannel(peers[grant.Source], peers[grant.Destination]);
+                    else
+                    {
+                        var common = slots[grant.Source].Values.Where(s => s.DomainBinder == from).Select(s => s.Location)
+                            .Intersect(slots[grant.Destination].Values.Where(s => s.DomainBinder == to).Select(s => s.Location));
+                        coordinator.GrantDesignationChannel(peers[grant.Source], peers[grant.Destination],
+                            mediumInstance, from, to, common);
+                    }
                 }
             }, resolveQuiescence: coordinator.ResolveTypedQuiescence);
     }
@@ -232,7 +245,8 @@ internal static class PortableTypedTemporal
         internal PortableActivationId Live => Activation!.Value;
     }
 
-    private sealed record Pipe(bool Send, int Peer, ulong Payload, bool Blocking);
+    private sealed record Pipe(bool Send, int Peer, ulong Payload, bool Blocking,
+        EntityDomain.CommonMedium? Domain = null, PortableMediumDesignation? Designation = null);
     private sealed record Shared(PortableTypedOperation Operation, PortableSharedLocationId Location,
         ulong Operand, ulong Expected, PortableTypedOperation? Occurrence = null,
         Operand? StoreResult = null);
@@ -330,6 +344,27 @@ internal static class PortableTypedTemporal
                             return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                 reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
                                 shared: new(ins.Operation, slot.Location, operand, expected));
+                        }
+                        case PortableTypedOperation.SendDesignation:
+                        case PortableTypedOperation.ReceiveDesignation:
+                        {
+                            if ((uint)ins.Argument >= (uint)peers.Length)
+                                throw new InvalidDataException("Unknown designation pipe peer slot.");
+                            var domain = (EntityDomain.CommonMedium)ins.LiteralType!.Domains!.Domain;
+                            bool send = ins.Operation == PortableTypedOperation.SendDesignation;
+                            PortableMediumDesignation? designation = null;
+                            if (send)
+                            {
+                                if (Pop() is not Operand.MediumDesignation target || target.Identity.Domain != domain)
+                                    throw new InvalidDataException("Expected admitted common-medium designation.");
+                                _ = ResolveMedium(target.Identity);
+                                designation = target.Identity;
+                            }
+                            else if (stack.Count >= maxStack)
+                                throw new InvalidDataException("Designation receive stack limit.");
+                            return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
+                                reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
+                                pipe: new(send, ins.Argument, 0, !send, domain, designation));
                         }
                         case PortableTypedOperation.Send:
                         case PortableTypedOperation.TryReceive:
@@ -495,6 +530,20 @@ internal static class PortableTypedTemporal
                             else if (shared.Operation != PortableTypedOperation.SharedWrite)
                                 frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.UInt64, effect.After));
                             else if (shared.StoreResult is { } stored) frame.AppendStack(stored);
+                        }
+                        else if (proposal.Metadata.Pipe is { Domain: { } domain } designationPipe)
+                        {
+                            proposal.Bindings?.Validate(Storage);
+                            var received = coordinator.CommitTypedDesignationPipe(key, frame.Live, frame.Pc,
+                                peers[designationPipe.Peer], designationPipe.Send, domain, designationPipe.Designation);
+                            if (received.Waiting)
+                            {
+                                frame.DiscardWorkspace();
+                                return;
+                            }
+                            proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            if (received.Designation is { } designation)
+                                frame.AppendStack(new Operand.MediumDesignation(designation));
                         }
                         else if (proposal.Metadata.Pipe is { } pipe)
                         {

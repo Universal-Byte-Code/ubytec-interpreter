@@ -708,6 +708,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             Dependency = e.Dependency is { } d ? new[] { d.Context.Ordinal, d.Sequence } : null,
             Kind = e.Effect?.Kind, Round = e.Effect?.Round, Value = e.Effect?.Value, Aux = e.Effect?.Auxiliary,
             Shared = e.Effect?.Shared, Message = e.Effect?.Message, Typed = e.Effect?.Typed,
+            DesignationMessage = e.Effect?.DesignationMessage,
             Dependencies = e.Effect?.Dependencies.Select(d => new[] { d.Context.Ordinal, d.Sequence }).ToArray()
         }), e.Visibility == PortableEventVisibility.Secret);
         trace.Seal();

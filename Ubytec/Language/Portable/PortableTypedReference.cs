@@ -63,7 +63,8 @@ internal static class PortableTypedReference
                 layout.BindingOwners.ToArray(), layout.IterationRegions.ToArray()) : null
         }).ToArray();
         if (snapshot.Any(f => f.Result.HasCommonDomains || f.Bindings.Any(b => b.HasCommonDomains) ||
-            f.Code.Any(i => i.Operation == PortableTypedOperation.SharedDesignate)))
+            f.Code.Any(i => i.Operation is PortableTypedOperation.SharedDesignate or
+                PortableTypedOperation.SendDesignation or PortableTypedOperation.ReceiveDesignation)))
             throw new InvalidDataException("Common-medium designations require the temporal executor.");
         var summaries = PortableDesignationProvenance.InferModule(snapshot, maxStack);
         if (snapshot[entry].ArgumentCount != 0 || snapshot[entry].Result.IsDesignation)

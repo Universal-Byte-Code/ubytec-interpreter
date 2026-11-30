@@ -1,4 +1,7 @@
 using System.Text.Json;
+using Ubytec.Language.Syntax.TypeSystem;
+using Ubytec.Language.Operations;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
@@ -10,6 +13,10 @@ public readonly record struct PortableMessageRequest(PortableRuntimeContextId Pe
 public sealed record PortableSharedEffectData(ulong Location, ulong Before, ulong After,
     ulong BeforeVersion, ulong AfterVersion, ulong Operand, ulong Expected, bool Written);
 public sealed record PortableMessageEffectData(ulong Source, ulong Destination, ulong Payload);
+// Public-only designation transport metadata. Location is a replay-local
+// identity ordinal in the admitted batch medium, not a scalar payload.
+public sealed record PortableDesignationMessageEffectData(ulong Source, ulong Destination,
+    Guid SourceBinder, Guid DestinationBinder, ulong? Location);
 
 public sealed partial class PortableTemporalCoordinator
 {
@@ -30,6 +37,16 @@ public sealed partial class PortableTemporalCoordinator
     private readonly PortableResourceCipher _resourceCipher = new();
     private readonly SortedDictionary<ulong, Cell> _cells = new();
     private readonly SortedDictionary<(ulong Source, ulong Destination), Channel> _channels = new();
+    private sealed record DesignationMessage(PortableMediumDesignation Designation, PortableRuntimeEventId Send);
+    private sealed class DesignationChannel(Guid medium, EntityDomain.CommonMedium source,
+        EntityDomain.CommonMedium destination, HashSet<PortableSharedLocationId> locations) : Queue<DesignationMessage>
+    {
+        internal Guid Medium { get; } = medium;
+        internal EntityDomain.CommonMedium Source { get; } = source;
+        internal EntityDomain.CommonMedium Destination { get; } = destination;
+        internal HashSet<PortableSharedLocationId> Locations { get; } = locations;
+    }
+    private readonly SortedDictionary<(ulong Source, ulong Destination), DesignationChannel> _designationChannels = new();
     private readonly Dictionary<ulong, PortableMessageRequest> _blocked = new();
     private sealed record TypedWait(PortableRuntimeContextId Peer, PortableTypedInstructionSite Site,
         PortableRuntimeEventId Event);
@@ -70,9 +87,34 @@ public sealed partial class PortableTemporalCoordinator
         if (source.Session != Session || destination.Session != Session ||
             !_live.Contains(source.Ordinal) || !_live.Contains(destination.Ordinal))
             throw new InvalidDataException("Invalid channel endpoints.");
-        if (_channels.Count >= _maxChannels) throw new InvalidOperationException("Channel limit.");
+        if (_channels.Count + _designationChannels.Count >= _maxChannels ||
+            _designationChannels.ContainsKey((source.Ordinal, destination.Ordinal)))
+            throw new InvalidOperationException("Channel limit or conflicting channel contract.");
         PortableResourceCipher.ValidateVisibility(visibility);
         _channels.Add((source.Ordinal, destination.Ordinal), new(visibility));
+    }
+
+    internal void GrantDesignationChannel(PortableRuntimeContextId source, PortableRuntimeContextId destination,
+        Guid medium, Guid sourceBinder, Guid destinationBinder, IEnumerable<PortableSharedLocationId> locations)
+    {
+        RequireInitial();
+        var key = (source.Ordinal, destination.Ordinal);
+        if (source.Session != Session || destination.Session != Session ||
+            !_live.Contains(source.Ordinal) || !_live.Contains(destination.Ordinal) ||
+            medium == Guid.Empty || sourceBinder == Guid.Empty || destinationBinder == Guid.Empty ||
+            _channels.ContainsKey(key) || _designationChannels.ContainsKey(key) ||
+            _channels.Count + _designationChannels.Count >= _maxChannels)
+            throw new InvalidDataException("Invalid designation channel contract.");
+        var allowed = locations.ToHashSet();
+        if (allowed.Any(id => id.Session != Session || !_cells.TryGetValue(id.Ordinal, out var cell) ||
+                cell.Visibility != PortableEventVisibility.Public))
+            throw new InvalidDataException("Designation channel requires admitted public individuals.");
+        var from = new EntityDomain.CommonMedium(sourceBinder);
+        var to = new EntityDomain.CommonMedium(destinationBinder);
+        EntityDomainTransfer.RequireCompatible(new EntityType.Designation(EntityType.Of(PrimitiveType.UInt64), to),
+            new EntityType.Designation(EntityType.Of(PrimitiveType.UInt64), from),
+            new([(from, medium)]), new([(to, medium)]));
+        _designationChannels.Add(key, new(medium, from, to, allowed));
     }
 
     private void RequireInitial()
@@ -267,6 +309,70 @@ public sealed partial class PortableTemporalCoordinator
         return (send ? 0 : Publication.Events[^1].Effect!.Message!.Payload, !send, false);
     }
 
+    // The queue contains the opaque individual identity, never an encoded
+    // scalar. Delivery translates only the nominal endpoint binder.
+    internal (PortableMediumDesignation? Designation, bool Waiting) CommitTypedDesignationPipe(
+        PortableTurnKey key, PortableActivationId activation, int pc, PortableRuntimeContextId peer,
+        bool send, EntityDomain.CommonMedium binder, PortableMediumDesignation? payload)
+    {
+        RequireCommitTurn(key);
+        if (activation.Context != key.Context || peer.Session != Session ||
+            ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
+            throw new InvalidDataException("Foreign or confidential designation pipe endpoint.");
+        var site = Identity.CurrentTypedInstruction(activation, pc);
+        var opcode = PortableTypedOpcodeCatalog.Identity(send ? PortableTypedOperation.SendDesignation :
+            PortableTypedOperation.ReceiveDesignation);
+        if (site.Opcode != Convert.ToHexString(opcode.Encode()))
+            throw new InvalidDataException("Invalid designation pipe occurrence.");
+        var channel = send ? (key.Context.Ordinal, peer.Ordinal) : (peer.Ordinal, key.Context.Ordinal);
+        if (!_designationChannels.TryGetValue(channel, out var queue) ||
+            binder != (send ? queue.Source : queue.Destination))
+            throw new InvalidDataException("Designation pipe contract not admitted.");
+        var typed = new PortableTypedEventData(site.Activation, site);
+        PortableDesignationMessageEffectData Detail(ulong? location) =>
+            new(channel.Item1, channel.Item2, queue.Source.Binder, queue.Destination.Binder, location);
+        _typedWaits.TryGetValue(key.Context.Ordinal, out var waiting);
+        if (waiting is not null && (send || waiting.Peer != peer || waiting.Site != site))
+            throw new InvalidDataException("Designation receive continuation differs from wait.");
+        if (send)
+        {
+            if (payload is null || payload.Medium != queue.Medium || payload.Domain != queue.Source ||
+                !queue.Locations.Contains(payload.Location) || !_cells.ContainsKey(payload.Location.Ordinal) ||
+                !_live.Contains(peer.Ordinal) || _messageCount >= _maxMessages)
+                throw new InvalidDataException("Designation is not resoluble at both endpoints or queue unavailable.");
+            var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+                PortableTemporalEffectKind.MessageSend, Round, 0, [], Typed: typed,
+                DesignationMessage: Detail(payload.Location.Ordinal)));
+            queue.Enqueue(new(payload, evt.Id));
+            _messageCount++;
+            return (null, false);
+        }
+        if (payload is not null) throw new InvalidDataException("Receive cannot supply a designation.");
+        if (!queue.TryPeek(out var message))
+        {
+            if (!_live.Contains(peer.Ordinal) || _typedDeadlocked.Contains(key.Context.Ordinal))
+                throw new InvalidDataException("Designation source retired or closed batch deadlocked.");
+            if (waiting is not null)
+                throw new InvalidOperationException("Blocked designation context scheduled without a message.");
+            var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+                PortableTemporalEffectKind.MessageReceiveWait, Round, 0, [], Typed: typed,
+                DesignationMessage: Detail(null)));
+            _typedWaits.Add(key.Context.Ordinal, new(peer, site, evt.Id));
+            return (null, true);
+        }
+        if (!queue.Locations.Contains(message.Designation.Location) || !_cells.ContainsKey(message.Designation.Location.Ordinal))
+            throw new InvalidDataException("Queued designation is no longer resoluble.");
+        var result = message.Designation with { Domain = queue.Destination };
+        Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+            PortableTemporalEffectKind.MessageReceive, Round, 0,
+            Array.AsReadOnly(waiting is { } w ? new[] { message.Send, w.Event } : new[] { message.Send }),
+            Typed: typed, DesignationMessage: Detail(result.Location.Ordinal)));
+        queue.Dequeue();
+        _messageCount--;
+        ClearTypedWait(key.Context.Ordinal);
+        return (result, false);
+    }
+
     private void ClearTypedWait(ulong context)
     {
         _typedWaits.Remove(context);
@@ -276,7 +382,8 @@ public sealed partial class PortableTemporalCoordinator
     private bool TypedCanProgress(ulong context) =>
         !_typedWaits.TryGetValue(context, out var waiting) ||
         _typedDeadlocked.Contains(context) || !_live.Contains(waiting.Peer.Ordinal) ||
-        _channels[(waiting.Peer.Ordinal, context)].Count != 0;
+        (_channels.TryGetValue((waiting.Peer.Ordinal, context), out var scalar) && scalar.Count != 0) ||
+        (_designationChannels.TryGetValue((waiting.Peer.Ordinal, context), out var designations) && designations.Count != 0);
 
     // Only the closed managed batch adapter invokes this at quiescence.
     // No external producer exists in this profile. Wake blocked contexts
@@ -325,6 +432,12 @@ public sealed partial class PortableTemporalCoordinator
                     ? JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination, Messages = messages, pair.Value.Visibility })
                     : JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination, Messages = messages }), secret);
             }
+            foreach (var pair in _designationChannels)
+                rows.Add(JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination,
+                    SourceBinder = pair.Value.Source.Binder, DestinationBinder = pair.Value.Destination.Binder,
+                    Locations = pair.Value.Locations.Select(l => l.Ordinal).OrderBy(l => l).ToArray(),
+                    Designations = pair.Value.Select(m => new { Location = m.Designation.Location.Ordinal,
+                        Sender = m.Send.Context.Ordinal, m.Send.Sequence }).ToArray() }), false);
             foreach (var pair in _blocked.OrderBy(p => p.Key))
             {
                 bool secret = _channels[(pair.Value.Peer.Ordinal, pair.Key)].Visibility == PortableEventVisibility.Secret;
@@ -346,6 +459,7 @@ public sealed partial class PortableTemporalCoordinator
         _resourceCipher.Dispose();
         _cells.Clear();
         _channels.Clear();
+        _designationChannels.Clear();
         _blocked.Clear();
         _typedWaits.Clear();
         _typedDeadlocked.Clear();

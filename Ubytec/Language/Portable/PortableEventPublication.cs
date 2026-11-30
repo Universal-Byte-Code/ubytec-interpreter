@@ -23,7 +23,8 @@ public sealed record PortableTypedEventData(PortableTypedActivationSite Activati
 public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableTemporalEffectKind Kind,
     ulong Round, ulong Value, IReadOnlyList<PortableRuntimeEventId> Dependencies, ulong Auxiliary = 0,
     PortableSharedEffectData? Shared = null, PortableMessageEffectData? Message = null,
-    PortableTypedEventData? Typed = null);
+    PortableTypedEventData? Typed = null,
+    PortableDesignationMessageEffectData? DesignationMessage = null);
 
 public sealed record PortableScalarEventData(ulong Round, PortableScalarBoundaryKind Kind,
     ulong Fuel, PortableInstructionOccurrence? Occurrence, ulong? Result,
