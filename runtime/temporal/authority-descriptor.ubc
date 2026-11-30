@@ -108,7 +108,7 @@ module (name:"temporal_authority_descriptor",version:"0.1",author:"Ubytec")
         local
         {
             t_uint64 uses 0 t_uint64 edges 0 t_uint64 i 0 t_uint64 cursor 12
-            t_uint64 fn 0 t_uint64 pc 0 t_uint64 arg 0 t_uint64 name 0
+            t_uint64 fn 0 t_uint64 pc 0 t_uint64 argumentIndex 0 t_uint64 name 0
             t_uint64 prevFn 0 t_uint64 prevPc 0 t_uint64 prevArg 0 t_uint64 prevName 0
             t_uint64 kind 0 t_uint64 size 0
         }
@@ -129,7 +129,7 @@ module (name:"temporal_authority_descriptor",version:"0.1",author:"Ubytec")
             end
             fn = TemporalReadU32(@bytes, @cursor)
             pc = TemporalReadU32(@bytes, @cursor + 4)
-            arg = TemporalReadU32(@bytes, @cursor + 8)
+            argumentIndex = TemporalReadU32(@bytes, @cursor + 8)
             if @fn > 2147483647 || @pc > 2147483647
                 return 0
             end
@@ -142,20 +142,20 @@ module (name:"temporal_authority_descriptor",version:"0.1",author:"Ubytec")
             size = TemporalAuthorityReadU16(@bytes, @cursor + 1)
             cursor = @cursor + 3
             if @kind == 0
-                if @arg > 2147483647
+                if @argumentIndex > 2147483647
                     return 0
                 end
-                ++arg
+                ++argumentIndex
             else
-                if @kind != 1 || @arg != 4294967295
+                if @kind != 1 || @argumentIndex != 4294967295
                     return 0
                 end
-                arg = 0
+                argumentIndex = 0
             end
             // Signed argument order: return sentinel (-1) precedes zero.
             // Exact duplicate use sites are invalid, regardless of name.
             if @i != 0
-                if @fn < @prevFn || (@fn == @prevFn && @pc < @prevPc) || (@fn == @prevFn && @pc == @prevPc && @arg <= @prevArg)
+                if @fn < @prevFn || (@fn == @prevFn && @pc < @prevPc) || (@fn == @prevFn && @pc == @prevPc && @argumentIndex <= @prevArg)
                     return 0
                 end
             end
@@ -168,7 +168,7 @@ module (name:"temporal_authority_descriptor",version:"0.1",author:"Ubytec")
             cursor = @cursor + @size
             prevFn = @fn
             prevPc = @pc
-            prevArg = @arg
+            prevArg = @argumentIndex
             ++i
         end
         i = 0
@@ -178,8 +178,8 @@ module (name:"temporal_authority_descriptor",version:"0.1",author:"Ubytec")
             end
             fn = TemporalReadU32(@bytes, @cursor)
             pc = TemporalReadU32(@bytes, @cursor + 4)
-            arg = TemporalReadU32(@bytes, @cursor + 8)
-            if @fn > 2147483647 || @pc > 2147483647 || @arg > 2147483647
+            argumentIndex = TemporalReadU32(@bytes, @cursor + 8)
+            if @fn > 2147483647 || @pc > 2147483647 || @argumentIndex > 2147483647
                 return 0
             end
             name = @cursor + 12
@@ -188,10 +188,10 @@ module (name:"temporal_authority_descriptor",version:"0.1",author:"Ubytec")
                 return 0
             end
             if @i != 0
-                if @fn < @prevFn || (@fn == @prevFn && @pc < @prevPc) || (@fn == @prevFn && @pc == @prevPc && @arg < @prevArg)
+                if @fn < @prevFn || (@fn == @prevFn && @pc < @prevPc) || (@fn == @prevFn && @pc == @prevPc && @argumentIndex < @prevArg)
                     return 0
                 end
-                if @fn == @prevFn && @pc == @prevPc && @arg == @prevArg
+                if @fn == @prevFn && @pc == @prevPc && @argumentIndex == @prevArg
                     if !TemporalAuthorityNameLess(@bytes, @prevName, @name)
                         return 0
                     end
@@ -207,7 +207,7 @@ module (name:"temporal_authority_descriptor",version:"0.1",author:"Ubytec")
             ++cursor
             prevFn = @fn
             prevPc = @pc
-            prevArg = @arg
+            prevArg = @argumentIndex
             prevName = @name
             ++i
         end

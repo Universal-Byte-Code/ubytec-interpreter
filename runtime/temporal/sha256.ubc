@@ -1,0 +1,456 @@
+module (name:"temporal_sha256",version:"0.1",author:"Ubytec")
+{
+    // SHA-256, 32-bit modular arithmetic in u64 cells. Scratch holds eight
+    // state words and a 64-word schedule. No guest-provided pointers.
+    func TemporalShaWord(t_uint64 value) -> t_uint64
+    {
+        load value
+        push 0xFFFFFFFF
+        and
+        return
+    }
+
+    func TemporalShaRotate(t_uint64 value,t_uint64 bits) -> t_uint64
+    {
+        load value
+        load bits
+        lshr
+        load value
+        push 32
+        load bits
+        sub
+        shl
+        or
+        call TemporalShaWord
+        return
+    }
+
+    func TemporalShaChoose(t_uint64 x,t_uint64 y,t_uint64 z) -> t_uint64
+    {
+        load x
+        load y
+        and
+        load x
+        push 0xFFFFFFFF
+        xor
+        load z
+        and
+        xor
+        return
+    }
+
+    func TemporalShaMajority(t_uint64 x,t_uint64 y,t_uint64 z) -> t_uint64
+    {
+        load x
+        load y
+        and
+        load x
+        load z
+        and
+        xor
+        load y
+        load z
+        and
+        xor
+        return
+    }
+
+    func TemporalShaSigma(t_uint64 value,t_uint64 selector) -> t_uint64
+    {
+        switch @selector
+            branch 0
+                call TemporalShaRotate(@value, 2)
+                call TemporalShaRotate(@value, 13)
+                xor
+                call TemporalShaRotate(@value, 22)
+                xor
+                return
+            end
+            branch 1
+                call TemporalShaRotate(@value, 6)
+                call TemporalShaRotate(@value, 11)
+                xor
+                call TemporalShaRotate(@value, 25)
+                xor
+                return
+            end
+            branch 2
+                call TemporalShaRotate(@value, 7)
+                call TemporalShaRotate(@value, 18)
+                xor
+                load value
+                push 3
+                lshr
+                xor
+                return
+            end
+            default
+                call TemporalShaRotate(@value, 17)
+                call TemporalShaRotate(@value, 19)
+                xor
+                load value
+                push 10
+                lshr
+                xor
+                return
+        end
+    }
+
+    func TemporalShaConstant(t_uint64 index) -> t_uint64
+    {
+        switch @index
+            branch 0
+                return 0x428A2F98
+            end
+            branch 1
+                return 0x71374491
+            end
+            branch 2
+                return 0xB5C0FBCF
+            end
+            branch 3
+                return 0xE9B5DBA5
+            end
+            branch 4
+                return 0x3956C25B
+            end
+            branch 5
+                return 0x59F111F1
+            end
+            branch 6
+                return 0x923F82A4
+            end
+            branch 7
+                return 0xAB1C5ED5
+            end
+            branch 8
+                return 0xD807AA98
+            end
+            branch 9
+                return 0x12835B01
+            end
+            branch 10
+                return 0x243185BE
+            end
+            branch 11
+                return 0x550C7DC3
+            end
+            branch 12
+                return 0x72BE5D74
+            end
+            branch 13
+                return 0x80DEB1FE
+            end
+            branch 14
+                return 0x9BDC06A7
+            end
+            branch 15
+                return 0xC19BF174
+            end
+            branch 16
+                return 0xE49B69C1
+            end
+            branch 17
+                return 0xEFBE4786
+            end
+            branch 18
+                return 0x0FC19DC6
+            end
+            branch 19
+                return 0x240CA1CC
+            end
+            branch 20
+                return 0x2DE92C6F
+            end
+            branch 21
+                return 0x4A7484AA
+            end
+            branch 22
+                return 0x5CB0A9DC
+            end
+            branch 23
+                return 0x76F988DA
+            end
+            branch 24
+                return 0x983E5152
+            end
+            branch 25
+                return 0xA831C66D
+            end
+            branch 26
+                return 0xB00327C8
+            end
+            branch 27
+                return 0xBF597FC7
+            end
+            branch 28
+                return 0xC6E00BF3
+            end
+            branch 29
+                return 0xD5A79147
+            end
+            branch 30
+                return 0x06CA6351
+            end
+            branch 31
+                return 0x14292967
+            end
+            branch 32
+                return 0x27B70A85
+            end
+            branch 33
+                return 0x2E1B2138
+            end
+            branch 34
+                return 0x4D2C6DFC
+            end
+            branch 35
+                return 0x53380D13
+            end
+            branch 36
+                return 0x650A7354
+            end
+            branch 37
+                return 0x766A0ABB
+            end
+            branch 38
+                return 0x81C2C92E
+            end
+            branch 39
+                return 0x92722C85
+            end
+            branch 40
+                return 0xA2BFE8A1
+            end
+            branch 41
+                return 0xA81A664B
+            end
+            branch 42
+                return 0xC24B8B70
+            end
+            branch 43
+                return 0xC76C51A3
+            end
+            branch 44
+                return 0xD192E819
+            end
+            branch 45
+                return 0xD6990624
+            end
+            branch 46
+                return 0xF40E3585
+            end
+            branch 47
+                return 0x106AA070
+            end
+            branch 48
+                return 0x19A4C116
+            end
+            branch 49
+                return 0x1E376C08
+            end
+            branch 50
+                return 0x2748774C
+            end
+            branch 51
+                return 0x34B0BCB5
+            end
+            branch 52
+                return 0x391C0CB3
+            end
+            branch 53
+                return 0x4ED8AA4A
+            end
+            branch 54
+                return 0x5B9CCA4F
+            end
+            branch 55
+                return 0x682E6FF3
+            end
+            branch 56
+                return 0x748F82EE
+            end
+            branch 57
+                return 0x78A5636F
+            end
+            branch 58
+                return 0x84C87814
+            end
+            branch 59
+                return 0x8CC70208
+            end
+            branch 60
+                return 0x90BEFFFA
+            end
+            branch 61
+                return 0xA4506CEB
+            end
+            branch 62
+                return 0xBEF9A3F7
+            end
+            branch 63
+                return 0xC67178F2
+            end
+            default
+                return 0
+        end
+    }
+
+    // Synthesize padding without copying or reading past the input.
+    func TemporalShaPaddedByte(t_uint64 bytes,t_uint64 length,t_uint64 offset,t_uint64 padded) -> t_uint64
+    {
+        if @offset < @length
+            return TemporalAuthorityReadByte(@bytes, @offset)
+        end
+        if @offset == @length
+            return 128
+        end
+        if @offset < @padded - 8
+            return 0
+        end
+        push @length * 8
+        push (@padded - 1 - @offset) * 8
+        lshr
+        push 255
+        and
+        return
+    }
+
+    func TemporalShaCompress(t_uint64 scratch) -> t_void
+    {
+        local
+        {
+            t_uint64 i 16 t_uint64 words 0 t_uint64 wa 0 t_uint64 wb 0
+            t_uint64 wc 0 t_uint64 wd 0 t_uint64 we 0 t_uint64 wf 0
+            t_uint64 wg 0 t_uint64 wh 0 t_uint64 tmp1 0 t_uint64 tmp2 0
+        }
+        words = TemporalCellAddress(@scratch, 8)
+        while @i < 64
+            tmp1 = TemporalShaWord(TemporalCellGet(@words, @i - 16) + TemporalShaSigma(TemporalCellGet(@words, @i - 15), 2) + TemporalCellGet(@words, @i - 7) + TemporalShaSigma(TemporalCellGet(@words, @i - 2), 3))
+            call TemporalCellSet(@words, @i, @tmp1)
+            ++i
+        end
+        wa = TemporalCellGet(@scratch, 0)
+        wb = TemporalCellGet(@scratch, 1)
+        wc = TemporalCellGet(@scratch, 2)
+        wd = TemporalCellGet(@scratch, 3)
+        we = TemporalCellGet(@scratch, 4)
+        wf = TemporalCellGet(@scratch, 5)
+        wg = TemporalCellGet(@scratch, 6)
+        wh = TemporalCellGet(@scratch, 7)
+        i = 0
+        while @i < 64
+            tmp1 = TemporalShaWord(@wh + TemporalShaSigma(@we, 1) + TemporalShaChoose(@we, @wf, @wg) + TemporalShaConstant(@i) + TemporalCellGet(@words, @i))
+            tmp2 = TemporalShaWord(TemporalShaSigma(@wa, 0) + TemporalShaMajority(@wa, @wb, @wc))
+            wh = @wg
+            wg = @wf
+            wf = @we
+            we = TemporalShaWord(@wd + @tmp1)
+            wd = @wc
+            wc = @wb
+            wb = @wa
+            wa = TemporalShaWord(@tmp1 + @tmp2)
+            ++i
+        end
+        call TemporalCellSet(@scratch, 0, TemporalShaWord(TemporalCellGet(@scratch, 0) + @wa))
+        call TemporalCellSet(@scratch, 1, TemporalShaWord(TemporalCellGet(@scratch, 1) + @wb))
+        call TemporalCellSet(@scratch, 2, TemporalShaWord(TemporalCellGet(@scratch, 2) + @wc))
+        call TemporalCellSet(@scratch, 3, TemporalShaWord(TemporalCellGet(@scratch, 3) + @wd))
+        call TemporalCellSet(@scratch, 4, TemporalShaWord(TemporalCellGet(@scratch, 4) + @we))
+        call TemporalCellSet(@scratch, 5, TemporalShaWord(TemporalCellGet(@scratch, 5) + @wf))
+        call TemporalCellSet(@scratch, 6, TemporalShaWord(TemporalCellGet(@scratch, 6) + @wg))
+        call TemporalCellSet(@scratch, 7, TemporalShaWord(TemporalCellGet(@scratch, 7) + @wh))
+        return
+    }
+
+    // Output remains in scratch words 0..7, in SHA-256 word order.
+    // 72 u64 cells, nonoverlapping with input; bounded to 16 MiB.
+    func TemporalSha256(t_uint64 bytes,t_uint64 length,t_uint64 scratch,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 padded 0 t_uint64 offset 0 t_uint64 i 0 t_uint64 j 0 t_uint64 wordValue 0
+        }
+        if @extent < 72 || @length > 16777216
+            return 0
+        end
+        padded = ((@length + 72) / 64) * 64
+        call TemporalCellSet(@scratch, 0, 0x6A09E667)
+        call TemporalCellSet(@scratch, 1, 0xBB67AE85)
+        call TemporalCellSet(@scratch, 2, 0x3C6EF372)
+        call TemporalCellSet(@scratch, 3, 0xA54FF53A)
+        call TemporalCellSet(@scratch, 4, 0x510E527F)
+        call TemporalCellSet(@scratch, 5, 0x9B05688C)
+        call TemporalCellSet(@scratch, 6, 0x1F83D9AB)
+        call TemporalCellSet(@scratch, 7, 0x5BE0CD19)
+        while @offset < @padded
+            i = 0
+            while @i < 16
+                wordValue = 0
+                j = 0
+                while @j < 4
+                    load wordValue
+                    push 8
+                    shl
+                    call TemporalShaPaddedByte(@bytes, @length, @offset + @i * 4 + @j, @padded)
+                    or
+                    store wordValue
+                    ++j
+                end
+                call TemporalCellSet(@scratch, 8 + @i, @wordValue)
+                ++i
+            end
+            call TemporalShaCompress(@scratch)
+            offset = @offset + 64
+        end
+        return 1
+    }
+
+    // Compare all 32 digest bytes, without early exit on mismatch.
+    func TemporalShaMatches(t_uint64 scratch,t_uint64 expected) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 diff 0 t_uint64 wordValue 0 t_uint64 part 0
+        }
+        while @i < 32
+            wordValue = TemporalCellGet(@scratch, @i / 4)
+            load wordValue
+            push (3 - (@i % 4)) * 8
+            lshr
+            push 255
+            and
+            call TemporalAuthorityReadByte(@expected, @i)
+            xor
+            load diff
+            or
+            store diff
+            ++i
+        end
+        return @diff == 0
+    }
+
+    // Typed payload versions 21..23 carry the descriptor digest immediately
+    // after their u32 version. This is integrity, not publisher authentication.
+    func TemporalAuthorityVerifyDigest(t_uint64 descriptor,t_uint64 length,t_uint64 typedPayload,t_uint64 typedLength,t_uint64 scratch,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 wireVersion 0
+        }
+        if @typedLength < 36
+            return 0
+        end
+        wireVersion = TemporalReadU32(@typedPayload, 0)
+        if @wireVersion < 21 || @wireVersion > 23
+            return 0
+        end
+        if !TemporalAuthorityValidateDescriptor(@descriptor, @length)
+            return 0
+        end
+        if !TemporalSha256(@descriptor, @length, @scratch, @extent)
+            return 0
+        end
+        return TemporalShaMatches(@scratch, @typedPayload + 4)
+    }
+}

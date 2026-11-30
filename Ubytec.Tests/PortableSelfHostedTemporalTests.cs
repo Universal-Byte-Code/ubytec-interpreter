@@ -1122,6 +1122,56 @@ public sealed class PortableSelfHostedTemporalTests
         finally { Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(directory); }
     }
 
+    [Fact]
+    public void NativeSha256MatchesPlatformAcrossPaddingBoundariesAndBindsDescriptor()
+    {
+        var runtime = NativeRuntime.Value;
+        nint input = Marshal.AllocHGlobal(256);
+        nint scratch = Marshal.AllocHGlobal(73 * 8);
+        nint typed = Marshal.AllocHGlobal(36);
+        try
+        {
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Marshal.WriteInt64(scratch, 72 * 8, 123456);
+            foreach (int length in new[] { 0, 3, 55, 56, 63, 64, 65, 119, 120, 128, 255 })
+            {
+                byte[] bytes = Enumerable.Range(0, length).Select(i => (byte)i).ToArray();
+                Marshal.Copy(bytes, 0, input, bytes.Length);
+                Assert.Equal(1L, Invoke("TemporalSha256", Address(input), length.ToString(), Address(scratch), "72"));
+                byte[] digest = new byte[32];
+                for (int i = 0; i < 8; i++)
+                    BinaryPrimitives.WriteUInt32BigEndian(digest.AsSpan(i * 4), checked((uint)Marshal.ReadInt64(scratch, i * 8)));
+                Assert.Equal(System.Security.Cryptography.SHA256.HashData(bytes), digest);
+            }
+            var subject = new PortableEntityTypeEntry(
+                Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+                Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 1);
+            byte[] descriptor = new PortableNominalAuthorityDescriptor(
+                [new(0, 1, 0, "original", PortableNominalCapabilityKind.Loan, subject)], []).Encode();
+            Marshal.Copy(descriptor, 0, input, descriptor.Length);
+            byte[] payload = new byte[36];
+            BinaryPrimitives.WriteUInt32LittleEndian(payload, 23);
+            System.Security.Cryptography.SHA256.HashData(descriptor).CopyTo(payload, 4);
+            Marshal.Copy(payload, 0, typed, payload.Length);
+            long Verify(string extent = "72") => Invoke("TemporalAuthorityVerifyDigest", Address(input),
+                descriptor.Length.ToString(), Address(typed), "36", Address(scratch), extent);
+            Assert.Equal(1L, Verify());
+            Assert.Equal(0L, Verify("71"));
+            Marshal.WriteByte(typed, 35, (byte)(payload[35] ^ 1));
+            Assert.Equal(0L, Verify());
+            Marshal.WriteByte(typed, 35, payload[35]);
+            Marshal.WriteByte(input, 26, (byte)'x');
+            Assert.Equal(0L, Verify());
+            Assert.Equal(123456L, Marshal.ReadInt64(scratch, 72 * 8));
+        }
+        finally { Marshal.FreeHGlobal(typed); Marshal.FreeHGlobal(scratch); Marshal.FreeHGlobal(input); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
@@ -1145,7 +1195,7 @@ public sealed class PortableSelfHostedTemporalTests
             contractManifest: null, includeIndexedExecutable: true, portableContracts: compiled.PortableContracts,
             executionProfile: PortableExecutionProfile.UnsafeCells, omitSyntaxTokens: true);
         Assert.InRange(runtime.Length, 1, PortableModuleFormat.MaxModuleBytes);
-        var authorityEntries = functions.Where(f => f.Name.StartsWith("TemporalAuthority", StringComparison.Ordinal) || f.Name == "TemporalRunPreparedOwned")
+        var authorityEntries = functions.Where(f => f.Name.StartsWith("TemporalAuthority", StringComparison.Ordinal) || f.Name.StartsWith("TemporalSha", StringComparison.Ordinal) || f.Name == "TemporalRunPreparedOwned")
             .ToDictionary(f => f.Name, f => Entry(f.Name), StringComparer.Ordinal);
         return new RuntimeCompilation(PortableX64Backend.Compile(runtime), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"), authorityEntries);
     });
