@@ -229,12 +229,12 @@ internal static class PortableTypedProcessSource
                 if (!media.Any(m => m.Name == mediumName)) throw new InvalidDataException("Empty declared medium.");
                 continue;
             }
-            var entries = members.Select(r => new PortableTypedAggregateResource(r.Name, Contract(r.Primitive, r.Extent), r.Aggregate!)).ToArray();
+            var aggregateResources = members.Select(r => new PortableTypedAggregateResource(r.Name, Contract(r.Primitive, r.Extent), r.Aggregate!)).ToArray();
             int anchor = media.FindIndex(m => m.Name == mediumName);
-            aggregateMedia.Add(new(creatorGrants, resolutionGrants, directed, anchor < 0 ? null : anchor, entries, staticSlots));
-            for (int i = 0; i < entries.Length; i++)
-                environment.AddAggregate(mediumName, entries[i].Name, slotBase + i, entries[i].Contract);
-            slotBase += entries.Length;
+            aggregateMedia.Add(new(creatorGrants, resolutionGrants, directed, anchor < 0 ? null : anchor, aggregateResources, staticSlots));
+            for (int i = 0; i < aggregateResources.Length; i++)
+                environment.AddAggregate(mediumName, aggregateResources[i].Name, slotBase + i, aggregateResources[i].Contract);
+            slotBase += aggregateResources.Length;
         }
         PortableTypedMediumAdmission.Verify(media.Select(m => m.Runtime()).ToArray(), processes.Count,
             edges.Values.ToArray());
@@ -273,11 +273,11 @@ internal static class PortableTypedProcessSource
             }
             Declare(true, edges.Values.Where(e => e.Destination == i)
                 .Select(e => (Type: e.PayloadType, Binder: e.SourceBinder, Extent: 0))
-                .Concat(aggregateEdges.Values.Where(e => e.Edge.Destination == i).Select(e => (e.Primitive, (Guid?)e.Edge.From, e.Extent)))
+                .Concat(aggregateEdges.Values.Where(e => e.Edge.Destination == i).Select(e => (Type: e.Primitive, Binder: (Guid?)e.Edge.From, Extent: e.Extent)))
                 .Distinct().OrderBy(t => t.Type).ThenBy(t => t.Binder).ThenBy(t => t.Extent).ToArray());
             Declare(false, edges.Values.Where(e => e.Source == i)
                 .Select(e => (Type: e.PayloadType, Binder: e.DestinationBinder, Extent: 0))
-                .Concat(aggregateEdges.Values.Where(e => e.Edge.Source == i).Select(e => (e.Primitive, (Guid?)e.Edge.To, e.Extent)))
+                .Concat(aggregateEdges.Values.Where(e => e.Edge.Source == i).Select(e => (Type: e.Primitive, Binder: (Guid?)e.Edge.To, Extent: e.Extent)))
                 .Distinct().OrderBy(t => t.Type).ThenBy(t => t.Binder).ThenBy(t => t.Extent).ToArray());
         }
         foreach (var common in media)
