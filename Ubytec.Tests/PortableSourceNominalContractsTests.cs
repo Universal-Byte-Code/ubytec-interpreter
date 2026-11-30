@@ -1,0 +1,74 @@
+using Ubytec.Language.AST;
+using Ubytec.Language.Operations;
+using Ubytec.Language.Portable;
+using Ubytec.Language.Syntax.TypeSystem;
+using Xunit;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+
+namespace Ubytec.Tests;
+
+public sealed class PortableSourceNominalContractsTests
+{
+    private const string Source = """
+        module (name:"nominal-content",version:"1",author:"untrusted-display-author")
+        {
+            struct Outer
+            {
+                field t_Inner Value
+                field t_bool Flag
+            }
+            struct Inner
+            {
+                field t_int64 Number
+            }
+        }
+        """;
+
+    [Fact]
+    public void NormalizedForwardDeclarationsBindExactNestedContracts()
+    {
+        var module = SourceCompiler.ParseReferenceDeclarations(Source);
+        var environment = PortableSourceNominalContracts.Bind(module, "selected-authority");
+        var outer = module.Structs[0];
+        var inner = module.Structs[1];
+        var contract = environment.Resolve(new(PrimitiveType.CustomType, id: outer.ID));
+        Assert.Same(environment.ByDeclaration[inner.ID], environment.Resolve(outer.Fields[0].Type));
+        Assert.Equal(2, contract.CellCount);
+        Assert.Equal(PrimitiveType.Int64, contract.LeafType(0));
+        Assert.Equal(PrimitiveType.Bool, contract.LeafType(1));
+        Assert.Equal(0, contract.Locate([new PortableAggregateContract.Step.Field("Value"),
+            new PortableAggregateContract.Step.Field("Number")]).Offset);
+        Assert.All(environment.Catalog.Declarations, d => Assert.Equal("selected-authority", d.Identity.Authority));
+        var again = PortableSourceNominalContracts.Bind(SourceCompiler.ParseReferenceDeclarations(Source), "selected-authority");
+        Assert.Equal(contract.Fingerprint, again.ByDeclaration[outer.ID].Fingerprint);
+        var other = PortableSourceNominalContracts.Bind(module, "other-authority");
+        Assert.NotEqual(contract.Fingerprint, other.ByDeclaration[outer.ID].Fingerprint);
+        Assert.Throws<InvalidDataException>(() => environment.Resolve(new(PrimitiveType.CustomType, id: Guid.NewGuid(), name: outer.Name)));
+
+        var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint));
+        var i64 = new PortableEntityTypeEntry(PrimitiveType.Int64, TypeModifiers.None, 0);
+        var boolean = new PortableEntityTypeEntry(PrimitiveType.Bool, TypeModifiers.None, 0);
+        var fn = new PortableTypedFunction([], 0, i64,
+            [new(PortableTypedOperation.Push, LiteralType: i64, LiteralBits: 42),
+             new(PortableTypedOperation.Push, LiteralType: boolean, LiteralBits: 1),
+             new(PortableTypedOperation.Pack, LiteralType: type, AggregateContract: contract),
+             new(PortableTypedOperation.Project, 0, LiteralType: type, AggregateContract: contract),
+             new(PortableTypedOperation.Return)]);
+        var bytes = PortableTypedBinary.EncodePayload(new(0, [fn]));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(bytes));
+        var decoded = PortableTypedBinary.DecodePayload(bytes, environment.Trusted);
+        Assert.Equal(42L, PortableTypedReference.Run(decoded.Functions, 0).Value!.Value.Bits);
+    }
+
+    [Fact]
+    public void ChangedNestedDefinitionChangesOuterFingerprintAndRecursiveLayoutIsRejected()
+    {
+        var a = PortableSourceNominalContracts.Bind(SourceCompiler.ParseReferenceDeclarations(Source), "origin");
+        var module = SourceCompiler.ParseReferenceDeclarations(Source.Replace("t_int64 Number", "t_int32 Number"));
+        var b = PortableSourceNominalContracts.Bind(module, "origin");
+        Assert.NotEqual(a.ByDeclaration[module.Structs[0].ID].Fingerprint,
+            b.ByDeclaration[module.Structs[0].ID].Fingerprint);
+        var recursive = SourceCompiler.ParseReferenceDeclarations(Source.Replace("t_int64 Number", "t_Outer Number"));
+        Assert.Throws<InvalidDataException>(() => PortableSourceNominalContracts.Bind(recursive, "origin"));
+    }
+}
