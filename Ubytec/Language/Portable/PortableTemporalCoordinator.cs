@@ -34,7 +34,15 @@ public sealed record PortableTemporalSnapshot(ulong Round, IReadOnlyList<string>
 {
     // Record copies share the trace owner, if any. Dispose only after all
     // trusted replay consumers have finished reading that trace.
-    public void Dispose() => (Trace as IDisposable)?.Dispose();
+    public void Dispose()
+    {
+        try { (Trace as IDisposable)?.Dispose(); }
+        finally
+        {
+            try { (Journal as IDisposable)?.Dispose(); }
+            finally { (Pending as IDisposable)?.Dispose(); }
+        }
+    }
 }
 
 /// <summary>Managed semantic coordinator; trusted host calls are serialized. Workers return values,
@@ -57,8 +65,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     private readonly Func<ulong>? _source;
     private readonly Queue<PortableClockObservation>? _replay;
     private readonly List<PortableClockObservation> _observations = new();
-    private readonly List<PortableJournalEntry> _journal = new();
-    private readonly Queue<PortableJournalEntry> _pending = new();
+    private readonly PortableAdmissionHistory _admissions = new();
     private readonly int _maxContexts, _maxEvents;
     private readonly int _owner = Environment.CurrentManagedThreadId;
     private ulong? _lastSample;
@@ -93,7 +100,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         return new PortableEventObservationAuthority(Events);
     }
     public IReadOnlyList<PortableClockObservation> Observations => _observations.AsReadOnly();
-    public IReadOnlyList<PortableJournalEntry> Journal => _journal.AsReadOnly();
+    public IReadOnlyList<PortableJournalEntry> Journal => _admissions.Committed;
     public int LiveCount => _live.Count;
     public int SuspendedCount => _timers.Count;
 
@@ -129,7 +136,8 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         if (Environment.CurrentManagedThreadId != _owner || _inRound)
             throw new InvalidOperationException("Coordinator must retire outside an active round on its owner thread.");
         _failed = true;
-        Publication.Dispose();
+        try { Publication.Dispose(); }
+        finally { _admissions.Dispose(); }
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -231,9 +239,9 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     {
         RequireBoundary();
         if (_started && _live.Count == 0) throw new InvalidOperationException("Session terminated.");
-        int count = checked(_journal.Count + _pending.Count);
+        int count = _admissions.Count;
         if (count >= _maxEvents || entry.Ordinal != (ulong)count + 1 || entry.Round <= Round ||
-            (_pending.TryPeek(out _) && entry.Round < _pending.Last().Round) || !Enum.IsDefined(typeof(PortableAdmissionKind), entry.Kind))
+            (_admissions.PendingCount != 0 && entry.Round < _admissions.LastRound) || !Enum.IsDefined(typeof(PortableAdmissionKind), entry.Kind))
             throw new InvalidDataException("Invalid journal order, boundary or limit.");
         if (entry.Kind == PortableAdmissionKind.RevokeConfidential)
         {
@@ -241,7 +249,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             if (_confidentialSlots?.Contains(slot) != true)
                 throw new InvalidDataException("Unknown confidential admission domain or target.");
         }
-        _pending.Enqueue(entry);
+        _admissions.Append(entry);
     }
 
     private void ValidateSample(ulong value)
@@ -504,21 +512,21 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         RequireBoundary();
         if (_live.Count == 0)
         {
-            if (_pending.Count != 0) throw new InvalidDataException("Unused journal after termination.");
+            if (_admissions.PendingCount != 0) throw new InvalidDataException("Unused journal after termination.");
             return PortableRoundState.Terminated;
         }
-        if (!_live.Any(CanProgress) && _pending.Count == 0) return PortableRoundState.Quiescent;
+        if (!_live.Any(CanProgress) && _admissions.PendingCount == 0) return PortableRoundState.Quiescent;
         _started = true;
         try
         {
             ulong next = checked(Round + 1);
-            if (!_live.Any(CanProgress) && _pending.TryPeek(out var future)) next = future.Round;
+            if (!_live.Any(CanProgress) && _admissions.NextRound is ulong future) next = future;
             Round = next;
             _inRound = true;
-            while (_pending.TryPeek(out var entry) && entry.Round == Round)
+            while (_admissions.NextRound == Round)
             {
-                Admit(entry);
-                _journal.Add(_pending.Dequeue());
+                Admit(_admissions.ReadNext());
+                _admissions.CommitNext();
             }
             var frontier = _live.Where(c => !_timers.ContainsKey(c)).Select(c => new PortableTurnKey(Round, Id(c))).ToArray();
             var arrivals = new ConcurrentQueue<(PortableTurnKey Key, T Proposal)>();
@@ -541,7 +549,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             }
             if (_live.Count == 0)
             {
-                if (_pending.Count != 0) throw new InvalidDataException("Unused journal after termination.");
+                if (_admissions.PendingCount != 0) throw new InvalidDataException("Unused journal after termination.");
                 return PortableRoundState.Terminated;
             }
             return PortableRoundState.Progressed;
@@ -555,6 +563,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     {
         RequireBoundary();
         var trace = new PortableProtectedSequence<string>();
+        PortableProtectedSequence<PortableJournalEntry>? journal = null, pending = null;
         try
         {
         foreach (var e in Events)
@@ -577,11 +586,19 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             Deadline = _timers.TryGetValue(pair.Key, out var timer) ? (ulong?)timer.Deadline : null
         })).ToArray();
         string policy = JsonSerializer.Serialize(new { ClockDomain.Source, ClockDomain.ResolutionNanoseconds, ClockDomain.ExcludesSuspend });
+        journal = _admissions.CopyCommitted();
+        pending = _admissions.CopyPending();
         return new(Round, trace, Array.AsReadOnly(contexts),
-            Array.AsReadOnly(_journal.ToArray()), Array.AsReadOnly(_observations.ToArray()),
-            Array.AsReadOnly(_pending.ToArray()), policy, CaptureResources());
+            journal, Array.AsReadOnly(_observations.ToArray()),
+            pending, policy, CaptureResources());
         }
-        catch { trace.Dispose(); throw; }
+        catch
+        {
+            trace.Dispose();
+            journal?.Dispose();
+            pending?.Dispose();
+            throw;
+        }
     }
 
     public void VerifyReplayComplete(PortableTemporalSnapshot expected)

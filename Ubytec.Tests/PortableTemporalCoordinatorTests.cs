@@ -9,6 +9,48 @@ public sealed class PortableTemporalCoordinatorTests
         new(key, kind, value);
 
     [Fact]
+    public void ConfidentialAdmissionHistorySeparatesPendingAndCommittedPrefixes()
+    {
+        using var c = new PortableTemporalCoordinator();
+        Guid declaration = Guid.NewGuid();
+        var schedule = new ConfidentialRevocationSchedule([], new Dictionary<Guid, uint> { [declaration] = 7 },
+            new HashSet<uint> { 7 });
+        c.ConfigureConfidentialRevocations(schedule, new HashSet<uint> { 7 });
+        c.CreateContext();
+        var first = new PortableJournalEntry(1, 1, PortableAdmissionKind.RevokeConfidential,
+            ConfidentialRevocationSchedule.Encode(7, ConfidentialRevocationKind.NewResidences));
+        var second = new PortableJournalEntry(2, 2, PortableAdmissionKind.RevokeConfidential,
+            ConfidentialRevocationSchedule.Encode(7, ConfidentialRevocationKind.AbortActive));
+        c.QueueAdmission(first);
+        c.QueueAdmission(second);
+        var live = c.Journal;
+        using var queued = c.Capture();
+        Assert.Empty(live);
+        Assert.Empty(queued.Journal);
+        Assert.IsType<PortableProtectedSequence<PortableJournalEntry>>(queued.Pending);
+        Assert.Equal(new[] { first, second }, queued.Pending.ToArray());
+        c.RunRound(k => Turn(k, PortableTurnKind.Yield));
+        Assert.Equal(first, Assert.Single(live));
+        using var middle = c.Capture();
+        Assert.Equal(first, Assert.Single(middle.Journal));
+        Assert.Equal(second, Assert.Single(middle.Pending));
+        c.RunRound(k => Turn(k, PortableTurnKind.Terminate));
+        using var complete = c.Capture();
+        Assert.Empty(complete.Pending);
+        Assert.Equal(new[] { first, second }, complete.Journal.ToArray());
+        using var receipt = new ConfidentialReplayReceipt(new byte[32], complete,
+            new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42));
+        c.Dispose();
+        Assert.Equal(new[] { first, second }, queued.Pending.ToArray());
+        complete.Dispose();
+        Assert.Equal(new[] { first, second }, receipt.Journal.ToArray());
+        var journal = receipt.Journal;
+        receipt.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => { _ = journal[0]; });
+        Assert.Throws<ObjectDisposedException>(() => { _ = complete.Journal[0]; });
+    }
+
+    [Fact]
     public void PublicationEncryptsSecretPayloadsAndOrdersDependenciesWithoutDisclosure()
     {
         var session = Guid.NewGuid();

@@ -2,19 +2,24 @@ namespace Ubytec.Language.Portable;
 
 /// <summary>Trusted-host, in-process replay evidence, not an invocation grant or
 /// a durable interchange format. Never expose this object to the guest.</summary>
-public sealed class ConfidentialReplayReceipt
+public sealed class ConfidentialReplayReceipt : IDisposable
 {
     internal ConfidentialReplayReceipt(byte[] configuration, PortableTemporalSnapshot? snapshot,
         ConfidentialInvocationResult result)
     {
         Configuration = configuration.ToArray();
-        Journal = Array.AsReadOnly(snapshot?.Journal.ToArray() ?? []);
-        OutcomeDigest = Digest(snapshot, result);
+        Journal = PortableProtectedSequence<PortableJournalEntry>.Copy(
+            snapshot?.Journal ?? Array.Empty<PortableJournalEntry>(), PortableAdmissionHistory.IsSecret);
+        try { OutcomeDigest = Digest(snapshot, result); }
+        catch { Dispose(); throw; }
     }
 
     internal byte[] Configuration { get; }
     internal IReadOnlyList<PortableJournalEntry> Journal { get; }
     internal byte[] OutcomeDigest { get; }
+
+    /// <summary>Retire the private journal key after all replay consumers finish.</summary>
+    public void Dispose() => (Journal as IDisposable)?.Dispose();
 
     internal static byte[] Digest(PortableTemporalSnapshot? snapshot, ConfidentialInvocationResult result)
     {
@@ -28,19 +33,24 @@ public sealed record ConfidentialRecordedInvocation(ConfidentialInvocationResult
 
 /// <summary>Opaque trusted-host receipt for an ordered batch. Not a grant,
  /// a portable wire format or evidence of present-day authorization.</summary>
-public sealed class ConfidentialBatchReplayReceipt
+public sealed class ConfidentialBatchReplayReceipt : IDisposable
 {
     internal ConfidentialBatchReplayReceipt(byte[] configuration, PortableTemporalSnapshot? snapshot,
         IReadOnlyList<ConfidentialInvocationResult> results)
     {
         Configuration = configuration.ToArray();
-        Journal = Array.AsReadOnly(snapshot?.Journal.ToArray() ?? []);
-        OutcomeDigest = Digest(snapshot, results);
+        Journal = PortableProtectedSequence<PortableJournalEntry>.Copy(
+            snapshot?.Journal ?? Array.Empty<PortableJournalEntry>(), PortableAdmissionHistory.IsSecret);
+        try { OutcomeDigest = Digest(snapshot, results); }
+        catch { Dispose(); throw; }
     }
 
     internal byte[] Configuration { get; }
     internal IReadOnlyList<PortableJournalEntry> Journal { get; }
     internal byte[] OutcomeDigest { get; }
+
+    /// <summary>Retire the private journal key after all replay consumers finish.</summary>
+    public void Dispose() => (Journal as IDisposable)?.Dispose();
 
     internal static byte[] Digest(PortableTemporalSnapshot? snapshot,
         IReadOnlyList<ConfidentialInvocationResult> results)
