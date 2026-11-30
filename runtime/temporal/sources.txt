@@ -24,3 +24,4 @@ typed-flow.ubc
 typed-lexical.ubc
 typed-provenance.ubc
 typed-policy.ubc
+typed-individuals.ubc

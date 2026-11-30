@@ -1786,6 +1786,52 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void NativeTypedIndividualsSeparateIdentityStorageTypeAndLifetime()
+    {
+        var runtime = NativeRuntime.Value;
+        nint arena = Marshal.AllocHGlobal(23 * 8), output = Marshal.AllocHGlobal(8);
+        try
+        {
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Create(long region, long binding, long key, long bits) =>
+                Invoke("TemporalTypedIndividualCreate", Address(arena), "0", "1", region.ToString(), binding.ToString(), key.ToString(), bits.ToString());
+            long Read(long identity, long key, string context = "0", string activation = "1") =>
+                Invoke("TemporalTypedIndividualRead", Address(arena), context, activation, identity.ToString(), key.ToString(), Address(output));
+            long Write(long identity, long key, long bits) =>
+                Invoke("TemporalTypedIndividualWrite", Address(arena), "0", "1", identity.ToString(), key.ToString(), bits.ToString());
+            Marshal.WriteInt64(arena, 22 * 8, 123456);
+            Assert.Equal(1L, Invoke("TemporalTypedIndividualInit", Address(arena), "22", "0", "3"));
+            Assert.Equal(1L, Create(1, 0, 5, 255)); // signed byte canonicalizes to -1
+            Assert.Equal(1L, Read(1, 5));
+            Assert.Equal(-1L, Marshal.ReadInt64(output));
+            Assert.Equal(0L, Read(1, 5, activation: "2"));
+            Assert.Equal(0L, Read(1, 5, context: "1"));
+            Assert.Equal(0L, Read(1, 4));
+            Assert.Equal(0L, Create(2, 0, 5, 0)); // live binding cannot be initialized again
+            Assert.Equal(2L, Create(0, 1, 65536 + 5, 1)); // local designation content
+            Assert.Equal(3L, Create(0, 2, 1024 + 11, 7)); // readonly
+            Assert.Equal(0L, Write(3, 1024 + 11, 9));
+            Assert.Equal(0L, Create(0, 3, 11, 3)); // capacity
+            Assert.Equal(1L, Invoke("TemporalTypedIndividualRetire", Address(arena), "0", "1", "1", "0"));
+            Assert.Equal(0L, Read(1, 5));
+            Assert.Equal(0L, Read(2, 65536 + 5)); // stale nested designation
+            Assert.Equal(4L, Create(2, 0, 5, 12)); // same physical row, new identity
+            Assert.Equal(0L, Read(1, 5));
+            Assert.Equal(1L, Write(4, 5, 128));
+            Assert.Equal(1L, Read(4, 5));
+            Assert.Equal(-128L, Marshal.ReadInt64(output));
+            Assert.Equal(3L, Invoke("TemporalTypedIndividualRetire", Address(arena), "0", "1", "0", "1"));
+            Assert.Equal(123456L, Marshal.ReadInt64(arena, 22 * 8));
+        }
+        finally { Marshal.FreeHGlobal(output); Marshal.FreeHGlobal(arena); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
