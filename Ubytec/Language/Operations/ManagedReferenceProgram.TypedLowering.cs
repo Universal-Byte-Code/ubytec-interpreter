@@ -79,7 +79,7 @@ internal sealed partial class ManagedReferenceProgram
                 };
                 if (stub.ArgumentCount != arguments || stub.Result != result ||
                     stub.Bindings.Any(b => b != (instruction.Operation == Op.CreateDesignation
-                        ? new PortableEntityTypeEntry(payload.Primitive, TypeModifiers.None, 0) : payload)))
+                        ? payload.Evaluate() : payload)))
                     throw Invalid("Invalid temporal intrinsic signature.");
                 replacements.Add(index, instruction);
                 // A compiler intrinsic is not a callable boundary. Erase
@@ -157,7 +157,8 @@ internal sealed partial class ManagedReferenceProgram
         {
             if (QualifiedDesignation(plan, pc, node) is { } shared)
             {
-                Emit(Op.SharedDesignate, shared.Slot, literal: shared.Type);
+                int site = Emit(Op.SharedDesignate, shared.Slot, literal: shared.Type);
+                code[site] = code[site] with { AggregateContract = shared.Contract };
                 return;
             }
             if (EntityDesignation.TryRoot(node, out string name, out bool evaluated))

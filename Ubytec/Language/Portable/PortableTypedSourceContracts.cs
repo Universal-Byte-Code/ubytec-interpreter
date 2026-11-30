@@ -14,7 +14,7 @@ internal static class PortableTypedSourceContracts
     internal sealed record Import(string Alias, string Module, string Symbol, PortableLoanSummary Limit);
     internal sealed record Export(string Function, string Symbol);
     private const string Name = @"[A-Za-z_][A-Za-z0-9_]{0,62}";
-    private const string Type = @"t_[A-Za-z0-9_]+(?:&(?:\[[A-Za-z_][A-Za-z0-9_]{0,62}\])?)*";
+    private const string Type = @"(?:t_[A-Za-z0-9_]+|\[t_[A-Za-z0-9_]+:[1-9][0-9]{0,3}\])(?:&(?:\[[A-Za-z_][A-Za-z0-9_]{0,62}\])?)*";
 
     // Explicit effect annotations apply to argument positions, not storage
     // type modifiers. Return origins are zero-based argument ordinals.

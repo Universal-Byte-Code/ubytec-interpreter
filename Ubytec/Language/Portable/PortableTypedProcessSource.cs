@@ -15,11 +15,11 @@ internal static class PortableTypedProcessSource
     internal enum Direction { Both, In, Out }
     internal sealed record Process(string Name, string Function);
     internal sealed record Relation(string Left, Direction Operator, string Right, PrimitiveType PayloadType,
-        string? Domain = null, bool AllowCreated = false);
-    internal sealed record Resource(string Medium, string Name, ulong Initial, PrimitiveType Primitive = PrimitiveType.UInt64);
+        string? Domain = null, bool AllowCreated = false, int Extent = 0);
+    internal sealed record Resource(string Medium, string Name, ulong Initial, PrimitiveType Primitive = PrimitiveType.UInt64, PortableAggregateValue? Aggregate = null, int Extent = 0);
     internal sealed record Grant(string Process, string Medium, string Resource, PortableSharedRights Rights);
-    internal sealed record Creation(string Process, string Medium, int Limit, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64);
-    internal sealed record Resolution(string Process, string Medium, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64);
+    internal sealed record Creation(string Process, string Medium, int Limit, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64, int Extent = 0);
+    internal sealed record Resolution(string Process, string Medium, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64, int Extent = 0);
     internal sealed record Topology(IReadOnlyList<Process> Processes, IReadOnlyList<Relation> Relations,
         IReadOnlyList<string>? Media = null, IReadOnlyList<Resource>? Resources = null, IReadOnlyList<Grant>? Grants = null,
         IReadOnlyList<Creation>? Creations = null, IReadOnlyList<Resolution>? Resolutions = null);
@@ -29,6 +29,7 @@ internal static class PortableTypedProcessSource
     private const string Name = @"[A-Za-z_][A-Za-z0-9_]{0,62}";
     // Process aliases must also fit the generated source signature names.
     private const string Alias = @"[A-Za-z_][A-Za-z0-9_]{0,47}";
+    private const string Payload = @"(?:t_[A-Za-z0-9_]+|\[t_[A-Za-z0-9_]+:[1-9][0-9]{0,3}\])";
 
     internal static Batch Compile(string source)
     {
@@ -68,36 +69,48 @@ internal static class PortableTypedProcessSource
                     continue;
                 }
                 var resource = Regex.Match(line,
-                    $@"^\s*shared\s+({Alias})\.({Alias})\s*:\s*(t_[A-Za-z0-9_]+)\s*=\s*(.+?)\s*$");
+                    $@"^\s*shared\s+({Alias})\.({Alias})\s*:\s*({Payload})\s*=\s*(.+?)\s*$");
                 if (resource.Success)
                 {
                     if (!mediumSet.Contains(resource.Groups[1].Value) || resources.Count >= 1024 ||
                         !resourceNames.Add((resource.Groups[1].Value, resource.Groups[2].Value)))
                         throw new InvalidDataException("Invalid or duplicate shared resource.");
-                    var resourceType = ParsePrimitive(resource.Groups[3].Value);
+                    var (resourceType, extent) = ParsePayload(resource.Groups[3].Value);
                     string literal = resource.Groups[4].Value;
-                    resources.Add(new(resource.Groups[1].Value, resource.Groups[2].Value,
-                        ScalarLiterals.TypedSharedCell(literal, resourceType), resourceType));
+                    if (extent == 0)
+                        resources.Add(new(resource.Groups[1].Value, resource.Groups[2].Value,
+                            ScalarLiterals.TypedSharedCell(literal, resourceType), resourceType));
+                    else
+                    {
+                        if (!literal.StartsWith("pack(", StringComparison.Ordinal) || !literal.EndsWith(')'))
+                            throw new InvalidDataException("Aggregate resource requires a constant pack initializer.");
+                        var values = literal[5..^1].Split(',', StringSplitOptions.TrimEntries);
+                        if (values.Length != extent) throw new InvalidDataException("Aggregate resource extent mismatch.");
+                        var contract = Contract(resourceType, extent);
+                        resources.Add(new(resource.Groups[1].Value, resource.Groups[2].Value, 0, resourceType,
+                            new PortableAggregateValue(contract, values.Select(v => new RuntimeCellValue(resourceType,
+                                unchecked((long)ScalarLiterals.TypedSharedCell(v, resourceType)))).ToArray()), extent));
+                    }
                     continue;
                 }
                 var dynamicGrant = Regex.Match(line,
-                    $@"^\s*grant\s+({Alias})\s+({Alias})\s+(create\s+([0-9]{{1,4}})|resolve)\s+(identity|read|write|readwrite|atomic|retire)(\+retire)?(?:\s*:\s*(t_[A-Za-z0-9_]+))?\s*$");
+                    $@"^\s*grant\s+({Alias})\s+({Alias})\s+(create\s+([0-9]{{1,4}})|resolve)\s+(identity|read|write|readwrite|atomic|retire)(\+retire)?(?:\s*:\s*({Payload}))?\s*$");
                 if (dynamicGrant.Success)
                 {
                     string processName = dynamicGrant.Groups[1].Value, mediumName = dynamicGrant.Groups[2].Value;
                     if (!mediumSet.Contains(mediumName)) throw new InvalidDataException("Unknown dynamic grant medium.");
                     var rights = ParseRights(dynamicGrant.Groups[5].Value, dynamicGrant.Groups[6].Success);
-                    var grantType = dynamicGrant.Groups[7].Success ? ParsePrimitive(dynamicGrant.Groups[7].Value) : PrimitiveType.UInt64;
+                    var (grantType, extent) = dynamicGrant.Groups[7].Success ? ParsePayload(dynamicGrant.Groups[7].Value) : (PrimitiveType.UInt64, 0);
                     if (dynamicGrant.Groups[4].Success)
                     {
                         if (creations.Count >= 16384 || !int.TryParse(dynamicGrant.Groups[4].Value, out int limit) || limit is < 1 or > 1024)
                             throw new InvalidDataException("Invalid creation quota.");
-                        creations.Add(new(processName, mediumName, limit, rights, grantType));
+                        creations.Add(new(processName, mediumName, limit, rights, grantType, extent));
                     }
                     else
                     {
                         if (resolutions.Count >= 16384) throw new InvalidDataException("Dynamic resolution grant limit.");
-                        resolutions.Add(new(processName, mediumName, rights, grantType));
+                        resolutions.Add(new(processName, mediumName, rights, grantType, extent));
                     }
                     continue;
                 }
@@ -112,23 +125,20 @@ internal static class PortableTypedProcessSource
                     continue;
                 }
                 var relation = Regex.Match(line,
-                    $@"^\s*({Alias})\s*(<->|<-<|>->)\s*({Alias})\s*:\s*(t_[A-Za-z0-9_]+)(?:&\[({Name})\])?(?:\s+(dynamic))?\s*$");
+                    $@"^\s*({Alias})\s*(<->|<-<|>->)\s*({Alias})\s*:\s*({Payload})(?:&\[({Name})\])?(?:\s+(dynamic))?\s*$");
                 if (relation.Success)
                 {
                     if (relations.Count >= 1024) throw new InvalidDataException("Process relation limit.");
                     string type = relation.Groups[4].Value;
-                    if (!System.Enum.TryParse<PrimitiveType>(type[2..], true, out var primitive) ||
-                        type != TypeName(primitive) ||
-                        !PortableCallableTable.IsScalarSignatureType(primitive, 0, 1, false))
-                        throw new InvalidDataException("Unsupported scalar process payload type.");
+                    var (primitive, extent) = ParsePayload(type);
                     string? domain = relation.Groups[5].Success ? relation.Groups[5].Value : null;
                     
-                    if (relation.Groups[6].Success && domain is null)
+                    if ((relation.Groups[6].Success || extent != 0) && domain is null)
                         throw new InvalidDataException("Dynamic relation requires a designation domain.");
                     relations.Add(new(relation.Groups[1].Value, relation.Groups[2].Value switch
                     {
                         "<->" => Direction.Both, "<-<" => Direction.In, _ => Direction.Out
-                    }, relation.Groups[3].Value, primitive, domain, relation.Groups[6].Success));
+                    }, relation.Groups[3].Value, primitive, domain, relation.Groups[6].Success, extent));
                     continue;
                 }
                 if (Regex.IsMatch(line, @"^\s*(process|medium|shared|grant|import|export)\b") ||
@@ -146,20 +156,28 @@ internal static class PortableTypedProcessSource
         int Slot(string name) => index.TryGetValue(name, out int i) ? i :
             throw new InvalidDataException("Unknown process endpoint: " + name);
         var edges = new Dictionary<(int Source, int Destination), PortableTypedPipeGrant>();
-        void Edge(int from, int to, PrimitiveType type, string? domain, bool allowCreated)
+        var aggregateEdges = new Dictionary<(int Source, int Destination), (string Medium, PortableTypedAggregateEdge Edge, PrimitiveType Primitive, int Extent)>();
+        void Edge(int from, int to, PrimitiveType type, string? domain, bool allowCreated, int extent)
         {
             if (domain is not null && !mediumSet.Contains(domain))
                 throw new InvalidDataException("Designation relation requires its declared common medium.");
             Guid? binder = domain is null ? null : EntityDomain.SourceBinder(domain);
-            if (from == to || edges.Count >= 1024 ||
+            if (extent != 0)
+            {
+                if (domain is null || from == to || edges.Count + aggregateEdges.Count >= 1024 || edges.ContainsKey((from, to)) ||
+                    !aggregateEdges.TryAdd((from, to), (domain, new(from, to, binder!.Value, binder.Value, Contract(type, extent), allowCreated), type, extent)))
+                    throw new InvalidDataException("Invalid or duplicate aggregate relation.");
+                return;
+            }
+            if (from == to || edges.Count + aggregateEdges.Count >= 1024 || aggregateEdges.ContainsKey((from, to)) ||
                 !edges.TryAdd((from, to), new(from, to, binder, binder, type, allowCreated)))
                 throw new InvalidDataException("Self, duplicate or excessive process relation.");
         }
         foreach (var relation in relations)
         {
             int left = Slot(relation.Left), right = Slot(relation.Right);
-            if (relation.Operator != Direction.In) Edge(left, right, relation.PayloadType, relation.Domain, relation.AllowCreated);
-            if (relation.Operator != Direction.Out) Edge(right, left, relation.PayloadType, relation.Domain, relation.AllowCreated);
+            if (relation.Operator != Direction.In) Edge(left, right, relation.PayloadType, relation.Domain, relation.AllowCreated, relation.Extent);
+            if (relation.Operator != Direction.Out) Edge(right, left, relation.PayloadType, relation.Domain, relation.AllowCreated, relation.Extent);
         }
 
         var media = new List<PortableTypedProcessMedium>();
@@ -167,26 +185,56 @@ internal static class PortableTypedProcessSource
         int slotBase = 0;
         foreach (string mediumName in mediumNames)
         {
-            var members = resources.Where(r => r.Medium == mediumName).ToArray();
+            var members = resources.Where(r => r.Medium == mediumName && r.Extent == 0).ToArray();
             var resourceIndex = members.Select((item, i) => (item.Name, i))
                 .ToDictionary(x => x.Name, x => x.i, StringComparer.Ordinal);
             var binder = EntityDomain.SourceBinder(mediumName);
             if (!domainNames.TryAdd(binder, mediumName))
                 throw new InvalidDataException("Nominal medium binder collision.");
-            var grants = sourceGrants.Where(g => g.Medium == mediumName).Select(g =>
+            var grants = sourceGrants.Where(g => g.Medium == mediumName && resourceIndex.ContainsKey(g.Resource)).Select(g =>
             {
                 if (!resourceIndex.TryGetValue(g.Resource, out int location))
                     throw new InvalidDataException("Unknown shared resource: " + g.Resource);
                 return new PortableTypedSharedGrant(Slot(g.Process), slotBase + location, location, g.Rights, binder);
             }).OrderBy(g => g.Context).ThenBy(g => g.Slot).ToArray();
-            var creatorGrants = creations.Where(g => g.Medium == mediumName)
+            var creatorGrants = creations.Where(g => g.Medium == mediumName && g.Extent == 0)
                 .Select(g => new PortableTypedCreationGrant(Slot(g.Process), binder, g.Rights, g.Limit, g.Primitive)).ToArray();
-            var resolutionGrants = resolutions.Where(g => g.Medium == mediumName)
+            var resolutionGrants = resolutions.Where(g => g.Medium == mediumName && g.Extent == 0)
                 .Select(g => new PortableTypedDynamicResolutionGrant(Slot(g.Process), binder, g.Rights, g.Primitive)).ToArray();
-            media.Add(new(mediumName, Array.AsReadOnly(members.Select(x =>
+            if (members.Length != 0 || creatorGrants.Length != 0 || resolutionGrants.Length != 0)
+                media.Add(new(mediumName, Array.AsReadOnly(members.Select(x =>
                 new PortableTypedProcessResource(x.Name, x.Initial, x.Primitive)).ToArray()), Array.AsReadOnly(grants),
                 Array.AsReadOnly(creatorGrants), Array.AsReadOnly(resolutionGrants)));
             slotBase += members.Length;
+        }
+        if (sourceGrants.Any(g => !resourceNames.Contains((g.Medium, g.Resource))))
+            throw new InvalidDataException("Unknown shared resource.");
+        var environment = new PortableSourceMediumEnvironment(media);
+        var aggregateMedia = new List<PortableTypedAggregateMedium>();
+        foreach (string mediumName in mediumNames)
+        {
+            var members = resources.Where(r => r.Medium == mediumName && r.Extent != 0).ToArray();
+            Guid binder = EntityDomain.SourceBinder(mediumName);
+            var locations = members.Select((r, i) => (r.Name, i)).ToDictionary(x => x.Name, x => x.i, StringComparer.Ordinal);
+            var staticSlots = sourceGrants.Where(g => g.Medium == mediumName && locations.ContainsKey(g.Resource))
+                .Select(g => new PortableTypedAggregateSlot(Slot(g.Process), slotBase + locations[g.Resource],
+                    locations[g.Resource], binder, g.Rights)).ToArray();
+            var creatorGrants = creations.Where(g => g.Medium == mediumName && g.Extent != 0)
+                .Select(g => new PortableTypedAggregateCreator(Slot(g.Process), binder, Contract(g.Primitive, g.Extent), g.Rights, g.Limit)).ToArray();
+            var resolutionGrants = resolutions.Where(g => g.Medium == mediumName && g.Extent != 0)
+                .Select(g => new PortableTypedAggregateReceiver(Slot(g.Process), binder, Contract(g.Primitive, g.Extent), g.Rights)).ToArray();
+            var directed = aggregateEdges.Values.Where(e => e.Medium == mediumName).Select(e => e.Edge).ToArray();
+            if (members.Length == 0 && creatorGrants.Length == 0 && resolutionGrants.Length == 0 && directed.Length == 0)
+            {
+                if (!media.Any(m => m.Name == mediumName)) throw new InvalidDataException("Empty declared medium.");
+                continue;
+            }
+            var entries = members.Select(r => new PortableTypedAggregateResource(r.Name, Contract(r.Primitive, r.Extent), r.Aggregate!)).ToArray();
+            int anchor = media.FindIndex(m => m.Name == mediumName);
+            aggregateMedia.Add(new(creatorGrants, resolutionGrants, directed, anchor < 0 ? null : anchor, entries, staticSlots));
+            for (int i = 0; i < entries.Length; i++)
+                environment.AddAggregate(mediumName, entries[i].Name, slotBase + i, entries[i].Contract);
+            slotBase += entries.Length;
         }
         PortableTypedMediumAdmission.Verify(media.Select(m => m.Runtime()).ToArray(), processes.Count,
             edges.Values.ToArray());
@@ -199,19 +247,19 @@ internal static class PortableTypedProcessSource
         {
             string alias = processes[i].Name;
             preamble.AppendLine($"export {processes[i].Function} as process_{alias}");
-            void Declare(bool send, (PrimitiveType Type, Guid? Binder)[] types)
+            void Declare(bool send, (PrimitiveType Type, Guid? Binder, int Extent)[] types)
             {
                 string prefix = (send ? "send_" : "receive_") + alias;
-                foreach (var (type, binder) in types)
+                foreach (var (type, binder, extent) in types)
                 {
                     bool designation = binder.HasValue;
-                    string spelling = TypeName(type) + (designation ? $"&[{domainNames[binder!.Value]}]" : "");
-                    string suffix = TypeName(type)[2..] + (designation ? "_designation_" + domainNames[binder!.Value] : "");
+                    string spelling = PayloadName(type, extent) + (designation ? $"&[{domainNames[binder!.Value]}]" : "");
+                    string suffix = TypeName(type)[2..] + (extent == 0 ? "" : "_" + extent) + (designation ? "_designation_" + domainNames[binder!.Value] : "");
                     string name = types.Length == 1 ? prefix : prefix + "_" + suffix;
                     var instruction = designation
                         ? new PortableTypedInstruction(send ? Op.SendDesignation : Op.ReceiveDesignation, i,
-                            LiteralType: new PortableEntityTypeEntry(type, TypeModifiers.None, 0)
-                                .Designate(new EntityDomain.CommonMedium(binder!.Value)))
+                            LiteralType: (extent == 0 ? new PortableEntityTypeEntry(type, TypeModifiers.None, 0) : PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(Contract(type, extent).Fingerprint)))
+                                .Designate(new EntityDomain.CommonMedium(binder!.Value)), AggregateContract: extent == 0 ? null : Contract(type, extent))
                         : new PortableTypedInstruction(send ? Op.Send : Op.Receive, i, PipeType: type);
                     if (name.Length > 63 || !intrinsics.TryAdd(name, instruction))
                         throw new InvalidDataException("Ambiguous generated process operation name.");
@@ -224,9 +272,13 @@ internal static class PortableTypedProcessSource
                 }
             }
             Declare(true, edges.Values.Where(e => e.Destination == i)
-                .Select(e => (e.PayloadType, e.SourceBinder)).Distinct().OrderBy(t => t.PayloadType).ThenBy(t => t.SourceBinder).ToArray());
+                .Select(e => (Type: e.PayloadType, Binder: e.SourceBinder, Extent: 0))
+                .Concat(aggregateEdges.Values.Where(e => e.Edge.Destination == i).Select(e => (e.Primitive, (Guid?)e.Edge.From, e.Extent)))
+                .Distinct().OrderBy(t => t.Type).ThenBy(t => t.Binder).ThenBy(t => t.Extent).ToArray());
             Declare(false, edges.Values.Where(e => e.Source == i)
-                .Select(e => (e.PayloadType, e.DestinationBinder)).Distinct().OrderBy(t => t.PayloadType).ThenBy(t => t.DestinationBinder).ToArray());
+                .Select(e => (Type: e.PayloadType, Binder: e.DestinationBinder, Extent: 0))
+                .Concat(aggregateEdges.Values.Where(e => e.Edge.Source == i).Select(e => (e.Primitive, (Guid?)e.Edge.To, e.Extent)))
+                .Distinct().OrderBy(t => t.Type).ThenBy(t => t.Binder).ThenBy(t => t.Extent).ToArray());
         }
         foreach (var common in media)
         {
@@ -252,6 +304,31 @@ internal static class PortableTypedProcessSource
                 }
             }
         }
+        foreach (string name in mediumNames)
+        {
+            var types = resources.Where(g => g.Medium == name && g.Extent != 0).Select(g => (g.Primitive, g.Extent))
+                .Concat(creations.Where(g => g.Medium == name && g.Extent != 0).Select(g => (g.Primitive, g.Extent)))
+                .Concat(resolutions.Where(g => g.Medium == name && g.Extent != 0).Select(g => (g.Primitive, g.Extent))).Distinct();
+            foreach (var (primitive, extent) in types)
+            {
+                string suffix = name + "_" + TypeName(primitive)[2..] + "_" + extent;
+                string spelling = PayloadName(primitive, extent);
+                var contract = Contract(primitive, extent);
+                var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint))
+                    .Designate(new EntityDomain.CommonMedium(EntityDomain.SourceBinder(name)));
+                string retire = "retire_" + suffix;
+                if (retire.Length > 63 || !intrinsics.TryAdd(retire, new(Op.RetireDesignation, LiteralType: type, AggregateContract: contract)))
+                    throw new InvalidDataException("Ambiguous aggregate retirement intrinsic.");
+                preamble.AppendLine($"import {retire} from medium_intrinsic.retire ({spelling}&[{name}] identity) -> t_void");
+                if (creations.Any(g => g.Medium == name && g.Primitive == primitive && g.Extent == extent))
+                {
+                    string create = "create_" + suffix;
+                    if (create.Length > 63 || !intrinsics.TryAdd(create, new(Op.CreateDesignation, LiteralType: type, AggregateContract: contract)))
+                        throw new InvalidDataException("Ambiguous aggregate creation intrinsic.");
+                    preamble.AppendLine($"import {create} from medium_intrinsic.create ({spelling}) -> {spelling}&[{name}] returns ()");
+                }
+            }
+        }
         int sharedSlot = 0;
         foreach (var common in media)
             for (int i = 0; i < common.Resources.Count; i++, sharedSlot++)
@@ -271,14 +348,14 @@ internal static class PortableTypedProcessSource
                 DeclareShared("cas", Op.SharedCompareExchange, "t_uint64, t_uint64", "t_bool");
              }
         var image = PortableTypedSourceContracts.CompileCore(preamble.ToString() + body.ToString(), null, intrinsics,
-            media.Count == 0 ? null : new PortableSourceMediumEnvironment(media));
+            mediumNames.Count == 0 ? null : environment);
         var plan = PortableTypedBinary.DecodeModule(image);
         if (plan.Imports is { Count: > 0 }) throw new InvalidDataException("Unexpected unresolved process imports.");
         var exports = plan.Exports!.ToDictionary(e => e.Symbol, e => e.Function, StringComparer.Ordinal);
         var entries = processes.Select(p => exports["process_" + p.Name]).ToArray();
         var topology = new PortableTypedProcessTopology(
             Array.AsReadOnly(processes.Select((p, i) => new PortableTypedProcessEntry(p.Name, entries[i])).ToArray()),
-            Array.AsReadOnly(edges.Values.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray()), media.AsReadOnly());
+            Array.AsReadOnly(edges.Values.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray()), media.AsReadOnly(), AggregateMedia: aggregateMedia.AsReadOnly());
         plan = plan with { Topology = topology };
         // Preserve the compiler's semantic AST, replace only the admitted
         // typed section. The topology is now part of the executable bytes.
@@ -306,6 +383,22 @@ internal static class PortableTypedProcessSource
             throw new InvalidDataException("Redundant retirement grant.");
         return retire ? rights | PortableSharedRights.Retire : rights;
     }
+
+    private static (PrimitiveType Primitive, int Extent) ParsePayload(string spelling)
+    {
+        if (!spelling.StartsWith('[')) return (ParsePrimitive(spelling), 0);
+        var match = Regex.Match(spelling, @"^\[(t_[A-Za-z0-9_]+):([1-9][0-9]{0,3})\]$");
+        if (!match.Success || !int.TryParse(match.Groups[2].Value, out int extent) || extent > PortableAggregateContract.MaxLeaves)
+            throw new InvalidDataException("Invalid aggregate process payload extent.");
+        return (ParsePrimitive(match.Groups[1].Value), extent);
+    }
+
+    private static PortableAggregateContract Contract(PrimitiveType primitive, int extent) =>
+        PortableAggregateContract.Bind(StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new(primitive), 1), checked((ulong)extent)),
+            new NominalTypeCatalog([]), new Dictionary<Guid, NominalTypeUse>());
+
+    private static string PayloadName(PrimitiveType primitive, int extent) =>
+        extent == 0 ? TypeName(primitive) : $"[{TypeName(primitive)}:{extent}]";
 
     private static PrimitiveType ParsePrimitive(string spelling)
     {

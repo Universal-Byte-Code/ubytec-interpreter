@@ -81,6 +81,7 @@ internal sealed partial class ManagedReferenceProgram
             foreach (var type in plans[function.Name].Bindings.Select(b => b.Type).Append(function.ReturnType))
                 if (type.IsArray) program.RememberArray(type.Type, checked((int)type.FixedArraySize));
         }
+        foreach (var contract in medium?.AggregateContracts ?? []) program.aggregateContracts.TryAdd(contract.Fingerprint, contract);
         foreach (Plan plan in plans.Values) program.Validate(plan);
         return program;
     }

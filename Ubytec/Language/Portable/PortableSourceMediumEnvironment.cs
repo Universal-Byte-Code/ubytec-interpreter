@@ -9,7 +9,7 @@ namespace Ubytec.Language.Portable;
 /// expression selects a declaration; topology and runtime admit access.</summary>
 internal sealed class PortableSourceMediumEnvironment
 {
-    internal sealed record Individual(int Slot, PortableEntityTypeEntry Type);
+    internal sealed record Individual(int Slot, PortableEntityTypeEntry Type, PortableAggregateContract? Contract = null);
     private readonly Dictionary<(string Medium, string Name), Individual> individuals = new();
     private readonly HashSet<string> namespaces = new(StringComparer.Ordinal);
 
@@ -29,6 +29,17 @@ internal sealed class PortableSourceMediumEnvironment
             }
         }
     }
+
+    internal void AddAggregate(string medium, string name, int slot, PortableAggregateContract contract)
+    {
+        namespaces.Add(medium);
+        var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint))
+            .Designate(new EntityDomain.CommonMedium(EntityDomain.SourceBinder(medium)));
+        if (!individuals.TryAdd((medium, name), new(slot, type, contract)))
+            throw new InvalidDataException("Duplicate shared individual declaration.");
+    }
+
+    internal IEnumerable<PortableAggregateContract> AggregateContracts => individuals.Values.Where(i => i.Contract is not null).Select(i => i.Contract!).DistinctBy(c => c.Fingerprint);
 
     internal bool Contains(string name) => namespaces.Contains(name);
     internal Individual Resolve(string medium, string name) =>
