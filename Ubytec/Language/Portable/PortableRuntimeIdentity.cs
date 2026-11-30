@@ -73,11 +73,16 @@ public sealed class PortableRuntimeIdentity
     private readonly Dictionary<PortableLoadedInstanceId, Loaded> _instances = new();
     private readonly Dictionary<PortableRuntimeContextId, Context> _contexts = new();
 
-    private sealed record Loaded(uint[] BindingCounts,
-        IReadOnlyDictionary<(uint Function, uint Offset), PortableInstructionOccurrence> Sites,
-        PortableElfProvenance? Native = null, int[]? SourceStatementCounts = null)
+    private sealed record Loaded(IReadOnlyList<uint> BindingCounts,
+        IReadOnlyDictionary<(uint Function, uint Offset), PortableInstructionOccurrence>? Sites,
+        PortableElfProvenance? Native = null, int[]? SourceStatementCounts = null,
+        ConfidentialIdentityStorage? Guarded = null)
     {
         internal bool ManagedSource => SourceStatementCounts is not null;
+
+        internal bool TryFind(uint function, uint offset, out PortableInstructionOccurrence occurrence) =>
+            Guarded is not null ? Guarded.TryFind(function, offset, out occurrence) :
+                Sites!.TryGetValue((function, offset), out occurrence);
     }
     private sealed record Activation(PortableActivationId Id, PortableLoadedInstanceId Instance, uint Function);
     private sealed class Context
@@ -103,14 +108,39 @@ public sealed class PortableRuntimeIdentity
 
     // Internal registration consumes only evidence produced by the independent
     // verifier. Repeated residency still creates a new dynamic loaded identity.
-    internal PortableLoadedInstanceId RegisterVerified(PortableBinaryVerifier.VerifiedExecutable verified)
+    internal PortableLoadedInstanceId RegisterVerified(PortableBinaryVerifier.VerifiedExecutable verified,
+        ConfidentialPlaintextMemory memory = ConfidentialPlaintextMemory.Managed)
     {
         ArgumentNullException.ThrowIfNull(verified);
-        var sites = verified.Sites.ToDictionary(site => (site.FunctionIndex, site.InstructionOffset));
-        var bindingCounts = verified.BindingCounts.ToArray();
-        var id = new PortableLoadedInstanceId(Session, Next(ref _nextInstance));
-        _instances.Add(id, new Loaded(bindingCounts, sites));
-        return id;
+        ConfidentialIdentityStorage? guarded = null;
+        try
+        {
+            Loaded loaded;
+            if (memory == ConfidentialPlaintextMemory.Managed)
+                loaded = new Loaded(verified.BindingCounts.ToArray(),
+                    verified.Sites.ToDictionary(site => (site.FunctionIndex, site.InstructionOffset)));
+            else
+            {
+                guarded = new ConfidentialIdentityStorage(verified, memory);
+                loaded = new Loaded(guarded.BindingCounts, null, Guarded: guarded);
+            }
+            var id = new PortableLoadedInstanceId(Session, Next(ref _nextInstance));
+            _instances.Add(id, loaded);
+            return id;
+        }
+        catch { guarded?.Dispose(); throw; }
+    }
+
+    // A failed trusted session is abandoned, never resumed. Erase its
+    // protected evidence even if orderly activation retirement was impossible.
+    internal void DiscardGuardedEvidence()
+    {
+        foreach (var id in _instances.Where(entry => entry.Value.Guarded is not null).Select(entry => entry.Key).ToArray())
+        {
+            var loaded = _instances[id];
+            _instances.Remove(id);
+            loaded.Guarded!.Dispose();
+        }
     }
 
     // Internal registration of an already admitted managed source plan.
@@ -209,12 +239,14 @@ public sealed class PortableRuntimeIdentity
         ArgumentNullException.ThrowIfNull(map);
         Loaded loaded = Instance(id);
         if (loaded.ManagedSource) throw new InvalidOperationException("Managed source has no native provenance.");
+        if (loaded.Guarded is not null)
+            throw new InvalidOperationException("Guarded scalar residence does not support native provenance binding.");
         if (loaded.Native is not null)
             throw new InvalidOperationException("Native artifact already bound.");
         if (_contexts.Values.Any(context => context.Stack.Any(activation => activation.Instance == id)))
             throw new InvalidOperationException("Cannot bind native code during an active invocation.");
         if (Convert.ToHexString(SHA256.HashData(elf)) != map.ArtifactDigest ||
-            map.Sites.Count != loaded.Sites.Count ||
+            map.Sites.Count != loaded.Sites!.Count ||
             !loaded.Sites.Values.ToHashSet().SetEquals(map.Sites.Select(site => site.Occurrence)))
             throw new InvalidDataException("Native map does not match loaded instance or artifact.");
         _instances[id] = loaded with { Native = map };
@@ -223,10 +255,11 @@ public sealed class PortableRuntimeIdentity
     /// <summary>Unload only an inactive instance; its ordinal is never reused.</summary>
     public void Unload(PortableLoadedInstanceId id)
     {
-        _ = Instance(id);
+        var loaded = Instance(id);
         if (_contexts.Values.Any(context => context.Stack.Any(activation => activation.Instance == id)))
             throw new InvalidOperationException("Cannot unload an instance with active invocations.");
         _instances.Remove(id);
+        loaded.Guarded?.Dispose();
     }
 
     /// <summary>Allocate an admitted context effect in the same sequence as lifecycle and instruction events.
@@ -265,7 +298,7 @@ public sealed class PortableRuntimeIdentity
     {
         Context context = GetContext(id);
         Loaded loaded = Instance(instance);
-        if (function >= (uint)loaded.BindingCounts.Length)
+        if (function >= (uint)loaded.BindingCounts.Count)
             throw new ArgumentOutOfRangeException(nameof(function));
         var activation = new PortableActivationId(id, Next(ref context.LastActivation));
         context.Stack.Push(new Activation(activation, instance, function));
@@ -335,7 +368,7 @@ public sealed class PortableRuntimeIdentity
         if (!context.Stack.TryPeek(out var active) || active.Id != id)
             throw new InvalidOperationException("Activation is not the current invocation.");
         Loaded loaded = Instance(active.Instance);
-        if (!loaded.Sites.TryGetValue((active.Function, offset), out var occurrence))
+        if (!loaded.TryFind(active.Function, offset, out var occurrence))
             throw new InvalidDataException("Requested occurrence is not a verified instruction boundary.");
         var eventId = new PortableRuntimeEventId(id.Context, Next(ref context.LastEvent));
         return new PortableRuntimeEvent(eventId, id, active.Instance, occurrence);

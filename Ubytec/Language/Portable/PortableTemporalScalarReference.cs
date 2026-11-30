@@ -774,7 +774,7 @@ public static class PortableTemporalScalarReference
                     !plan.Runtime.Bindings.Take(plan.Runtime.ArgumentCount).SequenceEqual(
                         plans[index].Runtime.Bindings.Take(plans[index].Runtime.ArgumentCount)))
                     throw new InvalidDataException("Resident plan differs from directory callable signature.");
-                var instance = identity.RegisterVerified(bodyEvidence);
+                var instance = identity.RegisterVerified(bodyEvidence, opened.Memory);
                 residents.Add(index, (plan, instance, 1));
                 transferred = true;
                 return NewFrame(plan, arguments, instance);
@@ -971,6 +971,7 @@ public static class PortableTemporalScalarReference
             nativeFrames.Clear();
             foreach (var live in residents.Values) ForgetPlan(live.Plan);
             residents.Clear();
+            identity.DiscardGuardedEvidence();
             if (lazySlots is not null) CryptographicOperations.ZeroMemory(bytes);
         }
     }

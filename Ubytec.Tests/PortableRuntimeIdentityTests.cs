@@ -42,6 +42,43 @@ public sealed class PortableRuntimeIdentityTests
     }
 
     [Fact]
+    public void GuardedIdentityEvidenceMatchesVerifiedSitesAndRejectsInteriorOffsets()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        var verified = PortableBinaryVerifier.Admit(BindingImage(), 1000, PortableExecutionProfile.DirectOnly);
+        using var storage = new ConfidentialIdentityStorage(verified, ConfidentialPlaintextMemory.Guarded);
+        Assert.Equal(verified.BindingCounts.ToArray(), storage.BindingCounts.ToArray());
+        foreach (var site in verified.Sites)
+        {
+            Assert.True(storage.TryFind(site.FunctionIndex, site.InstructionOffset, out var found));
+            Assert.Equal(site, found);
+        }
+        Assert.False(storage.TryFind(0, 1, out _));
+        Assert.False(storage.TryFind(uint.MaxValue, 0, out _));
+
+        var runtime = new PortableRuntimeIdentity();
+        var loaded = runtime.RegisterVerified(verified, ConfidentialPlaintextMemory.Guarded);
+        var context = runtime.CreateContext();
+        var active = runtime.Enter(context, loaded, 0);
+        Assert.Throws<InvalidOperationException>(() => runtime.Unload(loaded));
+        Assert.Throws<InvalidDataException>(() => runtime.Record(active, 1));
+        var first = runtime.Record(active, verified.Sites[0].InstructionOffset);
+        Assert.Equal(1UL, first.Id.Sequence);
+        Assert.Equal(verified.Sites[0], first.Occurrence);
+        Assert.Throws<ArgumentOutOfRangeException>(() => runtime.ResolveBindingIdentity(active, 2));
+        runtime.Leave(active);
+        runtime.Unload(loaded);
+        Assert.Throws<InvalidOperationException>(() => runtime.Enter(context, loaded, 0));
+        var abandoned = runtime.RegisterVerified(verified, ConfidentialPlaintextMemory.Guarded);
+        runtime.DiscardGuardedEvidence();
+        Assert.Throws<InvalidOperationException>(() => runtime.Enter(context, abandoned, 0));
+        runtime.RetireContext(context);
+        storage.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => storage.TryFind(0, 0, out _));
+        Assert.Throws<ObjectDisposedException>(() => { _ = storage.BindingCounts[0]; });
+    }
+
+    [Fact]
     public void AdmissionEvidenceRegistersFreshInstancesWithoutRetainingExecutableBytes()
     {
         byte[] image = BindingImage();
