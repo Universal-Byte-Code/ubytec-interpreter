@@ -7,6 +7,50 @@ namespace Ubytec.Tests;
 
 public class ConfidentialPlaintextBufferTests
 {
+    [Theory]
+    [InlineData(0, 0, 0, 0, "restore,erase,unlock,release")]
+    [InlineData(5, 0, 0, 0, "restore,release")]
+    [InlineData(0, 6, 0, 0, "restore,erase,unlock,release")]
+    [InlineData(0, 0, 7, 0, "restore,erase,unlock,release,quarantine")]
+    [InlineData(5, 6, 7, 8, "restore,release,quarantine")]
+    [InlineData(0, 6, 7, 8, "restore,erase,unlock,release,quarantine")]
+    public void NativeRetirementPolicyPreservesOrderAndReportsEveryAttemptedFailure(
+        int restore, int unlock, int release, int quarantine, string expected)
+    {
+        var calls = new List<string>();
+        int Call(string name, int result) { calls.Add(name); return result; }
+        var result = ConfidentialPageRetirement.Run(writable: true, readOnly: true, locked: true,
+            restore: () => Call("restore", restore), erase: () => calls.Add("erase"),
+            unlock: () => Call("unlock", unlock), release: () => Call("release", release),
+            quarantine: () => Call("quarantine", quarantine));
+        Assert.Equal(expected, string.Join(",", calls));
+        Assert.Equal(restore, result.RestoreError);
+        Assert.Equal(restore == 0, result.Erased);
+        Assert.Equal(restore == 0, result.UnlockAttempted);
+        Assert.Equal(restore == 0 ? unlock : 0, result.UnlockError);
+        Assert.Equal(release, result.ReleaseError);
+        Assert.Equal(release != 0, result.QuarantineAttempted);
+        Assert.Equal(release != 0 ? quarantine : 0, result.QuarantineError);
+        Assert.Equal(restore == 0 && unlock == 0 && release == 0, result.Success);
+    }
+
+    [Theory]
+    [InlineData(false, false, "release")]
+    [InlineData(true, false, "erase,release")]
+    [InlineData(true, true, "erase,unlock,release")]
+    public void UnsealedOrPartiallyAdmittedPagesDoNotRestoreUnnecessaryPermissions(
+        bool writable, bool locked, string expected)
+    {
+        var calls = new List<string>();
+        int Call(string name) { calls.Add(name); return 0; }
+        var result = ConfidentialPageRetirement.Run(writable, false, locked,
+            () => Call("restore"), () => calls.Add("erase"), () => Call("unlock"),
+            () => Call("release"), () => Call("quarantine"));
+        Assert.Equal(expected, string.Join(",", calls));
+        Assert.True(result.Success);
+        Assert.Equal(writable, result.Erased);
+    }
+
     [Fact]
     public void RetirementAttemptsEveryOwnerAndPreservesPrimaryFailure()
     {

@@ -107,8 +107,7 @@ internal sealed unsafe class ConfidentialPlaintextBuffer : IDisposable
         private readonly int page, payloadBytes, totalBytes;
         private bool writable, locked, readOnly;
         private bool releaseAttempted;
-        private int restoreError, unlockError, releaseError;
-        private bool restored = true, unlocked = true, released;
+        private ConfidentialPageRetirement.Result retirement;
 
         // Explicit disposal checks the result of SafeHandle's nonthrowing
         // release callback. Finalization remains nonthrowing and best effort.
@@ -116,10 +115,8 @@ internal sealed unsafe class ConfidentialPlaintextBuffer : IDisposable
         internal void Retire()
         {
             Dispose();
-            if (!releaseAttempted || !restored || !unlocked || !released)
-                throw new IOException($"Guarded plaintext retirement failed: " +
-                    $"restore={restored} ({restoreError}), unlock={unlocked} ({unlockError}), " +
-                    $"release={released} ({releaseError}).");
+            if (!releaseAttempted || !retirement.Success)
+                throw new IOException($"Guarded plaintext retirement failed: {retirement}.");
         }
 
         internal bool IsReadOnly => readOnly;
@@ -180,31 +177,27 @@ internal sealed unsafe class ConfidentialPlaintextBuffer : IDisposable
             // Restore write permission only during retirement, with no live
             // readers. If the OS refuses, release the mapping without writing
             // through read-only pages and report unsuccessful cleanup.
+            retirement = ConfidentialPageRetirement.Run(writable, readOnly, locked,
+                restore: () => Status(windows
+                    ? VirtualProtect(Payload, (nuint)payloadBytes, 0x04, out _)
+                    : mprotect(Payload, (nuint)payloadBytes, 3) == 0),
+                erase: () => CryptographicOperations.ZeroMemory(new Span<byte>((void*)Payload, payloadBytes)),
+                unlock: () => Status(windows ? VirtualUnlock(Payload, (nuint)payloadBytes)
+                    : munlock(Payload, (nuint)payloadBytes) == 0),
+                release: () => Status(windows ? VirtualFree(handle, 0, 0x8000)
+                    : munmap(handle, (nuint)totalBytes) == 0),
+                quarantine: () => Status(windows
+                    ? VirtualProtect(Payload, (nuint)payloadBytes, 0x01, out _)
+                    : mprotect(Payload, (nuint)payloadBytes, 0) == 0));
             releaseAttempted = true;
-            restored = !readOnly || (windows
-                ? VirtualProtect(Payload, (nuint)payloadBytes, 0x04, out _)
-                : mprotect(Payload, (nuint)payloadBytes, 3) == 0);
-            if (!restored) restoreError = Marshal.GetLastPInvokeError();
-            if (writable && restored)
-                CryptographicOperations.ZeroMemory(new Span<byte>((void*)Payload, payloadBytes));
+            return retirement.Success;
+        }
 
-            // Do not explicitly unlock unerased plaintext: successful unmap
-            // releases the lock with the mapping. If unmap fails, retain the
-            // lock and attempt to make the abandoned mapping inaccessible.
-            if (locked && restored)
-            {
-                unlocked = windows ? VirtualUnlock(Payload, (nuint)payloadBytes)
-                    : munlock(Payload, (nuint)payloadBytes) == 0;
-                if (!unlocked) unlockError = Marshal.GetLastPInvokeError();
-            }
-            released = windows ? VirtualFree(handle, 0, 0x8000) : munmap(handle, (nuint)totalBytes) == 0;
-            if (!released)
-            {
-                releaseError = Marshal.GetLastPInvokeError();
-                if (windows) _ = VirtualProtect(Payload, (nuint)payloadBytes, 0x01, out _);
-                else _ = mprotect(Payload, (nuint)payloadBytes, 0);
-            }
-            return restored && unlocked && released;
+        private static int Status(bool success)
+        {
+            if (success) return 0;
+            int error = Marshal.GetLastPInvokeError();
+            return error == 0 ? -1 : error;
         }
 
         private static Exception Failure(string operation) =>

@@ -920,16 +920,12 @@ public static class PortableTemporalScalarReference
                 foreach (var site in plan.Runtime.Instructions)
                     if (site.Payload.Instruction is PortablePushInstruction push)
                         CryptographicOperations.ZeroMemory(push.Immediate);
-            try { plan.ResidentInstructions?.Dispose(); }
-            finally
-            {
-                try { plan.ResidentCode?.Dispose(); }
-                finally
-                {
-                    try { plan.ResidentLexical?.Dispose(); }
-                    finally { plan.ResidentTypes?.Dispose(); }
-                }
-            }
+            var retirement = new ConfidentialRetirement();
+            retirement.Dispose(plan.ResidentInstructions);
+            retirement.Dispose(plan.ResidentCode);
+            retirement.Dispose(plan.ResidentLexical);
+            retirement.Dispose(plan.ResidentTypes);
+            retirement.ThrowIfFailed();
         }
         void RetireFrame(Frame frame, bool aborted, PortableScalarEventData data, PortableEventVisibility visibility)
         {
@@ -944,9 +940,13 @@ public static class PortableTemporalScalarReference
             if (live.Count > 1) residents[index] = (live.Plan, live.Instance, live.Count - 1);
             else
             {
-                identity.Unload(instance);
+                // Remove the residence before independent retirement. If
+                // either owner fails, the session aborts without double retirement.
                 residents.Remove(index);
-                ForgetPlan(live.Plan);
+                var retirement = new ConfidentialRetirement();
+                retirement.Attempt(() => identity.Unload(instance));
+                retirement.Attempt(() => ForgetPlan(live.Plan));
+                retirement.ThrowIfFailed();
             }
         }
         void PromoteContext(State state)
