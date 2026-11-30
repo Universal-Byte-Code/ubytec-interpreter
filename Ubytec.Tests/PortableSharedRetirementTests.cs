@@ -108,12 +108,13 @@ public sealed class PortableSharedRetirementTests
     }
 
     [Theory]
-    [InlineData(Op.SharedRead, PortableTemporalEffectKind.SharedRead)]
-    [InlineData(Op.SharedWrite, PortableTemporalEffectKind.SharedWrite)]
-    [InlineData(Op.SharedAdd, PortableTemporalEffectKind.SharedAdd)]
-    [InlineData(Op.SharedCompareExchange, PortableTemporalEffectKind.SharedCompareExchange)]
-    public void RetiredSlotRejectsEveryDirectContentEffect(Op operation, PortableTemporalEffectKind effect)
+    [InlineData((int)Op.SharedRead, PortableTemporalEffectKind.SharedRead)]
+    [InlineData((int)Op.SharedWrite, PortableTemporalEffectKind.SharedWrite)]
+    [InlineData((int)Op.SharedAdd, PortableTemporalEffectKind.SharedAdd)]
+    [InlineData((int)Op.SharedCompareExchange, PortableTemporalEffectKind.SharedCompareExchange)]
+    public void RetiredSlotRejectsEveryDirectContentEffect(int operationValue, PortableTemporalEffectKind effect)
     {
+        var operation = (Op)operationValue;
         var prefix = new List<PortableTypedInstruction> { Designate(), Retire() };
         if (operation != Op.SharedRead) prefix.Add(Zero());
         if (operation == Op.SharedCompareExchange) prefix.Add(Zero());
