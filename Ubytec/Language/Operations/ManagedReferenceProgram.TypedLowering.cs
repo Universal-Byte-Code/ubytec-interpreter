@@ -19,9 +19,10 @@ internal sealed partial class ManagedReferenceProgram
         return functions;
     }
 
-    private IReadOnlyList<PortableTypedFunction> LowerTypedFunctions(List<PortableNominalLoanRequest>? loanRequests = null) =>
+    private IReadOnlyList<PortableTypedFunction> LowerTypedFunctions(List<PortableNominalLoanRequest>? loanRequests = null,
+        List<PortableNominalReturnRequest>? returnRequests = null) =>
         Array.AsReadOnly(plans.Values.OrderBy(p => p.Runtime.FunctionIndex)
-            .Select(p => LowerTypedFunction(p, loanRequests)).ToArray());
+            .Select(p => LowerTypedFunction(p, loanRequests, returnRequests)).ToArray());
 
     internal IReadOnlyDictionary<int, NominalTypeIdentity> NominalOwners()
     {
@@ -53,11 +54,12 @@ internal sealed partial class ManagedReferenceProgram
         IReadOnlyList<PortableTypedSourceContracts.Import> imports,
         IReadOnlyList<PortableTypedSourceContracts.Export> exports,
         IReadOnlyDictionary<string, PortableTypedInstruction>? intrinsics = null,
-        List<PortableNominalLoanRequest>? loanRequests = null)
+        List<PortableNominalLoanRequest>? loanRequests = null,
+        List<PortableNominalReturnRequest>? returnRequests = null)
     {
-        if (loanRequests is not null && (nominal is null || imports.Count != 0 || exports.Count != 0 || intrinsics is not null))
+        if ((loanRequests is not null || returnRequests is not null) && (nominal is null || imports.Count != 0 || exports.Count != 0 || intrinsics is not null))
             throw Invalid("Source loan requests require the closed nominal profile.");
-        var functions = LowerTypedFunctions(loanRequests).ToArray();
+        var functions = LowerTypedFunctions(loanRequests, returnRequests).ToArray();
         int Index(string name) => checked((int)Find(name).Runtime.FunctionIndex);
         var boundImports = imports.Select(import =>
         {
@@ -149,7 +151,8 @@ internal sealed partial class ManagedReferenceProgram
     internal PortableTypedExecutionResult RunTyped(string entry = "Main", int fuel = 100_000) =>
         PortableTypedReference.Run(LowerTyped(), checked((int)Find(entry).Runtime.FunctionIndex), fuel);
 
-    private PortableTypedFunction LowerTypedFunction(Plan plan, List<PortableNominalLoanRequest>? loanRequests)
+    private PortableTypedFunction LowerTypedFunction(Plan plan, List<PortableNominalLoanRequest>? loanRequests,
+        List<PortableNominalReturnRequest>? returnRequests)
     {
         var code = new List<PortableTypedInstruction>();
         var paths = new List<IReadOnlyList<int>>();
@@ -435,8 +438,23 @@ internal sealed partial class ManagedReferenceProgram
                     break;
                 case CoreInstructionKind.Jump: JumpSource(Op.Jump, core.Argument); break;
                 case CoreInstructionKind.Return:
-                    if (expression is not null) Expression(expression);
-                    Emit(Op.Return); break;
+                    if (nominal is not null && expression is { Operator: "authority-apply" })
+                    {
+                        if (returnRequests is null || returnRequests.Count >= PortableTypedFlow.MaxInstructions ||
+                            plan.Runtime.Result is not EntityType.Designation)
+                            throw Invalid("Return authority requires the owned designation return profile.");
+                        var subject = LoanSubject(expression, Types(plan, pc).Infer);
+                        Expression(expression.Operands[0]);
+                        int returnSite = Emit(Op.Return);
+                        returnRequests.Add(new(checked((int)plan.Runtime.FunctionIndex), returnSite,
+                            expression.Operands[1].Value!, subject, plan.Name));
+                    }
+                    else
+                    {
+                        if (expression is not null) Expression(expression);
+                        Emit(Op.Return);
+                    }
+                    break;
                 case CoreInstructionKind.Trap: Emit(Op.Trap); break;
                 default: throw Invalid($"Operation '{core.Kind}' is outside normalized typed lowering.");
             }

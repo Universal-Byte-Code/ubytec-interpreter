@@ -1011,4 +1011,54 @@ public sealed class PortableSourceNominalContractsTests
                     """)
                 .Replace("new Outer(new Inner(12), new Inner(42))", "new Outer(12, 42)"), "origin"));
     }
+
+    [Fact]
+    public void RestrictedDerivedReturnNeedsExplicitAuthorityAndExactParentOrigin()
+    {
+        const string source = """
+            module (name:"return-authority",version:"1",author:"Ubytec")
+            {
+                class Counter
+                {
+                    private field t_int64 Value
+                    public func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n)
+                    }
+                    public func GetDesignation() -> t_int64&
+                    {
+                        return this.Value<exposeCapability>
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter c = new Counter(12)
+                    t_int64& alias = c.GetDesignation()
+                    @alias = 73
+                    return @@alias
+                }
+            }
+            """;
+        IReadOnlyList<int>? Authorize(PortableNominalReturnRequest request) =>
+            request.Authority == "exposeCapability" &&
+            request.FunctionName.EndsWith(":GetDesignation", StringComparison.Ordinal) &&
+            request.Subject == new EntityType.Designation(EntityType.Of(PrimitiveType.Int64))
+                ? [0] : null;
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(source, "origin"));
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin", authorizeReturn: Authorize);
+        Assert.Equal(73L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(73L, temporal.Results[0].Value!.Value.Bits);
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
+            source.Replace("<exposeCapability>", ""), "origin", authorizeReturn: Authorize));
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
+            source, "origin", authorizeReturn: _ => [1]));
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
+            source.Replace("exposeCapability", "unknownCapability"), "origin", authorizeReturn: Authorize));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted));
+    }
 }

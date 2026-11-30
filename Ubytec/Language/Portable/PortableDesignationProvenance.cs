@@ -58,9 +58,11 @@ internal static class PortableDesignationProvenance
         IReadOnlyList<PortableTypedFunction> functions, int maxStack = 4096,
         IReadOnlyDictionary<int, PortableLoanSummary>? importAssumptions = null,
         IReadOnlySet<(int Function, int Pc)>? confinedSelections = null,
-        IReadOnlyList<PortableNominalLoanGrant>? confinedLoans = null)
+        IReadOnlyList<PortableNominalLoanGrant>? confinedLoans = null,
+        IReadOnlyList<PortableNominalReturnGrant>? confinedReturns = null)
     {
-        if ((confinedSelections is { Count: > 0 } || confinedLoans is { Count: > 0 }) &&
+        if ((confinedSelections is { Count: > 0 } || confinedLoans is { Count: > 0 } ||
+            confinedReturns is { Count: > 0 }) &&
             importAssumptions is { Count: > 0 })
             throw new InvalidDataException("Confined designation admission requires a closed call graph.");
         if (confinedSelections is not null)
@@ -77,6 +79,25 @@ internal static class PortableDesignationProvenance
                 function.ArgumentCount > function.Bindings.Count || function.Code.Count == 0)
                 throw new InvalidDataException("Invalid provenance binding or function extent.");
 
+        var returnGrants = new Dictionary<(int Function, int Pc), HashSet<int>>();
+        int returnGrantCount = 0;
+        foreach (var grant in confinedReturns ?? [])
+        {
+            if (++returnGrantCount > PortableTypedFlow.MaxInstructions ||
+                (uint)grant.Function >= (uint)functions.Count ||
+                (uint)grant.Pc >= (uint)functions[grant.Function].Code.Count)
+                throw new InvalidDataException("Invalid confined return grant extent.");
+            var function = functions[grant.Function];
+            if (function.Code[grant.Pc].Operation != PortableTypedOperation.Return ||
+                !function.Result.IsDesignation || (uint)grant.Argument >= (uint)function.ArgumentCount ||
+                function.Bindings[grant.Argument].ToEntityType() is not EntityType.Designation
+                    { Domain: EntityDomain.Contextual, Content: EntityType.Aggregate })
+                throw new InvalidDataException("Confined return grant requires a contextual aggregate loan origin.");
+            if (!returnGrants.TryGetValue((grant.Function, grant.Pc), out var origins))
+                returnGrants.Add((grant.Function, grant.Pc), origins = []);
+            if (!origins.Add(grant.Argument))
+                throw new InvalidDataException("Duplicate confined return grant.");
+        }
         var delegations = new Dictionary<(int Function, int Pc, int Argument), PortableLoanAccess>();
         var confinedParameters = new HashSet<(int Function, int Argument)>();
         foreach (var grant in confinedLoans ?? [])
@@ -170,7 +191,7 @@ internal static class PortableDesignationProvenance
             budget -= functions[index].Code.Count + functions[index].Bindings.Count + 1L;
             if (budget < 0) throw new InvalidDataException("Interprocedural provenance analysis limit.");
             var next = VerifyFunction(functions, index,
-                PortableTypedFlow.Verify(functions, index, maxStack), summaries, maxStack, ref budget, confinedSelections, delegations, confinedParameters);
+                PortableTypedFlow.Verify(functions, index, maxStack), summaries, maxStack, ref budget, confinedSelections, delegations, confinedParameters, returnGrants);
             var previous = summaries[index];
             var access = previous.Access.Zip(next.Access, (l, r) => l | r).ToArray();
             var returns = previous.ReturnArguments.Concat(next.ReturnArguments).Distinct().OrderBy(x => x).ToArray();
@@ -195,7 +216,8 @@ internal static class PortableDesignationProvenance
         IReadOnlyDictionary<int, IReadOnlyList<EntityType>> types, IReadOnlyList<PortableLoanSummary> summaries,
         int maxStack, ref long moduleBudget, IReadOnlySet<(int Function, int Pc)>? confinedSelections,
         IReadOnlyDictionary<(int Function, int Pc, int Argument), PortableLoanAccess> delegations,
-        IReadOnlySet<(int Function, int Argument)> confinedParameters)
+        IReadOnlySet<(int Function, int Argument)> confinedParameters,
+        IReadOnlyDictionary<(int Function, int Pc), HashSet<int>> returnGrants)
     {
         var function = functions[index];
         var lexical = new PortableTypedLexicalTopology(function);
@@ -500,10 +522,19 @@ internal static class PortableDesignationProvenance
                     if (function.Result.IsDesignation)
                     {
                         var origins = Pop();
-                        if (origins.HasConfined || origins.Items.Any(x => x.Kind != Kind.Loan))
-                            throw new InvalidDataException("Return cannot escape an activation-owned, confined or unproven designation.");
+                        if (origins.Items.Any(x => x.Kind != Kind.Loan))
+                            throw new InvalidDataException("Return cannot escape an activation-owned or unproven designation.");
+                        returnGrants.TryGetValue((index, pc), out var allowedOrigins);
                         foreach (var origin in origins.Items)
                         {
+                            // Expose only descendants of an explicitly admitted
+                            // parent loan. Never release a confined parameter
+                            // itself or widen the caller's dynamic rights.
+                            if (origin.Confined && (!origin.Component ||
+                                allowedOrigins?.Contains(origin.Index) != true))
+                                throw new InvalidDataException("Confined designation return requires an explicit origin grant.");
+                            if (allowedOrigins is not null && (!origin.Component || !allowedOrigins.Contains(origin.Index)))
+                                throw new InvalidDataException("Return exceeds its explicitly admitted origin set.");
                             if (!origin.Component)
                             {
                                 returned.Add(origin.Index);

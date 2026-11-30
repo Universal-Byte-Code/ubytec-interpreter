@@ -35,19 +35,22 @@ internal static class PortableTypedSourceContracts
     internal static (byte[] Image, PortableSourceNominalContracts Nominal, PortableNominalCodeOwnership Ownership)
         CompileNominalOwned(string source, string authority, string entry = "Main",
             Func<IReadOnlyList<PortableTypedFunction>, IReadOnlyList<PortableNominalLoanGrant>>? selectLoans = null,
-            Func<PortableNominalLoanRequest, PortableLoanAccess?>? authorizeLoan = null) =>
-        CompileNominalCore(source, authority, entry, admitRestricted: true, selectLoans: selectLoans, authorizeLoan: authorizeLoan);
+            Func<PortableNominalLoanRequest, PortableLoanAccess?>? authorizeLoan = null,
+            Func<PortableNominalReturnRequest, IReadOnlyList<int>?>? authorizeReturn = null) =>
+        CompileNominalCore(source, authority, entry, admitRestricted: true, selectLoans: selectLoans, authorizeLoan: authorizeLoan, authorizeReturn: authorizeReturn);
 
     private static (byte[] Image, PortableSourceNominalContracts Nominal, PortableNominalCodeOwnership Ownership)
         CompileNominalCore(string source, string authority, string entry, bool admitRestricted,
             Func<IReadOnlyList<PortableTypedFunction>, IReadOnlyList<PortableNominalLoanGrant>>? selectLoans = null,
-            Func<PortableNominalLoanRequest, PortableLoanAccess?>? authorizeLoan = null)
+            Func<PortableNominalLoanRequest, PortableLoanAccess?>? authorizeLoan = null,
+            Func<PortableNominalReturnRequest, IReadOnlyList<int>?>? authorizeReturn = null)
     {
         var module = SourceCompiler.ParseReferenceDeclarations(source);
         var nominal = PortableSourceNominalContracts.Bind(module, authority, admitRestricted);
         var program = ManagedReferenceProgram.CompileModule(module, nominal: nominal);
         var requests = admitRestricted ? new List<PortableNominalLoanRequest>() : null;
-        var plan = program.LowerTypedModule(entry, [], [], loanRequests: requests);
+        var returnRequests = admitRestricted ? new List<PortableNominalReturnRequest>() : null;
+        var plan = program.LowerTypedModule(entry, [], [], loanRequests: requests, returnRequests: returnRequests);
         byte[] image = PortableTypedBinary.EncodeModule(PortableModuleFormat.Encode(module), plan, nominal.Trusted);
         PortableBinaryVerifier.VerifyNominal(image, nominal.Trusted);
         // Only the trusted host may select grants after inspecting the
@@ -64,8 +67,18 @@ internal static class PortableTypedSourceContracts
                 throw new InvalidDataException("Source loan authority not admitted.");
             loans.Add(new(request.Function, request.Pc, request.Argument, limit.Value));
         }
+        var returns = new List<PortableNominalReturnGrant>();
+        foreach (var request in returnRequests ?? [])
+        {
+            var origins = authorizeReturn?.Invoke(request);
+            if (origins is null || origins.Count is < 1 or > 64 ||
+                origins.Count > PortableTypedFlow.MaxInstructions - returns.Count)
+                throw new InvalidDataException("Source return authority not admitted.");
+            foreach (int argument in origins)
+                returns.Add(new(request.Function, request.Pc, argument));
+        }
         var ownership = new PortableNominalCodeOwnership(image, plan.Functions.Count,
-            authority, module.Name, module.Version, program.NominalOwners(), program.NominalCallableVisibility(), loans);
+            authority, module.Name, module.Version, program.NominalOwners(), program.NominalCallableVisibility(), loans, returns);
         PortableNominalAccessVerifier.Verify(image, nominal, ownership);
         return (image, nominal, ownership);
     }

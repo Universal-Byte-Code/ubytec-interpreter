@@ -18,7 +18,8 @@ internal sealed class PortableNominalCodeOwnership
     internal PortableNominalCodeOwnership(ReadOnlySpan<byte> admittedImage, int count,
         string authority, string module, string version, IReadOnlyDictionary<int, NominalTypeIdentity> owners,
         IReadOnlyDictionary<int, TypeModifiers>? visibility = null,
-        IReadOnlyList<PortableNominalLoanGrant>? confinedLoans = null)
+        IReadOnlyList<PortableNominalLoanGrant>? confinedLoans = null,
+        IReadOnlyList<PortableNominalReturnGrant>? confinedReturns = null)
     {
         if (admittedImage.IsEmpty || admittedImage.Length > PortableModuleFormat.MaxModuleBytes ||
             count is < 1 or > PortableTypedFlow.MaxInstructions ||
@@ -41,10 +42,13 @@ internal sealed class PortableNominalCodeOwnership
         var loans = (confinedLoans ?? []).Take(PortableTypedFlow.MaxInstructions + 1).ToArray();
         if (loans.Length > PortableTypedFlow.MaxInstructions)
             throw new InvalidDataException("Confined loan grant limit.");
+        var returns = (confinedReturns ?? []).Take(PortableTypedFlow.MaxInstructions + 1).ToArray();
+        if (returns.Length > PortableTypedFlow.MaxInstructions)
+            throw new InvalidDataException("Confined return grant limit.");
         digest = SHA256.HashData(admittedImage);
         residence = new Residence(count, authority, module, version,
             new ReadOnlyDictionary<int, NominalTypeIdentity>(copy),
-            new ReadOnlyDictionary<int, TypeModifiers>(flags), Array.AsReadOnly(loans));
+            new ReadOnlyDictionary<int, TypeModifiers>(flags), Array.AsReadOnly(loans), Array.AsReadOnly(returns));
     }
 
     // Callers must own a stable snapshot of the admitted image. Admission
@@ -65,9 +69,10 @@ internal sealed class PortableNominalCodeOwnership
         private readonly IReadOnlyDictionary<int, NominalTypeIdentity> owners;
         private readonly IReadOnlyDictionary<int, TypeModifiers> visibility;
         internal IReadOnlyList<PortableNominalLoanGrant> ConfinedLoans { get; }
+        internal IReadOnlyList<PortableNominalReturnGrant> ConfinedReturns { get; }
         internal Residence(int count, string authority, string module, string version,
             IReadOnlyDictionary<int, NominalTypeIdentity> owners, IReadOnlyDictionary<int, TypeModifiers> visibility,
-            IReadOnlyList<PortableNominalLoanGrant> confinedLoans)
+            IReadOnlyList<PortableNominalLoanGrant> confinedLoans, IReadOnlyList<PortableNominalReturnGrant> confinedReturns)
         {
             this.count = count;
             this.authority = authority;
@@ -76,6 +81,7 @@ internal sealed class PortableNominalCodeOwnership
             this.owners = owners;
             this.visibility = visibility;
             ConfinedLoans = confinedLoans;
+            ConfinedReturns = confinedReturns;
         }
 
         internal NominalTypeIdentity? OwnerOf(int function)

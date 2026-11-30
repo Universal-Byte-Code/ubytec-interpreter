@@ -14,3 +14,10 @@ internal readonly record struct PortableNominalLoanGrant(int Function, int Pc, i
 /// can authorize this subject and destination. Not executable authority.</summary>
 internal sealed record PortableNominalLoanRequest(int Function, int Pc, int Callee, int Argument,
     string Authority, EntityType Subject, string CallerName, string CalleeName);
+
+/// <summary>Authority to expose a descendant of one specific argument
+/// at one exact return instruction. No dynamic rights are granted.</summary>
+internal readonly record struct PortableNominalReturnGrant(int Function, int Pc, int Argument);
+
+internal sealed record PortableNominalReturnRequest(int Function, int Pc,
+    string Authority, EntityType Subject, string FunctionName);
