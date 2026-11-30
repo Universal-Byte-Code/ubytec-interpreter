@@ -41,7 +41,8 @@ public static class PortableTemporalScalarReference
 
     private sealed record Plan(RuntimeFunctionPlan<WireOperands, PrimitiveType, PrimitiveType> Runtime,
         int CallableSlots, ConfidentialResidentInstructions? ResidentCode = null,
-        ConfidentialLexicalStorage? ResidentLexical = null);
+        ConfidentialLexicalStorage? ResidentLexical = null,
+        ConfidentialTypeStorage? ResidentTypes = null);
     private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan, arguments, borrowArguments: plan.ResidentCode is not null)
     {
         internal PortableLoadedInstanceId? ResidentInstance;
@@ -120,7 +121,7 @@ public static class PortableTemporalScalarReference
                 },
                 (region, scope) =>
                 {
-                    for (int i = 0; i < Plan.Runtime.Bindings.Length; i++)
+                    for (int i = 0; i < Plan.Runtime.Bindings.Count; i++)
                         if (Plan.Runtime.Lexical.Owner(i)[^1] == region)
                             Declare(i, coordinator.Identity.ResolveScopedBindingIdentity(scope, checked((uint)i)));
                     if (region == -1) CompleteEntry();
@@ -133,10 +134,10 @@ public static class PortableTemporalScalarReference
                 throw new InvalidOperationException("Invalid binding admission.");
             if (Plan.ResidentCode is { } resident)
             {
-                if (Plan.Runtime.Bindings.Length != 0)
+                if (Plan.Runtime.Bindings.Count != 0)
                 {
-                    NativeBindings = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Length, resident.Memory);
-                    nativeOverlay = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Length, resident.Memory);
+                    NativeBindings = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Count, resident.Memory);
+                    nativeOverlay = new ConfidentialBindingStorage(Plan.Runtime.Bindings.Count, resident.Memory);
                 }
                 NativeStack = new ConfidentialStackStorage(maxStackCells, resident.Memory);
                 nativeStackScratch = new ConfidentialStackStorage(maxStackCells, resident.Memory);
@@ -374,7 +375,8 @@ public static class PortableTemporalScalarReference
                 ? residentCode.Decode(site) : admitted.Payload.Instruction!)
             {
                 case PortableContractBlockInstruction:
-                    if (!RuntimeCellOperand.TryEnterBlock(stack, admitted.EnterContract!))
+                    if (!RuntimeCellOperand.TryEnterBlock(stack, (plan.ResidentTypes is { } protectedTypes
+                        ? protectedTypes.Contract(site, exit: false) : admitted.EnterContract)!))
                         return Fault("CheckedBlockInput");
                     break;
                 case PortableBlockInstruction:
@@ -387,7 +389,8 @@ public static class PortableTemporalScalarReference
 
                 case PortableOperandFreeInstruction op when op.OpCode == END.OP:
                 case PortableControlTransferInstruction:
-                    if (admitted.ExitContract is { } contract && !RuntimeCellOperand.TryExitBlock(stack, contract))
+                    if ((plan.ResidentTypes is { } exitTypes ? exitTypes.Contract(site, exit: true) : admitted.ExitContract)
+                        is { } contract && !RuntimeCellOperand.TryExitBlock(stack, contract))
                         return Fault("CheckedBlockResult");
                     pc = plan.Runtime.Lexical.Targets[site];
                     break;
@@ -574,17 +577,35 @@ public static class PortableTemporalScalarReference
                 declarations[checked((int)variable.BindingIndex)] = pc;
         var lexical = new RuntimeLexicalPlan(layout.Before, declarations, targets, layout.Reentries);
         ConfidentialLexicalStorage? residentLexical = null;
+        ConfidentialTypeStorage? residentTypes = null;
+        IReadOnlyList<PrimitiveType> admittedBindings = bindingTypes;
         try
         {
             if (residentCode is not null)
             {
                 residentLexical = new ConfidentialLexicalStorage(lexical, residentCode.Memory);
                 lexical = residentLexical.Plan;
+                residentTypes = new ConfidentialTypeStorage(bindingTypes,
+                    instructions.Select(x => x.EnterContract).ToArray(),
+                    instructions.Select(x => x.ExitContract).ToArray(), residentCode.Memory);
+                admittedBindings = residentTypes.Bindings;
+                Array.Clear(bindingTypes);
+                for (int i = 0; i < instructions.Length; i++)
+                {
+                    if (instructions[i].EnterContract?.Inputs is PrimitiveType[] enter) Array.Clear(enter);
+                    if (instructions[i].ExitContract?.Inputs is PrimitiveType[] exit) Array.Clear(exit);
+                    instructions[i] = instructions[i] with { EnterContract = null, ExitContract = null };
+                }
             }
-            return new(new(functionIndex, instructions, bindingTypes, function.ArgumentTypeIndices.Count,
-                module.Types[(int)function.ReturnTypeIndex].Primitive, lexical), slots, residentCode, residentLexical);
+            return new(new(functionIndex, instructions, admittedBindings, function.ArgumentTypeIndices.Count,
+                module.Types[(int)function.ReturnTypeIndex].Primitive, lexical), slots, residentCode, residentLexical, residentTypes);
         }
-        catch { residentLexical?.Dispose(); throw; }
+        catch
+        {
+            try { residentTypes?.Dispose(); }
+            finally { residentLexical?.Dispose(); }
+            throw;
+        }
     }
 
     internal static RuntimeLexicalPlan InspectLexicalScopes(ReadOnlySpan<byte> image, uint functionIndex,
@@ -756,8 +777,12 @@ public static class PortableTemporalScalarReference
                         CryptographicOperations.ZeroMemory(push.Immediate);
                 if (!transferred)
                 {
-                    try { preparedPlan?.ResidentLexical?.Dispose(); }
-                    finally { residentCode?.Dispose(); }
+                    try { preparedPlan?.ResidentTypes?.Dispose(); }
+                    finally
+                    {
+                        try { preparedPlan?.ResidentLexical?.Dispose(); }
+                        finally { residentCode?.Dispose(); }
+                    }
                 }
                 GC.KeepAlive(bodyOwner);
             }
@@ -765,7 +790,11 @@ public static class PortableTemporalScalarReference
         void ForgetPlan(Plan plan)
         {
             try { plan.ResidentCode?.Dispose(); }
-            finally { plan.ResidentLexical?.Dispose(); }
+            finally
+            {
+                try { plan.ResidentLexical?.Dispose(); }
+                finally { plan.ResidentTypes?.Dispose(); }
+            }
             foreach (var site in plan.Runtime.Instructions)
                 if (site.Payload.Instruction is PortablePushInstruction push)
                     CryptographicOperations.ZeroMemory(push.Immediate);

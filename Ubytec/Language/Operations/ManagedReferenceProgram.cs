@@ -105,7 +105,7 @@ internal sealed class ManagedReferenceProgram
         callable: name =>
         {
             var target = Find(name);
-            return new(target.Runtime.Bindings[..target.Runtime.ArgumentCount],
+            return new(target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).ToArray(),
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         });
 
@@ -141,7 +141,7 @@ internal sealed class ManagedReferenceProgram
         return result;
     }
 
-    private static Operand Initial(EntityType[] contents, int index, VAR declaration)
+    private static Operand Initial(IReadOnlyList<EntityType> contents, int index, VAR declaration)
     {
         if (contents[index] is not EntityType.Ordinary ordinary)
             throw Invalid("A designation binding requires an explicit typed initializer.");
@@ -338,7 +338,7 @@ internal sealed class ManagedReferenceProgram
                 case FunctionOperations.CALL call:
                 {
                     var target = Find(call.FunctionName);
-                    var expected = target.Runtime.Bindings[..target.Runtime.ArgumentCount];
+                    var expected = target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).ToArray();
                     if (call.ArgumentExpressions is { } args)
                     {
                         if (args.Length != expected.Length) throw Invalid("Callable argument count mismatch.");
@@ -436,7 +436,7 @@ internal sealed class ManagedReferenceProgram
             maxEvents: checked(entries.Count * (3 * fuel + 8)), maxContexts: entries.Count);
         var ordered = plans.Values.OrderBy(plan => plan.Runtime.FunctionIndex).ToArray();
         var loaded = coordinator.Identity.RegisterManagedSource(
-            ordered.Select(plan => checked((uint)plan.Runtime.Bindings.Length)).ToArray(),
+            ordered.Select(plan => checked((uint)plan.Runtime.Bindings.Count)).ToArray(),
             ordered.Select(plan => plan.Runtime.Instructions.Length).ToArray());
         var session = RuntimeExecutionSession.Run(coordinator, loaded, roots,
             (context, root) => new Execution(this, coordinator, loaded, context, root, fuel, maxDepth, quantum),

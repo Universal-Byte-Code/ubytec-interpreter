@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Collections;
 using Ubytec.Language.Operations;
 
 namespace Ubytec.Language.Portable;
@@ -44,10 +43,10 @@ internal sealed class ConfidentialLexicalStorage : IDisposable
             for (int i = 0; i < b; i++) Write(declarations + i, source.DeclarationSites[i]);
             bytes.SealReadOnly();
             Plan = new RuntimeLexicalPlan(
-                new NativeList<IReadOnlyList<int>>(n, i => new NativeList<int>(Read(2 * i + 1), j => Read(Read(2 * i) + j))),
-                new NativeList<int>(b, i => Read(declarations + i)),
-                new NativeList<int>(n, i => Read(targets + i)),
-                new NativeList<int?>(n, i => Read(reentries + i) is int value && value != NoReentry ? value : null));
+                new ConfidentialMetadataView<IReadOnlyList<int>>(n, i => new ConfidentialMetadataView<int>(Read(2 * i + 1), j => Read(Read(2 * i) + j))),
+                new ConfidentialMetadataView<int>(b, i => Read(declarations + i)),
+                new ConfidentialMetadataView<int>(n, i => Read(targets + i)),
+                new ConfidentialMetadataView<int?>(n, i => Read(reentries + i) is int value && value != NoReentry ? value : null));
         }
         catch { bytes.Dispose(); throw; }
     }
@@ -62,17 +61,6 @@ internal sealed class ConfidentialLexicalStorage : IDisposable
     {
         try { BinaryPrimitives.WriteInt32LittleEndian(bytes.Span[(word * sizeof(int))..], value); }
         finally { GC.KeepAlive(bytes); }
-    }
-
-    private sealed class NativeList<T>(int count, Func<int, T> read) : IReadOnlyList<T>
-    {
-        public int Count => count;
-        public T this[int index] => (uint)index < (uint)count ? read(index) : throw new ArgumentOutOfRangeException(nameof(index));
-        public IEnumerator<T> GetEnumerator()
-        {
-            for (int i = 0; i < count; i++) yield return this[i];
-        }
-        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     public void Dispose() => bytes.Dispose();

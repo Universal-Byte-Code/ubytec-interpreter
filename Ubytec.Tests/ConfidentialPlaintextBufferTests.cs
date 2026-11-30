@@ -1,3 +1,5 @@
+using Ubytec.Language.Operations;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
 using Ubytec.Language.Portable;
 using Xunit;
 
@@ -77,5 +79,32 @@ public class ConfidentialPlaintextBufferTests
         storage.Dispose();
         Assert.Throws<ObjectDisposedException>(() => { _ = borrowed[0]; });
         Assert.Throws<ObjectDisposedException>(() => { _ = plan.Targets[0]; });
+    }
+
+    [Fact]
+    public void ProtectedTypeMetadataDistinguishesAbsentResultOnlyAndExplicitEmptyContracts()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        PrimitiveType[] bindings = [PrimitiveType.Int64, PrimitiveType.UInt16];
+        PrimitiveType[] input = [PrimitiveType.Int64, PrimitiveType.UInt64];
+        using var storage = new ConfidentialTypeStorage(bindings,
+            [null, new(null, PrimitiveType.Int16, false), new([], PrimitiveType.Void, true), new(input, PrimitiveType.UInt16, true)],
+            [new(input, PrimitiveType.Int16, true), null, null, null], ConfidentialPlaintextMemory.Guarded);
+        Array.Clear(bindings);
+        Array.Clear(input);
+        Assert.Equal(new[] { PrimitiveType.Int64, PrimitiveType.UInt16 }, storage.Bindings.ToArray());
+        Assert.Null(storage.Contract(0, false));
+        Assert.Null(storage.Contract(1, false)!.Inputs);
+        Assert.Empty(storage.Contract(2, false)!.Inputs!);
+        Assert.True(storage.Contract(2, false)!.Checked);
+        var contract = storage.Contract(3, false)!;
+        Assert.Equal(PrimitiveType.UInt16, contract.Result);
+        Assert.Equal(new[] { PrimitiveType.Int64, PrimitiveType.UInt64 }, contract.Inputs!.ToArray());
+        Assert.Equal(PrimitiveType.Int16, storage.Contract(0, true)!.Result);
+        Assert.Throws<ArgumentOutOfRangeException>(() => storage.Contract(4, false));
+        storage.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => { _ = storage.Bindings[0]; });
+        Assert.Throws<ObjectDisposedException>(() => storage.Contract(0, false));
+        Assert.Throws<ObjectDisposedException>(() => { _ = contract.Inputs![0]; });
     }
 }
