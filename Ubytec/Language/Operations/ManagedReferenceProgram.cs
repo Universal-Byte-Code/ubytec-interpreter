@@ -26,14 +26,20 @@ internal sealed partial class ManagedReferenceProgram
 
     private sealed record SourceOperands(ScalarExpressionFragment? Expression = null, Operand? Initial = null);
     private readonly Dictionary<string, Plan> plans;
-    private ManagedReferenceProgram(Dictionary<string, Plan> plans) => this.plans = plans;
+    private readonly PortableSourceMediumEnvironment? medium;
+    private ManagedReferenceProgram(Dictionary<string, Plan> plans, PortableSourceMediumEnvironment? medium)
+    {
+        this.plans = plans;
+        this.medium = medium;
+    }
 
     internal static ManagedReferenceProgram Compile(string source)
     {
         return CompileModule(SourceCompiler.ParseReferenceDeclarations(source));
     }
 
-    internal static ManagedReferenceProgram CompileModule(Ubytec.Language.HighLevel.Module module)
+    internal static ManagedReferenceProgram CompileModule(Ubytec.Language.HighLevel.Module module,
+        PortableSourceMediumEnvironment? medium = null)
     {
         Ubytec.Language.HighLevel.ConfidentialityGuard.RequireClearModule(module);
         if (module.Fields.Length != 0 || module.Properties.Length != 0 || module.Actions.Length != 0 ||
@@ -68,7 +74,7 @@ internal sealed partial class ManagedReferenceProgram
             if (!plans.TryAdd(function.Name, plan))
                 throw Invalid($"Duplicate function '{function.Name}'.");
         }
-        var program = new ManagedReferenceProgram(plans);
+        var program = new ManagedReferenceProgram(plans, medium);
         foreach (Plan plan in plans.Values) program.Validate(plan);
         return program;
     }
@@ -104,6 +110,21 @@ internal sealed partial class ManagedReferenceProgram
         return index;
     }
 
+    private PortableSourceMediumEnvironment.Individual? QualifiedDesignation(Plan plan, int pc,
+        ScalarExpressionFragment expression)
+    {
+        if (medium is null || expression is not { Operator: "member", Value: { } member, Operands.Length: 1 } ||
+            expression.Operands[0] is not { Operator: "symbol", Value: { } root, Operands.Length: 0 } ||
+            root != medium.Name)
+            return null;
+        // The lexical name retains precedence over a namespace. An
+        // unsupported lexical member must not resolve a shared individual.
+        for (int i = 0; i < plan.Bindings.Length; i++)
+            if (plan.Bindings[i].Name == root && plan.Runtime.Lexical.IsVisible(i, pc))
+                return null;
+        return medium.Resolve(member);
+    }
+
     private EntityExpressionTypes Types(Plan plan, int pc) => new(
         name => plan.Runtime.Bindings[VisibleBinding(plan, name, pc)],
         callable: name =>
@@ -111,7 +132,7 @@ internal sealed partial class ManagedReferenceProgram
             var target = Find(name);
             return new(target.Runtime.Bindings.Take(target.Runtime.ArgumentCount).ToArray(),
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
-        });
+        }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation);
 
     private static Operand Literal(string text)
     {
@@ -438,7 +459,7 @@ internal sealed partial class ManagedReferenceProgram
     {
         if (fuel <= 0 || maxDepth is <= 0 or > 128 || quantum <= 0 || entries.Count is <= 0 or > 128)
             throw new ArgumentOutOfRangeException(nameof(fuel));
-        if (plans.Values.Any(p => p.Bindings.Any(b => b.Type.DesignationDomains is not null) ||
+        if (medium is not null || plans.Values.Any(p => p.Bindings.Any(b => b.Type.DesignationDomains is not null) ||
             PortableEntityTypeEntry.FromSemantic(p.Runtime.Result).HasCommonDomains))
             throw Invalid("Common-medium source designations require the typed temporal process executor.");
         var roots = entries.Select(Find).ToArray();

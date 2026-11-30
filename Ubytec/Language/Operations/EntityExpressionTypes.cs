@@ -17,7 +17,8 @@ internal sealed class EntityExpressionTypes(
     Func<EntityType, EntityType, EntityType>? indexContent = null,
     Func<string, EntityExpressionTypes.EntityCallableSignature>? callable = null,
     Func<EntityType.Ordinary, EntityType.Ordinary, bool>? canAssignOrdinary = null,
-    Func<string, EntityAuthoritySignature>? authority = null)
+    Func<string, EntityAuthoritySignature>? authority = null,
+    Func<ScalarExpressionFragment, EntityType.Designation?>? qualifiedDesignation = null)
 {
     internal sealed record EntityCallableSignature(IReadOnlyList<EntityType> Arguments, EntityType Result);
 
@@ -76,6 +77,9 @@ internal sealed class EntityExpressionTypes(
             var type = RuntimeOperandTypes.Designate(bindingContent(name));
             return evaluated ? Load(type) : type;
         }
+        // A declared namespace can directly designate an individual.
+        // This is distinct from selecting a member of an evaluated value.
+        if (qualifiedDesignation?.Invoke(node) is { } qualified) return qualified;
         switch (node.Operator)
         {
             case "authority-apply" or "declassify":

@@ -21,7 +21,7 @@ public sealed class PortableSourceDesignationPipeTests
         {
             func Producer() -> t_uint64
             {
-                t_uint64&[M] d designate_M_X()
+                t_uint64&[M] d M.X
                 call send_B(@d)
                 return 0UL
             }
@@ -62,6 +62,17 @@ public sealed class PortableSourceDesignationPipeTests
         var serial = PortableTypedTemporal.RunProcessModule(batch.Image);
         using var serialSnapshot = serial.Snapshot;
         Assert.Equal(snapshot.Trace.ToArray(), serialSnapshot.Trace.ToArray());
+    }
+
+    [Fact]
+    public void QualifiedDesignatorCanBeSentWithoutIntermediateBinding()
+    {
+        var source = Source.Replace("t_uint64&[M] d M.X", "nop")
+            .Replace("call send_B(@d)", "call send_B(M.X)");
+        var run = PortableTypedProcessSource.Run(PortableTypedProcessSource.Compile(source));
+        using var snapshot = run.Snapshot;
+        Assert.All(run.Results, x => Assert.Null(x.Fault));
+        Assert.Equal(73L, run.Results[1].Value!.Value.Bits);
     }
 
     [Fact]

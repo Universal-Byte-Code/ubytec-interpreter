@@ -212,14 +212,9 @@ internal static class PortableTypedProcessSource
                 DeclareShared("write", Op.SharedWrite, "t_uint64", "t_void");
                 DeclareShared("add", Op.SharedAdd, "t_uint64", "t_uint64");
                 DeclareShared("cas", Op.SharedCompareExchange, "t_uint64, t_uint64", "t_bool");
-                string designate = "designate_" + suffix;
-                var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0)
-                    .Designate(new EntityDomain.CommonMedium(EntityDomain.SourceBinder(common.Name)));
-                if (designate.Length > 63 || !intrinsics.TryAdd(designate, new(Op.SharedDesignate, i, LiteralType: type)))
-                    throw new InvalidDataException("Invalid shared designation operation name.");
-                preamble.AppendLine($"import {designate} from medium_intrinsic.designate () -> t_uint64&[{common.Name}] returns ()");
-            }
-        var image = PortableTypedSourceContracts.CompileCore(preamble.ToString() + body.ToString(), null, intrinsics);
+             }
+        var image = PortableTypedSourceContracts.CompileCore(preamble.ToString() + body.ToString(), null, intrinsics,
+            common is null ? null : new PortableSourceMediumEnvironment(common));
         var plan = PortableTypedBinary.DecodeModule(image);
         if (plan.Imports is { Count: > 0 }) throw new InvalidDataException("Unexpected unresolved process imports.");
         var exports = plan.Exports!.ToDictionary(e => e.Symbol, e => e.Function, StringComparer.Ordinal);

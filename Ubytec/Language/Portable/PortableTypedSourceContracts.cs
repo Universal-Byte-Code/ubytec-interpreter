@@ -22,7 +22,8 @@ internal static class PortableTypedSourceContracts
         CompileCore(source, entry, null);
 
     internal static byte[] CompileCore(string source, string? entry,
-        IReadOnlyDictionary<string, PortableTypedInstruction>? intrinsics)
+        IReadOnlyDictionary<string, PortableTypedInstruction>? intrinsics,
+        PortableSourceMediumEnvironment? medium = null)
     {
         var body = new StringBuilder();
         var declarations = new StringBuilder();
@@ -106,7 +107,7 @@ internal static class PortableTypedSourceContracts
                 module.Actions, module.Interfaces, module.Classes, module.Structs, module.Records,
                 module.Enums, module.SubModules, module.ID, module.LocalContext, module.GlobalContext, module.Modifiers);
         }
-        var program = ManagedReferenceProgram.CompileModule(module);
+        var program = ManagedReferenceProgram.CompileModule(module, medium);
         var plan = program.LowerTypedModule(entry, imports.AsReadOnly(), exports.AsReadOnly(), intrinsics);
         return PortableTypedBinary.EncodeModule(PortableModuleFormat.Encode(module), plan);
     }

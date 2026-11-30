@@ -154,6 +154,11 @@ internal sealed partial class ManagedReferenceProgram
         }
         void Expression(ScalarExpressionFragment node)
         {
+            if (QualifiedDesignation(plan, pc, node) is { } shared)
+            {
+                Emit(Op.SharedDesignate, shared.Slot, literal: shared.Type);
+                return;
+            }
             if (EntityDesignation.TryRoot(node, out string name, out bool evaluated))
             {
                 Emit(Op.Designate, VisibleBinding(plan, name, pc));
