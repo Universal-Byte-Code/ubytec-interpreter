@@ -35,6 +35,13 @@ internal static class RuntimeOperandTypes
         throw new InvalidDataException("Incompatible semantic operand types.");
     }
 
+    internal static void RequireIndex(EntityType type)
+    {
+        if (type is not EntityType.Ordinary ordinary || ordinary.Type.Modifiers != TypeModifiers.None ||
+            !RuntimeCellOperand.IsInteger(ordinary.Type.Type))
+            throw new InvalidDataException("Array index requires an ordinary integer.");
+    }
+
     internal static void RequirePredicate(EntityType type)
     {
         if (type is not EntityType.Ordinary ordinary ||

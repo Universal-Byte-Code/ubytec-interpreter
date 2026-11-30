@@ -536,11 +536,14 @@ internal static class PortableTypedTemporal
                             break;
                         }
                         case PortableTypedOperation.SelectElement:
+                        case PortableTypedOperation.SelectElementDynamic:
                         {
+                            int leaf = ins.Operation == PortableTypedOperation.SelectElementDynamic
+                                ? ins.AggregateContract!.CheckedIndex(RuntimeCellOperand.Scalar(Pop())) : ins.Argument;
                             var parent = Target(Pop());
                             if (Storage.Describe(parent) != ins.LiteralType!.ToEntityType())
                                 throw new InvalidDataException("Element parent contract mismatch.");
-                            stack.Add(new Operand.ElementDesignation(parent, ins.AggregateContract!, ins.Argument));
+                            stack.Add(new Operand.ElementDesignation(parent, ins.AggregateContract!, leaf));
                             break;
                         }
                         case PortableTypedOperation.Project:

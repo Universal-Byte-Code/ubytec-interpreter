@@ -171,7 +171,9 @@ internal sealed partial class ManagedReferenceProgram
             {
                 Expression(node.Operands[0]);
                 var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(selection.Contract.Fingerprint));
-                int site = Emit(Op.SelectElement, selection.Leaf, literal: type);
+                if (selection.Leaf is null) Expression(node.Operands[1]);
+                int site = selection.Leaf is int ordinal ? Emit(Op.SelectElement, ordinal, literal: type) :
+                    Emit(Op.SelectElementDynamic, literal: type);
                 code[site] = code[site] with { AggregateContract = selection.Contract };
                 return;
             }

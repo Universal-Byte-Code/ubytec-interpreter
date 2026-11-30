@@ -3,7 +3,7 @@
   "registryVersion": 1,
   "authority": "Universal-Byte-Code",
   "namespace": "typed-designation",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "binding": "relocatable",
   "groups": [
     {
@@ -53,6 +53,10 @@
         {
           "mnemonic": "SELECT_ELEMENT",
           "opcode": 10
+        },
+        {
+          "mnemonic": "SELECT_ELEMENT_DYNAMIC",
+          "opcode": 11
         }
       ]
     }

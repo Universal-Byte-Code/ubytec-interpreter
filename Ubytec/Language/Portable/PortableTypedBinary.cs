@@ -110,7 +110,7 @@ internal static class PortableTypedBinary
                 writer.Write(PortableTypedOpcodeCatalog.Identity(ins.Operation, ins.Opcode).Encode());
                 switch (ins.Operation)
                 {
-                    case Op.Pack:
+                    case Op.Pack: case Op.SelectElementDynamic:
                         Type(ins.LiteralType!); break;
                     case Op.Project: case Op.SelectElement:
                         Type(ins.LiteralType!); writer.Write(ins.Argument); break;
@@ -340,10 +340,10 @@ internal static class PortableTypedBinary
             for (int pc = 0; pc < length; pc++)
             {
                 var (op, opcode) = PortableTypedOpcodeCatalog.Resolve(read.Identity());
-                if (op is Op.Pack or Op.Project or Op.SelectElement)
+                if (op is Op.Pack or Op.Project or Op.SelectElement or Op.SelectElementDynamic)
                 {
                     var type = read.TypeIndex(table, usedTypes);
-                    code[pc] = new(op, op != Op.Pack ? read.I32() : 0, LiteralType: type,
+                    code[pc] = new(op, op is Op.Project or Op.SelectElement ? read.I32() : 0, LiteralType: type,
                         AggregateContract: (contracts ?? throw new InvalidDataException("Missing aggregate table.")).Resolve(type));
                     continue;
                 }

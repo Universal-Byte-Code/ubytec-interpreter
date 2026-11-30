@@ -191,18 +191,25 @@ internal sealed partial class ManagedReferenceProgram
         return (contract, leaf);
     }
 
-    private (PortableAggregateContract Contract, int Leaf)? ElementSelector(
+    private (PortableAggregateContract Contract, int? Leaf)? ElementSelector(
         ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
     {
         if (node.Operator != "index") return null;
         if (node.Operands.Length != 2 ||
             infer(node.Operands[0]) is not EntityType.Designation { Content: EntityType.Aggregate aggregate, Domain: EntityDomain.Contextual } ||
-            !aggregateContracts.TryGetValue(aggregate.Fingerprint, out var contract) ||
-            node.Operands[1] is not { Operator: "value", Value: { } index, Operands.Length: 0 } ||
-            !int.TryParse(index, System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out int leaf) ||
-            (uint)leaf >= (uint)contract.CellCount)
-            throw Invalid("Element selection requires a contextual aggregate designation and in-range constant index.");
-        return (contract, leaf);
+            !aggregateContracts.TryGetValue(aggregate.Fingerprint, out var contract))
+            throw Invalid("Element selection requires a contextual aggregate designation.");
+        var index = node.Operands[1];
+        try { RuntimeOperandTypes.RequireIndex(infer(index)); }
+        catch (InvalidDataException error) { throw Invalid(error.Message); }
+        if (index is { Operator: "value", Value: { } literal, Operands.Length: 0 } && ScalarLiterals.IsInteger(literal))
+        {
+            ulong ordinal = unchecked((ulong)ScalarLiterals.Cell(literal));
+            if (ordinal >= (ulong)contract.CellCount) throw Invalid("Array index outside admitted extent.");
+            return (contract, (int)ordinal);
+        }
+        _ = contract.ArrayElementType;
+        return (contract, null);
     }
 
     private EntityExpressionTypes Types(Plan plan, int pc) => new(
@@ -214,7 +221,7 @@ internal sealed partial class ManagedReferenceProgram
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation,
         special: (node, infer) => ElementSelector(node, infer) is { } selection
-            ? new EntityType.Designation(EntityType.Of(selection.Contract.LeafType(selection.Leaf)))
+            ? new EntityType.Designation(EntityType.Of(selection.Leaf is int leafOrdinal ? selection.Contract.LeafType(leafOrdinal) : selection.Contract.ArrayElementType))
             : AggregateIntrinsic(node, infer) is { } operation
                 ? operation.Leaf is int leaf ? EntityType.Of(operation.Contract.LeafType(leaf)) : new EntityType.Aggregate(operation.Contract.Fingerprint)
                 : null);

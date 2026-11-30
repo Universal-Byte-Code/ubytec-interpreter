@@ -34,6 +34,7 @@ internal static class PortableTypedOpcodeCatalog
         [Op.Pack] = Extension("PACK"),
         [Op.Project] = Extension("PROJECT"),
         [Op.SelectElement] = Extension("SELECT_ELEMENT"),
+        [Op.SelectElementDynamic] = Extension("SELECT_ELEMENT_DYNAMIC"),
         [Op.Send] = Link.Resolve("typed-temporal", "SEND").Effective,
         [Op.TryReceive] = Link.Resolve("typed-temporal", "TRY_RECEIVE").Effective,
         [Op.Receive] = Link.Resolve("typed-temporal", "RECEIVE").Effective,

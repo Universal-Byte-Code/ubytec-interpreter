@@ -266,6 +266,9 @@ internal static class PortableDesignationProvenance
                     for (int i = 0; i < ins.AggregateContract!.CellCount; i++)
                         if (!Pop().IsValue) throw new InvalidDataException("Pack requires ordinary scalar content.");
                     stack.Add(OriginSet.Value); break;
+                case PortableTypedOperation.SelectElementDynamic:
+                    if (!Pop().IsValue) throw new InvalidDataException("Index requires ordinary content.");
+                    goto case PortableTypedOperation.SelectElement;
                 case PortableTypedOperation.SelectElement:
                 {
                     var parent = Pop();

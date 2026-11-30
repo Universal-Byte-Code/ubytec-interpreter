@@ -161,6 +161,17 @@ internal sealed class PortableAggregateContract
         return result;
     }
 
+    internal PrimitiveType ArrayElementType => root.Element?.Scalar ?? throw Invalid("Dynamic selection requires a homogeneous scalar array.");
+
+    internal int CheckedIndex(RuntimeCellValue value)
+    {
+        _ = ArrayElementType;
+        if (!RuntimeCellOperand.IsInteger(value.Type) || value.Visibility != PortableEventVisibility.Public ||
+            value.UnsignedBits >= (ulong)CellCount)
+            throw Invalid("Array index outside admitted extent or invalid index type.");
+        return (int)value.UnsignedBits;
+    }
+
     internal PrimitiveType LeafType(int index)
     {
         if ((uint)index >= (uint)CellCount) throw Invalid("Aggregate leaf index out of range.");

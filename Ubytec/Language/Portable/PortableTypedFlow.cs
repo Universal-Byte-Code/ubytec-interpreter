@@ -10,7 +10,7 @@ namespace Ubytec.Language.Portable;
 internal enum PortableTypedOperation
 {
     Nop, Push, Designate, Evaluate, Store, StoreResult, Initialize, Stack, Scalar,
-    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, SharedDesignate, SendDesignation, ReceiveDesignation, RetireDesignation, CreateDesignation, Pack, Project, SelectElement
+    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, SharedDesignate, SendDesignation, ReceiveDesignation, RetireDesignation, CreateDesignation, Pack, Project, SelectElement, SelectElementDynamic
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
     int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null,
@@ -68,7 +68,7 @@ internal static class PortableTypedFlow
             var ins = function.Code[pc];
             if (!Enum.IsDefined(typeof(PortableTypedOperation), ins.Operation) ||
                 (ins.Operation is PortableTypedOperation.Push or PortableTypedOperation.SharedDesignate or
-                    PortableTypedOperation.SendDesignation or PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.RetireDesignation or PortableTypedOperation.CreateDesignation or PortableTypedOperation.Pack or PortableTypedOperation.Project or PortableTypedOperation.SelectElement) != (ins.LiteralType is not null) ||
+                    PortableTypedOperation.SendDesignation or PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.RetireDesignation or PortableTypedOperation.CreateDesignation or PortableTypedOperation.Pack or PortableTypedOperation.Project or PortableTypedOperation.SelectElement or PortableTypedOperation.SelectElementDynamic) != (ins.LiteralType is not null) ||
                 (ins.LiteralType?.IsAggregate == true) != (ins.AggregateContract is not null) ||
                 ins.Operation != PortableTypedOperation.Push && ins.LiteralBits != 0 ||
                 (ins.Operation == PortableTypedOperation.Select) != (ins.Selection is not null) ||
@@ -95,10 +95,11 @@ internal static class PortableTypedFlow
                 case PortableTypedOperation.Pack:
                 case PortableTypedOperation.Project:
                 case PortableTypedOperation.SelectElement:
+                case PortableTypedOperation.SelectElementDynamic:
                     if (ins.LiteralType is not { IsAggregate: true, IsDesignation: false } aggregate ||
                         ins.AggregateContract!.Fingerprint != aggregate.AggregateFingerprint ||
                         PortableAggregateContract.DecodeStructural(ins.AggregateContract.EncodeDescriptor()).Fingerprint != aggregate.AggregateFingerprint ||
-                        ins.Operation != PortableTypedOperation.Pack && (uint)ins.Argument >= (uint)ins.AggregateContract.CellCount)
+                        (ins.Operation is PortableTypedOperation.Project or PortableTypedOperation.SelectElement) && (uint)ins.Argument >= (uint)ins.AggregateContract.CellCount)
                         throw new InvalidDataException("Invalid aggregate operation contract.");
                     break;
                 case PortableTypedOperation.Push:
@@ -224,6 +225,11 @@ internal static class PortableTypedFlow
                     for (int i = ins.AggregateContract!.CellCount - 1; i >= 0; i--)
                         RuntimeOperandTypes.RequireAssignable(EntityType.Of(ins.AggregateContract.LeafType(i)), Pop());
                     stack.Add(ins.LiteralType!.ToEntityType());
+                    break;
+                case PortableTypedOperation.SelectElementDynamic:
+                    RuntimeOperandTypes.RequireIndex(Pop());
+                    RuntimeOperandTypes.RequireAssignable(new EntityType.Designation(ins.LiteralType!.ToEntityType()), Pop());
+                    stack.Add(new EntityType.Designation(EntityType.Of(ins.AggregateContract!.ArrayElementType)));
                     break;
                 case PortableTypedOperation.SelectElement:
                     RuntimeOperandTypes.RequireAssignable(new EntityType.Designation(ins.LiteralType!.ToEntityType()), Pop());
