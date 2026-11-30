@@ -1,0 +1,309 @@
+module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
+{
+    // Private type key: contextual depth in high bits, exact scalar
+    // declaration modifiers and primitive in low bits. Zero is void.
+    func TemporalTypedFlowKey(t_uint64 bytes,t_uint64 types,t_uint64 index) -> t_uint64
+    {
+        t_uint64 row = TemporalTypedTypeRow(@types, @index)
+        t_uint64 layers = TemporalCellGet(@row, 3)
+        return @layers * 65536 + TemporalReadU32(@bytes, TemporalCellGet(@row, 0) + @layers + 2) + TemporalCellGet(@row, 2)
+    }
+
+    func TemporalTypedFlowPredicate(t_uint64 key) -> t_uint64 => @key >= 1 && @key <= 11
+
+    // A fixed 64-cell evaluation bound. One saved state per PC and a
+    // bounded FIFO. The current state is kept in a separate work row.
+    func TemporalTypedFlowCells(t_uint64 count) -> t_uint64
+    {
+        if @count == 0 || @count > 4096
+            return 0
+        end
+        return @count * 66 + 65
+    }
+
+    func TemporalTypedFlowRow(t_uint64 work,t_uint64 pc) -> t_uint64 => TemporalCellAddress(@work, @pc * 65)
+
+    func TemporalTypedFlowCopy(t_uint64 fromRow,t_uint64 toRow,t_uint64 count) -> t_void
+    {
+        t_uint64 i = 0
+        while @i < @count
+            call TemporalCellSet(@toRow, @i, TemporalCellGet(@fromRow, @i))
+            ++i
+        end
+        return
+    }
+
+    // FIFO tail is passed by value and returned plus one (zero = failure).
+    // First reach saves exact stack types; subsequent reaches must agree.
+    func TemporalTypedFlowReach(t_uint64 work,t_uint64 count,t_uint64 current,t_uint64 queue,t_uint64 tail,t_uint64 target) -> t_uint64
+    {
+        local
+        {
+            t_uint64 row 0 t_uint64 height 0 t_uint64 i 0
+        }
+        if @target >= @count
+            return 0
+        end
+        row = TemporalTypedFlowRow(@work, @target)
+        height = TemporalCellGet(@current, 0)
+        if TemporalCellGet(@row, 0) != 0
+            if TemporalCellGet(@row, 0) != @height
+                return 0
+            end
+            while @i < @height
+                if TemporalCellGet(@row, @i) != TemporalCellGet(@current, @i)
+                    return 0
+                end
+                ++i
+            end
+            return @tail + 1
+        end
+        if @tail >= @count
+            return 0
+        end
+        call TemporalTypedFlowCopy(@current, @row, @height)
+        call TemporalCellSet(@queue, @tail, @target)
+        return @tail + 2
+    }
+
+    func TemporalTypedFlowSupported(t_uint64 op) -> t_uint64
+    {
+        return @op == 0 || @op == 1 || @op == 9 || @op == 13 || @op == 17 || @op == 18 || @op == 19 || @op == 20 || @op == 80 || @op == 81 || @op == 96 || (@op >= 32 && @op <= 42) || (@op >= 48 && @op <= 54) || (@op >= 64 && @op <= 73) || (@op >= 256 && @op <= 263) || @op == 269 || @op == 270
+    }
+
+    // Flow only: no lexical lifetime/provenance or permissions are granted.
+    // Reject BLOCK, SELECT and unimplemented stack permutations, even dead
+    // code. All directories must come from the same immutable payload.
+    func TemporalTypedFlowFunction(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 work,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 row 0 t_uint64 count 0 t_uint64 needed 0 t_uint64 current 0
+            t_uint64 queue 0 t_uint64 head 0 t_uint64 tail 0 t_uint64 pc 0
+            t_uint64 i 0 t_uint64 offset 0 t_uint64 op 0 t_uint64 height 0
+            t_uint64 first 0 t_uint64 second 0 t_uint64 key 0 t_uint64 target 0
+            t_uint64 calleeRow 0 t_uint64 arity 0 t_uint64 resultKey 0 t_uint64 nextTail 0
+        }
+        row = TemporalTypedFunctionRow(@functions, @fn)
+        count = TemporalCellGet(@row, 4)
+        needed = TemporalTypedFlowCells(@count)
+        if @needed == 0 || @needed > @extent
+            return 0
+        end
+        current = TemporalCellAddress(@work, @count * 65)
+        queue = TemporalCellAddress(@current, 65)
+        resultKey = TemporalTypedFlowKey(@bytes, @types, TemporalCellGet(@row, 2))
+        while @i < @count
+            offset = TemporalTypedSite(@functions, @sites, @fn, @i)
+            op = TemporalTypedIdentity(@bytes, @length, @offset, TemporalCellGet(@types, 0))
+            if !TemporalTypedFlowSupported(@op)
+                return 0
+            end
+            if @op == 262 && TemporalReadU32(@bytes, @offset + 7) != 4294967295
+                return 0
+            end
+            call TemporalCellSet(TemporalTypedFlowRow(@work, @i), 0, 0)
+            ++i
+        end
+        // Height is encoded as actual depth + one, so zero means unseen.
+        call TemporalCellSet(@current, 0, 1)
+        tail = TemporalTypedFlowReach(@work, @count, @current, @queue, 0, 0) - 1
+        while @head < @tail
+            pc = TemporalCellGet(@queue, @head)
+            ++head
+            height = TemporalCellGet(TemporalTypedFlowRow(@work, @pc), 0)
+            call TemporalTypedFlowCopy(TemporalTypedFlowRow(@work, @pc), @current, @height)
+            offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+            op = TemporalTypedIdentity(@bytes, @length, @offset, TemporalCellGet(@types, 0))
+            if @op == 0
+                continue
+            end
+            if @op == 9
+                if @resultKey == 0
+                    if @height != 1
+                        return 0
+                    end
+                else
+                    if @height != 2 || TemporalCellGet(@current, 1) != @resultKey
+                        return 0
+                    end
+                end
+                continue
+            end
+            if @op == 17 || @op == 256 || @op == 270
+                if @height == 65
+                    return 0
+                end
+                if @op == 17
+                    key = TemporalTypedFlowKey(@bytes, @types, TemporalReadU32(@bytes, @offset + 1))
+                end
+                if @op == 256
+                    key = TemporalTypedFlowKey(@bytes, @types, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + TemporalReadU32(@bytes, @offset + 3) * 4)) + 65536
+                    if @key >= 129 * 65536
+                        return 0
+                    end
+                end
+                if @op == 270
+                    key = 1
+                end
+                call TemporalCellSet(@current, @height, @key)
+                ++height
+            end
+            if @op == 80
+                if @height < 2
+                    return 0
+                end
+                key = TemporalCellGet(@current, @height - 1)
+                if @key < 65536
+                    return 0
+                end
+                call TemporalCellSet(@current, @height - 1, @key - 65536)
+            end
+            if @op == 81 || @op == 257
+                if @height < 3
+                    return 0
+                end
+                first = TemporalCellGet(@current, @height - 2)
+                second = TemporalCellGet(@current, @height - 1)
+                if @first < 65536 || @first - 65536 != @second
+                    return 0
+                end
+                height = @height - 2
+                if @op == 257
+                    call TemporalCellSet(@current, @height, @second)
+                    ++height
+                end
+            end
+            if @op == 258
+                if @height < 2
+                    return 0
+                end
+                key = TemporalTypedFlowKey(@bytes, @types, TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + TemporalReadU32(@bytes, @offset + 3) * 4))
+                if TemporalCellGet(@current, @height - 1) != @key
+                    return 0
+                end
+                height = @height - 1
+            end
+            if @op == 13
+                height = 1
+            end
+            if @op == 18
+                if @height < 2
+                    return 0
+                end
+                height = @height - 1
+            end
+            if @op == 19
+                if @height < 2 || @height == 65
+                    return 0
+                end
+                call TemporalCellSet(@current, @height, TemporalCellGet(@current, @height - 1))
+                ++height
+            end
+            if @op == 20
+                if @height < 3
+                    return 0
+                end
+                first = TemporalCellGet(@current, @height - 2)
+                second = TemporalCellGet(@current, @height - 1)
+                call TemporalCellSet(@current, @height - 2, @second)
+                call TemporalCellSet(@current, @height - 1, @first)
+            end
+            if (@op >= 32 && @op <= 42) || (@op >= 48 && @op <= 54) || (@op >= 64 && @op <= 73) || @op == 263
+                arity = 2
+                if (@op >= 37 && @op <= 40) || @op == 51
+                    arity = 1
+                end
+                if @height <= @arity
+                    return 0
+                end
+                first = TemporalCellGet(@current, @height - @arity)
+                second = TemporalCellGet(@current, @height - 1)
+                if @first != @second || !TemporalTypedFlowPredicate(@first)
+                    return 0
+                end
+                if @first == 1 && @op != 64 && @op != 65
+                    return 0
+                end
+                key = @first
+                if @op >= 64 && @op <= 73
+                    key = 1
+                end
+                height = @height - @arity
+                call TemporalCellSet(@current, @height, @key)
+                ++height
+            end
+            if @op == 259 || @op == 260
+                if @height < 3 || TemporalCellGet(@current, @height - 1) < 65536 || TemporalCellGet(@current, @height - 2) < 65536
+                    return 0
+                end
+                height = @height - 2
+                call TemporalCellSet(@current, @height, 1)
+                ++height
+            end
+            if @op == 96
+                target = TemporalReadU32(@bytes, @offset + 1)
+                calleeRow = TemporalTypedFunctionRow(@functions, @target)
+                arity = TemporalCellGet(@calleeRow, 0)
+                if @height <= @arity
+                    return 0
+                end
+                i = 0
+                while @i < @arity
+                    key = TemporalTypedFlowKey(@bytes, @types, TemporalReadU32(@bytes, TemporalCellGet(@calleeRow, 3) + @i * 4))
+                    if TemporalCellGet(@current, @height - @arity + @i) != @key
+                        return 0
+                    end
+                    ++i
+                end
+                height = @height - @arity
+                key = TemporalTypedFlowKey(@bytes, @types, TemporalCellGet(@calleeRow, 2))
+                if @key != 0
+                    if @height == 65
+                        return 0
+                    end
+                    call TemporalCellSet(@current, @height, @key)
+                    ++height
+                end
+            end
+            if @op == 261
+                if @height < 2 || !TemporalTypedFlowPredicate(TemporalCellGet(@current, @height - 1))
+                    return 0
+                end
+                height = @height - 1
+                call TemporalCellSet(@current, 0, @height)
+                nextTail = TemporalTypedFlowReach(@work, @count, @current, @queue, @tail, TemporalReadU32(@bytes, @offset + 3))
+                if @nextTail == 0
+                    return 0
+                end
+                tail = @nextTail - 1
+            end
+            target = @pc + 1
+            if @op == 262
+                target = TemporalReadU32(@bytes, @offset + 3)
+            end
+            call TemporalCellSet(@current, 0, @height)
+            nextTail = TemporalTypedFlowReach(@work, @count, @current, @queue, @tail, @target)
+            if @nextTail == 0
+                return 0
+            end
+            tail = @nextTail - 1
+        end
+        return 1
+    }
+
+    func TemporalTypedVerifyFlow(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 work,t_uint64 extent) -> t_uint64
+    {
+        t_uint64 fn = 0
+        if TemporalCellGet(@functions, 0) == 0 || TemporalCellGet(@functions, 0) != TemporalCellGet(@sites, 0)
+            return 0
+        end
+        while @fn < TemporalCellGet(@functions, 0)
+            if !TemporalTypedFlowFunction(@bytes, @length, @types, @functions, @sites, @fn, @work, @extent)
+                return 0
+            end
+            ++fn
+        end
+        return 1
+    }
+}

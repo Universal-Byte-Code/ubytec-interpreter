@@ -1376,6 +1376,29 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.WriteInt64(sites, 1024 * 8, 123456);
             Assert.Equal(1L, Run(typed, descriptor));
             Assert.Equal(0L, Run(typed, descriptor, 2));
+            nint flow = Allocate(270401 * 8);
+            long VerifyFlow()
+            {
+                string[] args = [Address(input), typed.Length.ToString(), Address(types), Address(functions),
+                    Address(sites), Address(flow), "270400"];
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedVerifyFlow"])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Run(typed, descriptor));
+            Marshal.WriteInt64(flow, 270400 * 8, 123456);
+            Assert.Equal(1L, VerifyFlow());
+            var flowPlan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+            int observe = Enumerable.Range(0, flowPlan.Functions.Count).Single(i => flowPlan.Functions[i].ArgumentCount == 1);
+            int evalPc = Enumerable.Range(0, flowPlan.Functions[observe].Code.Count)
+                .First(i => flowPlan.Functions[observe].Code[i].Operation == PortableTypedOperation.Evaluate);
+            long observeBase = Marshal.ReadInt64(sites, (2 + observe) * 8);
+            int evalOffset = checked((int)Marshal.ReadInt64(sites, checked((int)((2 + flowPlan.Functions.Count + observeBase + evalPc) * 8))));
+            byte[] wrongFlow = typed.ToArray();
+            wrongFlow[evalOffset] = 1; // NOP instead of EVALUATE: structural scan still succeeds.
+            Assert.Equal(1L, Run(wrongFlow, descriptor));
+            Assert.Equal(0L, VerifyFlow());
+            Assert.Equal(123456L, Marshal.ReadInt64(flow, 270400 * 8));
             var use = Assert.Single(request.Uses);
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Pc = int.MaxValue }] }));
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Argument = 1 }] }));
