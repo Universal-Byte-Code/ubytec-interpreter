@@ -30,13 +30,14 @@ internal static class PortableTypedTemporal
             throw new InvalidDataException("Invalid typed temporal execution extent.");
         // Canonical binary roundtrip provides an owned immutable decoded plan,
         // with the same admission rules as the standalone typed executable.
-        var plan = PortableTypedBinary.DecodePayload(PortableTypedBinary.EncodePayload(
-            new(PortableTypedBinary.NoEntry, functions)));
+        var payload = PortableTypedBinary.EncodePayload(new(PortableTypedBinary.NoEntry, functions));
+        var plan = PortableTypedBinary.DecodePayload(payload);
+        string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
         var admitted = plan.Functions;
         var roots = entries.ToArray();
         var eventBound = EventBound(roots.Length, fuel, maxDepth);
         using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length);
-        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel);
+        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunModules(
@@ -79,9 +80,10 @@ internal static class PortableTypedTemporal
         internal readonly IReadOnlyList<PortableTypedResidence> Residences;
 
         internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
-            PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent)
+            PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
+            string? closedDigest)
         {
-            Modules = linked?.Modules ?? [new(new("", "",
+            Modules = linked?.Modules ?? [new(new("", closedDigest ?? throw new InvalidDataException("Missing typed payload digest."),
                 Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
                 new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
                     new Dictionary<int, PortableTypedLocalFunction>()))];
@@ -123,14 +125,12 @@ internal static class PortableTypedTemporal
                         residence.SourceDigest != module.Map.SourceDigest ||
                         residence.Instance.Session != coordinator.Session)
                         throw new InvalidDataException("Typed temporal residence mismatch.");
-                    coordinator.Identity.RequireManagedSource(residence.Instance);
+                    coordinator.Identity.RequireManagedTyped(residence.Instance, residence.SourceDigest);
                     residences.Add(residence);
                 }
                 else
                 {
-                    var id = coordinator.Identity.RegisterManagedSource(
-                        module.Functions.Select(f => (uint)f.Bindings.Count).ToArray(),
-                        module.Functions.Select(f => f.Code.Count).ToArray());
+                    var id = coordinator.Identity.RegisterManagedTyped(module.Functions, module.Map.SourceDigest);
                     residences.Add(new(module.Map.Module, module.Map.SourceDigest, id));
                 }
             }
@@ -154,7 +154,7 @@ internal static class PortableTypedTemporal
     private static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunAdmitted(
         PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> admitted, int[] roots,
         int fuel, int maxDepth, int maxStack, bool parallel, PortableTypedLinkResult? linked = null,
-        IReadOnlyDictionary<string, PortableTypedResidence>? persistent = null)
+        IReadOnlyDictionary<string, PortableTypedResidence>? persistent = null, string? closedDigest = null)
     {
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth));
         foreach (int root in roots)
@@ -162,7 +162,7 @@ internal static class PortableTypedTemporal
                 admitted[root].Result.IsDesignation)
                 throw new InvalidDataException("Invalid typed temporal root.");
         var summaries = PortableDesignationProvenance.InferModule(admitted, maxStack);
-        var dispatch = new Dispatch(coordinator, admitted, linked, persistent);
+        var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest);
         return RuntimeExecutionSession.Run<int, Context, RuntimePreparedTurn<int, Operand, Update, Boundary>, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) => new Context(coordinator, dispatch, summaries, id, root, fuel, maxDepth, maxStack),
@@ -335,6 +335,9 @@ internal static class PortableTypedTemporal
             bool cleanup = decision.Kind is RuntimeTurnKind.Fault or RuntimeTurnKind.Terminate ||
                 execution.Phase == RuntimeExecutionPhase.Aborting;
             int before = coordinator.Events.Count;
+            // Capture the caller PC before committing the advanced continuation.
+            var caller = decision.Kind == RuntimeTurnKind.Call ? frames.Peek() : null;
+            int? callerPc = caller?.Pc;
             try
             {
                 if (!cleanup && fuel-- <= 0)
@@ -347,24 +350,24 @@ internal static class PortableTypedTemporal
                     {
                         // CALL publishes the callee entry as its primary event.
                         if (decision.Kind != RuntimeTurnKind.Call)
-                            coordinator.AdmitSourceStatement(key, frame.Live, frame.Pc);
+                            coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc);
                         if (proposal.Metadata.Error is { } error) throw error;
                         proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
                         frame.Reentry = proposal.Metadata.Reentry;
                     },
-                    call => Enter(key, call),
+                    call => Enter(key, call, caller?.Live, callerPc),
                     (caller, result) => { if (result is not null) caller.AppendStack(result); },
                     (caller, result) => { if (result is not null) caller.ReserveStack(1, maxStack); },
                     (frame, aborted) =>
                     {
-                        coordinator.LeaveSource(key, frame.Live, aborted);
+                        coordinator.LeaveTyped(key, frame.Live, aborted);
                         var address = dispatch.Sites[frame.Plan].Address;
                         activations.Add(new(coordinator.Events[^1].Id, frame.Live,
                             dispatch.Residences[address.Module].Instance, (uint)address.Function,
                             aborted ? PortableLifecycleKind.Abort : PortableLifecycleKind.Leave));
                         frame.Authority.Close();
                     },
-                    () => coordinator.RecordSourceFault(key),
+                    () => coordinator.RecordTypedFault(key),
                     () => coordinator.TerminateSource(key, fault is not null));
             }
             catch (Exception error) when (!cleanup && (error is SyntaxException or InvalidDataException))
@@ -373,19 +376,20 @@ internal static class PortableTypedTemporal
                 execution.RequestFault();
                 if (coordinator.Events.Count == before)
                 {
-                    coordinator.RecordSourceFault(key);
+                    coordinator.RecordTypedFault(key);
                     execution.CommitFault();
                 }
             }
         }
 
-        private Frame Enter(PortableTurnKey key, RuntimeCall<int, Operand> call)
+        private Frame Enter(PortableTurnKey key, RuntimeCall<int, Operand> call,
+            PortableActivationId? caller = null, int? callerPc = null)
         {
             var address = dispatch.Sites[call.Target].Address;
             var instance = dispatch.Residences[address.Module].Instance;
             var frame = new Frame(call.Target, call.Arguments)
             {
-                Activation = coordinator.EnterSource(key, instance, checked((uint)address.Function))
+                Activation = coordinator.EnterTyped(key, instance, checked((uint)address.Function), caller, callerPc)
             };
             activations.Add(new(coordinator.Events[^1].Id, frame.Live, instance, (uint)address.Function,
                 PortableLifecycleKind.Enter));

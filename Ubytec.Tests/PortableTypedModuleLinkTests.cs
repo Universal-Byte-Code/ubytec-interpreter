@@ -117,6 +117,25 @@ public sealed class PortableTypedModuleLinkTests
         });
         Assert.NotEqual(result.Results[0].Activations[0].Activation.Context,
             result.Results[1].Activations[0].Activation.Context);
+        var calls = result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.TypedCall).ToArray();
+        Assert.Equal(2, calls.Length);
+        foreach (var call in calls)
+        {
+            var typed = call.Effect!.Typed!;
+            Assert.Equal(0u, typed.Activation.FunctionIndex);
+            Assert.Equal(3, typed.Instruction!.InstructionOrdinal);
+            Assert.Equal("60", typed.Instruction.Opcode);
+            Assert.Equal(1u, typed.Callee!.FunctionIndex);
+            Assert.NotEqual(typed.Activation.InstanceOrdinal, typed.Callee.InstanceOrdinal);
+            Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(c.Image)),
+                typed.Activation.ArtifactDigest);
+            Assert.Equal(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(p.Image)),
+                typed.Callee.ArtifactDigest);
+            Assert.Contains(result.Events, e => e.Id.Context == call.Id.Context &&
+                e.Effect?.Typed?.Instruction is { Opcode: "51" } site &&
+                site.Activation == typed.Callee);
+        }
+        Assert.DoesNotContain(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SourceStatement);
         var serial = PortableTypedTemporal.RunModules([c, p], "consumer", contexts: 2);
         using var serialTrace = serial.Snapshot;
         Assert.Equal(trace.Trace.ToArray(), serialTrace.Trace.ToArray());
@@ -149,6 +168,8 @@ public sealed class PortableTypedModuleLinkTests
         Assert.Equal(73L, third.Results[0].Value!.Value.Bits);
         Assert.True(replacement.Instance.Ordinal > provider.Instance.Ordinal);
         Assert.Contains(third.Results[0].Activations, a => a.Instance == replacement.Instance);
+        var rebound = third.Events.Skip(second.Events.Count).Single(e => e.Effect?.Kind == PortableTemporalEffectKind.TypedCall);
+        Assert.Equal(replacement.Instance.Ordinal, rebound.Effect!.Typed!.Callee!.InstanceOrdinal);
         Assert.DoesNotContain(third.Results[0].Activations, a => a.Instance == provider.Instance);
         Assert.True(thirdTrace.Round > secondTrace.Round);
     }

@@ -383,9 +383,11 @@ internal static class PortableTypedReference
                 var dependencies = (plan.Imports ?? []).Select(i => i.Module)
                     .Distinct(StringComparer.Ordinal).OrderBy(x => x, StringComparer.Ordinal).ToArray();
                 string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot));
-                var instance = identity.RegisterManagedSource(
-                    plan.Functions.Select(f => checked((uint)f.Bindings.Count)).ToArray(),
-                    plan.Functions.Select(f => f.Code.Count).ToArray());
+                var instance = temporal is not null
+                    ? identity.RegisterManagedTyped(plan.Functions, digest)
+                    : identity.RegisterManagedSource(
+                        plan.Functions.Select(f => checked((uint)f.Bindings.Count)).ToArray(),
+                        plan.Functions.Select(f => f.Code.Count).ToArray());
                 var residence = new PortableTypedResidence(module, digest, instance);
                 modules.Add(module, new(residence, snapshot, Array.AsReadOnly(dependencies)));
                 totalBytes += snapshot.Length;

@@ -534,7 +534,58 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             key.Round, activation.Ordinal, [], exit.FunctionIndex));
     }
 
-    // Both admitted execution representations share the same scope ledger.
+    // One primary event for a call: the caller occurrence and new callee
+    // activation are distinct identities within the same committed boundary.
+    internal PortableActivationId EnterTyped(PortableTurnKey key, PortableLoadedInstanceId instance,
+        uint function, PortableActivationId? caller = null, int? callerPc = null)
+    {
+        RequireCommitTurn(key);
+        Identity.RequireManagedTyped(instance);
+        if (caller.HasValue != callerPc.HasValue || caller is { } c && c.Context != key.Context)
+            throw new InvalidOperationException("Invalid typed call attribution.");
+        PortableTypedInstructionSite? call = caller is { } from
+            ? Identity.CurrentTypedInstruction(from, callerPc!.Value) : null;
+        if (call is not null && call.Opcode != "60")
+            throw new InvalidDataException("Typed call boundary requires an admitted CALL occurrence.");
+        var entry = Identity.EnterObserved(key.Context, instance, function);
+        var callee = Identity.CurrentTypedActivation(entry.Activation);
+        Publication.Publish(new PortableTemporalEffect(entry.Id, call is null
+            ? PortableTemporalEffectKind.TypedActivationEnter : PortableTemporalEffectKind.TypedCall,
+            key.Round, entry.Activation.Ordinal, [], function,
+            Typed: call is null ? new(callee) : new(call.Activation, call, callee)));
+        return entry.Activation;
+    }
+
+    internal void LeaveTyped(PortableTurnKey key, PortableActivationId activation, bool aborted)
+    {
+        RequireCommitTurn(key);
+        if (activation.Context != key.Context) throw new InvalidOperationException("Foreign typed activation.");
+        var site = Identity.CurrentTypedActivation(activation);
+        var exit = Identity.CloseObserved(activation, aborted);
+        Publication.Publish(new PortableTemporalEffect(exit.Id, aborted
+            ? PortableTemporalEffectKind.TypedActivationAbort : PortableTemporalEffectKind.TypedActivationLeave,
+            key.Round, activation.Ordinal, [], exit.FunctionIndex, Typed: new(site)));
+    }
+
+    // Admission, not evidence of successful completion: a failed instruction
+    // may be followed by a separate fault boundary and ordered unwinding.
+    internal void AdmitTypedInstruction(PortableTurnKey key, PortableActivationId activation, int pc)
+    {
+        RequireCommitTurn(key);
+        if (activation.Context != key.Context) throw new InvalidOperationException("Foreign typed activation.");
+        var site = Identity.CurrentTypedInstruction(activation, pc);
+        Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+            PortableTemporalEffectKind.TypedInstruction, key.Round, (ulong)pc, [], activation.Ordinal,
+            Typed: new(site.Activation, site)));
+    }
+
+    internal void RecordTypedFault(PortableTurnKey key)
+    {
+        RequireCommitTurn(key);
+        Publish(key.Context.Ordinal, PortableTemporalEffectKind.TypedFault, 0);
+    }
+
+    // All admitted execution representations share the same scope ledger.
     internal PortableScopeInstanceId EnterScope(PortableTurnKey key, PortableActivationId activation,
         PortableEventVisibility visibility = PortableEventVisibility.Public)
     {
@@ -654,7 +705,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             Occurrence = e.Instruction?.Occurrence, e.Scalar,
             Dependency = e.Dependency is { } d ? new[] { d.Context.Ordinal, d.Sequence } : null,
             Kind = e.Effect?.Kind, Round = e.Effect?.Round, Value = e.Effect?.Value, Aux = e.Effect?.Auxiliary,
-            Shared = e.Effect?.Shared, Message = e.Effect?.Message,
+            Shared = e.Effect?.Shared, Message = e.Effect?.Message, Typed = e.Effect?.Typed,
             Dependencies = e.Effect?.Dependencies.Select(d => new[] { d.Context.Ordinal, d.Sequence }).ToArray()
         }), e.Visibility == PortableEventVisibility.Secret);
         trace.Seal();

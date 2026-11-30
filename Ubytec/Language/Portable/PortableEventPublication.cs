@@ -4,14 +4,26 @@ using System.Security.Cryptography;
 namespace Ubytec.Language.Portable;
 
 public enum PortableTemporalEffectKind { ClockSample, TimerSample, TimerRegister, TimerExpire, TimerCancel, ContextCreated, ContextTerminated, ContextCancelled, CancelAdmission, Yield, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, MessageSend, MessageReceive, ReceiveCancel, ClockRevokeAdmission, ClockGrantRevoked, SourceActivationEnter, SourceActivationLeave,
-    SourceActivationAbort, ScopeEnter, ScopeLeave, SourceStatement, SourceExpression, SourceFault, ConfidentialRevocation, ConfidentialRevokeAdmission, Declassify }
+    SourceActivationAbort, ScopeEnter, ScopeLeave, SourceStatement, SourceExpression, SourceFault, ConfidentialRevocation, ConfidentialRevokeAdmission, Declassify, TypedActivationEnter, TypedActivationLeave, TypedActivationAbort, TypedInstruction, TypedCall, TypedFault }
 public enum PortableEventDomain { Diagnostic, Semantic }
 public enum PortableEventVisibility { Public, Secret }
+
+/// <summary>Resident-local identity in the event's session and context.
+/// Digest identifies the admitted artifact, not the dynamic instance.</summary>
+public sealed record PortableTypedActivationSite(ulong InstanceOrdinal, ulong ActivationOrdinal,
+    uint FunctionIndex, string ArtifactDigest);
+/// <summary>Instruction ordinal in the original local function, not a byte offset.
+/// Opcode is the canonical recursive ISA encoding in hexadecimal.</summary>
+public sealed record PortableTypedInstructionSite(PortableTypedActivationSite Activation,
+    int InstructionOrdinal, string Opcode);
+public sealed record PortableTypedEventData(PortableTypedActivationSite Activation,
+    PortableTypedInstructionSite? Instruction = null, PortableTypedActivationSite? Callee = null);
 
 /// <summary>Coordinator-owned effect; unlike an instruction event, it need not have an activation.</summary>
 public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableTemporalEffectKind Kind,
     ulong Round, ulong Value, IReadOnlyList<PortableRuntimeEventId> Dependencies, ulong Auxiliary = 0,
-    PortableSharedEffectData? Shared = null, PortableMessageEffectData? Message = null);
+    PortableSharedEffectData? Shared = null, PortableMessageEffectData? Message = null,
+    PortableTypedEventData? Typed = null);
 
 public sealed record PortableScalarEventData(ulong Round, PortableScalarBoundaryKind Kind,
     ulong Fuel, PortableInstructionOccurrence? Occurrence, ulong? Result,

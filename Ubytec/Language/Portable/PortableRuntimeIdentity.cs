@@ -76,7 +76,8 @@ public sealed class PortableRuntimeIdentity
     private sealed record Loaded(IReadOnlyList<uint> BindingCounts,
         IReadOnlyDictionary<(uint Function, uint Offset), PortableInstructionOccurrence>? Sites,
         PortableElfProvenance? Native = null, int[]? SourceStatementCounts = null,
-        ConfidentialIdentityStorage? Guarded = null)
+        ConfidentialIdentityStorage? Guarded = null, string? TypedDigest = null,
+        string[][]? TypedOpcodes = null)
     {
         internal bool ManagedSource => SourceStatementCounts is not null;
 
@@ -157,6 +158,50 @@ public sealed class PortableRuntimeIdentity
             new Dictionary<(uint, uint), PortableInstructionOccurrence>(),
             SourceStatementCounts: (int[])statementCounts.Clone()));
         return id;
+    }
+
+    // Trusted typed admission supplies the original decoded function bodies.
+    // Retain only occurrence metadata, not authority or mutable guest code.
+    internal PortableLoadedInstanceId RegisterManagedTyped(IReadOnlyList<PortableTypedFunction> functions,
+        string digest)
+    {
+        if (functions.Count == 0 || digest.Length != 64 ||
+            digest.Any(c => c is not (>= '0' and <= '9' or >= 'A' and <= 'F')))
+            throw new InvalidDataException("Invalid typed occurrence artifact.");
+        var opcodes = functions.Select(f => f.Code.Select(ins =>
+            Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(ins.Operation, ins.Opcode).Encode())).ToArray()).ToArray();
+        var id = RegisterManagedSource(functions.Select(f => (uint)f.Bindings.Count).ToArray(),
+            opcodes.Select(f => f.Length).ToArray());
+        _instances[id] = _instances[id] with { TypedDigest = digest, TypedOpcodes = opcodes };
+        return id;
+    }
+
+    internal void RequireManagedTyped(PortableLoadedInstanceId id, string? digest = null)
+    {
+        var resident = Instance(id);
+        if (resident.TypedOpcodes is null || digest is not null && resident.TypedDigest != digest)
+            throw new InvalidOperationException("Loaded instance is not the admitted typed artifact.");
+    }
+
+    internal PortableTypedActivationSite CurrentTypedActivation(PortableActivationId id)
+    {
+        var context = GetContext(id.Context);
+        if (!context.Stack.TryPeek(out var active) || active.Id != id)
+            throw new InvalidOperationException("Typed activation is not current.");
+        var loaded = Instance(active.Instance);
+        if (loaded.TypedDigest is not { } digest || loaded.TypedOpcodes is null)
+            throw new InvalidOperationException("Activation has no admitted typed occurrences.");
+        return new(active.Instance.Ordinal, id.Ordinal, active.Function, digest);
+    }
+
+    internal PortableTypedInstructionSite CurrentTypedInstruction(PortableActivationId id, int pc)
+    {
+        var site = CurrentTypedActivation(id);
+        var active = GetContext(id.Context).Stack.Peek();
+        var opcodes = Instance(active.Instance).TypedOpcodes![active.Function];
+        if ((uint)pc >= (uint)opcodes.Length)
+            throw new InvalidDataException("Typed instruction ordinal is outside the admitted function.");
+        return new(site, pc, opcodes[pc]);
     }
 
     internal void RequireManagedSource(PortableLoadedInstanceId id)
