@@ -214,4 +214,66 @@ public sealed class PortableAggregateExecutableTests
         Assert.IsType<InvalidDataException>(denied.Results[1].Fault);
         Assert.DoesNotContain(denied.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateRead);
     }
+
+    [Fact]
+    public void StaticAggregateSlotsAndIndependentMediaExecuteFromPortableModule()
+    {
+        var contract = Contract(2);
+        var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint));
+        Guid m = EntityDomain.SourceBinder("M"), n = EntityDomain.SourceBinder("N"), alias = EntityDomain.SourceBinder("Alias");
+        var first = type.Designate(new EntityDomain.CommonMedium(m));
+        var second = type.Designate(new EntityDomain.CommonMedium(n));
+        var received = type.Designate(new EntityDomain.CommonMedium(alias));
+        PortableTypedInstruction Slot(int slot, PortableEntityTypeEntry entry) =>
+            new(Op.SharedDesignate, slot, LiteralType: entry, AggregateContract: contract);
+        PortableTypedInstruction Leaf(int leaf) => new(Op.Project, leaf, LiteralType: type, AggregateContract: contract);
+        var producer = new PortableTypedFunction([], 0, I,
+            [Slot(0, first), new(Op.SendDesignation, 1, LiteralType: first, AggregateContract: contract),
+             Slot(1, second), new(Op.Evaluate), Leaf(1), new(Op.Return)]);
+        var consumer = new PortableTypedFunction([], 0, I,
+            [new(Op.ReceiveDesignation, 0, LiteralType: received, AggregateContract: contract),
+             new(Op.Evaluate), Leaf(0), new(Op.Return)]);
+        PortableTypedAggregateResource Resource(string name, long x, long y) =>
+            new(name, contract, new PortableAggregateValue(contract,
+                [new(PrimitiveType.Int32, x), new(PrimitiveType.Int32, y)]));
+        var a = new PortableTypedAggregateMedium([], [],
+            [new(0, 1, m, alias, contract, false)], Resources: [Resource("Shared", -73, 42)],
+            Slots: [new(0, 0, 0, m, 0), new(1, 0, 0, alias, PortableSharedRights.Read)]);
+        var b = new PortableTypedAggregateMedium([], [], [], Resources: [Resource("Independent", 1, 99)],
+            Slots: [new(0, 1, 0, n, PortableSharedRights.Read)]);
+        var topology = new PortableTypedProcessTopology([new("A", 0), new("B", 1)], [],
+            AggregateMedia: [a, b]);
+        var plan = new PortableTypedBinaryPlan(-1, [producer, consumer], Topology: topology);
+        byte[] bytes = PortableTypedBinary.EncodePayload(plan);
+        PortableTypedRawVerifier.Verify(bytes);
+        var decoded = PortableTypedBinary.DecodePayload(bytes);
+        Assert.Equal(2, decoded.Topology!.AllAggregateMedia().Count);
+        Assert.Equal(bytes, PortableTypedBinary.EncodePayload(decoded));
+        byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
+            [new((ushort)PortableModuleSectionKind.SemanticAst, PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
+        byte[] image = PortableTypedBinary.EncodeModule(ast, plan);
+        var serial = PortableTypedTemporal.RunProcessModule(image);
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = PortableTypedTemporal.RunProcessModule(image, parallel: true);
+        using var parallelSnapshot = parallel.Snapshot;
+        Assert.All(serial.Results, result => Assert.Null(result.Fault));
+        Assert.All(parallel.Results, result => Assert.Null(result.Fault));
+        Assert.Equal(99L, parallel.Results[0].Value!.Value.Bits);
+        Assert.Equal(-73L, parallel.Results[1].Value!.Value.Bits);
+        Assert.Equal(serialSnapshot.Trace.ToArray(), parallelSnapshot.Trace.ToArray());
+        var send = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+        var receipt = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+        Assert.Equal(send.Effect!.AggregateMessage!.Location, receipt.Effect!.AggregateMessage!.Location);
+        Assert.Contains(send.Id, receipt.Effect.Dependencies);
+
+        // A contextual binder cannot name two independent witnesses.
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
+        { Topology = topology with { AggregateMedia = [a, b with { Slots = [new(0, 1, 0, m, PortableSharedRights.Read)] }] } }));
+        // A slot cannot be independently populated by another medium.
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
+        { Topology = topology with { Media = [new("Scalar", [new("X", 1)], [new(0, 0, 0, PortableSharedRights.Read)])] } }));
+        // Static membership never silently becomes dynamic delivery.
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
+        { Topology = topology with { AggregateMedia = [a with { Edges = [new(0, 1, m, alias, contract, true)] }, b] } }));
+    }
 }
