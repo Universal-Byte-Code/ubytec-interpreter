@@ -140,14 +140,23 @@ internal static class ScalarExpressions
         {
             if (cursor == 0 || Peek() != "<" || parts[cursor - 1].End != parts[cursor].Start)
                 return false;
-            for (int i = cursor + 1; i + 3 < parts.Count; i += 4)
+            for (int i = cursor + 1; i + 3 < parts.Count;)
             {
                 if (!AuthorityName(parts[i].Text) || parts[i + 1].Text != "=" ||
-                    !AuthorityName(parts[i + 2].Text) ||
-                    !Enumerable.Range(i - 1, 4).All(j => parts[j].End == parts[j + 1].Start))
+                    !AuthorityName(parts[i + 2].Text))
                     return false;
-                if (parts[i + 3].Text == ">") return true;
-                if (parts[i + 3].Text != ",") return false;
+                int end = i + 3;
+                if (parts[end].Text == ".")
+                {
+                    if (end + 2 >= parts.Count || !AuthorityName(parts[end + 1].Text))
+                        return false;
+                    end += 2;
+                }
+                if (!Enumerable.Range(i - 1, end - i + 1).All(j => parts[j].End == parts[j + 1].Start))
+                    return false;
+                if (parts[end].Text == ">") return true;
+                if (parts[end].Text != ",") return false;
+                i = end + 1;
             }
             return false;
         }
@@ -273,7 +282,17 @@ internal static class ScalarExpressions
                     {
                         operands.Add(ReadAuthority()); // destination
                         cursor++; // =
-                        operands.Add(ReadAuthority()); // source
+                        int sourceStart = cursor;
+                        var source = ReadAuthority();
+                        if (Peek() == ".")
+                        {
+                            cursor++;
+                            string limit = parts[cursor++].Text;
+                            if (limit is not ("read" or "write" or "readwrite"))
+                                throw Invalid("Unknown capability attenuation.");
+                            source = Node("authority-attenuation", limit, sourceStart, source);
+                        }
+                        operands.Add(source);
                     }
                     while (parts[cursor++].Text == ",");
                     left = Node("delegate-call", null, start, [.. operands]);
@@ -392,7 +411,7 @@ internal static class ScalarExpressions
         {
             if (node.Operator is "new" or "construct" or "method-call" or "this")
                 throw Invalid("Nominal construction requires an admitted aggregate execution profile.");
-            if (node.Operator is "declassify" or "authority-apply" or "authority" or "lend" or "delegate-call" or "capability-declaration" or "capability-kind")
+            if (node.Operator is "declassify" or "authority-apply" or "authority" or "authority-attenuation" or "lend" or "delegate-call" or "capability-declaration" or "capability-kind")
                 throw Invalid("Authority expressions require a capability-aware execution profile.");
             foreach (var child in node.Operands) RequireScalarOnly(child);
         }

@@ -33,4 +33,4 @@ internal sealed record PortableNominalCapabilityUse(int Function, int Pc,
 // A host-selected exact CALL edge binds an already admitted destination
 // slot to the live authority of the immediate caller. No new site grant.
 internal sealed record PortableNominalCapabilityDelegation(int Caller, int Pc,
-    string ParentName, int Callee, string ChildName);
+    string ParentName, int Callee, string ChildName, PortableLoanAccess? Limit = null);

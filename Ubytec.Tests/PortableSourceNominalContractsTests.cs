@@ -1807,4 +1807,60 @@ public sealed class PortableSourceNominalContractsTests
                 "Child(n)<borrowed=original>", "t_int64 impossible = Child(n)<borrowed=original>"), "origin",
                 authorizeLoan: _ => PortableLoanAccess.Read | PortableLoanAccess.Write, authorizeDelegation: _ => true));
     }
+
+    [Fact]
+    public void ExplicitAttenuationIsReceiptBoundAndCannotBeWidened()
+    {
+        const string source = """
+            module (name:"attenuated-delegation",version:"1",author:"Ubytec")
+            {
+                func Observe(t_int64& target) -> t_int64
+                {
+                    return @@target
+                }
+                func Child(t_int64& target) -> t_int64
+                {
+                    capability borrowed loan t_int64
+                    return Observe((@target)<borrowed>)
+                }
+                func Parent(t_int64& target) -> t_int64
+                {
+                    capability original loan t_int64
+                    t_int64 seen = Observe((@target)<original>)
+                    return @seen + Child(@target)<borrowed=original.read>
+                }
+                func Main() -> t_int64
+                {
+                    t_int64 n = 12
+                    return Parent(n)
+                }
+            }
+            """;
+        var edges = new List<PortableNominalCapabilityDelegation>();
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: request => request.CallerName == "Child" ? PortableLoanAccess.Read :
+                PortableLoanAccess.Read | PortableLoanAccess.Write,
+            authorizeDelegation: edge => { edges.Add(edge); return true; });
+        Assert.Equal(PortableLoanAccess.Read, Assert.Single(edges).Limit!.Value);
+        Assert.Equal(24L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(24L, temporal.Results[0].Value!.Value.Bits);
+        // The child's independently admitted ceiling cannot exceed the
+        // explicitly requested subset even when the parent could grant it.
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read | PortableLoanAccess.Write,
+            authorizeDelegation: _ => true));
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
+            source.Replace("original.read>", "original.readwrite>"), "origin",
+            authorizeLoan: _ => PortableLoanAccess.Read, authorizeDelegation: _ => true));
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
+            source.Replace("original.read>", "original.write>"), "origin",
+            authorizeLoan: request => request.CallerName == "Child" ? PortableLoanAccess.Read :
+                PortableLoanAccess.Read | PortableLoanAccess.Write, authorizeDelegation: _ => true));
+        Assert.Throws<InvalidDataException>(() => compiled.Ownership.CreateRuntimeAuthority(
+            [edges[0] with { Limit = PortableLoanAccess.Read | PortableLoanAccess.Write }]));
+    }
 }

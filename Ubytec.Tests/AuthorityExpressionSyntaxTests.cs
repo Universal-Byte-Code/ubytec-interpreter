@@ -114,4 +114,18 @@ public class AuthorityExpressionSyntaxTests
         Assert.Equal("borrowed", node.Operands[1].Value);
         Assert.Equal("original", node.Operands[2].Value);
     }
+
+    [Fact]
+    public void AttenuationIsAuthorityMetadataNotMemberSelection()
+    {
+        var node = Parse("Child(n)<a=x.read,b=y>");
+        var source = node.Operands[2];
+        Assert.Equal("authority-attenuation", source.Operator);
+        Assert.Equal("read", source.Value);
+        Assert.Equal("authority", Assert.Single(source.Operands).Operator);
+        Assert.Equal("x", source.Operands[0].Value);
+        Assert.Equal(new[] { "a", "x", "b", "y" },
+            ScalarExpressions.AuthorityReferences(node).ToArray());
+        Assert.Throws<SyntaxException>(() => Parse("Child(n)<a=x.unknown>"));
+    }
 }

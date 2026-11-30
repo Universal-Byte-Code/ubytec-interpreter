@@ -235,17 +235,17 @@ internal sealed partial class ManagedReferenceProgram
             EmitCall(target, CallArguments(arguments));
 
         void BindDelegation(Plan target, int site,
-            IReadOnlyList<(string ParentName, string ChildName)> bindings)
+            IReadOnlyList<(string ParentName, string ChildName, PortableLoanAccess? Limit)> bindings)
         {
             if (delegationRequests is null || bindings.Count > PortableTypedFlow.MaxInstructions - delegationRequests.Count)
                 throw Invalid("Delegation requires explicit bounded host admission.");
             foreach (var binding in bindings)
                 delegationRequests.Add(new(checked((int)plan.Runtime.FunctionIndex), site,
-                    binding.ParentName, checked((int)target.Runtime.FunctionIndex), binding.ChildName));
+                    binding.ParentName, checked((int)target.Runtime.FunctionIndex), binding.ChildName, binding.Limit));
         }
 
         void EmitDynamicCall(ScalarExpressionFragment node, DynamicInvokeOperation dynamicInvoke,
-            IReadOnlyList<(string ParentName, string ChildName)>? bindings = null)
+            IReadOnlyList<(string ParentName, string ChildName, PortableLoanAccess? Limit)>? bindings = null)
         {
             // Evaluate receiver, ordinal and arguments exactly once in
             // source order. Every possible CALL gets its own policy edge.

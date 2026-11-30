@@ -93,6 +93,15 @@ internal sealed class PortableNominalRuntimeAuthority
                 child.Subject != parent.Subject || !ceilings.TryGetValue(parent, out var source) ||
                 !ceilings.TryGetValue(child, out var target) || (target.Any & ~source.All) != 0)
                 throw new InvalidDataException("Capability delegation exceeds its source contract.");
+            // A requested attenuation is a ceiling on the entire destination
+            // slot, not a mutation of the parent or an extra grant. Since every
+            // destination use fits the ceiling, every later re-delegation is
+            // also bounded by its own source intersection.
+            var limit = edge.Limit ?? source.All;
+            const PortableLoanAccess valid = PortableLoanAccess.Read | PortableLoanAccess.Write;
+            if ((limit & ~valid) != 0 || (edge.Limit.HasValue && limit == PortableLoanAccess.None) ||
+                (limit & ~source.All) != 0 || (target.Any & ~limit) != 0)
+                throw new InvalidDataException("Capability attenuation exceeds its source or excludes a destination effect.");
             if (!transfers.TryGetValue((edge.Caller, edge.Pc, edge.Callee), out var mapping))
                 transfers.Add((edge.Caller, edge.Pc, edge.Callee), mapping = []);
             if (!mapping.TryAdd(child, parent))

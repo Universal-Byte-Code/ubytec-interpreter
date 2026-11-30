@@ -517,7 +517,7 @@ internal sealed partial class ManagedReferenceProgram
         return subject;
     }
 
-    private (IReadOnlyList<(string ParentName, string ChildName)> Bindings, Plan? Target,
+    private (IReadOnlyList<(string ParentName, string ChildName, PortableLoanAccess? Limit)> Bindings, Plan? Target,
         DynamicInvokeOperation? Dynamic) DelegatedCall(Plan plan, ScalarExpressionFragment node,
         Func<ScalarExpressionFragment, EntityType> infer, bool allowVoid = false)
     {
@@ -537,19 +537,32 @@ internal sealed partial class ManagedReferenceProgram
         }
         IReadOnlyList<Plan> targets = dynamic is null ? [target!] :
             dynamic.Cases.Select(c => c.Target).ToArray();
-        var bindings = new List<(string ParentName, string ChildName)>();
+        var bindings = new List<(string ParentName, string ChildName, PortableLoanAccess? Limit)>();
         var destinations = new HashSet<string>(StringComparer.Ordinal);
         for (int i = 1; i < node.Operands.Length; i += 2)
         {
+            var source = node.Operands[i + 1];
+            PortableLoanAccess? limit = null;
+            if (source is { Operator: "authority-attenuation", Operands.Length: 1 })
+            {
+                limit = source.Value switch
+                {
+                    "read" => PortableLoanAccess.Read,
+                    "write" => PortableLoanAccess.Write,
+                    "readwrite" => PortableLoanAccess.Read | PortableLoanAccess.Write,
+                    _ => throw Invalid("Unknown capability attenuation.")
+                };
+                source = source.Operands[0];
+            }
             if (node.Operands[i] is not { Operator: "authority", Value: { } childName, Operands.Length: 0 } ||
-                node.Operands[i + 1] is not { Operator: "authority", Value: { } parentName, Operands.Length: 0 } ||
+                source is not { Operator: "authority", Value: { } parentName, Operands.Length: 0 } ||
                 !plan.Capabilities.TryGetValue(parentName, out var parent) ||
                 parent.Kind != PortableNominalCapabilityKind.Loan ||
                 targets.Any(t => !t.Capabilities.TryGetValue(childName, out var child) || parent != child))
                 throw Invalid("Delegation requires matching explicitly declared loan capabilities.");
             if (!destinations.Add(childName))
                 throw Invalid("Duplicate delegated destination capability.");
-            bindings.Add((parentName, childName));
+            bindings.Add((parentName, childName, limit));
         }
         return (bindings.AsReadOnly(), target, dynamic);
     }
