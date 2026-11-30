@@ -157,4 +157,76 @@ public sealed class PortableHeterogeneousMediumTests
         Assert.IsType<InvalidDataException>(denied.Results[0].Fault);
         Assert.DoesNotContain(denied.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
     }
+
+    private const string PortableSource = """
+        process A = Producer
+        process B = Consumer
+        medium M
+        shared M.Flag : t_bool = true
+        shared M.Signed : t_int32 = -3
+        grant A M.Flag retire
+        grant B M.Signed read
+        grant A M create 2 identity : t_int32
+        grant A M create 1 identity : t_bool
+        grant B M resolve read : t_int32
+        A >-> B : t_int32&[M] dynamic
+        module (name:"heterogeneous",version:"0.1",author:"Ubytec")
+        {
+            func Producer() -> t_uint64
+            {
+                call retire_M_bool(M.Flag)
+                t_int32 initial -73
+                t_int32&[M] d create_M_int32(@initial)
+                call send_B(@d)
+                return 0UL
+            }
+            func Consumer() -> t_int32
+            {
+                t_int32&[M] d receive_A()
+                return @@d + @M.Signed
+            }
+        }
+        """;
+
+    [Fact]
+    public void HeterogeneousSourceAndWirePreserveIndividualTypesAndTypedAuthority()
+    {
+        var batch = PortableTypedProcessSource.Compile(PortableSource);
+        var plan = PortableTypedBinary.DecodeModule(batch.Image);
+        var common = Assert.Single(plan.Topology!.Media!);
+        Assert.Equal(new[] { PrimitiveType.Bool, PrimitiveType.Int32 },
+            common.Resources.Select(r => r.Primitive).ToArray());
+        Assert.Equal(2, common.Creations!.Count);
+        Assert.Equal(PrimitiveType.Int32, Assert.Single(common.DynamicResolution!).Primitive);
+        Assert.Equal(PrimitiveType.Int32, Assert.Single(plan.Topology.Pipes).PayloadType);
+        var payload = PortableTypedBinary.EncodePayload(plan);
+        Assert.Equal(payload, PortableTypedBinary.EncodePayload(PortableTypedBinary.DecodePayload(payload)));
+        var run = PortableTypedTemporal.RunProcessModule(batch.Image, parallel: true);
+        using var snapshot = run.Snapshot;
+        Assert.All(run.Results, result => Assert.Null(result.Fault));
+        Assert.Equal(-76L, run.Results[1].Value!.Value.Bits);
+        var serial = PortableTypedTemporal.RunProcessModule(batch.Image);
+        using var serialSnapshot = serial.Snapshot;
+        Assert.Equal(snapshot.Trace.ToArray(), serialSnapshot.Trace.ToArray());
+        var wrongCreator = plan with { Topology = plan.Topology with {
+            Media = [common with { Creations = common.Creations!.Where(g => g.Primitive != PrimitiveType.Int32).ToArray() }] } };
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(wrongCreator));
+        var wrongReceiver = plan with { Topology = plan.Topology with {
+            Media = [common with { DynamicResolution = [new(1, M, PortableSharedRights.Read, PrimitiveType.Bool)] }] } };
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(wrongReceiver));
+        var wrongEdge = plan with { Topology = plan.Topology with {
+            Pipes = [new(0, 1, M, M, PrimitiveType.Bool, true)],
+            Media = [common with { DynamicResolution = [new(1, M, PortableSharedRights.Read, PrimitiveType.Bool)] }] } };
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(wrongEdge));
+    }
+
+    [Theory]
+    [InlineData("shared M.Flag : t_bool = true", "shared M.Flag : t_bool = 2")]
+    [InlineData("shared M.Signed : t_int32 = -3", "shared M.Signed : t_int32 = 2147483648")]
+    [InlineData("shared M.Signed : t_int32 = -3", "shared M.Signed : t_int32 = 18446744073709551615")]
+    [InlineData("grant B M resolve read : t_int32", "grant B M resolve read : t_bool")]
+    public void SourceRejectsOutOfRangeInitialContentAndWrongTypeAuthority(string original, string replacement)
+    {
+        Assert.ThrowsAny<Exception>(() => PortableTypedProcessSource.Compile(PortableSource.Replace(original, replacement)));
+    }
 }
