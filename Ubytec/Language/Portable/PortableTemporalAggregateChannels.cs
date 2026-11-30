@@ -1,4 +1,6 @@
 using System.Text.Json;
+using Ubytec.Language.Operations;
+using Ubytec.Language.Syntax.TypeSystem;
 
 namespace Ubytec.Language.Portable;
 
@@ -65,6 +67,13 @@ public sealed partial class PortableTemporalCoordinator
         if (allowCreated && (!_aggregateResolution.TryGetValue((destination.Ordinal, to, contract.Fingerprint), out var policy) ||
             policy.Medium != medium))
             throw new InvalidDataException("Dynamic aggregate channel requires independent destination resolution.");
+        var sourceDomain = new EntityDomain.CommonMedium(from);
+        var destinationDomain = new EntityDomain.CommonMedium(to);
+        var content = new EntityType.Aggregate(contract.Fingerprint);
+        EntityDomainTransfer.RequireCompatible(new EntityType.Designation(content, destinationDomain),
+            new EntityType.Designation(content, sourceDomain),
+            new EntityDomainEnvironment([(sourceDomain, sourceMedium)]),
+            new EntityDomainEnvironment([(destinationDomain, destinationMedium)]));
         _aggregateChannels.Add(key, new(medium, from, to, contract.Fingerprint, allowed.ToHashSet(), allowCreated));
     }
 
