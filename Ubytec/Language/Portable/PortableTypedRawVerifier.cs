@@ -7,7 +7,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Independent structural preflight of typed section v15. Does not
+/// <summary>Independent structural preflight of typed section v16. Does not
 /// instantiate instructions, types, paths or normalized executable plans.
 /// Semantic admission still uses the shared typed flow/provenance verifier.
 /// </summary>
@@ -24,7 +24,7 @@ internal static class PortableTypedRawVerifier
     {
         if (bytes.Length > MaxBytes) throw Invalid("Typed payload size limit.");
         var scan = new Cursor(bytes);
-        if (scan.U32() != 15) throw Invalid("Unknown typed executable version.");
+        if (scan.U32() != 16) throw Invalid("Unknown typed executable version.");
         int entry = scan.I32();
         int functions = scan.Count(MaxInstructions, 22);
         if (functions == 0) throw Invalid("Empty typed module.");
@@ -93,8 +93,9 @@ internal static class PortableTypedRawVerifier
                         break;
                     case Op.Scalar:
                         break;
-                    case Op.SharedDesignate: case Op.SendDesignation: case Op.ReceiveDesignation:
-                        Index(scan.I32(), operation == Op.SharedDesignate ? 1024 : 128);
+                    case Op.SharedDesignate: case Op.SendDesignation: case Op.ReceiveDesignation: case Op.RetireDesignation:
+                        if (operation != Op.RetireDesignation)
+                            Index(scan.I32(), operation == Op.SharedDesignate ? 1024 : 128);
                         var designation = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
                         if (designation.Primitive != PrimitiveType.UInt64 || designation.Depth != 1)
                             throw Invalid("Invalid typed common-medium designation descriptor.");
@@ -233,7 +234,7 @@ internal static class PortableTypedRawVerifier
                     if (pair <= previousGrant) throw Invalid("Noncanonical process medium grant.");
                     previousGrant = pair;
                     byte rights = scan.Byte(), binder = scan.Byte();
-                    if (rights > 7 || binder > 1 || rights == 0 && binder == 0)
+                    if (rights > 15 || binder > 1 || (rights == 0 || (rights & 8) != 0) && binder == 0)
                         throw Invalid("Invalid process medium grant flags.");
                     if (binder == 1) Binder(ref scan);
                 }

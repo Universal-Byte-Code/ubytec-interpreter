@@ -102,6 +102,13 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                                 throw new InvalidDataException("Process has no declared shared resource authority.");
                             break;
                         }
+                        case Op.RetireDesignation:
+                            // Identity-specific authority is checked on the actual
+                            // operand at commit, not inferred from its type.
+                            if (ins.LiteralType!.Domains!.Domain is not EntityDomain.CommonMedium retiredDomain ||
+                                !slots.Any(pair => pair.Key.Context == root && pair.Value.DomainBinder == retiredDomain.Binder))
+                                throw new InvalidDataException("Process has no declared retirement domain.");
+                            break;
                         case Op.SharedDesignate:
                             if (!slots.TryGetValue((root, ins.Argument), out var designation) ||
                                 ins.LiteralType!.Domains!.Domain is not EntityDomain.CommonMedium domain ||

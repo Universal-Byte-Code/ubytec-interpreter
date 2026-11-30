@@ -13,7 +13,7 @@ internal static class PortableTypedMediumAdmission
             throw new InvalidDataException("Aggregate common-medium admission limit.");
         var slots = new HashSet<(int Context, int Slot)>();
         var binders = new Dictionary<(int Context, Guid Binder), int>();
-        const PortableSharedRights all = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic;
+        const PortableSharedRights all = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic | PortableSharedRights.Retire;
         for (int index = 0; index < media.Count; index++)
         {
             var medium = media[index];
@@ -24,7 +24,7 @@ internal static class PortableTypedMediumAdmission
                 if ((uint)grant.Context >= (uint)contexts || (uint)grant.Slot >= 1024 ||
                     (uint)grant.Location >= (uint)medium.InitialValues.Count ||
                     (grant.Rights & ~all) != 0 || grant.DomainBinder == Guid.Empty ||
-                    grant.Rights == 0 && grant.DomainBinder is null ||
+                    (grant.Rights == 0 || (grant.Rights & PortableSharedRights.Retire) != 0) && grant.DomainBinder is null ||
                     !slots.Add((grant.Context, grant.Slot)) || !locations.Add((grant.Context, grant.Location)))
                     throw new InvalidDataException("Invalid or conflicting common-medium grant.");
                 if (grant.DomainBinder is Guid binder)

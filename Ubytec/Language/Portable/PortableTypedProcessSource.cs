@@ -76,7 +76,7 @@ internal static class PortableTypedProcessSource
                     continue;
                 }
                 var grant = Regex.Match(line,
-                    $@"^\s*grant\s+({Alias})\s+({Alias})\.({Alias})\s+(identity|read|write|readwrite|atomic)\s*$");
+                    $@"^\s*grant\s+({Alias})\s+({Alias})\.({Alias})\s+(identity|read|write|readwrite|atomic|retire)(\+retire)?\s*$");
                 if (grant.Success)
                 {
                     if (!mediumSet.Contains(grant.Groups[2].Value) || sourceGrants.Count >= 131072)
@@ -87,8 +87,15 @@ internal static class PortableTypedProcessSource
                         "read" => PortableSharedRights.Read,
                         "write" => PortableSharedRights.Write,
                         "readwrite" => PortableSharedRights.Read | PortableSharedRights.Write,
+                        "retire" => PortableSharedRights.Retire,
                         _ => PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic
                     };
+                    if (grant.Groups[5].Success)
+                    {
+                        if (rights == 0 || rights == PortableSharedRights.Retire)
+                            throw new InvalidDataException("Redundant retirement grant.");
+                        rights |= PortableSharedRights.Retire;
+                    }
                     sourceGrants.Add(new(grant.Groups[1].Value, grant.Groups[2].Value, grant.Groups[3].Value, rights));
                     continue;
                 }
@@ -203,6 +210,15 @@ internal static class PortableTypedProcessSource
                 .Select(e => (e.PayloadType, e.SourceBinder)).Distinct().OrderBy(t => t.PayloadType).ThenBy(t => t.SourceBinder).ToArray());
             Declare(false, edges.Values.Where(e => e.Source == i)
                 .Select(e => (e.PayloadType, e.DestinationBinder)).Distinct().OrderBy(t => t.PayloadType).ThenBy(t => t.DestinationBinder).ToArray());
+        }
+        foreach (var common in media)
+        {
+            string name = "retire_" + common.Name;
+            var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0)
+                .Designate(new EntityDomain.CommonMedium(EntityDomain.SourceBinder(common.Name)));
+            if (!intrinsics.TryAdd(name, new(Op.RetireDesignation, LiteralType: type)))
+                throw new InvalidDataException("Ambiguous retirement operation name.");
+            preamble.AppendLine($"import {name} from medium_intrinsic.retire (t_uint64&[{common.Name}] identity) -> t_void");
         }
         int sharedSlot = 0;
         foreach (var common in media)

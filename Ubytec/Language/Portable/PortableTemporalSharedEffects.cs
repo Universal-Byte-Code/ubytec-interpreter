@@ -6,7 +6,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 namespace Ubytec.Language.Portable;
 
 [Flags]
-public enum PortableSharedRights { Read = 1, Write = 2, Atomic = 4 }
+public enum PortableSharedRights { Read = 1, Write = 2, Atomic = 4, Retire = 8 }
 public readonly record struct PortableSharedLocationId(Guid Session, ulong Ordinal);
 public readonly record struct PortableSharedRequest(PortableSharedLocationId Location, ulong Operand = 0, ulong Expected = 0);
 public readonly record struct PortableMessageRequest(PortableRuntimeContextId Peer, ulong Payload = 0);
@@ -38,6 +38,10 @@ public sealed partial class PortableTemporalCoordinator
     }
     private readonly PortableResourceCipher _resourceCipher = new();
     private readonly SortedDictionary<ulong, Cell> _cells = new();
+    // Tombstones retain identity and causal history, not cell contents.
+    // The total allocation budget includes retired individuals.
+    private readonly SortedDictionary<ulong, PortableRuntimeEventId> _retiredCells = new();
+    private ulong _nextSharedLocation;
     private readonly SortedDictionary<(ulong Source, ulong Destination), Channel> _channels = new();
     private sealed record DesignationMessage(PortableMediumDesignation Designation, PortableRuntimeEventId Send);
     private sealed class DesignationChannel(Guid medium, EntityDomain.CommonMedium source,
@@ -64,8 +68,8 @@ public sealed partial class PortableTemporalCoordinator
     public PortableSharedLocationId CreateSharedLocation(ulong initial, PortableEventVisibility visibility = PortableEventVisibility.Public)
     {
         RequireInitial();
-        if (_cells.Count >= _maxLocations) throw new InvalidOperationException("Shared location limit.");
-        ulong ordinal = checked((ulong)_cells.Count + 1);
+        if (_nextSharedLocation >= (ulong)_maxLocations) throw new InvalidOperationException("Shared lifetime allocation limit.");
+        ulong ordinal = checked(++_nextSharedLocation);
         var value = _resourceCipher.Seal(initial, visibility, 1, ordinal, 0, 0);
         _cells.Add(ordinal, new(value, visibility));
         return new(Session, ordinal);
@@ -76,7 +80,8 @@ public sealed partial class PortableTemporalCoordinator
         RequireInitial();
         if (context.Session != Session || !_live.Contains(context.Ordinal) ||
             location.Session != Session || !_cells.TryGetValue(location.Ordinal, out var cell) ||
-            rights == 0 || (rights & ~(PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic)) != 0)
+            rights == 0 || (rights & ~(PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic | PortableSharedRights.Retire)) != 0 ||
+            (rights & PortableSharedRights.Retire) != 0 && cell.Visibility != PortableEventVisibility.Public)
             throw new InvalidDataException("Invalid shared grant.");
         cell.Grants.Add(context.Ordinal, rights);
     }
@@ -232,6 +237,29 @@ public sealed partial class PortableTemporalCoordinator
         return Publication.Events[^1].Effect!.Shared!;
     }
 
+    internal void CommitTypedRetirement(PortableTurnKey key, PortableActivationId activation, int pc,
+        PortableSharedLocationId location)
+    {
+        RequireCommitTurn(key);
+        if (activation.Context != key.Context || location.Session != Session ||
+            !_cells.TryGetValue(location.Ordinal, out var cell) ||
+            cell.Visibility != PortableEventVisibility.Public ||
+            ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public ||
+            !cell.Grants.TryGetValue(key.Context.Ordinal, out var rights) ||
+            (rights & PortableSharedRights.Retire) == 0)
+            throw new InvalidDataException("Live public individual and explicit retirement authority required.");
+        var site = Identity.CurrentTypedInstruction(activation, pc);
+        if (site.Opcode != Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.RetireDesignation).Encode()))
+            throw new InvalidDataException("Invalid retirement instruction occurrence.");
+        var deps = cell.Writer is { } writer ? new[] { writer } : Array.Empty<PortableRuntimeEventId>();
+        Publication.RequireCapacity();
+        var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+            PortableTemporalEffectKind.SharedRetire, Round, location.Ordinal, Array.AsReadOnly(deps),
+            Typed: new(site.Activation, site)));
+        _retiredCells.Add(location.Ordinal, evt.Id);
+        _cells.Remove(location.Ordinal);
+    }
+
     private void CommitMessage(ulong context, PortableTurnKind kind, PortableMessageRequest request,
         PortableTypedEventData? typed = null, PortableRuntimeEventId? wait = null)
     {
@@ -378,6 +406,18 @@ public sealed partial class PortableTemporalCoordinator
             _typedWaits.Add(key.Context.Ordinal, new(peer, site, evt.Id));
             return (null, true);
         }
+        if (_retiredCells.TryGetValue(message.Designation.Location.Ordinal, out var retirement))
+        {
+            var dependencies = new List<PortableRuntimeEventId> { message.Send, retirement };
+            if (waiting is { } invalidWait) dependencies.Add(invalidWait.Event);
+            Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+                PortableTemporalEffectKind.MessageReceiveInvalidated, Round, 0,
+                dependencies.AsReadOnly(), Typed: typed, DesignationMessage: Detail(message.Designation.Location.Ordinal)));
+            queue.Dequeue();
+            _messageCount--;
+            ClearTypedWait(key.Context.Ordinal);
+            throw new InvalidDataException("Queued designation names a retired individual.");
+        }
         if (!queue.Locations.Contains(message.Designation.Location) || !_cells.ContainsKey(message.Designation.Location.Ordinal))
             throw new InvalidDataException("Queued designation is no longer resoluble.");
         var result = message.Designation with { Domain = queue.Destination };
@@ -438,6 +478,9 @@ public sealed partial class PortableTemporalCoordinator
                     ? JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants, c.Visibility })
                     : JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants }), secret);
             }
+            foreach (var pair in _retiredCells)
+                rows.Add(JsonSerializer.Serialize(new { Location = pair.Key, Retired = true,
+                    Retirement = new[] { pair.Value.Context.Ordinal, pair.Value.Sequence } }), false);
             foreach (var pair in _channels)
             {
                 bool secret = pair.Value.Visibility == PortableEventVisibility.Secret;
@@ -478,6 +521,7 @@ public sealed partial class PortableTemporalCoordinator
     {
         _resourceCipher.Dispose();
         _cells.Clear();
+        _retiredCells.Clear();
         _channels.Clear();
         _designationChannels.Clear();
         _blocked.Clear();

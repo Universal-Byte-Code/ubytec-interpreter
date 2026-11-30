@@ -353,6 +353,15 @@ internal static class PortableTypedTemporal
                             stack.Add(new Operand.MediumDesignation(new(slot.Medium, slot.Location, domain)));
                             break;
                         }
+                        case PortableTypedOperation.RetireDesignation:
+                        {
+                            if (Pop() is not Operand.MediumDesignation target ||
+                                target.Identity.Domain != ins.LiteralType!.Domains!.Domain)
+                                throw new InvalidDataException("Retirement requires a matching common-medium designation.");
+                            return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
+                                reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
+                                shared: new(ins.Operation, ResolveMedium(target.Identity), 0, 0));
+                        }
                         case PortableTypedOperation.SharedRead:
                         case PortableTypedOperation.SharedWrite:
                         case PortableTypedOperation.SharedAdd:
@@ -554,14 +563,22 @@ internal static class PortableTypedTemporal
                         if (proposal.Metadata.Shared is { } shared)
                         {
                             proposal.Bindings?.Validate(Storage);
-                            var effect = coordinator.CommitTypedShared(key, frame.Live, frame.Pc,
-                                shared.Operation, shared.Location, shared.Operand, shared.Expected, shared.Occurrence);
-                            proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
-                            if (shared.Operation == PortableTypedOperation.SharedCompareExchange)
-                                frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, effect.Written ? 1UL : 0UL));
-                            else if (shared.Operation != PortableTypedOperation.SharedWrite)
-                                frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.UInt64, effect.After));
-                            else if (shared.StoreResult is { } stored) frame.AppendStack(stored);
+                            if (shared.Operation == PortableTypedOperation.RetireDesignation)
+                            {
+                                coordinator.CommitTypedRetirement(key, frame.Live, frame.Pc, shared.Location);
+                                proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            }
+                            else
+                            {
+                                var effect = coordinator.CommitTypedShared(key, frame.Live, frame.Pc,
+                                    shared.Operation, shared.Location, shared.Operand, shared.Expected, shared.Occurrence);
+                                proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                                if (shared.Operation == PortableTypedOperation.SharedCompareExchange)
+                                    frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, effect.Written ? 1UL : 0UL));
+                                else if (shared.Operation != PortableTypedOperation.SharedWrite)
+                                    frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.UInt64, effect.After));
+                                else if (shared.StoreResult is { } stored) frame.AppendStack(stored);
+                            }
                         }
                         else if (proposal.Metadata.Pipe is { Domain: { } domain } designationPipe)
                         {

@@ -4,7 +4,7 @@ using System.Security.Cryptography;
 namespace Ubytec.Language.Portable;
 
 public enum PortableTemporalEffectKind { ClockSample, TimerSample, TimerRegister, TimerExpire, TimerCancel, ContextCreated, ContextTerminated, ContextCancelled, CancelAdmission, Yield, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, MessageSend, MessageReceive, ReceiveCancel, ClockRevokeAdmission, ClockGrantRevoked, SourceActivationEnter, SourceActivationLeave,
-    SourceActivationAbort, ScopeEnter, ScopeLeave, SourceStatement, SourceExpression, SourceFault, ConfidentialRevocation, ConfidentialRevokeAdmission, Declassify, TypedActivationEnter, TypedActivationLeave, TypedActivationAbort, TypedInstruction, TypedCall, TypedFault, MessageReceiveEmpty, MessageReceiveWait }
+    SourceActivationAbort, ScopeEnter, ScopeLeave, SourceStatement, SourceExpression, SourceFault, ConfidentialRevocation, ConfidentialRevokeAdmission, Declassify, TypedActivationEnter, TypedActivationLeave, TypedActivationAbort, TypedInstruction, TypedCall, TypedFault, MessageReceiveEmpty, MessageReceiveWait, SharedRetire, MessageReceiveInvalidated }
 public enum PortableEventDomain { Diagnostic, Semantic }
 public enum PortableEventVisibility { Public, Secret }
 

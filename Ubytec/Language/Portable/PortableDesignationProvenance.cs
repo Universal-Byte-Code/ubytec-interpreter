@@ -249,11 +249,12 @@ internal static class PortableDesignationProvenance
             {
                 case PortableTypedOperation.Nop:
                 case PortableTypedOperation.EnterBlock: break;
+                case PortableTypedOperation.RetireDesignation:
                 case PortableTypedOperation.SendDesignation:
                 {
                     var sent = Pop();
                     if (sent.Items.Any(o => o.Kind != Kind.Medium))
-                        throw new InvalidDataException("Designation pipe requires a proven common-medium origin.");
+                        throw new InvalidDataException("Designation effect requires a proven common-medium origin.");
                     break;
                 }
                 case PortableTypedOperation.ReceiveDesignation:
