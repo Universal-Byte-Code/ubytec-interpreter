@@ -23,6 +23,27 @@ internal readonly record struct RuntimeCellValue(PrimitiveType Type, long Bits,
     internal RuntimeCellValue Classify(PortableEventVisibility floor) => this with { Visibility = Join(Visibility, floor) };
 }
 
+/// <summary>Private, monotonic program-counter label for one speculative turn.
+/// Observing a predicate or a potentially faulting input raises the floor
+/// even when the result is public or the predicate is false. The owner
+/// transfers the label only when the exact prepared turn commits.</summary>
+internal sealed class RuntimeControlVisibility(PortableEventVisibility initial)
+{
+    internal PortableEventVisibility Floor { get; private set; } = initial;
+    internal void Observe(RuntimeCellValue value) => Floor = RuntimeCellValue.Join(Floor, value.Visibility);
+    internal bool Truth(RuntimeCellValue value)
+    {
+        Observe(value);
+        return value.Bits != 0;
+    }
+    internal ulong Selector(RuntimeCellValue value)
+    {
+        Observe(value);
+        return value.UnsignedBits;
+    }
+    internal RuntimeCellValue Classify(RuntimeCellValue value) => value.Classify(Floor);
+}
+
 // Optional scalar-only access for admitted storage. This does not admit
 // designations or turn an identity into a numeric cell.
 internal interface IRuntimeScalarStack

@@ -10,6 +10,34 @@ public class ConfidentialStackStorageTests
 {
     private sealed class Frame(IReadOnlyList<Operand>? args = null, bool borrow = false) : RuntimeFrame<int, Operand>(0, args ?? Array.Empty<Operand>(), borrow);
 
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(1L)]
+    public void SpeculativeControlLabelSurvivesBothBranchOutcomesAndSelection(long condition)
+    {
+        var secret = new RuntimeCellValue(PrimitiveType.Int64, condition, PortableEventVisibility.Secret);
+        var clear = new RuntimeCellValue(PrimitiveType.Int64, 7);
+        var stack = new List<RuntimeCellValue> { secret };
+        var control = new RuntimeControlVisibility(PortableEventVisibility.Public);
+        var committed = control.Floor;
+        int pc = new CoreInstruction(CoreInstructionKind.BranchFalse, 9).Apply(stack, 3, truth: control.Truth);
+        Assert.Equal(condition == 0 ? 9 : 3, pc);
+        Assert.Empty(stack);
+        Assert.Equal(PortableEventVisibility.Public, committed);
+        Assert.Equal(PortableEventVisibility.Secret, control.Floor);
+        Assert.Equal(PortableEventVisibility.Secret, control.Classify(clear).Visibility);
+        Assert.Equal(PortableEventVisibility.Public, clear.Visibility);
+
+        var selection = new RuntimeControlVisibility(PortableEventVisibility.Public);
+        stack.Add(secret);
+        var table = new RuntimeSelection(9, [(1UL, 3)]);
+        Assert.Equal(pc, new CoreInstruction(CoreInstructionKind.Select).Apply(stack, 0,
+            select: value => table.Resolve(selection.Selector(value))));
+        Assert.Equal(PortableEventVisibility.Secret, selection.Floor);
+        selection.Observe(clear);
+        Assert.Equal(PortableEventVisibility.Secret, selection.Floor);
+    }
+
     [Fact]
     public void ScalarLabelsSurviveNativeCopiesArithmeticAndConversions()
     {

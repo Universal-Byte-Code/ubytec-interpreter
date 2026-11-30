@@ -233,13 +233,14 @@ public static class PortableTemporalScalarReference
     }
 
     private sealed record WireBoundary(PortableScalarBoundaryKind Kind, ulong Fuel,
-        PortableInstructionOccurrence? Occurrence, string? Fault, uint?[]? Slots, int? Reenter, uint? RevokedSlot = null);
+        PortableInstructionOccurrence? Occurrence, string? Fault, uint?[]? Slots, int? Reenter, uint? RevokedSlot = null,
+        PortableEventVisibility ControlVisibility = PortableEventVisibility.Public);
 
     private static RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Proposal(PortableScalarBoundaryKind kind, int pc, ulong fuel,
         RuntimePreparedFrame<Operand>? workspace, BindingBank.Update? bindings, PortableInstructionOccurrence? occurrence,
         Operand? result, RuntimeCall<Plan, Operand>? invocation = null, string? Fault = null,
         uint?[]? Slots = null, RuntimeScopeStep Scope = default, int? Reenter = null, uint? RevokedSlot = null,
-        Func<Operand?>? ReadResult = null)
+        Func<Operand?>? ReadResult = null, PortableEventVisibility ControlVisibility = PortableEventVisibility.Public)
     {
         var decision = new RuntimeTurnDecision(kind switch
         {
@@ -256,7 +257,7 @@ public static class PortableTemporalScalarReference
             PortableScalarBoundaryKind.Budget => RuntimeTurnKind.Execute,
             _ => throw new InvalidOperationException("Unknown prepared boundary.")
         }, Scope);
-        return new(decision, new(kind, fuel, occurrence, Fault, Slots, Reenter, RevokedSlot), pc,
+        return new(decision, new(kind, fuel, occurrence, Fault, Slots, Reenter, RevokedSlot, ControlVisibility), pc,
             workspace, bindings, result, invocation, ReadResult);
     }
 
@@ -329,6 +330,7 @@ public static class PortableTemporalScalarReference
         // A rejected call can be prepared again only after workers join.
         // Erase the earlier proposal before touching the scratch stack.
         frame.ReleasePreparedTransfer();
+        var control = new RuntimeControlVisibility(state.Visibility);
         var workspace = frame.OpenWorkspace();
         var stack = workspace.Stack;
         var scalarStack = (stack as ConfidentialStackStorage)?.ScalarView;
@@ -340,14 +342,14 @@ public static class PortableTemporalScalarReference
         for (int charged = 0; charged < quantum; charged++)
         {
             if (pc == plan.Runtime.Instructions.Count && plan.Runtime.Result == PrimitiveType.Void)
-                return Proposal(PortableScalarBoundaryKind.Return, pc, fuel, workspace.Seal(pc), bindings, null, null, Slots: slots);
+                return Proposal(PortableScalarBoundaryKind.Return, pc, fuel, workspace.Seal(pc), bindings, null, null, Slots: slots, ControlVisibility: control.Floor);
             if ((uint)pc >= (uint)plan.Runtime.Instructions.Count) throw new InvalidDataException("Missing terminal instruction.");
             int site = pc++;
             var admitted = plan.Runtime.Instructions[site];
             var occurrence = admitted.Payload.Occurrence;
             fuel = checked(fuel + 1);
             RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Fault(string reason) => Proposal(PortableScalarBoundaryKind.Trap, pc, fuel, workspace.Seal(pc),
-                bindings, occurrence, null, Fault: reason, Slots: slots);
+                bindings, occurrence, null, Fault: reason, Slots: slots, ControlVisibility: control.Floor);
             RuntimePreparedTurn<Plan, Operand, BindingBank.Update, WireBoundary> Call(uint targetIndex)
             {
                 // Pure policy lookup: preparation may be speculative or parallel.
@@ -358,7 +360,7 @@ public static class PortableTemporalScalarReference
                 var target = plans[targetIndex];
                 var call = frame.PrepareCall(target, stack);
                 return Proposal(PortableScalarBoundaryKind.Call, pc, fuel, workspace.Seal(pc), bindings, occurrence,
-                    null, call, Slots: slots);
+                    null, call, Slots: slots, ControlVisibility: control.Floor);
             }
             if (admitted.Operation is { } common)
             {
@@ -377,18 +379,18 @@ public static class PortableTemporalScalarReference
                         ? resident.ReadInitializer(site)
                         : ((PortableVariableInstruction)admitted.Payload.Instruction!).InitialCell,
                     _ => throw new InvalidOperationException("Missing scalar input.")
-                })), state.Visibility);
+                })), control.Floor);
                 RuntimeCellValue Read() => bindings.Get(Binding(index)).Slot.TryRead(out var value)
                     ? new(plan.Runtime.Bindings[index], unchecked((long)RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], value.UnsignedBits)),
-                        RuntimeCellValue.Join(value.Visibility, state.Visibility))
+                        RuntimeCellValue.Join(value.Visibility, control.Floor))
                     : throw new InvalidOperationException("Uninitialized binding.");
                 void Write(RuntimeCellValue value) => bindings.Set(Binding(index), new(plan.Runtime.Bindings[index],
                     common.Kind == CoreInstructionKind.Initialize ? value.Bits :
                         unchecked((long)RuntimeCellOperand.Canonical(plan.Runtime.Bindings[index], value.UnsignedBits)),
-                    RuntimeCellValue.Join(value.Visibility, state.Visibility)));
+                    RuntimeCellValue.Join(value.Visibility, control.Floor)));
                 int Select(RuntimeCellValue value)
                 {
-                    ulong cell = value.UnsignedBits;
+                    ulong cell = control.Selector(value);
                     var selection = admitted.Selection!;
                     if (plan.ResidentCode is not { } resident) return selection.Resolve(cell);
                     foreach (var candidate in selection.Cases)
@@ -400,15 +402,24 @@ public static class PortableTemporalScalarReference
                 if (scalarStack is not null && common.Kind is not (CoreInstructionKind.Trap or CoreInstructionKind.Scalar or CoreInstructionKind.Return))
                     pc = common.Apply(scalarStack, pc, maxStackCells, input:
                         common.Kind is CoreInstructionKind.Push or CoreInstructionKind.Initialize ? Input : null,
-                        read: Read, write: Write, truth: value => value.Bits != 0, select: Select);
+                        read: Read, write: Write, truth: control.Truth, select: Select);
                 else
                 {
                     var prepared = workspace.Execute(common, pc, maxStackCells,
                         input: common.Kind is CoreInstructionKind.Push or CoreInstructionKind.Initialize ? () => new Operand.Value(Input()) : null,
                         read: () => new Operand.Value(Read()),
                         write: value => Write(RuntimeCellOperand.Scalar(value)),
-                        truth: value => RuntimeCellOperand.Bits(value) != 0,
-                        scalar: (values, opcode) => RuntimeCellOperand.TryApplyScalar(values, opcode, PrimitiveType.Default),
+                        truth: value => control.Truth(RuntimeCellOperand.Scalar(value)),
+                        scalar: (values, opcode) =>
+                        {
+                            // Conservative fault/control policy for scalar
+                            // operations: observe inputs before executing.
+                            int arity = RuntimeCellOperand.IsUnary(opcode) ? 1 : 2;
+                            if (values.Count >= arity)
+                                for (int i = values.Count - arity; i < values.Count; i++)
+                                    control.Observe(ReadScalarAt(values, i));
+                            return RuntimeCellOperand.TryApplyScalar(values, opcode, PrimitiveType.Default);
+                        },
                         select: value => Select(RuntimeCellOperand.Scalar(value)));
                     if (prepared.Faulted)
                         return Fault(common.Kind == CoreInstructionKind.Trap ? "ExplicitTrap" : "ArithmeticFault");
@@ -419,8 +430,12 @@ public static class PortableTemporalScalarReference
                 ? residentCode.Decode(site) : admitted.Payload.Instruction!)
             {
                 case PortableContractBlockInstruction:
-                    if (!RuntimeCellOperand.TryEnterBlock(stack, (plan.ResidentTypes is { } protectedTypes
-                        ? protectedTypes.Contract(site, exit: false) : admitted.EnterContract)!))
+                    var enter = (plan.ResidentTypes is { } protectedTypes
+                        ? protectedTypes.Contract(site, exit: false) : admitted.EnterContract)!;
+                    if (enter.Checked && enter.Inputs is { } inputs && stack.Count >= inputs.Count)
+                        for (int i = stack.Count - inputs.Count; i < stack.Count; i++)
+                            control.Observe(ReadScalarAt(stack, i));
+                    if (!RuntimeCellOperand.TryEnterBlock(stack, enter))
                         return Fault("CheckedBlockInput");
                     break;
                 case PortableBlockInstruction:
@@ -428,24 +443,29 @@ public static class PortableTemporalScalarReference
                     break;
 
                 case PortableOperandFreeInstruction op when op.OpCode == DEFAULT.OP:
-                    PushRaw(stack, 1, maxStackCells, state.Visibility);
+                    PushRaw(stack, 1, maxStackCells, control.Floor);
                     break;
 
                 case PortableOperandFreeInstruction op when op.OpCode == END.OP:
                 case PortableControlTransferInstruction:
                     if ((plan.ResidentTypes is { } exitTypes ? exitTypes.Contract(site, exit: true) : admitted.ExitContract)
-                        is { } contract && !RuntimeCellOperand.TryExitBlock(stack, contract))
-                        return Fault("CheckedBlockResult");
+                        is { } contract)
+                    {
+                        if (contract.Checked && contract.Result != PrimitiveType.Void && stack.Count > 0)
+                            control.Observe(ReadScalarAt(stack, stack.Count - 1));
+                        if (!RuntimeCellOperand.TryExitBlock(stack, contract))
+                            return Fault("CheckedBlockResult");
+                    }
                     pc = plan.Runtime.Lexical.Targets[site];
                     break;
                 case PortableStackIndexInstruction indexed:
                     ApplyIndexed(stack, indexed.StackOpCode, indexed.Index, maxStackCells);
                     break;
                 case PortableExtendedStackInstruction extended:
-                    ApplyIndexed(stack, extended.Operation, extended.Index, maxStackCells, extendedWord: extended.Operation == 0x11, floor: state.Visibility);
+                    ApplyIndexed(stack, extended.Operation, extended.Index, maxStackCells, extendedWord: extended.Operation == 0x11, floor: control.Floor);
                     break;
                 case PortableOperandFreeInstruction op when op.OpCode == 0x0F:
-                    PushRaw(stack, 0, maxStackCells, state.Visibility);
+                    PushRaw(stack, 0, maxStackCells, control.Floor);
                     break;
                 case PortableCallInstruction call:
                     return Call(call.TargetIndex);
@@ -471,19 +491,19 @@ public static class PortableTemporalScalarReference
                 case PortableReturnInstruction:
                     RuntimeCellValue Normalize(RuntimeCellValue value) => new(plan.Runtime.Result,
                         unchecked((long)RuntimeCellOperand.Canonical(plan.Runtime.Result, value.UnsignedBits)),
-                        RuntimeCellValue.Join(value.Visibility, state.Visibility));
+                        RuntimeCellValue.Join(value.Visibility, control.Floor));
                     if (scalarStack is not null)
                     {
                         Func<Operand?>? readResult = plan.Runtime.Result == PrimitiveType.Void ? null :
                             frame.PrepareGuardedReturn(CoreInstruction.TakeReturn(scalarStack, normalize: Normalize));
                         return Proposal(PortableScalarBoundaryKind.ReturnPending, pc, fuel,
-                            workspace.Seal(pc), bindings, occurrence, null, Slots: slots, ReadResult: readResult);
+                            workspace.Seal(pc), bindings, occurrence, null, Slots: slots, ReadResult: readResult, ControlVisibility: control.Floor);
                     }
                     var returning = workspace.Execute(new CoreInstruction(CoreInstructionKind.Return), pc, maxStackCells,
                         returnsValue: plan.Runtime.Result != PrimitiveType.Void,
                         normalizeReturn: value => new Operand.Value(Normalize(RuntimeCellOperand.Scalar(value))));
                     return Proposal(PortableScalarBoundaryKind.ReturnPending, returning.NextPc, fuel,
-                        workspace.Seal(returning.NextPc), bindings, occurrence, returning.Result, Slots: slots);
+                        workspace.Seal(returning.NextPc), bindings, occurrence, returning.Result, Slots: slots, ControlVisibility: control.Floor);
                 default:
                     throw new InvalidDataException("Unexpected admitted instruction.");
             }
@@ -492,9 +512,9 @@ public static class PortableTemporalScalarReference
             var scopes = plan.Runtime.Lexical;
             if (scopes.Transfer(site, pc).Length != 0)
                 return Proposal(PortableScalarBoundaryKind.ScopeTransfer, pc, fuel, workspace.Seal(pc), bindings, occurrence, null,
-                    Slots: slots, Reenter: pc == scopes.Targets[site] ? scopes.Reentries[site] : null);
+                    Slots: slots, Reenter: pc == scopes.Targets[site] ? scopes.Reentries[site] : null, ControlVisibility: control.Floor);
             if (charged + 1 == quantum)
-                return Proposal(PortableScalarBoundaryKind.Budget, pc, fuel, workspace.Seal(pc), bindings, occurrence, null, Slots: slots);
+                return Proposal(PortableScalarBoundaryKind.Budget, pc, fuel, workspace.Seal(pc), bindings, occurrence, null, Slots: slots, ControlVisibility: control.Floor);
         }
         throw new InvalidOperationException("Invalid quantum.");
     }
@@ -956,10 +976,13 @@ public static class PortableTemporalScalarReference
                     ? PortableEventVisibility.Secret : PortableEventVisibility.Public;
                 // Keep secrecy after returning to a public frame, including
                 // implicit control information from void calls and denied calls.
-                var visibility = state.Visibility = coordinator.ClassifyScalarTurn(key, observed);
                 // Read a deferred native return exactly once on the serial
                 // commit path. The same operand supplies evidence and delivery.
                 var admittedResult = next.Result;
+                observed = RuntimeCellValue.Join(observed, boundary.ControlVisibility);
+                if (admittedResult is Operand.Value returned)
+                    observed = RuntimeCellValue.Join(observed, returned.Content.Visibility);
+                var visibility = state.Visibility = coordinator.ClassifyScalarTurn(key, observed);
                 var data = new PortableScalarEventData(coordinator.Round, boundary.Kind, boundary.Fuel,
                     boundary.Occurrence, RuntimeCellOperand.ProjectBits(admittedResult), next.Invocation?.Target.Runtime.FunctionIndex, boundary.Fault);
                 state.Frames.TryPeek(out var preparedFrame);
