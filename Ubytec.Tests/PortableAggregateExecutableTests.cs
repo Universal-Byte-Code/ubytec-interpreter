@@ -76,4 +76,61 @@ public sealed class PortableAggregateExecutableTests
         bytes[offset + 4 + 4 + 32 + 4 + 4] ^= 1;
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(bytes));
     }
+
+    [Fact]
+    public void AggregateBindingsAndCallsPreserveContentAndContextualIdentity()
+    {
+        var contract = Contract(2);
+        var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint));
+        var designation = type.Designate();
+        PortableTypedInstruction Pack() => new(Op.Pack, LiteralType: type, AggregateContract: contract);
+        PortableTypedInstruction Project(int leaf) => new(Op.Project, leaf, LiteralType: type, AggregateContract: contract);
+        PortableTypedInstruction Push(long value) => new(Op.Push, LiteralType: I, LiteralBits: unchecked((ulong)value));
+        // Caller owns two distinct individuals. They initially have equal
+        // immutable content; replacing one binding cannot change the other.
+        var root = new PortableTypedFunction([type, type], 0, I,
+            [Push(-73), Push(42), Pack(), new(Op.Initialize, 0),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Call, 1), new(Op.Initialize, 1),
+             new(Op.Designate, 0), new(Op.Call, 2),
+             new(Op.Designate, 0), new(Op.Evaluate), Project(1),
+             new(Op.Designate, 1), new(Op.Evaluate), Project(1),
+             new(Op.Scalar, Opcode: 0x21), new(Op.Return)]);
+        // A by-value argument and return share an immutable payload.
+        var copy = new PortableTypedFunction([type], 1, type,
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]);
+        // A contextual loan permits replacing the caller-owned content.
+        var mutate = new PortableTypedFunction([designation], 1,
+            new(PrimitiveType.Void, TypeModifiers.None, 0),
+            [new(Op.Designate, 0), new(Op.Evaluate), Push(-73), Push(99), Pack(),
+             new(Op.Store), new(Op.Return)]);
+        var plan = new PortableTypedBinaryPlan(0, [root, copy, mutate]);
+        byte[] bytes = PortableTypedBinary.EncodePayload(plan);
+        var decoded = PortableTypedBinary.DecodePayload(bytes);
+        Assert.Equal(bytes, PortableTypedBinary.EncodePayload(decoded));
+        Assert.Equal(57L, PortableTypedReference.Run(decoded.Functions, 0).Value!.Value.Bits);
+        var serial = PortableTypedTemporal.Run(decoded.Functions, [0]);
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = PortableTypedTemporal.Run(decoded.Functions, [0], parallel: true);
+        using var parallelSnapshot = parallel.Snapshot;
+        Assert.Null(serial.Results[0].Fault);
+        Assert.Null(parallel.Results[0].Fault);
+        Assert.Equal(57L, serial.Results[0].Value!.Value.Bits);
+        Assert.Equal(57L, parallel.Results[0].Value!.Value.Bits);
+        Assert.Equal(serialSnapshot.Trace.ToArray(), parallelSnapshot.Trace.ToArray());
+    }
+
+    [Fact]
+    public void AggregateSignatureCannotLackDescriptorOrEscapeThroughEntryResult()
+    {
+        var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(Contract(2).Fingerprint));
+        var missing = new PortableTypedFunction([type], 1, type,
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(new(-1, [missing])));
+        var plan = Plan();
+        var root = plan.Functions[0];
+        var escape = root with { Result = type, Code = [.. root.Code.Take(3), new(Op.Return)] };
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(new(0, [escape])));
+        Assert.Throws<InvalidDataException>(() => PortableTypedReference.Run([escape], 0));
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.Run([escape], [0]));
+    }
 }
