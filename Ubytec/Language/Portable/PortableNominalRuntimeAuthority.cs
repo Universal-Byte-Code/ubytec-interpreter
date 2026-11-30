@@ -16,6 +16,10 @@ internal sealed class PortableNominalRuntimeAuthority
     private readonly Dictionary<(int Function, int Pc), HashSet<Capability>> dependencies = [];
     private readonly HashSet<Capability> revokedCapabilities = [];
     private readonly Capability[] orderedSlots;
+    private readonly IReadOnlyDictionary<int, Capability[]> localSlots;
+    // Guest surrender is activation-local; never revoke another invocation's
+    // slot merely because it has the same normalized name or function index.
+    private readonly Dictionary<Activation, HashSet<Capability>> surrendered = [];
     private readonly HashSet<Capability> delegated = [];
     // Membership is identity-based and local to this bank. An activation
     // constructed by a host or issued by another receipt/bank is not live here.
@@ -75,6 +79,8 @@ internal sealed class PortableNominalRuntimeAuthority
         // a process address, a guest operand or a globally valid handle.
         orderedSlots = slots.Values.OrderBy(c => c.Function)
             .ThenBy(c => c.Name, StringComparer.Ordinal).ToArray();
+        localSlots = orderedSlots.GroupBy(c => c.Function)
+            .ToDictionary(g => g.Key, g => g.ToArray());
         if (delegations.Count > PortableTypedFlow.MaxInstructions)
             throw new InvalidDataException("Capability delegation extent.");
         // Conservative ceiling: intersect every loan grant on every use
@@ -143,8 +149,11 @@ internal sealed class PortableNominalRuntimeAuthority
     internal void Close(Activation activation)
     {
         lock (gate)
+        {
             if (!liveActivations.Remove(activation))
                 throw new InvalidDataException("Foreign or inactive capability activation.");
+            surrendered.Remove(activation);
+        }
     }
 
     private void RequireCapability(Activation activation, Capability capability)
@@ -152,7 +161,8 @@ internal sealed class PortableNominalRuntimeAuthority
         for (int depth = 0; depth < 128; depth++)
         {
             if (!liveActivations.Contains(activation) || activation.Function != capability.Function ||
-                revokedCapabilities.Contains(capability))
+                revokedCapabilities.Contains(capability) ||
+                surrendered.TryGetValue(activation, out var retired) && retired.Contains(capability))
                 throw new InvalidDataException("Inactive or revoked capability delegation.");
             if (!delegated.Contains(capability)) return;
             if (activation.Parent is not { } parent ||
@@ -172,6 +182,42 @@ internal sealed class PortableNominalRuntimeAuthority
                 throw new InvalidDataException("Nominal runtime authority inactive or revoked.");
             if (dependencies.TryGetValue((activation.Function, pc), out var required))
                 foreach (var capability in required) RequireCapability(activation, capability);
+        }
+    }
+
+    // Function-local zero-based ordinal over the exact admitted named slots,
+    // ordered ordinally by name. No guest handle, bank-wide slot or address.
+    internal int LocalSlot(int function, string name)
+    {
+        var capability = Resolve(function, name);
+        int index = Array.IndexOf(localSlots[function], capability);
+        if (index < 0) throw new InvalidDataException("Unknown local capability slot.");
+        return index;
+    }
+
+    private Capability ResolveLocal(int function, int slot)
+    {
+        if (!localSlots.TryGetValue(function, out var candidates) || (uint)slot >= (uint)candidates.Length)
+            throw new InvalidDataException("Unknown local capability slot.");
+        return candidates[slot];
+    }
+
+    // Relinquishing a lease never changes the source authority. Revocation
+    // of a local root or borrowed slot does invalidate every descendant
+    // whose authority chain passes through this exact activation.
+    // Idempotent while the activation lives; no retired activation retained.
+    internal bool Surrender(Activation activation, int slot)
+    {
+        lock (gate)
+        {
+            if (!liveActivations.Contains(activation))
+                throw new InvalidDataException("Foreign or inactive capability activation.");
+            var capability = ResolveLocal(activation.Function, slot);
+            if (delegated.Contains(capability) && !activation.Incoming.ContainsKey(capability))
+                throw new InvalidDataException("Cannot surrender a capability not bound to this activation.");
+            if (!surrendered.TryGetValue(activation, out var retired))
+                surrendered.Add(activation, retired = []);
+            return retired.Add(capability);
         }
     }
 

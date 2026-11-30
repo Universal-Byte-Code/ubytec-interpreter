@@ -1555,6 +1555,48 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Throws<InvalidDataException>(() => bank.Enter(child.Function, owner, pc));
         Assert.Throws<InvalidDataException>(() => bank.Require(lease, child.Pc));
         bank.Close(lease);
+
+        // Guest surrender operates on the current invocation, not the
+        // bank-wide host handle. Other contexts and fresh activations survive.
+        int parentSlot = bank.LocalSlot(parent.Function, "original");
+        int childSlot = bank.LocalSlot(child.Function, "borrowed");
+        var firstOwner = bank.Enter(parent.Function);
+        var secondOwner = bank.Enter(parent.Function);
+        var firstLease = bank.Enter(child.Function, firstOwner, pc);
+        var siblingLease = bank.Enter(child.Function, firstOwner, pc);
+        var secondLease = bank.Enter(child.Function, secondOwner, pc);
+        Assert.Throws<InvalidDataException>(() => bank.Surrender(firstOwner, -1));
+        Assert.Throws<InvalidDataException>(() => bank.Surrender(firstOwner, int.MaxValue));
+        Assert.True(bank.Surrender(firstLease, childSlot));
+        Assert.False(bank.Surrender(firstLease, childSlot));
+        Assert.Throws<InvalidDataException>(() => bank.Require(firstLease, child.Pc));
+        bank.Require(firstOwner, parent.Pc);
+        bank.Require(siblingLease, child.Pc);
+        bank.Require(secondLease, child.Pc);
+        Assert.True(bank.Surrender(firstOwner, parentSlot));
+        Assert.False(bank.Surrender(firstOwner, parentSlot));
+        Assert.Throws<InvalidDataException>(() => bank.Require(firstOwner, parent.Pc));
+        Assert.Throws<InvalidDataException>(() => bank.Require(siblingLease, child.Pc));
+        Assert.Throws<InvalidDataException>(() => bank.Enter(child.Function, firstOwner, pc));
+        bank.Require(secondOwner, parent.Pc);
+        bank.Require(secondLease, child.Pc);
+        var unbound = bank.Enter(child.Function);
+        Assert.Throws<InvalidDataException>(() => bank.Surrender(unbound, childSlot));
+        bank.Close(unbound);
+        var foreignOwner = otherBank.Enter(parent.Function);
+        Assert.Throws<InvalidDataException>(() => bank.Surrender(foreignOwner, parentSlot));
+        otherBank.Require(foreignOwner, parent.Pc);
+        otherBank.Close(foreignOwner);
+        bank.Close(firstLease);
+        bank.Close(siblingLease);
+        bank.Close(firstOwner);
+        Assert.Throws<InvalidDataException>(() => bank.Surrender(firstOwner, parentSlot));
+        bank.Close(secondLease);
+        bank.Close(secondOwner);
+        var fresh = bank.Enter(parent.Function);
+        bank.Require(fresh, parent.Pc);
+        bank.Close(fresh);
+
         Assert.True(bank.Revoke(bank.Resolve(parent.Function, "original")));
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunOwnedModule(compiled.Image,
             compiled.Nominal, compiled.Ownership, runtimeAuthority: bank));
