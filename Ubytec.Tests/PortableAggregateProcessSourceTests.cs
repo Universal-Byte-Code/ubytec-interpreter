@@ -9,7 +9,7 @@ public sealed class PortableAggregateProcessSourceTests
         process A = Producer
         process B = Consumer
         medium M
-        shared M.Counter : t_uint64 = 7
+        shared M.Counter : t_uint64 = 7UL
         grant A M.Counter read
         grant A M create 1 write : [t_int64:2]
         grant B M resolve read+retire : [t_int64:2]

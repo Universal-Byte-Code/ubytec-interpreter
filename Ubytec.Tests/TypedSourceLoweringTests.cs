@@ -128,9 +128,9 @@ public sealed class TypedSourceLoweringTests
             call Change(x)
             return project(@x, 1) - project(@y, 1)
             """, """
-            func Copy([t_int64:2] input) -> [t_int64:2]
+            func Copy([t_int64:2] sourceValue) -> [t_int64:2]
             {
-                return @input
+                return @sourceValue
             }
             func Change([t_int64:2]& target) -> t_void
             {
