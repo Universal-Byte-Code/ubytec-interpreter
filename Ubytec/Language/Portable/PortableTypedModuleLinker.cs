@@ -178,7 +178,8 @@ internal static class PortableTypedModuleLinker
 
     private static void RequireLimit(PortableTypedFunction signature, PortableLoanSummary limit)
     {
-        if (limit.Access.Count != signature.ArgumentCount || limit.ReturnArguments.Count > 64 ||
+        if (limit.Access.Count != signature.ArgumentCount || limit.DerivedReturns.Count != 0 ||
+            limit.ReturnArguments.Count > 64 ||
             limit.ReturnArguments.Distinct().Count() != limit.ReturnArguments.Count)
             throw new InvalidDataException("Invalid typed boundary effect contract.");
         for (int i = 0; i < limit.Access.Count; i++)
@@ -197,7 +198,7 @@ internal static class PortableTypedModuleLinker
         for (int i = 0; i < actual.Access.Count; i++)
             if ((actual.Access[i] & ~limit.Access[i]) != 0)
                 throw new InvalidDataException("Typed provider exceeds declared loan access.");
-        if (actual.ReturnArguments.Any(i => !limit.ReturnArguments.Contains(i)))
+        if (actual.DerivedReturns.Count != 0 || actual.ReturnArguments.Any(i => !limit.ReturnArguments.Contains(i)))
             throw new InvalidDataException("Typed provider exceeds declared return origins.");
     }
 }

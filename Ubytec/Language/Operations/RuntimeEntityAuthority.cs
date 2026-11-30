@@ -56,6 +56,8 @@ internal sealed class RuntimeEntityAuthority
     private readonly Dictionary<Id, List<Target>> compoundLoans = [];
     private bool admitted, closed;
     private HashSet<Target>? allowedReturns;
+    private HashSet<Target>? allowedDerivedReturns;
+    private RuntimeEntityAuthority? returnCaller;
 
     private bool Live(Id id) => id.Activation.Context == activation.Context &&
         identity.IsScopeLive(id.Scope) && declared(id);
@@ -149,14 +151,23 @@ internal sealed class RuntimeEntityAuthority
         }
 
         HashSet<Target>? returns = null;
+        HashSet<Target>? derivedReturns = null;
         if (summary is not null)
         {
             returns = [];
+            derivedReturns = [];
             foreach (int index in summary.ReturnArguments)
             {
                 if ((uint)index >= (uint)arguments.Count || arguments[index] is not Target target)
                     throw Invalid("Invalid verified designation return origin.");
                 returns.Add(target);
+            }
+            foreach (int index in summary.DerivedReturns)
+            {
+                if ((uint)index >= (uint)arguments.Count || arguments[index] is not Target target ||
+                    target.IsComponent && target.Subtree is null)
+                    throw Invalid("Invalid verified derived designation return origin.");
+                derivedReturns.Add(target);
             }
         }
 
@@ -171,6 +182,8 @@ internal sealed class RuntimeEntityAuthority
             }
         }
         allowedReturns = returns;
+        allowedDerivedReturns = derivedReturns;
+        returnCaller = caller;
         admitted = true;
     }
 
@@ -181,8 +194,13 @@ internal sealed class RuntimeEntityAuthority
     internal void RequireVerifiedReturn(Target target)
     {
         RequireActive();
-        if (allowedReturns is null || !allowedReturns.Contains(target) || !Live(target.Parent) ||
-            target.Parent.Activation == activation)
+        if (!target.Valid || !Live(target.Parent) || target.Parent.Activation == activation ||
+            returnCaller is not { Active: true } caller || !caller.Live(target.Parent) || !caller.Knows(target))
+            throw Invalid("Designation return has no live caller authority origin.");
+        bool exact = allowedReturns?.Contains(target) == true;
+        bool descendant = target.IsComponent && allowedDerivedReturns?.Any(parent =>
+            parent != target && parent.Covers(target)) == true;
+        if (!exact && !descendant)
             throw Invalid("Designation return is not a live admitted argument origin.");
     }
 
@@ -191,6 +209,8 @@ internal sealed class RuntimeEntityAuthority
         rights.Clear();
         compoundLoans.Clear();
         allowedReturns?.Clear();
+        allowedDerivedReturns?.Clear();
+        returnCaller = null;
         closed = true;
     }
 

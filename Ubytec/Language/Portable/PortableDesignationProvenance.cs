@@ -14,7 +14,11 @@ internal enum PortableLoanAccess : byte { None = 0, Read = 1, Write = 2 }
 
 // These are inferred requirements and possible return origins, never grants.
 internal sealed record PortableLoanSummary(
-    IReadOnlyList<PortableLoanAccess> Access, IReadOnlyList<int> ReturnArguments);
+    IReadOnlyList<PortableLoanAccess> Access, IReadOnlyList<int> ReturnArguments,
+    IReadOnlyList<int>? DerivedReturnArguments = null)
+{
+    internal IReadOnlyList<int> DerivedReturns => DerivedReturnArguments ?? [];
+}
 
 internal static class PortableDesignationProvenance
 {
@@ -45,7 +49,8 @@ internal static class PortableDesignationProvenance
     private sealed record State(OriginSet[] Stack, OriginSet?[] Bindings);
 
     // Check every function, including unused functions and recursive callees.
-    // A reference return can only forward explicit same-typed loans.
+    // A designation return forwards an exact loan or a verified descendant
+    // of an aggregate loan; neither creates authority in the caller.
     internal static void VerifyModule(IReadOnlyList<PortableTypedFunction> functions, int maxStack = 4096) =>
         _ = InferModule(functions, maxStack);
 
@@ -141,7 +146,7 @@ internal static class PortableDesignationProvenance
                 if ((uint)index >= (uint)functions.Count ||
                     functions[index].Code.Count != 1 ||
                     functions[index].Code[0].Operation != PortableTypedOperation.Trap ||
-                    summary.Access.Count != functions[index].ArgumentCount)
+                    summary.Access.Count != functions[index].ArgumentCount || summary.DerivedReturns.Count != 0)
                     throw new InvalidDataException("Invalid typed import assumption.");
                 _ = PortableTypedFlow.Verify(functions, index, maxStack);
                 summaries[index] = summary;
@@ -169,11 +174,13 @@ internal static class PortableDesignationProvenance
             var previous = summaries[index];
             var access = previous.Access.Zip(next.Access, (l, r) => l | r).ToArray();
             var returns = previous.ReturnArguments.Concat(next.ReturnArguments).Distinct().OrderBy(x => x).ToArray();
-            if (returns.Length > OriginSet.Limit)
+            var derived = previous.DerivedReturns.Concat(next.DerivedReturns).Distinct().OrderBy(x => x).ToArray();
+            if (returns.Length + derived.Length > OriginSet.Limit)
                 throw new InvalidDataException("Reference return origin limit.");
-            if (previous.Access.SequenceEqual(access) && previous.ReturnArguments.SequenceEqual(returns))
+            if (previous.Access.SequenceEqual(access) && previous.ReturnArguments.SequenceEqual(returns) &&
+                previous.DerivedReturns.SequenceEqual(derived))
                 continue;
-            summaries[index] = new(Array.AsReadOnly(access), Array.AsReadOnly(returns));
+            summaries[index] = new(Array.AsReadOnly(access), Array.AsReadOnly(returns), Array.AsReadOnly(derived));
             foreach (int caller in callers[index].OrderBy(x => x))
                 if (!queued[caller])
                 {
@@ -198,6 +205,7 @@ internal static class PortableDesignationProvenance
         int initialBudget = budget;
         var access = new PortableLoanAccess[function.ArgumentCount];
         var returned = new HashSet<int>();
+        var derivedReturns = new HashSet<int>();
         var initial = new OriginSet?[function.Bindings.Count];
         for (int i = 0; i < function.ArgumentCount; i++)
             initial[i] = function.Bindings[i].IsDesignation
@@ -473,6 +481,11 @@ internal static class PortableDesignationProvenance
                             var value = arguments[argument];
                             forwarded = forwarded is null ? value : forwarded.Union(value);
                         }
+                        foreach (int argument in summary.DerivedReturns)
+                        {
+                            var value = arguments[argument].Component();
+                            forwarded = forwarded is null ? value : forwarded.Union(value);
+                        }
                         if (forwarded is null) continue;
                         stack.Add(forwarded);
                     }
@@ -487,10 +500,23 @@ internal static class PortableDesignationProvenance
                     if (function.Result.IsDesignation)
                     {
                         var origins = Pop();
-                        if (origins.HasConfined || origins.Items.Any(x => x.Kind != Kind.Loan || x.Component))
-                            throw new InvalidDataException("Return cannot escape an activation-owned or unproven designation.");
-                        foreach (var origin in origins.Items) returned.Add(origin.Index);
-                        if (returned.Count > OriginSet.Limit)
+                        if (origins.HasConfined || origins.Items.Any(x => x.Kind != Kind.Loan))
+                            throw new InvalidDataException("Return cannot escape an activation-owned, confined or unproven designation.");
+                        foreach (var origin in origins.Items)
+                        {
+                            if (!origin.Component)
+                            {
+                                returned.Add(origin.Index);
+                                continue;
+                            }
+                            if (function.Bindings[origin.Index].ToEntityType() is not EntityType.Designation
+                                { Domain: EntityDomain.Contextual, Content: EntityType.Aggregate } ||
+                                function.Result.ToEntityType() is not EntityType.Designation
+                                { Domain: EntityDomain.Contextual, Content: not EntityType.Designation })
+                                throw new InvalidDataException("Derived return requires a contextual aggregate loan.");
+                            derivedReturns.Add(origin.Index);
+                        }
+                        if (returned.Count + derivedReturns.Count > OriginSet.Limit)
                             throw new InvalidDataException("Reference return origin limit.");
                     }
                     continue;
@@ -500,6 +526,7 @@ internal static class PortableDesignationProvenance
             Reach(pc + 1, stack, cells, pc);
         }
         moduleBudget -= initialBudget - budget;
-        return new(Array.AsReadOnly(access), Array.AsReadOnly(returned.OrderBy(x => x).ToArray()));
+        return new(Array.AsReadOnly(access), Array.AsReadOnly(returned.OrderBy(x => x).ToArray()),
+            Array.AsReadOnly(derivedReturns.OrderBy(x => x).ToArray()));
     }
 }

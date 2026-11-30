@@ -955,4 +955,60 @@ public sealed class PortableSourceNominalContractsTests
             PortableTypedSourceContracts.CompileNominal(
                 source.Replace("this.Value = @(@other).Value", "this = @other"), "origin"));
     }
+
+    [Fact]
+    public void DerivedReturnPreservesExactCallerOwnedComponentIdentity()
+    {
+        const string source = """
+            module (name:"derived-return",version:"1",author:"Ubytec")
+            {
+                struct Inner
+                {
+                    field t_int64 Value
+                }
+                class Outer
+                {
+                    field t_Inner Left
+                    field t_Inner Right
+                    public func SelectLeft() -> t_Inner&
+                    {
+                        return this.Left
+                    }
+                    public func SelectValue() -> t_int64&
+                    {
+                        return this.SelectLeft().Value
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Outer p = new Outer(new Inner(12), new Inner(42))
+                    t_int64& leaf = p.SelectValue()
+                    @leaf = 73
+                    return @p.Left.Value * 100 + @p.Right.Value
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        var summaries = PortableDesignationProvenance.InferModule(plan.Functions);
+        Assert.Equal(2, summaries.Count(s => s.DerivedReturns.SequenceEqual(new[] { 0 })));
+        Assert.Equal(7342L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(7342L, temporal.Results[0].Value!.Value.Bits);
+        // Restricted resolution still cannot escape without a separate
+        // explicit return-delegation policy.
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(
+            source.Replace("field t_Inner Left", "private field t_Inner Left")
+                .Replace("public func SelectLeft()", """
+                    public func init(t_int64 x, t_int64 y) -> t_Outer
+                    {
+                        return construct Outer(new Inner(@x), new Inner(@y))
+                    }
+                    public func SelectLeft()
+                    """)
+                .Replace("new Outer(new Inner(12), new Inner(42))", "new Outer(12, 42)"), "origin"));
+    }
 }

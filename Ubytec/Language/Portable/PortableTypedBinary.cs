@@ -67,7 +67,9 @@ internal static class PortableTypedBinary
              plan.Functions[plan.Entry].ArgumentCount != 0 || plan.Functions[plan.Entry].Result.IsDesignation || plan.Functions[plan.Entry].Result.IsAggregate))
             throw new InvalidDataException("Typed entry must be a scalar/void zero-argument function.");
         var assumptions = PortableTypedModuleLinker.ValidateContracts(plan);
-        _ = PortableDesignationProvenance.InferModule(plan.Functions, importAssumptions: assumptions);
+        var summaries = PortableDesignationProvenance.InferModule(plan.Functions, importAssumptions: assumptions);
+        if ((plan.Exports ?? []).Any(e => summaries[e.Function].DerivedReturns.Count != 0))
+            throw new InvalidDataException("Derived designation return is not admitted across module boundaries.");
         PortableTypedProcessTopology.Verify(plan);
     }
 

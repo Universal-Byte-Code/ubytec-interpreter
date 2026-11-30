@@ -240,5 +240,19 @@ public sealed class RuntimeEntityAuthorityTests
         e.Identity.Leave(child.Id);
         child.Bank.Close();
         Assert.Equal(EntityAccess.None, child.Bank.Access(descendant));
+
+        var returning = e.Enter();
+        returning.Bank.AdmitVerifiedPathLoans(e.Owner, [selected],
+            new PortableLoanSummary([PortableLoanAccess.None], [], [0]));
+        returning.Bank.RequireVerifiedReturn(descendant);
+        Assert.Throws<SyntaxException>(() => returning.Bank.RequireVerifiedReturn(selected));
+        Assert.Throws<SyntaxException>(() => returning.Bank.RequireVerifiedReturn(ancestor));
+        Assert.Throws<SyntaxException>(() => returning.Bank.RequireVerifiedReturn(sibling));
+        Assert.Throws<SyntaxException>(() => returning.Bank.RequireVerifiedReturn(other));
+        Assert.Equal(EntityAccess.None, returning.Bank.Access(descendant));
+        Assert.Equal(EntityAccess.Read | EntityAccess.Write, e.Owner.Access(descendant));
+        e.Identity.Leave(returning.Id);
+        returning.Bank.Close();
+        Assert.Throws<SyntaxException>(() => returning.Bank.RequireVerifiedReturn(descendant));
     }
 }
