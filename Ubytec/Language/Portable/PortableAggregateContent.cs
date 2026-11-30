@@ -355,6 +355,15 @@ internal sealed class PortableAggregateContract
 
     internal Selection Select(IReadOnlyList<Step> path) => Selection.Bind(this, path);
 
+    // Direct declaration order, independent of flattened storage offsets.
+    // The returned names are host contract evidence, not guest authority.
+    internal IReadOnlyList<(int Ordinal, NominalTypeIdentity Owner, string Name)> DirectMembers()
+    {
+        if (root.Owner is not { } owner || root.Fields is not { } fields)
+            throw Invalid("Dynamic member selection requires a nominal individual.");
+        return Array.AsReadOnly(fields.Select((f, i) => (i, owner, f.Name)).ToArray());
+    }
+
     internal IReadOnlyList<(NominalTypeIdentity Owner, string Member)> MembersAlong(IReadOnlyList<Step> path)
     {
         _ = LocateNode(path);

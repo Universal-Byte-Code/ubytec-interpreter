@@ -1061,4 +1061,84 @@ public sealed class PortableSourceNominalContractsTests
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunModule(compiled.Image,
             trustedAggregates: compiled.Nominal.Trusted));
     }
+
+    [Fact]
+    public void DynamicMemberSelectionPreservesIdentityAndRejectsInvisibleOrdinals()
+    {
+        const string source = """
+            module (name:"dynamic-members",version:"1",author:"Ubytec")
+            {
+                class Counter
+                {
+                    public field t_int64 First
+                    private field t_int64 Hidden
+                    public field t_int64 Last
+                    public func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n, 42, 99)
+                    }
+                    public func Read(t_int64 index) -> t_int64
+                    {
+                        return @member(this, @index)
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter c = new Counter(12)
+                    t_int64 i = 2
+                    t_int64& alias = member(c, @i)
+                    @alias = 73
+                    return @c.Last * 100 + c.Read(1)
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin");
+        Assert.Equal(7342L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(7342L, temporal.Results[0].Value!.Value.Bits);
+        foreach (var ordinal in new[] { "1", "3", "-1" })
+        {
+            var invalid = PortableTypedSourceContracts.CompileNominalOwned(
+                source.Replace("t_int64 i = 2", "t_int64 i = " + ordinal), "origin");
+            Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunOwnedModule(invalid.Image,
+                invalid.Nominal, invalid.Ownership));
+        }
+    }
+
+    [Fact]
+    public void DynamicCompoundMemberSelectionReturnsTheExactSelectedSubtree()
+    {
+        const string source = """
+            module (name:"dynamic-subtrees",version:"1",author:"Ubytec")
+            {
+                struct Inner
+                {
+                    field t_int64 Value
+                }
+                struct Outer
+                {
+                    field t_Inner Left
+                    field t_Inner Right
+                }
+                func Main() -> t_int64
+                {
+                    t_Outer p = new Outer(new Inner(12), new Inner(42))
+                    t_int64 i = 1
+                    t_Inner& sub = member(p, @i)
+                    (@sub).Value = 73
+                    return @p.Left.Value * 100 + @p.Right.Value
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin");
+        Assert.Equal(1273L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(1273L, temporal.Results[0].Value!.Value.Bits);
+    }
 }

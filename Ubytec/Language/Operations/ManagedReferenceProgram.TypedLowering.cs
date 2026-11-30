@@ -243,6 +243,31 @@ internal sealed partial class ManagedReferenceProgram
                 if (evaluated) Emit(Op.Evaluate);
                 return;
             }
+            if (DynamicMember(plan, node, Types(plan, pc).Infer) is { } dynamicMember)
+            {
+                // Both operands are evaluated once, in source order. The
+                // parent designation remains on the protected stack prefix.
+                Expression(node.Operands[0]);
+                Expression(node.Operands[1]);
+                int dispatch = Emit(Op.Select);
+                int fallback = Emit(Op.Trap);
+                var targets = new List<(ulong Cell, int Target)>();
+                var joins = new List<int>();
+                var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(dynamicMember.Contract.Fingerprint));
+                foreach (var member in dynamicMember.Cases)
+                {
+                    targets.Add(((ulong)member.Ordinal, code.Count));
+                    int site = Emit(member.Compound ? Op.SelectSubtree : Op.SelectElement, member.Selection, literal: type);
+                    code[site] = code[site] with { AggregateContract = dynamicMember.Contract };
+                    joins.Add(Emit(Op.Jump));
+                }
+                foreach (int join in joins) Patch(join, code.Count);
+                code[dispatch] = code[dispatch] with
+                {
+                    Selection = new RuntimeSelection(fallback, targets.AsReadOnly())
+                };
+                return;
+            }
             if (ElementSelector(plan, pc, node, Types(plan, pc).Infer) is { } selection)
             {
                 Expression(selection.Root);

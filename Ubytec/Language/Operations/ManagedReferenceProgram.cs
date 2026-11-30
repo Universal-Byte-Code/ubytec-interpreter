@@ -322,6 +322,56 @@ internal sealed partial class ManagedReferenceProgram
         catch (InvalidDataException error) { throw Invalid(error.Message); }
     }
 
+    private sealed record DynamicMemberCase(int Ordinal, int Selection, bool Compound);
+    private sealed record DynamicMemberOperation(PortableAggregateContract Contract,
+        EntityType.Designation Result, IReadOnlyList<DynamicMemberCase> Cases);
+
+    private DynamicMemberOperation? DynamicMember(Plan plan, ScalarExpressionFragment node,
+        Func<ScalarExpressionFragment, EntityType> infer)
+    {
+        if (node is not { Operator: "call", Value: "member" } || plans.ContainsKey("member"))
+            return null;
+        if (nominal is null || node.Operands.Length != 2 ||
+            infer(node.Operands[0]) is not EntityType.Designation
+                { Domain: EntityDomain.Contextual, Content: EntityType.Aggregate aggregate } ||
+            !aggregateContracts.TryGetValue(aggregate.Fingerprint, out var contract))
+            throw Invalid("MEMBER requires a contextual nominal designation and an ordinal.");
+        try { RuntimeOperandTypes.RequireIndex(infer(node.Operands[1])); }
+        catch (InvalidDataException error) { throw Invalid(error.Message); }
+        var cases = new List<DynamicMemberCase>();
+        EntityType? result = null;
+        foreach (var member in contract.DirectMembers())
+        {
+            if (!nominal.FieldVisibility.TryGetValue((member.Owner, member.Name), out var flags))
+                throw Invalid("Missing nominal member visibility.");
+            // This is only a producer-side candidate filter. Every emitted
+            // selection is independently rechecked against owned evidence.
+            bool sameOwner = plan.Name == ConstructorName(member.Owner.DeclarationId) ||
+                plan.Name.StartsWith("$method:" + member.Owner.DeclarationId.ToString("N") + ":", StringComparison.Ordinal);
+            if (PortableNominalVisibility.RequiresOwnedAdmission(flags) && !sameOwner) continue;
+            var path = new PortableAggregateContract.Step[] { new PortableAggregateContract.Step.Field(member.Name) };
+            var selected = contract.Select(path);
+            EntityType content;
+            if (selected.Contract is { } child)
+            {
+                aggregateContracts.TryAdd(child.Fingerprint, child);
+                content = new EntityType.Aggregate(child.Fingerprint);
+                cases.Add(new(member.Ordinal, contract.SubtreeOrdinal(path), true));
+            }
+            else
+            {
+                content = EntityType.Of(contract.LeafType(selected.Offset));
+                cases.Add(new(member.Ordinal, selected.Offset, false));
+            }
+            if (result is not null && result != content)
+                throw Invalid("Dynamic MEMBER alternatives must have the same exact content type.");
+            result = content;
+        }
+        if (result is null)
+            throw Invalid("No visible nominal member alternatives.");
+        return new(contract, new EntityType.Designation(result), cases.AsReadOnly());
+    }
+
     private Plan? InstanceMethod(ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
     {
         if (node.Operator != "method-call") return null;
@@ -370,6 +420,7 @@ internal sealed partial class ManagedReferenceProgram
         special: (node, infer) => node.Operator == "this" ? InstanceReceiver(plan)
             : node.Operator == "lend" || nominal is not null && node.Operator == "authority-apply"
                 ? LoanSubject(node, infer)
+            : DynamicMember(plan, node, infer) is { } dynamicMember ? dynamicMember.Result
             : InstanceMethod(node, infer) is { } method
             ? method.Runtime.Result ?? throw Invalid("Void instance method cannot be used as a value.")
             : ElementSelector(plan, pc, node, infer) is { } selection
