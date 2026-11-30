@@ -357,7 +357,14 @@ internal static class PortableTypedReference
         private sealed record Loaded(PortableTypedResidence Residence, byte[] Image,
             IReadOnlyList<string> Dependencies);
         private readonly object gate = new();
-        private readonly PortableRuntimeIdentity identity = new();
+        private readonly PortableRuntimeIdentity identity;
+        private readonly PortableTemporalCoordinator? temporal;
+        private readonly int owner = Environment.CurrentManagedThreadId;
+        internal Session(bool temporalExecution = false)
+        {
+            temporal = temporalExecution ? new PortableTemporalCoordinator(maxEvents: 4_000_000, maxContexts: 4096) : null;
+            identity = temporal?.Identity ?? new PortableRuntimeIdentity();
+        }
         private readonly Dictionary<string, Loaded> modules = new(StringComparer.Ordinal);
         private bool disposed, running;
         private long totalBytes;
@@ -424,24 +431,8 @@ internal static class PortableTypedReference
                 running = true;
                 try
                 {
-                    var selected = new Dictionary<string, Loaded>(StringComparer.Ordinal);
-                    var pending = new Stack<string>();
-                    pending.Push(entryModule);
-                    while (pending.TryPop(out var name))
-                    {
-                        if (selected.ContainsKey(name)) continue;
-                        if (!modules.TryGetValue(name, out var loaded))
-                            throw new InvalidDataException($"Missing typed residence '{name}'.");
-                        selected.Add(name, loaded);
-                        foreach (string dependency in loaded.Dependencies)
-                            pending.Push(dependency);
-                    }
-                    // Revalidate the exact current closure and all loan
-                    // contracts before opening the execution context.
-                    var linked = PortableTypedModuleLinker.Link(selected.Select(x =>
-                        new PortableLinkInput(x.Key, x.Value.Image)), entryModule);
-                    var residences = selected.ToDictionary(x => x.Key, x => x.Value.Residence,
-                        StringComparer.Ordinal);
+                    if (temporal is not null) throw new InvalidOperationException("Use RunTemporal for a temporal session.");
+                    var (linked, residences) = LinkClosure(entryModule);
                     return RunCore(linked.Plan.Functions, linked.Plan.Entry, fuel, maxDepth, maxStack,
                         linked, identity, residences);
                 }
@@ -449,8 +440,52 @@ internal static class PortableTypedReference
             }
         }
 
+        internal RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunTemporal(string entryModule,
+            int contexts = 1, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false)
+        {
+            lock (gate)
+            {
+                RequireIdle();
+                if (temporal is null) throw new InvalidOperationException("Session was not created for temporal execution.");
+                PortableTypedModuleLinker.RequireName(entryModule);
+                running = true;
+                try
+                {
+                    var (linked, residences) = LinkClosure(entryModule);
+                    return PortableTypedTemporal.RunLinked(temporal, linked, contexts, fuel, maxDepth, maxStack, parallel, residences);
+                }
+                finally { running = false; }
+            }
+        }
+
+        private (PortableTypedLinkResult Link, IReadOnlyDictionary<string, PortableTypedResidence> Residences)
+            LinkClosure(string entryModule)
+        {
+        var selected = new Dictionary<string, Loaded>(StringComparer.Ordinal);
+        var pending = new Stack<string>();
+        pending.Push(entryModule);
+        while (pending.TryPop(out var name))
+        {
+            if (selected.ContainsKey(name)) continue;
+            if (!modules.TryGetValue(name, out var loaded))
+                throw new InvalidDataException($"Missing typed residence '{name}'.");
+            selected.Add(name, loaded);
+            foreach (string dependency in loaded.Dependencies)
+                pending.Push(dependency);
+        }
+        // Revalidate the exact current closure and all loan
+        // contracts before opening the execution context.
+        var linked = PortableTypedModuleLinker.Link(selected.Select(x =>
+            new PortableLinkInput(x.Key, x.Value.Image)), entryModule);
+        var residences = selected.ToDictionary(x => x.Key, x => x.Value.Residence,
+            StringComparer.Ordinal);
+            return (linked, residences);
+        }
+
         private void RequireIdle()
         {
+            if (temporal is not null && Environment.CurrentManagedThreadId != owner)
+                throw new InvalidOperationException("Temporal session requires its coordinator owner thread.");
             if (disposed) throw new ObjectDisposedException(nameof(Session));
             if (running) throw new InvalidOperationException("Typed session is executing.");
         }
@@ -466,6 +501,7 @@ internal static class PortableTypedReference
                 modules.Clear();
                 totalBytes = 0;
                 disposed = true;
+                temporal?.Dispose();
             }
         }
     }

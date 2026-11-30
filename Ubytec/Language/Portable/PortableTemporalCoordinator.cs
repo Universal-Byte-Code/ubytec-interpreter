@@ -252,6 +252,22 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         return Create(0, clock, timer);
     }
 
+    // Host-only admission of a subsequent typed batch, at quiescence.
+    // Keep one identity domain and publication ledger across batches.
+    internal void RequireTypedBatchCapacity(int contexts, int events)
+    {
+        RequireBoundary();
+        if (_live.Count != 0 || contexts <= 0 || contexts > _maxContexts - _contexts.Count)
+            throw new InvalidOperationException("Typed batch requires an idle coordinator with available context capacity.");
+        Publication.RequireCapacity(events);
+    }
+
+    internal PortableRuntimeContextId CreateTypedBatchContext()
+    {
+        RequireBoundary();
+        return Create(0, false, false);
+    }
+
     private void Terminate(ulong ordinal, bool cancelled, PortableRuntimeEventId[]? dependencies = null, ulong retainedSource = 0,
         PortableEventVisibility visibility = PortableEventVisibility.Public)
     {

@@ -99,6 +99,61 @@ public sealed class PortableTypedModuleLinkTests
     }
 
     [Fact]
+    public void TemporalResidentDispatchPreservesLocalIndicesAcrossParallelContexts()
+    {
+        var c = Consumer(PortableLoanAccess.Read | PortableLoanAccess.Write);
+        var p = Provider();
+        var result = PortableTypedTemporal.RunModules([p, c], "consumer", contexts: 2, parallel: true);
+        using var trace = result.Snapshot;
+        Assert.All(result.Results, item =>
+        {
+            Assert.Null(item.Fault);
+            Assert.Equal(73L, item.Value!.Value.Bits);
+            Assert.Equal(2, item.Residences.Count);
+            var entries = item.Activations.Where(a => a.Kind == PortableLifecycleKind.Enter).ToArray();
+            Assert.Equal(new uint[] { 0, 1 }, entries.Select(a => a.FunctionIndex));
+            Assert.NotEqual(entries[0].Instance, entries[1].Instance);
+            Assert.Equal(entries[0].Activation.Context, entries[1].Activation.Context);
+        });
+        Assert.NotEqual(result.Results[0].Activations[0].Activation.Context,
+            result.Results[1].Activations[0].Activation.Context);
+        var serial = PortableTypedTemporal.RunModules([c, p], "consumer", contexts: 2);
+        using var serialTrace = serial.Snapshot;
+        Assert.Equal(trace.Trace.ToArray(), serialTrace.Trace.ToArray());
+    }
+
+    [Fact]
+    public void PersistentTemporalSessionKeepsLedgerAndResidenceIdentityAcrossBatches()
+    {
+        using var session = new PortableTypedReference.Session(temporalExecution: true);
+        var c = Consumer(PortableLoanAccess.Read | PortableLoanAccess.Write);
+        var p = Provider();
+        var consumer = session.Load(c.Module, c.Image);
+        var provider = session.Load(p.Module, p.Image);
+        var first = session.RunTemporal("consumer");
+        using var firstTrace = first.Snapshot;
+        Assert.Null(first.Results[0].Fault);
+        var second = session.RunTemporal("consumer", contexts: 2, parallel: true);
+        using var secondTrace = second.Snapshot;
+        Assert.All(second.Results, item => Assert.Equal(73L, item.Value!.Value.Bits));
+        Assert.True(secondTrace.Round > firstTrace.Round);
+        Assert.Equal(first.Events.ToArray(), second.Events.Take(first.Events.Count).ToArray());
+        Assert.Equal(consumer.Instance, second.Results[0].Activations[0].Instance);
+        Assert.NotEqual(first.Results[0].Activations[0].Activation.Context,
+            second.Results[0].Activations[0].Activation.Context);
+        session.Unload(provider);
+        Assert.Throws<InvalidDataException>(() => session.RunTemporal("consumer"));
+        var replacement = session.Load(p.Module, p.Image);
+        var third = session.RunTemporal("consumer");
+        using var thirdTrace = third.Snapshot;
+        Assert.Equal(73L, third.Results[0].Value!.Value.Bits);
+        Assert.True(replacement.Instance.Ordinal > provider.Instance.Ordinal);
+        Assert.Contains(third.Results[0].Activations, a => a.Instance == replacement.Instance);
+        Assert.DoesNotContain(third.Results[0].Activations, a => a.Instance == provider.Instance);
+        Assert.True(thirdTrace.Round > secondTrace.Round);
+    }
+
+    [Fact]
     public void PersistentSessionPreservesResidenceButNotContextAndRebindsAfterReload()
     {
         using var session = new PortableTypedReference.Session();

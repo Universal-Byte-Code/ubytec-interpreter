@@ -8,7 +8,11 @@ using Update = Ubytec.Language.Operations.EntityBindingStorage<Ubytec.Language.P
 
 namespace Ubytec.Language.Portable;
 
-internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exception? Fault);
+internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exception? Fault)
+{
+    internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
+    internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
+}
 
 /// <summary>Closed typed plan adapter over the common temporal execution
 /// kernel. Preparation uses private stacks and binding overlays. Calls,
@@ -30,24 +34,147 @@ internal static class PortableTypedTemporal
             new(PortableTypedBinary.NoEntry, functions)));
         var admitted = plan.Functions;
         var roots = entries.ToArray();
+        var eventBound = EventBound(roots.Length, fuel, maxDepth);
+        using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length);
+        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel);
+    }
+
+    internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunModules(
+        IEnumerable<PortableLinkInput> modules, string entryModule, int contexts = 1,
+        int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false)
+    {
+        var linked = PortableTypedModuleLinker.Link(modules, entryModule);
+        int bound = EventBound(contexts, fuel, maxDepth);
+        using var coordinator = new PortableTemporalCoordinator(maxEvents: bound, maxContexts: contexts);
+        return RunLinked(coordinator, linked, contexts, fuel, maxDepth, maxStack, parallel);
+    }
+
+    internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunLinked(
+        PortableTemporalCoordinator coordinator, PortableTypedLinkResult linked, int contexts,
+        int fuel, int maxDepth, int maxStack, bool parallel,
+        IReadOnlyDictionary<string, PortableTypedResidence>? persistent = null) =>
+        RunAdmitted(coordinator, linked.Plan.Functions, Enumerable.Repeat(linked.Plan.Entry,
+            CheckContexts(contexts)).ToArray(), fuel, maxDepth, maxStack, parallel, linked, persistent);
+
+    private static int CheckContexts(int contexts) => contexts is >= 1 and <= 128
+        ? contexts : throw new InvalidDataException("Typed temporal context limit.");
+
+    private static int EventBound(int contexts, int fuel, int maxDepth)
+    {
+        CheckContexts(contexts);
+        if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128)
+            throw new InvalidDataException("Invalid typed temporal execution extent.");
+        long bound = (long)contexts * (fuel + (long)maxDepth * 130 + 8);
+        if (bound > 4_000_000) throw new InvalidDataException("Typed temporal event budget.");
+        return (int)bound;
+    }
+
+    private sealed record Site(PortableTypedLocalFunction Address, PortableTypedFunction Function,
+        PortableTypedLexicalTopology Topology);
+
+    private sealed class Dispatch
+    {
+        internal readonly IReadOnlyList<PortableTypedBoundModule> Modules;
+        internal readonly Site[] Sites;
+        internal readonly IReadOnlyList<PortableTypedResidence> Residences;
+
+        internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
+            PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent)
+        {
+            Modules = linked?.Modules ?? [new(new("", "",
+                Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
+                new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
+                    new Dictionary<int, PortableTypedLocalFunction>()))];
+            Sites = new Site[functions.Count];
+            for (int m = 0; m < Modules.Count; m++)
+            {
+                var module = Modules[m];
+                if (module.Functions.Count == 0 || module.Functions.Count != module.Map.Functions.Count)
+                    throw new InvalidDataException("Invalid typed temporal residence extent.");
+                for (int f = 0; f < module.Functions.Count; f++)
+                {
+                    int index = module.Map.Functions[f];
+                    if ((uint)index >= (uint)Sites.Length || Sites[index] is not null)
+                        throw new InvalidDataException("Invalid typed temporal residence partition.");
+                    var local = module.Functions[f];
+                    var projected = functions[index];
+                    if (local.ArgumentCount != projected.ArgumentCount || local.Result != projected.Result ||
+                        !local.Bindings.SequenceEqual(projected.Bindings) || !Equals(local.Lexical, projected.Lexical) ||
+                        local.Code.Count != projected.Code.Count)
+                        throw new InvalidDataException("Typed temporal resident declaration differs from projection.");
+                    for (int pc = 0; pc < local.Code.Count; pc++)
+                    {
+                        var ins = local.Code[pc];
+                        var expected = ins.Operation == PortableTypedOperation.Call
+                            ? ins with { Argument = Resolve(m, ins.Argument) } : ins;
+                        if (expected != projected.Code[pc])
+                            throw new InvalidDataException("Typed temporal resident instruction differs from projection.");
+                    }
+                    Sites[index] = new(new(m, f), local, new(local));
+                }
+            }
+            if (Sites.Any(s => s is null)) throw new InvalidDataException("Incomplete typed temporal partition.");
+            var residences = new List<PortableTypedResidence>();
+            foreach (var module in Modules)
+            {
+                if (persistent is not null)
+                {
+                    if (!persistent.TryGetValue(module.Map.Module, out var residence) ||
+                        residence.SourceDigest != module.Map.SourceDigest ||
+                        residence.Instance.Session != coordinator.Session)
+                        throw new InvalidDataException("Typed temporal residence mismatch.");
+                    coordinator.Identity.RequireManagedSource(residence.Instance);
+                    residences.Add(residence);
+                }
+                else
+                {
+                    var id = coordinator.Identity.RegisterManagedSource(
+                        module.Functions.Select(f => (uint)f.Bindings.Count).ToArray(),
+                        module.Functions.Select(f => f.Code.Count).ToArray());
+                    residences.Add(new(module.Map.Module, module.Map.SourceDigest, id));
+                }
+            }
+            Residences = Array.AsReadOnly(residences.ToArray());
+        }
+
+        internal int Resolve(int module, int operand)
+        {
+            var local = Modules[module];
+            if ((uint)operand >= (uint)local.Functions.Count)
+                throw new InvalidDataException("Invalid typed temporal call operand.");
+            var target = local.Imports.TryGetValue(operand, out var imported) ? imported : new(module, operand);
+            if ((uint)target.Module >= (uint)Modules.Count ||
+                (uint)target.Function >= (uint)Modules[target.Module].Functions.Count ||
+                Modules[target.Module].Imports.ContainsKey(target.Function))
+                throw new InvalidDataException("Invalid typed temporal call target.");
+            return Modules[target.Module].Map.Functions[target.Function];
+        }
+    }
+
+    private static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunAdmitted(
+        PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> admitted, int[] roots,
+        int fuel, int maxDepth, int maxStack, bool parallel, PortableTypedLinkResult? linked = null,
+        IReadOnlyDictionary<string, PortableTypedResidence>? persistent = null)
+    {
+        coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth));
         foreach (int root in roots)
             if ((uint)root >= (uint)admitted.Count || admitted[root].ArgumentCount != 0 ||
                 admitted[root].Result.IsDesignation)
                 throw new InvalidDataException("Invalid typed temporal root.");
         var summaries = PortableDesignationProvenance.InferModule(admitted, maxStack);
-        var topology = admitted.Select(f => new PortableTypedLexicalTopology(f)).ToArray();
-        // Fuel is per context; reserve room for fault cleanup. Cap the batch
-        // to avoid an unbounded host trace even with many admitted contexts.
-        long eventBound = (long)roots.Length * (fuel + (long)maxDepth * 130 + 8);
-        if (eventBound > 4_000_000) throw new InvalidDataException("Typed temporal event budget.");
-        using var coordinator = new PortableTemporalCoordinator(maxEvents: (int)eventBound, maxContexts: roots.Length);
-        var loaded = coordinator.Identity.RegisterManagedSource(admitted.Select(f => (uint)f.Bindings.Count).ToArray(),
-            admitted.Select(f => f.Code.Count).ToArray());
+        var dispatch = new Dispatch(coordinator, admitted, linked, persistent);
         return RuntimeExecutionSession.Run<int, Context, RuntimePreparedTurn<int, Operand, Update, Boundary>, PortableTypedTemporalResult>(
-            coordinator, loaded, roots,
-            (id, root) => new Context(coordinator, loaded, admitted, topology, summaries, id, root, fuel, maxDepth, maxStack),
+            coordinator, dispatch.Residences[0].Instance, roots,
+            (id, root) => new Context(coordinator, dispatch, summaries, id, root, fuel, maxDepth, maxStack),
             state => state.Prepare(), (key, state, proposal) => state.Commit(key, proposal),
-            state => state.Result(), parallel);
+            state => state.Result(), parallel,
+            retireResidences: () =>
+            {
+                if (persistent is null)
+                    foreach (var residence in dispatch.Residences.Reverse())
+                        coordinator.Identity.Unload(residence.Instance);
+            },
+            admitContext: coordinator.CreateTypedBatchContext);
     }
 
     private sealed class Frame(int function, IReadOnlyList<Operand> arguments) : RuntimeFrame<int, Operand>(function, arguments)
@@ -59,8 +186,7 @@ internal static class PortableTypedTemporal
 
     private sealed record Boundary(Exception? Error = null, int? Reentry = null);
 
-    private sealed class Context(PortableTemporalCoordinator coordinator, PortableLoadedInstanceId loaded,
-        IReadOnlyList<PortableTypedFunction> functions, PortableTypedLexicalTopology[] topology,
+    private sealed class Context(PortableTemporalCoordinator coordinator, Dispatch dispatch,
         IReadOnlyList<PortableLoanSummary> summaries, PortableRuntimeContextId context,
         int root, int initialFuel, int maxDepth, int maxStack)
     {
@@ -73,9 +199,14 @@ internal static class PortableTypedTemporal
                 value => EntityType.Of(value.Type));
         private int fuel = initialFuel;
         private Exception? fault;
+        private readonly List<PortableLifecycleEvent> activations = [];
 
         internal PortableTypedTemporalResult Result() =>
-            new((execution.TakeCompletedResult() as Operand.Value)?.Content, fault);
+            new((execution.TakeCompletedResult() as Operand.Value)?.Content, fault)
+            {
+                Residences = dispatch.Residences,
+                Activations = Array.AsReadOnly(activations.ToArray())
+            };
 
         private static RuntimePreparedTurn<int, Operand, Update, Boundary> Proposal(
             RuntimeTurnDecision decision, int? pc = null, RuntimePreparedFrame<Operand>? workspace = null,
@@ -86,13 +217,13 @@ internal static class PortableTypedTemporal
         internal RuntimePreparedTurn<int, Operand, Update, Boundary> Prepare()
         {
             var decision = execution.PlanTurn<int>(f => f,
-                f => new(topology[f.Plan].Path(f.Pc), Reenter: f.Reentry));
+                f => new(dispatch.Sites[f.Plan].Topology.Path(f.Pc), Reenter: f.Reentry));
             if (decision.Kind != RuntimeTurnKind.Execute || fuel <= 0)
                 return Proposal(decision, result: decision.Kind == RuntimeTurnKind.Return ? frames.Peek().Returned : null);
             var frame = frames.Peek();
             try
             {
-                var function = functions[frame.Plan];
+                var function = dispatch.Sites[frame.Plan].Function;
                 var workspace = frame.OpenWorkspace();
                 var stack = workspace.Stack;
                 var bindings = Storage.PrepareUpdate();
@@ -159,10 +290,12 @@ internal static class PortableTypedTemporal
                         {
                             if (frames.Count >= maxDepth)
                                 throw new InvalidDataException("Typed temporal activation depth limit.");
-                            var call = RuntimeCall<int, Operand>.FromStack(ins.Argument, stack, functions[ins.Argument].ArgumentCount);
+                            int destination = dispatch.Resolve(dispatch.Sites[frame.Plan].Address.Module, ins.Argument);
+                            var call = RuntimeCall<int, Operand>.FromStack(destination, stack,
+                                dispatch.Sites[destination].Function.ArgumentCount);
                             return Proposal(new(RuntimeTurnKind.Call), pc: next,
                                 workspace: workspace.Seal(next), bindings: bindings, invocation: call,
-                                reentry: topology[frame.Plan].Reentry(frame.Pc, next));
+                                reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next));
                         }
                         case PortableTypedOperation.BranchFalse:
                             if (RuntimeCellOperand.Bits(Pop()) == 0) next = ins.Argument;
@@ -187,7 +320,7 @@ internal static class PortableTypedTemporal
 
                 if (stack.Count > maxStack) throw new InvalidDataException("Typed temporal stack limit.");
                 return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
-                    reentry: topology[frame.Plan].Reentry(frame.Pc, next));
+                    reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next));
             }
             catch (Exception error) when (error is SyntaxException or InvalidDataException)
             {
@@ -225,6 +358,10 @@ internal static class PortableTypedTemporal
                     (frame, aborted) =>
                     {
                         coordinator.LeaveSource(key, frame.Live, aborted);
+                        var address = dispatch.Sites[frame.Plan].Address;
+                        activations.Add(new(coordinator.Events[^1].Id, frame.Live,
+                            dispatch.Residences[address.Module].Instance, (uint)address.Function,
+                            aborted ? PortableLifecycleKind.Abort : PortableLifecycleKind.Leave));
                         frame.Authority.Close();
                     },
                     () => coordinator.RecordSourceFault(key),
@@ -244,17 +381,21 @@ internal static class PortableTypedTemporal
 
         private Frame Enter(PortableTurnKey key, RuntimeCall<int, Operand> call)
         {
+            var address = dispatch.Sites[call.Target].Address;
+            var instance = dispatch.Residences[address.Module].Instance;
             var frame = new Frame(call.Target, call.Arguments)
             {
-                Activation = coordinator.EnterSource(key, loaded, checked((uint)call.Target))
+                Activation = coordinator.EnterSource(key, instance, checked((uint)address.Function))
             };
+            activations.Add(new(coordinator.Events[^1].Id, frame.Live, instance, (uint)address.Function,
+                PortableLifecycleKind.Enter));
             frame.Authority = new RuntimeEntityAuthority(coordinator.Identity, frame.Live, live.Contains);
             return frame;
         }
 
         private void Scope(PortableTurnKey key, Frame frame, RuntimeScopeStep step)
         {
-            var function = functions[frame.Plan];
+            var function = dispatch.Sites[frame.Plan].Function;
             frame.ScopeStack.Commit(step,
                 _ => coordinator.EnterScope(key, frame.Live),
                 (region, instance) =>
@@ -276,7 +417,7 @@ internal static class PortableTypedTemporal
                 {
                     for (int i = 0; i < function.Bindings.Count; i++)
                     {
-                        if (topology[frame.Plan].Owner(i) != region) continue;
+                        if (dispatch.Sites[frame.Plan].Topology.Owner(i) != region) continue;
                         var type = function.Bindings[i];
                         bool readOnly = (type.Modifiers & (TypeModifiers.ReadOnly | TypeModifiers.Const)) != 0;
                         Id id = coordinator.Identity.ResolveScopedBindingIdentity(instance, (uint)i);
