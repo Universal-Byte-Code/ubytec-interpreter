@@ -112,8 +112,14 @@ internal sealed class EntityExpressionTypes(
                 _ = EntityOperandContract.Compare(
                     left is EntityType.Designation ? EntityOperandKind.Designation : EntityOperandKind.Value,
                     right is EntityType.Designation ? EntityOperandKind.Designation : EntityOperandKind.Value);
+                if (left is EntityType.Designation && right is EntityType.Designation)
+                {
+                    try { RuntimeOperandTypes.RequireIdentityComparable(left, right); }
+                    catch (InvalidDataException error) { throw Invalid(error.Message); }
+                }
                 // Unlike assignment, identity equality does not require matching
-                // target types. Ordinary equality must have compatible operands.
+                // target types, but requires the same individuation domain.
+                // Ordinary equality must have compatible operands.
                 if (left is EntityType.Ordinary l && right is EntityType.Ordinary r &&
                     l != r && canAssignOrdinary?.Invoke(l, r) != true &&
                     canAssignOrdinary?.Invoke(r, l) != true)

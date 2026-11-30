@@ -9,7 +9,18 @@ namespace Ubytec.Language.Operations;
 /// </summary>
 internal static class RuntimeOperandTypes
 {
-    internal static EntityType Designate(EntityType content) => new EntityType.Designation(content);
+    internal static EntityType Designate(EntityType content, EntityDomain? domain = null) =>
+        new EntityType.Designation(content, domain);
+
+    // Within a context, identity comparison is meaningful only in the same
+    // resolution domain. Content types need not coincide. At a context
+    // boundary the domain binder must first be instantiated compatibly.
+    internal static void RequireIdentityComparable(EntityType first, EntityType second)
+    {
+        if (first is not EntityType.Designation left || second is not EntityType.Designation right ||
+            left.Domain != right.Domain)
+            throw new InvalidDataException("Identity comparison requires a common designation domain.");
+    }
 
     internal static EntityType Evaluate(EntityType operand) =>
         operand is EntityType.Designation designation ? designation.Content

@@ -184,7 +184,9 @@ internal static class PortableTypedFlow
                     stack.Add(EntityType.Of(PrimitiveType.Bool));
                     break;
                 case PortableTypedOperation.Send:
-                    RuntimeOperandTypes.RequireAssignable(EntityType.Of(PrimitiveType.UInt64), Pop());
+                    // The current wire pipe establishes no resolution medium.
+                    EntityDomainTransfer.RequireCompatible(EntityType.Of(PrimitiveType.UInt64), Pop(),
+                        EntityDomainEnvironment.Empty, EntityDomainEnvironment.Empty);
                     break;
                 case PortableTypedOperation.Receive:
                     stack.Add(EntityType.Of(PrimitiveType.UInt64));
@@ -239,8 +241,7 @@ internal static class PortableTypedFlow
                     continue;
                 case PortableTypedOperation.IdentityEqual:
                 case PortableTypedOperation.IdentityNotEqual:
-                    if (Pop() is not EntityType.Designation || Pop() is not EntityType.Designation)
-                        throw new InvalidDataException("Identity comparison requires two designations.");
+                    RuntimeOperandTypes.RequireIdentityComparable(Pop(), Pop());
                     stack.Add(EntityType.Of(PrimitiveType.Bool));
                     break;
                 case PortableTypedOperation.Call:
