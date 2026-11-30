@@ -66,6 +66,22 @@ internal abstract record EntityType
         }
     }
 
+    // An exact admitted aggregate content contract, not a declaration ID,
+    // a storage address, or a dynamic individual. Nominal identity and shape
+    // are both committed by the fingerprint.
+    internal sealed record Aggregate : EntityType
+    {
+        internal string Fingerprint { get; }
+
+        internal Aggregate(string fingerprint)
+        {
+            if (fingerprint is null || fingerprint.Length != 64 ||
+                fingerprint.Any(c => !(c is >= '0' and <= '9' or >= 'A' and <= 'F')))
+                throw new InvalidDataException("Invalid aggregate type fingerprint.");
+            Fingerprint = fingerprint;
+        }
+    }
+
     internal sealed record Designation : EntityType
     {
         internal EntityType Content { get; }

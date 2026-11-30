@@ -11,9 +11,6 @@ public sealed record PortableAggregateEffectData(ulong Location, string Contract
     PrimitiveType? Primitive, ulong BeforeVersion, ulong AfterVersion, ulong? Before, ulong? After,
     string? InitialContent = null);
 
-internal sealed record PortableAggregateDesignation(Guid Medium, PortableSharedLocationId Location,
-    EntityDomain.CommonMedium Domain, string Contract);
-
 internal enum PortableAggregateOperation { Read, Write, Retire }
 
 /// <summary>Immutable proposal for the trusted managed aggregate adapter.

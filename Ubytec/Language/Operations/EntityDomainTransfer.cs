@@ -53,7 +53,7 @@ internal static class EntityDomainTransfer
         }
         // Every exposed designation layer must have a compatible domain.
         // Invariant ordinary payload types: no implicit numeric conversion.
-        if (expected is not EntityType.Ordinary || actual is not EntityType.Ordinary || expected != actual)
+        if (expected is not (EntityType.Ordinary or EntityType.Aggregate) || expected != actual)
             throw new InvalidDataException("Incompatible communication payload types.");
     }
 }

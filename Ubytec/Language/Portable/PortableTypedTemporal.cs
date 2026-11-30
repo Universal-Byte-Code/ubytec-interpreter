@@ -313,7 +313,7 @@ internal static class PortableTypedTemporal
 
         private PortableSharedLocationId ResolveMedium(PortableMediumDesignation designation)
         {
-            if (designation.Location.Session != coordinator.Session ||
+            if (!designation.IsScalar || designation.Location.Session != coordinator.Session ||
                 !dynamicDesignations.Contains(designation) &&
                 !sharedSlots.Values.Any(s => s.Location == designation.Location &&
                     s.Medium == designation.Medium && s.DomainBinder == designation.Domain.Binder && s.Primitive == designation.Primitive))
@@ -324,7 +324,7 @@ internal static class PortableTypedTemporal
         private EntityType.Designation DescribeMedium(PortableMediumDesignation designation)
         {
             _ = ResolveMedium(designation);
-            return new(EntityType.Of(designation.Primitive), designation.Domain);
+            return designation.DescribeType();
         }
 
         private int fuel = initialFuel;
