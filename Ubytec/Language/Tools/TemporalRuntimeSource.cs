@@ -9,11 +9,15 @@ public static class TemporalRuntimeSource
         string[] names = File.ReadAllLines(Path.Combine(directory, "sources.txt"))
             .Select(line => line.Trim()).Where(line => line.Length != 0).ToArray();
         var declared = new HashSet<string>(StringComparer.Ordinal);
-        foreach (string name in names)
+        var libraries = new HashSet<string>(StringComparer.Ordinal);
+        const string prefix = "library:";
+        foreach (string entry in names)
         {
-            if (name.Contains('/') || name.Contains('\\') || !name.EndsWith(".ubc", StringComparison.Ordinal)
-                || !declared.Add(name))
-                throw new InvalidDataException($"Invalid or duplicate temporal source: {name}");
+            bool library = entry.StartsWith(prefix, StringComparison.Ordinal);
+            string name = library ? entry[prefix.Length..] : entry;
+            if (name.Contains('/') || name.Contains('\\') || name.Contains(':') || !name.EndsWith(".ubc", StringComparison.Ordinal)
+                || !(library ? libraries : declared).Add(name))
+                throw new InvalidDataException($"Invalid or duplicate temporal source: {entry}");
         }
         var actual = Directory.EnumerateFiles(directory, "*.ubc")
             .Select(path => Path.GetFileName(path)).ToHashSet(StringComparer.Ordinal);
@@ -21,9 +25,13 @@ public static class TemporalRuntimeSource
             throw new InvalidDataException("Temporal source manifest must cover exactly the UBC source files.");
 
         var source = new System.Text.StringBuilder("module (name:\"temporal_runtime\",version:\"0.1\",author:\"Ubytec\")\n{\n");
-        foreach (string name in names)
+        foreach (string entry in names)
         {
-            string[] lines = File.ReadAllText(Path.Combine(directory, name))
+            bool library = entry.StartsWith(prefix, StringComparison.Ordinal);
+            string name = library ? entry[prefix.Length..] : entry;
+            string path = library ? Path.Combine(directory, "..", "libraries", name) : Path.Combine(directory, name);
+            if (!File.Exists(path)) throw new InvalidDataException($"Missing temporal source: {entry}");
+            string[] lines = File.ReadAllText(path)
                 .ReplaceLineEndings("\n").TrimEnd().Split('\n');
             if (lines.Length < 3 || !lines[0].StartsWith("module (name:\"", StringComparison.Ordinal)
                 || lines[1] != "{" || lines[^1] != "}")

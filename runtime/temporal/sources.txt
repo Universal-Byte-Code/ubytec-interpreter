@@ -16,3 +16,4 @@ callables.ubc
 authority.ubc
 authority-descriptor.ubc
 sha256.ubc
+library:sha256.ubc

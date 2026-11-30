@@ -49,6 +49,30 @@ public sealed class TemporalRuntimeSourceTests
         Assert.Throws<InvalidDataException>(() => TemporalRuntimeSource.Compose(fixture.DirectoryPath));
     }
 
+    [Fact]
+    public void ManifestComposesExplicitSiblingLibraryWithoutAllowingTraversal()
+    {
+        string root = Directory.CreateTempSubdirectory("ubytec-library-").FullName;
+        try
+        {
+            string runtime = Path.Combine(root, "temporal");
+            string libraries = Path.Combine(root, "libraries");
+            Directory.CreateDirectory(runtime);
+            Directory.CreateDirectory(libraries);
+            File.WriteAllText(Path.Combine(runtime, "main.ubc"),
+                "module (name:\"main\",version:\"1\",author:\"Ubytec\")\n{\n    func Main() -> t_uint64 => Hash()\n}\n");
+            File.WriteAllText(Path.Combine(libraries, "hash.ubc"),
+                "module (name:\"hash\",version:\"1\",author:\"Ubytec\")\n{\n    func Hash() -> t_uint64 => 42\n}\n");
+            string manifest = Path.Combine(runtime, "sources.txt");
+            File.WriteAllText(manifest, "main.ubc\nlibrary:hash.ubc\n");
+            Assert.Contains("func Hash()", TemporalRuntimeSource.Compose(runtime));
+            SourceCompiler.CompileSemantic(TemporalRuntimeSource.Compose(runtime), processImage: false);
+            File.WriteAllText(manifest, "main.ubc\nlibrary:../hash.ubc\n");
+            Assert.Throws<InvalidDataException>(() => TemporalRuntimeSource.Compose(runtime));
+        }
+        finally { Directory.Delete(root, recursive: true); }
+    }
+
     private sealed class SourceFixture : IDisposable
     {
         public string DirectoryPath { get; } = Directory.CreateTempSubdirectory("ubytec-temporal-").FullName;
