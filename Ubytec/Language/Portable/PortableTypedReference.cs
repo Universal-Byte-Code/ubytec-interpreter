@@ -35,6 +35,7 @@ internal static class PortableTypedReference
             throw new InvalidDataException("Owned nominal library has no execution entry.");
         var bank = runtimeAuthority ?? ownership.CreateRuntimeAuthority();
         bank.RequireReceipt(ownership);
+        bank.RequirePlan(plan.Functions);
         return RunCore(plan.Functions, plan.Entry, fuel, 128, 4096, null, ownedAdmission: true,
             runtimeAuthority: bank);
     }
@@ -182,11 +183,13 @@ internal static class PortableTypedReference
         Id Target(Operand operand) => operand is Operand.Designation target ? target.Identity :
             throw new InvalidDataException("Typed reference requires designation operand.");
 
-        Operand? Invoke(PortableTypedLocalFunction address, Operand[] args, RuntimeEntityAuthority? caller, int depth)
+        Operand? Invoke(PortableTypedLocalFunction address, Operand[] args, RuntimeEntityAuthority? caller, int depth,
+            PortableNominalRuntimeAuthority.Activation? callerCapability = null, int callerPc = -1)
         {
             if (depth >= maxDepth) throw new InvalidDataException("Typed reference invocation depth exceeded.");
             Charge();
             int index = AnalysisIndex(address);
+            var capabilityFrame = runtimeAuthority?.Enter(index, callerCapability, callerPc);
             var function = modules[address.Module].Functions[address.Function];
             var lexical = topologies[address.Module][address.Function];
             var entered = identity.EnterObserved(context, residences[address.Module].Instance, checked((uint)address.Function));
@@ -425,11 +428,11 @@ internal static class PortableTypedReference
                         }
                         case PortableTypedOperation.Call:
                         {
-                            runtimeAuthority?.Require(index, pc);
+                            if (capabilityFrame is not null) runtimeAuthority!.Require(capabilityFrame, pc);
                             var destination = Resolve(address.Module, ins.Argument);
                             var arguments = new Operand[modules[destination.Module].Functions[destination.Function].ArgumentCount];
                             for (int i = arguments.Length - 1; i >= 0; i--) arguments[i] = Pop();
-                            var result = Invoke(destination, arguments, authority, depth + 1);
+                            var result = Invoke(destination, arguments, authority, depth + 1, capabilityFrame, pc);
                             if (result is not null) stack.Add(result);
                             break;
                         }
@@ -443,7 +446,7 @@ internal static class PortableTypedReference
                             next = ins.Argument; break;
                         case PortableTypedOperation.Return:
                         {
-                            runtimeAuthority?.Require(index, pc);
+                            if (capabilityFrame is not null) runtimeAuthority!.Require(capabilityFrame, pc);
                             var result = function.Result.Primitive == PrimitiveType.Void ? null :
                                 RuntimeCellOperand.CanonicalizeTyped(Pop());
                             if (result is Operand.Designation designation)
@@ -467,6 +470,7 @@ internal static class PortableTypedReference
             {
                 Transition([], cleanup: true);
                 authority.Close();
+                if (capabilityFrame is not null) runtimeAuthority!.Close(capabilityFrame);
                 activations.Add(identity.CloseObserved(activation, aborted: !completed));
             }
         }

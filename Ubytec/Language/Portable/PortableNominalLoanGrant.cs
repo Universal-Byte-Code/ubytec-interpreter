@@ -29,3 +29,8 @@ internal enum PortableNominalCapabilityKind { Loan, Exposure }
 
 internal sealed record PortableNominalCapabilityUse(int Function, int Pc,
     string Name, PortableNominalCapabilityKind Kind, EntityType Subject);
+
+// A host-selected exact CALL edge binds an already admitted destination
+// slot to the live authority of the immediate caller. No new site grant.
+internal sealed record PortableNominalCapabilityDelegation(int Caller, int Pc,
+    string ParentName, int Callee, string ChildName);

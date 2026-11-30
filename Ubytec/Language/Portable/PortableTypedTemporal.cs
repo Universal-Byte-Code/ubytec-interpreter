@@ -85,6 +85,7 @@ internal static class PortableTypedTemporal
         var plan = PortableNominalAccessVerifier.Admit(image, nominal, ownership);
         var bank = runtimeAuthority ?? ownership.CreateRuntimeAuthority();
         bank.RequireReceipt(ownership);
+        bank.RequirePlan(plan.Functions);
         if (plan.Entry == PortableTypedBinary.NoEntry)
             throw new InvalidDataException("Owned nominal library has no execution entry.");
         // Only the verified entry may be activated; arbitrary method
@@ -368,6 +369,7 @@ internal static class PortableTypedTemporal
     private sealed class Frame(int function, IReadOnlyList<Operand> arguments) : RuntimeFrame<int, Operand>(function, arguments)
     {
         internal RuntimeEntityAuthority Authority = null!;
+        internal PortableNominalRuntimeAuthority.Activation? CapabilityFrame;
         internal int? Reentry;
         internal PortableActivationId Live => Activation!.Value;
     }
@@ -920,7 +922,8 @@ internal static class PortableTypedTemporal
                 if (!cleanup && decision.Kind is RuntimeTurnKind.Call or RuntimeTurnKind.ReturnPending)
                 {
                     var current = frames.Peek();
-                    runtimeAuthority?.Require(current.Plan, current.Pc);
+                    if (current.CapabilityFrame is { } authorityFrame)
+                        runtimeAuthority!.Require(authorityFrame, current.Pc);
                 }
                 execution.CommitTurn(proposal, f => f, maxDepth,
                     () => Enter(key, new(root, [])),
@@ -1087,7 +1090,7 @@ internal static class PortableTypedTemporal
                         }
                         frame.Reentry = proposal.Metadata.Reentry;
                     },
-                    call => Enter(key, call, caller?.Live, callerPc),
+                    call => Enter(key, call, caller?.Live, callerPc, caller?.CapabilityFrame),
                     (caller, result) => { if (result is not null) caller.AppendStack(result); },
                     (caller, result) => { if (result is not null) caller.ReserveStack(1, maxStack); },
                     (frame, aborted) =>
@@ -1098,6 +1101,8 @@ internal static class PortableTypedTemporal
                             dispatch.Residences[address.Module].Instance, (uint)address.Function,
                             aborted ? PortableLifecycleKind.Abort : PortableLifecycleKind.Leave));
                         frame.Authority.Close();
+                        if (frame.CapabilityFrame is { } authorityFrame)
+                            runtimeAuthority!.Close(authorityFrame);
                     },
                     () => coordinator.RecordTypedFault(key),
                     () => coordinator.TerminateSource(key, fault is not null));
@@ -1115,13 +1120,16 @@ internal static class PortableTypedTemporal
         }
 
         private Frame Enter(PortableTurnKey key, RuntimeCall<int, Operand> call,
-            PortableActivationId? caller = null, int? callerPc = null)
+            PortableActivationId? caller = null, int? callerPc = null,
+            PortableNominalRuntimeAuthority.Activation? callerCapability = null)
         {
+            var authorityFrame = runtimeAuthority?.Enter(call.Target, callerCapability, callerPc ?? -1);
             var address = dispatch.Sites[call.Target].Address;
             var instance = dispatch.Residences[address.Module].Instance;
             var frame = new Frame(call.Target, call.Arguments)
             {
-                Activation = coordinator.EnterTyped(key, instance, checked((uint)address.Function), caller, callerPc)
+                Activation = coordinator.EnterTyped(key, instance, checked((uint)address.Function), caller, callerPc),
+                CapabilityFrame = authorityFrame
             };
             activations.Add(new(coordinator.Events[^1].Id, frame.Live, instance, (uint)address.Function,
                 PortableLifecycleKind.Enter));
