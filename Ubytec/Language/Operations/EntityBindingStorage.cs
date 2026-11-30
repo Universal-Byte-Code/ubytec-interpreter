@@ -41,6 +41,14 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
         internal bool TryGet(TIdentity id, out RuntimeBindingCell<EntityType, EntityOperand<TIdentity, TValue>> cell) =>
             update.TryGet(id, out cell);
         internal void Set(TIdentity id, EntityOperand<TIdentity, TValue> value) => update.Set(id, value);
+        internal EntityOperand<TIdentity, TValue> ReadSubtree(
+            EntityOperand<TIdentity, TValue>.SubtreeDesignation subtree,
+            Func<EntityOperand<TIdentity, TValue>.SubtreeDesignation, EntityAccess> access) =>
+            owner.ReadSubtree(subtree, access, this);
+        internal EntityOperand<TIdentity, TValue> WriteSubtree(
+            EntityOperand<TIdentity, TValue>.SubtreeDesignation subtree, EntityOperand<TIdentity, TValue> value,
+            Func<EntityOperand<TIdentity, TValue>.SubtreeDesignation, EntityAccess> access) =>
+            owner.WriteSubtree(subtree, value, access, this);
         internal void Validate(EntityBindingStorage<TIdentity, TValue> target) => update.Validate(target.cells);
         internal void Commit(EntityBindingStorage<TIdentity, TValue> target) => update.Commit(target.cells);
     }
@@ -127,6 +135,7 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
             EntityOperand<TIdentity, TValue>.AggregateValue aggregate => new EntityType.Aggregate(aggregate.Content.Fingerprint),
             EntityOperand<TIdentity, TValue>.Designation designation => new EntityType.Designation(Get(designation.Identity, update).Content),
             EntityOperand<TIdentity, TValue>.ElementDesignation element => DescribeElement(element, update),
+            EntityOperand<TIdentity, TValue>.SubtreeDesignation subtree => DescribeSubtree(subtree, update),
             EntityOperand<TIdentity, TValue>.MediumElementDesignation element => DescribeMediumElement(element),
             EntityOperand<TIdentity, TValue>.MediumDesignation designation =>
                 (describeMedium ?? throw Invalid("No common-medium resolver admitted."))(designation.Identity),
@@ -143,6 +152,46 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
         if (parent.Content != new EntityType.Aggregate(element.Contract.Fingerprint))
             throw Invalid("Component medium parent contract mismatch.");
         return new(EntityType.Of(element.Contract.LeafType(element.Leaf)), parent.Domain);
+    }
+
+    private EntityType.Designation DescribeSubtree(EntityOperand<TIdentity, TValue>.SubtreeDesignation subtree, PreparedUpdate? update)
+    {
+        if (Get(subtree.Parent, update).Content != new EntityType.Aggregate(subtree.Selection.ParentFingerprint))
+            throw Invalid("Subtree parent contract mismatch.");
+        return new(new EntityType.Aggregate(subtree.Selection.Contract!.Fingerprint));
+    }
+
+    // Only the admitted operand adapter supplies the access callback. It
+    // receives the selected operand, not permission to read the parent.
+    internal EntityOperand<TIdentity, TValue> ReadSubtree(
+        EntityOperand<TIdentity, TValue>.SubtreeDesignation subtree,
+        Func<EntityOperand<TIdentity, TValue>.SubtreeDesignation, EntityAccess> access,
+        PreparedUpdate? update = null)
+    {
+        _ = DescribeSubtree(subtree, update);
+        var parent = Read(subtree.Parent, _ => access(subtree), update);
+        if (parent is not EntityOperand<TIdentity, TValue>.AggregateValue aggregate ||
+            aggregate.Content.Fingerprint != subtree.Selection.ParentFingerprint)
+            throw Invalid("Subtree parent content mismatch.");
+        return new EntityOperand<TIdentity, TValue>.AggregateValue(aggregate.Content.Read(subtree.Selection));
+    }
+
+    internal EntityOperand<TIdentity, TValue> WriteSubtree(
+        EntityOperand<TIdentity, TValue>.SubtreeDesignation subtree,
+        EntityOperand<TIdentity, TValue> value,
+        Func<EntityOperand<TIdentity, TValue>.SubtreeDesignation, EntityAccess> access,
+        PreparedUpdate? update = null)
+    {
+        _ = DescribeSubtree(subtree, update);
+        if (value is not EntityOperand<TIdentity, TValue>.AggregateValue replacement ||
+            replacement.Content.Fingerprint != subtree.Selection.Contract!.Fingerprint)
+            throw Invalid("Subtree store requires the exact selected aggregate type.");
+        _ = Transform(subtree.Parent, old =>
+            old is EntityOperand<TIdentity, TValue>.AggregateValue parent &&
+                parent.Content.Fingerprint == subtree.Selection.ParentFingerprint
+                ? new EntityOperand<TIdentity, TValue>.AggregateValue(parent.Content.Replace(subtree.Selection, replacement.Content))
+                : throw Invalid("Subtree parent content mismatch."), _ => access(subtree), update);
+        return value;
     }
 
     private EntityType.Designation DescribeElement(EntityOperand<TIdentity, TValue>.ElementDesignation element, PreparedUpdate? update)

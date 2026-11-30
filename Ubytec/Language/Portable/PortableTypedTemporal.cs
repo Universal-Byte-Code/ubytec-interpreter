@@ -660,6 +660,15 @@ internal static class PortableTypedTemporal
                                     throw new InvalidDataException("Element parent content mismatch.");
                                 stack.Add(new Operand.Value(parent.Content.Read(element.Leaf)));
                             }
+                            else if (target is Operand.SubtreeDesignation subtree)
+                            {
+                                int bytes = subtree.Selection.Contract!.ByteCount;
+                                if (bytes > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
+                                    throw new InvalidDataException("Aggregate value lifetime allocation limit.");
+                                stack.Add(bindings.ReadSubtree(subtree, s => frame.Authority.Access(
+                                    RuntimeEntityAuthority.Target.ForSelection(s.Parent, s.Selection))));
+                                allocation = bytes;
+                            }
                             else stack.Add(bindings.Read(Target(target), frame.Authority.Access));
                             break;
                         }
@@ -705,6 +714,15 @@ internal static class PortableTypedTemporal
                                     ? new Operand.AggregateValue(parent.Content.Replace(element.Leaf, RuntimeCellOperand.Scalar(value)))
                                     : throw new InvalidDataException("Element parent content mismatch."), _ => frame.Authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf)));
                                 stored = value;
+                            }
+                            else if (target is Operand.SubtreeDesignation subtree)
+                            {
+                                int bytes = subtree.Selection.ParentByteCount;
+                                if (bytes > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
+                                    throw new InvalidDataException("Aggregate value lifetime allocation limit.");
+                                stored = bindings.WriteSubtree(subtree, value, s => frame.Authority.Access(
+                                    RuntimeEntityAuthority.Target.ForSelection(s.Parent, s.Selection)));
+                                allocation = bytes;
                             }
                             else stored = bindings.Write(Target(target), value, frame.Authority.Access);
                             if (ins.Operation == PortableTypedOperation.StoreResult) stack.Add(stored);
@@ -758,6 +776,13 @@ internal static class PortableTypedTemporal
                                     throw new InvalidDataException("Identity comparison crosses common-medium domains.");
                                 equal = ResolveMedium(a.Identity) == ResolveMedium(b.Identity);
                             }
+                            else if (left is Operand.SubtreeDesignation || right is Operand.SubtreeDesignation)
+                            {
+                                if (left is Operand.SubtreeDesignation ls) _ = Storage.Describe(ls.Parent);
+                                if (right is Operand.SubtreeDesignation rs) _ = Storage.Describe(rs.Parent);
+                                equal = left is Operand.SubtreeDesignation aTree && right is Operand.SubtreeDesignation bTree &&
+                                    aTree.Parent == bTree.Parent && aTree.Selection.Equals(bTree.Selection);
+                            }
                             else if (left is Operand.ElementDesignation || right is Operand.ElementDesignation)
                             {
                                 if (left is Operand.ElementDesignation l) _ = Storage.Describe(l.Parent);
@@ -797,6 +822,8 @@ internal static class PortableTypedTemporal
                                 frame.Authority.RequireVerifiedReturn(designation.Identity);
                             else if (result is Operand.ElementDesignation element)
                                 frame.Authority.RequireVerifiedReturn(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf));
+                            else if (result is Operand.SubtreeDesignation subtree)
+                                frame.Authority.RequireVerifiedReturn(RuntimeEntityAuthority.Target.ForSelection(subtree.Parent, subtree.Selection));
                             return Proposal(new(RuntimeTurnKind.ReturnPending), pc: frame.Pc,
                                 workspace: workspace.Seal(frame.Pc), bindings: bindings, result: result);
                         }
@@ -1075,6 +1102,7 @@ internal static class PortableTypedTemporal
                 {
                     Operand.Designation d => (RuntimeEntityAuthority.Target?)new RuntimeEntityAuthority.Target(d.Identity),
                     Operand.ElementDesignation e => new RuntimeEntityAuthority.Target(e.Parent, e.Contract.Fingerprint, e.Leaf),
+                    Operand.SubtreeDesignation s => RuntimeEntityAuthority.Target.ForSelection(s.Parent, s.Selection),
                     _ => null
                 }).ToArray();
                 if (frames.Count == 1) frame.Authority.AdmitSourceLoans(null, []);

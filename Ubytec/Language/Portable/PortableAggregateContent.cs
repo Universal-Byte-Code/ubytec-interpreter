@@ -285,6 +285,7 @@ internal sealed class PortableAggregateContract
         }
 
         internal string ParentFingerprint => parent.Fingerprint;
+        internal int ParentByteCount => parent.ByteCount;
         internal string Path { get; }
         internal int Offset { get; }
         internal int CellCount { get; }

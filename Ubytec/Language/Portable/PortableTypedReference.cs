@@ -231,6 +231,7 @@ internal static class PortableTypedReference
                 {
                     Operand.Designation d => (RuntimeEntityAuthority.Target?)new RuntimeEntityAuthority.Target(d.Identity),
                     Operand.ElementDesignation e => new RuntimeEntityAuthority.Target(e.Parent, e.Contract.Fingerprint, e.Leaf),
+                    Operand.SubtreeDesignation s => RuntimeEntityAuthority.Target.ForSelection(s.Parent, s.Selection),
                     _ => null
                 }).ToArray();
                 if (caller is null) authority.AdmitSourceLoans(null, []);
@@ -294,6 +295,15 @@ internal static class PortableTypedReference
                                     throw new InvalidDataException("Element parent content mismatch.");
                                 stack.Add(new Operand.Value(parent.Content.Read(element.Leaf)));
                             }
+                            else if (target is Operand.SubtreeDesignation subtree)
+                            {
+                                int bytes = subtree.Selection.Contract!.ByteCount;
+                                if (bytes > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
+                                    throw new InvalidDataException("Aggregate value lifetime allocation limit.");
+                                stack.Add(storage.ReadSubtree(subtree, s => authority.Access(
+                                    RuntimeEntityAuthority.Target.ForSelection(s.Parent, s.Selection))));
+                                aggregateAllocatedBytes += bytes;
+                            }
                             else stack.Add(storage.Read(Target(target), authority.Access));
                             break;
                         }
@@ -314,6 +324,15 @@ internal static class PortableTypedReference
                                     : throw new InvalidDataException("Element parent content mismatch."), _ => authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf)));
                                 aggregateAllocatedBytes += element.Contract.ByteCount;
                                 stored = value;
+                            }
+                            else if (target is Operand.SubtreeDesignation subtree)
+                            {
+                                int bytes = subtree.Selection.ParentByteCount;
+                                if (bytes > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
+                                    throw new InvalidDataException("Aggregate value lifetime allocation limit.");
+                                stored = storage.WriteSubtree(subtree, value, s => authority.Access(
+                                    RuntimeEntityAuthority.Target.ForSelection(s.Parent, s.Selection)));
+                                aggregateAllocatedBytes += bytes;
                             }
                             else stored = storage.Write(Target(target), value, authority.Access);
                             if (ins.Operation == PortableTypedOperation.StoreResult) stack.Add(stored);
@@ -347,9 +366,14 @@ internal static class PortableTypedReference
                             var right = Pop(); var left = Pop();
                             if (left is Operand.ElementDesignation l) _ = storage.Describe(l.Parent);
                             if (right is Operand.ElementDesignation rr) _ = storage.Describe(rr.Parent);
-                            bool equal = left is Operand.ElementDesignation a && right is Operand.ElementDesignation b
-                                ? a.Parent == b.Parent && a.Leaf == b.Leaf && a.Contract.Fingerprint == b.Contract.Fingerprint
-                                : left is not Operand.ElementDesignation && right is not Operand.ElementDesignation && Target(left) == Target(right);
+                            if (left is Operand.SubtreeDesignation ls) _ = storage.Describe(ls.Parent);
+                            if (right is Operand.SubtreeDesignation rs) _ = storage.Describe(rs.Parent);
+                            bool equal = left is Operand.SubtreeDesignation || right is Operand.SubtreeDesignation
+                                ? left is Operand.SubtreeDesignation aTree && right is Operand.SubtreeDesignation bTree &&
+                                    aTree.Parent == bTree.Parent && aTree.Selection.Equals(bTree.Selection)
+                                : left is Operand.ElementDesignation a && right is Operand.ElementDesignation b
+                                    ? a.Parent == b.Parent && a.Leaf == b.Leaf && a.Contract.Fingerprint == b.Contract.Fingerprint
+                                    : left is not Operand.ElementDesignation && right is not Operand.ElementDesignation && Target(left) == Target(right);
                             stack.Add(RuntimeCellOperand.Typed(PrimitiveType.Bool,
                                 equal == (ins.Operation == PortableTypedOperation.IdentityEqual) ? 1UL : 0UL));
                             break;
@@ -379,6 +403,8 @@ internal static class PortableTypedReference
                                 authority.RequireVerifiedReturn(designation.Identity);
                             else if (result is Operand.ElementDesignation element)
                                 authority.RequireVerifiedReturn(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf));
+                            else if (result is Operand.SubtreeDesignation subtree)
+                                authority.RequireVerifiedReturn(RuntimeEntityAuthority.Target.ForSelection(subtree.Parent, subtree.Selection));
                             completed = true;
                             return result;
                         }

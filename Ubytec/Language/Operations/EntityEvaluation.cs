@@ -23,6 +23,18 @@ internal abstract record EntityOperand<TIdentity, TValue>
     private EntityOperand() { }
     internal sealed record Designation(TIdentity Identity) : EntityOperand<TIdentity, TValue>;
     internal sealed record ElementDesignation(TIdentity Parent, Ubytec.Language.Portable.PortableAggregateContract Contract, int Leaf) : EntityOperand<TIdentity, TValue>;
+    internal sealed record SubtreeDesignation : EntityOperand<TIdentity, TValue>
+    {
+        internal TIdentity Parent { get; }
+        internal Ubytec.Language.Portable.PortableAggregateContract.Selection Selection { get; }
+        internal SubtreeDesignation(TIdentity parent, Ubytec.Language.Portable.PortableAggregateContract.Selection selection)
+        {
+            if (selection.Contract is null)
+                throw new InvalidDataException("A compound designation requires a compound selection.");
+            Parent = parent;
+            Selection = selection;
+        }
+    }
     // No scalar representation or contextual binding identity is manufactured.
     // Only the typed temporal adapter admits this distinct operand variant.
     internal sealed record MediumDesignation(Ubytec.Language.Portable.PortableMediumDesignation Identity)
@@ -31,7 +43,7 @@ internal abstract record EntityOperand<TIdentity, TValue>
         Ubytec.Language.Portable.PortableAggregateContract Contract, int Leaf) : EntityOperand<TIdentity, TValue>;
     internal sealed record Value(TValue Content) : EntityOperand<TIdentity, TValue>;
     internal sealed record AggregateValue(Ubytec.Language.Portable.PortableAggregateValue Content) : EntityOperand<TIdentity, TValue>;
-    internal EntityOperandKind Kind => this is Designation or MediumDesignation or ElementDesignation or MediumElementDesignation
+    internal EntityOperandKind Kind => this is Designation or MediumDesignation or ElementDesignation or MediumElementDesignation or SubtreeDesignation
         ? EntityOperandKind.Designation : EntityOperandKind.Value;
 }
 
