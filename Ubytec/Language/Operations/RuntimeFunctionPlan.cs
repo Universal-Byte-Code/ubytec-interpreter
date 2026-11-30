@@ -28,7 +28,7 @@ internal sealed record RuntimeSelection(int Fallback, IReadOnlyList<(ulong Cell,
 }
 
 internal sealed record RuntimeFunctionPlan<TPayload, TBinding, TResult>(
-    uint FunctionIndex, RuntimeInstructionSite<TPayload>[] Instructions,
+    uint FunctionIndex, IReadOnlyList<RuntimeInstructionSite<TPayload>> Instructions,
     IReadOnlyList<TBinding> Bindings, int ArgumentCount, TResult Result, RuntimeLexicalPlan Lexical);
 
 internal sealed class RuntimeLexicalPlan(IReadOnlyList<IReadOnlyList<int>> regions,

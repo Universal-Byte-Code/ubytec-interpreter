@@ -42,7 +42,8 @@ public static class PortableTemporalScalarReference
     private sealed record Plan(RuntimeFunctionPlan<WireOperands, PrimitiveType, PrimitiveType> Runtime,
         int CallableSlots, ConfidentialResidentInstructions? ResidentCode = null,
         ConfidentialLexicalStorage? ResidentLexical = null,
-        ConfidentialTypeStorage? ResidentTypes = null);
+        ConfidentialTypeStorage? ResidentTypes = null,
+        ConfidentialInstructionStorage<WireOperands>? ResidentInstructions = null);
     private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan, arguments, borrowArguments: plan.ResidentCode is not null)
     {
         internal PortableLoadedInstanceId? ResidentInstance;
@@ -260,7 +261,7 @@ public static class PortableTemporalScalarReference
         Func<uint, uint, uint, bool>? allowCall)
     {
         var decision = state.Execution.PlanTurn<Plan>(frame => frame, frame =>
-            frame.Pc == frame.Plan.Runtime.Instructions.Length
+            frame.Pc == frame.Plan.Runtime.Instructions.Count
                 ? new(null, ImplicitReturn: frame.Plan.Runtime.Result == PrimitiveType.Void)
                 : new(frame.Plan.Runtime.Lexical.Regions[frame.Pc], Reenter: frame.Reenter));
         if (decision.Kind == RuntimeTurnKind.Terminate)
@@ -297,9 +298,9 @@ public static class PortableTemporalScalarReference
         ulong fuel = state.Fuel;
         for (int charged = 0; charged < quantum; charged++)
         {
-            if (pc == plan.Runtime.Instructions.Length && plan.Runtime.Result == PrimitiveType.Void)
+            if (pc == plan.Runtime.Instructions.Count && plan.Runtime.Result == PrimitiveType.Void)
                 return Proposal(PortableScalarBoundaryKind.Return, pc, fuel, workspace.Seal(pc), bindings, null, null, Slots: slots);
-            if ((uint)pc >= (uint)plan.Runtime.Instructions.Length) throw new InvalidDataException("Missing terminal instruction.");
+            if ((uint)pc >= (uint)plan.Runtime.Instructions.Count) throw new InvalidDataException("Missing terminal instruction.");
             int site = pc++;
             var admitted = plan.Runtime.Instructions[site];
             var occurrence = admitted.Payload.Occurrence;
@@ -578,6 +579,8 @@ public static class PortableTemporalScalarReference
         var lexical = new RuntimeLexicalPlan(layout.Before, declarations, targets, layout.Reentries);
         ConfidentialLexicalStorage? residentLexical = null;
         ConfidentialTypeStorage? residentTypes = null;
+        ConfidentialInstructionStorage<WireOperands>? residentInstructions = null;
+        IReadOnlyList<RuntimeInstructionSite<WireOperands>> admittedInstructions = instructions;
         IReadOnlyList<PrimitiveType> admittedBindings = bindingTypes;
         try
         {
@@ -596,14 +599,22 @@ public static class PortableTemporalScalarReference
                     if (instructions[i].ExitContract?.Inputs is PrimitiveType[] exit) Array.Clear(exit);
                     instructions[i] = instructions[i] with { EnterContract = null, ExitContract = null };
                 }
+                residentInstructions = new ConfidentialInstructionStorage<WireOperands>(instructions,
+                    static payload => payload.Occurrence, static occurrence => new WireOperands(null, occurrence), residentCode.Memory);
+                admittedInstructions = residentInstructions.Sites;
+                Array.Clear(instructions);
             }
-            return new(new(functionIndex, instructions, admittedBindings, function.ArgumentTypeIndices.Count,
-                module.Types[(int)function.ReturnTypeIndex].Primitive, lexical), slots, residentCode, residentLexical, residentTypes);
+            return new(new(functionIndex, admittedInstructions, admittedBindings, function.ArgumentTypeIndices.Count,
+                module.Types[(int)function.ReturnTypeIndex].Primitive, lexical), slots, residentCode, residentLexical, residentTypes, residentInstructions);
         }
         catch
         {
-            try { residentTypes?.Dispose(); }
-            finally { residentLexical?.Dispose(); }
+            try { residentInstructions?.Dispose(); }
+            finally
+            {
+                try { residentTypes?.Dispose(); }
+                finally { residentLexical?.Dispose(); }
+            }
             throw;
         }
     }
@@ -777,11 +788,15 @@ public static class PortableTemporalScalarReference
                         CryptographicOperations.ZeroMemory(push.Immediate);
                 if (!transferred)
                 {
-                    try { preparedPlan?.ResidentTypes?.Dispose(); }
+                    try { preparedPlan?.ResidentInstructions?.Dispose(); }
                     finally
                     {
-                        try { preparedPlan?.ResidentLexical?.Dispose(); }
-                        finally { residentCode?.Dispose(); }
+                        try { preparedPlan?.ResidentTypes?.Dispose(); }
+                        finally
+                        {
+                            try { preparedPlan?.ResidentLexical?.Dispose(); }
+                            finally { residentCode?.Dispose(); }
+                        }
                     }
                 }
                 GC.KeepAlive(bodyOwner);
@@ -789,15 +804,20 @@ public static class PortableTemporalScalarReference
         }
         void ForgetPlan(Plan plan)
         {
-            try { plan.ResidentCode?.Dispose(); }
+            if (plan.ResidentInstructions is null)
+                foreach (var site in plan.Runtime.Instructions)
+                    if (site.Payload.Instruction is PortablePushInstruction push)
+                        CryptographicOperations.ZeroMemory(push.Immediate);
+            try { plan.ResidentInstructions?.Dispose(); }
             finally
             {
-                try { plan.ResidentLexical?.Dispose(); }
-                finally { plan.ResidentTypes?.Dispose(); }
+                try { plan.ResidentCode?.Dispose(); }
+                finally
+                {
+                    try { plan.ResidentLexical?.Dispose(); }
+                    finally { plan.ResidentTypes?.Dispose(); }
+                }
             }
-            foreach (var site in plan.Runtime.Instructions)
-                if (site.Payload.Instruction is PortablePushInstruction push)
-                    CryptographicOperations.ZeroMemory(push.Immediate);
         }
         void RetireFrame(Frame frame, bool aborted, PortableScalarEventData data, PortableEventVisibility visibility)
         {

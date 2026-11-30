@@ -107,4 +107,34 @@ public class ConfidentialPlaintextBufferTests
         Assert.Throws<ObjectDisposedException>(() => storage.Contract(0, false));
         Assert.Throws<ObjectDisposedException>(() => { _ = contract.Inputs![0]; });
     }
+
+    [Fact]
+    public void GuardedLoweredSitesPreserveOperationsAndOrderedSelectionWithoutRetainingSource()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        string digest = new string('A', 64);
+        RuntimeInstructionSite<PortableInstructionOccurrence>[] source =
+        [
+            new(new(CoreInstructionKind.Initialize, 2), new(digest, 3, 0)),
+            new(new(CoreInstructionKind.Select), new(digest, 3, 13), new RuntimeSelection(9, [(0UL, 3), (0UL, 6)])),
+            new(null, new(digest, 3, 14)),
+            new(new(CoreInstructionKind.Stack, 2, 0x1D), new(digest, 3, 20))
+        ];
+        using var storage = new ConfidentialInstructionStorage<PortableInstructionOccurrence>(source,
+            static x => x, static x => x, ConfidentialPlaintextMemory.Guarded);
+        for (int i = 0; i < source.Length; i++)
+        {
+            Assert.Equal(source[i].Operation, storage.Sites[i].Operation);
+            Assert.Equal(source[i].Payload, storage.Sites[i].Payload);
+        }
+        var cases = storage.Sites[1].Selection!.Cases;
+        Assert.Equal(9, storage.Sites[1].Selection!.Fallback);
+        Assert.Equal(new[] { (0UL, 3), (0UL, 6) }, cases.ToArray());
+        Assert.Null(storage.Sites[2].Operation);
+        Array.Clear(source);
+        Assert.Equal(2, storage.Sites[0].Operation!.Value.Argument);
+        storage.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => { _ = storage.Sites[0]; });
+        Assert.Throws<ObjectDisposedException>(() => { _ = cases[0]; });
+    }
 }

@@ -437,7 +437,7 @@ internal sealed class ManagedReferenceProgram
         var ordered = plans.Values.OrderBy(plan => plan.Runtime.FunctionIndex).ToArray();
         var loaded = coordinator.Identity.RegisterManagedSource(
             ordered.Select(plan => checked((uint)plan.Runtime.Bindings.Count)).ToArray(),
-            ordered.Select(plan => plan.Runtime.Instructions.Length).ToArray());
+            ordered.Select(plan => plan.Runtime.Instructions.Count).ToArray());
         var session = RuntimeExecutionSession.Run(coordinator, loaded, roots,
             (context, root) => new Execution(this, coordinator, loaded, context, root, fuel, maxDepth, quantum),
             state => state.Prepare(), (key, state, proposal) => state.Turn(key, proposal),
@@ -505,13 +505,13 @@ internal sealed class ManagedReferenceProgram
         internal RuntimePreparedTurn<Plan, Operand, EntityBindingStorage<Id, CellValue>.PreparedUpdate, SourceBoundary> Prepare()
         {
             var decision = execution.PlanTurn<Plan>(frame => frame,
-                frame => new(frame.Pending is null && frame.Pc < frame.Plan.Runtime.Instructions.Length
+                frame => new(frame.Pending is null && frame.Pc < frame.Plan.Runtime.Instructions.Count
                     ? frame.Plan.Runtime.Lexical.Regions[frame.Pc] : null,
-                    ImplicitReturn: frame.Pc == frame.Plan.Runtime.Instructions.Length && frame.Plan.Runtime.Result is null));
+                    ImplicitReturn: frame.Pc == frame.Plan.Runtime.Instructions.Count && frame.Plan.Runtime.Result is null));
             if (decision.Kind != RuntimeTurnKind.Execute || fuel <= 0)
                 return Proposal(decision, Result: decision.Kind == RuntimeTurnKind.Return ? frames.Peek().Returned : null);
             var frame = frames.Peek();
-            bool statement = frame.Pending is null && frame.Pc < frame.Plan.Runtime.Instructions.Length;
+            bool statement = frame.Pending is null && frame.Pc < frame.Plan.Runtime.Instructions.Count;
             try
             {
                 if (frame.Pending?.PendingCall is { } request)
@@ -521,7 +521,7 @@ internal sealed class ManagedReferenceProgram
                         throw Invalid("Invocation depth or argument count exceeds the admitted contract.");
                     return Proposal(new(RuntimeTurnKind.Call), Invocation: invocation);
                 }
-                if (frame.Pc >= frame.Plan.Runtime.Instructions.Length) throw Invalid("Missing return.");
+                if (frame.Pc >= frame.Plan.Runtime.Instructions.Count) throw Invalid("Missing return.");
                 var bindings = storage.PrepareUpdate();
                 var evaluator = CreateEvaluator(frame, bindings);
                 var instruction = frame.Plan.Runtime.Instructions[frame.Pc];
