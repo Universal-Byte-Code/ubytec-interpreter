@@ -46,7 +46,8 @@ internal static class PortableDesignationProvenance
         _ = InferModule(functions, maxStack);
 
     internal static IReadOnlyList<PortableLoanSummary> InferModule(
-        IReadOnlyList<PortableTypedFunction> functions, int maxStack = 4096)
+        IReadOnlyList<PortableTypedFunction> functions, int maxStack = 4096,
+        IReadOnlyDictionary<int, PortableLoanSummary>? importAssumptions = null)
     {
         if (functions.Count == 0 || functions.Count > PortableTypedFlow.MaxInstructions ||
             functions.Sum(f => (long)f.Code.Count) > PortableTypedFlow.MaxInstructions)
@@ -77,6 +78,20 @@ internal static class PortableDesignationProvenance
 
         var summaries = functions.Select(f => new PortableLoanSummary(
             Array.AsReadOnly(new PortableLoanAccess[f.ArgumentCount]), Array.Empty<int>())).ToArray();
+        // Explicit assumptions are for separate compilation only, never
+        // executable admission. The linker verifies providers against them
+        // and reruns inference on the closed program without assumptions.
+        if (importAssumptions is not null)
+            foreach (var (index, summary) in importAssumptions)
+            {
+                if ((uint)index >= (uint)functions.Count ||
+                    functions[index].Code.Count != 1 ||
+                    functions[index].Code[0].Operation != PortableTypedOperation.Trap ||
+                    summary.Access.Count != functions[index].ArgumentCount)
+                    throw new InvalidDataException("Invalid typed import assumption.");
+                _ = PortableTypedFlow.Verify(functions, index, maxStack);
+                summaries[index] = summary;
+            }
         var callers = Enumerable.Range(0, functions.Count).Select(_ => new HashSet<int>()).ToArray();
         for (int i = 0; i < functions.Count; i++)
             foreach (var ins in functions[i].Code)
@@ -92,6 +107,7 @@ internal static class PortableDesignationProvenance
         while (pending.TryDequeue(out int index))
         {
             queued[index] = false;
+            if (importAssumptions?.ContainsKey(index) == true) continue;
             budget -= functions[index].Code.Count + functions[index].Bindings.Count + 1L;
             if (budget < 0) throw new InvalidDataException("Interprocedural provenance analysis limit.");
             var next = VerifyFunction(functions, index,

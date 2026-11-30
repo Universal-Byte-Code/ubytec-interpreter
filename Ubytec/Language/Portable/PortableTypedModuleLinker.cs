@@ -1,0 +1,175 @@
+using System.Security.Cryptography;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+using Op = Ubytec.Language.Portable.PortableTypedOperation;
+
+namespace Ubytec.Language.Portable;
+
+// Host-selected contracts over semantic operands, not UInt64 loan carriers.
+// An import occupies a local, trap-only signature stub; only an explicit
+// binding may replace calls to that stub during static closed-world linking.
+internal sealed record PortableTypedImport(int Stub, string Module, string Symbol,
+    PortableLoanSummary Limit);
+internal sealed record PortableTypedExport(string Symbol, int Function);
+internal sealed record PortableTypedLinkInput(PortableLinkInput Module,
+    IReadOnlyList<PortableTypedImport> Imports, IReadOnlyList<PortableTypedExport> Exports);
+internal sealed record PortableTypedFunctionMap(string Module, string SourceDigest,
+    IReadOnlyList<int> Functions);
+internal sealed record PortableTypedLinkResult(PortableTypedBinaryPlan Plan,
+    IReadOnlyList<PortableTypedFunctionMap> Maps);
+
+internal static class PortableTypedModuleLinker
+{
+    private sealed record Input(string Name, string Digest, PortableTypedBinaryPlan Plan,
+        PortableTypedImport[] Imports, PortableTypedExport[] Exports);
+    private sealed record BoundImport(int CallerModule, int Stub, int Provider, PortableLoanSummary Limit);
+
+    internal static PortableTypedLinkResult Link(IEnumerable<PortableTypedLinkInput> modules, string entryModule)
+    {
+        var supplied = modules.Take(257).ToArray();
+        if (supplied.Length is < 1 or > 256 ||
+            supplied.Sum(x => (long)x.Module.Image.Length) > PortableModuleFormat.MaxModuleBytes)
+            throw new InvalidDataException("Typed link module extent.");
+        RequireName(entryModule);
+        var inputs = supplied.Select(Read).OrderBy(x => x.Name, StringComparer.Ordinal).ToArray();
+        if (inputs.Select(x => x.Name).Distinct(StringComparer.Ordinal).Count() != inputs.Length)
+            throw new InvalidDataException("Duplicate typed module identity.");
+        int entry = Array.FindIndex(inputs, x => x.Name == entryModule);
+        if (entry < 0) throw new InvalidDataException("Unknown typed link entry module.");
+        if (inputs.Sum(x => x.Plan.Functions.Sum(f => (long)f.Code.Count)) > PortableTypedFlow.MaxInstructions)
+            throw new InvalidDataException("Linked typed instruction limit.");
+
+        var maps = new int[inputs.Length][];
+        int count = 0;
+        for (int m = 0; m < inputs.Length; m++)
+        {
+            maps[m] = new int[inputs[m].Plan.Functions.Count];
+            for (int f = 0; f < maps[m].Length; f++) maps[m][f] = count++;
+        }
+
+        var exports = new Dictionary<(string Module, string Symbol), (int Module, int Function)>();
+        for (int m = 0; m < inputs.Length; m++)
+        {
+            var input = inputs[m];
+            var stubs = input.Imports.Select(x => x.Stub).ToHashSet();
+            foreach (var export in input.Exports)
+            {
+                RequireName(export.Symbol);
+                if ((uint)export.Function >= (uint)input.Plan.Functions.Count || stubs.Contains(export.Function) ||
+                    !exports.TryAdd((input.Name, export.Symbol), (m, export.Function)))
+                    throw new InvalidDataException("Invalid or duplicate typed export.");
+            }
+        }
+
+        // Resolve only explicitly named export slots from host-selected
+        // modules. Private function indices cannot be used as imports.
+        var bound = new List<BoundImport>();
+        var resolved = new Dictionary<(int Module, int Stub), int>();
+        for (int m = 0; m < inputs.Length; m++)
+        {
+            var input = inputs[m];
+            var assumptions = new Dictionary<int, PortableLoanSummary>();
+            foreach (var import in input.Imports)
+            {
+                RequireName(import.Module);
+                RequireName(import.Symbol);
+                if ((uint)import.Stub >= (uint)input.Plan.Functions.Count || import.Stub == input.Plan.Entry ||
+                    !assumptions.TryAdd(import.Stub, import.Limit))
+                    throw new InvalidDataException("Invalid or duplicate typed import slot.");
+                var stub = input.Plan.Functions[import.Stub];
+                if (stub.Code.Count != 1 || stub.Code[0] != new PortableTypedInstruction(Op.Trap) ||
+                    stub.Bindings.Count != stub.ArgumentCount)
+                    throw new InvalidDataException("Typed import must be a canonical signature-only trap stub.");
+                RequireLimit(stub, import.Limit);
+                if (!exports.TryGetValue((import.Module, import.Symbol), out var target))
+                    throw new InvalidDataException("Unresolved typed import.");
+                var provider = inputs[target.Module].Plan.Functions[target.Function];
+                if (stub.Result != provider.Result || stub.ArgumentCount != provider.ArgumentCount ||
+                    !stub.Bindings.SequenceEqual(provider.Bindings.Take(provider.ArgumentCount)))
+                    throw new InvalidDataException("Typed import signature mismatch.");
+                int destination = maps[target.Module][target.Function];
+                resolved.Add((m, import.Stub), destination);
+                bound.Add(new(m, import.Stub, destination, import.Limit));
+            }
+            // Check every consumer against its declared maximum effects,
+            // not the trap stub's vacuous implementation summary.
+            _ = PortableDesignationProvenance.InferModule(input.Plan.Functions, importAssumptions: assumptions);
+        }
+
+        var functions = new PortableTypedFunction[count];
+        for (int m = 0; m < inputs.Length; m++)
+            for (int f = 0; f < maps[m].Length; f++)
+            {
+                var original = inputs[m].Plan.Functions[f];
+                int module = m;
+                functions[maps[m][f]] = original with
+                {
+                    Code = Array.AsReadOnly(original.Code.Select(ins =>
+                        ins.Operation == Op.Call ? ins with
+                        {
+                            Argument = resolved.TryGetValue((module, ins.Argument), out int target)
+                                ? target : maps[module][ins.Argument]
+                        } : ins).ToArray())
+                };
+            }
+
+        // Recompute the fixed point on the actual closed graph, including
+        // recursive calls through module boundaries. No assumption becomes
+        // runtime authority; the existing activation loan bank admits only
+        // actual inferred effects and exact dynamic return identities.
+        var summaries = PortableDesignationProvenance.InferModule(functions);
+        foreach (var import in bound)
+            RequireWithin(summaries[import.Provider], import.Limit);
+        var result = new PortableTypedBinaryPlan(maps[entry][inputs[entry].Plan.Entry], Array.AsReadOnly(functions));
+        var indexMaps = inputs.Select((x, m) => new PortableTypedFunctionMap(x.Name, x.Digest,
+            Array.AsReadOnly(maps[m]))).ToArray();
+        return new(result, Array.AsReadOnly(indexMaps));
+    }
+
+    private static Input Read(PortableTypedLinkInput input)
+    {
+        RequireName(input.Module.Module);
+        byte[] image = input.Module.Image.ToArray();
+        var plan = PortableTypedBinary.DecodeModule(image);
+        if (input.Imports.Count > plan.Functions.Count || input.Exports.Count > PortableTypedFlow.MaxInstructions)
+            throw new InvalidDataException("Typed link contract extent.");
+        var imports = input.Imports.Select(i => i with
+        {
+            Limit = new PortableLoanSummary(Array.AsReadOnly(i.Limit.Access.ToArray()),
+                Array.AsReadOnly(i.Limit.ReturnArguments.ToArray()))
+        }).ToArray();
+        return new(input.Module.Module, Convert.ToHexString(SHA256.HashData(image)), plan,
+            imports, input.Exports.ToArray());
+    }
+
+    private static void RequireName(string name)
+    {
+        if (string.IsNullOrWhiteSpace(name) || name.Length > 1024 || name != name.Trim() ||
+            name.Contains("::", StringComparison.Ordinal))
+            throw new InvalidDataException("Invalid typed module or symbol identity.");
+    }
+
+    private static void RequireLimit(PortableTypedFunction signature, PortableLoanSummary limit)
+    {
+        if (limit.Access.Count != signature.ArgumentCount || limit.ReturnArguments.Count > 64 ||
+            limit.ReturnArguments.Distinct().Count() != limit.ReturnArguments.Count)
+            throw new InvalidDataException("Invalid typed boundary effect contract.");
+        for (int i = 0; i < limit.Access.Count; i++)
+            if ((limit.Access[i] & ~(PortableLoanAccess.Read | PortableLoanAccess.Write)) != 0 ||
+                !signature.Bindings[i].IsDesignation && limit.Access[i] != PortableLoanAccess.None)
+                throw new InvalidDataException("Invalid typed boundary access contract.");
+        foreach (int i in limit.ReturnArguments)
+            if ((uint)i >= (uint)signature.ArgumentCount || !signature.Result.IsDesignation ||
+                !signature.Bindings[i].IsDesignation ||
+                signature.Bindings[i].ToEntityType() != signature.Result.ToEntityType())
+                throw new InvalidDataException("Invalid typed boundary return provenance contract.");
+    }
+
+    private static void RequireWithin(PortableLoanSummary actual, PortableLoanSummary limit)
+    {
+        for (int i = 0; i < actual.Access.Count; i++)
+            if ((actual.Access[i] & ~limit.Access[i]) != 0)
+                throw new InvalidDataException("Typed provider exceeds declared loan access.");
+        if (actual.ReturnArguments.Any(i => !limit.ReturnArguments.Contains(i)))
+            throw new InvalidDataException("Typed provider exceeds declared return origins.");
+    }
+}
