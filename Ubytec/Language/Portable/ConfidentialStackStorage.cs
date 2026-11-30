@@ -11,7 +11,7 @@ namespace Ubytec.Language.Portable;
 /// The private layout is a type byte and eight little-endian payload bytes.
 /// It is neither a guest address space nor a portable binary format.
 /// Individual operand reads still materialize temporary managed objects.</summary>
-internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, IReadOnlyList<Operand>, IRuntimeScalarStack, IDisposable
+internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, IReadOnlyList<Operand>, IRuntimeScalarStack, IRuntimeStackMoves, IDisposable
 {
     private const int Width = 9;
     private readonly ConfidentialPlaintextBuffer bytes;
@@ -78,6 +78,35 @@ internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, 
     }
 
     public void Add(Operand value) => Append(value);
+
+    public void CopyCellToTop(int index)
+    {
+        int offset = Offset(index);
+        if (count >= capacity) throw new InvalidOperationException("Evaluation stack limit.");
+        try
+        {
+            var target = bytes.Span;
+            target.Slice(offset, Width).CopyTo(target.Slice(count * Width, Width));
+            count++;
+        }
+        finally { GC.KeepAlive(bytes); }
+    }
+
+    public void MoveCellToTop(int index)
+    {
+        int offset = Offset(index);
+        if (index == count - 1) return;
+        // Keep a single cell by value while shifting the overlapping suffix.
+        // No operand wrapper, heap array or change in stack capacity.
+        var value = ReadScalar(index);
+        try
+        {
+            var target = bytes.Span;
+            target.Slice(offset + Width, (count - index - 1) * Width).CopyTo(target[offset..]);
+            Write(target.Slice((count - 1) * Width, Width), value);
+        }
+        finally { GC.KeepAlive(bytes); }
+    }
 
     public void RemoveAt(int index)
     {

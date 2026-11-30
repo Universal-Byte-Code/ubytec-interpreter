@@ -81,7 +81,7 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.All(serial.Results.Concat(parallel.Results), result =>
             {
                 Assert.Null(result.Fault);
-                Assert.Equal(value, result.Result!.Bits);
+                Assert.Equal(value, result.Result!.Value.Bits);
             });
             Assert.Equal(serial.Snapshot.Trace, parallel.Snapshot.Trace);
             var wire = PortableTemporalScalarReference.Run(image, [0, 0], quantum: quantum);
@@ -111,7 +111,7 @@ public sealed class PortableSelfHostedTemporalTests
         var managed = ManagedReferenceProgram.Compile(source).RunContexts(["Main"]);
         byte[] image = DifferentialImage(source);
         var wire = PortableTemporalScalarReference.Run(image, [0], quantum: 2);
-        Assert.Equal(0L, Assert.Single(managed.Results).Result!.Bits);
+        Assert.Equal(0L, Assert.Single(managed.Results).Result!.Value.Bits);
         Assert.Equal(0UL, Assert.Single(wire.Results));
         void Check(IEnumerable<PortablePublishedEvent> events)
         {
@@ -729,7 +729,7 @@ public sealed class PortableSelfHostedTemporalTests
                 else
                 {
                     Assert.Null(result.Fault);
-                    Assert.Equal(84L, result.Result!.Bits);
+                    Assert.Equal(84L, result.Result!.Value.Bits);
                 }
             });
             var expected = PortableTemporalScalarReference.Run(image, [0, 0], quantum: quantum);

@@ -206,4 +206,33 @@ public class ConfidentialStackStorageTests
         Assert.Throws<ArgumentOutOfRangeException>(() => native.WriteScalar(1, new(PrimitiveType.Int64, 0)));
         Assert.True(typeof(RuntimeCellValue).IsValueType);
     }
+
+    [Fact]
+    public void StackMovementKernelMatchesManagedStorageIncludingRejectedOperations()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        using var native = new ConfidentialStackStorage(8, ConfidentialPlaintextMemory.Guarded);
+        byte[] ops = [0x0D, 0x12, 0x13, 0x14, 0x15, 0x16, 0x17, 0x18,
+            0x19, 0x1A, 0x1B, 0x1C, 0x1D, 0x1E];
+        foreach (byte op in ops)
+        for (int depth = 0; depth <= 8; depth++)
+        for (int index = -1; index <= 8; index++)
+        {
+            var managed = Enumerable.Range(0, depth).Select(i => RuntimeCellOperand.Typed(
+                i % 2 == 0 ? PrimitiveType.Int64 : PrimitiveType.UInt16, (ulong)(i + 1))).ToList();
+            native.Replace(managed);
+            var operation = new CoreInstruction(CoreInstructionKind.Stack, index, op);
+            var expected = Record.Exception(() => { operation.Apply(managed, 0, 8); });
+            var actual = Record.Exception(() => { operation.Apply(native, 0, 8); });
+            Assert.Equal(expected?.GetType(), actual?.GetType());
+            Assert.Equal(expected?.Message, actual?.Message);
+            Assert.Equal(managed.ToArray(), native.Snapshot().ToArray());
+        }
+        native.Clear();
+        var discard = new CoreInstruction(CoreInstructionKind.Discard);
+        Assert.Throws<InvalidOperationException>(() => discard.Apply(native, 0));
+        native.Append(RuntimeCellOperand.Raw(42));
+        discard.Apply(native, 0);
+        Assert.Empty(native);
+    }
 }

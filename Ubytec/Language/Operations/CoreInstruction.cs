@@ -5,6 +5,14 @@ namespace Ubytec.Language.Operations;
 /// transitions. The kernel never inspects or encodes an operand's identity.</summary>
 internal enum CoreInstructionKind { Nop, Push, Load, Store, Initialize, Discard, BranchFalse, Select, Jump, Stack, Scalar, Return, Trap }
 
+// Optional representation-level cell movement. The kernel owns all opcode
+// semantics, stack limits and depth checks; the backing only moves a cell.
+internal interface IRuntimeStackMoves
+{
+    void CopyCellToTop(int index);
+    void MoveCellToTop(int index);
+}
+
 internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Argument = 0, byte Opcode = 0)
 {
     internal static bool IsStack(byte opcode) => opcode is 0x0D or >= 0x12 and <= 0x1E;
@@ -50,7 +58,11 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
                 break;
             case CoreInstructionKind.Discard:
                 if (input is not null) _ = input();
-                else _ = Pop(stack);
+                else
+                {
+                    if (stack.Count == 0) throw new InvalidOperationException("Evaluation stack underflow.");
+                    stack.RemoveAt(stack.Count - 1);
+                }
                 break;
             case CoreInstructionKind.BranchFalse:
                 if (input is not null) return truth!(input()) ? nextPc : Argument;
@@ -78,28 +90,38 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
             if (count > stack.Count || count < 0)
                 throw new InvalidOperationException("Evaluation stack underflow.");
         }
+        void CopyCell(int position)
+        {
+            if (stack is IRuntimeStackMoves moves) moves.CopyCellToTop(position);
+            else stack.Add(stack[position]);
+        }
+        void MoveCell(int position)
+        {
+            if (stack is IRuntimeStackMoves moves) moves.MoveCellToTop(position);
+            else
+            {
+                T value = stack[position];
+                stack.RemoveAt(position);
+                stack.Add(value);
+            }
+        }
         void Copy(int depth, int count)
         {
             Need(depth);
             Reserve(stack, count, limit);
             int start = stack.Count - depth;
-            for (int i = 0; i < count; i++) stack.Add(stack[start + i]);
+            for (int i = 0; i < count; i++) CopyCell(start + i);
         }
         void Rotate(int depth, int count)
         {
             Need(depth);
             int start = stack.Count - depth;
-            for (int i = 0; i < count; i++)
-            {
-                T value = stack[start];
-                stack.RemoveAt(start);
-                stack.Add(value);
-            }
+            for (int i = 0; i < count; i++) MoveCell(start);
         }
         switch (opcode)
         {
             case 0x0D: stack.Clear(); break;
-            case 0x12: _ = Pop(stack); break;
+            case 0x12: Need(1); stack.RemoveAt(stack.Count - 1); break;
             case 0x13: Copy(1, 1); break;
             case 0x14: Rotate(2, 1); break;
             case 0x15: Rotate(3, 1); break;
@@ -113,13 +135,9 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
                 if (index < 0 || index >= stack.Count)
                     throw new InvalidOperationException("Evaluation stack index out of range.");
                 int position = stack.Count - 1 - index;
-                T value = stack[position];
-                if (opcode == 0x1D) { Reserve(stack, 1, limit); stack.Add(value); }
-                else
-                {
-                    stack.RemoveAt(position);
-                    if (opcode == 0x1E) stack.Add(value);
-                }
+                if (opcode == 0x1D) { Reserve(stack, 1, limit); CopyCell(position); }
+                else if (opcode == 0x1E) MoveCell(position);
+                else stack.RemoveAt(position);
                 break;
             default: throw new InvalidOperationException("Unsupported stack operation.");
         }
