@@ -3,6 +3,7 @@ using Ubytec.Language.Operations;
 using Ubytec.Language.Portable;
 using Xunit;
 using Id = Ubytec.Language.Portable.PortableScopedBindingInstanceId;
+using Step = Ubytec.Language.Portable.PortableAggregateContract.Step;
 
 namespace Ubytec.Tests;
 
@@ -172,5 +173,72 @@ public sealed class RuntimeEntityAuthorityTests
         Assert.Equal(EntityAccess.Read, child.Bank.Access(e.X));
         Assert.Equal(EntityAccess.Read | EntityAccess.Write, child.Bank.Access(leaf));
         Assert.Equal(EntityAccess.Read, child.Bank.Access(leaf with { Leaf = 0 }));
+    }
+
+    [Fact]
+    public void CompoundLoansCoverDescendantsButNotEqualExtentAncestorsOrSiblings()
+    {
+        var e = new Environment();
+        var module = Ubytec.Language.AST.SourceCompiler.ParseReferenceDeclarations("""
+            module (name:"subtree-authority",version:"1",author:"Ubytec")
+            {
+                struct Root
+                {
+                    field t_Wrapper Left
+                    field t_Wrapper Right
+                }
+                struct Wrapper
+                {
+                    field t_Inner Value
+                }
+                struct Inner
+                {
+                    field t_int64 Number
+                }
+            }
+            """);
+        var environment = PortableSourceNominalContracts.Bind(module, "origin");
+        var root = environment.ByDeclaration[module.Structs[0].ID];
+        var left = root.Select([new Step.Field("Left")]);
+        var inner = left.Descend([new Step.Field("Value")]);
+        var leaf = inner.Descend([new Step.Field("Number")]);
+        var right = root.Select([new Step.Field("Right")]);
+        var ancestor = RuntimeEntityAuthority.Target.ForSelection(e.X, left);
+        var selected = RuntimeEntityAuthority.Target.ForSelection(e.X, inner);
+        var descendant = RuntimeEntityAuthority.Target.ForSelection(e.X, leaf);
+        var sibling = RuntimeEntityAuthority.Target.ForSelection(e.X, right);
+        var other = RuntimeEntityAuthority.Target.ForSelection(e.Y, inner);
+        var repeated = RuntimeEntityAuthority.Target.ForSelection(e.X,
+            root.Select([new Step.Field("Left"), new Step.Field("Value")]));
+        Assert.Equal(ancestor.Leaf, selected.Leaf);
+        Assert.NotEqual(ancestor, selected);
+        Assert.Equal(selected, repeated);
+        Assert.Equal(new RuntimeEntityAuthority.Target(e.X, root.Fingerprint, leaf.Offset), descendant);
+
+        var child = e.Enter();
+        child.Bank.AdmitVerifiedPathLoans(e.Owner, [selected], Summary([PortableLoanAccess.Read], 0));
+        Assert.Equal(EntityAccess.Read, child.Bank.Access(repeated));
+        Assert.Equal(EntityAccess.Read, child.Bank.Access(descendant));
+        Assert.Equal(EntityAccess.None, child.Bank.Access(ancestor));
+        Assert.Equal(EntityAccess.None, child.Bank.Access(sibling));
+        Assert.Equal(EntityAccess.None, child.Bank.Access(other));
+        Assert.Equal(EntityAccess.None, child.Bank.Access(e.X));
+        child.Bank.RequireVerifiedReturn(repeated);
+        Assert.Throws<SyntaxException>(() => child.Bank.RequireVerifiedReturn(ancestor));
+        Assert.Throws<SyntaxException>(() => child.Bank.RequireVerifiedReturn(descendant));
+
+        var grandchild = e.Enter();
+        Assert.Throws<SyntaxException>(() => grandchild.Bank.AdmitVerifiedPathLoans(child.Bank, [ancestor], Summary([PortableLoanAccess.None])));
+        Assert.Throws<SyntaxException>(() => grandchild.Bank.AdmitVerifiedPathLoans(child.Bank, [sibling], Summary([PortableLoanAccess.None])));
+        Assert.Throws<SyntaxException>(() => grandchild.Bank.AdmitVerifiedPathLoans(child.Bank, [descendant], Summary([PortableLoanAccess.Write])));
+        grandchild.Bank.AdmitVerifiedPathLoans(child.Bank, [descendant], Summary([PortableLoanAccess.Read], 0));
+        Assert.Equal(EntityAccess.Read, grandchild.Bank.Access(descendant));
+        Assert.Equal(EntityAccess.None, grandchild.Bank.Access(selected));
+        grandchild.Bank.RequireVerifiedReturn(descendant);
+        e.Identity.Leave(grandchild.Id);
+        grandchild.Bank.Close();
+        e.Identity.Leave(child.Id);
+        child.Bank.Close();
+        Assert.Equal(EntityAccess.None, child.Bank.Access(descendant));
     }
 }

@@ -20,11 +20,40 @@ internal sealed class RuntimeEntityAuthority
         this.declared = declared;
     }
     // A component loan never grants authority over its parent or siblings.
-    internal readonly record struct Target(Id Parent, string? Contract = null, int Leaf = -1)
+    internal readonly record struct Target(Id Parent, string? Contract = null, int Leaf = -1,
+        PortableAggregateContract.Selection? Subtree = null)
     {
         internal bool IsComponent => Contract is not null;
+
+        // Scalar leaves already have a unique ordinal in the root contract.
+        // Keep their existing identity; compound paths must retain the
+        // full selection even when an ancestor and descendant occupy the
+        // same logical cells.
+        internal static Target ForSelection(Id parent, PortableAggregateContract.Selection selection) =>
+            new(parent, selection.ParentFingerprint, selection.Offset,
+                selection.Contract is null ? null : selection);
+
+        internal bool Valid => !IsComponent
+            ? Leaf == -1 && Subtree is null
+            : Leaf >= 0 && (Subtree is null ||
+                Subtree.Contract is not null && Subtree.ParentFingerprint == Contract && Subtree.Offset == Leaf);
+
+        // Only a trusted operand adapter may supply a target. In particular
+        // scalar ordinals must have been checked against the actual parent.
+        internal bool Covers(Target other)
+        {
+            if (!Valid || !other.Valid || Parent != other.Parent) return false;
+            if (!IsComponent) return true;
+            if (!other.IsComponent || Contract != other.Contract) return false;
+            if (Subtree is null) return other.Subtree is null && Leaf == other.Leaf;
+            return other.Subtree is { } subtree ? Subtree.Contains(subtree) :
+                other.Leaf >= Subtree.Offset && other.Leaf - Subtree.Offset < Subtree.CellCount;
+        }
     }
     private readonly Dictionary<Target, EntityAccess> rights = [];
+    // Only compound loans need a containment lookup. Ordinary scalar and
+    // whole-binding access keeps its existing constant-time fast path.
+    private readonly Dictionary<Id, List<Target>> compoundLoans = [];
     private bool admitted, closed;
     private HashSet<Target>? allowedReturns;
 
@@ -38,12 +67,21 @@ internal sealed class RuntimeEntityAuthority
 
     internal EntityAccess Access(Id id) => Access(new Target(id));
 
-    internal EntityAccess Access(Target target) => Active && Live(target.Parent)
-        ? rights.GetValueOrDefault(target) | (target.IsComponent ? rights.GetValueOrDefault(new Target(target.Parent)) : EntityAccess.None)
-        : EntityAccess.None;
+    internal EntityAccess Access(Target target)
+    {
+        if (!target.Valid || !Active || !Live(target.Parent)) return EntityAccess.None;
+        var access = rights.GetValueOrDefault(target);
+        if (!target.IsComponent) return access;
+        access |= rights.GetValueOrDefault(new Target(target.Parent));
+        if (compoundLoans.TryGetValue(target.Parent, out var grants))
+            foreach (var grant in grants)
+                if (grant.Covers(target)) access |= rights[grant];
+        return access;
+    }
 
-    private bool Knows(Target target) => rights.ContainsKey(target) ||
-        target.IsComponent && rights.ContainsKey(new Target(target.Parent));
+    private bool Knows(Target target) => target.Valid && (rights.ContainsKey(target) ||
+        target.IsComponent && (rights.ContainsKey(new Target(target.Parent)) ||
+            compoundLoans.TryGetValue(target.Parent, out var grants) && grants.Any(g => g.Covers(target))));
 
     // Only the admitted lexical declaration callback may call this.
     internal void AdmitOwned(Id id, bool readOnly)
@@ -98,7 +136,7 @@ internal sealed class RuntimeEntityAuthority
                 continue;
             }
             var id = target.Parent;
-            if (target.IsComponent ? target.Leaf < 0 : target.Leaf != -1)
+            if (!target.Valid)
                 throw Invalid("Malformed component authority target.");
             if (caller is null || id.Activation == activation || !Live(id) || !caller.Live(id))
                 throw Invalid("Entity loan target is not live in the caller context.");
@@ -122,7 +160,16 @@ internal sealed class RuntimeEntityAuthority
             }
         }
 
-        foreach (var pair in proposed) rights.Add(pair.Key, pair.Value);
+        foreach (var pair in proposed)
+        {
+            rights.Add(pair.Key, pair.Value);
+            if (pair.Key.Subtree is not null)
+            {
+                if (!compoundLoans.TryGetValue(pair.Key.Parent, out var grants))
+                    compoundLoans.Add(pair.Key.Parent, grants = []);
+                grants.Add(pair.Key);
+            }
+        }
         allowedReturns = returns;
         admitted = true;
     }
@@ -142,6 +189,7 @@ internal sealed class RuntimeEntityAuthority
     internal void Close()
     {
         rights.Clear();
+        compoundLoans.Clear();
         allowedReturns?.Clear();
         closed = true;
     }

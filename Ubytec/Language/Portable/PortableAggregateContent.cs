@@ -266,7 +266,7 @@ internal sealed class PortableAggregateContract
     // canonical logical path, not merely a flattened storage interval.
     // In particular a one-field wrapper and its child may have identical
     // storage extents while denoting distinct individuals.
-    internal sealed class Selection
+    internal sealed class Selection : IEquatable<Selection>
     {
         private readonly PortableAggregateContract parent;
         private readonly IReadOnlyList<Step> steps;
@@ -290,6 +290,11 @@ internal sealed class PortableAggregateContract
         internal int CellCount { get; }
         internal PrimitiveType? Primitive { get; }
         internal PortableAggregateContract? Contract { get; }
+
+        public bool Equals(Selection? other) => other is not null &&
+            ParentFingerprint == other.ParentFingerprint && Path == other.Path;
+        public override bool Equals(object? obj) => obj is Selection other && Equals(other);
+        public override int GetHashCode() => HashCode.Combine(ParentFingerprint, Path);
 
         internal static Selection Bind(PortableAggregateContract parent, IReadOnlyList<Step> path)
         {
