@@ -15,7 +15,7 @@ internal static class PortableTypedProcessSource
     internal enum Direction { Both, In, Out }
     internal sealed record Process(string Name, string Function);
     internal sealed record Relation(string Left, Direction Operator, string Right, PrimitiveType PayloadType,
-        string? Domain = null, bool AllowCreated = false, int Extent = 0);
+        string? Domain = null, bool AllowCreated = false, int Extent = 0, bool Component = false);
     internal sealed record Resource(string Medium, string Name, ulong Initial, PrimitiveType Primitive = PrimitiveType.UInt64, PortableAggregateValue? Aggregate = null, int Extent = 0);
     internal sealed record Grant(string Process, string Medium, string Resource, PortableSharedRights Rights, int? Leaf = null);
     internal sealed record Creation(string Process, string Medium, int Limit, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64, int Extent = 0, IReadOnlyList<PortableTypedAggregateLeafGrant>? Leaves = null);
@@ -141,7 +141,7 @@ internal static class PortableTypedProcessSource
                     continue;
                 }
                 var relation = Regex.Match(line,
-                    $@"^\s*({Alias})\s*(<->|<-<|>->)\s*({Alias})\s*:\s*({Payload})(?:&\[({Name})\])?(?:\s+(dynamic))?\s*$");
+                    $@"^\s*({Alias})\s*(<->|<-<|>->)\s*({Alias})\s*:\s*({Payload})(?:&\[({Name})\])?(?:\s+(dynamic))?(?:\s+(component))?\s*$");
                 if (relation.Success)
                 {
                     if (relations.Count >= 1024) throw new InvalidDataException("Process relation limit.");
@@ -151,10 +151,12 @@ internal static class PortableTypedProcessSource
                     
                     if ((relation.Groups[6].Success || extent != 0) && domain is null)
                         throw new InvalidDataException("Dynamic relation requires a designation domain.");
+                    if (relation.Groups[7].Success && (extent == 0 || domain is null))
+                        throw new InvalidDataException("Component relation requires an aggregate common-medium contract.");
                     relations.Add(new(relation.Groups[1].Value, relation.Groups[2].Value switch
                     {
                         "<->" => Direction.Both, "<-<" => Direction.In, _ => Direction.Out
-                    }, relation.Groups[3].Value, primitive, domain, relation.Groups[6].Success, extent));
+                    }, relation.Groups[3].Value, primitive, domain, relation.Groups[6].Success, extent, relation.Groups[7].Success));
                     continue;
                 }
                 if (Regex.IsMatch(line, @"^\s*(process|medium|shared|grant|import|export)\b") ||
@@ -173,7 +175,7 @@ internal static class PortableTypedProcessSource
             throw new InvalidDataException("Unknown process endpoint: " + name);
         var edges = new Dictionary<(int Source, int Destination), PortableTypedPipeGrant>();
         var aggregateEdges = new Dictionary<(int Source, int Destination), (string Medium, PortableTypedAggregateEdge Edge, PrimitiveType Primitive, int Extent)>();
-        void Edge(int from, int to, PrimitiveType type, string? domain, bool allowCreated, int extent)
+        void Edge(int from, int to, PrimitiveType type, string? domain, bool allowCreated, int extent, bool component)
         {
             if (domain is not null && !mediumSet.Contains(domain))
                 throw new InvalidDataException("Designation relation requires its declared common medium.");
@@ -181,7 +183,7 @@ internal static class PortableTypedProcessSource
             if (extent != 0)
             {
                 if (domain is null || from == to || edges.Count + aggregateEdges.Count >= 1024 || edges.ContainsKey((from, to)) ||
-                    !aggregateEdges.TryAdd((from, to), (domain, new(from, to, binder!.Value, binder.Value, Contract(type, extent), allowCreated), type, extent)))
+                    !aggregateEdges.TryAdd((from, to), (domain, new(from, to, binder!.Value, binder.Value, Contract(type, extent), allowCreated, component), type, extent)))
                     throw new InvalidDataException("Invalid or duplicate aggregate relation.");
                 return;
             }
@@ -192,8 +194,8 @@ internal static class PortableTypedProcessSource
         foreach (var relation in relations)
         {
             int left = Slot(relation.Left), right = Slot(relation.Right);
-            if (relation.Operator != Direction.In) Edge(left, right, relation.PayloadType, relation.Domain, relation.AllowCreated, relation.Extent);
-            if (relation.Operator != Direction.Out) Edge(right, left, relation.PayloadType, relation.Domain, relation.AllowCreated, relation.Extent);
+            if (relation.Operator != Direction.In) Edge(left, right, relation.PayloadType, relation.Domain, relation.AllowCreated, relation.Extent, relation.Component);
+            if (relation.Operator != Direction.Out) Edge(right, left, relation.PayloadType, relation.Domain, relation.AllowCreated, relation.Extent, relation.Component);
         }
 
         var media = new List<PortableTypedProcessMedium>();
@@ -271,17 +273,17 @@ internal static class PortableTypedProcessSource
         {
             string alias = processes[i].Name;
             preamble.AppendLine($"export {processes[i].Function} as process_{alias}");
-            void Declare(bool send, (PrimitiveType Type, Guid? Binder, int Extent)[] types)
+            void Declare(bool send, (PrimitiveType Type, Guid? Binder, int Extent, bool Component)[] types)
             {
                 string prefix = (send ? "send_" : "receive_") + alias;
-                foreach (var (type, binder, extent) in types)
+                foreach (var (type, binder, extent, component) in types)
                 {
                     bool designation = binder.HasValue;
-                    string spelling = PayloadName(type, extent) + (designation ? $"&[{domainNames[binder!.Value]}]" : "");
-                    string suffix = TypeName(type)[2..] + (extent == 0 ? "" : "_" + extent) + (designation ? "_designation_" + domainNames[binder!.Value] : "");
+                    string spelling = PayloadName(type, component ? 0 : extent) + (designation ? $"&[{domainNames[binder!.Value]}]" : "");
+                    string suffix = (component ? "component_" : "") + TypeName(type)[2..] + (extent == 0 ? "" : "_" + extent) + (designation ? "_designation_" + domainNames[binder!.Value] : "");
                     string name = types.Length == 1 ? prefix : prefix + "_" + suffix;
                     var instruction = designation
-                        ? new PortableTypedInstruction(send ? Op.SendDesignation : Op.ReceiveDesignation, i,
+                        ? new PortableTypedInstruction(component ? (send ? Op.SendComponent : Op.ReceiveComponent) : (send ? Op.SendDesignation : Op.ReceiveDesignation), i,
                             LiteralType: (extent == 0 ? new PortableEntityTypeEntry(type, TypeModifiers.None, 0) : PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(Contract(type, extent).Fingerprint)))
                                 .Designate(new EntityDomain.CommonMedium(binder!.Value)), AggregateContract: extent == 0 ? null : Contract(type, extent))
                         : new PortableTypedInstruction(send ? Op.Send : Op.Receive, i, PipeType: type);
@@ -296,13 +298,13 @@ internal static class PortableTypedProcessSource
                 }
             }
             Declare(true, edges.Values.Where(e => e.Destination == i)
-                .Select(e => (Type: e.PayloadType, Binder: e.SourceBinder, Extent: 0))
-                .Concat(aggregateEdges.Values.Where(e => e.Edge.Destination == i).Select(e => (Type: e.Primitive, Binder: (Guid?)e.Edge.From, Extent: e.Extent)))
-                .Distinct().OrderBy(t => t.Type).ThenBy(t => t.Binder).ThenBy(t => t.Extent).ToArray());
+                .Select(e => (Type: e.PayloadType, Binder: e.SourceBinder, Extent: 0, Component: false))
+                .Concat(aggregateEdges.Values.Where(e => e.Edge.Destination == i).Select(e => (Type: e.Primitive, Binder: (Guid?)e.Edge.From, Extent: e.Extent, Component: e.Edge.Component)))
+                .Distinct().OrderBy(t => t.Type).ThenBy(t => t.Binder).ThenBy(t => t.Extent).ThenBy(t => t.Component).ToArray());
             Declare(false, edges.Values.Where(e => e.Source == i)
-                .Select(e => (Type: e.PayloadType, Binder: e.DestinationBinder, Extent: 0))
-                .Concat(aggregateEdges.Values.Where(e => e.Edge.Source == i).Select(e => (Type: e.Primitive, Binder: (Guid?)e.Edge.To, Extent: e.Extent)))
-                .Distinct().OrderBy(t => t.Type).ThenBy(t => t.Binder).ThenBy(t => t.Extent).ToArray());
+                .Select(e => (Type: e.PayloadType, Binder: e.DestinationBinder, Extent: 0, Component: false))
+                .Concat(aggregateEdges.Values.Where(e => e.Edge.Source == i).Select(e => (Type: e.Primitive, Binder: (Guid?)e.Edge.To, Extent: e.Extent, Component: e.Edge.Component)))
+                .Distinct().OrderBy(t => t.Type).ThenBy(t => t.Binder).ThenBy(t => t.Extent).ThenBy(t => t.Component).ToArray());
         }
         foreach (var common in media)
         {

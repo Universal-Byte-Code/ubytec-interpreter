@@ -163,6 +163,7 @@ public sealed partial class PortableTemporalCoordinator
     }
 
     private int _aggregatePolicyLeaves;
+    private int _componentResolutionCount;
     private IReadOnlyDictionary<int, PortableSharedRights> AdmitAggregatePolicyLeaves(PortableAggregateContract contract,
         IReadOnlyList<PortableTypedAggregateLeafGrant>? leaves)
     {
@@ -380,7 +381,7 @@ public sealed partial class PortableTemporalCoordinator
                 Writer = cell.Writer is { } writer ? new[] { writer.Context.Ordinal, writer.Sequence } : null,
                 cell.Created, Creator = cell.Creator is { } creator ? new { creator.Context, creator.Binder } : null,
                  Resolved = cell.Resolved.OrderBy(p => p.Context).ThenBy(p => p.Binder).Select(p => new { p.Context, p.Binder }).ToArray(), Grants = cell.Grants.Select(g => new { g.Key.Context, g.Key.Binder, Rights = (int)g.Value }).ToArray(),
-                 ComponentResolutions = cell.ComponentResolutions.OrderBy(p => p.Context).ThenBy(p => p.Binder).ThenBy(p => p.Leaf).ToArray(),
+                 ComponentResolutions = cell.ComponentResolutions.OrderBy(p => p.Context).ThenBy(p => p.Binder).ThenBy(p => p.Leaf).Select(p => new { p.Context, p.Binder, p.Leaf }).ToArray(),
                  LeafGrants = cell.LeafGrants.Select(g => new { g.Key.Context, g.Key.Binder, g.Key.Leaf, Rights = (int)g.Value }).ToArray() }), false);
         }
         CaptureAggregateChannels(rows);
@@ -399,5 +400,6 @@ public sealed partial class PortableTemporalCoordinator
         _mediumBindings.Clear();
         _aggregateAllocatedBytes = 0;
         _aggregatePolicyLeaves = 0;
+        _componentResolutionCount = 0;
     }
 }

@@ -54,8 +54,9 @@ internal sealed partial class ManagedReferenceProgram
             foreach (var import in imports)
             {
                 if (!intrinsics.TryGetValue(import.Alias, out var instruction)) continue;
-                bool pipe = instruction.Operation is Op.Send or Op.Receive or Op.SendDesignation or Op.ReceiveDesignation;
-                bool designation = instruction.Operation is Op.SendDesignation or Op.ReceiveDesignation or Op.SharedDesignate or Op.RetireDesignation or Op.CreateDesignation;
+                bool pipe = instruction.Operation is Op.Send or Op.Receive or Op.SendDesignation or Op.ReceiveDesignation or Op.SendComponent or Op.ReceiveComponent;
+                bool component = instruction.Operation is Op.SendComponent or Op.ReceiveComponent;
+                bool designation = component || instruction.Operation is Op.SendDesignation or Op.ReceiveDesignation or Op.SharedDesignate or Op.RetireDesignation or Op.CreateDesignation;
                 if (pipe ? import.Module != "pipe_intrinsic" :
                     import.Module != "medium_intrinsic" ||
                     instruction.Operation is not (Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange or Op.SharedDesignate or Op.RetireDesignation or Op.CreateDesignation))
@@ -64,16 +65,17 @@ internal sealed partial class ManagedReferenceProgram
                 var stub = functions[index];
                 int arguments = instruction.Operation switch
                 {
-                    Op.Send or Op.SendDesignation or Op.SharedWrite or Op.SharedAdd or Op.RetireDesignation or Op.CreateDesignation => 1,
+                    Op.Send or Op.SendDesignation or Op.SendComponent or Op.SharedWrite or Op.SharedAdd or Op.RetireDesignation or Op.CreateDesignation => 1,
                     Op.SharedCompareExchange => 2,
                     _ => 0
                 };
-                var payload = designation ? instruction.LiteralType! :
+                var payload = component ? PortableEntityTypeEntry.FromSemantic(new EntityType.Designation(
+                    EntityType.Of(instruction.AggregateContract!.ArrayElementType), instruction.LiteralType!.Domains!.Domain)) : designation ? instruction.LiteralType! :
                     new PortableEntityTypeEntry(pipe ? instruction.PipeType : PrimitiveType.UInt64,
                         TypeModifiers.None, 0);
                 var result = instruction.Operation switch
                 {
-                    Op.Send or Op.SendDesignation or Op.SharedWrite or Op.RetireDesignation => new PortableEntityTypeEntry(PrimitiveType.Void, TypeModifiers.None, 0),
+                    Op.Send or Op.SendDesignation or Op.SendComponent or Op.SharedWrite or Op.RetireDesignation => new PortableEntityTypeEntry(PrimitiveType.Void, TypeModifiers.None, 0),
                     Op.SharedCompareExchange => new PortableEntityTypeEntry(PrimitiveType.Bool, TypeModifiers.None, 0),
                     _ => payload
                 };

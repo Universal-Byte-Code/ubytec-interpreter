@@ -142,6 +142,9 @@ public sealed partial class PortableTemporalCoordinator
         }
         if (!_aggregateCells.TryGetValue(message.Identity.Location.Ordinal, out var live) || !Valid(message.Identity, live, message.Leaf))
             throw new InvalidDataException("Queued aggregate designation is not resolvable.");
+        if (message.Leaf is int selected && DynamicAllowed(live) &&
+            !live.ComponentResolutions.Contains((key.Context.Ordinal, queue.To, selected)) && _componentResolutionCount >= 131072)
+            throw new InvalidDataException("Component resolution lifetime limit.");
         var result = message.Identity with { Domain = new(queue.To) };
         Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
             PortableTemporalEffectKind.MessageReceive, Round, 0, deps.AsReadOnly(),
@@ -151,7 +154,9 @@ public sealed partial class PortableTemporalCoordinator
             var rights = _aggregateResolution[(key.Context.Ordinal, queue.To, queue.Contract)].Rights;
             var grant = (key.Context.Ordinal, queue.To);
             if (message.Leaf is int ordinal)
-                live.ComponentResolutions.Add((grant.Item1, grant.Item2, ordinal));
+            {
+                if (live.ComponentResolutions.Add((grant.Item1, grant.Item2, ordinal))) _componentResolutionCount++;
+            }
             else
             {
                 live.Grants[grant] = live.Grants.GetValueOrDefault(grant) | rights;

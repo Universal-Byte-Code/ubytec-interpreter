@@ -371,10 +371,10 @@ internal static class PortableTypedTemporal
             return designation.Location;
         }
 
-        private readonly HashSet<Operand.MediumElementDesignation> receivedComponents = [];
+        private readonly HashSet<(PortableAggregateDesignation Parent, string Contract, int Leaf)> receivedComponents = [];
         private PortableSharedLocationId ResolveComponent(Operand.MediumElementDesignation component)
         {
-            if (receivedComponents.Contains(component) || receivedComponents.Any(c => c.Parent == component.Parent && c.Leaf == component.Leaf && c.Contract.Fingerprint == component.Contract.Fingerprint))
+            if (receivedComponents.Contains((component.Parent, component.Contract.Fingerprint, component.Leaf)))
                 return component.Parent.Location;
             return ResolveMedium(component.Parent);
         }
@@ -850,13 +850,14 @@ internal static class PortableTypedTemporal
                             }
                             if (received.Status == PortableAggregateDeliveryStatus.Invalidated)
                                 throw new InvalidDataException("Retired aggregate identity cannot be delivered.");
+                            var receivedContract = dispatch.Sites[frame.Plan].Function.Code[frame.Pc].AggregateContract!;
                             proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
                             if (received.Designation is { } designation)
                             {
                                 if (received.Leaf is int leaf)
                                 {
-                                    var component = new Operand.MediumElementDesignation(designation, instruction.AggregateContract!, leaf);
-                                    receivedComponents.Add(component); frame.AppendStack(component);
+                                    var component = new Operand.MediumElementDesignation(designation, receivedContract, leaf);
+                                    receivedComponents.Add((component.Parent, component.Contract.Fingerprint, component.Leaf)); frame.AppendStack(component);
                                 }
                                 else
                                 {
