@@ -227,8 +227,8 @@ public sealed class PortableTemporalScalarReferenceTests
         Assert.NotEqual(-1, region);
         Assert.False(plan.IsVisible(0, declaration));
         Assert.True(plan.IsVisible(0, declaration + 1));
-        Assert.False(plan.IsVisible(0, plan.Regions.Length - 1));
-        int[] backEdges = Enumerable.Range(0, plan.Reentries.Length)
+        Assert.False(plan.IsVisible(0, plan.Regions.Count - 1));
+        int[] backEdges = Enumerable.Range(0, plan.Reentries.Count)
             .Where(i => plan.Reentries[i] == region).ToArray();
         Assert.Equal(2, backEdges.Length);
         foreach (int edge in backEdges)

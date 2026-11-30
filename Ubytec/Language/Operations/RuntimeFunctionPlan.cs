@@ -31,12 +31,13 @@ internal sealed record RuntimeFunctionPlan<TPayload, TBinding, TResult>(
     uint FunctionIndex, RuntimeInstructionSite<TPayload>[] Instructions,
     TBinding[] Bindings, int ArgumentCount, TResult Result, RuntimeLexicalPlan Lexical);
 
-internal sealed class RuntimeLexicalPlan(int[][] regions, int[] declarations, int[] targets, int?[] reentries)
+internal sealed class RuntimeLexicalPlan(IReadOnlyList<IReadOnlyList<int>> regions,
+    IReadOnlyList<int> declarations, IReadOnlyList<int> targets, IReadOnlyList<int?> reentries)
 {
-    internal readonly int[][] Regions = regions;
-    internal readonly int[] DeclarationSites = declarations;
-    internal readonly int[] Targets = targets;
-    internal readonly int?[] Reentries = reentries;
+    internal readonly IReadOnlyList<IReadOnlyList<int>> Regions = regions;
+    internal readonly IReadOnlyList<int> DeclarationSites = declarations;
+    internal readonly IReadOnlyList<int> Targets = targets;
+    internal readonly IReadOnlyList<int?> Reentries = reentries;
 
     internal IReadOnlyList<int> Owner(int binding) =>
         DeclarationSites[binding] < 0 ? new[] { -1 } : Regions[DeclarationSites[binding]];
@@ -49,6 +50,6 @@ internal sealed class RuntimeLexicalPlan(int[][] regions, int[] declarations, in
     }
 
     internal RuntimeScopeStep[] Transfer(int from, int to) =>
-        RuntimeScopePath.Plan(Regions[from], to == Regions.Length ? Array.Empty<int>() : Regions[to],
+        RuntimeScopePath.Plan(Regions[from], to == Regions.Count ? Array.Empty<int>() : Regions[to],
             to == Targets[from] ? Reentries[from] : null);
 }

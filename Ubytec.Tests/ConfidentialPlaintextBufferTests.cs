@@ -51,4 +51,31 @@ public class ConfidentialPlaintextBufferTests
         resident.Dispose();
         Assert.Throws<ObjectDisposedException>(() => resident.ReadPush(0));
     }
+
+    [Fact]
+    public void GuardedLexicalPlanSharesOrdinaryScopeAlgorithmsAndRetiresViews()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        var original = new Ubytec.Language.Operations.RuntimeLexicalPlan(
+            new int[][] { [-1], [-1, 1], [-1, 1, 2], [-1, 1], [-1] },
+            [-1, 1, 2], [1, 2, 3, 1, 5], [null, null, null, 1, null]);
+        using var storage = new ConfidentialLexicalStorage(original, ConfidentialPlaintextMemory.Guarded);
+        var plan = storage.Plan;
+        for (int i = 0; i < original.Regions.Count; i++)
+        {
+            Assert.Equal(original.Regions[i].ToArray(), plan.Regions[i].ToArray());
+            Assert.Equal(original.Targets[i], plan.Targets[i]);
+            Assert.Equal(original.Reentries[i], plan.Reentries[i]);
+            for (int b = 0; b < original.DeclarationSites.Count; b++)
+                Assert.Equal(original.IsVisible(b, i), plan.IsVisible(b, i));
+            for (int to = 0; to <= original.Regions.Count; to++)
+                Assert.Equal(original.Transfer(i, to), plan.Transfer(i, to));
+        }
+        for (int b = 0; b < original.DeclarationSites.Count; b++)
+            Assert.Equal(original.Owner(b).ToArray(), plan.Owner(b).ToArray());
+        var borrowed = plan.Regions[2];
+        storage.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => { _ = borrowed[0]; });
+        Assert.Throws<ObjectDisposedException>(() => { _ = plan.Targets[0]; });
+    }
 }

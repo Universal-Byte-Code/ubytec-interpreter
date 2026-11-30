@@ -40,7 +40,8 @@ public static class PortableTemporalScalarReference
     private sealed record WireOperands(PortableInstruction? Instruction, PortableInstructionOccurrence Occurrence);
 
     private sealed record Plan(RuntimeFunctionPlan<WireOperands, PrimitiveType, PrimitiveType> Runtime,
-        int CallableSlots, ConfidentialResidentInstructions? ResidentCode = null);
+        int CallableSlots, ConfidentialResidentInstructions? ResidentCode = null,
+        ConfidentialLexicalStorage? ResidentLexical = null);
     private sealed class Frame(Plan plan, IReadOnlyList<Operand> arguments) : RuntimeFrame<Plan, Operand>(plan, arguments, borrowArguments: plan.ResidentCode is not null)
     {
         internal PortableLoadedInstanceId? ResidentInstance;
@@ -572,8 +573,18 @@ public static class PortableTemporalScalarReference
             if (code[pc] is PortableVariableInstruction variable)
                 declarations[checked((int)variable.BindingIndex)] = pc;
         var lexical = new RuntimeLexicalPlan(layout.Before, declarations, targets, layout.Reentries);
-        return new(new(functionIndex, instructions, bindingTypes, function.ArgumentTypeIndices.Count,
-            module.Types[(int)function.ReturnTypeIndex].Primitive, lexical), slots, residentCode);
+        ConfidentialLexicalStorage? residentLexical = null;
+        try
+        {
+            if (residentCode is not null)
+            {
+                residentLexical = new ConfidentialLexicalStorage(lexical, residentCode.Memory);
+                lexical = residentLexical.Plan;
+            }
+            return new(new(functionIndex, instructions, bindingTypes, function.ArgumentTypeIndices.Count,
+                module.Types[(int)function.ReturnTypeIndex].Primitive, lexical), slots, residentCode, residentLexical);
+        }
+        catch { residentLexical?.Dispose(); throw; }
     }
 
     internal static RuntimeLexicalPlan InspectLexicalScopes(ReadOnlySpan<byte> image, uint functionIndex,
@@ -709,6 +720,7 @@ public static class PortableTemporalScalarReference
             using var bodyOwner = opened.Image;
             ConfidentialResidentInstructions? residentCode = null;
             PortableExecutableFunction? bodyFunction = null;
+            Plan? preparedPlan = null;
             bool transferred = false;
             try
             {
@@ -724,7 +736,7 @@ public static class PortableTemporalScalarReference
                 if (guarded)
                     residentCode = new ConfidentialResidentInstructions(
                         PortableBinaryCodec.BorrowVerifiedFunctionCode(bodyImage, index), bodySites, opened.Memory);
-                var plan = BuildPlan(bodyModule, index, bodySites, maxStackCells, residentCode);
+                var plan = preparedPlan = BuildPlan(bodyModule, index, bodySites, maxStackCells, residentCode);
                 if (plan.Runtime.ArgumentCount != plans[index].Runtime.ArgumentCount ||
                     plan.Runtime.Result != plans[index].Runtime.Result ||
                     !plan.Runtime.Bindings.Take(plan.Runtime.ArgumentCount).SequenceEqual(
@@ -742,13 +754,18 @@ public static class PortableTemporalScalarReference
                 if (bodyFunction is not null && (!transferred || residentCode is not null))
                     foreach (var push in bodyFunction.Instructions.OfType<PortablePushInstruction>())
                         CryptographicOperations.ZeroMemory(push.Immediate);
-                if (!transferred) residentCode?.Dispose();
+                if (!transferred)
+                {
+                    try { preparedPlan?.ResidentLexical?.Dispose(); }
+                    finally { residentCode?.Dispose(); }
+                }
                 GC.KeepAlive(bodyOwner);
             }
         }
         void ForgetPlan(Plan plan)
         {
-            plan.ResidentCode?.Dispose();
+            try { plan.ResidentCode?.Dispose(); }
+            finally { plan.ResidentLexical?.Dispose(); }
             foreach (var site in plan.Runtime.Instructions)
                 if (site.Payload.Instruction is PortablePushInstruction push)
                     CryptographicOperations.ZeroMemory(push.Immediate);
