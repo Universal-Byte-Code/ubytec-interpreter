@@ -1064,6 +1064,64 @@ public sealed class PortableSelfHostedTemporalTests
         finally { Marshal.FreeHGlobal(input); }
     }
 
+    [Fact]
+    public void NativeAuthorityDescriptorResolvesCanonicalSlotsAndExactSubjectContracts()
+    {
+        var runtime = NativeRuntime.Value;
+        var subject = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 1);
+        var other = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 1);
+        var descriptor = new PortableNominalAuthorityDescriptor(
+            [new(0, 1, 0, "z", PortableNominalCapabilityKind.Loan, subject),
+             new(0, 2, 0, "a", PortableNominalCapabilityKind.Loan, subject),
+             new(0, 3, 0, "z", PortableNominalCapabilityKind.Loan, subject),
+             new(1, 0, 0, "b", PortableNominalCapabilityKind.Loan, subject)],
+            [new(0, 4, "z", 1, "b", PortableLoanAccess.Read)]);
+        const int cells = 2 + 4 * 5 + 6;
+        nint directory = Marshal.AllocHGlobal((cells + 1) * 8);
+        nint input = Marshal.AllocHGlobal(4096);
+        try
+        {
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalAuthority" + name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Resolve(PortableNominalAuthorityDescriptor value, int extent = cells)
+            {
+                byte[] bytes = value.Encode();
+                Marshal.Copy(bytes, 0, input, bytes.Length);
+                return Invoke("ResolveDescriptor", Address(input), bytes.Length.ToString(), Address(directory), extent.ToString());
+            }
+            Marshal.WriteInt64(directory, cells * 8, 123456);
+            Assert.Equal(0L, Resolve(descriptor, cells - 1));
+            Assert.Equal(1L, Resolve(descriptor));
+            Assert.Equal(3L, Marshal.ReadInt64(directory));
+            Assert.Equal(1L, Marshal.ReadInt64(directory, 8));
+            // Global slot order: (0,a), (0,z), (1,b).
+            Assert.Equal(1L, Invoke("DescriptorLocalSlot", Address(directory), "0", "0"));
+            Assert.Equal(2L, Invoke("DescriptorLocalSlot", Address(directory), "0", "1"));
+            Assert.Equal(3L, Invoke("DescriptorLocalSlot", Address(directory), "1", "0"));
+            Assert.Equal(0L, Invoke("DescriptorLocalSlot", Address(directory), "0", "2"));
+            Assert.Equal(0L, Invoke("DescriptorLocalSlot", Address(directory), "2", "0"));
+            Assert.Equal(1L, Marshal.ReadInt64(directory, (22 + 3) * 8));
+            Assert.Equal(2L, Marshal.ReadInt64(directory, (22 + 4) * 8));
+            Assert.Equal(1L, Marshal.ReadInt64(directory, (22 + 5) * 8));
+            Assert.Equal(0L, Resolve(descriptor with { Uses = [.. descriptor.Uses.Take(2), descriptor.Uses[2] with { Subject = other }, descriptor.Uses[3]] }));
+            Assert.Equal(0L, Marshal.ReadInt64(directory));
+            Assert.Equal(0L, Resolve(descriptor with { Uses = [.. descriptor.Uses.Take(3), descriptor.Uses[3] with { Subject = other }] }));
+            Assert.Equal(0L, Resolve(descriptor with { Edges = [descriptor.Edges[0] with { ParentName = "missing" }] }));
+            Assert.Equal(0L, Resolve(descriptor with { Edges = [descriptor.Edges[0] with { ChildName = "missing" }] }));
+            Assert.Equal(1L, Resolve(descriptor));
+            Assert.Equal(123456L, Marshal.ReadInt64(directory, cells * 8));
+        }
+        finally { Marshal.FreeHGlobal(input); Marshal.FreeHGlobal(directory); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

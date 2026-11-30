@@ -213,4 +213,229 @@ module (name:"temporal_authority_descriptor",version:"0.1",author:"Ubytec")
         end
         return @cursor == @length
     }
+
+    // Offsets are relative to the original immutable descriptor, not
+    // addresses or authority handles. All rows are runtime-private.
+    // Header: published slot count, published edge count. Slots have five
+    // cells: function, name offset, kind, subject offset, subject extent.
+    // Edges have six cells: caller, PC, callee, parent slot, child slot, limit.
+    // Edge rows start after the maximum possible slot count (use count).
+    func TemporalAuthorityDescriptorCells(t_uint64 uses,t_uint64 edges) -> t_uint64
+    {
+        if @uses == 0 || @uses > 4096 || @edges > 4096
+            return 0
+        end
+        return 2 + @uses * 5 + @edges * 6
+    }
+
+    func TemporalAuthorityDescriptorSlot(t_uint64 directory,t_uint64 index) -> t_uint64 => TemporalCellAddress(@directory, 2 + @index * 5)
+
+    func TemporalAuthorityDescriptorEdge(t_uint64 directory,t_uint64 uses,t_uint64 index) -> t_uint64 => TemporalCellAddress(@directory, 2 + @uses * 5 + @index * 6)
+
+    func TemporalAuthorityBytesEqual(t_uint64 bytes,t_uint64 left,t_uint64 right,t_uint64 size) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0
+        }
+        while @i < @size
+            if TemporalAuthorityReadByte(@bytes, @left + @i) != TemporalAuthorityReadByte(@bytes, @right + @i)
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
+
+    func TemporalAuthorityNamesEqual(t_uint64 bytes,t_uint64 left,t_uint64 right) -> t_uint64
+    {
+        local
+        {
+            t_uint64 size 0
+        }
+        size = TemporalAuthorityReadU16(@bytes, @left)
+        if @size != TemporalAuthorityReadU16(@bytes, @right)
+            return 0
+        end
+        return TemporalAuthorityBytesEqual(@bytes, @left + 2, @right + 2, @size)
+    }
+
+    // Lower bound over the lexicographic (function, name) slot namespace.
+    // This is the same order used by the managed bank for global slots.
+    func TemporalAuthoritySlotLowerBound(t_uint64 bytes,t_uint64 directory,t_uint64 count,t_uint64 fn,t_uint64 name) -> t_uint64
+    {
+        local
+        {
+            t_uint64 lo 0 t_uint64 hi 0 t_uint64 mid 0 t_uint64 row 0 t_uint64 owner 0
+        }
+        hi = @count
+        while @lo < @hi
+            mid = (@lo + @hi) / 2
+            row = TemporalAuthorityDescriptorSlot(@directory, @mid)
+            owner = TemporalCellGet(@row, 0)
+            if @owner < @fn || (@owner == @fn && TemporalAuthorityNameLess(@bytes, TemporalCellGet(@row, 1), @name))
+                lo = @mid + 1
+            else
+                hi = @mid
+            end
+        end
+        return @lo
+    }
+
+    func TemporalAuthoritySlotMatches(t_uint64 bytes,t_uint64 row,t_uint64 fn,t_uint64 name) -> t_uint64
+    {
+        return TemporalCellGet(@row, 0) == @fn && TemporalAuthorityNamesEqual(@bytes, TemporalCellGet(@row, 1), @name)
+    }
+
+    func TemporalAuthoritySlotLookup(t_uint64 bytes,t_uint64 directory,t_uint64 count,t_uint64 fn,t_uint64 name) -> t_uint64
+    {
+        local
+        {
+            t_uint64 index 0
+        }
+        index = TemporalAuthoritySlotLowerBound(@bytes, @directory, @count, @fn, @name)
+        if @index == @count
+            return 0
+        end
+        if !TemporalAuthoritySlotMatches(@bytes, TemporalAuthorityDescriptorSlot(@directory, @index), @fn, @name)
+            return 0
+        end
+        return @index + 1
+    }
+
+    // Resolve request contracts, not rights. Scratch is disposable on error;
+    // a caller must only consume the directory after a successful return.
+    // Input and output must be disjoint; extent is measured in u64 cells.
+    func TemporalAuthorityResolveDescriptor(t_uint64 bytes,t_uint64 length,t_uint64 directory,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 uses 0 t_uint64 edges 0 t_uint64 cursor 12 t_uint64 i 0
+            t_uint64 count 0 t_uint64 fn 0 t_uint64 pc 0 t_uint64 callee 0 t_uint64 name 0
+            t_uint64 kind 0 t_uint64 size 0 t_uint64 subject 0 t_uint64 index 0
+            t_uint64 row 0 t_uint64 other 0 t_uint64 j 0 t_uint64 k 0
+            t_uint64 parent 0 t_uint64 child 0 t_uint64 childRow 0 t_uint64 parentRow 0
+        }
+        if !TemporalAuthorityValidateDescriptor(@bytes, @length)
+            return 0
+        end
+        uses = TemporalReadU32(@bytes, 4)
+        edges = TemporalReadU32(@bytes, 8)
+        if TemporalAuthorityDescriptorCells(@uses, @edges) > @extent
+            return 0
+        end
+        call TemporalCellSet(@directory, 0, 0)
+        call TemporalCellSet(@directory, 1, 0)
+        while @i < @uses
+            fn = TemporalReadU32(@bytes, @cursor)
+            name = @cursor + 12
+            cursor = TemporalAuthorityNameEnd(@bytes, @length, @name)
+            kind = TemporalAuthorityReadByte(@bytes, @cursor)
+            size = TemporalAuthorityReadU16(@bytes, @cursor + 1)
+            subject = @cursor + 3
+            cursor = @subject + @size
+            index = TemporalAuthoritySlotLowerBound(@bytes, @directory, @count, @fn, @name)
+            row = TemporalAuthorityDescriptorSlot(@directory, @index)
+            j = 0
+            if @index < @count
+                j = TemporalAuthoritySlotMatches(@bytes, @row, @fn, @name)
+            end
+            if @j != 0
+                if TemporalCellGet(@row, 2) != @kind || TemporalCellGet(@row, 4) != @size
+                    return 0
+                end
+                if !TemporalAuthorityBytesEqual(@bytes, TemporalCellGet(@row, 3), @subject, @size)
+                    return 0
+                end
+            else
+                // Insert a new slot in canonical order. No edge is resolved
+                // until all slot ordinals have become stable.
+                j = @count
+                while @j > @index
+                    other = TemporalAuthorityDescriptorSlot(@directory, @j - 1)
+                    row = TemporalAuthorityDescriptorSlot(@directory, @j)
+                    k = 0
+                    while @k < 5
+                        call TemporalCellSet(@row, @k, TemporalCellGet(@other, @k))
+                        ++k
+                    end
+                    j = @j - 1
+                end
+                row = TemporalAuthorityDescriptorSlot(@directory, @index)
+                call TemporalCellSet(@row, 0, @fn)
+                call TemporalCellSet(@row, 1, @name)
+                call TemporalCellSet(@row, 2, @kind)
+                call TemporalCellSet(@row, 3, @subject)
+                call TemporalCellSet(@row, 4, @size)
+                ++count
+            end
+            ++i
+        end
+        i = 0
+        while @i < @edges
+            fn = TemporalReadU32(@bytes, @cursor)
+            pc = TemporalReadU32(@bytes, @cursor + 4)
+            callee = TemporalReadU32(@bytes, @cursor + 8)
+            name = @cursor + 12
+            child = TemporalAuthoritySlotLookup(@bytes, @directory, @count, @callee, @name)
+            cursor = TemporalAuthorityNameEnd(@bytes, @length, @name)
+            parent = TemporalAuthoritySlotLookup(@bytes, @directory, @count, @fn, @cursor)
+            cursor = TemporalAuthorityNameEnd(@bytes, @length, @cursor)
+            if @parent == 0 || @child == 0
+                return 0
+            end
+            parentRow = TemporalAuthorityDescriptorSlot(@directory, @parent - 1)
+            childRow = TemporalAuthorityDescriptorSlot(@directory, @child - 1)
+            if TemporalCellGet(@parentRow, 2) != 0 || TemporalCellGet(@childRow, 2) != 0
+                return 0
+            end
+            size = TemporalCellGet(@parentRow, 4)
+            if @size != TemporalCellGet(@childRow, 4)
+                return 0
+            end
+            if !TemporalAuthorityBytesEqual(@bytes, TemporalCellGet(@parentRow, 3), TemporalCellGet(@childRow, 3), @size)
+                return 0
+            end
+            row = TemporalAuthorityDescriptorEdge(@directory, @uses, @i)
+            call TemporalCellSet(@row, 0, @fn)
+            call TemporalCellSet(@row, 1, @pc)
+            call TemporalCellSet(@row, 2, @callee)
+            call TemporalCellSet(@row, 3, @parent - 1)
+            call TemporalCellSet(@row, 4, @child - 1)
+            call TemporalCellSet(@row, 5, TemporalAuthorityReadByte(@bytes, @cursor))
+            ++cursor
+            ++i
+        end
+        call TemporalCellSet(@directory, 0, @count)
+        call TemporalCellSet(@directory, 1, @edges)
+        return 1
+    }
+
+    // Translate a local guest slot ordinal to a directory index plus one.
+    // Zero denotes invalid function/ordinal. No authority is issued.
+    func TemporalAuthorityDescriptorLocalSlot(t_uint64 directory,t_uint64 fn,t_uint64 ordinal) -> t_uint64
+    {
+        local
+        {
+            t_uint64 lo 0 t_uint64 hi 0 t_uint64 mid 0 t_uint64 count 0
+        }
+        count = TemporalCellGet(@directory, 0)
+        hi = @count
+        while @lo < @hi
+            mid = (@lo + @hi) / 2
+            if TemporalCellGet(TemporalAuthorityDescriptorSlot(@directory, @mid), 0) < @fn
+                lo = @mid + 1
+            else
+                hi = @mid
+            end
+        end
+        if @ordinal >= @count - @lo
+            return 0
+        end
+        mid = @lo + @ordinal
+        if TemporalCellGet(TemporalAuthorityDescriptorSlot(@directory, @mid), 0) != @fn
+            return 0
+        end
+        return @mid + 1
+    }
 }
