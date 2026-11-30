@@ -39,6 +39,24 @@ public class ConfidentialStackStorageTests
     }
 
     [Fact]
+    public void OwnedArgumentsAreClearedWithoutMutatingBorrowedInput()
+    {
+        var value = RuntimeCellOperand.Typed(PrimitiveType.Int64, 42, PortableEventVisibility.Secret);
+        var caller = new[] { value };
+        var frame = new Frame(caller);
+        var owned = frame.Arguments!;
+        Assert.Equal(value, owned[0]);
+        frame.RetireManagedReferences();
+        Assert.Null(owned[0]);
+        Assert.Equal(value, caller[0]);
+
+        var borrowed = new Frame(caller, borrow: true);
+        borrowed.RetireManagedReferences();
+        Assert.Equal(value, caller[0]);
+        Assert.Null(borrowed.Arguments);
+    }
+
+    [Fact]
     public void ManagedPreparationRetirementErasesOwnedReferencesWithoutChangingLiveState()
     {
         var frame = new Frame();

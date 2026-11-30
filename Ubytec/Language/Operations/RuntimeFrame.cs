@@ -15,9 +15,22 @@ internal interface IRuntimeStackBacking<T> : IList<T> where T : class
 /// <summary>State common to every admitted managed activation. Backend-specific
 /// storage and continuations are separate from the program counter and operand
 /// stack. An unentered frame is a pending call, not a live identity.</summary>
-internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<TOperand> arguments, bool borrowArguments = false) where TOperand : class
+internal abstract class RuntimeFrame<TPlan, TOperand> where TOperand : class
 {
-    internal readonly TPlan Plan = plan;
+    internal readonly TPlan Plan;
+    private TOperand[]? ownedArguments;
+
+    protected RuntimeFrame(TPlan plan, IReadOnlyList<TOperand> arguments, bool borrowArguments = false)
+    {
+        Plan = plan;
+        Arguments = borrowArguments ? arguments : Array.AsReadOnly(ownedArguments = arguments.ToArray());
+    }
+
+    private void EraseOwnedArguments()
+    {
+        if (ownedArguments is not null) Array.Clear(ownedArguments);
+        ownedArguments = null;
+    }
     internal List<TOperand> Stack = [];
     private IRuntimeStackBacking<TOperand>? stackBacking;
     private IRuntimeStackBacking<TOperand>? stackScratch;
@@ -71,8 +84,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
     internal readonly RuntimeReturnContinuation<TOperand> ReturnContinuation = new();
     internal readonly RuntimeScopeStack ScopeStack = new();
     internal readonly Dictionary<int, PortableScopedBindingInstanceId> Owned = [];
-    internal IReadOnlyList<TOperand>? Arguments { get; private set; } =
-        borrowArguments ? arguments : Array.AsReadOnly(arguments.ToArray());
+    internal IReadOnlyList<TOperand>? Arguments { get; private set; }
     internal bool Returning { get; private set; }
     private TOperand? returned;
     private IRuntimeStackBacking<TOperand>? transferBacking;
@@ -91,6 +103,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
         if (Arguments is IRuntimeStackBacking<TOperand> native) backing.CopyFrom(native);
         else backing.Replace(Arguments);
         transferBacking = backing;
+        EraseOwnedArguments();
         Arguments = readOnly;
     }
 
@@ -104,6 +117,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
         {
             if (args is IRuntimeStackBacking<TOperand> native) backing.CopyFrom(native);
             else backing.Replace(args);
+            EraseOwnedArguments();
             Arguments = readOnly;
         }
         else if (Returning && returned is { } result) backing.Append(result);
@@ -116,6 +130,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
         if (Activation is null || Arguments is null || ScopeStack.Count == 0)
             throw new InvalidOperationException("Activation root has not been admitted or entry already completed.");
         transferBacking?.Clear();
+        EraseOwnedArguments();
         Arguments = null;
     }
 
@@ -160,8 +175,10 @@ internal abstract class RuntimeFrame<TPlan, TOperand>(TPlan plan, IReadOnlyList<
         managedScratch?.Clear();
         managedScratch = null;
         Stack.Clear();
+        EraseOwnedArguments();
         Arguments = null;
         returned = null;
+        ReturnContinuation.Cancel();
     }
 
     internal void CommitWorkspace(RuntimePreparedFrame<TOperand> prepared)
@@ -259,6 +276,17 @@ internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : c
     internal readonly RuntimeActivations<TFrame> Frames = new();
     internal RuntimeExecutionPhase Phase { get; private set; }
     internal TOperand? Result { get; private set; }
+
+    // A trusted result collector consumes the completed result after ordered
+    // termination. Never retain the boxed operand for the rest of the batch.
+    internal TOperand? TakeCompletedResult()
+    {
+        if (Phase != RuntimeExecutionPhase.Terminated)
+            throw new InvalidOperationException("Result requires a terminated context.");
+        var result = Result;
+        Result = null;
+        return result;
+    }
 
     // Read-only frontier selection. No identity, storage or continuation
     // mutation is permitted here, even for a serial preparation worker.

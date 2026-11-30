@@ -14,18 +14,23 @@ internal sealed class PortableScalarResultStorage : IReadOnlyList<ulong?>, IDisp
     internal PortableScalarResultStorage(IReadOnlyList<ulong?> values,
         IReadOnlyList<PortableRuntimeContextId> contexts,
         Func<PortableRuntimeContextId, PortableEventVisibility> visibility)
+        : this(values.Count, i => values[i], contexts, visibility) { }
+
+    internal PortableScalarResultStorage(int count, Func<int, ulong?> read,
+        IReadOnlyList<PortableRuntimeContextId> contexts,
+        Func<PortableRuntimeContextId, PortableEventVisibility> visibility)
     {
-        if (values.Count != contexts.Count)
+        if (count != contexts.Count)
             throw new InvalidDataException("Result context count mismatch.");
         try
         {
-            var projection = new PortableScalarResultProjection[values.Count];
-            for (int i = 0; i < values.Count; i++)
+            var projection = new PortableScalarResultProjection[count];
+            for (int i = 0; i < count; i++)
             {
                 var label = visibility(contexts[i]);
                 PortableResourceCipher.ValidateVisibility(label);
                 bool secret = label == PortableEventVisibility.Secret;
-                ulong? value = values[i];
+                ulong? value = read(i);
                 cells.Add(new Cell(value), secret);
                 projection[i] = new(contexts[i], label, secret ? null : value);
             }

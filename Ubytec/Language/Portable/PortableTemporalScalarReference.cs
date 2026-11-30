@@ -91,18 +91,31 @@ public static class PortableTemporalScalarReference
         private ConfidentialStackStorage? nativeStackScratch;
         private ConfidentialStackStorage? nativeTransfer;
         private ConfidentialStackStorage? preparedTransfer;
+        private Operand[]? preparedManagedArguments;
 
         internal void ReleasePreparedTransfer()
         {
             preparedTransfer?.Dispose();
             preparedTransfer = null;
+            if (preparedManagedArguments is not null) Array.Clear(preparedManagedArguments);
+            preparedManagedArguments = null;
         }
 
         internal RuntimeCall<Plan, Operand> PrepareCall(Plan target, IList<Operand> stack)
         {
             int arity = target.Runtime.ArgumentCount;
             if (StorageMemory == ConfidentialPlaintextMemory.Managed)
-                return RuntimeCall<Plan, Operand>.FromStack(target, stack, arity);
+            {
+                if (arity < 0 || arity > stack.Count || preparedManagedArguments is not null)
+                    throw new InvalidOperationException("Invalid managed call arguments.");
+                var arguments = preparedManagedArguments = new Operand[arity];
+                int start = stack.Count - arity;
+                for (int i = 0; i < arity; i++) arguments[i] = stack[start + i];
+                for (int i = 0; i < arity; i++) stack.RemoveAt(stack.Count - 1);
+                // Borrow only through admission; caller erases after the callee
+                // has copied to its owned managed or guarded transfer storage.
+                return RuntimeCall<Plan, Operand>.BorrowPreparedArguments(target, Array.AsReadOnly(arguments));
+            }
             if (stack is not ConfidentialStackStorage native || arity < 0 || arity > native.Count)
                 throw new InvalidOperationException("Invalid guarded call arguments.");
             if (preparedTransfer is not null) throw new InvalidOperationException("Transfer already prepared.");
@@ -1072,7 +1085,7 @@ public static class PortableTemporalScalarReference
                 // Use the authorized scalar projection made before retirement.
                 trace.Add(new(coordinator.Round, boundary.Kind, published, boundary.Fuel, boundary.Occurrence,
                     data.Result), published.Visibility == PortableEventVisibility.Secret);
-            }, state => RuntimeCellOperand.ProjectBits(state.Execution.Result), parallel,
+            }, state => RuntimeCellOperand.ProjectBits(state.Execution.TakeCompletedResult()), parallel,
             externalRevocations is null ? null : c =>
             {
                 // Poll trusted host only between committed rounds. No worker can
@@ -1083,14 +1096,16 @@ public static class PortableTemporalScalarReference
                 foreach (var request in requests)
                     c.QueueAdmission(new(checked(++ordinal), next, PortableAdmissionKind.RevokeConfidential,
                         ConfidentialRevocationSchedule.Encode(request.Slot, request.Kind)));
-            }, copyEvents: false);
+            }, copyEvents: false, collectResults: (count, read) =>
+                completedResults = new PortableScalarResultStorage(count, read, rootContexts,
+                    coordinator.ScalarResultVisibility));
         completedSnapshot = session.Snapshot;
         if (residents.Count != 0 || liveFrames.Count != 0)
             throw new InvalidOperationException("Live confidential residency at normal termination.");
         trace.Seal();
         completedAuthority = coordinator.CreateObservationAuthority();
-        completedResults = new PortableScalarResultStorage(session.Results, rootContexts,
-            coordinator.ScalarResultVisibility);
+        if (completedResults is null || !ReferenceEquals(session.Results, completedResults))
+            throw new InvalidOperationException("Missing protected result collection.");
         var outcome = new PortableScalarOutcome(trace, completedResults, session.Snapshot)
         {
             PublicTimeline = coordinator.ProjectPublicTimeline(),

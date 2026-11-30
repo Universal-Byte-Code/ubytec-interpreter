@@ -15,7 +15,8 @@ internal static class RuntimeExecutionSession
         IReadOnlyList<TEntry> entries, Func<PortableRuntimeContextId, TEntry, TState> create,
         Func<TState, TProposal> prepare, Action<PortableTurnKey, TState, TProposal> commit,
         Func<TState, TResult> result, bool parallel, Action<PortableTemporalCoordinator>? beforeRound = null,
-        bool copyEvents = true)
+        bool copyEvents = true,
+        Func<int, Func<int, TResult>, IReadOnlyList<TResult>>? collectResults = null)
     {
         if (entries.Count == 0 || coordinator.LiveCount != 0)
             throw new InvalidOperationException("Session requires a fresh coordinator and at least one entry.");
@@ -41,7 +42,21 @@ internal static class RuntimeExecutionSession
         // Failed rounds deliberately do not unload live activations or publish
         // a successful session outcome. Normal completion proves retirement.
         coordinator.Identity.Unload(loaded);
-        return new(Array.AsReadOnly(states.Select(result).ToArray()), coordinator.Capture(),
-            copyEvents ? Array.AsReadOnly(coordinator.Events.ToArray()) : Array.Empty<PortablePublishedEvent>());
+        var snapshot = coordinator.Capture();
+        IReadOnlyList<TResult>? results = null;
+        try
+        {
+            results = collectResults is null
+                ? Array.AsReadOnly(states.Select(result).ToArray())
+                : collectResults(states.Length, i => result(states[i]));
+            return new(results, snapshot,
+                copyEvents ? Array.AsReadOnly(coordinator.Events.ToArray()) : Array.Empty<PortablePublishedEvent>());
+        }
+        catch
+        {
+            try { (results as IDisposable)?.Dispose(); }
+            finally { snapshot.Dispose(); }
+            throw;
+        }
     }
 }

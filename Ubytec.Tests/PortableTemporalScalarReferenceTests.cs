@@ -114,6 +114,23 @@ public sealed class PortableTemporalScalarReferenceTests
     }
 
     [Fact]
+    public void ResultCollectorReadsExactlyOnceInAdmissionOrder()
+    {
+        var contexts = Enumerable.Range(1, 3)
+            .Select(i => new PortableRuntimeContextId(Guid.Empty, (ulong)i)).ToArray();
+        var reads = new List<int>();
+        using var results = new PortableScalarResultStorage(contexts.Length, i =>
+        {
+            reads.Add(i);
+            return i == 1 ? null : (ulong)(i + 42);
+        }, contexts, context => context.Ordinal == 1 ? PortableEventVisibility.Public : PortableEventVisibility.Secret);
+        Assert.Equal(new[] { 0, 1, 2 }, reads);
+        Assert.Equal(new ulong?[] { 42, null, 44 }, results.ToArray());
+        Assert.Equal(new ulong?[] { 42, null, null }, results.PublicResults.Select(x => x.Value));
+        Assert.Equal(new[] { 0, 1, 2 }, reads);
+    }
+
+    [Fact]
     public void ProtectedHistorySerializesLogicalValuesAndRetiresSecretReads()
     {
         using var first = new PortableProtectedSequence<string>();
