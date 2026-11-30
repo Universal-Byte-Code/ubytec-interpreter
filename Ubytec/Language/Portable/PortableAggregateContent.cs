@@ -25,14 +25,39 @@ internal sealed class PortableAggregateContract
     private sealed record Node(PrimitiveType? Scalar, int Leaves, Node? Element = null,
         int Length = 0, (string Name, Node Type)[]? Fields = null);
     private readonly Node root;
+    private readonly byte[] descriptor;
+    internal const int MaxDescriptorBytes = 4 * 1024 * 1024;
+    internal byte[] EncodeDescriptor() => (byte[])descriptor.Clone();
     internal string Fingerprint { get; }
     internal int CellCount => root.Leaves;
     internal int ByteCount => checked(CellCount * sizeof(ulong));
 
-    private PortableAggregateContract(Node root, string fingerprint)
+    private PortableAggregateContract(Node root, byte[] descriptor)
     {
         this.root = root;
-        Fingerprint = fingerprint;
+        this.descriptor = descriptor;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData("UBYTEC-AGGREGATE-CONTENT-V0\0"u8);
+        hash.AppendData(descriptor);
+        Fingerprint = Convert.ToHexString(hash.GetHashAndReset());
+    }
+
+    // Incoming descriptors do not create trusted nominal declarations.
+    // The host chooses independently resolved contracts, and the complete
+    // canonical bytes must agree with one of those contracts.
+    internal static PortableAggregateContract ResolveDescriptor(ReadOnlySpan<byte> bytes,
+        IReadOnlyDictionary<string, PortableAggregateContract> admitted)
+    {
+        if (bytes.IsEmpty || bytes.Length > MaxDescriptorBytes)
+            throw Invalid("Invalid aggregate descriptor extent.");
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData("UBYTEC-AGGREGATE-CONTENT-V0\0"u8);
+        hash.AppendData(bytes);
+        string fingerprint = Convert.ToHexString(hash.GetHashAndReset());
+        if (!admitted.TryGetValue(fingerprint, out var contract) ||
+            contract.Fingerprint != fingerprint || !bytes.SequenceEqual(contract.descriptor))
+            throw Invalid("Unknown or mismatched aggregate contract descriptor.");
+        return contract;
     }
 
     internal static PortableAggregateContract Bind(StaticStorageLayout layout,
@@ -41,14 +66,19 @@ internal sealed class PortableAggregateContract
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(claims);
-        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("UBYTEC-AGGREGATE-CONTENT-V0\0"u8);
+        using var wire = new MemoryStream();
+        void Append(ReadOnlySpan<byte> bytes)
+        {
+            if (bytes.Length > MaxDescriptorBytes - wire.Length)
+                throw Invalid("Aggregate descriptor byte limit.");
+            wire.Write(bytes);
+        }
         int nodes = MaxNodes;
         void Int(int value)
         {
             Span<byte> bytes = stackalloc byte[4];
             BinaryPrimitives.WriteInt32LittleEndian(bytes, value);
-            hash.AppendData(bytes);
+            Append(bytes);
         }
         void Text(string value)
         {
@@ -56,7 +86,7 @@ internal sealed class PortableAggregateContract
                 throw Invalid("Invalid aggregate contract name extent.");
             byte[] bytes = Utf8.GetBytes(value);
             if (bytes.Length > MaxFieldBytes) throw Invalid("Invalid aggregate contract name extent.");
-            Int(bytes.Length); hash.AppendData(bytes);
+            Int(bytes.Length); Append(bytes);
         }
         Node Build(StaticStorageLayout current, int depth)
         {
@@ -86,8 +116,8 @@ internal sealed class PortableAggregateContract
                 if (current.Members.Count is < 1 or > MaxLeaves)
                     throw Invalid("Invalid aggregate field extent.");
                 Int(2); Text(claim.Identity.Authority); Text(claim.Identity.Module); Text(claim.Identity.Version);
-                hash.AppendData(id.ToByteArray(bigEndian: true));
-                hash.AppendData(Convert.FromHexString(declaration.DefinitionDigest));
+                Append(id.ToByteArray(bigEndian: true));
+                Append(Convert.FromHexString(declaration.DefinitionDigest));
                 Int(current.Members.Count);
                 var fields = new (string Name, Node Type)[current.Members.Count];
                 int leaves = 0;
@@ -110,7 +140,7 @@ internal sealed class PortableAggregateContract
         }
         var root = Build(layout, 0);
         if (root.Scalar.HasValue) throw Invalid("Aggregate contract requires an array or nominal aggregate.");
-        return new(root, Convert.ToHexString(hash.GetHashAndReset()));
+        return new(root, wire.ToArray());
     }
 
     internal (int Offset, PrimitiveType Primitive) Locate(IReadOnlyList<Step> path)

@@ -24,7 +24,7 @@ public sealed class PortableAggregateOperandTests
         Assert.Throws<InvalidDataException>(() => RuntimeOperandTypes.RequirePredicate(type));
         Assert.Throws<InvalidDataException>(() => RuntimeOperandTypes.ScalarResult(0x20, type, type));
         Assert.Throws<InvalidDataException>(() => new EntityType.Aggregate(new string('a', 64)));
-        Assert.Throws<InvalidDataException>(() => PortableEntityTypeEntry.FromSemantic(type));
+        Assert.Equal(type, PortableEntityTypeEntry.FromSemantic(type).ToEntityType());
     }
 
     [Fact]

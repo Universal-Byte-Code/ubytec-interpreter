@@ -50,6 +50,9 @@ internal static class PortableTypedFlow
             while (layer?.Domain is EntityDomain.Contextual) layer = layer.Inner;
             return layer is { Domain: EntityDomain.CommonMedium, Inner: null };
         }
+        if (function.Result.IsAggregate || function.Bindings.Any(b => b.IsAggregate) ||
+            function.Code.Any(i => i.LiteralType?.IsAggregate == true))
+            throw new InvalidDataException("Aggregate executable contracts require admitted layout and operations.");
         if (function.Result.HasCommonDomains ||
             function.Bindings.Take(function.ArgumentCount).Any(b => b.HasCommonDomains) ||
             function.Bindings.Any(b => !AdmittedMedium(b)))

@@ -8,25 +8,35 @@ namespace Ubytec.Language.Portable;
 /// Outer layers precede their content: contextual tag 1, common-medium
 /// tag 2 followed by a nominal binder in RFC byte order, and terminal
 /// tag 0 followed by primitive and declaration modifiers. A binder is
-/// not a runtime medium instance, location, or authority.</summary>
+/// not a runtime medium instance, location, or authority. Terminal tag 3
+/// references an aggregate contract by its 32-byte fingerprint. Decoding a
+/// descriptor alone does not admit that contract for execution.</summary>
 internal sealed record PortableEntityTypeEntry
 {
     internal const int MinEncodedSize = 6;
     internal const int MaxDesignationDepth = 128;
-    internal const int MaxEncodedSize = MinEncodedSize + MaxDesignationDepth * 17;
+    internal const int ScalarMaxEncodedSize = MinEncodedSize + MaxDesignationDepth * 17;
+    internal const int AggregateTerminalSize = 33;
+    internal const int MaxEncodedSize = AggregateTerminalSize + MaxDesignationDepth * 17;
     internal sealed record Layer(EntityDomain Domain, Layer? Inner);
     internal PrimitiveType Primitive { get; }
+    internal string? AggregateFingerprint { get; }
+    internal bool IsAggregate => AggregateFingerprint is not null;
     internal TypeModifiers Modifiers { get; }
     internal Layer? Domains { get; }
     internal int DesignationDepth { get; }
     internal bool HasCommonDomains { get; }
     internal bool IsDesignation => Domains is not null;
-    internal bool IsScalarCell => !IsDesignation && Primitive != PrimitiveType.Void;
+    internal bool IsScalarCell => !IsDesignation && !IsAggregate && Primitive != PrimitiveType.Void;
 
     internal PortableEntityTypeEntry(PrimitiveType primitive, TypeModifiers modifiers, int designationDepth)
         : this(primitive, modifiers, ContextualLayers(designationDepth)) { }
 
     internal PortableEntityTypeEntry(PrimitiveType primitive, TypeModifiers modifiers, Layer? domains)
+        : this(primitive, modifiers, domains, null) { }
+
+    private PortableEntityTypeEntry(PrimitiveType primitive, TypeModifiers modifiers, Layer? domains,
+        string? aggregateFingerprint)
     {
         int depth = 0;
         bool common = false;
@@ -37,8 +47,15 @@ internal sealed record PortableEntityTypeEntry
                 throw new InvalidDataException("Invalid portable designation domain layers.");
             common |= layer.Domain is EntityDomain.CommonMedium;
         }
-        if (!PortableCallableTable.IsScalarSignatureType(primitive, (uint)modifiers, 1, result: depth == 0))
+        if (aggregateFingerprint is not null)
+        {
+            _ = new EntityType.Aggregate(aggregateFingerprint);
+            if (primitive != PrimitiveType.CustomType || modifiers != TypeModifiers.None)
+                throw new InvalidDataException("Invalid aggregate type terminal.");
+        }
+        else if (!PortableCallableTable.IsScalarSignatureType(primitive, (uint)modifiers, 1, result: depth == 0))
             throw new InvalidDataException("Unsupported portable entity type.");
+        AggregateFingerprint = aggregateFingerprint;
         Primitive = primitive;
         Modifiers = modifiers;
         Domains = domains;
@@ -68,6 +85,7 @@ internal sealed record PortableEntityTypeEntry
 
     internal UType ToDeclared()
     {
+        if (IsAggregate) throw new InvalidDataException("Aggregate fingerprint requires an admitted declaration environment.");
         DesignationDomainLayer? Build(Layer? layer) => layer is null ? null :
             new(layer.Domain is EntityDomain.CommonMedium common ? common.Binder : null, Build(layer.Inner));
         return new(Primitive, Modifiers, designationDepth: DesignationDepth,
@@ -78,6 +96,7 @@ internal sealed record PortableEntityTypeEntry
     {
         null => new(PrimitiveType.Void, TypeModifiers.None, 0),
         EntityType.Ordinary ordinary => FromDeclared(ordinary.Type),
+        EntityType.Aggregate aggregate => new(PrimitiveType.CustomType, TypeModifiers.None, null, aggregate.Fingerprint),
         EntityType.Designation designation => FromSemantic(designation.Content).Designate(designation.Domain),
         _ => throw new InvalidDataException("Unsupported semantic operand type.")
     };
@@ -87,7 +106,7 @@ internal sealed record PortableEntityTypeEntry
         if (Primitive == PrimitiveType.Void)
             throw new InvalidDataException("Void is a result contract, not an operand type.");
         EntityType Build(Layer? layer) => layer is null
-            ? EntityType.FromDeclared(new UType(Primitive, Modifiers))
+            ? IsAggregate ? new EntityType.Aggregate(AggregateFingerprint!) : EntityType.FromDeclared(new UType(Primitive, Modifiers))
             : new EntityType.Designation(Build(layer.Inner), layer.Domain);
         return Build(Domains);
     }
@@ -96,18 +115,18 @@ internal sealed record PortableEntityTypeEntry
     {
         if (Primitive == PrimitiveType.Void || DesignationDepth == MaxDesignationDepth)
             throw new InvalidDataException("Cannot designate this type.");
-        return new(Primitive, Modifiers, new Layer(domain ?? EntityDomain.Local, Domains));
+        return new(Primitive, Modifiers, new Layer(domain ?? EntityDomain.Local, Domains), AggregateFingerprint);
     }
 
     internal PortableEntityTypeEntry Evaluate()
     {
         if (Domains is null) throw new InvalidDataException("Evaluation requires a designation.");
-        return new(Primitive, Modifiers, Domains.Inner);
+        return new(Primitive, Modifiers, Domains.Inner, AggregateFingerprint);
     }
 
     internal byte[] Encode()
     {
-        int size = MinEncodedSize;
+        int size = IsAggregate ? AggregateTerminalSize : MinEncodedSize;
         for (var layer = Domains; layer is not null; layer = layer.Inner)
             size += layer.Domain is EntityDomain.CommonMedium ? 17 : 1;
         var data = new byte[size];
@@ -123,6 +142,12 @@ internal sealed record PortableEntityTypeEntry
             }
             else data[offset++] = 1;
         }
+        if (IsAggregate)
+        {
+            data[offset++] = 3;
+            Convert.FromHexString(AggregateFingerprint!).CopyTo(data, offset);
+            return data;
+        }
         data[offset++] = 0;
         data[offset++] = (byte)Primitive;
         BinaryPrimitives.WriteUInt32LittleEndian(data.AsSpan(offset), (uint)Modifiers);
@@ -134,7 +159,7 @@ internal sealed record PortableEntityTypeEntry
         if (data.Length is < MinEncodedSize or > MaxEncodedSize)
             throw new InvalidDataException("Invalid portable entity type extent.");
         var domains = new List<EntityDomain>();
-        while (!data.IsEmpty && data[0] != 0)
+        while (!data.IsEmpty && data[0] is not (0 or 3))
         {
             if (domains.Count >= MaxDesignationDepth)
                 throw new InvalidDataException("Portable designation depth exceeds limit.");
@@ -150,10 +175,12 @@ internal sealed record PortableEntityTypeEntry
             }
             else throw new InvalidDataException("Unknown or truncated portable designation layer.");
         }
-        if (data.Length != MinEncodedSize || data[0] != 0)
-            throw new InvalidDataException("Invalid terminal portable entity type.");
         Layer? layers = null;
         for (int i = domains.Count - 1; i >= 0; i--) layers = new(domains[i], layers);
+        if (data.Length == AggregateTerminalSize && data[0] == 3)
+            return new(PrimitiveType.CustomType, TypeModifiers.None, layers, Convert.ToHexString(data[1..]));
+        if (data.Length != MinEncodedSize || data[0] != 0)
+            throw new InvalidDataException("Invalid terminal portable entity type.");
         return new((PrimitiveType)data[1],
             (TypeModifiers)BinaryPrimitives.ReadUInt32LittleEndian(data[2..]), layers);
     }
