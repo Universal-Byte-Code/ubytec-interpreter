@@ -174,4 +174,36 @@ public class ConfidentialStackStorageTests
         buffer.Dispose();
         Assert.Throws<ObjectDisposedException>(() => proposal.Result);
     }
+
+    [Fact]
+    public void ScalarValueKernelMatchesManagedStackAcrossOpcodesAndTraps()
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        using var native = new ConfidentialStackStorage(4, ConfidentialPlaintextMemory.Guarded);
+        byte[] ops = [0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2A,
+            0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x40, 0x41, 0x42, 0x43, 0x44, 0x45,
+            0x46, 0x47, 0x48, 0x49];
+        ulong[] bits = [0, 1, 2, 63, 64, 0x8000000000000000UL, ulong.MaxValue];
+        foreach (byte op in ops)
+        foreach (ulong left in bits)
+        foreach (ulong right in bits)
+        {
+            var managed = new List<Operand> {
+                RuntimeCellOperand.Typed(PrimitiveType.Int64, left),
+                RuntimeCellOperand.Typed(PrimitiveType.UInt64, right)
+            };
+            native.Replace(managed);
+            bool expected = RuntimeCellOperand.TryApplyScalar(managed, op, PrimitiveType.Default);
+            Assert.Equal(expected, RuntimeCellOperand.TryApplyScalar(native, op, PrimitiveType.Default));
+            Assert.Equal(managed.ToArray(), native.Snapshot().ToArray());
+        }
+
+        native.Clear();
+        native.Append(RuntimeCellOperand.Raw(42));
+        Assert.Equal(new RuntimeCellValue(PrimitiveType.Default, 42), native.ReadScalar(0));
+        native.WriteScalar(0, new(PrimitiveType.Int64, -1));
+        Assert.Equal(ulong.MaxValue, native.ReadScalar(0).UnsignedBits);
+        Assert.Throws<ArgumentOutOfRangeException>(() => native.WriteScalar(1, new(PrimitiveType.Int64, 0)));
+        Assert.True(typeof(RuntimeCellValue).IsValueType);
+    }
 }

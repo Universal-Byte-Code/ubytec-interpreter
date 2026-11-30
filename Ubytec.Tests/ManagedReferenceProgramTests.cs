@@ -301,7 +301,7 @@ public class ManagedReferenceProgramTests
             """);
         var first = program.RunContexts(["Main", "Main"], quantum: 1);
         var second = program.RunContexts(["Main", "Main"], quantum: 1, parallelPreparation: true);
-        Assert.All(first.Results, result => { Assert.Null(result.Fault); Assert.Equal(3, result.Result!.Bits); });
+        Assert.All(first.Results, result => { Assert.Null(result.Fault); Assert.Equal(3, result.Result!.Value.Bits); });
         Assert.Equal(first.Snapshot.Trace, second.Snapshot.Trace);
         var events = first.Events.Where(e => e.Id.Context.Ordinal != 0).ToArray();
         Assert.All(events.GroupBy(e => e.Effect!.Round), round =>
@@ -462,7 +462,7 @@ public class ManagedReferenceProgramTests
         var parallel = program.RunContexts(["Faulty", "Main"], quantum: 2, parallelPreparation: true);
         Assert.Contains("Explicit trap", serial.Results[0].Fault!.Message);
         Assert.Null(serial.Results[0].Result);
-        Assert.Equal(42, serial.Results[1].Result!.Bits);
+        Assert.Equal(42, serial.Results[1].Result!.Value.Bits);
         Assert.Equal(serial.Snapshot.Trace, parallel.Snapshot.Trace);
         var effects = serial.Events.Where(e => e.Id.Context == serial.Results[0].Context)
             .Select(e => e.Effect!.Kind.ToString()).ToArray();
@@ -485,7 +485,7 @@ public class ManagedReferenceProgramTests
             """);
         var session = program.RunContexts(["Faulty", "Main"], quantum: 2);
         Assert.Contains("arithmetic trap", session.Results[0].Fault!.Message);
-        Assert.Equal(42, session.Results[1].Result!.Bits);
+        Assert.Equal(42, session.Results[1].Result!.Value.Bits);
         var failed = session.Events.Where(e => e.Id.Context == session.Results[0].Context)
             .Select(e => e.Effect!.Kind.ToString()).ToArray();
         Assert.Equal(new[] { "SourceFault", "ScopeLeave", "ScopeLeave", "SourceActivationAbort", "ContextCancelled" },
@@ -710,7 +710,7 @@ public class ManagedReferenceProgramTests
         Assert.Null(result.Results[0].Fault);
         Assert.Null(result.Results[1].Result);
         Assert.Null(result.Results[1].Fault);
-        Assert.Equal(42, result.Results[2].Result!.Bits);
+        Assert.Equal(42, result.Results[2].Result!.Value.Bits);
         Assert.Throws<SyntaxException>(() => Compile("return 42", result: "t_void"));
         Assert.Throws<SyntaxException>(() => Compile("push 42", result: "t_void"));
         Assert.Throws<SyntaxException>(() => Compile("nop"));

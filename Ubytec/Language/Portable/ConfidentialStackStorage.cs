@@ -11,7 +11,7 @@ namespace Ubytec.Language.Portable;
 /// The private layout is a type byte and eight little-endian payload bytes.
 /// It is neither a guest address space nor a portable binary format.
 /// Individual operand reads still materialize temporary managed objects.</summary>
-internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, IReadOnlyList<Operand>, IDisposable
+internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, IReadOnlyList<Operand>, IRuntimeScalarStack, IDisposable
 {
     private const int Width = 9;
     private readonly ConfidentialPlaintextBuffer bytes;
@@ -55,23 +55,26 @@ internal sealed class ConfidentialStackStorage : IRuntimeStackBacking<Operand>, 
         return index * Width;
     }
 
+    public RuntimeCellValue ReadScalar(int index)
+    {
+        try
+        {
+            var cell = bytes.ReadOnlySpan.Slice(Offset(index), Width);
+            return new((PrimitiveType)cell[0], BinaryPrimitives.ReadInt64LittleEndian(cell[1..]));
+        }
+        finally { GC.KeepAlive(bytes); }
+    }
+
+    public void WriteScalar(int index, RuntimeCellValue value)
+    {
+        try { Write(bytes.Span.Slice(Offset(index), Width), value); }
+        finally { GC.KeepAlive(bytes); }
+    }
+
     public Operand this[int index]
     {
-        get
-        {
-            try
-            {
-                var cell = bytes.ReadOnlySpan.Slice(Offset(index), Width);
-                return RuntimeCellOperand.Typed((PrimitiveType)cell[0],
-                    BinaryPrimitives.ReadUInt64LittleEndian(cell[1..]));
-            }
-            finally { GC.KeepAlive(bytes); }
-        }
-        set
-        {
-            try { Write(bytes.Span.Slice(Offset(index), Width), Scalar(value)); }
-            finally { GC.KeepAlive(bytes); }
-        }
+        get => new Operand.Value(ReadScalar(index));
+        set => WriteScalar(index, Scalar(value));
     }
 
     public void Add(Operand value) => Append(value);

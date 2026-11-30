@@ -125,22 +125,20 @@ internal sealed class ManagedReferenceProgram
             "pre--" or "post--" => 0x26,
             _ => throw Invalid("Unsupported unary operation.")
         };
-        return ((Operand.Value)RuntimeCellOperand.Unary(opcode, new Operand.Value(value), value.Type)).Content;
+        return RuntimeCellOperand.UnaryValue(opcode, value, value.Type);
     }
 
     private static CellValue Binary(string operation, CellValue left, CellValue right)
     {
-        var l = new Operand.Value(left);
-        var r = new Operand.Value(right);
         PrimitiveType resultType = operation is "<" or "<=" or ">" or ">="
             ? PrimitiveType.Bool : left.Type;
         if (operation == "^")
-            return ((Operand.Value)RuntimeCellOperand.Power(l, r, resultType)).Content;
-        if (!RuntimeCellOperand.TryBinary(
+            return RuntimeCellOperand.PowerValue(left, right, resultType);
+        if (!RuntimeCellOperand.TryBinaryValue(
             ScalarExpressions.BinaryOpcode(operation, () => RuntimeCellOperand.IsUnsignedInteger(left.Type)),
-            l, r, resultType, out var result))
+            left, right, resultType, out var result))
             throw Invalid("Scalar arithmetic trap.");
-        return ((Operand.Value)result).Content;
+        return result;
     }
 
     private static Operand Initial(EntityType[] contents, int index, VAR declaration)
