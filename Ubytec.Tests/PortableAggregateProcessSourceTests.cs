@@ -304,4 +304,61 @@ public sealed class PortableAggregateProcessSourceTests
         Assert.IsType<InvalidDataException>(deniedSibling.Results[1].Fault);
         Assert.DoesNotContain(deniedSibling.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateRead);
     }
+
+    [Theory]
+    [InlineData("A >-> B")]
+    [InlineData("B <-< A")]
+    public void OrdinaryAggregateRelationCompilesAndExecutesWithoutMedium(string relation)
+    {
+        string source = """
+            process A = Producer
+            process B = Consumer
+            RELATION : [t_int64:2]
+            module (name:"value-pipe",version:"0.1",author:"Ubytec")
+            {
+                func Producer() -> t_int64
+                {
+                    [t_int64:2] value = pack(12, 42)
+                    call send_B(@value)
+                    value[1] = 99
+                    return @value[1]
+                }
+                func Consumer() -> t_int64
+                {
+                    [t_int64:2] value = receive_A()
+                    return @value[1]
+                }
+            }
+            """.Replace("RELATION", relation);
+        var batch = PortableTypedProcessSource.Compile(source);
+        PortableBinaryVerifier.Verify(batch.Image);
+        var plan = PortableTypedBinary.DecodeModule(batch.Image);
+        Assert.Empty(plan.Topology!.AllAggregateMedia());
+        Assert.Empty(plan.Topology.Media!);
+        Assert.Empty(plan.Topology.Pipes);
+        var edge = Assert.Single(plan.Topology.AggregateValuePipes!);
+        Assert.Equal(0, edge.Source);
+        Assert.Equal(1, edge.Destination);
+        Assert.Contains(plan.Functions.SelectMany(f => f.Code), i => i.Operation == PortableTypedOperation.SendAggregateValue);
+        Assert.Contains(plan.Functions.SelectMany(f => f.Code), i => i.Operation == PortableTypedOperation.ReceiveAggregateValue);
+        var serial = PortableTypedTemporal.RunProcessModule(batch.Image);
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = PortableTypedTemporal.RunProcessModule(batch.Image, parallel: true);
+        using var parallelSnapshot = parallel.Snapshot;
+        Assert.All(serial.Results, x => Assert.Null(x.Fault));
+        Assert.All(parallel.Results, x => Assert.Null(x.Fault));
+        Assert.Equal(99L, parallel.Results[0].Value!.Value.Bits);
+        Assert.Equal(42L, parallel.Results[1].Value!.Value.Bits);
+        Assert.Equal(serialSnapshot.Trace.ToArray(), parallelSnapshot.Trace.ToArray());
+        var send = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+        var receive = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+        Assert.Equal(send.Effect!.AggregateValueMessage, receive.Effect!.AggregateValueMessage);
+        Assert.Contains(send.Id, receive.Effect!.Dependencies);
+        Assert.Null(receive.Effect.AggregateMessage);
+        foreach (string invalid in new[] { " dynamic", " component", "\nA >-> B : t_int64" })
+            Assert.Throws<InvalidDataException>(() => PortableTypedProcessSource.Compile(
+                source.Replace(relation + " : [t_int64:2]", relation + " : [t_int64:2]" + invalid)));
+        Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() => PortableTypedProcessSource.Compile(
+            source.Replace("send_B(@value)", "send_B(value)")));
+    }
 }

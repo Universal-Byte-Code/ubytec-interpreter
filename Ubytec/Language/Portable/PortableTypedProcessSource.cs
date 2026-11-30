@@ -149,7 +149,7 @@ internal static class PortableTypedProcessSource
                     var (primitive, extent) = ParsePayload(type);
                     string? domain = relation.Groups[5].Success ? relation.Groups[5].Value : null;
                     
-                    if ((relation.Groups[6].Success || extent != 0) && domain is null)
+                    if (relation.Groups[6].Success && domain is null)
                         throw new InvalidDataException("Dynamic relation requires a designation domain.");
                     if (relation.Groups[7].Success && (extent == 0 || domain is null))
                         throw new InvalidDataException("Component relation requires an aggregate common-medium contract.");
@@ -175,20 +175,29 @@ internal static class PortableTypedProcessSource
             throw new InvalidDataException("Unknown process endpoint: " + name);
         var edges = new Dictionary<(int Source, int Destination), PortableTypedPipeGrant>();
         var aggregateEdges = new Dictionary<(int Source, int Destination), (string Medium, PortableTypedAggregateEdge Edge, PrimitiveType Primitive, int Extent)>();
+        var valueEdges = new Dictionary<(int Source, int Destination), (PortableTypedAggregateValueEdge Edge, PrimitiveType Primitive, int Extent)>();
         void Edge(int from, int to, PrimitiveType type, string? domain, bool allowCreated, int extent, bool component)
         {
             if (domain is not null && !mediumSet.Contains(domain))
                 throw new InvalidDataException("Designation relation requires its declared common medium.");
             Guid? binder = domain is null ? null : EntityDomain.SourceBinder(domain);
+            if (from == to || edges.Count + aggregateEdges.Count + valueEdges.Count >= 1024 ||
+                edges.ContainsKey((from, to)) || aggregateEdges.ContainsKey((from, to)) || valueEdges.ContainsKey((from, to)))
+                throw new InvalidDataException("Self, duplicate or excessive process relation.");
+            if (extent != 0 && domain is null)
+            {
+                if (allowCreated || component) throw new InvalidDataException("Value relation has no designation domain.");
+                valueEdges.Add((from, to), (new(from, to, Contract(type, extent)), type, extent));
+                return;
+            }
             if (extent != 0)
             {
-                if (domain is null || from == to || edges.Count + aggregateEdges.Count >= 1024 || edges.ContainsKey((from, to)) ||
+                if (domain is null ||
                     !aggregateEdges.TryAdd((from, to), (domain, new(from, to, binder!.Value, binder.Value, Contract(type, extent), allowCreated, component), type, extent)))
                     throw new InvalidDataException("Invalid or duplicate aggregate relation.");
                 return;
             }
-            if (from == to || edges.Count + aggregateEdges.Count >= 1024 || aggregateEdges.ContainsKey((from, to)) ||
-                !edges.TryAdd((from, to), new(from, to, binder, binder, type, allowCreated)))
+            if (!edges.TryAdd((from, to), new(from, to, binder, binder, type, allowCreated)))
                 throw new InvalidDataException("Self, duplicate or excessive process relation.");
         }
         foreach (var relation in relations)
@@ -286,7 +295,11 @@ internal static class PortableTypedProcessSource
                         ? new PortableTypedInstruction(component ? (send ? Op.SendComponent : Op.ReceiveComponent) : (send ? Op.SendDesignation : Op.ReceiveDesignation), i,
                             LiteralType: (extent == 0 ? new PortableEntityTypeEntry(type, TypeModifiers.None, 0) : PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(Contract(type, extent).Fingerprint)))
                                 .Designate(new EntityDomain.CommonMedium(binder!.Value)), AggregateContract: extent == 0 ? null : Contract(type, extent))
-                        : new PortableTypedInstruction(send ? Op.Send : Op.Receive, i, PipeType: type);
+                        : extent != 0
+                            ? new PortableTypedInstruction(send ? Op.SendAggregateValue : Op.ReceiveAggregateValue, i,
+                                LiteralType: PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(Contract(type, extent).Fingerprint)),
+                                AggregateContract: Contract(type, extent))
+                            : new PortableTypedInstruction(send ? Op.Send : Op.Receive, i, PipeType: type);
                     if (name.Length > 63 || !intrinsics.TryAdd(name, instruction))
                         throw new InvalidDataException("Ambiguous generated process operation name.");
                     // Identity annotation is a typing signature, not a
@@ -300,10 +313,12 @@ internal static class PortableTypedProcessSource
             Declare(true, edges.Values.Where(e => e.Destination == i)
                 .Select(e => (Type: e.PayloadType, Binder: e.SourceBinder, Extent: 0, Component: false))
                 .Concat(aggregateEdges.Values.Where(e => e.Edge.Destination == i).Select(e => (Type: e.Primitive, Binder: (Guid?)e.Edge.From, Extent: e.Extent, Component: e.Edge.Component)))
+                .Concat(valueEdges.Values.Where(e => e.Edge.Destination == i).Select(e => (Type: e.Primitive, Binder: (Guid?)null, Extent: e.Extent, Component: false)))
                 .Distinct().OrderBy(t => t.Type).ThenBy(t => t.Binder).ThenBy(t => t.Extent).ThenBy(t => t.Component).ToArray());
             Declare(false, edges.Values.Where(e => e.Source == i)
                 .Select(e => (Type: e.PayloadType, Binder: e.DestinationBinder, Extent: 0, Component: false))
                 .Concat(aggregateEdges.Values.Where(e => e.Edge.Source == i).Select(e => (Type: e.Primitive, Binder: (Guid?)e.Edge.To, Extent: e.Extent, Component: e.Edge.Component)))
+                .Concat(valueEdges.Values.Where(e => e.Edge.Source == i).Select(e => (Type: e.Primitive, Binder: (Guid?)null, Extent: e.Extent, Component: false)))
                 .Distinct().OrderBy(t => t.Type).ThenBy(t => t.Binder).ThenBy(t => t.Extent).ThenBy(t => t.Component).ToArray());
         }
         foreach (var common in media)
@@ -381,7 +396,8 @@ internal static class PortableTypedProcessSource
         var entries = processes.Select(p => exports["process_" + p.Name]).ToArray();
         var topology = new PortableTypedProcessTopology(
             Array.AsReadOnly(processes.Select((p, i) => new PortableTypedProcessEntry(p.Name, entries[i])).ToArray()),
-            Array.AsReadOnly(edges.Values.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray()), media.AsReadOnly(), AggregateMedia: aggregateMedia.AsReadOnly());
+            Array.AsReadOnly(edges.Values.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray()), media.AsReadOnly(), AggregateMedia: aggregateMedia.AsReadOnly(),
+            AggregateValuePipes: Array.AsReadOnly(valueEdges.Values.Select(e => e.Edge).OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray()));
         plan = plan with { Topology = topology };
         // Preserve the compiler's semantic AST, replace only the admitted
         // typed section. The topology is now part of the executable bytes.
