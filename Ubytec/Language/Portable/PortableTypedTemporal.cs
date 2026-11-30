@@ -66,6 +66,7 @@ internal static class PortableTypedTemporal
         var evidence = trustedAggregates?.Values.Where(c => referenced.Contains(c.Fingerprint)).ToArray();
         var payload = PortableTypedBinary.EncodePayload(new(PortableTypedBinary.NoEntry, functions, AggregateContracts: evidence));
         var plan = PortableTypedBinary.DecodePayload(payload, trustedAggregates);
+        PortableNominalExecutionGate.RequireUnowned(plan.Functions, plan.AggregateContracts);
         string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
         var admitted = plan.Functions;
         var roots = entries.ToArray();
@@ -85,8 +86,15 @@ internal static class PortableTypedTemporal
             throw new InvalidDataException("Owned nominal library has no execution entry.");
         // Only the verified entry may be activated; arbitrary method
         // indices must not become independent execution roots.
-        return Run(plan.Functions, Enumerable.Repeat(plan.Entry, contexts).ToArray(),
-            fuel, maxDepth, maxStack, parallel, trustedAggregates: nominal.Trusted);
+        if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 || maxStack is < 1 or > 4096)
+            throw new InvalidDataException("Invalid owned nominal execution extent.");
+        int[] roots = Enumerable.Repeat(plan.Entry, contexts).ToArray();
+        using var coordinator = new PortableTemporalCoordinator(maxEvents: EventBound(contexts, fuel, maxDepth),
+            maxContexts: contexts);
+        string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+            PortableTypedBinary.EncodePayload(plan)));
+        return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
+            closedDigest: digest, ownedAdmission: true);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(
@@ -95,6 +103,7 @@ internal static class PortableTypedTemporal
     {
         byte[] snapshot = image.ToArray();
         var plan = PortableTypedBinary.DecodeModule(snapshot, trustedAggregates);
+        PortableNominalExecutionGate.RequireUnowned(plan.Functions, plan.AggregateContracts);
         var topology = plan.Topology ?? throw new InvalidDataException("Typed binary has no process topology.");
         int[] roots = topology.Processes.Select(p => p.Function).ToArray();
         int bound = EventBound(roots.Length, fuel, maxDepth);
@@ -221,8 +230,9 @@ internal static class PortableTypedTemporal
         IReadOnlyDictionary<string, PortableTypedResidence>? persistent = null, string? closedDigest = null,
         IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
         IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null,
-        IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null)
+        IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null, bool ownedAdmission = false)
     {
+        if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth));
         foreach (int root in roots)
             if ((uint)root >= (uint)admitted.Count || admitted[root].ArgumentCount != 0 ||

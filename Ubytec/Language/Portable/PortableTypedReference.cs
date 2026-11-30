@@ -26,6 +26,15 @@ internal static class PortableTypedReference
         int entry = 0, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096) =>
         RunCore(functions, entry, fuel, maxDepth, maxStack, null);
 
+    internal static PortableTypedExecutionResult RunOwnedModule(ReadOnlySpan<byte> image,
+        PortableSourceNominalContracts nominal, PortableNominalCodeOwnership ownership, int fuel)
+    {
+        var plan = PortableNominalAccessVerifier.Admit(image, nominal, ownership);
+        if (plan.Entry == PortableTypedBinary.NoEntry)
+            throw new InvalidDataException("Owned nominal library has no execution entry.");
+        return RunCore(plan.Functions, plan.Entry, fuel, 128, 4096, null, ownedAdmission: true);
+    }
+
     // Link verified snapshots in memory. Do not accept producer-supplied
     // residence maps as authority or infer them from a flattened binary.
     internal static PortableTypedExecutionResult RunModules(IEnumerable<PortableLinkInput> modules,
@@ -38,7 +47,7 @@ internal static class PortableTypedReference
     private static PortableTypedExecutionResult RunCore(IReadOnlyList<PortableTypedFunction> functions,
         int entry, int fuel, int maxDepth, int maxStack, PortableTypedLinkResult? linked,
         PortableRuntimeIdentity? persistentIdentity = null,
-        IReadOnlyDictionary<string, PortableTypedResidence>? persistentResidences = null)
+        IReadOnlyDictionary<string, PortableTypedResidence>? persistentResidences = null, bool ownedAdmission = false)
     {
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             (uint)entry >= (uint)functions.Count || functions.Count > PortableTypedFlow.MaxInstructions ||
@@ -66,6 +75,7 @@ internal static class PortableTypedReference
             f.Code.Any(i => i.Operation is PortableTypedOperation.SharedDesignate or
                 PortableTypedOperation.SendDesignation or PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.SendComponent or PortableTypedOperation.ReceiveComponent or PortableTypedOperation.SendAggregateValue or PortableTypedOperation.ReceiveAggregateValue or PortableTypedOperation.RetireDesignation or PortableTypedOperation.CreateDesignation)))
             throw new InvalidDataException("Common-medium designations require the temporal executor.");
+        if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(snapshot);
         var summaries = PortableDesignationProvenance.InferModule(snapshot, maxStack);
         if (snapshot[entry].ArgumentCount != 0 || snapshot[entry].Result.IsDesignation || snapshot[entry].Result.IsAggregate)
             throw new InvalidDataException("Typed reference root must accept no arguments and return no designation.");

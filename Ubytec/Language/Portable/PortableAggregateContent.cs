@@ -25,7 +25,7 @@ internal sealed class PortableAggregateContract
     private sealed record Node(PrimitiveType? Scalar, int Leaves, Node? Element = null,
         int Length = 0, (string Name, Node Type)[]? Fields = null,
         int DescriptorStart = 0, int DescriptorLength = 0, int CompoundCount = 0,
-        NominalTypeIdentity? Owner = null);
+        NominalTypeIdentity? Owner = null, bool RequiresOwnedAdmission = false);
     private readonly Node root;
     private readonly byte[] descriptor;
     internal const int MaxSubtreeOrdinals = MaxDepth * MaxLeaves;
@@ -33,6 +33,7 @@ internal sealed class PortableAggregateContract
     internal byte[] EncodeDescriptor() => (byte[])descriptor.Clone();
     internal string Fingerprint { get; }
     internal int CellCount => root.Leaves;
+    internal bool RequiresOwnedAdmission => root.RequiresOwnedAdmission;
     internal int ByteCount => checked(CellCount * sizeof(ulong));
 
     private PortableAggregateContract(Node root, byte[] descriptor)
@@ -64,7 +65,8 @@ internal sealed class PortableAggregateContract
     }
 
     internal static PortableAggregateContract Bind(StaticStorageLayout layout,
-        NominalTypeCatalog catalog, IReadOnlyDictionary<Guid, NominalTypeUse> claims)
+        NominalTypeCatalog catalog, IReadOnlyDictionary<Guid, NominalTypeUse> claims,
+        IReadOnlySet<Guid>? restrictedDeclarations = null)
     {
         ArgumentNullException.ThrowIfNull(layout);
         ArgumentNullException.ThrowIfNull(catalog);
@@ -98,6 +100,9 @@ internal sealed class PortableAggregateContract
             int start = checked((int)wire.Length);
             Node Finish(Node node) => node with
             {
+                RequiresOwnedAdmission = node.RequiresOwnedAdmission ||
+                    node.Element?.RequiresOwnedAdmission == true ||
+                    node.Fields?.Any(f => f.Type.RequiresOwnedAdmission) == true,
                 DescriptorStart = start,
                 DescriptorLength = checked((int)wire.Length - start),
                 CompoundCount = node.Scalar.HasValue ? 0 : checked(1 + (node.Element is { } e
@@ -129,7 +134,11 @@ internal sealed class PortableAggregateContract
                 // Preserve existing struct/record wire identities; class
                 // content has a separate descriptor tag even when its
                 // exact layout matches an inline struct.
-                Int(declaration.Kind == NominalDeclarationKind.Class ? 3 : 2);
+                bool restricted = restrictedDeclarations?.Contains(id) == true;
+                // Separate canonical tags prevent a restricted contract from
+                // being confused with an unowned nominal layout.
+                Int(restricted ? declaration.Kind == NominalDeclarationKind.Class ? 5 : 4 :
+                    declaration.Kind == NominalDeclarationKind.Class ? 3 : 2);
                 Text(claim.Identity.Authority); Text(claim.Identity.Module); Text(claim.Identity.Version);
                 Append(id.ToByteArray(bigEndian: true));
                 Append(Convert.FromHexString(declaration.DefinitionDigest));
@@ -145,7 +154,8 @@ internal sealed class PortableAggregateContract
                     if (leaves > MaxLeaves) throw Invalid("Aggregate content cell limit.");
                     fields[i] = (member.Name, child);
                 }
-                return Finish(new(null, leaves, Fields: fields, Owner: declaration.Identity));
+                return Finish(new(null, leaves, Fields: fields, Owner: declaration.Identity,
+                    RequiresOwnedAdmission: restricted));
             }
             var scalar = current.Type.Type;
             if (!PortableCallableTable.IsScalarSignatureType(scalar, 0, 1, false))

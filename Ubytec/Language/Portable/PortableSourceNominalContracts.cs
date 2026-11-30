@@ -50,10 +50,12 @@ internal sealed class PortableSourceNominalContracts
     private sealed record InlineDeclaration(IUbytecContextEntity Entity, InlineMember[] Fields,
         Ubytec.Language.HighLevel.Func[] Functions, string DefinitionTag);
 
-    internal static PortableSourceNominalContracts Bind(Module module, string authority)
+    internal static PortableSourceNominalContracts Bind(Module module, string authority, bool admitRestricted = false)
     {
         if (string.IsNullOrWhiteSpace(authority)) throw new InvalidDataException("Nominal origin must be selected independently.");
         ConfidentialityGuard.RequireClearModule(module);
+        bool AdmittedMember(TypeModifiers modifiers) => PortableNominalVisibility.AdmittedClosedMember(modifiers) ||
+            admitRestricted && PortableNominalVisibility.RequiresOwnedAdmission(modifiers);
         if ((long)module.Structs.Length + module.Records.Length + module.Classes.Length > PortableAggregateContractTable.MaxContracts)
             throw new InvalidDataException("Nominal declaration count limit.");
 
@@ -115,7 +117,7 @@ internal sealed class PortableSourceNominalContracts
             foreach (var field in candidate.Fields)
             {
                 var type = field.Type;
-                if (!PortableNominalVisibility.AdmittedClosedMember(field.Modifiers) ||
+                if (!AdmittedMember(field.Modifiers) ||
                     type.DesignationDepth != 0 ||
                     (type.Modifiers & ~TypeModifiers.IsArray) != 0 ||
                     type.FixedArraySize is < 1 or > PortableAggregateContract.MaxLeaves ||
@@ -131,7 +133,7 @@ internal sealed class PortableSourceNominalContracts
             foreach (var constructor in candidate.Functions.Where(f => f.Name == "init"))
             {
                 var result = constructor.ReturnType;
-                if (constructor.Name != "init" || !PortableNominalVisibility.AdmittedClosedMember(constructor.Modifiers) ||
+                if (constructor.Name != "init" || !AdmittedMember(constructor.Modifiers) ||
                     constructor.Definition is null || constructor.Locals is not null ||
                     result.Type != PrimitiveType.CustomType || result.ID != declaration.ID ||
                     result.Modifiers != TypeModifiers.None || result.DesignationDepth != 0 || result.FixedArraySize != 1 ||
@@ -162,7 +164,7 @@ internal sealed class PortableSourceNominalContracts
                 writer.Write(instanceMethods.Length);
                 foreach (var method in instanceMethods)
                 {
-                    if (!PortableNominalVisibility.AdmittedClosedMember(method.Modifiers) || method.Definition is null || method.Locals is not null ||
+                    if (!AdmittedMember(method.Modifiers) || method.Definition is null || method.Locals is not null ||
                         method.Arguments.Length == 0 || method.Arguments[0].Modifiers != TypeModifiers.None)
                         throw new InvalidDataException("Instance method requires an explicit contextual receiver.");
                     var receiver = method.Arguments[0].Type;
@@ -256,13 +258,17 @@ internal sealed class PortableSourceNominalContracts
             return type.IsArray ? StaticStorageLayout.ArrayOf(layout, type.FixedArraySize) : layout;
         }
 
+        var restricted = declarations.Where(p => p.Value.Fields.Any(f =>
+            PortableNominalVisibility.RequiresOwnedAdmission(f.Modifiers)) ||
+            p.Value.Functions.Any(f => PortableNominalVisibility.RequiresOwnedAdmission(f.Modifiers)))
+            .Select(p => p.Key).ToHashSet();
         var contracts = new Dictionary<Guid, PortableAggregateContract>();
         long totalBytes = 4;
         foreach (var candidate in declarations.Values)
         {
             var declaration = candidate.Entity;
             var layout = Build(new(PrimitiveType.CustomType, id: declaration.ID, name: declaration.Name), 0);
-            var contract = PortableAggregateContract.Bind(layout, catalog, claims);
+            var contract = PortableAggregateContract.Bind(layout, catalog, claims, restricted);
             totalBytes += 36L + contract.EncodeDescriptor().Length;
             if (totalBytes > PortableAggregateContractTable.MaxBytes)
                 throw new InvalidDataException("Source nominal descriptor table byte limit.");

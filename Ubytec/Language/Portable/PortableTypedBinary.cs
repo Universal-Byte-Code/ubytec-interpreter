@@ -44,6 +44,7 @@ internal static class PortableTypedBinary
         IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         var plan = DecodeModule(bytes, trustedAggregates);
+        PortableNominalExecutionGate.RequireUnowned(plan.Functions, plan.AggregateContracts);
         if (plan.Topology is not null)
             throw new InvalidDataException("Typed process topology requires temporal batch execution.");
         if (plan.Entry == NoEntry)
@@ -56,10 +57,7 @@ internal static class PortableTypedBinary
     internal static PortableTypedExecutionResult RunOwnedModule(ReadOnlySpan<byte> image,
         PortableSourceNominalContracts nominal, PortableNominalCodeOwnership ownership, int fuel = 100_000)
     {
-        var plan = PortableNominalAccessVerifier.Admit(image, nominal, ownership);
-        if (plan.Entry == NoEntry)
-            throw new InvalidDataException("Owned nominal library has no execution entry.");
-        return PortableTypedReference.Run(plan.Functions, plan.Entry, fuel);
+        return PortableTypedReference.RunOwnedModule(image, nominal, ownership, fuel);
     }
 
     private static void Verify(PortableTypedBinaryPlan plan)

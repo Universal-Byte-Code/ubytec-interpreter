@@ -671,7 +671,7 @@ public sealed class PortableSourceNominalContractsTests
                 {
                     t_Outer p = new Outer(new Inner(12), new Inner(42))
                     t_Outer q = new Outer(new Inner(73), new Inner(21))
-                    @p = @q
+                    p = @q
                     p.Left = new Inner(99)
                     return @p.Left.Value + @p.Right.Value
                 }
@@ -736,5 +736,60 @@ public sealed class PortableSourceNominalContractsTests
         var error = Assert.Throws<InvalidDataException>(() =>
             PortableDesignationProvenance.InferModule(escapePlan.Functions, confinedSelections: escapeSites));
         Assert.Contains("Confined member designation", error.Message);
+    }
+
+    [Fact]
+    public void RestrictedMembersRequireExactOwnedExecutionAndNominalOwner()
+    {
+        const string source = """
+            module (name:"restricted-members",version:"1",author:"Ubytec")
+            {
+                class Counter
+                {
+                    private field t_int64 Value
+                    public func init(t_int64 n) -> t_Counter
+                    {
+                        return construct Counter(@n)
+                    }
+                    private func Hidden(t_Counter& self) -> t_int64
+                    {
+                        return @(@self).Value
+                    }
+                    public func Read(t_Counter& self) -> t_int64
+                    {
+                        return (@self).Hidden()
+                    }
+                }
+                func Main() -> t_int64
+                {
+                    t_Counter c = new Counter(12)
+                    return c.Read()
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.True(Assert.Single(compiled.Nominal.Trusted.Values).RequiresOwnedAdmission);
+        Assert.Equal(12L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
+            compiled.Ownership).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.RunOwnedModule(compiled.Image, compiled.Nominal, compiled.Ownership);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(12L, temporal.Results[0].Value!.Value.Bits);
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted));
+        Assert.Throws<InvalidDataException>(() => PortableTypedReference.Run(plan.Functions, plan.Entry));
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.Run(plan.Functions, [plan.Entry],
+            trustedAggregates: compiled.Nominal.Trusted));
+        Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominal(source, "origin"));
+        foreach (var invalid in new[] {
+            source.Replace("return c.Read()", "return @c.Value"),
+            source.Replace("return c.Read()", "return c.Hidden()"),
+            source.Replace("return c.Read()", "c = @c\n                    return c.Read()") })
+            Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(invalid, "origin"));
+        var protectedVersion = PortableTypedSourceContracts.CompileNominalOwned(
+            source.Replace("private field", "protected field"), "origin");
+        Assert.Equal(12L, PortableTypedBinary.RunOwnedModule(protectedVersion.Image, protectedVersion.Nominal,
+            protectedVersion.Ownership).Value!.Value.Bits);
     }
 }

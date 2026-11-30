@@ -30,10 +30,10 @@ internal static class PortableNominalVisibility
             new(SameModule: sameModule, SameOwner: sameOwner, DerivedOwner: false));
     }
 
-    // The current typed executable has a closed single-module residence
-    // but no authenticated per-function nominal owner evidence. Never
-    // admit private/protected members under this profile: raw SELECT,
-    // PROJECT, PACK and CALL would otherwise bypass source visibility.
+    internal static bool RequiresOwnedAdmission(TypeModifiers modifiers) =>
+        modifiers is TypeModifiers.Private or TypeModifiers.Protected;
+
+    // Unowned execution remains limited to the public/internal profile.
     internal static bool AdmittedClosedMember(TypeModifiers modifiers) =>
         modifiers is TypeModifiers.None or TypeModifiers.Public or TypeModifiers.Internal;
 }
