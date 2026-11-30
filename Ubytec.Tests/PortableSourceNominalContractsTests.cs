@@ -138,7 +138,7 @@ public sealed class PortableSourceNominalContractsTests
                 }
                 func Main() -> t_int64
                 {
-                    t_Outer p = new Outer(12, 42)
+                    t_Outer p = new Outer(new Inner(12), 42)
                     t_Outer q = @p
                     t_int64& field = p.Value.Number
                     call Write(@field)
@@ -163,5 +163,52 @@ public sealed class PortableSourceNominalContractsTests
             PortableTypedSourceContracts.CompileNominal(source.Replace("p.Value.Number", "p.Value.Missing"), "test-authority"));
         Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
             PortableTypedSourceContracts.CompileNominal(source.Replace("p.Sibling = 99", "p.Sibling = true"), "test-authority"));
+    }
+
+    [Fact]
+    public void ConstructorsConsumeExactFieldValuesOnceAndRejectStructuralSubstitution()
+    {
+        const string source = """
+            module (name:"composed",version:"1",author:"Ubytec")
+            {
+                struct Inner
+                {
+                    field t_int64 Number
+                    field t_int64 Other
+                }
+                struct Other
+                {
+                    field t_int64 Number
+                    field t_int64 Other
+                }
+                struct Outer
+                {
+                    field t_Inner Value
+                    field t_int64 Sibling
+                }
+                func Make(t_int64& counter) -> t_Inner
+                {
+                    @counter = @@counter + 1
+                    return new Inner(12, 42)
+                }
+                func Main() -> t_int64
+                {
+                    t_int64 count = 0
+                    t_Outer p = new Outer(Make(count), 9)
+                    return @p.Value.Number + @p.Value.Other + @p.Sibling + @count
+                }
+            }
+            """;
+        var compiled = PortableTypedSourceContracts.CompileNominal(source, "test-authority");
+        var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
+        Assert.Equal(64L, PortableTypedBinary.RunModule(compiled.Image,
+            trustedAggregates: compiled.Nominal.Trusted).Value!.Value.Bits);
+        var temporal = PortableTypedTemporal.Run(plan.Functions, [plan.Entry], trustedAggregates: compiled.Nominal.Trusted);
+        using var snapshot = temporal.Snapshot;
+        Assert.Null(temporal.Results[0].Fault);
+        Assert.Equal(64L, temporal.Results[0].Value!.Value.Bits);
+        foreach (string invalid in new[] { "new Outer(new Other(12, 42), 9)", "new Outer(pack(12, 42), 9)", "new Outer(12, 42, 9)" })
+            Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(() =>
+                PortableTypedSourceContracts.CompileNominal(source.Replace("new Outer(Make(count), 9)", invalid), "test-authority"));
     }
 }

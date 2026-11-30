@@ -14,11 +14,14 @@ internal sealed class PortableSourceNominalContracts
     internal NominalTypeCatalog Catalog { get; }
     internal IReadOnlyDictionary<Guid, PortableAggregateContract> ByDeclaration { get; }
     internal IReadOnlyDictionary<string, PortableAggregateContract> Trusted { get; }
+    internal IReadOnlyDictionary<Guid, IReadOnlyList<UType>> ConstructorFields { get; }
 
     private PortableSourceNominalContracts(NominalTypeCatalog catalog,
-        Dictionary<Guid, PortableAggregateContract> contracts)
+        Dictionary<Guid, PortableAggregateContract> contracts,
+        Dictionary<Guid, IReadOnlyList<UType>> fields)
     {
         Catalog = catalog;
+        ConstructorFields = new ReadOnlyDictionary<Guid, IReadOnlyList<UType>>(fields);
         ByDeclaration = new ReadOnlyDictionary<Guid, PortableAggregateContract>(contracts);
         Trusted = new ReadOnlyDictionary<string, PortableAggregateContract>(
             contracts.Values.ToDictionary(c => c.Fingerprint, StringComparer.Ordinal));
@@ -130,6 +133,7 @@ internal sealed class PortableSourceNominalContracts
                 throw new InvalidDataException("Source nominal descriptor table byte limit.");
             contracts.Add(declaration.ID, contract);
         }
-        return new(catalog, contracts);
+        return new(catalog, contracts, declarations.ToDictionary(p => p.Key,
+            p => (IReadOnlyList<UType>)Array.AsReadOnly(p.Value.Fields.Select(f => f.Type).ToArray())));
     }
 }

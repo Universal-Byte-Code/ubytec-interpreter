@@ -192,11 +192,18 @@ internal sealed partial class ManagedReferenceProgram
             var declaration = nominal?.Catalog.Declarations.SingleOrDefault(d => d.DisplayName == name)
                 ?? throw Invalid($"Unknown or unadmitted nominal constructor '{name}'.");
             var target = nominal!.ByDeclaration[declaration.Identity.DeclarationId];
-            if (node.Operands.Length != target.CellCount)
-                throw Invalid("Nominal constructor requires exactly the flattened logical scalar fields.");
-            for (int i = 0; i < node.Operands.Length; i++)
-                if (infer(node.Operands[i]) != EntityType.Of(target.LeafType(i)))
+            var fields = nominal.ConstructorFields[declaration.Identity.DeclarationId];
+            if (node.Operands.Length != fields.Count)
+                throw Invalid("Nominal constructor requires one ordinary value per declared field.");
+            for (int i = 0; i < fields.Count; i++)
+            {
+                var field = fields[i];
+                var expected = Declared(field);
+                if (expected is EntityType.Designation || infer(node.Operands[i]) != expected)
                     throw Invalid("Nominal constructor field type mismatch.");
+                if (field.IsArray && field.Type != PrimitiveType.CustomType)
+                    _ = RememberArray(field.Type, checked((int)field.FixedArraySize));
+            }
             return (target, null);
         }
         if (node.Operator != "call" || plans.ContainsKey(name) || name is not ("pack" or "project")) return null;

@@ -194,7 +194,24 @@ internal sealed partial class ManagedReferenceProgram
                 }
                 else
                 {
-                    foreach (var operand in node.Operands) Expression(operand);
+                    foreach (var operand in node.Operands)
+                    {
+                        Expression(operand);
+                        if (node.Operator != "new" || Types(plan, pc).Infer(operand) is not EntityType.Aggregate child)
+                            continue;
+                        // Evaluate the argument exactly once. Project its
+                        // immutable snapshot in leaf order, then discard
+                        // only the original aggregate stack operand.
+                        var contract = aggregateContracts[child.Fingerprint];
+                        var childType = PortableEntityTypeEntry.FromSemantic(child);
+                        for (int i = 0; i < contract.CellCount; i++)
+                        {
+                            Stack(0x1D, i);
+                            int projection = Emit(Op.Project, i, literal: childType);
+                            code[projection] = code[projection] with { AggregateContract = contract };
+                        }
+                        Stack(0x18, contract.CellCount);
+                    }
                     site = Emit(Op.Pack, literal: type);
                 }
                 code[site] = code[site] with { AggregateContract = aggregate.Contract };
