@@ -15,7 +15,7 @@ internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<Portable
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 12;
+    internal const uint Version = 13;
     internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
@@ -103,8 +103,9 @@ internal static class PortableTypedBinary
                         Type(ins.LiteralType!); writer.Write(ins.LiteralBits); break;
                     case Op.SharedDesignate: case Op.SendDesignation: case Op.ReceiveDesignation:
                         writer.Write(ins.Argument); Type(ins.LiteralType!); break;
-                    case Op.Designate: case Op.Initialize: case Op.Call: case Op.BranchFalse:
                     case Op.Send: case Op.TryReceive: case Op.Receive:
+                        writer.Write(ins.Argument); writer.Write((byte)ins.PipeType); break;
+                    case Op.Designate: case Op.Initialize: case Op.Call: case Op.BranchFalse:
                     case Op.SharedRead: case Op.SharedWrite: case Op.SharedAdd: case Op.SharedCompareExchange:
                         writer.Write(ins.Argument); break;
                     case Op.Jump:
@@ -187,6 +188,7 @@ internal static class PortableTypedBinary
             {
                 writer.Write(edge.Source);
                 writer.Write(edge.Destination);
+                writer.Write((byte)edge.PayloadType);
             }
         }
         writer.Write(PortableTypedOpcodeCatalog.LinkBinding.Length);
@@ -235,7 +237,8 @@ internal static class PortableTypedBinary
                 {
                     Op.Push => new(op, LiteralType: read.TypeIndex(table, usedTypes), LiteralBits: read.U64()),
                     Op.SharedDesignate or Op.SendDesignation or Op.ReceiveDesignation => new(op, read.I32(), LiteralType: read.TypeIndex(table, usedTypes)),
-                    Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse or Op.Send or Op.TryReceive or Op.Receive or
+                    Op.Send or Op.TryReceive or Op.Receive => new(op, read.I32(), PipeType: (PrimitiveType)read.Byte()),
+                    Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse or
                     Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange => new(op, read.I32()),
                     Op.Jump => new(op, read.I32(), CompleteBlock: read.Optional()),
                     Op.Stack => new(op, PortableTypedOpcodeCatalog.HasStackIndex(opcode) ? read.I32() : 0, opcode),
@@ -302,7 +305,7 @@ internal static class PortableTypedBinary
         {
             var roots = new PortableTypedProcessEntry[processes];
             for (int i = 0; i < roots.Length; i++) roots[i] = new(read.Name(), read.I32());
-            var edges = new PortableTypedPipeGrant[read.Count(1024, 8)];
+            var edges = new PortableTypedPipeGrant[read.Count(1024, 9)];
             int previous = -1;
             for (int i = 0; i < edges.Length; i++)
             {
@@ -311,7 +314,7 @@ internal static class PortableTypedBinary
                     source == destination || source * 128 + destination <= previous)
                     throw new InvalidDataException("Noncanonical process relation.");
                 previous = source * 128 + destination;
-                edges[i] = new(source, destination);
+                edges[i] = new(source, destination, PayloadType: (PrimitiveType)read.Byte());
             }
             topology = new(Array.AsReadOnly(roots), Array.AsReadOnly(edges));
         }

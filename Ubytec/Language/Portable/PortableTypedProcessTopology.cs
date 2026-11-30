@@ -4,7 +4,7 @@ namespace Ubytec.Language.Portable;
 
 internal sealed record PortableTypedProcessEntry(string Name, int Function);
 
-/// <summary>Closed public UInt64 process topology, part of executable
+/// <summary>Closed public scalar process topology, part of executable
 /// admission rather than a detached host-supplied list of grants. Order
 /// of the process table determines batch-local slots. Edges are directed.
 /// Explicit host execution admits only fresh contexts of this batch.</summary>
@@ -29,12 +29,14 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
             if (f.ArgumentCount != 0 || f.Result.IsDesignation)
                 throw new InvalidDataException("Process root requires zero arguments and scalar or void result.");
         }
-        var edges = new HashSet<PortableTypedPipeGrant>();
+        var edges = new Dictionary<(int Source, int Destination), PortableTypedPipeGrant>();
         foreach (var edge in topology.Pipes)
             if ((uint)edge.Source >= (uint)topology.Processes.Count ||
                 (uint)edge.Destination >= (uint)topology.Processes.Count ||
                 edge.Source == edge.Destination || edge.SourceBinder is not null ||
-                edge.DestinationBinder is not null || !edges.Add(edge))
+                edge.DestinationBinder is not null ||
+                !PortableCallableTable.IsScalarSignatureType(edge.PayloadType, 0, 1, false) ||
+                !edges.TryAdd((edge.Source, edge.Destination), edge))
                 throw new InvalidDataException("Invalid or duplicate scalar process relation.");
 
         // Recheck the transitive call graph from EVERY process root. A
@@ -59,11 +61,11 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                     {
                         case Op.Call: pending.Push(ins.Argument); break;
                         case Op.Send:
-                            if (!edges.Contains(new(root, ins.Argument)))
+                            if (!edges.TryGetValue((root, ins.Argument), out var outgoing) || outgoing.PayloadType != ins.PipeType)
                                 throw new InvalidDataException("Process has no declared outgoing relation.");
                             break;
                         case Op.Receive: case Op.TryReceive:
-                            if (!edges.Contains(new(ins.Argument, root)))
+                            if (!edges.TryGetValue((ins.Argument, root), out var incoming) || incoming.PayloadType != ins.PipeType)
                                 throw new InvalidDataException("Process has no declared incoming relation.");
                             break;
                         case Op.SharedRead: case Op.SharedWrite: case Op.SharedAdd: case Op.SharedCompareExchange:

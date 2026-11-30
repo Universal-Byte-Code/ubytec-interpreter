@@ -60,11 +60,11 @@ internal sealed partial class ManagedReferenceProgram
                 int index = Index(import.Alias);
                 var stub = functions[index];
                 bool send = instruction.Operation == Op.Send;
-                var u64 = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0);
-                var result = new PortableEntityTypeEntry(send ? PrimitiveType.Void : PrimitiveType.UInt64,
+                var payload = new PortableEntityTypeEntry(instruction.PipeType, TypeModifiers.None, 0);
+                var result = new PortableEntityTypeEntry(send ? PrimitiveType.Void : instruction.PipeType,
                     TypeModifiers.None, 0);
                 if (stub.ArgumentCount != (send ? 1 : 0) || stub.Result != result ||
-                    send && stub.Bindings[0] != u64)
+                    send && stub.Bindings[0] != payload)
                     throw Invalid("Invalid pipe intrinsic signature.");
                 replacements.Add(index, instruction);
             }

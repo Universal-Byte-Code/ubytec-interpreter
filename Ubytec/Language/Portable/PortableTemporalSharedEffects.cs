@@ -12,7 +12,8 @@ public readonly record struct PortableSharedRequest(PortableSharedLocationId Loc
 public readonly record struct PortableMessageRequest(PortableRuntimeContextId Peer, ulong Payload = 0);
 public sealed record PortableSharedEffectData(ulong Location, ulong Before, ulong After,
     ulong BeforeVersion, ulong AfterVersion, ulong Operand, ulong Expected, bool Written);
-public sealed record PortableMessageEffectData(ulong Source, ulong Destination, ulong Payload);
+public sealed record PortableMessageEffectData(ulong Source, ulong Destination, ulong Payload,
+    PrimitiveType? PayloadType = null);
 // Public-only designation transport metadata. Location is a replay-local
 // identity ordinal in the admitted batch medium, not a scalar payload.
 public sealed record PortableDesignationMessageEffectData(ulong Source, ulong Destination,
@@ -30,9 +31,10 @@ public sealed partial class PortableTemporalCoordinator
         internal readonly SortedDictionary<ulong, PortableSharedRights> Grants = new();
     }
     private sealed record Message(PortableResourceCipher.Value Payload, PortableRuntimeEventId Send);
-    private sealed class Channel(PortableEventVisibility visibility) : Queue<Message>
+    private sealed class Channel(PortableEventVisibility visibility, PrimitiveType? payloadType = null) : Queue<Message>
     {
         internal PortableEventVisibility Visibility { get; } = visibility;
+        internal PrimitiveType? PayloadType { get; } = payloadType;
     }
     private readonly PortableResourceCipher _resourceCipher = new();
     private readonly SortedDictionary<ulong, Cell> _cells = new();
@@ -81,7 +83,19 @@ public sealed partial class PortableTemporalCoordinator
 
     // A directional channel grants its source send and its destination receive, and nothing else.
     public void GrantChannel(PortableRuntimeContextId source, PortableRuntimeContextId destination,
-        PortableEventVisibility visibility = PortableEventVisibility.Public)
+        PortableEventVisibility visibility = PortableEventVisibility.Public) =>
+        GrantScalarChannel(source, destination, visibility, null);
+
+    internal void GrantTypedScalarChannel(PortableRuntimeContextId source, PortableRuntimeContextId destination,
+        PrimitiveType payloadType)
+    {
+        if (!PortableCallableTable.IsScalarSignatureType(payloadType, 0, 1, false))
+            throw new InvalidDataException("Invalid scalar channel payload type.");
+        GrantScalarChannel(source, destination, PortableEventVisibility.Public, payloadType);
+    }
+
+    private void GrantScalarChannel(PortableRuntimeContextId source, PortableRuntimeContextId destination,
+        PortableEventVisibility visibility, PrimitiveType? payloadType)
     {
         RequireInitial();
         if (source.Session != Session || destination.Session != Session ||
@@ -91,7 +105,7 @@ public sealed partial class PortableTemporalCoordinator
             _designationChannels.ContainsKey((source.Ordinal, destination.Ordinal)))
             throw new InvalidOperationException("Channel limit or conflicting channel contract.");
         PortableResourceCipher.ValidateVisibility(visibility);
-        _channels.Add((source.Ordinal, destination.Ordinal), new(visibility));
+        _channels.Add((source.Ordinal, destination.Ordinal), new(visibility, payloadType));
     }
 
     internal void GrantDesignationChannel(PortableRuntimeContextId source, PortableRuntimeContextId destination,
@@ -226,6 +240,8 @@ public sealed partial class PortableTemporalCoordinator
         var key = sending ? (context, request.Peer.Ordinal) : (request.Peer.Ordinal, context);
         if (!_channels.TryGetValue(key, out var queue))
             throw new UnauthorizedAccessException("Message channel not granted.");
+        if (queue.PayloadType.HasValue != (typed is not null))
+            throw new InvalidDataException("Scalar channel execution profile mismatch.");
         RequireResourceFlow(context, queue.Visibility);
         if (sending)
         {
@@ -236,7 +252,7 @@ public sealed partial class PortableTemporalCoordinator
             var payload = _resourceCipher.Seal(request.Payload, queue.Visibility, 2, key.Item1, key.Item2, eventId.Sequence);
             var evt = Publication.Publish(new PortableTemporalEffect(eventId,
                 PortableTemporalEffectKind.MessageSend, Round, request.Payload, Array.Empty<PortableRuntimeEventId>(),
-                Message: new(key.Item1, key.Item2, request.Payload), Typed: typed), queue.Visibility);
+                Message: new(key.Item1, key.Item2, request.Payload, queue.PayloadType), Typed: typed), queue.Visibility);
             queue.Enqueue(new(payload, evt.Id));
             _messageCount++;
             RaiseContextVisibility(context, queue.Visibility);
@@ -256,7 +272,7 @@ public sealed partial class PortableTemporalCoordinator
             ulong payload = _resourceCipher.Open(message.Payload, queue.Visibility, 2, key.Item1, key.Item2, message.Send.Sequence);
             Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(Id(context)),
                 PortableTemporalEffectKind.MessageReceive, Round, payload, Array.AsReadOnly(wait is { } registered ? new[] { message.Send, registered } : new[] { message.Send }),
-                Message: new(key.Item1, key.Item2, payload), Typed: typed), queue.Visibility);
+                Message: new(key.Item1, key.Item2, payload, queue.PayloadType), Typed: typed), queue.Visibility);
             queue.Dequeue();
             _messageCount--;
             _blocked.Remove(context);
@@ -269,7 +285,7 @@ public sealed partial class PortableTemporalCoordinator
     // domain. Future common-medium channels require a different contract.
     internal (ulong Payload, bool Received, bool Waiting) CommitTypedPipe(PortableTurnKey key,
         PortableActivationId activation, int pc, PortableRuntimeContextId peer, bool send, ulong payload,
-        bool blocking = false)
+        bool blocking = false, PrimitiveType payloadType = PrimitiveType.UInt64)
     {
         RequireCommitTurn(key);
         if (activation.Context != key.Context || peer.Session != Session)
@@ -282,9 +298,11 @@ public sealed partial class PortableTemporalCoordinator
         var typed = new PortableTypedEventData(site.Activation, site);
         var channel = send ? (key.Context.Ordinal, peer.Ordinal) : (peer.Ordinal, key.Context.Ordinal);
         if (!_channels.TryGetValue(channel, out var queue) ||
-            queue.Visibility != PortableEventVisibility.Public ||
+            queue.Visibility != PortableEventVisibility.Public || queue.PayloadType != payloadType ||
             ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
-            throw new InvalidDataException("Typed public pipe not granted.");
+            throw new InvalidDataException("Typed public pipe contract not granted.");
+        if (send && RuntimeCellOperand.Canonical(payloadType, payload) != payload)
+            throw new InvalidDataException("Noncanonical typed pipe value.");
         if (send && (!_live.Contains(peer.Ordinal) || _messageCount >= _maxMessages))
             throw new InvalidDataException("Typed pipe destination retired or queue limit reached.");
         _typedWaits.TryGetValue(key.Context.Ordinal, out var waiting);
@@ -298,7 +316,7 @@ public sealed partial class PortableTemporalCoordinator
                 throw new InvalidOperationException("Blocked typed context was scheduled without a message.");
             var observed = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
                 blocking ? PortableTemporalEffectKind.MessageReceiveWait : PortableTemporalEffectKind.MessageReceiveEmpty,
-                Round, 0, [], Message: new(channel.Item1, channel.Item2, 0), Typed: typed));
+                Round, 0, [], Message: new(channel.Item1, channel.Item2, 0, queue.PayloadType), Typed: typed));
             if (blocking)
                 _typedWaits.Add(key.Context.Ordinal, new(peer, site, observed.Id));
             return (0, false, blocking);
@@ -430,7 +448,9 @@ public sealed partial class PortableTemporalCoordinator
                 });
                 rows.Add(secret
                     ? JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination, Messages = messages, pair.Value.Visibility })
-                    : JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination, Messages = messages }), secret);
+                    : pair.Value.PayloadType is { } type
+                        ? JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination, PayloadType = type, Messages = messages })
+                        : JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination, Messages = messages }), secret);
             }
             foreach (var pair in _designationChannels)
                 rows.Add(JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination,

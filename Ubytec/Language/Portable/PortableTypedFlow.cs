@@ -14,7 +14,7 @@ internal enum PortableTypedOperation
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
     int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null,
-    RuntimeBlockContract? Block = null, int? CompleteBlock = null);
+    RuntimeBlockContract? Block = null, int? CompleteBlock = null, PrimitiveType PipeType = PrimitiveType.UInt64);
 
 internal sealed record PortableTypedFunction(
     IReadOnlyList<PortableEntityTypeEntry> Bindings, int ArgumentCount,
@@ -71,6 +71,8 @@ internal static class PortableTypedFlow
                 (ins.Operation == PortableTypedOperation.Select) != (ins.Selection is not null) ||
                 (ins.Operation == PortableTypedOperation.EnterBlock) != (ins.Block is not null) ||
                 ins.CompleteBlock is not null && ins.Operation != PortableTypedOperation.Jump ||
+                ins.Operation is not (PortableTypedOperation.Send or PortableTypedOperation.Receive or PortableTypedOperation.TryReceive) &&
+                    ins.PipeType != PrimitiveType.UInt64 ||
                 ins.Operation is not (PortableTypedOperation.Stack or PortableTypedOperation.Scalar) && ins.Opcode != 0 ||
                 ins.Operation is not (PortableTypedOperation.Designate or PortableTypedOperation.Initialize or
                     PortableTypedOperation.Stack or PortableTypedOperation.Call or
@@ -111,8 +113,9 @@ internal static class PortableTypedFlow
                 case PortableTypedOperation.Send:
                 case PortableTypedOperation.TryReceive:
                 case PortableTypedOperation.Receive:
-                    if ((uint)ins.Argument >= 128)
-                        throw new InvalidDataException("Invalid typed pipe peer slot.");
+                    if ((uint)ins.Argument >= 128 ||
+                        !PortableCallableTable.IsScalarSignatureType(ins.PipeType, 0, 1, false))
+                        throw new InvalidDataException("Invalid typed pipe peer slot or scalar payload type.");
                     break;
                 case PortableTypedOperation.Call:
                     if ((uint)ins.Argument >= (uint)functions.Count)
@@ -218,14 +221,14 @@ internal static class PortableTypedFlow
                     break;
                 case PortableTypedOperation.Send:
                     // The current wire pipe establishes no resolution medium.
-                    EntityDomainTransfer.RequireCompatible(EntityType.Of(PrimitiveType.UInt64), Pop(),
+                    EntityDomainTransfer.RequireCompatible(EntityType.Of(ins.PipeType), Pop(),
                         EntityDomainEnvironment.Empty, EntityDomainEnvironment.Empty);
                     break;
                 case PortableTypedOperation.Receive:
-                    stack.Add(EntityType.Of(PrimitiveType.UInt64));
+                    stack.Add(EntityType.Of(ins.PipeType));
                     break;
                 case PortableTypedOperation.TryReceive:
-                    stack.Add(EntityType.Of(PrimitiveType.UInt64));
+                    stack.Add(EntityType.Of(ins.PipeType));
                     stack.Add(EntityType.Of(PrimitiveType.Bool));
                     break;
                 case PortableTypedOperation.Push:

@@ -13,7 +13,7 @@ internal static class PortableTypedProcessSource
 {
     internal enum Direction { Both, In, Out }
     internal sealed record Process(string Name, string Function);
-    internal sealed record Relation(string Left, Direction Operator, string Right);
+    internal sealed record Relation(string Left, Direction Operator, string Right, PrimitiveType PayloadType);
     internal sealed record Topology(IReadOnlyList<Process> Processes, IReadOnlyList<Relation> Relations);
     internal sealed record Batch(Topology Source, PortableTypedBinaryPlan Plan,
         IReadOnlyList<int> Entries, IReadOnlyList<PortableTypedPipeGrant> Pipes, byte[] Image);
@@ -44,14 +44,19 @@ internal static class PortableTypedProcessSource
                     continue;
                 }
                 var relation = Regex.Match(line,
-                    $@"^\s*({Alias})\s*(<->|<-<|>->)\s*({Alias})\s*:\s*t_uint64\s*$");
+                    $@"^\s*({Alias})\s*(<->|<-<|>->)\s*({Alias})\s*:\s*(t_[A-Za-z0-9_]+)\s*$");
                 if (relation.Success)
                 {
                     if (relations.Count >= 1024) throw new InvalidDataException("Process relation limit.");
+                    string type = relation.Groups[4].Value;
+                    if (!Enum.TryParse<PrimitiveType>(type[2..], true, out var primitive) ||
+                        type != TypeName(primitive) ||
+                        !PortableCallableTable.IsScalarSignatureType(primitive, 0, 1, false))
+                        throw new InvalidDataException("Unsupported scalar process payload type.");
                     relations.Add(new(relation.Groups[1].Value, relation.Groups[2].Value switch
                     {
                         "<->" => Direction.Both, "<-<" => Direction.In, _ => Direction.Out
-                    }, relation.Groups[3].Value));
+                    }, relation.Groups[3].Value, primitive));
                     continue;
                 }
                 if (Regex.IsMatch(line, @"^\s*(process|import|export)\b") ||
@@ -68,17 +73,18 @@ internal static class PortableTypedProcessSource
             StringComparer.Ordinal);
         int Slot(string name) => index.TryGetValue(name, out int i) ? i :
             throw new InvalidDataException("Unknown process endpoint: " + name);
-        var edges = new HashSet<PortableTypedPipeGrant>();
-        void Edge(int from, int to)
+        var edges = new Dictionary<(int Source, int Destination), PortableTypedPipeGrant>();
+        void Edge(int from, int to, PrimitiveType type)
         {
-            if (from == to || edges.Count >= 1024 || !edges.Add(new(from, to)))
+            if (from == to || edges.Count >= 1024 ||
+                !edges.TryAdd((from, to), new(from, to, PayloadType: type)))
                 throw new InvalidDataException("Self, duplicate or excessive process relation.");
         }
         foreach (var relation in relations)
         {
             int left = Slot(relation.Left), right = Slot(relation.Right);
-            if (relation.Operator != Direction.In) Edge(left, right);
-            if (relation.Operator != Direction.Out) Edge(right, left);
+            if (relation.Operator != Direction.In) Edge(left, right, relation.PayloadType);
+            if (relation.Operator != Direction.Out) Edge(right, left, relation.PayloadType);
         }
 
         // Compiler-owned signatures use the existing function type checker.
@@ -89,16 +95,23 @@ internal static class PortableTypedProcessSource
         {
             string alias = processes[i].Name;
             preamble.AppendLine($"export {processes[i].Function} as process_{alias}");
-            if (edges.Any(e => e.Destination == i))
+            void Declare(bool send, PrimitiveType[] types)
             {
-                preamble.AppendLine($"import send_{alias} from pipe_intrinsic.send (t_uint64) -> t_void");
-                intrinsics.Add("send_" + alias, new(Op.Send, i));
+                string prefix = (send ? "send_" : "receive_") + alias;
+                foreach (var type in types)
+                {
+                    // A homogeneous endpoint has the short spelling. A
+                    // heterogeneous endpoint uses explicit type suffixes.
+                    string name = types.Length == 1 ? prefix : prefix + "_" + TypeName(type)[2..];
+                    if (!intrinsics.TryAdd(name, new(send ? Op.Send : Op.Receive, i, PipeType: type)))
+                        throw new InvalidDataException("Ambiguous generated process operation name.");
+                    preamble.AppendLine(send
+                        ? $"import {name} from pipe_intrinsic.send ({TypeName(type)}) -> t_void"
+                        : $"import {name} from pipe_intrinsic.receive () -> {TypeName(type)}");
+                }
             }
-            if (edges.Any(e => e.Source == i))
-            {
-                preamble.AppendLine($"import receive_{alias} from pipe_intrinsic.receive () -> t_uint64");
-                intrinsics.Add("receive_" + alias, new(Op.Receive, i));
-            }
+            Declare(true, edges.Values.Where(e => e.Destination == i).Select(e => e.PayloadType).Distinct().OrderBy(t => t).ToArray());
+            Declare(false, edges.Values.Where(e => e.Source == i).Select(e => e.PayloadType).Distinct().OrderBy(t => t).ToArray());
         }
         var image = PortableTypedSourceContracts.CompileCore(preamble.ToString() + body.ToString(), null, intrinsics);
         var plan = PortableTypedBinary.DecodeModule(image);
@@ -107,7 +120,7 @@ internal static class PortableTypedProcessSource
         var entries = processes.Select(p => exports["process_" + p.Name]).ToArray();
         var topology = new PortableTypedProcessTopology(
             Array.AsReadOnly(processes.Select((p, i) => new PortableTypedProcessEntry(p.Name, entries[i])).ToArray()),
-            Array.AsReadOnly(edges.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray()));
+            Array.AsReadOnly(edges.Values.OrderBy(e => e.Source).ThenBy(e => e.Destination).ToArray()));
         plan = plan with { Topology = topology };
         // Preserve the compiler's semantic AST, replace only the admitted
         // typed section. The topology is now part of the executable bytes.
@@ -118,6 +131,8 @@ internal static class PortableTypedProcessSource
         return new(new(processes.AsReadOnly(), relations.AsReadOnly()), plan, Array.AsReadOnly(entries),
             topology.Pipes, binary);
     }
+
+    private static string TypeName(PrimitiveType type) => "t_" + type.ToString().ToLowerInvariant();
 
     // Explicit host admission. The declarations do not create external
     // endpoints or confer access to any pre-existing session.

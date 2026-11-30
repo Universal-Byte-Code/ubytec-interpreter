@@ -9,7 +9,7 @@ using Update = Ubytec.Language.Operations.EntityBindingStorage<Ubytec.Language.P
 namespace Ubytec.Language.Portable;
 
 internal readonly record struct PortableTypedPipeGrant(int Source, int Destination,
-    Guid? SourceBinder = null, Guid? DestinationBinder = null);
+    Guid? SourceBinder = null, Guid? DestinationBinder = null, PrimitiveType PayloadType = PrimitiveType.UInt64);
 // Host-local common-medium declarations. Slots are per-context aliases
 // of one admitted location; neither a slot nor a location is a guest value.
 internal readonly record struct PortableTypedSharedGrant(int Context, int Slot, int Location,
@@ -191,7 +191,9 @@ internal static class PortableTypedTemporal
         if (grants.Length > 1024 || grants.Select(g => (g.Source, g.Destination)).Distinct().Count() != grants.Length ||
             grants.Any(g => (uint)g.Source >= (uint)roots.Length || (uint)g.Destination >= (uint)roots.Length ||
                 g.SourceBinder.HasValue != g.DestinationBinder.HasValue ||
-                g.SourceBinder == Guid.Empty || g.DestinationBinder == Guid.Empty))
+                g.SourceBinder == Guid.Empty || g.DestinationBinder == Guid.Empty ||
+                !PortableCallableTable.IsScalarSignatureType(g.PayloadType, 0, 1, false) ||
+                g.SourceBinder.HasValue && g.PayloadType != PrimitiveType.UInt64))
             throw new InvalidDataException("Invalid typed pipe grants.");
         var initial = (medium?.InitialValues ?? []).Take(1025).ToArray();
         var sharedGrants = (medium?.Grants ?? []).Take(131073).ToArray();
@@ -241,7 +243,7 @@ internal static class PortableTypedTemporal
                 foreach (var grant in grants)
                 {
                     if (grant.SourceBinder is not Guid from || grant.DestinationBinder is not Guid to)
-                        coordinator.GrantChannel(peers[grant.Source], peers[grant.Destination]);
+                        coordinator.GrantTypedScalarChannel(peers[grant.Source], peers[grant.Destination], grant.PayloadType);
                     else
                     {
                         var common = slots[grant.Source].Values.Where(s => s.DomainBinder == from).Select(s => s.Location)
@@ -261,7 +263,8 @@ internal static class PortableTypedTemporal
     }
 
     private sealed record Pipe(bool Send, int Peer, ulong Payload, bool Blocking,
-        EntityDomain.CommonMedium? Domain = null, PortableMediumDesignation? Designation = null);
+        EntityDomain.CommonMedium? Domain = null, PortableMediumDesignation? Designation = null,
+        PrimitiveType PayloadType = PrimitiveType.UInt64);
     private sealed record Shared(PortableTypedOperation Operation, PortableSharedLocationId Location,
         ulong Operand, ulong Expected, PortableTypedOperation? Occurrence = null,
         Operand? StoreResult = null);
@@ -389,12 +392,19 @@ internal static class PortableTypedTemporal
                                 throw new InvalidDataException("Unknown typed pipe peer slot.");
                             bool send = ins.Operation == PortableTypedOperation.Send;
                             bool blocking = ins.Operation == PortableTypedOperation.Receive;
-                            ulong payload = send ? RuntimeCellOperand.Scalar(Pop()).UnsignedBits : 0;
+                            ulong payload = 0;
+                            if (send)
+                            {
+                                var value = RuntimeCellOperand.Scalar(Pop());
+                                if (value.Type != ins.PipeType || value.Visibility != PortableEventVisibility.Public)
+                                    throw new InvalidDataException("Typed pipe operand type or visibility mismatch.");
+                                payload = RuntimeCellOperand.Canonical(value.Type, value.UnsignedBits);
+                            }
                             if (!send && stack.Count > maxStack - (blocking ? 1 : 2))
                                 throw new InvalidDataException("Typed pipe receive stack limit.");
                             return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                 reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
-                                pipe: new(send, ins.Argument, payload, blocking));
+                                pipe: new(send, ins.Argument, payload, blocking, PayloadType: ins.PipeType));
                         }
                         case PortableTypedOperation.EnterBlock:
                             if (!RuntimeCellOperand.TryEnterBlock(stack, ins.Block!))
@@ -566,7 +576,7 @@ internal static class PortableTypedTemporal
                             // A receive appends its result only after publication.
                             proposal.Bindings?.Validate(Storage);
                             var received = coordinator.CommitTypedPipe(key, frame.Live, frame.Pc,
-                                peers[pipe.Peer], pipe.Send, pipe.Payload, pipe.Blocking);
+                                peers[pipe.Peer], pipe.Send, pipe.Payload, pipe.Blocking, pipe.PayloadType);
                             if (received.Waiting)
                             {
                                 // Leave PC, stack and binding bank unchanged.
@@ -577,7 +587,7 @@ internal static class PortableTypedTemporal
                             proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
                             if (!pipe.Send)
                             {
-                                frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.UInt64, received.Payload));
+                                frame.AppendStack(RuntimeCellOperand.Typed(pipe.PayloadType, received.Payload));
                                 if (!pipe.Blocking)
                                     frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, received.Received ? 1UL : 0UL));
                             }

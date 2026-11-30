@@ -1,5 +1,6 @@
 using Ubytec.Language.Portable;
 using Xunit;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
 using Op = Ubytec.Language.Portable.PortableTypedOperation;
 
 namespace Ubytec.Tests;
@@ -74,7 +75,7 @@ public sealed class PortableTypedProcessSourceTests
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with { Entry = batch.Entries[0] }));
         // Locate the topology immediately before the final link binding.
         byte[] payload = PortableTypedBinary.EncodePayload(plan);
-        int edge = payload.Length - PortableTypedOpcodeCatalog.LinkBinding.Length - 4 - 8;
+        int edge = payload.Length - PortableTypedOpcodeCatalog.LinkBinding.Length - 4 - 9;
         var invalid = (byte[])payload.Clone();
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(invalid.AsSpan(edge), 2);
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(invalid));
@@ -102,6 +103,26 @@ public sealed class PortableTypedProcessSourceTests
             Assert.Equal(PortableTypedProcessSource.Compile(Source).Image, File.ReadAllBytes(image));
         }
         finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void SignedPayloadPreservesTypeThroughSourceAndBinary()
+    {
+        string source = Source.Replace("t_uint64", "t_int64").Replace("73UL", "-73L").Replace("0UL", "0L");
+        var batch = PortableTypedProcessSource.Compile(source);
+        var plan = PortableTypedBinary.DecodeModule(batch.Image);
+        Assert.Equal(PrimitiveType.Int64, Assert.Single(plan.Topology!.Pipes).PayloadType);
+        var result = PortableTypedTemporal.RunProcessModule(batch.Image, parallel: true);
+        using var snapshot = result.Snapshot;
+        Assert.All(result.Results, x => Assert.Null(x.Fault));
+        Assert.Equal(-73L, result.Results[1].Value!.Value.Bits);
+        Assert.Equal(PrimitiveType.Int64, result.Results[1].Value!.Value.Type);
+        Assert.All(result.Events.Where(e => e.Effect?.Message is not null),
+            e => Assert.Equal(PrimitiveType.Int64, e.Effect!.Message!.PayloadType));
+        Assert.Throws<InvalidDataException>(() => PortableTypedBinary.EncodePayload(plan with
+        {
+            Topology = plan.Topology with { Pipes = [new(0, 1)] }
+        }));
     }
 
     [Fact]
