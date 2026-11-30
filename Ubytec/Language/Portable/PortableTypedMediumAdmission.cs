@@ -17,8 +17,8 @@ internal static class PortableTypedMediumAdmission
             media.Sum(m => (long)(m.DynamicResolution?.Count ?? 0)) > 16384)
             throw new InvalidDataException("Aggregate common-medium admission limit.");
         var slots = new HashSet<(int Context, int Slot)>();
-        var creators = new HashSet<(int Context, Guid Binder)>();
-        var receivers = new HashSet<(int Context, Guid Binder)>();
+        var creators = new HashSet<(int Context, Guid Binder, PrimitiveType Primitive)>();
+        var receivers = new HashSet<(int Context, Guid Binder, PrimitiveType Primitive)>();
         var binders = new Dictionary<(int Context, Guid Binder), int>();
         const PortableSharedRights all = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic | PortableSharedRights.Retire;
         for (int index = 0; index < media.Count; index++)
@@ -38,7 +38,9 @@ internal static class PortableTypedMediumAdmission
             {
                 var key = (creation.Context, creation.Binder);
                 if ((uint)creation.Context >= (uint)contexts || creation.Binder == Guid.Empty ||
-                    creation.Limit is < 1 or > 1024 || (creation.Rights & ~all) != 0 || !creators.Add(key) ||
+                    creation.Limit is < 1 or > 1024 || (creation.Rights & ~all) != 0 ||
+                    !PortableCallableTable.IsScalarSignatureType(creation.Primitive, 0, 1, false) ||
+                    !creators.Add((creation.Context, creation.Binder, creation.Primitive)) ||
                     binders.TryGetValue(key, out int existing) && existing != index)
                     throw new InvalidDataException("Invalid or conflicting creation authority.");
                 binders[key] = index;
@@ -47,7 +49,9 @@ internal static class PortableTypedMediumAdmission
             {
                 var key = (resolution.Context, resolution.Binder);
                 if ((uint)resolution.Context >= (uint)contexts || resolution.Binder == Guid.Empty ||
-                    (resolution.Rights & ~all) != 0 || !receivers.Add(key) ||
+                    (resolution.Rights & ~all) != 0 ||
+                    !PortableCallableTable.IsScalarSignatureType(resolution.Primitive, 0, 1, false) ||
+                    !receivers.Add((resolution.Context, resolution.Binder, resolution.Primitive)) ||
                     binders.TryGetValue(key, out int existing) && existing != index)
                     throw new InvalidDataException("Invalid or conflicting dynamic resolution grant.");
                 binders[key] = index;
@@ -74,7 +78,7 @@ internal static class PortableTypedMediumAdmission
         {
             if (pipe.SourceBinder.HasValue != pipe.DestinationBinder.HasValue ||
                 pipe.AllowCreated && (pipe.DestinationBinder is not Guid dynamicBinder ||
-                    !receivers.Contains((pipe.Destination, dynamicBinder))))
+                    !receivers.Contains((pipe.Destination, dynamicBinder, pipe.PayloadType))))
                 throw new InvalidDataException("Incomplete medium relation.");
             if (pipe.SourceBinder is Guid from && pipe.DestinationBinder is Guid to &&
                 (!binders.TryGetValue((pipe.Source, from), out int source) ||

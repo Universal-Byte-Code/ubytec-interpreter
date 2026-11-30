@@ -14,8 +14,8 @@ internal readonly record struct PortableTypedPipeGrant(int Source, int Destinati
 // of one admitted location; neither a slot nor a location is a guest value.
 internal readonly record struct PortableTypedSharedGrant(int Context, int Slot, int Location,
     PortableSharedRights Rights, Guid? DomainBinder = null);
-internal readonly record struct PortableTypedCreationGrant(int Context, Guid Binder, PortableSharedRights Rights, int Limit);
-internal readonly record struct PortableTypedDynamicResolutionGrant(int Context, Guid Binder, PortableSharedRights Rights);
+internal readonly record struct PortableTypedCreationGrant(int Context, Guid Binder, PortableSharedRights Rights, int Limit, PrimitiveType Primitive = PrimitiveType.UInt64);
+internal readonly record struct PortableTypedDynamicResolutionGrant(int Context, Guid Binder, PortableSharedRights Rights, PrimitiveType Primitive = PrimitiveType.UInt64);
 internal sealed record PortableTypedCommonMedium(IReadOnlyList<ulong> InitialValues,
     IReadOnlyList<PortableTypedSharedGrant> Grants, IReadOnlyList<PortableTypedCreationGrant>? Creations = null,
     IReadOnlyList<PortableTypedDynamicResolutionGrant>? DynamicResolution = null,
@@ -201,8 +201,7 @@ internal static class PortableTypedTemporal
             grants.Any(g => (uint)g.Source >= (uint)roots.Length || (uint)g.Destination >= (uint)roots.Length ||
                 g.SourceBinder.HasValue != g.DestinationBinder.HasValue ||
                 g.SourceBinder == Guid.Empty || g.DestinationBinder == Guid.Empty ||
-                !PortableCallableTable.IsScalarSignatureType(g.PayloadType, 0, 1, false) ||
-                g.SourceBinder.HasValue && g.PayloadType != PrimitiveType.UInt64))
+                !PortableCallableTable.IsScalarSignatureType(g.PayloadType, 0, 1, false)))
             throw new InvalidDataException("Invalid typed pipe grants.");
         if (medium is not null && media is not null)
             throw new InvalidDataException("Ambiguous common-medium admission.");
@@ -270,10 +269,10 @@ internal static class PortableTypedTemporal
                         coordinator.GrantTypedScalarChannel(peers[grant.Source], peers[grant.Destination], grant.PayloadType);
                     else
                     {
-                        var common = slots[grant.Source].Values.Where(s => s.DomainBinder == from && s.Primitive == PrimitiveType.UInt64).Select(s => s.Location)
-                            .Intersect(slots[grant.Destination].Values.Where(s => s.DomainBinder == to && s.Primitive == PrimitiveType.UInt64).Select(s => s.Location));
+                        var common = slots[grant.Source].Values.Where(s => s.DomainBinder == from && s.Primitive == grant.PayloadType).Select(s => s.Location)
+                            .Intersect(slots[grant.Destination].Values.Where(s => s.DomainBinder == to && s.Primitive == grant.PayloadType).Select(s => s.Location));
                         coordinator.GrantDesignationChannel(peers[grant.Source], peers[grant.Destination],
-                            bindings[(grant.Source, from)], from, to, common, grant.AllowCreated);
+                            bindings[(grant.Source, from)], from, to, common, grant.AllowCreated, grant.PayloadType);
                     }
                 }
             }, resolveQuiescence: coordinator.ResolveTypedQuiescence);
@@ -376,10 +375,13 @@ internal static class PortableTypedTemporal
                         case PortableTypedOperation.CreateDesignation:
                         {
                             var domain = (EntityDomain.CommonMedium)ins.LiteralType!.Domains!.Domain;
-                            ulong initial = RuntimeCellOperand.Scalar(Pop()).UnsignedBits;
+                            var initial = RuntimeCellOperand.Scalar(Pop());
+                            if (initial.Type != ins.LiteralType!.Primitive || initial.Visibility != PortableEventVisibility.Public)
+                                throw new InvalidDataException("Invalid common-medium initial content.");
                             return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                 reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
-                                shared: new(ins.Operation, default, initial, 0, CreationDomain: domain));
+                                shared: new(ins.Operation, default, RuntimeCellOperand.Canonical(initial.Type, initial.UnsignedBits), 0,
+                                    CreationDomain: domain, Primitive: initial.Type));
                         }
                         case PortableTypedOperation.RetireDesignation:
                         {
@@ -417,7 +419,7 @@ internal static class PortableTypedTemporal
                             PortableMediumDesignation? designation = null;
                             if (send)
                             {
-                                if (Pop() is not Operand.MediumDesignation target || target.Identity.Domain != domain || target.Identity.Primitive != PrimitiveType.UInt64)
+                                if (Pop() is not Operand.MediumDesignation target || target.Identity.Domain != domain || target.Identity.Primitive != ins.LiteralType!.Primitive)
                                     throw new InvalidDataException("Expected admitted common-medium designation.");
                                 _ = ResolveMedium(target.Identity);
                                 designation = target.Identity;
@@ -426,7 +428,7 @@ internal static class PortableTypedTemporal
                                 throw new InvalidDataException("Designation receive stack limit.");
                             return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                 reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
-                                pipe: new(send, ins.Argument, 0, !send, domain, designation));
+                                pipe: new(send, ins.Argument, 0, !send, domain, designation, ins.LiteralType!.Primitive));
                         }
                         case PortableTypedOperation.Send:
                         case PortableTypedOperation.TryReceive:
@@ -594,7 +596,7 @@ internal static class PortableTypedTemporal
                             if (shared.Operation == PortableTypedOperation.CreateDesignation)
                             {
                                 var created = coordinator.CommitTypedCreation(key, frame.Live, frame.Pc,
-                                    shared.CreationDomain!, shared.Operand);
+                                    shared.CreationDomain!, shared.Operand, shared.Primitive);
                                 dynamicDesignations.Add(created);
                                 proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
                                 frame.AppendStack(new Operand.MediumDesignation(created));
@@ -620,7 +622,7 @@ internal static class PortableTypedTemporal
                         {
                             proposal.Bindings?.Validate(Storage);
                             var received = coordinator.CommitTypedDesignationPipe(key, frame.Live, frame.Pc,
-                                peers[designationPipe.Peer], designationPipe.Send, domain, designationPipe.Designation);
+                                peers[designationPipe.Peer], designationPipe.Send, domain, designationPipe.Designation, designationPipe.PayloadType);
                             if (received.Waiting)
                             {
                                 frame.DiscardWorkspace();

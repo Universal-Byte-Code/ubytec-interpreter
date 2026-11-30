@@ -44,7 +44,8 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
         }
         var media = topology.Media ?? [];
         if (media.Count > 128 || media.Select(m => m.Name).Distinct(StringComparer.Ordinal).Count() != media.Count ||
-            media.Any(m => !ValidName(m.Name) || m.Resources.Any(r => !ValidName(r.Name)) ||
+            media.Any(m => !ValidName(m.Name) || (m.Creations ?? []).Any(g => g.Primitive != PrimitiveType.UInt64) ||
+                (m.DynamicResolution ?? []).Any(g => g.Primitive != PrimitiveType.UInt64) || m.Resources.Any(r => !ValidName(r.Name)) ||
                 m.Resources.Select(r => r.Name).Distinct(StringComparer.Ordinal).Count() != m.Resources.Count))
             throw new InvalidDataException("Invalid named process media.");
         PortableTypedMediumAdmission.Verify(media.Select(m => m.Runtime()).ToArray(),
@@ -84,7 +85,7 @@ internal sealed record PortableTypedProcessTopology(IReadOnlyList<PortableTypedP
                 if (budget < 0) throw new InvalidDataException("Process relation evidence limit.");
                 foreach (var ins in code)
                 {
-                    if (ins.Operation is (Op.RetireDesignation or Op.SharedDesignate) && ins.LiteralType!.Primitive != PrimitiveType.UInt64)
+                    if (ins.Operation is (Op.CreateDesignation or Op.RetireDesignation or Op.SharedDesignate or Op.SendDesignation or Op.ReceiveDesignation) && ins.LiteralType!.Primitive != PrimitiveType.UInt64)
                         throw new InvalidDataException("Portable v18 common-medium topology requires UInt64 referents.");
                     switch (ins.Operation)
                     {

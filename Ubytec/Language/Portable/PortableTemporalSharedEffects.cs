@@ -11,13 +11,13 @@ public readonly record struct PortableSharedLocationId(Guid Session, ulong Ordin
 public readonly record struct PortableSharedRequest(PortableSharedLocationId Location, ulong Operand = 0, ulong Expected = 0);
 public readonly record struct PortableMessageRequest(PortableRuntimeContextId Peer, ulong Payload = 0);
 public sealed record PortableSharedEffectData(ulong Location, ulong Before, ulong After,
-    ulong BeforeVersion, ulong AfterVersion, ulong Operand, ulong Expected, bool Written);
+    ulong BeforeVersion, ulong AfterVersion, ulong Operand, ulong Expected, bool Written, PrimitiveType Primitive = PrimitiveType.UInt64);
 public sealed record PortableMessageEffectData(ulong Source, ulong Destination, ulong Payload,
     PrimitiveType? PayloadType = null);
 // Public-only designation transport metadata. Location is a replay-local
 // identity ordinal in the admitted batch medium, not a scalar payload.
 public sealed record PortableDesignationMessageEffectData(ulong Source, ulong Destination,
-    Guid SourceBinder, Guid DestinationBinder, ulong? Location);
+    Guid SourceBinder, Guid DestinationBinder, ulong? Location, PrimitiveType Primitive = PrimitiveType.UInt64);
 
 public sealed partial class PortableTemporalCoordinator
 {
@@ -44,21 +44,22 @@ public sealed partial class PortableTemporalCoordinator
     private readonly SortedDictionary<ulong, PortableRuntimeEventId> _retiredCells = new();
     private ulong _nextSharedLocation;
     private sealed record CreationAuthority(Guid Medium, PortableSharedRights Rights, int Remaining);
-    private readonly Dictionary<(ulong Context, Guid Binder), CreationAuthority> _creationAuthorities = new();
+    private readonly Dictionary<(ulong Context, Guid Binder, PrimitiveType Primitive), CreationAuthority> _creationAuthorities = new();
     private sealed record DynamicResolutionAuthority(Guid Medium, PortableSharedRights Rights);
-    private readonly Dictionary<(ulong Context, Guid Binder), DynamicResolutionAuthority> _dynamicResolution = new();
+    private readonly Dictionary<(ulong Context, Guid Binder, PrimitiveType Primitive), DynamicResolutionAuthority> _dynamicResolution = new();
     private readonly Dictionary<ulong, Guid> _createdMedia = new();
     private readonly HashSet<(ulong Context, Guid Binder, ulong Location)> _dynamicResolved = new();
     private readonly SortedDictionary<(ulong Source, ulong Destination), Channel> _channels = new();
     private sealed record DesignationMessage(PortableMediumDesignation Designation, PortableRuntimeEventId Send);
     private sealed class DesignationChannel(Guid medium, EntityDomain.CommonMedium source,
-        EntityDomain.CommonMedium destination, HashSet<PortableSharedLocationId> locations, bool allowCreated) : Queue<DesignationMessage>
+        EntityDomain.CommonMedium destination, HashSet<PortableSharedLocationId> locations, bool allowCreated, PrimitiveType primitive) : Queue<DesignationMessage>
     {
         internal Guid Medium { get; } = medium;
         internal EntityDomain.CommonMedium Source { get; } = source;
         internal EntityDomain.CommonMedium Destination { get; } = destination;
         internal HashSet<PortableSharedLocationId> Locations { get; } = locations;
         internal bool AllowCreated { get; } = allowCreated;
+        internal PrimitiveType Primitive { get; } = primitive;
     }
     private readonly SortedDictionary<(ulong Source, ulong Destination), DesignationChannel> _designationChannels = new();
     private readonly Dictionary<ulong, PortableMessageRequest> _blocked = new();
@@ -130,7 +131,7 @@ public sealed partial class PortableTemporalCoordinator
     }
 
     internal void GrantDesignationChannel(PortableRuntimeContextId source, PortableRuntimeContextId destination,
-        Guid medium, Guid sourceBinder, Guid destinationBinder, IEnumerable<PortableSharedLocationId> locations, bool allowCreated = false)
+        Guid medium, Guid sourceBinder, Guid destinationBinder, IEnumerable<PortableSharedLocationId> locations, bool allowCreated = false, PrimitiveType primitive = PrimitiveType.UInt64)
     {
         RequireInitial();
         var key = (source.Ordinal, destination.Ordinal);
@@ -142,17 +143,18 @@ public sealed partial class PortableTemporalCoordinator
             throw new InvalidDataException("Invalid designation channel contract.");
         var allowed = locations.ToHashSet();
         if (allowed.Any(id => id.Session != Session || !_cells.TryGetValue(id.Ordinal, out var cell) ||
-                cell.Visibility != PortableEventVisibility.Public || cell.Primitive != PrimitiveType.UInt64))
+                cell.Visibility != PortableEventVisibility.Public || cell.Primitive != primitive) ||
+            !PortableCallableTable.IsScalarSignatureType(primitive, 0, 1, false))
             throw new InvalidDataException("Designation channel requires admitted public individuals.");
         var from = new EntityDomain.CommonMedium(sourceBinder);
         var to = new EntityDomain.CommonMedium(destinationBinder);
-        EntityDomainTransfer.RequireCompatible(new EntityType.Designation(EntityType.Of(PrimitiveType.UInt64), to),
-            new EntityType.Designation(EntityType.Of(PrimitiveType.UInt64), from),
+        EntityDomainTransfer.RequireCompatible(new EntityType.Designation(EntityType.Of(primitive), to),
+            new EntityType.Designation(EntityType.Of(primitive), from),
             new([(from, medium)]), new([(to, medium)]));
-        if (allowCreated && (!_dynamicResolution.TryGetValue((destination.Ordinal, destinationBinder), out var resolution) ||
+        if (allowCreated && (!_dynamicResolution.TryGetValue((destination.Ordinal, destinationBinder, primitive), out var resolution) ||
             resolution.Medium != medium))
             throw new InvalidDataException("Dynamic channel requires explicit destination resolution authority.");
-        _designationChannels.Add(key, new(medium, from, to, allowed, allowCreated));
+        _designationChannels.Add(key, new(medium, from, to, allowed, allowCreated, primitive));
     }
 
     private void RequireInitial()
@@ -202,7 +204,7 @@ public sealed partial class PortableTemporalCoordinator
         }
         ulong version = written ? checked(cell.Version + 1) : cell.Version;
         var detail = new PortableSharedEffectData(request.Location.Ordinal, before, after,
-            cell.Version, version, request.Operand, request.Expected, written);
+            cell.Version, version, request.Operand, request.Expected, written, cell.Primitive);
         var deps = cell.Writer is { } writer ? new[] { writer } : Array.Empty<PortableRuntimeEventId>();
         Publication.RequireCapacity();
         var nextValue = written ? _resourceCipher.Seal(after, cell.Visibility, 1, request.Location.Ordinal, 0, version) : cell.Value;
@@ -264,7 +266,8 @@ public sealed partial class PortableTemporalCoordinator
         const PortableSharedRights all = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic | PortableSharedRights.Retire;
         if (context.Session != Session || !_live.Contains(context.Ordinal) || medium == Guid.Empty ||
             grant.Binder == Guid.Empty || grant.Limit is < 1 or > 1024 || (grant.Rights & ~all) != 0 ||
-            !_creationAuthorities.TryAdd((context.Ordinal, grant.Binder), new(medium, grant.Rights, grant.Limit)))
+            !PortableCallableTable.IsScalarSignatureType(grant.Primitive, 0, 1, false) ||
+            !_creationAuthorities.TryAdd((context.Ordinal, grant.Binder, grant.Primitive), new(medium, grant.Rights, grant.Limit)))
             throw new InvalidDataException("Invalid medium creation authority.");
     }
 
@@ -274,16 +277,19 @@ public sealed partial class PortableTemporalCoordinator
         const PortableSharedRights all = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic | PortableSharedRights.Retire;
         if (context.Session != Session || !_live.Contains(context.Ordinal) || medium == Guid.Empty ||
             grant.Binder == Guid.Empty || (grant.Rights & ~all) != 0 ||
-            !_dynamicResolution.TryAdd((context.Ordinal, grant.Binder), new(medium, grant.Rights)))
+            !PortableCallableTable.IsScalarSignatureType(grant.Primitive, 0, 1, false) ||
+            !_dynamicResolution.TryAdd((context.Ordinal, grant.Binder, grant.Primitive), new(medium, grant.Rights)))
             throw new InvalidDataException("Invalid dynamic resolution authority.");
     }
 
     internal PortableMediumDesignation CommitTypedCreation(PortableTurnKey key, PortableActivationId activation,
-        int pc, EntityDomain.CommonMedium domain, ulong initial)
+        int pc, EntityDomain.CommonMedium domain, ulong initial, PrimitiveType primitive = PrimitiveType.UInt64)
     {
         RequireCommitTurn(key);
-        var authorityKey = (key.Context.Ordinal, domain.Binder);
+        var authorityKey = (key.Context.Ordinal, domain.Binder, primitive);
         if (activation.Context != key.Context || ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public ||
+            !PortableCallableTable.IsScalarSignatureType(primitive, 0, 1, false) ||
+            RuntimeCellOperand.Canonical(primitive, initial) != initial ||
             !_creationAuthorities.TryGetValue(authorityKey, out var authority) || authority.Remaining <= 0 ||
             _nextSharedLocation >= (ulong)_maxLocations)
             throw new InvalidDataException("Explicit creation authority and remaining lifetime capacity required.");
@@ -294,18 +300,18 @@ public sealed partial class PortableTemporalCoordinator
         ulong ordinal = checked(_nextSharedLocation + 1);
         var location = new PortableSharedLocationId(Session, ordinal);
         var value = _resourceCipher.Seal(initial, PortableEventVisibility.Public, 1, ordinal, 0, 0);
-        var cell = new Cell(value, PortableEventVisibility.Public);
+        var cell = new Cell(value, PortableEventVisibility.Public, primitive);
         if (authority.Rights != 0) cell.Grants.Add(key.Context.Ordinal, authority.Rights);
         var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
             PortableTemporalEffectKind.SharedCreate, Round, ordinal, [], Auxiliary: initial,
-            Typed: new(site.Activation, site)));
+            Typed: new(site.Activation, site), ReferentType: primitive));
         cell.Writer = evt.Id;
         _cells.Add(ordinal, cell);
         _createdMedia.Add(ordinal, authority.Medium);
         _dynamicResolved.Add((key.Context.Ordinal, domain.Binder, ordinal));
         _nextSharedLocation = ordinal;
         _creationAuthorities[authorityKey] = authority with { Remaining = authority.Remaining - 1 };
-        return new(authority.Medium, location, domain);
+        return new(authority.Medium, location, domain, primitive);
     }
 
     internal void CommitTypedRetirement(PortableTurnKey key, PortableActivationId activation, int pc,
@@ -430,7 +436,7 @@ public sealed partial class PortableTemporalCoordinator
     // scalar. Delivery translates only the nominal endpoint binder.
     internal (PortableMediumDesignation? Designation, bool Waiting) CommitTypedDesignationPipe(
         PortableTurnKey key, PortableActivationId activation, int pc, PortableRuntimeContextId peer,
-        bool send, EntityDomain.CommonMedium binder, PortableMediumDesignation? payload)
+        bool send, EntityDomain.CommonMedium binder, PortableMediumDesignation? payload, PrimitiveType primitive = PrimitiveType.UInt64)
     {
         RequireCommitTurn(key);
         if (activation.Context != key.Context || peer.Session != Session ||
@@ -443,25 +449,25 @@ public sealed partial class PortableTemporalCoordinator
             throw new InvalidDataException("Invalid designation pipe occurrence.");
         var channel = send ? (key.Context.Ordinal, peer.Ordinal) : (peer.Ordinal, key.Context.Ordinal);
         if (!_designationChannels.TryGetValue(channel, out var queue) ||
-            binder != (send ? queue.Source : queue.Destination))
+            binder != (send ? queue.Source : queue.Destination) || queue.Primitive != primitive)
             throw new InvalidDataException("Designation pipe contract not admitted.");
         var typed = new PortableTypedEventData(site.Activation, site);
         PortableDesignationMessageEffectData Detail(ulong? location) =>
-            new(channel.Item1, channel.Item2, queue.Source.Binder, queue.Destination.Binder, location);
+            new(channel.Item1, channel.Item2, queue.Source.Binder, queue.Destination.Binder, location, primitive);
         _typedWaits.TryGetValue(key.Context.Ordinal, out var waiting);
         if (waiting is not null && (send || waiting.Peer != peer || waiting.Site != site))
             throw new InvalidDataException("Designation receive continuation differs from wait.");
         bool DynamicAllowed(PortableMediumDesignation designation) => queue.AllowCreated &&
-            designation.Location.Session == Session &&
+            designation.Location.Session == Session && designation.Primitive == primitive &&
             _createdMedia.TryGetValue(designation.Location.Ordinal, out var medium) && medium == queue.Medium &&
             _dynamicResolved.Contains((channel.Item1, queue.Source.Binder, designation.Location.Ordinal)) &&
-            _dynamicResolution.TryGetValue((channel.Item2, queue.Destination.Binder), out var resolution) &&
+            _dynamicResolution.TryGetValue((channel.Item2, queue.Destination.Binder, primitive), out var resolution) &&
             resolution.Medium == medium;
         if (send)
         {
             if (payload is null || payload.Medium != queue.Medium || payload.Domain != queue.Source ||
-                payload.Location.Session != Session || payload.Primitive != PrimitiveType.UInt64 ||
-                (!queue.Locations.Contains(payload.Location) && !DynamicAllowed(payload)) || !_cells.ContainsKey(payload.Location.Ordinal) ||
+                payload.Location.Session != Session || payload.Primitive != primitive ||
+                (!queue.Locations.Contains(payload.Location) && !DynamicAllowed(payload)) || !_cells.TryGetValue(payload.Location.Ordinal, out var payloadCell) || payloadCell.Primitive != primitive ||
                 !_live.Contains(peer.Ordinal) || _messageCount >= _maxMessages)
                 throw new InvalidDataException("Designation is not resoluble at both endpoints or queue unavailable.");
             var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
@@ -498,7 +504,7 @@ public sealed partial class PortableTemporalCoordinator
         }
         bool dynamic = DynamicAllowed(message.Designation);
         if ((!queue.Locations.Contains(message.Designation.Location) && !dynamic) ||
-            !_cells.TryGetValue(message.Designation.Location.Ordinal, out var liveCell))
+            !_cells.TryGetValue(message.Designation.Location.Ordinal, out var liveCell) || liveCell.Primitive != primitive)
             throw new InvalidDataException("Queued designation is no longer resoluble.");
         var result = message.Designation with { Domain = queue.Destination };
         Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
@@ -509,7 +515,7 @@ public sealed partial class PortableTemporalCoordinator
         {
             // Rights are preadmitted by the host for the destination context,
             // never copied from the sender or inferred from the designation.
-            var rights = _dynamicResolution[(key.Context.Ordinal, queue.Destination.Binder)].Rights;
+            var rights = _dynamicResolution[(key.Context.Ordinal, queue.Destination.Binder, primitive)].Rights;
             if (rights != 0)
                 liveCell.Grants[key.Context.Ordinal] = liveCell.Grants.GetValueOrDefault(key.Context.Ordinal) | rights;
             _dynamicResolved.Add((key.Context.Ordinal, queue.Destination.Binder, result.Location.Ordinal));
@@ -567,11 +573,11 @@ public sealed partial class PortableTemporalCoordinator
                     ? JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants, c.Visibility })
                     : JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants, c.Primitive }), secret);
             }
-            foreach (var pair in _creationAuthorities.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder))
-                rows.Add(JsonSerializer.Serialize(new { Creator = pair.Key.Context, pair.Key.Binder,
+            foreach (var pair in _creationAuthorities.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder).ThenBy(p => p.Key.Primitive))
+                rows.Add(JsonSerializer.Serialize(new { Creator = pair.Key.Context, pair.Key.Binder, pair.Key.Primitive,
                     Rights = (int)pair.Value.Rights, pair.Value.Remaining }), false);
-            foreach (var pair in _dynamicResolution.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder))
-                rows.Add(JsonSerializer.Serialize(new { DynamicReceiver = pair.Key.Context, pair.Key.Binder,
+            foreach (var pair in _dynamicResolution.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder).ThenBy(p => p.Key.Primitive))
+                rows.Add(JsonSerializer.Serialize(new { DynamicReceiver = pair.Key.Context, pair.Key.Binder, pair.Key.Primitive,
                     Rights = (int)pair.Value.Rights }), false);
             foreach (var resolved in _dynamicResolved.OrderBy(p => p.Context).ThenBy(p => p.Binder).ThenBy(p => p.Location))
                 rows.Add(JsonSerializer.Serialize(new { DynamicContext = resolved.Context, resolved.Binder, resolved.Location }), false);
@@ -595,7 +601,7 @@ public sealed partial class PortableTemporalCoordinator
             foreach (var pair in _designationChannels)
                 rows.Add(JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination,
                     SourceBinder = pair.Value.Source.Binder, DestinationBinder = pair.Value.Destination.Binder,
-                    pair.Value.AllowCreated,
+                    pair.Value.AllowCreated, pair.Value.Primitive,
                     Locations = pair.Value.Locations.Select(l => l.Ordinal).OrderBy(l => l).ToArray(),
                     Designations = pair.Value.Select(m => new { Location = m.Designation.Location.Ordinal,
                         Sender = m.Send.Context.Ordinal, m.Send.Sequence }).ToArray() }), false);

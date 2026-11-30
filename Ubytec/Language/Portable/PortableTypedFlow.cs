@@ -39,13 +39,13 @@ internal static class PortableTypedFlow
             function.Bindings.Count > MaxEvidenceCells ||
             function.Code.Count is < 1 or > MaxInstructions)
             throw new InvalidDataException("Invalid typed function extent.");
-        // First executable medium profile: a UInt64 shared individual,
+        // Executable medium profile: an ordinary scalar shared individual,
         // optionally held behind contextual local bindings. No common-domain
         // types cross invocation boundaries until loan summaries model them.
         static bool AdmittedMedium(PortableEntityTypeEntry type)
         {
             if (!type.HasCommonDomains) return true;
-            if (type.Primitive != PrimitiveType.UInt64) return false;
+            if (!PortableCallableTable.IsScalarSignatureType(type.Primitive, 0, 1, false)) return false;
             var layer = type.Domains;
             while (layer?.Domain is EntityDomain.Contextual) layer = layer.Inner;
             return layer is { Domain: EntityDomain.CommonMedium, Inner: null };
@@ -99,8 +99,7 @@ internal static class PortableTypedFlow
                 case PortableTypedOperation.RetireDesignation:
                     if (ins.LiteralType is not { Modifiers: TypeModifiers.None,
                         Domains: { Domain: EntityDomain.CommonMedium, Inner: null } } type ||
-                        !PortableCallableTable.IsScalarSignatureType(type.Primitive, 0, 1, false) ||
-                        ins.Operation == PortableTypedOperation.CreateDesignation && type.Primitive != PrimitiveType.UInt64)
+                        !PortableCallableTable.IsScalarSignatureType(type.Primitive, 0, 1, false))
                         throw new InvalidDataException("Invalid retired designation type.");
                     break;
                 case PortableTypedOperation.SharedDesignate:
@@ -108,8 +107,7 @@ internal static class PortableTypedFlow
                 case PortableTypedOperation.ReceiveDesignation:
                     if ((uint)ins.Argument >= (ins.Operation == PortableTypedOperation.SharedDesignate ? 1024u : 128u) ||
                         ins.LiteralType is not { Modifiers: TypeModifiers.None, Domains: { Domain: EntityDomain.CommonMedium, Inner: null } } designator ||
-                        !PortableCallableTable.IsScalarSignatureType(designator.Primitive, 0, 1, false) ||
-                        ins.Operation != PortableTypedOperation.SharedDesignate && designator.Primitive != PrimitiveType.UInt64)
+                        !PortableCallableTable.IsScalarSignatureType(designator.Primitive, 0, 1, false))
                         throw new InvalidDataException("Invalid common-medium designation type or slot.");
                     break;
                 case PortableTypedOperation.SharedRead:
@@ -207,7 +205,7 @@ internal static class PortableTypedFlow
             {
                 case PortableTypedOperation.Nop: break;
                 case PortableTypedOperation.CreateDesignation:
-                    RuntimeOperandTypes.RequireAssignable(EntityType.Of(PrimitiveType.UInt64), Pop());
+                    RuntimeOperandTypes.RequireAssignable(EntityType.Of(ins.LiteralType!.Primitive), Pop());
                     stack.Add(ins.LiteralType!.ToEntityType());
                     break;
                 case PortableTypedOperation.RetireDesignation:
