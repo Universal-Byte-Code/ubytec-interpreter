@@ -239,6 +239,50 @@ public static class PortableCodeObject
         return decoded[0];
     }
 
+    // Fixed-only partition body. A first pass checks every frame using the
+    // existing canonical decoder; a second pass copies only its wire bytes.
+    // The caller owns the input and must keep it unchanged between passes.
+    internal static int ReadFixedBody(ReadOnlySpan<byte> bytes, ExtensionOpcodeLink link,
+        Span<byte> destination = default, bool validate = true)
+    {
+        if (bytes.Length > PortableModuleFormat.MaxModuleBytes)
+            throw new InvalidDataException("Code object exceeds size limit.");
+        var reader = new Reader(bytes);
+        if (!reader.Take(4).SequenceEqual(Magic) || reader.UInt32() != 0 ||
+            !reader.Take(32).SequenceEqual(ContextDigest(link)) || reader.UInt32() != 1)
+            throw new InvalidDataException("Invalid fixed partition object context.");
+        uint count = reader.UInt32();
+        if (count == 0 || count > MaxInstructions || count > (uint)(reader.Remaining / 5))
+            throw new InvalidDataException("Invalid object instruction count.");
+        int length = 0;
+        for (uint i = 0; i < count; i++)
+        {
+            if (reader.Byte() != 0) throw new InvalidDataException("Partition body must contain fixed instructions.");
+            var frame = reader.Payload();
+            if (validate)
+            {
+                // PUSH framing is entirely byte-local, so do not allocate its
+                // immediate at all. Other instructions keep canonical checks.
+                if (!frame.IsEmpty && frame[0] == StackOperations.PUSH.OP)
+                {
+                    if (frame.Length < 3 || frame[1] is < 1 or > 8 || frame.Length != frame[1] + 2)
+                        throw new InvalidDataException("Invalid fixed PUSH frame.");
+                }
+                else _ = DecodeFixed(frame);
+            }
+            if (!destination.IsEmpty)
+            {
+                if (frame.Length > destination.Length - length)
+                    throw new InvalidDataException("Invalid fixed body destination.");
+                frame.CopyTo(destination[length..]);
+            }
+            length = checked(length + frame.Length);
+        }
+        if (reader.Remaining != 0 || !destination.IsEmpty && length != destination.Length)
+            throw new InvalidDataException("Invalid fixed object extent.");
+        return length;
+    }
+
     private static void WritePath(BinaryWriter writer, OpcodeId path)
     {
         if (path.IsCore) throw new InvalidDataException("Expected extended opcode path.");

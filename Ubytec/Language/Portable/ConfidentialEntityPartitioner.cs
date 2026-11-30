@@ -339,33 +339,16 @@ public static class ConfidentialEntityPartitioner
         uint slot, ExtensionOpcodeLink link, ConfidentialEntityOpenPolicy policy, uint directoryVersion,
         byte[] directoryDigest)
     {
-        var decoded = PortableBinaryCodec.Decode(directoryImage);
-        var executable = decoded.Executable!;
-        if (!package.ProtectedSlots.Contains(slot) || slot >= (uint)executable.Functions.Count)
+        if (!package.ProtectedSlots.Contains(slot))
             throw new InvalidDataException("Unknown resident slot.");
-        var stub = executable.Functions[(int)slot];
-        if (stub.Instructions.Count != 1 || stub.Instructions[0] is not PortableOperandFreeInstruction trap ||
-            trap.OpCode != TRAP.OP)
-            throw new InvalidDataException("Expected protected directory placeholder.");
         byte[] envelope = package.ExportEntity(slot);
         using var obj = Open(envelope, Context(package.ExportSourcePin(), package.ExportManifest(), link,
             policy.Policy, slot, directoryDigest), policy);
-        byte[]? image = null;
         try
         {
-            var restored = executable.Functions.ToArray();
-            restored[(int)slot] = ConfidentialEntityLayout.Restore(stub, obj.Span, link, directoryVersion);
-            obj.Dispose();
-            image = PortableBinaryCodec.Encode(decoded with { Executable = executable with { Functions = restored } });
-            PortableBinaryVerifier.Verify(image, PortableExecutionProfile.DirectOnly);
-            var result = image;
-            image = null;
-            return result;
+            return ConfidentialResidentImage.Rebuild(directoryImage, slot, obj.ReadOnlySpan, link, directoryVersion);
         }
-        finally
-        {
-            if (image is not null) CryptographicOperations.ZeroMemory(image);
-        }
+        finally { GC.KeepAlive(obj); }
     }
 
     private static ConfidentialPlaintextBuffer Open(byte[] envelope, ConfidentialProtectionContext context,

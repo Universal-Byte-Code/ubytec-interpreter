@@ -85,4 +85,38 @@ public class PortableCodeObjectTests
         Assert.Throws<InvalidDataException>(() => PortableCodeObject.Encode(
             [[new FixedRelocatableInstruction(new PortableOperandFreeInstruction(0xFE))]], source));
     }
+
+    [Fact]
+    public void FixedPartitionSpliceMatchesCanonicalReencodingAndRejectsBadFrames()
+    {
+        var link = Source();
+        var source = Ubytec.Language.AST.SourceCompiler.Compile("""
+            module (name:"resident-splice", version:"1", author:"Ubytec")
+            {
+                func A() -> t_int64 { push 1 return }
+                func B() -> t_int64 { t_int64 x 42 load x return }
+                func C() -> t_int64 { push 3 return }
+            }
+            """.Replace("push 1 return", "push 1\nreturn")
+                .Replace("t_int64 x 42 load x return", "t_int64 x 42\nload x\nreturn")
+                .Replace("push 3 return", "push 3\nreturn"), emitProcessEntryPoint: false);
+        byte[] image = PortableModuleFormat.Encode(source.Module, contractManifest: null,
+            includeIndexedExecutable: true, portableContracts: source.PortableContracts,
+            executionProfile: PortableExecutionProfile.DirectOnly);
+        var decoded = PortableBinaryCodec.Decode(image);
+        var executable = ConfidentialEntityLayout.Normalize(decoded.Executable!);
+        byte[] expected = PortableBinaryCodec.Encode(decoded with { Executable = executable });
+        for (uint slot = 0; slot < (uint)executable.Functions.Count; slot++)
+        {
+            var fn = executable.Functions[(int)slot];
+            byte[] body = ConfidentialEntityLayout.Encode(fn, link);
+            var stubs = executable.Functions.ToArray();
+            stubs[(int)slot] = fn with { LocalTypeIndices = [], Instructions =
+                [new PortableOperandFreeInstruction(Ubytec.Language.Operations.CoreOperations.TRAP.OP)] };
+            byte[] directory = PortableBinaryCodec.Encode(decoded with { Executable = executable with { Functions = stubs } });
+            Assert.Equal(expected, ConfidentialResidentImage.Rebuild(directory, slot, body, link, 1));
+            Assert.Throws<InvalidDataException>(() => ConfidentialResidentImage.Rebuild(directory, slot, body[..^1], link, 1));
+            Assert.Throws<InvalidDataException>(() => ConfidentialResidentImage.Rebuild(directory, slot, body, Target(), 1));
+        }
+    }
 }

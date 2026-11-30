@@ -93,6 +93,9 @@ internal static class ConfidentialEntityLayout
         finally { CryptographicOperations.ZeroMemory(code); }
     }
 
+    internal static bool IsLocalType(uint index) =>
+        index < (uint)Types.Length && Types[(int)index].Primitive != PrimitiveType.Void;
+
     internal static PortableExecutableFunction Restore(PortableExecutableFunction stub,
         ReadOnlySpan<byte> payload, ExtensionOpcodeLink link, uint directoryVersion)
     {
