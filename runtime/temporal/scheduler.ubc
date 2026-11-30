@@ -8,7 +8,7 @@ module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
 
     // Trusted internal entry, not a UBCM admission path. The plan and edge
     // projection have already been independently selected by the host.
-    func TemporalRunPreparedOwned(t_uint64 states,t_uint64 stacks,t_uint64 contexts,t_uint64 capacity,t_uint64 quantum,t_uint64 ledger,t_uint64 limit,t_uint64 plan,t_uint64 bank,t_uint64 edges,t_uint64 edgeCount) -> t_uint64
+    func TemporalRunPreparedOwned(t_uint64 states,t_uint64 stacks,t_uint64 contexts,t_uint64 capacity,t_uint64 quantum,t_uint64 ledger,t_uint64 limit,t_uint64 plan,t_uint64 bank,t_uint64 edges,t_uint64 edgeCount,t_uint64 contracts,t_uint64 contractCount) -> t_uint64
     {
         local
         {
@@ -18,6 +18,9 @@ module (name:"temporal_scheduler",version:"0.1",author:"Ubytec")
             return 0
         end
         if !TemporalAuthorityEmpty(@bank)
+            return 0
+        end
+        if !TemporalAuthorityVerifyProjection(@bank, @plan, @contracts, @contractCount, @edges, @edgeCount)
             return 0
         end
         result = TemporalRunPreparedCore(@states, @stacks, @contexts, @capacity, @quantum, @ledger, @limit, @plan, @bank, @edges, @edgeCount)

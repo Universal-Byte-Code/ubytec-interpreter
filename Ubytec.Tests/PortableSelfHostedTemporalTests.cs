@@ -933,10 +933,10 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Enter(1, 4, 0)); // exhausted
             // Batch admission rejects a late invalid row without consuming
             // a token or writing a partial activation.
-            nint edges = Marshal.AllocHGlobal(10 * 8);
+            nint edges = Marshal.AllocHGlobal(12 * 8);
             try
             {
-                long[] rows = [0, 7, 1, 0, 4294967295L, 0, 7, 1, 1, 99];
+                long[] rows = [0, 7, 1, 0, 4294967295L, 0, 0, 7, 1, 1, 99, 0];
                 Marshal.Copy(rows, 0, edges, rows.Length);
                 Assert.Equal(0L, Invoke("BindActivation", b, Address(edges), "2", "1", "4", "1", "0", "7", "1"));
                 Assert.Equal(4L, Marshal.ReadInt64(bank, 16));
@@ -961,6 +961,64 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(unchecked((long)0xA5A5A5A5A5A5A5A5UL), Marshal.ReadInt64(bank, cells * 8));
         }
         finally { Marshal.FreeHGlobal(modes); Marshal.FreeHGlobal(bank); }
+    }
+
+    [Fact]
+    public void NativeAuthorityProjectionRejectsWideningWrongSubjectAndWrongCallSite()
+    {
+        var runtime = NativeRuntime.Value;
+        nint bank = Marshal.AllocHGlobal(32 * 8);
+        nint modes = Marshal.AllocHGlobal(16);
+        nint contracts = Marshal.AllocHGlobal(16 * 8);
+        nint edges = Marshal.AllocHGlobal(12 * 8);
+        nint plan = Marshal.AllocHGlobal(88);
+        try
+        {
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalAuthority" + name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Marshal.Copy(new long[] { 1, 2 }, 0, modes, 2);
+            Assert.Equal(1L, Invoke("Init", Address(bank), "32", Address(modes), "2", "4"));
+            // Synthetic already-decoded direct bundle: two function rows,
+            // function zero has a single CALL at wire offset seven to one.
+            byte[] bundle = new byte[88];
+            BinaryPrimitives.WriteUInt16LittleEndian(bundle.AsSpan(4), 2);
+            BinaryPrimitives.WriteUInt32LittleEndian(bundle.AsSpan(8), 40);
+            BinaryPrimitives.WriteUInt32LittleEndian(bundle.AsSpan(24), 80);
+            BinaryPrimitives.WriteUInt32LittleEndian(bundle.AsSpan(40), 1);
+            BinaryPrimitives.WriteUInt16LittleEndian(bundle.AsSpan(48), 96);
+            BinaryPrimitives.WriteUInt16LittleEndian(bundle.AsSpan(62), 7);
+            BinaryPrimitives.WriteUInt64LittleEndian(bundle.AsSpan(64), 1);
+            Marshal.Copy(bundle, 0, plan, bundle.Length);
+            long[] policy = [0, 1, 11, 22, 33, 44, 1, 3, 1, 1, 11, 22, 33, 44, 1, 1];
+            long[] projection = [4294967295L, 4294967295L, 0, 0, 4294967295L, 0, 0, 7, 1, 1, 0, 1];
+            Marshal.Copy(policy, 0, contracts, policy.Length);
+            Marshal.Copy(projection, 0, edges, projection.Length);
+            long Verify() => Invoke("VerifyProjection", Address(bank), Address(plan), Address(contracts), "2", Address(edges), "2");
+            Assert.Equal(1L, Verify());
+            Marshal.WriteInt64(contracts, 15 * 8, 3); // target union widens source intersection
+            Assert.Equal(0L, Verify());
+            Marshal.WriteInt64(contracts, 15 * 8, 1);
+            Marshal.WriteInt64(contracts, 13 * 8, 45); // final digest limb differs
+            Assert.Equal(0L, Verify());
+            Marshal.WriteInt64(contracts, 13 * 8, 44);
+            Marshal.WriteInt64(edges, 11 * 8, 3); // explicit ceiling widens source
+            Assert.Equal(0L, Verify());
+            Marshal.WriteInt64(edges, 11 * 8, 1);
+            Marshal.WriteInt64(edges, 7 * 8, 8); // wrong instruction occurrence
+            Assert.Equal(0L, Verify());
+            Marshal.WriteInt64(edges, 7 * 8, 7);
+            Assert.Equal(1L, Verify());
+            Assert.Equal(0L, Marshal.ReadInt64(bank, 16)); // admission has not issued a token
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(plan); Marshal.FreeHGlobal(edges); Marshal.FreeHGlobal(contracts);
+            Marshal.FreeHGlobal(modes); Marshal.FreeHGlobal(bank);
+        }
     }
 
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,

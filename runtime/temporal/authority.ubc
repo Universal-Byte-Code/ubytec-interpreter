@@ -253,10 +253,10 @@ module (name:"temporal_authority",version:"0.1",author:"Ubytec")
     }
 
     // Trusted projection row: caller function, exact CALL wire offset,
-    // target function, destination policy slot, parent policy slot.
-    // 0xffffffff denotes root entry / no parent as appropriate.
-    // The host-side projector must check contracts/effect attenuation.
-    func TemporalAuthorityEdgeRow(t_uint64 edges,t_uint64 index) -> t_uint64 => TemporalCellAddress(@edges, @index * 5)
+    // target function, destination policy slot, parent policy slot, attenuation.
+    // 0xffffffff denotes root entry / no parent as appropriate; attenuation
+    // zero denotes no explicit limit. The verifier below checks the projection.
+    func TemporalAuthorityEdgeRow(t_uint64 edges,t_uint64 index) -> t_uint64 => TemporalCellAddress(@edges, @index * 6)
 
     func TemporalAuthorityEdgeMatches(t_uint64 row,t_uint64 callerFn,t_uint64 site,t_uint64 target) -> t_uint64
     {
@@ -381,5 +381,161 @@ module (name:"temporal_authority",version:"0.1",author:"Ubytec")
             ++i
         end
         return
+    }
+
+    // Slot contract row (8 cells): owning function, kind (1 loan, 2 expose),
+    // exact 256-bit subject digest (four limbs), all-effects intersection,
+    // any-effects union. The trusted projector supplies canonical subject
+    // digests and derives the masks from independently admitted use grants.
+    func TemporalAuthorityContractRow(t_uint64 contracts,t_uint64 slot) -> t_uint64 => TemporalCellAddress(@contracts, @slot * 8)
+
+    func TemporalAuthoritySubset(t_uint64 requested,t_uint64 ceiling) -> t_uint64
+    {
+        load requested
+        load ceiling
+        and
+        load requested
+        eq
+        return
+    }
+
+    func TemporalAuthorityDelegationContract(t_uint64 parent,t_uint64 child,t_uint64 limit) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 2 t_uint64 source 0 t_uint64 target 0
+        }
+        if TemporalCellGet(@parent, 1) != 1 || TemporalCellGet(@child, 1) != 1
+            return 0
+        end
+        while @i < 6
+            if TemporalCellGet(@parent, @i) != TemporalCellGet(@child, @i)
+                return 0
+            end
+            ++i
+        end
+        source = TemporalCellGet(@parent, 6)
+        target = TemporalCellGet(@child, 7)
+        if @source > 3 || @target == 0 || @target > 3 || @limit > 3
+            return 0
+        end
+        if @limit == 0
+            limit = @source
+        end
+        if !TemporalAuthoritySubset(@limit, @source) || !TemporalAuthoritySubset(@target, @limit)
+            return 0
+        end
+        return 1
+    }
+
+    // Only the admitted scalar bootstrap plan is accepted here. For an
+    // owned projection, reject indirect CALL entirely until its exact
+    // alternative set can be independently verified.
+    func TemporalAuthorityDirectSite(t_uint64 bundle,t_uint64 caller,t_uint64 site,t_uint64 target) -> t_uint64
+    {
+        local
+        {
+            t_uint64 plan 0 t_uint64 i 0 t_uint64 row 0
+        }
+        if @caller == 4294967295
+            return @site == 4294967295 && @target == 0
+        end
+        if @caller >= TemporalPlanBindingCount(@bundle) || @site >= 65535
+            return 0
+        end
+        plan = TemporalFunctionPlan(@bundle, @caller)
+        while @i < TemporalPlanCount(@plan)
+            row = TemporalPlanRow(@plan, @i)
+            if TemporalPlanWireOffset(@row) == @site
+                return TemporalPlanOpcode(@row) == 96 && TemporalPlanOperand(@row) == @target
+            end
+            ++i
+        end
+        return 0
+    }
+
+    // Verify the whole immutable projection before any scheduler mutation.
+    // The caller supplies correctly sized, nonoverlapping trusted buffers.
+    func TemporalAuthorityVerifyProjection(t_uint64 bank,t_uint64 bundle,t_uint64 contracts,t_uint64 contractCount,t_uint64 edges,t_uint64 edgeCount) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 row 0 t_uint64 contract 0
+            t_uint64 parent 0 t_uint64 slot 0 t_uint64 parentSlot 0 t_uint64 mode 0
+            t_uint64 kind 0 t_uint64 allEffects 0 t_uint64 anyEffects 0
+            t_uint64 caller 0 t_uint64 site 0 t_uint64 target 0 t_uint64 limit 0
+        }
+        if TemporalCellGet(@bank, 3) != 1 || @contractCount != TemporalCellGet(@bank, 0) || @edgeCount > 4096
+            return 0
+        end
+        if TemporalPlanCount(@bundle) != 0 || TemporalPlanBindingCount(@bundle) == 0
+            return 0
+        end
+        while @i < @contractCount
+            contract = TemporalAuthorityContractRow(@contracts, @i)
+            kind = TemporalCellGet(@contract, 1)
+            allEffects = TemporalCellGet(@contract, 6)
+            anyEffects = TemporalCellGet(@contract, 7)
+            mode = TemporalCellGet(TemporalAuthorityPolicy(@bank, @i), 0)
+            if TemporalCellGet(@contract, 0) >= TemporalPlanBindingCount(@bundle) || (@mode != 1 && @mode != 2)
+                return 0
+            end
+            if @kind == 1
+                if @anyEffects == 0 || @anyEffects > 3 || @allEffects > 3 || !TemporalAuthoritySubset(@allEffects, @anyEffects)
+                    return 0
+                end
+            else
+                if @kind != 2 || @mode != 1 || @allEffects != 0 || @anyEffects != 0
+                    return 0
+                end
+            end
+            ++i
+        end
+        i = 0
+        while @i < @edgeCount
+            row = TemporalAuthorityEdgeRow(@edges, @i)
+            caller = TemporalCellGet(@row, 0)
+            site = TemporalCellGet(@row, 1)
+            target = TemporalCellGet(@row, 2)
+            slot = TemporalCellGet(@row, 3)
+            parentSlot = TemporalCellGet(@row, 4)
+            limit = TemporalCellGet(@row, 5)
+            if @target >= TemporalPlanBindingCount(@bundle) || @slot >= @contractCount
+                return 0
+            end
+            if !TemporalAuthorityDirectSite(@bundle, @caller, @site, @target)
+                return 0
+            end
+            contract = TemporalAuthorityContractRow(@contracts, @slot)
+            if TemporalCellGet(@contract, 0) != @target
+                return 0
+            end
+            mode = TemporalCellGet(TemporalAuthorityPolicy(@bank, @slot), 0)
+            if @mode == 1
+                if @parentSlot != 4294967295 || @limit != 0
+                    return 0
+                end
+            else
+                if @caller == 4294967295 || @parentSlot >= @contractCount
+                    return 0
+                end
+                parent = TemporalAuthorityContractRow(@contracts, @parentSlot)
+                if TemporalCellGet(@parent, 0) != @caller || !TemporalAuthorityDelegationContract(@parent, @contract, @limit)
+                    return 0
+                end
+            end
+            j = 0
+            while @j < @i
+                parent = TemporalAuthorityEdgeRow(@edges, @j)
+                if TemporalAuthorityEdgeMatches(@parent, @caller, @site, @target)
+                    if TemporalCellGet(@parent, 3) >= @slot
+                        return 0
+                    end
+                end
+                ++j
+            end
+            ++i
+        end
+        return 1
     }
 }
