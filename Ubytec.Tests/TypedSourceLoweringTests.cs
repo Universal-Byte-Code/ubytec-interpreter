@@ -190,19 +190,42 @@ public sealed class TypedSourceLoweringTests
         Assert.Equal(99L, program.RunTyped().Value!.Value.Bits);
     }
 
+
     [Fact]
-    public void ComponentDesignationCannotBeStoredOrLentYet()
+    public void ComponentDesignationCanBeStoredAndForwardedWithoutWideningAuthority()
     {
-        var stored = Compile("[t_int64:2] x = pack(12, 42)\nt_int64& d = x[1]\nreturn @@d");
-        Assert.Throws<InvalidDataException>(() => stored.LowerTyped());
-        var lent = Compile("[t_int64:2] x = pack(12, 42)\nreturn Read(x[1])",
-            """
-            func Read(t_int64& target) -> t_int64
+        var program = Compile("""
+            [t_int64:2] x = pack(12, 42)
+            t_int64& d = x[1]
+            call Change(@d)
+            t_int64& forwarded = Forward(@d)
+            x = pack(12, 101)
+            return @@forwarded - @x[0]
+            """, """
+            func Change(t_int64& target) -> t_void
             {
-                return @@target
+                @target = 99
+                return
+            }
+            func Forward(t_int64& target) -> t_int64&
+            {
+                return @target
             }
             """);
-        Assert.Throws<InvalidDataException>(() => lent.LowerTyped());
+        Assert.Equal(89L, program.RunTyped().Value!.Value.Bits);
+    }
+
+    [Fact]
+    public void NewlyDerivedComponentCannotEscapeThroughWholeParentReturnSummary()
+    {
+        var program = Compile("[t_int64:2] x = pack(12, 42)\nreturn @SelectLeaf(x)",
+            """
+            func SelectLeaf([t_int64:2]& target) -> t_int64&
+            {
+                return (@target)[1]
+            }
+            """);
+        Assert.Throws<InvalidDataException>(() => program.LowerTyped());
         Assert.Throws<SyntaxException>(() => Compile("[t_int64:2] x = pack(12, 42)\nreturn @x[2]"));
     }
 }

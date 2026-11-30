@@ -127,4 +127,50 @@ public sealed class RuntimeEntityAuthorityTests
             Summary([PortableLoanAccess.None])));
         Assert.Equal(EntityAccess.None, bank.Access(e.X));
     }
+
+    [Fact]
+    public void ComponentLoansDoNotGrantParentOrSiblingAuthority()
+    {
+        var e = new Environment();
+        var leaf = new RuntimeEntityAuthority.Target(e.X, new string('A', 64), 1);
+        var sibling = leaf with { Leaf = 0 };
+        var wrongContract = leaf with { Contract = new string('B', 64) };
+        var child = e.Enter();
+        child.Bank.AdmitVerifiedPathLoans(e.Owner, [leaf], Summary([PortableLoanAccess.Write], 0));
+        Assert.Equal(EntityAccess.None, child.Bank.Access(e.X));
+        Assert.Equal(EntityAccess.Write, child.Bank.Access(leaf));
+        Assert.Equal(EntityAccess.None, child.Bank.Access(sibling));
+        Assert.Equal(EntityAccess.None, child.Bank.Access(wrongContract));
+        child.Bank.RequireVerifiedReturn(leaf);
+        Assert.Throws<SyntaxException>(() => child.Bank.RequireVerifiedReturn(e.X));
+        Assert.Throws<SyntaxException>(() => child.Bank.RequireVerifiedReturn(sibling));
+        var grandchild = e.Enter();
+        Assert.Throws<SyntaxException>(() => grandchild.Bank.AdmitVerifiedPathLoans(child.Bank, [sibling],
+            Summary([PortableLoanAccess.None])));
+        Assert.Throws<SyntaxException>(() => grandchild.Bank.AdmitVerifiedPathLoans(child.Bank, [new RuntimeEntityAuthority.Target(e.X)],
+            Summary([PortableLoanAccess.None])));
+        Assert.Throws<SyntaxException>(() => grandchild.Bank.AdmitVerifiedPathLoans(child.Bank, [leaf],
+            Summary([PortableLoanAccess.Read])));
+        grandchild.Bank.AdmitVerifiedPathLoans(child.Bank, [leaf], Summary([PortableLoanAccess.Write], 0));
+        Assert.Equal(EntityAccess.Write, grandchild.Bank.Access(leaf));
+        grandchild.Bank.RequireVerifiedReturn(leaf);
+        e.Identity.Leave(grandchild.Id);
+        grandchild.Bank.Close();
+        e.Identity.Leave(child.Id);
+        child.Bank.Close();
+        Assert.Equal(EntityAccess.None, child.Bank.Access(leaf));
+    }
+
+    [Fact]
+    public void WholeAndComponentLoansUnionOnlyOnTheExactPath()
+    {
+        var e = new Environment();
+        var leaf = new RuntimeEntityAuthority.Target(e.X, new string('A', 64), 1);
+        var child = e.Enter();
+        child.Bank.AdmitVerifiedPathLoans(e.Owner, [new RuntimeEntityAuthority.Target(e.X), leaf],
+            Summary([PortableLoanAccess.Read, PortableLoanAccess.Write]));
+        Assert.Equal(EntityAccess.Read, child.Bank.Access(e.X));
+        Assert.Equal(EntityAccess.Read | EntityAccess.Write, child.Bank.Access(leaf));
+        Assert.Equal(EntityAccess.Read, child.Bank.Access(leaf with { Leaf = 0 }));
+    }
 }
