@@ -227,14 +227,16 @@ internal static class PortableTypedFlow
                     stack.Add(ins.LiteralType!.ToEntityType());
                     break;
                 case PortableTypedOperation.SelectElementDynamic:
-                    RuntimeOperandTypes.RequireIndex(Pop());
-                    RuntimeOperandTypes.RequireAssignable(new EntityType.Designation(ins.LiteralType!.ToEntityType()), Pop());
-                    stack.Add(new EntityType.Designation(EntityType.Of(ins.AggregateContract!.ArrayElementType)));
-                    break;
                 case PortableTypedOperation.SelectElement:
-                    RuntimeOperandTypes.RequireAssignable(new EntityType.Designation(ins.LiteralType!.ToEntityType()), Pop());
-                    stack.Add(new EntityType.Designation(EntityType.Of(ins.AggregateContract!.LeafType(ins.Argument))));
+                {
+                    bool dynamic = ins.Operation == PortableTypedOperation.SelectElementDynamic;
+                    if (dynamic) RuntimeOperandTypes.RequireIndex(Pop());
+                    if (Pop() is not EntityType.Designation parent || parent.Content != ins.LiteralType!.ToEntityType())
+                        throw new InvalidDataException("Element selection requires an exact aggregate designation.");
+                    stack.Add(new EntityType.Designation(EntityType.Of(dynamic
+                        ? ins.AggregateContract!.ArrayElementType : ins.AggregateContract!.LeafType(ins.Argument)), parent.Domain));
                     break;
+                }
                 case PortableTypedOperation.Project:
                     RuntimeOperandTypes.RequireAssignable(ins.LiteralType!.ToEntityType(), Pop());
                     stack.Add(EntityType.Of(ins.AggregateContract!.LeafType(ins.Argument)));

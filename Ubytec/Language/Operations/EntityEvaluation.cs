@@ -27,9 +27,11 @@ internal abstract record EntityOperand<TIdentity, TValue>
     // Only the typed temporal adapter admits this distinct operand variant.
     internal sealed record MediumDesignation(Ubytec.Language.Portable.PortableMediumDesignation Identity)
         : EntityOperand<TIdentity, TValue>;
+    internal sealed record MediumElementDesignation(Ubytec.Language.Portable.PortableAggregateDesignation Parent,
+        Ubytec.Language.Portable.PortableAggregateContract Contract, int Leaf) : EntityOperand<TIdentity, TValue>;
     internal sealed record Value(TValue Content) : EntityOperand<TIdentity, TValue>;
     internal sealed record AggregateValue(Ubytec.Language.Portable.PortableAggregateValue Content) : EntityOperand<TIdentity, TValue>;
-    internal EntityOperandKind Kind => this is Designation or MediumDesignation or ElementDesignation
+    internal EntityOperandKind Kind => this is Designation or MediumDesignation or ElementDesignation or MediumElementDesignation
         ? EntityOperandKind.Designation : EntityOperandKind.Value;
 }
 

@@ -337,7 +337,8 @@ internal static class PortableTypedTemporal
     private sealed record Boundary(Exception? Error = null, int? Reentry = null, Pipe? Pipe = null,
         Shared? Shared = null, AggregateBoundary? Aggregate = null, int AggregateBytes = 0);
     private sealed record AggregateBoundary(PortableTypedOperation Operation, PortableAggregateDesignation? Target = null,
-        PortableAggregateCreationRequest? Creation = null, PortableAggregateValue? Value = null);
+        PortableAggregateCreationRequest? Creation = null, PortableAggregateValue? Value = null,
+        int? Leaf = null, RuntimeCellValue? LeafValue = null);
 
     private sealed class Context(PortableTemporalCoordinator coordinator, Dispatch dispatch,
         IReadOnlyList<PortableLoanSummary> summaries, PortableRuntimeContextId context,
@@ -540,10 +541,21 @@ internal static class PortableTypedTemporal
                         {
                             int leaf = ins.Operation == PortableTypedOperation.SelectElementDynamic
                                 ? ins.AggregateContract!.CheckedIndex(RuntimeCellOperand.Scalar(Pop())) : ins.Argument;
-                            var parent = Target(Pop());
-                            if (Storage.Describe(parent) != ins.LiteralType!.ToEntityType())
-                                throw new InvalidDataException("Element parent contract mismatch.");
-                            stack.Add(new Operand.ElementDesignation(parent, ins.AggregateContract!, leaf));
+                            var target = Pop();
+                            if (target is Operand.MediumDesignation { Identity: PortableAggregateDesignation medium })
+                            {
+                                _ = ResolveMedium(medium);
+                                if (medium.DescribeType().Content != ins.LiteralType!.ToEntityType())
+                                    throw new InvalidDataException("Element medium parent contract mismatch.");
+                                stack.Add(new Operand.MediumElementDesignation(medium, ins.AggregateContract!, leaf));
+                            }
+                            else
+                            {
+                                var parent = Target(target);
+                                if (Storage.Describe(parent) != ins.LiteralType!.ToEntityType())
+                                    throw new InvalidDataException("Element parent contract mismatch.");
+                                stack.Add(new Operand.ElementDesignation(parent, ins.AggregateContract!, leaf));
+                            }
                             break;
                         }
                         case PortableTypedOperation.Project:
@@ -561,6 +573,13 @@ internal static class PortableTypedTemporal
                         case PortableTypedOperation.Evaluate:
                         {
                             var target = Pop();
+                            if (target is Operand.MediumElementDesignation component)
+                            {
+                                _ = ResolveMedium(component.Parent);
+                                return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
+                                    reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
+                                    aggregate: new(ins.Operation, component.Parent, Leaf: component.Leaf));
+                            }
                             if (target is Operand.MediumDesignation { Identity: PortableAggregateDesignation aggregate })
                             {
                                 _ = ResolveMedium(aggregate);
@@ -589,6 +608,17 @@ internal static class PortableTypedTemporal
                         {
                             var value = RuntimeCellOperand.CanonicalizeTyped(Pop());
                             var target = Pop();
+                            if (target is Operand.MediumElementDesignation component)
+                            {
+                                _ = ResolveMedium(component.Parent);
+                                int bytes = component.Contract.ByteCount;
+                                if (bytes > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
+                                    throw new InvalidDataException("Aggregate value lifetime allocation limit.");
+                                return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
+                                    reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
+                                    aggregate: new(ins.Operation, component.Parent, Leaf: component.Leaf,
+                                        LeafValue: RuntimeCellOperand.Scalar(value)), aggregateBytes: bytes);
+                            }
                             if (target is Operand.MediumDesignation { Identity: PortableAggregateDesignation aggregate })
                             {
                                 _ = ResolveMedium(aggregate);
@@ -646,7 +676,20 @@ internal static class PortableTypedTemporal
                             var right = Pop();
                             var left = Pop();
                             bool equal;
-                            if (left is Operand.MediumDesignation a && right is Operand.MediumDesignation b)
+                            if (left is Operand.MediumElementDesignation || right is Operand.MediumElementDesignation)
+                            {
+                                (PortableMediumDesignation Parent, int? Leaf) Describe(Operand operand) => operand switch
+                                {
+                                    Operand.MediumElementDesignation e => (e.Parent, e.Leaf),
+                                    Operand.MediumDesignation d => (d.Identity, null),
+                                    _ => throw new InvalidDataException("Identity comparison crosses designation domains.")
+                                };
+                                var aPart = Describe(left); var bPart = Describe(right);
+                                if (aPart.Parent.Domain != bPart.Parent.Domain || aPart.Parent.Medium != bPart.Parent.Medium)
+                                    throw new InvalidDataException("Identity comparison crosses common-medium domains.");
+                                equal = ResolveMedium(aPart.Parent) == ResolveMedium(bPart.Parent) && aPart.Leaf == bPart.Leaf;
+                            }
+                            else if (left is Operand.MediumDesignation a && right is Operand.MediumDesignation b)
                             {
                                 if (a.Identity.DescribeType() != b.Identity.DescribeType())
                                     throw new InvalidDataException("Identity comparison crosses common-medium domains.");
@@ -742,6 +785,15 @@ internal static class PortableTypedTemporal
                             }
                             else if (aggregate.Operation == PortableTypedOperation.RetireDesignation)
                                 _ = coordinator.CommitAggregate(key, new(PortableAggregateOperation.Retire, aggregate.Target!), typed);
+                            else if (aggregate.Leaf is int leaf)
+                            {
+                                bool read = aggregate.Operation == PortableTypedOperation.Evaluate;
+                                var value = coordinator.CommitAggregate(key, new(read ? PortableAggregateOperation.Read : PortableAggregateOperation.Write,
+                                    aggregate.Target!, [new PortableAggregateContract.Step.Index(leaf)], aggregate.LeafValue), typed);
+                                if (read) result = new Operand.Value(value!.Value);
+                                else if (aggregate.Operation == PortableTypedOperation.StoreResult)
+                                    result = new Operand.Value(aggregate.LeafValue!.Value);
+                            }
                             else
                             {
                                 var value = coordinator.CommitWholeAggregate(key, aggregate.Target!, aggregate.Value, typed);
@@ -750,6 +802,7 @@ internal static class PortableTypedTemporal
                             }
                             proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
                             if (result is not null) frame.AppendStack(result);
+                            aggregateAllocatedBytes += proposal.Metadata.AggregateBytes;
                         }
                         else if (proposal.Metadata.Pipe is { AggregateContract: { } contract } aggregatePipe)
                         {

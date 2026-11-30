@@ -191,14 +191,14 @@ internal sealed partial class ManagedReferenceProgram
         return (contract, leaf);
     }
 
-    private (PortableAggregateContract Contract, int? Leaf)? ElementSelector(
+    private (PortableAggregateContract Contract, int? Leaf, EntityDomain Domain)? ElementSelector(
         ScalarExpressionFragment node, Func<ScalarExpressionFragment, EntityType> infer)
     {
         if (node.Operator != "index") return null;
         if (node.Operands.Length != 2 ||
-            infer(node.Operands[0]) is not EntityType.Designation { Content: EntityType.Aggregate aggregate, Domain: EntityDomain.Contextual } ||
+            infer(node.Operands[0]) is not EntityType.Designation { Content: EntityType.Aggregate aggregate } parent ||
             !aggregateContracts.TryGetValue(aggregate.Fingerprint, out var contract))
-            throw Invalid("Element selection requires a contextual aggregate designation.");
+            throw Invalid("Element selection requires an aggregate designation.");
         var index = node.Operands[1];
         try { RuntimeOperandTypes.RequireIndex(infer(index)); }
         catch (InvalidDataException error) { throw Invalid(error.Message); }
@@ -206,10 +206,10 @@ internal sealed partial class ManagedReferenceProgram
         {
             ulong ordinal = unchecked((ulong)ScalarLiterals.Cell(literal));
             if (ordinal >= (ulong)contract.CellCount) throw Invalid("Array index outside admitted extent.");
-            return (contract, (int)ordinal);
+            return (contract, (int)ordinal, parent.Domain);
         }
         _ = contract.ArrayElementType;
-        return (contract, null);
+        return (contract, null, parent.Domain);
     }
 
     private EntityExpressionTypes Types(Plan plan, int pc) => new(
@@ -221,7 +221,7 @@ internal sealed partial class ManagedReferenceProgram
                 target.Runtime.Result ?? throw Invalid("Void callable cannot be used as an expression."));
         }, qualifiedDesignation: node => QualifiedDesignation(plan, pc, node)?.Type.ToEntityType() as EntityType.Designation,
         special: (node, infer) => ElementSelector(node, infer) is { } selection
-            ? new EntityType.Designation(EntityType.Of(selection.Leaf is int leafOrdinal ? selection.Contract.LeafType(leafOrdinal) : selection.Contract.ArrayElementType))
+            ? new EntityType.Designation(EntityType.Of(selection.Leaf is int leafOrdinal ? selection.Contract.LeafType(leafOrdinal) : selection.Contract.ArrayElementType), selection.Domain)
             : AggregateIntrinsic(node, infer) is { } operation
                 ? operation.Leaf is int leaf ? EntityType.Of(operation.Contract.LeafType(leaf)) : new EntityType.Aggregate(operation.Contract.Fingerprint)
                 : null);

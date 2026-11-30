@@ -126,12 +126,21 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
             EntityOperand<TIdentity, TValue>.AggregateValue aggregate => new EntityType.Aggregate(aggregate.Content.Fingerprint),
             EntityOperand<TIdentity, TValue>.Designation designation => new EntityType.Designation(Get(designation.Identity, update).Content),
             EntityOperand<TIdentity, TValue>.ElementDesignation element => DescribeElement(element, update),
+            EntityOperand<TIdentity, TValue>.MediumElementDesignation element => DescribeMediumElement(element),
             EntityOperand<TIdentity, TValue>.MediumDesignation designation =>
                 (describeMedium ?? throw Invalid("No common-medium resolver admitted."))(designation.Identity),
             _ => throw Invalid("Unknown operand.")
         };
         if (actual != cell.Content)
             throw Invalid("Incompatible stored operand type.");
+    }
+
+    private EntityType.Designation DescribeMediumElement(EntityOperand<TIdentity, TValue>.MediumElementDesignation element)
+    {
+        var parent = (describeMedium ?? throw Invalid("No common-medium resolver admitted."))(element.Parent);
+        if (parent.Content != new EntityType.Aggregate(element.Contract.Fingerprint))
+            throw Invalid("Component medium parent contract mismatch.");
+        return new(EntityType.Of(element.Contract.LeafType(element.Leaf)), parent.Domain);
     }
 
     private EntityType.Designation DescribeElement(EntityOperand<TIdentity, TValue>.ElementDesignation element, PreparedUpdate? update)

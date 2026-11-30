@@ -273,8 +273,8 @@ internal static class PortableDesignationProvenance
                 {
                     var parent = Pop();
                     RequireDirect(parent);
-                    if (parent.Items.Any(x => x.Kind is not (Kind.Local or Kind.Loan) || x.Component))
-                        throw new InvalidDataException("Element selection requires a direct contextual aggregate origin.");
+                    if (parent.Items.Any(x => x.Kind is not (Kind.Local or Kind.Loan or Kind.Medium) || x.Component))
+                        throw new InvalidDataException("Element selection requires a direct aggregate origin.");
                     stack.Add(parent.Component()); break;
                 }
                 case PortableTypedOperation.Project:
@@ -287,7 +287,7 @@ internal static class PortableDesignationProvenance
                 case PortableTypedOperation.SendDesignation:
                 {
                     var sent = Pop();
-                    if (sent.Items.Any(o => o.Kind != Kind.Medium))
+                    if (sent.Items.Any(o => o.Kind != Kind.Medium || o.Component))
                         throw new InvalidDataException("Designation effect requires a proven common-medium origin.");
                     break;
                 }
@@ -393,6 +393,8 @@ internal static class PortableDesignationProvenance
                     for (int i = callee.ArgumentCount - 1; i >= 0; i--)
                     {
                         var value = arguments[i] = Pop();
+                        if (value.Items.Any(o => o.Kind == Kind.Medium && o.Component))
+                            throw new InvalidDataException("Common-medium component loans are not admitted yet.");
                         if (callee.Bindings[i].IsDesignation)
                             RequireAccess(value, summary.Access[i]);
                     }
