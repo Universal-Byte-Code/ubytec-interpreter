@@ -154,4 +154,51 @@ public sealed class PortableAggregateProcessSourceTests
         Assert.Throws<InvalidDataException>(() => PortableTypedProcessSource.Compile(
             source.Replace("M.Pair[1] write", "M.Pair[1] retire")));
     }
+
+    [Fact]
+    public void DynamicComponentPoliciesRemainIndependentAcrossDelivery()
+    {
+        string source = DynamicSource
+            .Replace("create 1 write : [t_int64:2]", "create 1 identity : [t_int64:2] leaves 1:write")
+            .Replace("resolve read+retire : [t_int64:2]", "resolve identity : [t_int64:2] leaves 1:read")
+            .Replace("@d = pack(12, 99)", "(@d)[1] = 99")
+            .Replace("t_int64 result = project(@@d, 1)", "t_int64 result = @(@d)[1]")
+            .Replace("call retire_M_int64_2(@d)", "");
+        var batch = PortableTypedProcessSource.Compile(source);
+        var plan = PortableTypedBinary.DecodeModule(batch.Image);
+        var medium = Assert.Single(plan.Topology!.AllAggregateMedia());
+        var creator = Assert.Single(medium.Creators);
+        var receiver = Assert.Single(medium.Receivers);
+        Assert.Equal(0, (int)creator.Rights);
+        Assert.Equal(0, (int)receiver.Rights);
+        Assert.Equal(1, Assert.Single(creator.Leaves!).Leaf);
+        Assert.Equal(1, Assert.Single(receiver.Leaves!).Leaf);
+        var serial = PortableTypedProcessSource.Run(batch);
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = PortableTypedProcessSource.Run(batch, parallel: true);
+        using var parallelSnapshot = parallel.Snapshot;
+        Assert.All(serial.Results, x => Assert.Null(x.Fault));
+        Assert.All(parallel.Results, x => Assert.Null(x.Fault));
+        Assert.Equal(99L, parallel.Results[1].Value!.Value.Bits);
+        Assert.Equal(serialSnapshot.Trace.ToArray(), parallelSnapshot.Trace.ToArray());
+        var write = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateWrite);
+        Assert.Null(write.Effect!.Aggregate!.Before);
+        foreach (string forbidden in new[] { "@(@d)[0]", "project(@@d, 1)" })
+        {
+            var denied = PortableTypedProcessSource.Run(PortableTypedProcessSource.Compile(
+                source.Replace("t_int64 result = @(@d)[1]", "t_int64 result = " + forbidden)));
+            using var snapshot = denied.Snapshot;
+            Assert.IsType<InvalidDataException>(denied.Results[1].Fault);
+            Assert.DoesNotContain(denied.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateRead);
+        }
+        var deniedWrite = PortableTypedProcessSource.Run(PortableTypedProcessSource.Compile(
+            source.Replace("(@d)[1] = 99", "(@d)[0] = 99")));
+        using var deniedWriteSnapshot = deniedWrite.Snapshot;
+        Assert.IsType<InvalidDataException>(deniedWrite.Results[0].Fault);
+        Assert.DoesNotContain(deniedWrite.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateWrite);
+        Assert.Throws<InvalidDataException>(() => PortableTypedProcessSource.Compile(
+            source.Replace("leaves 1:write", "leaves 1:write,1:read")));
+        Assert.Throws<InvalidDataException>(() => PortableTypedProcessSource.Compile(
+            source.Replace("leaves 1:write", "leaves 2:write")));
+    }
 }
