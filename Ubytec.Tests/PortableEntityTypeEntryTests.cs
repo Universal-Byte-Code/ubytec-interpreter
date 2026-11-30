@@ -83,7 +83,7 @@ public sealed class PortableEntityTypeEntryTests
         Assert.Throws<InvalidDataException>(() => PortableEntityTypeEntry.Decode(emptyBinder));
         var max = scalar;
         for (int i = 0; i < 128; i++) max = max.Designate(a);
-        Assert.Equal(PortableEntityTypeEntry.MaxEncodedSize, max.Encode().Length);
+        Assert.Equal(PortableEntityTypeEntry.ScalarMaxEncodedSize, max.Encode().Length);
         Assert.Equal(max, PortableEntityTypeEntry.Decode(max.Encode()));
         Assert.Throws<InvalidDataException>(() => max.Designate());
     }
