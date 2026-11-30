@@ -571,7 +571,7 @@ internal static class PortableTypedTemporal
                                         0, 0, ins.Operation, Primitive: medium.Identity.Primitive));
                             if (target is Operand.ElementDesignation element)
                             {
-                                if (bindings.Read(element.Parent, frame.Authority.Access) is not Operand.AggregateValue parent ||
+                                if (bindings.Read(element.Parent, _ => frame.Authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf))) is not Operand.AggregateValue parent ||
                                     parent.Content.Fingerprint != element.Contract.Fingerprint)
                                     throw new InvalidDataException("Element parent content mismatch.");
                                 stack.Add(new Operand.Value(parent.Content.Read(element.Leaf)));
@@ -608,7 +608,7 @@ internal static class PortableTypedTemporal
                                     throw new InvalidDataException("Aggregate value lifetime allocation limit.");
                                 _ = bindings.Transform(element.Parent, old => old is Operand.AggregateValue parent && parent.Content.Fingerprint == element.Contract.Fingerprint
                                     ? new Operand.AggregateValue(parent.Content.Replace(element.Leaf, RuntimeCellOperand.Scalar(value)))
-                                    : throw new InvalidDataException("Element parent content mismatch."), frame.Authority.Access);
+                                    : throw new InvalidDataException("Element parent content mismatch."), _ => frame.Authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf)));
                                 stored = value;
                             }
                             else stored = bindings.Write(Target(target), value, frame.Authority.Access);
@@ -686,6 +686,8 @@ internal static class PortableTypedTemporal
                                 RuntimeCellOperand.CanonicalizeTyped(Pop());
                             if (result is Operand.Designation designation)
                                 frame.Authority.RequireVerifiedReturn(designation.Identity);
+                            else if (result is Operand.ElementDesignation element)
+                                frame.Authority.RequireVerifiedReturn(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf));
                             return Proposal(new(RuntimeTurnKind.ReturnPending), pc: frame.Pc,
                                 workspace: workspace.Seal(frame.Pc), bindings: bindings, result: result);
                         }
@@ -925,9 +927,14 @@ internal static class PortableTypedTemporal
                 });
             if (execution.Phase != RuntimeExecutionPhase.Aborting && frame.Arguments is { } args)
             {
-                var loans = args.Select(a => a is Operand.Designation d ? (Id?)d.Identity : null).ToArray();
-                if (frames.Count == 1) frame.Authority.AdmitSourceLoans(null, loans);
-                else frame.Authority.AdmitVerifiedLoans(frames.Caller.Authority, loans, summaries[frame.Plan]);
+                var loans = args.Select(a => a switch
+                {
+                    Operand.Designation d => (RuntimeEntityAuthority.Target?)new RuntimeEntityAuthority.Target(d.Identity),
+                    Operand.ElementDesignation e => new RuntimeEntityAuthority.Target(e.Parent, e.Contract.Fingerprint, e.Leaf),
+                    _ => null
+                }).ToArray();
+                if (frames.Count == 1) frame.Authority.AdmitSourceLoans(null, []);
+                else frame.Authority.AdmitVerifiedPathLoans(frames.Caller.Authority, loans, summaries[frame.Plan]);
                 for (int i = 0; i < args.Count; i++)
                     Storage.Initialize(frame.Owned[i], RuntimeCellOperand.CanonicalizeTyped(args[i]));
                 frame.CompleteEntry();

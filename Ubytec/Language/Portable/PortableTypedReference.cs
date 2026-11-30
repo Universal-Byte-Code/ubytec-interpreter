@@ -227,9 +227,14 @@ internal static class PortableTypedReference
             try
             {
                 Transition(lexical.Path(0));
-                var loans = args.Select(a => a is Operand.Designation d ? (Id?)d.Identity : null).ToArray();
-                if (caller is null) authority.AdmitSourceLoans(null, loans);
-                else authority.AdmitVerifiedLoans(caller, loans, summaries[index]);
+                var loans = args.Select(a => a switch
+                {
+                    Operand.Designation d => (RuntimeEntityAuthority.Target?)new RuntimeEntityAuthority.Target(d.Identity),
+                    Operand.ElementDesignation e => new RuntimeEntityAuthority.Target(e.Parent, e.Contract.Fingerprint, e.Leaf),
+                    _ => null
+                }).ToArray();
+                if (caller is null) authority.AdmitSourceLoans(null, []);
+                else authority.AdmitVerifiedPathLoans(caller, loans, summaries[index]);
                 for (int i = 0; i < args.Length; i++)
                     storage.Initialize(owned[i], RuntimeCellOperand.CanonicalizeTyped(args[i]));
                 int pc = 0;
@@ -281,7 +286,7 @@ internal static class PortableTypedReference
                             var target = Pop();
                             if (target is Operand.ElementDesignation element)
                             {
-                                if (storage.Read(element.Parent, authority.Access) is not Operand.AggregateValue parent ||
+                                if (storage.Read(element.Parent, _ => authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf))) is not Operand.AggregateValue parent ||
                                     parent.Content.Fingerprint != element.Contract.Fingerprint)
                                     throw new InvalidDataException("Element parent content mismatch.");
                                 stack.Add(new Operand.Value(parent.Content.Read(element.Leaf)));
@@ -303,7 +308,7 @@ internal static class PortableTypedReference
                                     throw new InvalidDataException("Aggregate value lifetime allocation limit.");
                                 _ = storage.Transform(element.Parent, old => old is Operand.AggregateValue parent && parent.Content.Fingerprint == element.Contract.Fingerprint
                                     ? new Operand.AggregateValue(parent.Content.Replace(element.Leaf, RuntimeCellOperand.Scalar(value)))
-                                    : throw new InvalidDataException("Element parent content mismatch."), authority.Access);
+                                    : throw new InvalidDataException("Element parent content mismatch."), _ => authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf)));
                                 aggregateAllocatedBytes += element.Contract.ByteCount;
                                 stored = value;
                             }
@@ -369,6 +374,8 @@ internal static class PortableTypedReference
                                 RuntimeCellOperand.CanonicalizeTyped(Pop());
                             if (result is Operand.Designation designation)
                                 authority.RequireVerifiedReturn(designation.Identity);
+                            else if (result is Operand.ElementDesignation element)
+                                authority.RequireVerifiedReturn(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf));
                             completed = true;
                             return result;
                         }

@@ -19,9 +19,14 @@ internal sealed class RuntimeEntityAuthority
         this.activation = activation;
         this.declared = declared;
     }
-    private readonly Dictionary<Id, EntityAccess> rights = [];
+    // A component loan never grants authority over its parent or siblings.
+    internal readonly record struct Target(Id Parent, string? Contract = null, int Leaf = -1)
+    {
+        internal bool IsComponent => Contract is not null;
+    }
+    private readonly Dictionary<Target, EntityAccess> rights = [];
     private bool admitted, closed;
-    private HashSet<Id>? allowedReturns;
+    private HashSet<Target>? allowedReturns;
 
     private bool Live(Id id) => id.Activation.Context == activation.Context &&
         identity.IsScopeLive(id.Scope) && declared(id);
@@ -31,15 +36,21 @@ internal sealed class RuntimeEntityAuthority
         if (!Active) throw Invalid("Entity authority activation is not live.");
     }
 
-    internal EntityAccess Access(Id id) =>
-        Active && Live(id) ? rights.GetValueOrDefault(id) : EntityAccess.None;
+    internal EntityAccess Access(Id id) => Access(new Target(id));
+
+    internal EntityAccess Access(Target target) => Active && Live(target.Parent)
+        ? rights.GetValueOrDefault(target) | (target.IsComponent ? rights.GetValueOrDefault(new Target(target.Parent)) : EntityAccess.None)
+        : EntityAccess.None;
+
+    private bool Knows(Target target) => rights.ContainsKey(target) ||
+        target.IsComponent && rights.ContainsKey(new Target(target.Parent));
 
     // Only the admitted lexical declaration callback may call this.
     internal void AdmitOwned(Id id, bool readOnly)
     {
         RequireActive();
         if (id.Activation != activation || !Live(id) ||
-            !rights.TryAdd(id, readOnly ? EntityAccess.Read : EntityAccess.Read | EntityAccess.Write))
+            !rights.TryAdd(new Target(id), readOnly ? EntityAccess.Read : EntityAccess.Read | EntityAccess.Write))
             throw Invalid("Invalid owned entity authority admission.");
     }
 
@@ -47,21 +58,24 @@ internal sealed class RuntimeEntityAuthority
     {
         if (id.Activation != activation || identity.IsScopeLive(id.Scope))
             throw Invalid("Cannot retire authority for a live or foreign owned entity.");
-        rights.Remove(id);
+        rights.Remove(new Target(id));
     }
 
     // Source has no normalized loan summary yet. Preserve its identity-only
     // forwarding semantics; only the caller's actual rights can be inherited.
     internal void AdmitSourceLoans(RuntimeEntityAuthority? caller, IReadOnlyList<Id?> arguments) =>
-        Admit(caller, arguments, null);
+        Admit(caller, arguments.Select(a => a is Id id ? (Target?)new Target(id) : null).ToArray(), null);
 
     // For a future typed portable executor: only the verifier-derived
     // requirements are lent. This method does not validate operand types;
     // that remains the admitted execution plan and storage's responsibility.
     internal void AdmitVerifiedLoans(RuntimeEntityAuthority caller, IReadOnlyList<Id?> arguments,
+        PortableLoanSummary summary) => Admit(caller, arguments.Select(a => a is Id id ? (Target?)new Target(id) : null).ToArray(), summary);
+
+    internal void AdmitVerifiedPathLoans(RuntimeEntityAuthority caller, IReadOnlyList<Target?> arguments,
         PortableLoanSummary summary) => Admit(caller, arguments, summary);
 
-    private void Admit(RuntimeEntityAuthority? caller, IReadOnlyList<Id?> arguments, PortableLoanSummary? summary)
+    private void Admit(RuntimeEntityAuthority? caller, IReadOnlyList<Target?> arguments, PortableLoanSummary? summary)
     {
         RequireActive();
         if (admitted || caller is not null && (!ReferenceEquals(identity, caller.identity) ||
@@ -72,34 +86,37 @@ internal sealed class RuntimeEntityAuthority
             throw Invalid("Invalid entity loan summary arity.");
 
         // Validate the complete argument list before granting any rights.
-        var proposed = new Dictionary<Id, EntityAccess>();
+        var proposed = new Dictionary<Target, EntityAccess>();
         for (int i = 0; i < arguments.Count; i++)
         {
             var required = summary is null ? EntityAccess.None : (EntityAccess)summary.Access[i];
             if ((required & ~(EntityAccess.Read | EntityAccess.Write)) != 0)
                 throw Invalid("Invalid entity loan access requirement.");
-            if (arguments[i] is not Id id)
+            if (arguments[i] is not Target target)
             {
                 if (required != EntityAccess.None) throw Invalid("Loan requires a designation argument.");
                 continue;
             }
+            var id = target.Parent;
+            if (target.IsComponent ? target.Leaf < 0 : target.Leaf != -1)
+                throw Invalid("Malformed component authority target.");
             if (caller is null || id.Activation == activation || !Live(id) || !caller.Live(id))
                 throw Invalid("Entity loan target is not live in the caller context.");
-            var available = caller.Access(id);
-            if (summary is not null && (!caller.rights.ContainsKey(id) || (available & required) != required))
+            var available = caller.Access(target);
+            if (summary is not null && (!caller.Knows(target) || (available & required) != required))
                 throw Invalid("Entity loan is not authorized by the caller.");
             // Aliases share one dynamic entity; union requirements, never
             // manufacture a permission absent from the parent activation.
-            proposed[id] = proposed.GetValueOrDefault(id) | (summary is null ? available : required);
+            proposed[target] = proposed.GetValueOrDefault(target) | (summary is null ? available : required);
         }
 
-        HashSet<Id>? returns = null;
+        HashSet<Target>? returns = null;
         if (summary is not null)
         {
             returns = [];
             foreach (int index in summary.ReturnArguments)
             {
-                if ((uint)index >= (uint)arguments.Count || arguments[index] is not Id target)
+                if ((uint)index >= (uint)arguments.Count || arguments[index] is not Target target)
                     throw Invalid("Invalid verified designation return origin.");
                 returns.Add(target);
             }
@@ -112,11 +129,13 @@ internal sealed class RuntimeEntityAuthority
 
     // Check before retiring the callee. Returning identity never changes the
     // caller's authority bank; it already owns its original permissions.
-    internal void RequireVerifiedReturn(Id id)
+    internal void RequireVerifiedReturn(Id id) => RequireVerifiedReturn(new Target(id));
+
+    internal void RequireVerifiedReturn(Target target)
     {
         RequireActive();
-        if (allowedReturns is null || !allowedReturns.Contains(id) || !Live(id) ||
-            id.Activation == activation)
+        if (allowedReturns is null || !allowedReturns.Contains(target) || !Live(target.Parent) ||
+            target.Parent.Activation == activation)
             throw Invalid("Designation return is not a live admitted argument origin.");
     }
 

@@ -338,7 +338,6 @@ internal static class PortableDesignationProvenance
                 case PortableTypedOperation.Initialize:
                 {
                     var value = Pop();
-                    if (value.HasComponent) throw new InvalidDataException("Component designation storage requires path-aware loans.");
                     if (!lexical.IsActive(pc, ins.Argument) || cells[ins.Argument] is not null)
                         throw new InvalidDataException("Inactive or repeated lexical binding initialization.");
                     if (!value.IsValue) RequireDirect(value);
@@ -350,7 +349,6 @@ internal static class PortableDesignationProvenance
                 {
                     var value = Pop();
                     var target = Pop();
-                    if (value.HasComponent) throw new InvalidDataException("Component designation storage requires path-aware loans.");
                     RequireAccess(target, PortableLoanAccess.Write);
                     if (!value.IsValue) RequireDirect(value);
                     // Check every possible destination before updating any cell.
@@ -392,7 +390,6 @@ internal static class PortableDesignationProvenance
                     for (int i = callee.ArgumentCount - 1; i >= 0; i--)
                     {
                         var value = arguments[i] = Pop();
-                        if (value.HasComponent) throw new InvalidDataException("Component designation call requires path-aware loans.");
                         if (callee.Bindings[i].IsDesignation)
                             RequireAccess(value, summary.Access[i]);
                     }
