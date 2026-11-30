@@ -87,6 +87,10 @@ public sealed class PortableCallableTable
 
     internal static PortableCallableTable? ReadSection(
         PortableContextTable contexts, bool present, ReadOnlyMemory<byte> payload, int functionCount,
+        Func<uint, bool, bool> validType) => ReadSectionSpan(contexts, present, payload.Span, functionCount, validType);
+
+    internal static PortableCallableTable? ReadSectionSpan(
+        PortableContextTable contexts, bool present, ReadOnlySpan<byte> data, int functionCount,
         Func<uint, bool, bool> validType)
     {
         if (contexts.Profile != PortableExecutionProfile.CallableLocal)
@@ -97,7 +101,6 @@ public sealed class PortableCallableTable
         }
         if (!present)
             throw new InvalidDataException("CallableLocal requires the critical callable slot section.");
-        ReadOnlySpan<byte> data = payload.Span;
         if (Read(ref data) != 0 || Read(ref data) != (uint)functionCount)
             throw new InvalidDataException("Invalid callable slot version or function count.");
         if (functionCount < 0 || functionCount > data.Length / 4)
