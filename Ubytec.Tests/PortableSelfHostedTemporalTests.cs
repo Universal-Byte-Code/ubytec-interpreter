@@ -1421,6 +1421,55 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint buffer in buffers) Marshal.FreeHGlobal(buffer); }
     }
 
+    [Fact]
+    public void NativeTypedStackTransitionsMatchManagedKernelIncludingProtectedPrefix()
+    {
+        var runtime = NativeRuntime.Value;
+        nint row = Marshal.AllocHGlobal(66 * 8);
+        try
+        {
+            foreach (byte op in Enumerable.Range(18, 13).Select(i => (byte)i).Prepend((byte)13))
+            foreach (int depth in new[] { 0, 1, 2, 3, 4, 6, 63, 64 })
+            foreach (int floor in new[] { 0, Math.Min(depth, 2) }.Distinct())
+            foreach (int index in op is 24 or 29 or 30 ? new[] { 0, 1, depth, int.MaxValue } : new[] { 0 })
+            {
+                long[] original = Enumerable.Range(1, depth).Select(i => (long)i * 65536 + 11).ToArray();
+                var suffix = original.Skip(floor).ToList();
+                bool valid = true;
+                try
+                {
+                    if (op == 13 && floor != 0) throw new InvalidOperationException();
+                    new CoreInstruction(CoreInstructionKind.Stack, index, op).Apply(suffix, 0, 64 - floor);
+                }
+                catch (InvalidOperationException) { valid = false; }
+                Marshal.WriteInt64(row, depth + 1);
+                Marshal.Copy(original, 0, row + 8, original.Length);
+                Marshal.WriteInt64(row, 65 * 8, 123456);
+                string[] args = [Address(row), (depth + 1).ToString(), floor.ToString(), op.ToString(), index.ToString()];
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedFlowStack"])}\nadd rsp, {args.Length * 8}\npush rax";
+                long height = Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                if (!valid)
+                {
+                    Assert.Equal(0L, height);
+                    long[] unchanged = new long[depth];
+                    Marshal.Copy(row + 8, unchanged, 0, depth);
+                    Assert.Equal(original, unchanged);
+                }
+                else
+                {
+                    long[] expected = [.. original.Take(floor), .. suffix];
+                    Assert.Equal(expected.Length + 1L, height);
+                    long[] actual = new long[expected.Length];
+                    Marshal.Copy(row + 8, actual, 0, actual.Length);
+                    Assert.Equal(expected, actual);
+                }
+                Assert.Equal(123456L, Marshal.ReadInt64(row, 65 * 8));
+            }
+        }
+        finally { Marshal.FreeHGlobal(row); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

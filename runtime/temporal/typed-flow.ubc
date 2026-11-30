@@ -66,14 +66,122 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
         return @tail + 2
     }
 
+    // Generic stack suffix transformation. Height includes the header;
+    // floor is the number of protected operands, not a byte offset.
+    // Returns the new height or zero; invalid inputs do not mutate the row.
+    func TemporalTypedFlowStack(t_uint64 current,t_uint64 height,t_uint64 floor,t_uint64 op,t_uint64 index) -> t_uint64
+    {
+        local
+        {
+            t_uint64 available 0 t_uint64 width 0 t_uint64 copies 0 t_uint64 rotations 0
+            t_uint64 position 0 t_uint64 i 0 t_uint64 j 0 t_uint64 saved 0
+        }
+        if @height == 0 || @height > 65 || @floor >= @height
+            return 0
+        end
+        available = @height - 1 - @floor
+        if @op == 13
+            if @floor != 0
+                return 0
+            end
+            return 1
+        end
+        if @op == 18 || @op == 23 || @op == 24 || @op == 29 || @op == 30
+            if @op == 18
+                index = 0
+            end
+            if @op == 23
+                index = 1
+            end
+            if @index >= @available
+                return 0
+            end
+            position = @height - 1 - @index
+            saved = TemporalCellGet(@current, @position)
+            if @op == 29
+                if @height == 65
+                    return 0
+                end
+                call TemporalCellSet(@current, @height, @saved)
+                return @height + 1
+            end
+            i = @position
+            while @i + 1 < @height
+                call TemporalCellSet(@current, @i, TemporalCellGet(@current, @i + 1))
+                ++i
+            end
+            if @op == 30
+                call TemporalCellSet(@current, @height - 1, @saved)
+                return @height
+            end
+            return @height - 1
+        end
+        switch @op
+            branch 19
+                width = 1
+                copies = 1
+            end
+            branch 20
+                width = 2
+                rotations = 1
+            end
+            branch 21
+                width = 3
+                rotations = 1
+            end
+            branch 22
+                width = 2
+                copies = 1
+            end
+            branch 25
+                width = 2
+                copies = 2
+            end
+            branch 26
+                width = 4
+                rotations = 2
+            end
+            branch 27
+                width = 6
+                rotations = 2
+            end
+            branch 28
+                width = 4
+                copies = 2
+            end
+            default
+                return 0
+        end
+        if @available < @width || @copies > 65 - @height
+            return 0
+        end
+        position = @height - @width
+        while @i < @copies
+            call TemporalCellSet(@current, @height + @i, TemporalCellGet(@current, @position + @i))
+            ++i
+        end
+        i = 0
+        while @i < @rotations
+            saved = TemporalCellGet(@current, @position)
+            j = @position
+            while @j + 1 < @height
+                call TemporalCellSet(@current, @j, TemporalCellGet(@current, @j + 1))
+                ++j
+            end
+            call TemporalCellSet(@current, @height - 1, @saved)
+            ++i
+        end
+        return @height + @copies
+    }
+
     func TemporalTypedFlowSupported(t_uint64 op) -> t_uint64
     {
-        return @op == 0 || @op == 1 || @op == 9 || @op == 13 || @op == 17 || @op == 18 || @op == 19 || @op == 20 || @op == 80 || @op == 81 || @op == 96 || (@op >= 32 && @op <= 42) || (@op >= 48 && @op <= 54) || (@op >= 64 && @op <= 73) || (@op >= 256 && @op <= 263) || @op == 269 || @op == 270
+        return @op == 0 || @op == 1 || @op == 9 || @op == 11 || @op == 13 || (@op >= 17 && @op <= 30) || @op == 80 || @op == 81 || @op == 96 || (@op >= 32 && @op <= 42) || (@op >= 48 && @op <= 54) || (@op >= 64 && @op <= 73) || (@op >= 256 && @op <= 263) || @op == 269 || @op == 270
     }
 
     // Flow only: no lexical lifetime/provenance or permissions are granted.
-    // Reject BLOCK, SELECT and unimplemented stack permutations, even dead
-    // code. All directories must come from the same immutable payload.
+    // Reject BLOCK until lexical topology and protected-prefix evidence
+    // are verified. All directories come from the same immutable payload.
     func TemporalTypedFlowFunction(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 work,t_uint64 extent) -> t_uint64
     {
         local
@@ -83,6 +191,7 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
             t_uint64 i 0 t_uint64 offset 0 t_uint64 op 0 t_uint64 height 0
             t_uint64 first 0 t_uint64 second 0 t_uint64 key 0 t_uint64 target 0
             t_uint64 calleeRow 0 t_uint64 arity 0 t_uint64 resultKey 0 t_uint64 nextTail 0
+            t_uint64 stackIndex 0 t_uint64 caseCount 0
         }
         row = TemporalTypedFunctionRow(@functions, @fn)
         count = TemporalCellGet(@row, 4)
@@ -184,30 +293,15 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
                 end
                 height = @height - 1
             end
-            if @op == 13
-                height = 1
-            end
-            if @op == 18
-                if @height < 2
+            if @op == 13 || (@op >= 18 && @op <= 30)
+                stackIndex = 0
+                if @op == 24 || @op == 29 || @op == 30
+                    stackIndex = TemporalReadU32(@bytes, @offset + 1)
+                end
+                height = TemporalTypedFlowStack(@current, @height, 0, @op, @stackIndex)
+                if @height == 0
                     return 0
                 end
-                height = @height - 1
-            end
-            if @op == 19
-                if @height < 2 || @height == 65
-                    return 0
-                end
-                call TemporalCellSet(@current, @height, TemporalCellGet(@current, @height - 1))
-                ++height
-            end
-            if @op == 20
-                if @height < 3
-                    return 0
-                end
-                first = TemporalCellGet(@current, @height - 2)
-                second = TemporalCellGet(@current, @height - 1)
-                call TemporalCellSet(@current, @height - 2, @second)
-                call TemporalCellSet(@current, @height - 1, @first)
             end
             if (@op >= 32 && @op <= 42) || (@op >= 48 && @op <= 54) || (@op >= 64 && @op <= 73) || @op == 263
                 arity = 2
@@ -265,6 +359,32 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
                     call TemporalCellSet(@current, @height, @key)
                     ++height
                 end
+            end
+            if @op == 11
+                if @height < 2 || !TemporalTypedFlowPredicate(TemporalCellGet(@current, @height - 1))
+                    return 0
+                end
+                height = @height - 1
+                call TemporalCellSet(@current, 0, @height)
+                // No value is evaluated here: every case and the fallback
+                // must reach a compatible abstract stack state.
+                nextTail = TemporalTypedFlowReach(@work, @count, @current, @queue, @tail, TemporalReadU32(@bytes, @offset + 1))
+                if @nextTail == 0
+                    return 0
+                end
+                tail = @nextTail - 1
+                caseCount = TemporalReadU32(@bytes, @offset + 5)
+                i = 0
+                while @i < @caseCount
+                    target = TemporalReadU32(@bytes, @offset + 17 + @i * 12)
+                    nextTail = TemporalTypedFlowReach(@work, @count, @current, @queue, @tail, @target)
+                    if @nextTail == 0
+                        return 0
+                    end
+                    tail = @nextTail - 1
+                    ++i
+                end
+                continue
             end
             if @op == 261
                 if @height < 2 || !TemporalTypedFlowPredicate(TemporalCellGet(@current, @height - 1))
