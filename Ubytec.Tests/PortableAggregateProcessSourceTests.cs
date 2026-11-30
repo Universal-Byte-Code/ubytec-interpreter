@@ -201,4 +201,40 @@ public sealed class PortableAggregateProcessSourceTests
         Assert.Throws<InvalidDataException>(() => PortableTypedProcessSource.Compile(
             source.Replace("leaves 1:write", "leaves 2:write")));
     }
+
+    [Fact]
+    public void DynamicComponentPipeTransmitsOnlySelectedIdentity()
+    {
+        string source = DynamicSource
+            .Replace("create 1 write : [t_int64:2]", "create 1 identity : [t_int64:2] leaves 1:write")
+            .Replace("resolve read+retire : [t_int64:2]", "resolve identity : [t_int64:2] leaves 1:read")
+            .Replace("[t_int64:2]&[M] dynamic", "[t_int64:2]&[M] dynamic component")
+            .Replace("@d = pack(12, 99)", "(@d)[1] = 99")
+            .Replace("call send_B(@d)", "call send_B((@d)[1])")
+            .Replace("[t_int64:2]&[M] d = receive_A()", "t_int64&[M] d = receive_A()")
+            .Replace("t_int64 result = project(@@d, 1)", "t_int64 result = @@d")
+            .Replace("call retire_M_int64_2(@d)", "");
+        var batch = PortableTypedProcessSource.Compile(source);
+        var plan = PortableTypedBinary.DecodeModule(batch.Image);
+        Assert.True(Assert.Single(Assert.Single(plan.Topology!.AllAggregateMedia()).Edges).Component);
+        var serial = PortableTypedProcessSource.Run(batch);
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = PortableTypedProcessSource.Run(batch, parallel: true);
+        using var parallelSnapshot = parallel.Snapshot;
+        Assert.All(serial.Results, x => Assert.Null(x.Fault));
+        Assert.All(parallel.Results, x => Assert.Null(x.Fault));
+        Assert.Equal(99L, parallel.Results[1].Value!.Value.Bits);
+        Assert.Equal(serialSnapshot.Trace.ToArray(), parallelSnapshot.Trace.ToArray());
+        var send = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+        var receive = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+        Assert.Equal(1, send.Effect!.AggregateMessage!.Leaf);
+        Assert.Equal(send.Effect.AggregateMessage.Location, receive.Effect!.AggregateMessage!.Location);
+        Assert.Equal(1, receive.Effect.AggregateMessage.Leaf);
+        Assert.Contains(send.Id, receive.Effect.Dependencies);
+        var denied = PortableTypedProcessSource.Run(PortableTypedProcessSource.Compile(
+            source.Replace("leaves 1:read", "leaves 0:read")));
+        using var deniedSnapshot = denied.Snapshot;
+        Assert.IsType<InvalidDataException>(denied.Results[1].Fault);
+        Assert.DoesNotContain(denied.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateRead);
+    }
 }
