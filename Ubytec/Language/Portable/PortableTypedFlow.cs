@@ -10,7 +10,7 @@ namespace Ubytec.Language.Portable;
 internal enum PortableTypedOperation
 {
     Nop, Push, Designate, Evaluate, Store, StoreResult, Initialize, Stack, Scalar,
-    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive
+    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
     int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null,
@@ -59,7 +59,7 @@ internal static class PortableTypedFlow
                 ins.Operation is not (PortableTypedOperation.Designate or PortableTypedOperation.Initialize or
                     PortableTypedOperation.Stack or PortableTypedOperation.Call or
                     PortableTypedOperation.BranchFalse or PortableTypedOperation.Jump or
-                    PortableTypedOperation.Send or PortableTypedOperation.TryReceive) && ins.Argument != 0)
+                    PortableTypedOperation.Send or PortableTypedOperation.TryReceive or PortableTypedOperation.Receive) && ins.Argument != 0)
                 throw new InvalidDataException("Noncanonical typed instruction.");
             switch (ins.Operation)
             {
@@ -75,6 +75,7 @@ internal static class PortableTypedFlow
                     break;
                 case PortableTypedOperation.Send:
                 case PortableTypedOperation.TryReceive:
+                case PortableTypedOperation.Receive:
                     if ((uint)ins.Argument >= 128)
                         throw new InvalidDataException("Invalid typed pipe peer slot.");
                     break;
@@ -160,6 +161,9 @@ internal static class PortableTypedFlow
                 case PortableTypedOperation.Nop: break;
                 case PortableTypedOperation.Send:
                     RuntimeOperandTypes.RequireAssignable(EntityType.Of(PrimitiveType.UInt64), Pop());
+                    break;
+                case PortableTypedOperation.Receive:
+                    stack.Add(EntityType.Of(PrimitiveType.UInt64));
                     break;
                 case PortableTypedOperation.TryReceive:
                     stack.Add(EntityType.Of(PrimitiveType.UInt64));

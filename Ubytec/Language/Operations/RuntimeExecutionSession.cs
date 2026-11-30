@@ -18,7 +18,8 @@ internal static class RuntimeExecutionSession
         bool copyEvents = true,
         Func<int, Func<int, TResult>, IReadOnlyList<TResult>>? collectResults = null,
         Action? retireResidences = null, Func<PortableRuntimeContextId>? admitContext = null,
-        Action<IReadOnlyList<PortableRuntimeContextId>>? admitResources = null)
+        Action<IReadOnlyList<PortableRuntimeContextId>>? admitResources = null,
+        Func<bool>? resolveQuiescence = null)
     {
         if (entries.Count == 0 || coordinator.LiveCount != 0)
             throw new InvalidOperationException("Session requires a fresh coordinator and at least one entry.");
@@ -39,8 +40,8 @@ internal static class RuntimeExecutionSession
             var progress = coordinator.RunScalarRound(
                 key => prepare(byContext[key.Context]),
                 (key, proposal) => commit(key, byContext[key.Context], proposal), parallel);
-            if (progress == PortableRoundState.Quiescent)
-                throw new InvalidOperationException("Non-blocking managed execution unexpectedly quiesced.");
+            if (progress == PortableRoundState.Quiescent && resolveQuiescence?.Invoke() != true)
+                throw new InvalidOperationException("Managed execution unexpectedly quiesced.");
         }
         // Failed rounds deliberately do not unload live activations or publish
         // a successful session outcome. Normal completion proves retirement.

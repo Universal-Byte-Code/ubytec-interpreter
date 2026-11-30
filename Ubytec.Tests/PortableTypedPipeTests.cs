@@ -40,6 +40,65 @@ public sealed class PortableTypedPipeTests
     }
 
     [Fact]
+    public void BlockingReceiveSuspendsUntilSendAndCommitsOneDelivery()
+    {
+        var receiver = new PortableTypedFunction([], 0, U(), [new(Op.Receive, 0), new(Op.Return)]);
+        // Ensure receiver waits several rounds while source progresses.
+        var sender = Sender() with { Code = [new(Op.Nop), new(Op.Nop), new(Op.Nop),
+            Push(73), new(Op.Send, 1), Push(0), new(Op.Return)] };
+        var result = PortableTypedTemporal.Run([sender, receiver], [0, 1], parallel: true, pipes: [new(0, 1)]);
+        using var trace = result.Snapshot;
+        Assert.All(result.Results, item => Assert.Null(item.Fault));
+        Assert.Equal(73L, result.Results[1].Value!.Value.Bits);
+        var wait = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceiveWait));
+        var send = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend));
+        var receive = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive));
+        Assert.True(wait.Effect!.Round < send.Effect!.Round);
+        Assert.True(send.Effect.Round < receive.Effect!.Round);
+        Assert.Contains(wait.Id, receive.Effect.Dependencies);
+        Assert.Contains(send.Id, receive.Effect.Dependencies);
+        Assert.Equal(wait.Effect.Typed!.Instruction, receive.Effect.Typed!.Instruction);
+        Assert.DoesNotContain(result.Events, e => e.Id.Context == wait.Id.Context &&
+            e.CommitSequence > wait.CommitSequence && e.CommitSequence < receive.CommitSequence);
+        var serial = PortableTypedTemporal.Run([sender, receiver], [0, 1], pipes: [new(0, 1)]);
+        using var serialTrace = serial.Snapshot;
+        Assert.Equal(trace.Trace.ToArray(), serialTrace.Trace.ToArray());
+    }
+
+    [Fact]
+    public void ClosedBatchDeadlockFaultsAndUnwindsInsteadOfSpinning()
+    {
+        var a = new PortableTypedFunction([], 0, U(), [new(Op.Receive, 1), new(Op.Return)]);
+        var b = new PortableTypedFunction([], 0, U(), [new(Op.Receive, 0), new(Op.Return)]);
+        var result = PortableTypedTemporal.Run([a, b], [0, 1], pipes: [new(0, 1), new(1, 0)]);
+        using var trace = result.Snapshot;
+        Assert.All(result.Results, x =>
+        {
+            Assert.IsType<InvalidDataException>(x.Fault);
+            Assert.Contains(x.Activations, activation => activation.Kind == PortableLifecycleKind.Abort);
+        });
+        Assert.Equal(2, result.Events.Count(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceiveWait));
+        Assert.Equal(2, result.Events.Count(e => e.Effect?.Kind == PortableTemporalEffectKind.ContextCancelled));
+    }
+
+    [Fact]
+    public void RetiredSourceWithEmptyQueueFaultsButQueuedMessageRemainsReceivable()
+    {
+        var source = new PortableTypedFunction([], 0, U(), [Push(0), new(Op.Return)]);
+        var receiver = new PortableTypedFunction([], 0, U(), [new(Op.Receive, 0), new(Op.Return)]);
+        var result = PortableTypedTemporal.Run([source, receiver], [0, 1], pipes: [new(0, 1)]);
+        using var trace = result.Snapshot;
+        Assert.Null(result.Results[0].Fault);
+        Assert.IsType<InvalidDataException>(result.Results[1].Fault);
+        var delayed = receiver with { Code = [.. Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 12),
+            new(Op.Receive, 0), new(Op.Return)] };
+        var queued = PortableTypedTemporal.Run([Sender(), delayed], [0, 1], pipes: [new(0, 1)]);
+        using var queuedTrace = queued.Snapshot;
+        Assert.Null(queued.Results[1].Fault);
+        Assert.Equal(73L, queued.Results[1].Value!.Value.Bits);
+    }
+
+    [Fact]
     public void MissingGrantAndDesignationPayloadFailClosed()
     {
         var result = PortableTypedTemporal.Run([Sender(), Receiver()], [0, 1]);

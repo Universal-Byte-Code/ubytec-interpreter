@@ -31,6 +31,10 @@ public sealed partial class PortableTemporalCoordinator
     private readonly SortedDictionary<ulong, Cell> _cells = new();
     private readonly SortedDictionary<(ulong Source, ulong Destination), Channel> _channels = new();
     private readonly Dictionary<ulong, PortableMessageRequest> _blocked = new();
+    private sealed record TypedWait(PortableRuntimeContextId Peer, PortableTypedInstructionSite Site,
+        PortableRuntimeEventId Event);
+    private readonly Dictionary<ulong, TypedWait> _typedWaits = new();
+    private readonly HashSet<ulong> _typedDeadlocked = new();
     private readonly int _maxLocations, _maxChannels, _maxMessages;
     private int _messageCount;
 
@@ -131,7 +135,7 @@ public sealed partial class PortableTemporalCoordinator
     }
 
     private void CommitMessage(ulong context, PortableTurnKind kind, PortableMessageRequest request,
-        PortableTypedEventData? typed = null)
+        PortableTypedEventData? typed = null, PortableRuntimeEventId? wait = null)
     {
         if (request.Peer.Session != Session) throw new UnauthorizedAccessException("Foreign message endpoint.");
         bool sending = kind == PortableTurnKind.Send;
@@ -167,7 +171,7 @@ public sealed partial class PortableTemporalCoordinator
             Publication.RequireCapacity();
             ulong payload = _resourceCipher.Open(message.Payload, queue.Visibility, 2, key.Item1, key.Item2, message.Send.Sequence);
             Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(Id(context)),
-                PortableTemporalEffectKind.MessageReceive, Round, payload, Array.AsReadOnly(new[] { message.Send }),
+                PortableTemporalEffectKind.MessageReceive, Round, payload, Array.AsReadOnly(wait is { } registered ? new[] { message.Send, registered } : new[] { message.Send }),
                 Message: new(key.Item1, key.Item2, payload), Typed: typed), queue.Visibility);
             queue.Dequeue();
             _messageCount--;
@@ -176,17 +180,19 @@ public sealed partial class PortableTemporalCoordinator
         }
     }
 
-    // Typed pipes are public scalar-only. Empty receives are explicit
-    // nonblocking events, not hidden blocked-state mutations.
-    internal (ulong Payload, bool Received) CommitTypedPipe(PortableTurnKey key,
-        PortableActivationId activation, int pc, PortableRuntimeContextId peer, bool send, ulong payload)
+    // This transport admits ordinary values only. A designation is
+    // ill-typed here because the channel establishes no common resolution
+    // domain. Future common-medium channels require a different contract.
+    internal (ulong Payload, bool Received, bool Waiting) CommitTypedPipe(PortableTurnKey key,
+        PortableActivationId activation, int pc, PortableRuntimeContextId peer, bool send, ulong payload,
+        bool blocking = false)
     {
         RequireCommitTurn(key);
         if (activation.Context != key.Context || peer.Session != Session)
             throw new InvalidDataException("Foreign typed pipe endpoint.");
         var site = Identity.CurrentTypedInstruction(activation, pc);
         var opcode = PortableTypedOpcodeCatalog.Identity(send ? PortableTypedOperation.Send :
-            PortableTypedOperation.TryReceive);
+            blocking ? PortableTypedOperation.Receive : PortableTypedOperation.TryReceive);
         if (site.Opcode != Convert.ToHexString(opcode.Encode()))
             throw new InvalidDataException("Invalid typed pipe occurrence.");
         var typed = new PortableTypedEventData(site.Activation, site);
@@ -197,20 +203,53 @@ public sealed partial class PortableTemporalCoordinator
             throw new InvalidDataException("Typed public pipe not granted.");
         if (send && (!_live.Contains(peer.Ordinal) || _messageCount >= _maxMessages))
             throw new InvalidDataException("Typed pipe destination retired or queue limit reached.");
+        _typedWaits.TryGetValue(key.Context.Ordinal, out var waiting);
+        if (waiting is not null && (!blocking || send || waiting.Peer != peer || waiting.Site != site))
+            throw new InvalidDataException("Typed receive continuation differs from admitted wait.");
         if (!send && queue.Count == 0)
         {
-            Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
-                PortableTemporalEffectKind.MessageReceiveEmpty, Round, 0, [],
-                Message: new(channel.Item1, channel.Item2, 0), Typed: typed));
-            return (0, false);
+            if (blocking && (!_live.Contains(peer.Ordinal) || _typedDeadlocked.Contains(key.Context.Ordinal)))
+                throw new InvalidDataException("Typed pipe cannot receive: peer retired or closed batch deadlocked.");
+            if (blocking && waiting is not null)
+                throw new InvalidOperationException("Blocked typed context was scheduled without a message.");
+            var observed = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+                blocking ? PortableTemporalEffectKind.MessageReceiveWait : PortableTemporalEffectKind.MessageReceiveEmpty,
+                Round, 0, [], Message: new(channel.Item1, channel.Item2, 0), Typed: typed));
+            if (blocking)
+                _typedWaits.Add(key.Context.Ordinal, new(peer, site, observed.Id));
+            return (0, false, blocking);
         }
         CommitMessage(key.Context.Ordinal, send ? PortableTurnKind.Send : PortableTurnKind.Receive,
-            new(peer, send ? payload : 0), typed);
-        return (send ? 0 : Publication.Events[^1].Effect!.Message!.Payload, !send);
+            new(peer, send ? payload : 0), typed, waiting?.Event);
+        ClearTypedWait(key.Context.Ordinal);
+        return (send ? 0 : Publication.Events[^1].Effect!.Message!.Payload, !send, false);
+    }
+
+    private void ClearTypedWait(ulong context)
+    {
+        _typedWaits.Remove(context);
+        _typedDeadlocked.Remove(context);
+    }
+
+    private bool TypedCanProgress(ulong context) =>
+        !_typedWaits.TryGetValue(context, out var waiting) ||
+        _typedDeadlocked.Contains(context) || !_live.Contains(waiting.Peer.Ordinal) ||
+        _channels[(waiting.Peer.Ordinal, context)].Count != 0;
+
+    // Only the closed managed batch adapter invokes this at quiescence.
+    // No external producer exists in this profile. Wake blocked contexts
+    // for deterministic fault/unwind, not for synthetic message delivery.
+    internal bool ResolveTypedQuiescence()
+    {
+        RequireBoundary();
+        if (_live.Count == 0 || _live.Any(CanProgress) ||
+            _live.Any(c => !_typedWaits.ContainsKey(c))) return false;
+        foreach (ulong context in _live) _typedDeadlocked.Add(context);
+        return true;
     }
 
     private bool CanProgress(ulong context) =>
-        !_timers.ContainsKey(context) &&
+        !_timers.ContainsKey(context) && TypedCanProgress(context) &&
         (!_blocked.TryGetValue(context, out var request) ||
             _channels[(request.Peer.Ordinal, context)].Count != 0);
 
@@ -249,6 +288,10 @@ public sealed partial class PortableTemporalCoordinator
                 bool secret = _channels[(pair.Value.Peer.Ordinal, pair.Key)].Visibility == PortableEventVisibility.Secret;
                 rows.Add(JsonSerializer.Serialize(new { Blocked = pair.Key, Peer = pair.Value.Peer.Ordinal }), secret);
             }
+            foreach (var pair in _typedWaits.OrderBy(p => p.Key))
+                rows.Add(JsonSerializer.Serialize(new { TypedBlocked = pair.Key,
+                    Peer = pair.Value.Peer.Ordinal, Wait = pair.Value.Event.Sequence,
+                    Site = pair.Value.Site }), false);
             CaptureDeclassification(rows);
             rows.Seal();
             return rows;
@@ -262,6 +305,8 @@ public sealed partial class PortableTemporalCoordinator
         _cells.Clear();
         _channels.Clear();
         _blocked.Clear();
+        _typedWaits.Clear();
+        _typedDeadlocked.Clear();
         _messageCount = 0;
         _releaseSlots.Clear();
         _releases.Clear();

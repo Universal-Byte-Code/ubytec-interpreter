@@ -193,7 +193,7 @@ internal static class PortableTypedTemporal
             {
                 foreach (var grant in grants)
                     coordinator.GrantChannel(peers[grant.Source], peers[grant.Destination]);
-            });
+            }, resolveQuiescence: coordinator.ResolveTypedQuiescence);
     }
 
     private sealed class Frame(int function, IReadOnlyList<Operand> arguments) : RuntimeFrame<int, Operand>(function, arguments)
@@ -203,7 +203,7 @@ internal static class PortableTypedTemporal
         internal PortableActivationId Live => Activation!.Value;
     }
 
-    private sealed record Pipe(bool Send, int Peer, ulong Payload);
+    private sealed record Pipe(bool Send, int Peer, ulong Payload, bool Blocking);
     private sealed record Boundary(Exception? Error = null, int? Reentry = null, Pipe? Pipe = null);
 
     private sealed class Context(PortableTemporalCoordinator coordinator, Dispatch dispatch,
@@ -257,16 +257,18 @@ internal static class PortableTypedTemporal
                         case PortableTypedOperation.Nop: break;
                         case PortableTypedOperation.Send:
                         case PortableTypedOperation.TryReceive:
+                        case PortableTypedOperation.Receive:
                         {
                             if ((uint)ins.Argument >= (uint)peers.Length)
                                 throw new InvalidDataException("Unknown typed pipe peer slot.");
                             bool send = ins.Operation == PortableTypedOperation.Send;
+                            bool blocking = ins.Operation == PortableTypedOperation.Receive;
                             ulong payload = send ? RuntimeCellOperand.Scalar(Pop()).UnsignedBits : 0;
-                            if (!send && stack.Count > maxStack - 2)
+                            if (!send && stack.Count > maxStack - (blocking ? 1 : 2))
                                 throw new InvalidDataException("Typed pipe receive stack limit.");
                             return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                 reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
-                                pipe: new(send, ins.Argument, payload));
+                                pipe: new(send, ins.Argument, payload, blocking));
                         }
                         case PortableTypedOperation.EnterBlock:
                             if (!RuntimeCellOperand.TryEnterBlock(stack, ins.Block!))
@@ -388,12 +390,20 @@ internal static class PortableTypedTemporal
                             // A receive appends its result only after publication.
                             proposal.Bindings?.Validate(Storage);
                             var received = coordinator.CommitTypedPipe(key, frame.Live, frame.Pc,
-                                peers[pipe.Peer], pipe.Send, pipe.Payload);
+                                peers[pipe.Peer], pipe.Send, pipe.Payload, pipe.Blocking);
+                            if (received.Waiting)
+                            {
+                                // Leave PC, stack and binding bank unchanged.
+                                // A later eligible turn prepares this same occurrence anew.
+                                frame.DiscardWorkspace();
+                                return;
+                            }
                             proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
                             if (!pipe.Send)
                             {
                                 frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.UInt64, received.Payload));
-                                frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, received.Received ? 1UL : 0UL));
+                                if (!pipe.Blocking)
+                                    frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, received.Received ? 1UL : 0UL));
                             }
                         }
                         else

@@ -279,6 +279,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         _live.Remove(ordinal);
         _timers.Remove(ordinal);
         _blocked.Remove(ordinal);
+        ClearTypedWait(ordinal);
         _contexts[ordinal].Status = cancelled ? "Cancelled" : "Terminated";
     }
 
@@ -583,6 +584,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     {
         RequireCommitTurn(key);
         Publish(key.Context.Ordinal, PortableTemporalEffectKind.TypedFault, 0);
+        ClearTypedWait(key.Context.Ordinal);
     }
 
     // All admitted execution representations share the same scope ledger.
@@ -656,7 +658,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 Admit(_admissions.ReadNext());
                 _admissions.CommitNext();
             }
-            var frontier = _live.Where(c => !_timers.ContainsKey(c)).Select(c => new PortableTurnKey(Round, Id(c))).ToArray();
+            var frontier = _live.Where(c => !_timers.ContainsKey(c) && TypedCanProgress(c)).Select(c => new PortableTurnKey(Round, Id(c))).ToArray();
             var arrivals = new ConcurrentQueue<(PortableTurnKey Key, T Proposal)>();
             void Prepare(int i)
             {
