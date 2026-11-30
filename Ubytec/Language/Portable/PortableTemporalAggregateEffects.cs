@@ -63,7 +63,6 @@ public sealed partial class PortableTemporalCoordinator
     // identity budget, is not replenished by retirement.
     internal const int MaxAggregateLifetimeBytes = 4 * 1024 * 1024;
     private int _aggregateAllocatedBytes;
-    private sealed record AggregateGrant(Guid Binder, PortableSharedRights Rights);
     private sealed class AggregateCell(Guid medium, ulong mediumOrdinal, PortableAggregateContract contract, byte[] initial)
     {
         internal Guid Medium { get; } = medium;
@@ -73,7 +72,8 @@ public sealed partial class PortableTemporalCoordinator
         internal byte[] Value = initial;
         internal ulong Version;
         internal PortableRuntimeEventId? Writer;
-        internal readonly SortedDictionary<ulong, AggregateGrant> Grants = new();
+        internal readonly SortedDictionary<(ulong Context, Guid Binder), PortableSharedRights> Grants = new();
+        internal bool Created;
     }
     private readonly SortedDictionary<ulong, AggregateCell> _aggregateCells = new();
     private readonly Dictionary<Guid, ulong> _mediumOrdinals = new();
@@ -134,11 +134,11 @@ public sealed partial class PortableTemporalCoordinator
         const PortableSharedRights all = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Retire;
         if (context.Session != Session || !_live.Contains(context.Ordinal) || binder == Guid.Empty ||
             location.Session != Session || !_aggregateCells.TryGetValue(location.Ordinal, out var cell) ||
-            (rights & ~all) != 0 || cell.Grants.ContainsKey(context.Ordinal) ||
+            (rights & ~all) != 0 || cell.Grants.ContainsKey((context.Ordinal, binder)) ||
             !MediumBindingCompatible(context.Ordinal, binder, cell.Medium))
             throw new InvalidDataException("Invalid aggregate resolution or access grant.");
         BindTypedMedium(context, binder, cell.Medium);
-        cell.Grants.Add(context.Ordinal, new(binder, rights));
+        cell.Grants.Add((context.Ordinal, binder), rights);
         return new(cell.Medium, location, new(binder), cell.Contract.Fingerprint);
     }
 
@@ -173,7 +173,8 @@ public sealed partial class PortableTemporalCoordinator
         authority.Contract.Validate(owned);
         ulong ordinal = checked(_nextSharedLocation + 1);
         var cell = new AggregateCell(authority.Medium, _mediumOrdinals[authority.Medium], authority.Contract, owned);
-        cell.Grants.Add(key.Context.Ordinal, new(request.Binder, authority.Rights));
+        cell.Grants.Add((key.Context.Ordinal, request.Binder), authority.Rights);
+        cell.Created = true;
         var detail = new PortableAggregateEffectData(ordinal, authority.Contract.Fingerprint,
             null, null, 0, 0, null, null, Convert.ToHexString(owned));
         Publication.RequireCapacity();
@@ -198,7 +199,7 @@ public sealed partial class PortableTemporalCoordinator
             !_aggregateCells.TryGetValue(target.Location.Ordinal, out var cell) ||
             target.Medium != cell.Medium || !StringComparer.Ordinal.Equals(target.Contract, cell.Contract.Fingerprint) ||
             !_mediumBindings.TryGetValue((key.Context.Ordinal, target.Domain.Binder), out var resolved) || resolved != cell.Medium ||
-            !cell.Grants.TryGetValue(key.Context.Ordinal, out var grant) || grant.Binder != target.Domain.Binder ||
+            !cell.Grants.TryGetValue((key.Context.Ordinal, target.Domain.Binder), out var grant) ||
             ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
             throw new InvalidDataException("Aggregate designation is not live and resolvable in this public context.");
         var required = request.Operation switch
@@ -208,7 +209,7 @@ public sealed partial class PortableTemporalCoordinator
             PortableAggregateOperation.Retire => PortableSharedRights.Retire,
             _ => throw new InvalidDataException("Invalid aggregate operation.")
         };
-        if ((grant.Rights & required) != required)
+        if ((grant & required) != required)
             throw new InvalidDataException("Aggregate access authority not granted.");
         if ((request.Operation == PortableAggregateOperation.Write) != request.Value.HasValue ||
             (request.Operation == PortableAggregateOperation.Retire) != (request.Path.Count == 0))
@@ -233,7 +234,7 @@ public sealed partial class PortableTemporalCoordinator
                 version = checked(version + 1);
                 // Write-only access does not return the previous value.
                 detail = new(target.Location.Ordinal, cell.Contract.Fingerprint, offset, primitive,
-                    cell.Version, version, (grant.Rights & PortableSharedRights.Read) != 0 ? before.UnsignedBits : null,
+                    cell.Version, version, (grant & PortableSharedRights.Read) != 0 ? before.UnsignedBits : null,
                     request.Value.Value.UnsignedBits);
             }
             else
@@ -281,8 +282,9 @@ public sealed partial class PortableTemporalCoordinator
                 Contract = cell.Contract.Fingerprint, Initial = Convert.ToHexString(cell.Initial),
                 Value = Convert.ToHexString(cell.Value), cell.Version,
                 Writer = cell.Writer is { } writer ? new[] { writer.Context.Ordinal, writer.Sequence } : null,
-                Grants = cell.Grants.Select(g => new { Context = g.Key, g.Value.Binder, Rights = (int)g.Value.Rights }).ToArray() }), false);
+                cell.Created, Grants = cell.Grants.Select(g => new { g.Key.Context, g.Key.Binder, Rights = (int)g.Value }).ToArray() }), false);
         }
+        CaptureAggregateChannels(rows);
         foreach (var pair in _mediumBindings.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder))
             rows.Add(JsonSerializer.Serialize(new { MediumContext = pair.Key.Context, pair.Key.Binder,
                 Medium = _mediumOrdinals[pair.Value] }), false);
@@ -292,6 +294,8 @@ public sealed partial class PortableTemporalCoordinator
     {
         _aggregateCells.Clear();
         _aggregateCreators.Clear();
+        _aggregateResolution.Clear();
+        _aggregateChannels.Clear();
         _mediumOrdinals.Clear();
         _mediumBindings.Clear();
         _aggregateAllocatedBytes = 0;

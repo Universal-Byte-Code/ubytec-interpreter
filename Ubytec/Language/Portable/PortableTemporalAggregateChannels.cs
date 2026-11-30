@@ -1,0 +1,158 @@
+using System.Text.Json;
+
+namespace Ubytec.Language.Portable;
+
+/// <summary>Public transport of identity, never of aggregate contents or authority.</summary>
+public sealed record PortableAggregateMessageEffectData(ulong Source, ulong Destination,
+    Guid SourceBinder, Guid DestinationBinder, string Contract, ulong? Location);
+
+internal enum PortableAggregateDeliveryStatus { Sent, Received, Waiting, Invalidated }
+internal readonly record struct PortableAggregateDelivery(PortableAggregateDeliveryStatus Status,
+    PortableAggregateDesignation? Designation = null);
+
+public sealed partial class PortableTemporalCoordinator
+{
+    private sealed record AggregateResolution(Guid Medium, PortableSharedRights Rights);
+    private sealed record AggregateMessage(PortableAggregateDesignation Identity, PortableRuntimeEventId Send);
+    private sealed class AggregateChannel(Guid medium, Guid from, Guid to, string contract,
+        HashSet<PortableSharedLocationId> locations, bool allowCreated) : Queue<AggregateMessage>
+    {
+        internal Guid Medium { get; } = medium;
+        internal Guid From { get; } = from;
+        internal Guid To { get; } = to;
+        internal string Contract { get; } = contract;
+        internal HashSet<PortableSharedLocationId> Locations { get; } = locations;
+        internal bool AllowCreated { get; } = allowCreated;
+    }
+    private readonly Dictionary<(ulong Context, Guid Binder, string Contract), AggregateResolution> _aggregateResolution = new();
+    private readonly SortedDictionary<(ulong Source, ulong Destination), AggregateChannel> _aggregateChannels = new();
+
+    internal void GrantAggregateDynamicResolution(PortableRuntimeContextId context, Guid medium, Guid binder,
+        PortableAggregateContract contract, PortableSharedRights rights)
+    {
+        RequireInitial();
+        ArgumentNullException.ThrowIfNull(contract);
+        const PortableSharedRights all = PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Retire;
+        var key = (context.Ordinal, binder, contract.Fingerprint);
+        if (context.Session != Session || !_live.Contains(context.Ordinal) ||
+            !MediumBindingCompatible(context.Ordinal, binder, medium) || (rights & ~all) != 0 ||
+            _aggregateResolution.Count >= 16384 || _aggregateResolution.ContainsKey(key))
+            throw new InvalidDataException("Invalid aggregate dynamic resolution authority.");
+        BindTypedMedium(context, binder, medium);
+        _aggregateResolution.Add(key, new(medium, rights));
+    }
+
+    internal void GrantAggregateChannel(PortableRuntimeContextId source, PortableRuntimeContextId destination,
+        Guid medium, Guid from, Guid to, PortableAggregateContract contract,
+        IEnumerable<PortableSharedLocationId> locations, bool allowCreated = false)
+    {
+        RequireInitial();
+        ArgumentNullException.ThrowIfNull(contract);
+        var key = (source.Ordinal, destination.Ordinal);
+        if (source.Session != Session || destination.Session != Session || source == destination ||
+            !_live.Contains(source.Ordinal) || !_live.Contains(destination.Ordinal) ||
+            !_mediumBindings.TryGetValue((source.Ordinal, from), out var sourceMedium) || sourceMedium != medium ||
+            !_mediumBindings.TryGetValue((destination.Ordinal, to), out var destinationMedium) || destinationMedium != medium ||
+            _channels.ContainsKey(key) || _designationChannels.ContainsKey(key) || _aggregateChannels.ContainsKey(key) ||
+            _channels.Count + _designationChannels.Count + _aggregateChannels.Count >= _maxChannels)
+            throw new InvalidDataException("Aggregate channel endpoints require an admitted common medium.");
+        var allowed = locations.Take(_maxLocations == int.MaxValue ? _maxLocations : _maxLocations + 1).ToArray();
+        if (allowed.Length > _maxLocations || allowed.Distinct().Count() != allowed.Length ||
+            allowed.Any(id => id.Session != Session || !_aggregateCells.TryGetValue(id.Ordinal, out var cell) ||
+                cell.Medium != medium || cell.Contract.Fingerprint != contract.Fingerprint ||
+                !cell.Grants.ContainsKey((source.Ordinal, from)) || !cell.Grants.ContainsKey((destination.Ordinal, to))))
+            throw new InvalidDataException("Aggregate channel membership requires resolution at both endpoints.");
+        if (allowCreated && (!_aggregateResolution.TryGetValue((destination.Ordinal, to, contract.Fingerprint), out var policy) ||
+            policy.Medium != medium))
+            throw new InvalidDataException("Dynamic aggregate channel requires independent destination resolution.");
+        _aggregateChannels.Add(key, new(medium, from, to, contract.Fingerprint, allowed.ToHashSet(), allowCreated));
+    }
+
+    internal PortableAggregateDelivery CommitAggregatePipe(PortableTurnKey key, PortableRuntimeContextId peer,
+        bool send, Guid binder, string contract, PortableAggregateDesignation? designation = null)
+    {
+        RequireCommitTurn(key);
+        if (peer.Session != Session || ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
+            throw new InvalidDataException("Foreign or confidential aggregate channel endpoint.");
+        var channel = send ? (key.Context.Ordinal, peer.Ordinal) : (peer.Ordinal, key.Context.Ordinal);
+        if (!_aggregateChannels.TryGetValue(channel, out var queue) ||
+            binder != (send ? queue.From : queue.To) || contract != queue.Contract)
+            throw new InvalidDataException("Aggregate channel contract not admitted.");
+        _typedWaits.TryGetValue(key.Context.Ordinal, out var waiting);
+        if (waiting is not null && (send || waiting.Peer != peer || waiting.Site is not null))
+            throw new InvalidDataException("Aggregate receive differs from retained wait.");
+        PortableAggregateMessageEffectData Detail(ulong? location) =>
+            new(channel.Item1, channel.Item2, queue.From, queue.To, queue.Contract, location);
+        bool DynamicAllowed(AggregateCell cell) => queue.AllowCreated && cell.Created &&
+            _aggregateResolution.TryGetValue((channel.Item2, queue.To, queue.Contract), out var resolution) &&
+            resolution.Medium == queue.Medium;
+        bool Valid(PortableAggregateDesignation target, AggregateCell cell) =>
+            target.Medium == queue.Medium && cell.Medium == queue.Medium &&
+            target.Domain.Binder == queue.From && target.Contract == queue.Contract &&
+            cell.Contract.Fingerprint == queue.Contract && target.Location.Session == Session &&
+            cell.Grants.ContainsKey((channel.Item1, queue.From)) &&
+            (queue.Locations.Contains(target.Location) && cell.Grants.ContainsKey((channel.Item2, queue.To)) || DynamicAllowed(cell));
+        if (send)
+        {
+            if (designation is null || !_aggregateCells.TryGetValue(designation.Location.Ordinal, out var cell) ||
+                !Valid(designation, cell) || !_live.Contains(peer.Ordinal) || _messageCount >= _maxMessages)
+                throw new InvalidDataException("Aggregate designation cannot be delivered by this channel.");
+            var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+                PortableTemporalEffectKind.MessageSend, Round, 0, [], AggregateMessage: Detail(designation.Location.Ordinal)));
+            queue.Enqueue(new(designation, evt.Id));
+            _messageCount++;
+            return new(PortableAggregateDeliveryStatus.Sent);
+        }
+        if (designation is not null) throw new InvalidDataException("Aggregate receive cannot supply identity.");
+        if (!queue.TryPeek(out var message))
+        {
+            if (!_live.Contains(peer.Ordinal) || _typedDeadlocked.Contains(key.Context.Ordinal))
+                throw new InvalidDataException("Aggregate channel source retired or closed batch deadlocked.");
+            if (waiting is not null) throw new InvalidOperationException("Blocked aggregate receive scheduled without a message.");
+            var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+                PortableTemporalEffectKind.MessageReceiveWait, Round, 0, [], AggregateMessage: Detail(null)));
+            _typedWaits.Add(key.Context.Ordinal, new(peer, null, evt.Id));
+            return new(PortableAggregateDeliveryStatus.Waiting);
+        }
+        var deps = new List<PortableRuntimeEventId> { message.Send };
+        if (waiting is not null) deps.Add(waiting.Event);
+        if (_retiredCells.TryGetValue(message.Identity.Location.Ordinal, out var retirement))
+        {
+            deps.Add(retirement);
+            Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+                PortableTemporalEffectKind.MessageReceiveInvalidated, Round, 0, deps.AsReadOnly(),
+                AggregateMessage: Detail(message.Identity.Location.Ordinal)));
+            queue.Dequeue(); _messageCount--; ClearTypedWait(key.Context.Ordinal);
+            return new(PortableAggregateDeliveryStatus.Invalidated);
+        }
+        if (!_aggregateCells.TryGetValue(message.Identity.Location.Ordinal, out var live) || !Valid(message.Identity, live))
+            throw new InvalidDataException("Queued aggregate designation is not resolvable.");
+        var result = message.Identity with { Domain = new(queue.To) };
+        Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+            PortableTemporalEffectKind.MessageReceive, Round, 0, deps.AsReadOnly(),
+            AggregateMessage: Detail(result.Location.Ordinal)));
+        if (DynamicAllowed(live))
+        {
+            var rights = _aggregateResolution[(key.Context.Ordinal, queue.To, queue.Contract)].Rights;
+            var grant = (key.Context.Ordinal, queue.To);
+            live.Grants[grant] = live.Grants.GetValueOrDefault(grant) | rights;
+        }
+        queue.Dequeue(); _messageCount--; ClearTypedWait(key.Context.Ordinal);
+        return new(PortableAggregateDeliveryStatus.Received, result);
+    }
+
+    private void CaptureAggregateChannels(PortableProtectedSequence<string> rows)
+    {
+        foreach (var pair in _aggregateResolution.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder)
+                     .ThenBy(p => p.Key.Contract, StringComparer.Ordinal))
+            rows.Add(JsonSerializer.Serialize(new { AggregateReceiver = pair.Key.Context, pair.Key.Binder,
+                pair.Key.Contract, Medium = _mediumOrdinals[pair.Value.Medium], Rights = (int)pair.Value.Rights }), false);
+        foreach (var pair in _aggregateChannels)
+            rows.Add(JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination,
+                AggregateContract = pair.Value.Contract, pair.Value.From, pair.Value.To,
+                Medium = _mediumOrdinals[pair.Value.Medium], pair.Value.AllowCreated,
+                Locations = pair.Value.Locations.Select(l => l.Ordinal).OrderBy(l => l).ToArray(),
+                Designations = pair.Value.Select(m => new { Location = m.Identity.Location.Ordinal,
+                    Sender = m.Send.Context.Ordinal, m.Send.Sequence }).ToArray() }), false);
+    }
+}
