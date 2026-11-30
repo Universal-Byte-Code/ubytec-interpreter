@@ -3,7 +3,7 @@
   "registryVersion": 1,
   "authority": "Universal-Byte-Code",
   "namespace": "typed-designation",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "binding": "relocatable",
   "groups": [
     {
@@ -41,6 +41,14 @@
         {
           "mnemonic": "POWER",
           "opcode": 7
+        },
+        {
+          "mnemonic": "PACK",
+          "opcode": 8
+        },
+        {
+          "mnemonic": "PROJECT",
+          "opcode": 9
         }
       ]
     }

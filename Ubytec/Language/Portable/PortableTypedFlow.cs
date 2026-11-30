@@ -10,11 +10,12 @@ namespace Ubytec.Language.Portable;
 internal enum PortableTypedOperation
 {
     Nop, Push, Designate, Evaluate, Store, StoreResult, Initialize, Stack, Scalar,
-    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, SharedDesignate, SendDesignation, ReceiveDesignation, RetireDesignation, CreateDesignation
+    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, SharedDesignate, SendDesignation, ReceiveDesignation, RetireDesignation, CreateDesignation, Pack, Project
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
     int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null,
-    RuntimeBlockContract? Block = null, int? CompleteBlock = null, PrimitiveType PipeType = PrimitiveType.UInt64);
+    RuntimeBlockContract? Block = null, int? CompleteBlock = null, PrimitiveType PipeType = PrimitiveType.UInt64,
+    PortableAggregateContract? AggregateContract = null);
 
 internal sealed record PortableTypedFunction(
     IReadOnlyList<PortableEntityTypeEntry> Bindings, int ArgumentCount,
@@ -50,9 +51,8 @@ internal static class PortableTypedFlow
             while (layer?.Domain is EntityDomain.Contextual) layer = layer.Inner;
             return layer is { Domain: EntityDomain.CommonMedium, Inner: null };
         }
-        if (function.Result.IsAggregate || function.Bindings.Any(b => b.IsAggregate) ||
-            function.Code.Any(i => i.LiteralType?.IsAggregate == true))
-            throw new InvalidDataException("Aggregate executable contracts require admitted layout and operations.");
+        if (function.Result.IsAggregate || function.Bindings.Any(b => b.IsAggregate))
+            throw new InvalidDataException("Aggregate bindings and callable signatures are not admitted yet.");
         if (function.Result.HasCommonDomains ||
             function.Bindings.Take(function.ArgumentCount).Any(b => b.HasCommonDomains) ||
             function.Bindings.Any(b => !AdmittedMedium(b)))
@@ -69,7 +69,9 @@ internal static class PortableTypedFlow
             var ins = function.Code[pc];
             if (!Enum.IsDefined(typeof(PortableTypedOperation), ins.Operation) ||
                 (ins.Operation is PortableTypedOperation.Push or PortableTypedOperation.SharedDesignate or
-                    PortableTypedOperation.SendDesignation or PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.RetireDesignation or PortableTypedOperation.CreateDesignation) != (ins.LiteralType is not null) ||
+                    PortableTypedOperation.SendDesignation or PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.RetireDesignation or PortableTypedOperation.CreateDesignation or PortableTypedOperation.Pack or PortableTypedOperation.Project) != (ins.LiteralType is not null) ||
+                (ins.Operation is PortableTypedOperation.Pack or PortableTypedOperation.Project) != (ins.AggregateContract is not null) ||
+                ins.LiteralType?.IsAggregate == true && ins.AggregateContract is null ||
                 ins.Operation != PortableTypedOperation.Push && ins.LiteralBits != 0 ||
                 (ins.Operation == PortableTypedOperation.Select) != (ins.Selection is not null) ||
                 (ins.Operation == PortableTypedOperation.EnterBlock) != (ins.Block is not null) ||
@@ -84,10 +86,18 @@ internal static class PortableTypedFlow
                     PortableTypedOperation.SharedRead or PortableTypedOperation.SharedWrite or
                     PortableTypedOperation.SharedAdd or PortableTypedOperation.SharedCompareExchange or
                     PortableTypedOperation.SharedDesignate or PortableTypedOperation.SendDesignation or
-                    PortableTypedOperation.ReceiveDesignation) && ins.Argument != 0)
+                    PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.Project) && ins.Argument != 0)
                 throw new InvalidDataException("Noncanonical typed instruction.");
             switch (ins.Operation)
             {
+                case PortableTypedOperation.Pack:
+                case PortableTypedOperation.Project:
+                    if (ins.LiteralType is not { IsAggregate: true, IsDesignation: false } aggregate ||
+                        ins.AggregateContract!.Fingerprint != aggregate.AggregateFingerprint ||
+                        PortableAggregateContract.DecodeStructural(ins.AggregateContract.EncodeDescriptor()).Fingerprint != aggregate.AggregateFingerprint ||
+                        ins.Operation == PortableTypedOperation.Project && (uint)ins.Argument >= (uint)ins.AggregateContract.CellCount)
+                        throw new InvalidDataException("Invalid aggregate operation contract.");
+                    break;
                 case PortableTypedOperation.Push:
                     if (!ins.LiteralType!.IsScalarCell)
                         throw new InvalidDataException("Only ordinary scalar literals are admitted.");
@@ -207,6 +217,15 @@ internal static class PortableTypedFlow
             switch (ins.Operation)
             {
                 case PortableTypedOperation.Nop: break;
+                case PortableTypedOperation.Pack:
+                    for (int i = ins.AggregateContract!.CellCount - 1; i >= 0; i--)
+                        RuntimeOperandTypes.RequireAssignable(EntityType.Of(ins.AggregateContract.LeafType(i)), Pop());
+                    stack.Add(ins.LiteralType!.ToEntityType());
+                    break;
+                case PortableTypedOperation.Project:
+                    RuntimeOperandTypes.RequireAssignable(ins.LiteralType!.ToEntityType(), Pop());
+                    stack.Add(EntityType.Of(ins.AggregateContract!.LeafType(ins.Argument)));
+                    break;
                 case PortableTypedOperation.CreateDesignation:
                     RuntimeOperandTypes.RequireAssignable(EntityType.Of(ins.LiteralType!.Primitive), Pop());
                     stack.Add(ins.LiteralType!.ToEntityType());

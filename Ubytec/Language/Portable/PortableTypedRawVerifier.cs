@@ -44,7 +44,7 @@ internal static class PortableTypedRawVerifier
         ReadOnlySpan<byte> previousType = default;
         for (int i = 0; i < typeCount; i++)
         {
-            int length = scan.Count(6 + 128 * 17, 1);
+            int length = scan.Count(PortableEntityTypeEntry.MaxEncodedSize, 1);
             var encoded = scan.Take(length);
             var type = TypeEntry(encoded);
             if (i > 0 && previousType.SequenceCompareTo(encoded) >= 0)
@@ -54,6 +54,8 @@ internal static class PortableTypedRawVerifier
             depths[i] = (byte)type.Depth;
             Charge(ref cellsLeft, type.Depth + 1);
         }
+        if (primitives.Contains((byte)PrimitiveType.CustomType))
+            PortableAggregateContractTable.VerifyRaw(scan.Take(scan.Count(PortableAggregateContractTable.MaxBytes, 1)));
         for (int f = 0; f < functions; f++)
         {
             int args = scan.I32();
@@ -62,8 +64,10 @@ internal static class PortableTypedRawVerifier
                 throw Invalid("Invalid typed argument count.");
             Charge(ref cellsLeft, bindings + 1);
             var result = TypeReference(ref scan, primitives, depths, used, true, ref cellsLeft);
-            if (f == entry && result.Depth != 0) throw Invalid("Invalid typed entry result.");
-            for (int b = 0; b < bindings; b++) _ = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
+            if (result.Primitive == PrimitiveType.CustomType || f == entry && result.Depth != 0) throw Invalid("Invalid typed entry result.");
+            for (int b = 0; b < bindings; b++)
+                if (TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft).Primitive == PrimitiveType.CustomType)
+                    throw Invalid("Aggregate binding type not admitted.");
             int length = scan.Count(codeLeft, 1);
             if (length == 0) throw Invalid("Empty typed function.");
             codeLeft -= length;
@@ -75,9 +79,15 @@ internal static class PortableTypedRawVerifier
                     case Op.Nop: case Op.Evaluate: case Op.Store: case Op.StoreResult: case Op.IdentityEqual: case Op.IdentityNotEqual:
                     case Op.Return: case Op.Trap: case Op.Power:
                         break;
+                    case Op.Pack: case Op.Project:
+                        var aggregate = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
+                        if (aggregate.Primitive != PrimitiveType.CustomType || aggregate.Depth != 0)
+                            throw Invalid("Invalid aggregate operation type.");
+                        if (operation == Op.Project) Index(scan.I32(), PortableAggregateContract.MaxLeaves);
+                        break;
                     case Op.Push:
                         var type = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
-                        if (type.Depth != 0) throw Invalid("Invalid typed literal type.");
+                        if (type.Depth != 0 || type.Primitive == PrimitiveType.CustomType) throw Invalid("Invalid typed literal type.");
                         _ = scan.Take(8);
                         break;
                     case Op.Designate:
@@ -277,7 +287,7 @@ internal static class PortableTypedRawVerifier
     private static (PrimitiveType Primitive, int Depth) TypeEntry(ReadOnlySpan<byte> t)
     {
         int depth = 0;
-        while (!t.IsEmpty && t[0] != 0)
+        while (!t.IsEmpty && t[0] is not (0 or 3))
         {
             if (++depth > 128) throw Invalid("Portable designation depth limit.");
             byte tag = t[0];
@@ -289,6 +299,7 @@ internal static class PortableTypedRawVerifier
             if (!nonzero) throw Invalid("Empty common-medium binder.");
             t = t[16..];
         }
+        if (t.Length == 33 && t[0] == 3) return (PrimitiveType.CustomType, depth);
         if (t.Length != 6 || t[0] != 0)
             throw Invalid("Invalid terminal typed entity entry.");
         var primitive = (PrimitiveType)t[1];

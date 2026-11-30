@@ -143,6 +143,54 @@ internal sealed class PortableAggregateContract
         return new(root, wire.ToArray());
     }
 
+    // First executable aggregate profile: structurally self-describing fixed
+    // scalar arrays. Nominal descriptors require a separate trusted catalog.
+    internal static PortableAggregateContract DecodeStructural(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length != 16 || BinaryPrimitives.ReadInt32LittleEndian(bytes) != 1 ||
+            BinaryPrimitives.ReadInt32LittleEndian(bytes[8..]) != 0)
+            throw Invalid("Executable aggregate descriptor requires a fixed scalar array.");
+        int count = BinaryPrimitives.ReadInt32LittleEndian(bytes[4..]);
+        int raw = BinaryPrimitives.ReadInt32LittleEndian(bytes[12..]);
+        if (count is < 1 or > MaxLeaves || raw is < 0 or > 255 ||
+            !PortableCallableTable.IsScalarSignatureType((PrimitiveType)raw, 0, 1, false))
+            throw Invalid("Invalid executable aggregate array descriptor.");
+        var result = Bind(StaticStorageLayout.ArrayOf(StaticStorageLayout.Scalar(new((PrimitiveType)raw), 1), (ulong)count),
+            new NominalTypeCatalog([]), new Dictionary<Guid, NominalTypeUse>());
+        if (!bytes.SequenceEqual(result.descriptor)) throw Invalid("Noncanonical aggregate array descriptor.");
+        return result;
+    }
+
+    internal PrimitiveType LeafType(int index)
+    {
+        if ((uint)index >= (uint)CellCount) throw Invalid("Aggregate leaf index out of range.");
+        Node node = root;
+        while (node.Scalar is null)
+        {
+            if (node.Element is { } element)
+            {
+                index %= element.Leaves;
+                node = element;
+            }
+            else
+            {
+                foreach (var field in node.Fields!)
+                {
+                    if (index < field.Type.Leaves) { node = field.Type; break; }
+                    index -= field.Type.Leaves;
+                }
+            }
+        }
+        return node.Scalar.Value;
+    }
+
+    internal RuntimeCellValue ReadLeaf(ReadOnlySpan<byte> bytes, int index)
+    {
+        Validate(bytes);
+        var primitive = LeafType(index);
+        return new(primitive, BinaryPrimitives.ReadInt64LittleEndian(bytes[(index * 8)..]));
+    }
+
     internal (int Offset, PrimitiveType Primitive) Locate(IReadOnlyList<Step> path)
     {
         if (path.Count is < 1 or > MaxDepth) throw Invalid("Invalid aggregate projection extent.");

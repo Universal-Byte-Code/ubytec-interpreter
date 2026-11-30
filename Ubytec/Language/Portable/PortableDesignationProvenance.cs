@@ -249,6 +249,13 @@ internal static class PortableDesignationProvenance
             {
                 case PortableTypedOperation.Nop:
                 case PortableTypedOperation.EnterBlock: break;
+                case PortableTypedOperation.Pack:
+                    for (int i = 0; i < ins.AggregateContract!.CellCount; i++)
+                        if (!Pop().IsValue) throw new InvalidDataException("Pack requires ordinary scalar content.");
+                    stack.Add(OriginSet.Value); break;
+                case PortableTypedOperation.Project:
+                    if (!Pop().IsValue) throw new InvalidDataException("Projection requires ordinary aggregate content.");
+                    stack.Add(OriginSet.Value); break;
                 case PortableTypedOperation.CreateDesignation:
                     if (!Pop().IsValue) throw new InvalidDataException("Creation requires ordinary initial content.");
                     stack.Add(new OriginSet(new(Kind.Medium, 0))); break;

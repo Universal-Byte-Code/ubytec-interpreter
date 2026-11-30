@@ -27,6 +27,7 @@ internal abstract record EntityOperand<TIdentity, TValue>
     internal sealed record MediumDesignation(Ubytec.Language.Portable.PortableMediumDesignation Identity)
         : EntityOperand<TIdentity, TValue>;
     internal sealed record Value(TValue Content) : EntityOperand<TIdentity, TValue>;
+    internal sealed record AggregateValue(Ubytec.Language.Portable.PortableAggregateValue Content) : EntityOperand<TIdentity, TValue>;
     internal EntityOperandKind Kind => this is Designation or MediumDesignation
         ? EntityOperandKind.Designation : EntityOperandKind.Value;
 }

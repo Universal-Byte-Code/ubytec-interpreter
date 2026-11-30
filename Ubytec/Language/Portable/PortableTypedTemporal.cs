@@ -458,6 +458,21 @@ internal static class PortableTypedTemporal
                             if (!RuntimeCellOperand.TryEnterBlock(stack, ins.Block!))
                                 throw new InvalidDataException("Checked BLOCK input conversion failed.");
                             break;
+                        case PortableTypedOperation.Pack:
+                        {
+                            var cells = new RuntimeCellValue[ins.AggregateContract!.CellCount];
+                            for (int i = cells.Length - 1; i >= 0; i--) cells[i] = RuntimeCellOperand.Scalar(Pop());
+                            stack.Add(new Operand.AggregateValue(new(ins.AggregateContract, cells)));
+                            break;
+                        }
+                        case PortableTypedOperation.Project:
+                        {
+                            if (Pop() is not Operand.AggregateValue aggregate ||
+                                aggregate.Content.Fingerprint != ins.AggregateContract!.Fingerprint)
+                                throw new InvalidDataException("Aggregate projection operand mismatch.");
+                            stack.Add(new Operand.Value(aggregate.Content.Read(ins.Argument)));
+                            break;
+                        }
                         case PortableTypedOperation.Push:
                             stack.Add(RuntimeCellOperand.Typed(ins.LiteralType!.Primitive, ins.LiteralBits)); break;
                         case PortableTypedOperation.Designate:

@@ -15,7 +15,7 @@ internal sealed record PortableTypedBinaryPlan(int Entry, IReadOnlyList<Portable
 
 internal static class PortableTypedBinary
 {
-    internal const uint Version = 19;
+    internal const uint Version = 20;
     internal const int NoEntry = -1;
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private const int Max = PortableTypedFlow.MaxInstructions;
@@ -87,6 +87,17 @@ internal static class PortableTypedBinary
             writer.Write(item.Bytes);
             Check();
         }
+        if (entries.Any(e => e.Type.IsAggregate))
+        {
+            var contracts = new PortableAggregateContractTable(plan.Functions.SelectMany(f => f.Code)
+                .Where(i => i.AggregateContract is not null).Select(i => i.AggregateContract!)
+                .DistinctBy(c => c.Fingerprint));
+            contracts.RequireExactReferences(entries.Select(e => e.Type));
+            byte[] table = contracts.Encode();
+            writer.Write(table.Length);
+            writer.Write(table);
+            Check();
+        }
         foreach (var f in plan.Functions)
         {
             writer.Write(f.ArgumentCount);
@@ -99,6 +110,10 @@ internal static class PortableTypedBinary
                 writer.Write(PortableTypedOpcodeCatalog.Identity(ins.Operation, ins.Opcode).Encode());
                 switch (ins.Operation)
                 {
+                    case Op.Pack:
+                        Type(ins.LiteralType!); break;
+                    case Op.Project:
+                        Type(ins.LiteralType!); writer.Write(ins.Argument); break;
                     case Op.Push:
                         Type(ins.LiteralType!); writer.Write(ins.LiteralBits); break;
                     case Op.CreateDesignation: case Op.RetireDesignation:
@@ -259,6 +274,9 @@ internal static class PortableTypedBinary
         if (count == 0) throw new InvalidDataException("Empty typed executable.");
         var table = new PortableEntityTypeEntry[read.Count(PortableTypedRawVerifier.MaxTypes, 4 + PortableEntityTypeEntry.MinEncodedSize)];
         for (int i = 0; i < table.Length; i++) table[i] = read.Type();
+        var contracts = table.Any(t => t.IsAggregate)
+            ? PortableAggregateContractTable.DecodeStructural(read.AggregateTable()) : null;
+        contracts?.RequireExactReferences(table);
         var usedTypes = new bool[table.Length];
         var functions = new PortableTypedFunction[count];
         int remainingCode = Max, remainingPaths = PortableTypedFlow.MaxEvidenceCells;
@@ -276,6 +294,13 @@ internal static class PortableTypedBinary
             for (int pc = 0; pc < length; pc++)
             {
                 var (op, opcode) = PortableTypedOpcodeCatalog.Resolve(read.Identity());
+                if (op is Op.Pack or Op.Project)
+                {
+                    var type = read.TypeIndex(table, usedTypes);
+                    code[pc] = new(op, op == Op.Project ? read.I32() : 0, LiteralType: type,
+                        AggregateContract: (contracts ?? throw new InvalidDataException("Missing aggregate table.")).Resolve(type));
+                    continue;
+                }
                 code[pc] = op switch
                 {
                     Op.Push => new(op, LiteralType: read.TypeIndex(table, usedTypes), LiteralBits: read.U64()),
@@ -453,6 +478,7 @@ internal static class PortableTypedBinary
             remaining = remaining[count..];
             return value;
         }
+        internal ReadOnlySpan<byte> AggregateTable() => Take(Count(PortableAggregateContractTable.MaxBytes, 1));
         internal byte Byte() => Take(1)[0];
         internal Guid Binder()
         {
