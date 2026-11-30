@@ -10,10 +10,10 @@ namespace Ubytec.Language.Portable;
 internal enum PortableTypedOperation
 {
     Nop, Push, Designate, Evaluate, Store, StoreResult, Initialize, Stack, Scalar,
-    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap
+    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
-    int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0);
+    int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null);
 
 internal sealed record PortableTypedFunction(
     IReadOnlyList<PortableEntityTypeEntry> Bindings, int ArgumentCount,
@@ -51,6 +51,7 @@ internal static class PortableTypedFlow
             if (!Enum.IsDefined(typeof(PortableTypedOperation), ins.Operation) ||
                 (ins.Operation == PortableTypedOperation.Push) != (ins.LiteralType is not null) ||
                 ins.Operation != PortableTypedOperation.Push && ins.LiteralBits != 0 ||
+                (ins.Operation == PortableTypedOperation.Select) != (ins.Selection is not null) ||
                 ins.Operation is not (PortableTypedOperation.Stack or PortableTypedOperation.Scalar) && ins.Opcode != 0 ||
                 ins.Operation is not (PortableTypedOperation.Designate or PortableTypedOperation.Initialize or
                     PortableTypedOperation.Stack or PortableTypedOperation.Call or
@@ -76,6 +77,11 @@ internal static class PortableTypedFlow
                 case PortableTypedOperation.Jump:
                     if ((uint)ins.Argument >= (uint)function.Code.Count)
                         throw new InvalidDataException("Invalid typed control target.");
+                    break;
+                case PortableTypedOperation.Select:
+                    if (ins.Selection!.Cases.Count > MaxInstructions ||
+                        ins.Selection.Targets.Any(t => (uint)t >= (uint)function.Code.Count))
+                        throw new InvalidDataException("Invalid typed selection target.");
                     break;
                 case PortableTypedOperation.Stack:
                     if (!CoreInstruction.IsStack(ins.Opcode) || ins.Argument < 0 ||
@@ -145,6 +151,18 @@ internal static class PortableTypedFlow
                     break;
                 case PortableTypedOperation.Scalar:
                     RuntimeOperandTypes.ApplyScalar(stack, ins.Opcode); break;
+                case PortableTypedOperation.Power:
+                {
+                    var right = Pop();
+                    var left = Pop();
+                    // Same ordinary integer compatibility as multiplication.
+                    stack.Add(EntityType.Of(RuntimeOperandTypes.ScalarResult(0x22, left, right)));
+                    break;
+                }
+                case PortableTypedOperation.Select:
+                    RuntimeOperandTypes.RequirePredicate(Pop());
+                    foreach (int target in ins.Selection!.Targets) Reach(target, stack);
+                    continue;
                 case PortableTypedOperation.IdentityEqual:
                 case PortableTypedOperation.IdentityNotEqual:
                     if (Pop() is not EntityType.Designation || Pop() is not EntityType.Designation)

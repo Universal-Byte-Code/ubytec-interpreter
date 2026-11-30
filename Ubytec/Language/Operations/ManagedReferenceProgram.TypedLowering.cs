@@ -30,6 +30,8 @@ internal sealed partial class ManagedReferenceProgram
         var starts = new int[plan.Body.Length + 1];
         var regions = new Dictionary<int, int> { [-1] = -1 };
         var fixups = new List<(int Site, int SourceTarget)>();
+        var selections = new List<(int Site, RuntimeSelection Source)>();
+        RuntimeSelection? pendingSelection = null;
         int pc = 0;
         IReadOnlyList<int> path = new[] { -1 };
 
@@ -123,6 +125,8 @@ internal sealed partial class ManagedReferenceProgram
                     else Emit(Op.Scalar, opcode: ScalarExpressions.BinaryOpcode(node.Operator, () => false));
                     break;
                 }
+                case "^":
+                    Expression(node.Operands[0]); Expression(node.Operands[1]); Emit(Op.Power); break;
                 case "+" or "-" or "*" or "/" or "%" or "&" or "<<" or "<<<" or ">>" or ">>>" or
                     "<" or "<=" or ">" or ">=":
                     Expression(node.Operands[0]); Expression(node.Operands[1]);
@@ -140,9 +144,16 @@ internal sealed partial class ManagedReferenceProgram
             foreach (int region in sourcePath)
                 if (!regions.ContainsKey(region)) regions.Add(region, code.Count);
             path = sourcePath.Select(region => regions[region]).ToArray();
+            // A SWITCH selects from inside its canonical outer region.
+            // This avoids jumping directly across two unadmitted scope levels.
+            if (pendingSelection is { } table)
+            {
+                selections.Add((Emit(Op.Select), table));
+                pendingSelection = null;
+            }
             var site = plan.Runtime.Instructions[pc];
-            if (site.EnterContract is not null || site.ExitContract is not null || site.Selection is not null)
-                throw Invalid("Typed lowering does not yet admit BLOCK or SWITCH contracts.");
+            if (site.EnterContract is not null || site.ExitContract is not null)
+                throw Invalid("Typed lowering does not yet admit BLOCK contracts.");
             var core = site.Operation!.Value;
             var expression = site.Payload.Expression;
             if (plan.Body[pc] is FunctionOperations.CALL call)
@@ -178,6 +189,11 @@ internal sealed partial class ManagedReferenceProgram
                 case CoreInstructionKind.BranchFalse:
                     if (expression is not null) Expression(expression);
                     JumpSource(Op.BranchFalse, core.Argument); break;
+                case CoreInstructionKind.Select:
+                    if (expression is not null) Expression(expression);
+                    pendingSelection = site.Selection ?? throw Invalid("Missing SWITCH table.");
+                    Emit(Op.Nop);
+                    break;
                 case CoreInstructionKind.Jump: JumpSource(Op.Jump, core.Argument); break;
                 case CoreInstructionKind.Return:
                     if (expression is not null) Expression(expression);
@@ -192,6 +208,9 @@ internal sealed partial class ManagedReferenceProgram
         // Retain canonical valid targets for unreachable source end edges.
         Emit(plan.Runtime.Result is null ? Op.Return : Op.Trap);
         foreach (var (site, target) in fixups) Patch(site, starts[target]);
+        foreach (var (site, table) in selections)
+            code[site] = code[site] with { Selection = new RuntimeSelection(starts[table.Fallback],
+                Array.AsReadOnly(table.Cases.Select(c => (c.Cell, starts[c.Target])).ToArray())) };
         var owners = Enumerable.Range(0, plan.Bindings.Length)
             .Select(i => regions[plan.Runtime.Lexical.Owner(i)[^1]]).ToArray();
         // Source loops jump to the header outside the body region; ordinary

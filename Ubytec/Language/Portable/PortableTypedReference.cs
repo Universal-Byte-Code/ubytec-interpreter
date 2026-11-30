@@ -29,7 +29,9 @@ internal static class PortableTypedReference
         var snapshot = functions.Select(f => f with
         {
             Bindings = f.Bindings.ToArray(),
-            Code = f.Code.ToArray(),
+            Code = f.Code.Select(ins => ins.Selection is { } table
+                ? ins with { Selection = new RuntimeSelection(table.Fallback, Array.AsReadOnly(table.Cases.ToArray())) }
+                : ins).ToArray(),
             Lexical = f.Lexical is { } layout ? new PortableTypedLexicalLayout(
                 layout.Paths.Select(p => (IReadOnlyList<int>)p.ToArray()).ToArray(),
                 layout.BindingOwners.ToArray(), layout.IterationRegions.ToArray()) : null
@@ -154,6 +156,16 @@ internal static class PortableTypedReference
                                 throw new InvalidDataException("Typed reference scalar trap.");
                             break;
                         }
+                        case PortableTypedOperation.Power:
+                        {
+                            var right = Pop();
+                            var left = Pop();
+                            stack.Add(RuntimeCellOperand.Power(left, right, RuntimeCellOperand.Scalar(left).Type));
+                            break;
+                        }
+                        case PortableTypedOperation.Select:
+                            next = ins.Selection!.Resolve(RuntimeCellOperand.Bits(Pop()));
+                            break;
                         case PortableTypedOperation.IdentityEqual:
                         case PortableTypedOperation.IdentityNotEqual:
                         {

@@ -46,10 +46,50 @@ public sealed class TypedSourceLoweringTests
     }
 
     [Fact]
-    public void UnsupportedExpressionIsNotSilentlyReinterpreted()
+    public void PowerUsesSharedScalarSemantics()
     {
         var program = Compile("return 2 ^ 5");
         Assert.Equal(32L, program.Run().Bits);
+        Assert.Equal(32L, program.RunTyped().Value!.Value.Bits);
+    }
+
+    [Theory]
+    [InlineData(1, 10)]
+    [InlineData(2, 20)]
+    [InlineData(3, 30)]
+    public void SwitchPreservesFirstMatchAndDefault(int selector, long expected)
+    {
+        var program = Compile("push " + selector + "\nswitch\nbranch 1\npush 10\nend\n" +
+            "branch 2\npush 20\nend\nbranch 2\npush 99\nend\ndefault\npush 30\nend\nreturn");
+        Assert.Equal(expected, program.Run().Bits);
+        Assert.Equal(expected, program.RunTyped().Value!.Value.Bits);
+    }
+
+    [Fact]
+    public void SwitchEvaluatesMutationOnceAndRetiresBranch()
+    {
+        var program = Compile("""
+            t_int64 x 0
+            switch (++x)
+                branch 1
+                    t_int64 localValue 42
+                    break
+                end
+                default
+                    trap
+            end
+            return @x
+            """);
+        Assert.Equal(1L, program.RunTyped().Value!.Value.Bits);
+        var fallback = Compile("push 42\npush 9\nswitch\nbranch 1\nnop\nend\nend\nreturn");
+        Assert.Equal(42L, fallback.RunTyped().Value!.Value.Bits);
+    }
+
+    [Fact]
+    public void UnsupportedBlockContractIsNotSilentlyDropped()
+    {
+        var program = Compile("push 42\nblock (t_int64) -> t_int64\nend\nreturn");
+        Assert.Equal(42L, program.Run().Bits);
         Assert.Throws<SyntaxException>(() => program.LowerTyped());
     }
 }

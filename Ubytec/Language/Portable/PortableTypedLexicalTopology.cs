@@ -78,7 +78,9 @@ internal sealed class PortableTypedLexicalTopology
             var ins = function.Code[pc];
             if (ins.Operation is PortableTypedOperation.BranchFalse or PortableTypedOperation.Jump)
                 _ = RetainedDepth(pc, ins.Argument);
-            if (ins.Operation is not (PortableTypedOperation.Jump or PortableTypedOperation.Return or PortableTypedOperation.Trap) &&
+            if (ins.Operation == PortableTypedOperation.Select)
+                foreach (int target in ins.Selection!.Targets) _ = RetainedDepth(pc, target);
+            if (ins.Operation is not (PortableTypedOperation.Jump or PortableTypedOperation.Return or PortableTypedOperation.Trap or PortableTypedOperation.Select) &&
                 pc + 1 < paths.Length)
                 _ = RetainedDepth(pc, pc + 1);
             if (ins.Operation is PortableTypedOperation.Designate or PortableTypedOperation.Initialize &&

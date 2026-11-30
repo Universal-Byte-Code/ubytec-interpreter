@@ -268,6 +268,12 @@ internal static class PortableDesignationProvenance
                     _ = Pop();
                     if (!RuntimeCellOperand.IsUnary(ins.Opcode)) _ = Pop();
                     stack.Add(OriginSet.Value); break;
+                case PortableTypedOperation.Power:
+                    _ = Pop(); _ = Pop(); stack.Add(OriginSet.Value); break;
+                case PortableTypedOperation.Select:
+                    _ = Pop();
+                    foreach (int target in ins.Selection!.Targets) Reach(target, stack, cells, pc);
+                    continue;
                 case PortableTypedOperation.IdentityEqual:
                 case PortableTypedOperation.IdentityNotEqual:
                     _ = Pop(); _ = Pop(); stack.Add(OriginSet.Value); break;
