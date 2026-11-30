@@ -73,6 +73,32 @@ public sealed class PortableTypedModuleLinkTests
     }
 
     [Fact]
+    public void ResidentCallsKeepLocalOperandsAndResolveThroughExplicitSlots()
+    {
+        var c = Consumer(PortableLoanAccess.Read | PortableLoanAccess.Write);
+        // Provider's local helper has index 0, while its global analysis
+        // index is 2. The imported function has local index 1, global 3.
+        var provider = new PortableLinkInput("provider", Image(new(PortableTypedBinary.NoEntry,
+            [new([I(1)], 1, I(1), [new(Op.Designate, 0), new(Op.Evaluate), Push(73),
+                 new(Op.Store), new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]),
+             new([I(1)], 1, I(1), [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Call, 0), new(Op.Return)])],
+            [], [new("change", 1)])));
+        var link = PortableTypedModuleLinker.Link([provider, c], "consumer");
+        Assert.Equal(new PortableTypedLocalFunction(0, 0), link.Entry);
+        Assert.Equal(new PortableTypedLocalFunction(1, 1), link.Modules[0].Imports[1]);
+        Assert.Equal(1, link.Modules[0].Functions[0].Code.Single(i => i.Operation == Op.Call).Argument);
+        Assert.Equal(0, link.Modules[1].Functions[1].Code.Single(i => i.Operation == Op.Call).Argument);
+        Assert.Equal(3, link.Plan.Functions[0].Code.Single(i => i.Operation == Op.Call).Argument);
+        Assert.Equal(2, link.Plan.Functions[3].Code.Single(i => i.Operation == Op.Call).Argument);
+        var execution = PortableTypedReference.RunModules([provider, c], "consumer");
+        Assert.Equal(73L, execution.Value!.Value.Bits);
+        Assert.Equal(new uint[] { 0, 1, 0 }, execution.Activations
+            .Where(a => a.Kind == PortableLifecycleKind.Enter).Select(a => a.FunctionIndex));
+        Assert.Equal(new ulong[] { 1, 2, 2 }, execution.Activations
+            .Where(a => a.Kind == PortableLifecycleKind.Enter).Select(a => a.Instance.Ordinal));
+    }
+
+    [Fact]
     public void IndependentResidenceExecutionStillRequiresContractAdmission()
     {
         Assert.Throws<InvalidDataException>(() => PortableTypedReference.RunModules(

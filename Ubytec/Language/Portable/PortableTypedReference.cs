@@ -32,11 +32,11 @@ internal static class PortableTypedReference
         string entryModule, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096)
     {
         var linked = PortableTypedModuleLinker.Link(modules, entryModule);
-        return RunCore(linked.Plan.Functions, linked.Plan.Entry, fuel, maxDepth, maxStack, linked.Maps);
+        return RunCore(linked.Plan.Functions, linked.Plan.Entry, fuel, maxDepth, maxStack, linked);
     }
 
     private static PortableTypedExecutionResult RunCore(IReadOnlyList<PortableTypedFunction> functions,
-        int entry, int fuel, int maxDepth, int maxStack, IReadOnlyList<PortableTypedFunctionMap>? maps)
+        int entry, int fuel, int maxDepth, int maxStack, PortableTypedLinkResult? linked)
     {
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             (uint)entry >= (uint)functions.Count || functions.Count > PortableTypedFlow.MaxInstructions ||
@@ -63,34 +63,78 @@ internal static class PortableTypedReference
         var summaries = PortableDesignationProvenance.InferModule(snapshot, maxStack);
         if (snapshot[entry].ArgumentCount != 0 || snapshot[entry].Result.IsDesignation)
             throw new InvalidDataException("Typed reference root must accept no arguments and return no designation.");
-        var topology = snapshot.Select(f => new PortableTypedLexicalTopology(f)).ToArray();
         var identity = new PortableRuntimeIdentity();
-        // Each independently admitted module has its own loaded instance
-        // and local function namespace. Global indices are analysis/dispatch
-        // indices only; they never become dynamic activation identities.
-        var locations = new (PortableLoadedInstanceId Instance, uint Function)[snapshot.Length];
+        // The closed projection establishes types, provenance and effects.
+        // Resident functions retain their original local CALL operands.
+        var modules = linked?.Modules ?? [new PortableTypedBoundModule(
+            new("", "", Array.AsReadOnly(Enumerable.Range(0, snapshot.Length).ToArray())),
+            Array.AsReadOnly(snapshot),
+            new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
+                new Dictionary<int, PortableTypedLocalFunction>()))];
+        var root = linked?.Entry ?? new PortableTypedLocalFunction(0, entry);
         var residences = new List<PortableTypedResidence>();
         var covered = new bool[snapshot.Length];
-        var partitions = maps ?? [new PortableTypedFunctionMap("", "",
-            Array.AsReadOnly(Enumerable.Range(0, snapshot.Length).ToArray()))];
-        foreach (var map in partitions)
+        var topologies = new PortableTypedLexicalTopology[modules.Count][];
+        PortableTypedLocalFunction Resolve(int module, int operand)
         {
-            if (map.Functions.Count == 0)
-                throw new InvalidDataException("Empty typed residence.");
-            foreach (int index in map.Functions)
+            var resident = modules[module];
+            if ((uint)operand >= (uint)resident.Functions.Count)
+                throw new InvalidDataException("Invalid resident call operand.");
+            return resident.Imports.TryGetValue(operand, out var target)
+                ? target : new(module, operand);
+        }
+        int AnalysisIndex(PortableTypedLocalFunction target)
+        {
+            if ((uint)target.Module >= (uint)modules.Count ||
+                (uint)target.Function >= (uint)modules[target.Module].Functions.Count ||
+                modules[target.Module].Imports.ContainsKey(target.Function))
+                throw new InvalidDataException("Invalid resident invocation target.");
+            return modules[target.Module].Map.Functions[target.Function];
+        }
+        // Verify exact correspondence between resident instructions and the
+        // closed analysis graph, including every relocated CALL operand.
+        // Non-call bodies are shared immutable records from the decoder.
+        for (int m = 0; m < modules.Count; m++)
+        {
+            var resident = modules[m];
+            var map = resident.Map;
+            if (map.Functions.Count == 0 || map.Functions.Count != resident.Functions.Count)
+                throw new InvalidDataException("Invalid typed residence extent.");
+            for (int f = 0; f < map.Functions.Count; f++)
             {
+                int index = map.Functions[f];
                 if ((uint)index >= (uint)snapshot.Length || covered[index])
                     throw new InvalidDataException("Invalid typed residence partition.");
                 covered[index] = true;
+                var local = resident.Functions[f];
+                var projected = linked is null ? snapshot[index] : functions[index];
+                if (local.Code.Count != projected.Code.Count ||
+                    local.ArgumentCount != projected.ArgumentCount ||
+                    local.Result != projected.Result ||
+                    !local.Bindings.SequenceEqual(projected.Bindings) ||
+                    !Equals(local.Lexical, projected.Lexical))
+                    throw new InvalidDataException("Resident declaration differs from analysis projection.");
+                for (int pc = 0; pc < local.Code.Count; pc++)
+                {
+                    var ins = local.Code[pc];
+                    var expected = ins.Operation == PortableTypedOperation.Call
+                        ? ins with { Argument = AnalysisIndex(Resolve(m, ins.Argument)) } : ins;
+                    if (expected != projected.Code[pc])
+                        throw new InvalidDataException("Resident instruction differs from analysis projection.");
+                }
             }
-            var instance = identity.RegisterManagedSource(
-                map.Functions.Select(i => checked((uint)snapshot[i].Bindings.Count)).ToArray(),
-                map.Functions.Select(i => snapshot[i].Code.Count).ToArray());
-            residences.Add(new(map.Module, map.SourceDigest, instance));
-            for (int local = 0; local < map.Functions.Count; local++)
-                locations[map.Functions[local]] = (instance, checked((uint)local));
         }
-        if (covered.Any(x => !x)) throw new InvalidDataException("Incomplete typed residence partition.");
+        if (covered.Any(x => !x) || AnalysisIndex(root) != entry)
+            throw new InvalidDataException("Incomplete typed residence partition.");
+        for (int m = 0; m < modules.Count; m++)
+        {
+            var resident = modules[m];
+            var instance = identity.RegisterManagedSource(
+                resident.Functions.Select(f => checked((uint)f.Bindings.Count)).ToArray(),
+                resident.Functions.Select(f => f.Code.Count).ToArray());
+            residences.Add(new(resident.Map.Module, resident.Map.SourceDigest, instance));
+            topologies[m] = resident.Functions.Select(f => new PortableTypedLexicalTopology(f)).ToArray();
+        }
         var context = identity.CreateContext();
         var live = new HashSet<Id>();
         var storage = new EntityBindingStorage<Id, RuntimeCellValue>(
@@ -105,14 +149,14 @@ internal static class PortableTypedReference
         Id Target(Operand operand) => operand is Operand.Designation target ? target.Identity :
             throw new InvalidDataException("Typed reference requires designation operand.");
 
-        Operand? Invoke(int index, Operand[] args, RuntimeEntityAuthority? caller, int depth)
+        Operand? Invoke(PortableTypedLocalFunction address, Operand[] args, RuntimeEntityAuthority? caller, int depth)
         {
             if (depth >= maxDepth) throw new InvalidDataException("Typed reference invocation depth exceeded.");
             Charge();
-            var function = snapshot[index];
-            var lexical = topology[index];
-            var location = locations[index];
-            var entered = identity.EnterObserved(context, location.Instance, location.Function);
+            int index = AnalysisIndex(address);
+            var function = modules[address.Module].Functions[address.Function];
+            var lexical = topologies[address.Module][address.Function];
+            var entered = identity.EnterObserved(context, residences[address.Module].Instance, checked((uint)address.Function));
             activations.Add(entered);
             var activation = entered.Activation;
             bool completed = false;
@@ -233,9 +277,10 @@ internal static class PortableTypedReference
                         }
                         case PortableTypedOperation.Call:
                         {
-                            var arguments = new Operand[snapshot[ins.Argument].ArgumentCount];
+                            var destination = Resolve(address.Module, ins.Argument);
+                            var arguments = new Operand[modules[destination.Module].Functions[destination.Function].ArgumentCount];
                             for (int i = arguments.Length - 1; i >= 0; i--) arguments[i] = Pop();
-                            var result = Invoke(ins.Argument, arguments, authority, depth + 1);
+                            var result = Invoke(destination, arguments, authority, depth + 1);
                             if (result is not null) stack.Add(result);
                             break;
                         }
@@ -274,7 +319,7 @@ internal static class PortableTypedReference
 
         try
         {
-            var result = Invoke(entry, [], null, 0);
+            var result = Invoke(root, [], null, 0);
             return new((result as Operand.Value)?.Content, Array.AsReadOnly(scopes.ToArray()))
             {
                 Residences = Array.AsReadOnly(residences.ToArray()),

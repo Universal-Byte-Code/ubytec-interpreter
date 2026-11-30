@@ -12,8 +12,14 @@ internal sealed record PortableTypedImport(int Stub, string Module, string Symbo
 internal sealed record PortableTypedExport(string Symbol, int Function);
 internal sealed record PortableTypedFunctionMap(string Module, string SourceDigest,
     IReadOnlyList<int> Functions);
+internal readonly record struct PortableTypedLocalFunction(int Module, int Function);
+internal sealed record PortableTypedBoundModule(PortableTypedFunctionMap Map,
+    IReadOnlyList<PortableTypedFunction> Functions,
+    IReadOnlyDictionary<int, PortableTypedLocalFunction> Imports);
 internal sealed record PortableTypedLinkResult(PortableTypedBinaryPlan Plan,
-    IReadOnlyList<PortableTypedFunctionMap> Maps);
+    IReadOnlyList<PortableTypedFunctionMap> Maps,
+    IReadOnlyList<PortableTypedBoundModule> Modules,
+    PortableTypedLocalFunction Entry);
 
 internal static class PortableTypedModuleLinker
 {
@@ -63,7 +69,7 @@ internal static class PortableTypedModuleLinker
         // Resolve only explicitly named export slots from host-selected
         // modules. Private function indices cannot be used as imports.
         var bound = new List<BoundImport>();
-        var resolved = new Dictionary<(int Module, int Stub), int>();
+        var resolved = new Dictionary<(int Module, int Stub), PortableTypedLocalFunction>();
         for (int m = 0; m < inputs.Length; m++)
         {
             var input = inputs[m];
@@ -77,7 +83,7 @@ internal static class PortableTypedModuleLinker
                     !stub.Bindings.SequenceEqual(provider.Bindings.Take(provider.ArgumentCount)))
                     throw new InvalidDataException("Typed import signature mismatch.");
                 int destination = maps[target.Module][target.Function];
-                resolved.Add((m, import.Stub), destination);
+                resolved.Add((m, import.Stub), new(target.Module, target.Function));
                 bound.Add(new(m, import.Stub, destination, import.Limit));
             }
             // DecodeModule already verified consumer code against these contracts.
@@ -94,8 +100,8 @@ internal static class PortableTypedModuleLinker
                     Code = Array.AsReadOnly(original.Code.Select(ins =>
                         ins.Operation == Op.Call ? ins with
                         {
-                            Argument = resolved.TryGetValue((module, ins.Argument), out int target)
-                                ? target : maps[module][ins.Argument]
+                            Argument = resolved.TryGetValue((module, ins.Argument), out var target)
+                                ? maps[target.Module][target.Function] : maps[module][ins.Argument]
                         } : ins).ToArray())
                 };
             }
@@ -110,7 +116,13 @@ internal static class PortableTypedModuleLinker
         var result = new PortableTypedBinaryPlan(maps[entry][inputs[entry].Plan.Entry], Array.AsReadOnly(functions));
         var indexMaps = inputs.Select((x, m) => new PortableTypedFunctionMap(x.Name, x.Digest,
             Array.AsReadOnly(maps[m]))).ToArray();
-        return new(result, Array.AsReadOnly(indexMaps));
+        // Preserve decoded original function bodies; only the verification
+        // projection above contains globally rebased CALL operands.
+        var modulesByIndex = inputs.Select((x, m) => new PortableTypedBoundModule(indexMaps[m],
+            x.Plan.Functions, new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
+                x.Imports.ToDictionary(i => i.Stub, i => resolved[(m, i.Stub)])))).ToArray();
+        return new(result, Array.AsReadOnly(indexMaps), Array.AsReadOnly(modulesByIndex),
+            new(entry, inputs[entry].Plan.Entry));
     }
 
     private static Input Read(PortableLinkInput input)
