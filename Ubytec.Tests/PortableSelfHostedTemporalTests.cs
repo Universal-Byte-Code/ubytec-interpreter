@@ -1443,6 +1443,32 @@ public sealed class PortableSelfHostedTemporalTests
                 Address(modes), "1", "4"));
             Assert.Equal(1L, Marshal.ReadInt64(bank));
             Assert.Equal(1L, Marshal.ReadInt64(bank, 4 * 8));
+            nint digest = Allocate(32), receipt = Allocate(8), freshBank = Allocate(32 * 8);
+            Marshal.Copy(System.Security.Cryptography.SHA256.HashData(typed), 0, digest, 32);
+            long Admit(long mask, string bankExtent = "32")
+            {
+                Marshal.WriteInt64(grants, mask);
+                return PolicyInvoke("TemporalTypedAdmitOwned", Address(input), typed.Length.ToString(), Address(digest),
+                    Address(requests), descriptor.Length.ToString(), Address(types), "128", Address(functions), "128",
+                    Address(sites), "1024", Address(authority), "128", Address(trusted), binding.Length.ToString(),
+                    Address(scratch), "352", Address(flow), "270400", Address(origins), (1000000 - effectCells).ToString(),
+                    Address(inferred), effectCells.ToString(), Address(grants), "1", "0", "0", Address(policy), "11",
+                    Address(freshBank), bankExtent, Address(modes), "1", "4", Address(receipt));
+            }
+            Marshal.WriteInt64(freshBank, 123456);
+            Marshal.WriteInt64(receipt, 1);
+            Assert.Equal(0L, Admit(2));
+            Assert.Equal(0L, Marshal.ReadInt64(receipt));
+            Assert.Equal(123456L, Marshal.ReadInt64(freshBank));
+            Assert.Equal(0L, Admit(1, "1"));
+            Assert.Equal(123456L, Marshal.ReadInt64(freshBank));
+            Marshal.WriteByte(input, evalOffset, wrongFlow[evalOffset]);
+            Assert.Equal(0L, Admit(1));
+            Assert.Equal(0L, Marshal.ReadInt64(receipt));
+            Marshal.WriteByte(input, evalOffset, typed[evalOffset]);
+            Assert.Equal(1L, Admit(1));
+            Assert.Equal(1L, Marshal.ReadInt64(receipt));
+            Assert.Equal(1L, Marshal.ReadInt64(freshBank));
             var use = Assert.Single(request.Uses);
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Pc = int.MaxValue }] }));
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Argument = 1 }] }));
