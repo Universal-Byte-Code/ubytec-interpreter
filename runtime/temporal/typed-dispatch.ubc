@@ -201,6 +201,9 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                             height = @height - 2
                             if @op == 257
                                 ++height
+                                if @key < 65536
+                                    bits = TemporalTypedCanonical(@key & 255, @bits)
+                                end
                                 call TemporalTypedOperandSet(@keys, @values, @height, @key, @bits)
                             end
                         else

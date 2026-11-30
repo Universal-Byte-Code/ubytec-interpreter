@@ -1469,14 +1469,21 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Admit(1));
             Assert.Equal(1L, Marshal.ReadInt64(receipt));
             Assert.Equal(1L, Marshal.ReadInt64(freshBank));
-            // Drive the real admitted entry as far as the first CALL.
+            // Drive the real admitted v23 image through its direct CALL
+            // and back to the original activation; no host turn callback.
             nint dispatchFrames = Allocate(13 * 8), dispatchArena = Allocate(28 * 8),
-                dispatchLoans = Allocate(32 * 8), dispatchOperands = Allocate(260 * 8), dispatchOutput = Allocate(16);
-            Assert.Equal(1L, PolicyInvoke("TemporalTypedActivationInit", Address(dispatchFrames), "13", "1", "2"));
-            Assert.Equal(1L, PolicyInvoke("TemporalTypedIndividualInit", Address(dispatchArena), "28", "1", "4"));
-            Assert.Equal(1L, PolicyInvoke("TemporalTypedLoanInit", Address(dispatchLoans), "32", "1", "4"));
-            Assert.Equal(1L, PolicyInvoke("TemporalTypedActivationCall", Address(dispatchFrames), Address(dispatchArena),
-                Address(dispatchLoans), "0", "0", "0", flowPlan.Entry.ToString(), uint.MaxValue.ToString(), "0", "0", "0", "0"));
+                dispatchLoans = Allocate(32 * 8), dispatchOperands = Allocate(260 * 8), dispatchOutput = Allocate(16),
+                dispatchArguments = Allocate(320 * 8), dispatchEdges = Allocate(6 * 8);
+            void ResetDispatch()
+            {
+                Assert.Equal(1L, PolicyInvoke("TemporalTypedActivationInit", Address(dispatchFrames), "13", "1", "2"));
+                Assert.Equal(1L, PolicyInvoke("TemporalTypedIndividualInit", Address(dispatchArena), "28", "1", "4"));
+                Assert.Equal(1L, PolicyInvoke("TemporalTypedLoanInit", Address(dispatchLoans), "32", "1", "4"));
+            }
+            ResetDispatch();
+            Assert.Equal(1L, PolicyInvoke("TemporalTypedStartRoot", Address(receipt), Address(input), Address(types),
+                Address(functions), Address(authority), Address(policy), Address(dispatchFrames), Address(dispatchArena),
+                Address(dispatchLoans), Address(freshBank), Address(dispatchEdges), "6"));
             long Step() => PolicyInvoke("TemporalTypedDispatchRoot", Address(receipt), Address(input), typed.Length.ToString(),
                 Address(types), Address(functions), Address(sites), Address(authority), Address(dispatchFrames),
                 Address(dispatchArena), Address(dispatchLoans), Address(freshBank), Address(dispatchOperands), "260", Address(dispatchOutput));
@@ -1491,6 +1498,36 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.NotEqual(0L, live);
             Assert.Equal(1L, PolicyInvoke("TemporalTypedIndividualRead", Address(dispatchArena), "1", "1", live.ToString(), "11", Address(dispatchOutput)));
             Assert.Equal(12L, Marshal.ReadInt64(dispatchOutput));
+            long Call() => PolicyInvoke("TemporalTypedDispatchCall", Address(receipt), Address(input), typed.Length.ToString(),
+                Address(types), Address(functions), Address(sites), Address(authority), Address(policy), Address(inferred),
+                Address(dispatchFrames), Address(dispatchArena), Address(dispatchLoans), Address(freshBank),
+                Address(dispatchOperands), "260", Address(dispatchArguments), "320", Address(dispatchEdges), "6");
+            Assert.Equal(2L, Call());
+            Assert.Equal(2L, Marshal.ReadInt64(dispatchFrames, 3 * 8));
+            Assert.Equal(pendingPc + 1, Marshal.ReadInt64(dispatchFrames, 7 * 8));
+            status = 1;
+            for (int step = 0; step < 32 && status == 1; step++) status = Step();
+            Assert.Equal(4L, status);
+            Assert.Equal(11L, Marshal.ReadInt64(dispatchOutput));
+            Assert.Equal(12L, Marshal.ReadInt64(dispatchOutput, 8));
+            Assert.Equal(1L, Marshal.ReadInt64(dispatchFrames, 3 * 8));
+            status = 1;
+            for (int step = 0; step < 32 && status == 1; step++) status = Step();
+            Assert.Equal(4L, status);
+            Assert.Equal(1L, Marshal.ReadInt64(dispatchOutput));
+            Assert.Equal(1L, Marshal.ReadInt64(dispatchOutput, 8));
+            Assert.Equal(0L, Marshal.ReadInt64(dispatchFrames, 3 * 8));
+            Assert.Equal(1L, PolicyInvoke("TemporalAuthorityEmpty", Address(freshBank)));
+            // A second independent bank/run exercises the autonomous loop.
+            nint serialBank = Allocate(32 * 8);
+            Assert.Equal(1L, PolicyInvoke("TemporalTypedPolicyInitBank", Address(policy), Address(serialBank), "32", Address(modes), "1", "4"));
+            ResetDispatch();
+            Assert.Equal(1L, PolicyInvoke("TemporalTypedRunRoot", Address(receipt), Address(input), typed.Length.ToString(),
+                Address(types), Address(functions), Address(sites), Address(authority), Address(policy), Address(inferred),
+                Address(dispatchFrames), Address(dispatchArena), Address(dispatchLoans), Address(serialBank),
+                Address(dispatchOperands), "260", Address(dispatchArguments), "320", Address(dispatchEdges), "6", "64", Address(dispatchOutput)));
+            Assert.Equal(1L, Marshal.ReadInt64(dispatchOutput, 8));
+            Assert.Equal(1L, PolicyInvoke("TemporalAuthorityEmpty", Address(serialBank)));
             var use = Assert.Single(request.Uses);
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Pc = int.MaxValue }] }));
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Argument = 1 }] }));
