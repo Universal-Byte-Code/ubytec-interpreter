@@ -9,7 +9,7 @@ namespace Ubytec.Language.Portable;
 /// the contract's canonical cell ordinal, not an address or individual ID.</summary>
 public sealed record PortableAggregateEffectData(ulong Location, string Contract, int? Leaf,
     PrimitiveType? Primitive, ulong BeforeVersion, ulong AfterVersion, ulong? Before, ulong? After,
-    string? InitialContent = null);
+    string? InitialContent = null, string? ContentDigest = null);
 
 internal enum PortableAggregateOperation { Read, Write, Retire }
 
@@ -292,13 +292,13 @@ public sealed partial class PortableTemporalCoordinator
             (rights & required) != required || ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public ||
             replacement is not null && replacement.Fingerprint != target.Contract)
             throw new InvalidDataException("Aggregate content access is not admitted.");
-        byte[] next = replacement is null ? cell.Value : replacement.Bytes.ToArray();
+        byte[] next = replacement is null ? cell.Value : replacement.CommittedStorage;
         cell.Contract.Validate(next);
         ulong version = replacement is null ? cell.Version : checked(cell.Version + 1);
         var deps = Array.AsReadOnly(cell.Writer is { } writer ? new[] { writer } : Array.Empty<PortableRuntimeEventId>());
         var detail = new PortableAggregateEffectData(target.Location.Ordinal, target.Contract,
             null, null, cell.Version, version, null, null,
-            Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(next)));
+            ContentDigest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(next)));
         Publication.RequireCapacity();
         var evt = Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
             replacement is null ? PortableTemporalEffectKind.AggregateRead : PortableTemporalEffectKind.AggregateWrite,

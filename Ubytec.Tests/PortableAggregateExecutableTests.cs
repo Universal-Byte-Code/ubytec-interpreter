@@ -133,4 +133,56 @@ public sealed class PortableAggregateExecutableTests
         Assert.Throws<InvalidDataException>(() => PortableTypedReference.Run([escape], 0));
         Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.Run([escape], [0]));
     }
+
+    [Fact]
+    public void DynamicAggregateOpcodesUseIndependentReceiverAuthorityAndCausalRetirement()
+    {
+        var contract = Contract(2);
+        var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint));
+        Guid from = EntityDomain.SourceBinder("M"), to = EntityDomain.SourceBinder("N");
+        var source = type.Designate(new EntityDomain.CommonMedium(from));
+        var target = type.Designate(new EntityDomain.CommonMedium(to));
+        PortableTypedInstruction Push(long value) => new(Op.Push, LiteralType: I, LiteralBits: unchecked((ulong)value));
+        PortableTypedInstruction Pack() => new(Op.Pack, LiteralType: type, AggregateContract: contract);
+        var sender = new PortableTypedFunction([source], 0, I,
+            [Push(-73), Push(42), Pack(), new(Op.CreateDesignation, LiteralType: source, AggregateContract: contract),
+             new(Op.Initialize, 0), new(Op.Designate, 0), new(Op.Evaluate),
+             Push(-73), Push(99), Pack(), new(Op.Store),
+             new(Op.Designate, 0), new(Op.Evaluate),
+             new(Op.SendDesignation, 1, LiteralType: source, AggregateContract: contract), Push(0), new(Op.Return)]);
+        var receiver = new PortableTypedFunction([target, I], 0, I,
+            [new(Op.ReceiveDesignation, 0, LiteralType: target, AggregateContract: contract), new(Op.Initialize, 0),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Evaluate),
+             new(Op.Project, 1, LiteralType: type, AggregateContract: contract), new(Op.Initialize, 1),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.RetireDesignation, LiteralType: target, AggregateContract: contract),
+             new(Op.Designate, 1), new(Op.Evaluate), new(Op.Return)]);
+        var medium = new PortableTypedAggregateMedium(
+            [new(0, from, contract, PortableSharedRights.Write, 1)],
+            [new(1, to, contract, PortableSharedRights.Read | PortableSharedRights.Retire)],
+            [new(0, 1, from, to, contract)]);
+        var bytes = PortableTypedBinary.EncodePayload(new(-1, [sender, receiver]));
+        var decoded = PortableTypedBinary.DecodePayload(bytes);
+        Assert.Equal(bytes, PortableTypedBinary.EncodePayload(decoded));
+        var serial = PortableTypedTemporal.Run(decoded.Functions, [0, 1], aggregateMedium: medium);
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = PortableTypedTemporal.Run(decoded.Functions, [0, 1], aggregateMedium: medium, parallel: true);
+        using var parallelSnapshot = parallel.Snapshot;
+        Assert.All(serial.Results, result => Assert.Null(result.Fault));
+        Assert.All(parallel.Results, result => Assert.Null(result.Fault));
+        Assert.Equal(99L, parallel.Results[1].Value!.Value.Bits);
+        var birth = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateCreate);
+        var write = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateWrite);
+        var read = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateRead);
+        var death = Assert.Single(parallel.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateRetire);
+        Assert.Contains(birth.Id, write.Effect!.Dependencies);
+        Assert.Contains(write.Id, read.Effect!.Dependencies);
+        Assert.Contains(write.Id, death.Effect!.Dependencies);
+        Assert.NotNull(read.Effect.Typed?.Instruction);
+        Assert.Equal(serialSnapshot.Trace.ToArray(), parallelSnapshot.Trace.ToArray());
+        var denied = PortableTypedTemporal.Run(decoded.Functions, [0, 1],
+            aggregateMedium: medium with { Receivers = [new(1, to, contract, 0)] });
+        using var deniedSnapshot = denied.Snapshot;
+        Assert.IsType<InvalidDataException>(denied.Results[1].Fault);
+        Assert.DoesNotContain(denied.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.AggregateRead);
+    }
 }

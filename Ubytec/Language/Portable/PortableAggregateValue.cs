@@ -19,6 +19,9 @@ internal sealed class PortableAggregateValue
     }
 
     internal ReadOnlySpan<byte> Bytes => content;
+    // Only the commit adapter may share this immutable backing array. It
+    // must replace the entire array on write, never modify its elements.
+    internal byte[] CommittedStorage => content;
     internal static PortableAggregateValue FromCommitted(PortableAggregateContract contract, byte[] immutableContent) => new(contract, immutableContent);
     private PortableAggregateValue(PortableAggregateContract contract, byte[] immutableContent)
     {
