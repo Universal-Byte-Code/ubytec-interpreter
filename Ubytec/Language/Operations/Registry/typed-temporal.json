@@ -1,0 +1,24 @@
+{
+  "registryAuthority": "Universal-Byte-Code",
+  "registryVersion": 1,
+  "authority": "Universal-Byte-Code",
+  "namespace": "typed-temporal",
+  "version": "0.1.0",
+  "binding": "relocatable",
+  "groups": [
+    {
+      "escapeDepth": 1,
+      "group": 0,
+      "opcodes": [
+        {
+          "mnemonic": "SEND",
+          "opcode": 0
+        },
+        {
+          "mnemonic": "TRY_RECEIVE",
+          "opcode": 1
+        }
+      ]
+    }
+  ]
+}

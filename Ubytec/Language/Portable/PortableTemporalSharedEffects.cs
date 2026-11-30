@@ -130,7 +130,8 @@ public sealed partial class PortableTemporalCoordinator
         }
     }
 
-    private void CommitMessage(ulong context, PortableTurnKind kind, PortableMessageRequest request)
+    private void CommitMessage(ulong context, PortableTurnKind kind, PortableMessageRequest request,
+        PortableTypedEventData? typed = null)
     {
         if (request.Peer.Session != Session) throw new UnauthorizedAccessException("Foreign message endpoint.");
         bool sending = kind == PortableTurnKind.Send;
@@ -147,7 +148,7 @@ public sealed partial class PortableTemporalCoordinator
             var payload = _resourceCipher.Seal(request.Payload, queue.Visibility, 2, key.Item1, key.Item2, eventId.Sequence);
             var evt = Publication.Publish(new PortableTemporalEffect(eventId,
                 PortableTemporalEffectKind.MessageSend, Round, request.Payload, Array.Empty<PortableRuntimeEventId>(),
-                Message: new(key.Item1, key.Item2, request.Payload)), queue.Visibility);
+                Message: new(key.Item1, key.Item2, request.Payload), Typed: typed), queue.Visibility);
             queue.Enqueue(new(payload, evt.Id));
             _messageCount++;
             RaiseContextVisibility(context, queue.Visibility);
@@ -167,12 +168,45 @@ public sealed partial class PortableTemporalCoordinator
             ulong payload = _resourceCipher.Open(message.Payload, queue.Visibility, 2, key.Item1, key.Item2, message.Send.Sequence);
             Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(Id(context)),
                 PortableTemporalEffectKind.MessageReceive, Round, payload, Array.AsReadOnly(new[] { message.Send }),
-                Message: new(key.Item1, key.Item2, payload)), queue.Visibility);
+                Message: new(key.Item1, key.Item2, payload), Typed: typed), queue.Visibility);
             queue.Dequeue();
             _messageCount--;
             _blocked.Remove(context);
             RaiseContextVisibility(context, queue.Visibility);
         }
+    }
+
+    // Typed pipes are public scalar-only. Empty receives are explicit
+    // nonblocking events, not hidden blocked-state mutations.
+    internal (ulong Payload, bool Received) CommitTypedPipe(PortableTurnKey key,
+        PortableActivationId activation, int pc, PortableRuntimeContextId peer, bool send, ulong payload)
+    {
+        RequireCommitTurn(key);
+        if (activation.Context != key.Context || peer.Session != Session)
+            throw new InvalidDataException("Foreign typed pipe endpoint.");
+        var site = Identity.CurrentTypedInstruction(activation, pc);
+        var opcode = PortableTypedOpcodeCatalog.Identity(send ? PortableTypedOperation.Send :
+            PortableTypedOperation.TryReceive);
+        if (site.Opcode != Convert.ToHexString(opcode.Encode()))
+            throw new InvalidDataException("Invalid typed pipe occurrence.");
+        var typed = new PortableTypedEventData(site.Activation, site);
+        var channel = send ? (key.Context.Ordinal, peer.Ordinal) : (peer.Ordinal, key.Context.Ordinal);
+        if (!_channels.TryGetValue(channel, out var queue) ||
+            queue.Visibility != PortableEventVisibility.Public ||
+            ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
+            throw new InvalidDataException("Typed public pipe not granted.");
+        if (send && (!_live.Contains(peer.Ordinal) || _messageCount >= _maxMessages))
+            throw new InvalidDataException("Typed pipe destination retired or queue limit reached.");
+        if (!send && queue.Count == 0)
+        {
+            Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
+                PortableTemporalEffectKind.MessageReceiveEmpty, Round, 0, [],
+                Message: new(channel.Item1, channel.Item2, 0), Typed: typed));
+            return (0, false);
+        }
+        CommitMessage(key.Context.Ordinal, send ? PortableTurnKind.Send : PortableTurnKind.Receive,
+            new(peer, send ? payload : 0), typed);
+        return (send ? 0 : Publication.Events[^1].Effect!.Message!.Payload, !send);
     }
 
     private bool CanProgress(ulong context) =>

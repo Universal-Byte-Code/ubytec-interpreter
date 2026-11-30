@@ -30,7 +30,9 @@ internal static class PortableTypedOpcodeCatalog
         [Op.IdentityNotEqual] = Extension("IDENTITY_NEQ"),
         [Op.BranchFalse] = Extension("BRANCH_FALSE"),
         [Op.Jump] = Extension("JUMP"),
-        [Op.Power] = Extension("POWER")
+        [Op.Power] = Extension("POWER"),
+        [Op.Send] = Link.Resolve("typed-temporal", "SEND").Effective,
+        [Op.TryReceive] = Link.Resolve("typed-temporal", "TRY_RECEIVE").Effective
     };
     private static readonly Dictionary<OpcodeId, Op> Reverse = Fixed.ToDictionary(x => x.Value, x => x.Key);
 

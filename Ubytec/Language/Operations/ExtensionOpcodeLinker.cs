@@ -256,7 +256,7 @@ public static class ExtensionOpcodeLinker
     // Separate host-selected link context: the experimental typed package
     // is not admitted into the existing scalar source factory.
     internal static ExtensionOpcodeLink TypedDesignationLink() =>
-        Link(ReadResource("Ubytec.ISA.opcodes.json"), [ReadResource("Ubytec.ISA.typed-designation.json")]);
+        Link(ReadResource("Ubytec.ISA.opcodes.json"), [ReadResource("Ubytec.ISA.typed-designation.json"), ReadResource("Ubytec.ISA.typed-temporal.json")]);
 
     private static string ReadResource(string name)
     {

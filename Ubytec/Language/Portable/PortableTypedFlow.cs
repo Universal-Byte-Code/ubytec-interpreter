@@ -10,7 +10,7 @@ namespace Ubytec.Language.Portable;
 internal enum PortableTypedOperation
 {
     Nop, Push, Designate, Evaluate, Store, StoreResult, Initialize, Stack, Scalar,
-    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock
+    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
     int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null,
@@ -58,7 +58,8 @@ internal static class PortableTypedFlow
                 ins.Operation is not (PortableTypedOperation.Stack or PortableTypedOperation.Scalar) && ins.Opcode != 0 ||
                 ins.Operation is not (PortableTypedOperation.Designate or PortableTypedOperation.Initialize or
                     PortableTypedOperation.Stack or PortableTypedOperation.Call or
-                    PortableTypedOperation.BranchFalse or PortableTypedOperation.Jump) && ins.Argument != 0)
+                    PortableTypedOperation.BranchFalse or PortableTypedOperation.Jump or
+                    PortableTypedOperation.Send or PortableTypedOperation.TryReceive) && ins.Argument != 0)
                 throw new InvalidDataException("Noncanonical typed instruction.");
             switch (ins.Operation)
             {
@@ -71,6 +72,11 @@ internal static class PortableTypedFlow
                     if ((uint)ins.Argument >= (uint)bindings.Length ||
                         ins.Operation == PortableTypedOperation.Initialize && ins.Argument < function.ArgumentCount)
                         throw new InvalidDataException("Invalid typed binding index.");
+                    break;
+                case PortableTypedOperation.Send:
+                case PortableTypedOperation.TryReceive:
+                    if ((uint)ins.Argument >= 128)
+                        throw new InvalidDataException("Invalid typed pipe peer slot.");
                     break;
                 case PortableTypedOperation.Call:
                     if ((uint)ins.Argument >= (uint)functions.Count)
@@ -152,6 +158,13 @@ internal static class PortableTypedFlow
             switch (ins.Operation)
             {
                 case PortableTypedOperation.Nop: break;
+                case PortableTypedOperation.Send:
+                    RuntimeOperandTypes.RequireAssignable(EntityType.Of(PrimitiveType.UInt64), Pop());
+                    break;
+                case PortableTypedOperation.TryReceive:
+                    stack.Add(EntityType.Of(PrimitiveType.UInt64));
+                    stack.Add(EntityType.Of(PrimitiveType.Bool));
+                    break;
                 case PortableTypedOperation.Push:
                     stack.Add(ins.LiteralType!.ToEntityType()); break;
                 case PortableTypedOperation.Designate:

@@ -17,7 +17,8 @@ internal static class RuntimeExecutionSession
         Func<TState, TResult> result, bool parallel, Action<PortableTemporalCoordinator>? beforeRound = null,
         bool copyEvents = true,
         Func<int, Func<int, TResult>, IReadOnlyList<TResult>>? collectResults = null,
-        Action? retireResidences = null, Func<PortableRuntimeContextId>? admitContext = null)
+        Action? retireResidences = null, Func<PortableRuntimeContextId>? admitContext = null,
+        Action<IReadOnlyList<PortableRuntimeContextId>>? admitResources = null)
     {
         if (entries.Count == 0 || coordinator.LiveCount != 0)
             throw new InvalidOperationException("Session requires a fresh coordinator and at least one entry.");
@@ -31,6 +32,7 @@ internal static class RuntimeExecutionSession
             states[i] = create(context, entries[i]);
             byContext.Add(context, states[i]);
         }
+        admitResources?.Invoke(Array.AsReadOnly(byContext.Keys.ToArray()));
         while (coordinator.LiveCount != 0)
         {
             beforeRound?.Invoke(coordinator);

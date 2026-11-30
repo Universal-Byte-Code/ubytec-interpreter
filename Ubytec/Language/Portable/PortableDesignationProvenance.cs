@@ -249,6 +249,11 @@ internal static class PortableDesignationProvenance
             {
                 case PortableTypedOperation.Nop:
                 case PortableTypedOperation.EnterBlock: break;
+                case PortableTypedOperation.Send:
+                    if (!Pop().IsValue) throw new InvalidDataException("Pipe cannot carry a designation.");
+                    break;
+                case PortableTypedOperation.TryReceive:
+                    stack.Add(OriginSet.Value); stack.Add(OriginSet.Value); break;
                 case PortableTypedOperation.Push: stack.Add(OriginSet.Value); break;
                 case PortableTypedOperation.Designate:
                     _ = RequireLocal(ins.Argument);

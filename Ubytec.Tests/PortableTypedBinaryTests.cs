@@ -74,7 +74,7 @@ public sealed class PortableTypedBinaryTests
         System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(badIndex.AsSpan(74), 2);
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(badIndex));
         var oldVersion = (byte[])bytes.Clone();
-        oldVersion[0] = 4;
+        oldVersion[0] = 5;
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(oldVersion));
     }
 
@@ -103,7 +103,7 @@ public sealed class PortableTypedBinaryTests
         forged[^1] ^= 1;
         Assert.Throws<InvalidDataException>(() => PortableTypedRawVerifier.Verify(forged));
         var foreign = (byte[])bytes.Clone();
-        foreign[104] = 0xF1;
+        foreign[104] = 0xF2;
         Assert.Throws<InvalidDataException>(() => PortableTypedBinary.DecodePayload(foreign));
     }
 
