@@ -404,22 +404,36 @@ internal sealed class ManagedReferenceProgram
     }
 
     internal sealed record ObservedResult(CellValue Result, PortableTemporalSnapshot Snapshot,
-        IReadOnlyList<PortablePublishedEvent> Events);
+        IReadOnlyList<PortablePublishedEvent> Events) : IDisposable
+    {
+        public void Dispose() => Snapshot.Dispose();
+    }
 
-    internal CellValue Run(string entry = "Main", int fuel = 100_000, int maxDepth = 128) =>
-        RunObserved(entry, fuel, maxDepth).Result;
+    internal CellValue Run(string entry = "Main", int fuel = 100_000, int maxDepth = 128)
+    {
+        using var observed = RunObserved(entry, fuel, maxDepth);
+        return observed.Result;
+    }
 
     internal sealed record ContextResult(PortableRuntimeContextId Context, CellValue? Result, SyntaxException? Fault);
     internal sealed record ObservedSession(IReadOnlyList<ContextResult> Results,
-        PortableTemporalSnapshot Snapshot, IReadOnlyList<PortablePublishedEvent> Events);
+        PortableTemporalSnapshot Snapshot, IReadOnlyList<PortablePublishedEvent> Events) : IDisposable
+    {
+        public void Dispose() => Snapshot.Dispose();
+    }
 
     internal ObservedResult RunObserved(string entry = "Main", int fuel = 100_000, int maxDepth = 128)
     {
         var session = RunContexts([entry], fuel, maxDepth);
-        var result = session.Results[0];
-        if (result.Fault is { } fault) throw fault;
-        return new(result.Result ?? throw Invalid("Value observation requires a non-void entry."),
-            session.Snapshot, session.Events);
+        try
+        {
+            var result = session.Results[0];
+            if (result.Fault is { } fault) throw fault;
+            // Transfer snapshot ownership to the successful observation.
+            return new(result.Result ?? throw Invalid("Value observation requires a non-void entry."),
+                session.Snapshot, session.Events);
+        }
+        catch { session.Dispose(); throw; }
     }
 
     internal ObservedSession RunContexts(IReadOnlyList<string> entries, int fuel = 100_000,
@@ -432,7 +446,7 @@ internal sealed class ManagedReferenceProgram
             throw Invalid("Entry requires zero arguments and an ordinary or void result.");
         // A charged turn creates at most one scope or activation. Cleanup
         // consumes at most one further turn per such creation, plus fault and termination.
-        var coordinator = new PortableTemporalCoordinator(
+        using var coordinator = new PortableTemporalCoordinator(
             maxEvents: checked(entries.Count * (3 * fuel + 8)), maxContexts: entries.Count);
         var ordered = plans.Values.OrderBy(plan => plan.Runtime.FunctionIndex).ToArray();
         var loaded = coordinator.Identity.RegisterManagedSource(
