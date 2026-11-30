@@ -716,7 +716,7 @@ public static class PortableTemporalScalarReference
         // inherits secrecy for its events. This is not scalar information-flow tracking.
         var secretFunctions = Enumerable.Range(0, module.Functions.Count).Select(i => (uint)i)
             .Where(i => lazySlots?.Contains(i) == true || isSecretFunction?.Invoke(i) == true).ToHashSet();
-        var coordinator = new PortableTemporalCoordinator(maxEvents);
+        using var coordinator = new PortableTemporalCoordinator(maxEvents);
         if (revocations is not null) coordinator.ConfigureConfidentialRevocations(revocations, lazySlots!);
         var identity = coordinator.Identity;
         var loaded = identity.RegisterVerified(verified);
@@ -959,7 +959,7 @@ public static class PortableTemporalScalarReference
             throw new InvalidOperationException("Live confidential residency at normal termination.");
         return new PortableScalarOutcome(trace.AsReadOnly(), session.Results, session.Snapshot)
         {
-            PublicTimeline = Array.AsReadOnly(session.Events.Select(e => e.ProjectPublic()).ToArray()),
+            PublicTimeline = coordinator.ProjectPublicTimeline(),
             ObservationAuthority = new PortableEventObservationAuthority(session.Events)
         };
         }

@@ -36,7 +36,7 @@ public sealed record PortableTemporalSnapshot(ulong Round, IReadOnlyList<string>
 /// never authority. One primary turn proposal; synthetic delivery is coordinator-owned.
 /// Finite event/context bounds also bound all event counters and Lamport clocks below u64 exhaustion.
 /// This is not a native protection boundary or the complete temporal profile.</summary>
-public sealed partial class PortableTemporalCoordinator
+public sealed partial class PortableTemporalCoordinator : IDisposable
 {
     private sealed record Timer(ulong Deadline, PortablePublishedEvent Registration);
     private sealed class Context(bool clock, bool timer)
@@ -116,6 +116,15 @@ public sealed partial class PortableTemporalCoordinator
             ? new(Session, "explicit-monotonic-ns", null, null)
             : clockPolicy with { Id = Session };
         Publication = new PortableEventPublication(Session, maxEvents, PortableEventDomain.Semantic);
+    }
+
+    /// <summary>Retire the trusted ledger key. A disposed coordinator cannot resume.</summary>
+    public void Dispose()
+    {
+        if (Environment.CurrentManagedThreadId != _owner || _inRound)
+            throw new InvalidOperationException("Coordinator must retire outside an active round on its owner thread.");
+        _failed = true;
+        Publication.Dispose();
     }
 
     [StructLayout(LayoutKind.Sequential)]
@@ -385,9 +394,9 @@ public sealed partial class PortableTemporalCoordinator
         Action<PortableTurnKey, T> commit, bool parallel) =>
         RunCore(prepare, (key, proposal) =>
         {
-            int before = Events.Count;
+            int before = Publication.EventCount;
             commit(key, proposal);
-            if (Events.Count != before + 1 || Events[^1].Id.Context != key.Context)
+            if (Publication.EventCount != before + 1 || Publication.LastOrder.Id.Context != key.Context)
                 throw new InvalidDataException("Interpreter must commit exactly one primary boundary.");
         }, parallel);
 

@@ -1,3 +1,6 @@
+using System.Collections;
+using System.Security.Cryptography;
+
 namespace Ubytec.Language.Portable;
 
 public enum PortableTemporalEffectKind { ClockSample, TimerSample, TimerRegister, TimerExpire, TimerCancel, ContextCreated, ContextTerminated, ContextCancelled, CancelAdmission, Yield, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, MessageSend, MessageReceive, ReceiveCancel, ClockRevokeAdmission, ClockGrantRevoked, SourceActivationEnter, SourceActivationLeave,
@@ -44,25 +47,81 @@ public sealed record PortableOrderedEvent(ulong CommitSequence, ulong LogicalTim
 /// Logical time tracks local order and an explicitly named, previously committed dependency.
 /// </summary>
 public sealed class PortableEventPublication(Guid session, int maxEvents = 100_000,
-    PortableEventDomain domain = PortableEventDomain.Diagnostic)
+    PortableEventDomain domain = PortableEventDomain.Diagnostic) : IDisposable
 {
-    private readonly Dictionary<PortableRuntimeContextId, PortablePublishedEvent> _last = new();
-    private readonly Dictionary<PortableRuntimeEventId, PortablePublishedEvent> _committed = new();
-    private readonly List<PortablePublishedEvent> _events = new();
+    private sealed record Stored(PortableOrderedEvent Order, PortableEncryptedEventPayload? Secret);
+    private readonly Dictionary<PortableRuntimeContextId, PortableOrderedEvent> _last = new();
+    private readonly Dictionary<PortableRuntimeEventId, PortableOrderedEvent> _committed = new();
+    private readonly List<Stored> _events = new();
+    private AesGcm? _cipher;
+    private ulong _nonceOrdinal;
+    private bool _disposed;
     private readonly Dictionary<PortableRuntimeContextId, PortableRuntimeEventId> _creation = new();
     public PortableEventDomain Domain => domain;
 
     internal void RegisterCreation(PortableRuntimeContextId context, PortableRuntimeEventId cause)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (context.Session != session || !_committed.ContainsKey(cause) || _last.ContainsKey(context))
             throw new InvalidDataException("Invalid creation dependency.");
         _creation.Add(context, cause);
     }
 
-    // Full events are trusted-host evidence. Never expose this collection to a guest.
-    public IReadOnlyList<PortablePublishedEvent> Events => _events.AsReadOnly();
+    // Full events are a trusted-host, decrypt-on-demand view. No secret
+    // plaintext is retained by the publication ledger or its causal indices.
+    public IReadOnlyList<PortablePublishedEvent> Events => new EventView(this);
     public IReadOnlyList<PortableOrderedEvent> ProjectPublicTimeline() =>
-        Array.AsReadOnly(_events.Select(e => e.ProjectPublic()).ToArray());
+        Array.AsReadOnly(_events.Select(e => e.Order).ToArray());
+
+    internal int EventCount => _events.Count;
+    internal PortableOrderedEvent LastOrder => _events[^1].Order;
+
+    private PortablePublishedEvent Read(int index)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var stored = _events[index];
+        return stored.Order.PublicEvent ?? stored.Secret!.Open(_cipher!, stored.Order);
+    }
+
+    private sealed class EventView(PortableEventPublication owner) : IReadOnlyList<PortablePublishedEvent>
+    {
+        public int Count => owner.EventCount;
+        public PortablePublishedEvent this[int index] => owner.Read(index);
+        public IEnumerator<PortablePublishedEvent> GetEnumerator()
+        {
+            for (int i = 0; i < Count; i++) yield return this[i];
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private PortableEncryptedEventPayload Encrypt(PortablePublishedEvent entry, PortableOrderedEvent order)
+    {
+        if (_cipher is null)
+        {
+            Span<byte> key = stackalloc byte[32];
+            try
+            {
+                RandomNumberGenerator.Fill(key);
+                _cipher = new AesGcm(key, 16);
+            }
+            finally { CryptographicOperations.ZeroMemory(key); }
+        }
+        // Consume a nonce even if encryption throws. Retrying a failed
+        // publication never reuses a nonce under the same ledger key.
+        _nonceOrdinal = checked(_nonceOrdinal + 1);
+        return PortableEncryptedEventPayload.Seal(_cipher, entry, order, _nonceOrdinal);
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _cipher?.Dispose();
+        _cipher = null;
+        // Keep the payload-free causal history available after key retirement.
+        for (int i = 0; i < _events.Count; i++)
+            if (_events[i].Secret is not null) _events[i] = _events[i] with { Secret = null };
+    }
 
     public PortablePublishedEvent Publish(PortableLifecycleEvent value, PortableRuntimeEventId? dependency = null) =>
         Commit(value.Id, value, null, null, dependency);
@@ -87,6 +146,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
 
     internal void RequireCapacity(int count = 1)
     {
+        ObjectDisposedException.ThrowIf(_disposed, this);
         if (count < 0 || maxEvents <= 0 || count > maxEvents - _events.Count)
             throw new InvalidOperationException("Publication resource limit reached.");
     }
@@ -131,6 +191,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             logical = Math.Max(logical, cause.LogicalTime);
         }
         if (effect is not null)
+            effect = effect with { Dependencies = Array.AsReadOnly(effect.Dependencies.ToArray()) };
+        if (effect is not null)
             foreach (var predecessorId in effect.Dependencies)
             {
                 if (!_committed.TryGetValue(predecessorId, out var cause))
@@ -139,9 +201,13 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             }
         var entry = new PortablePublishedEvent((ulong)_events.Count + 1, checked(logical + 1),
             id, lifecycle, instruction, fault, dependency, effect, domain, scalar, scope) { Visibility = visibility };
-        _committed.Add(id, entry);
-        _last[id.Context] = entry;
-        _events.Add(entry);
+        var order = entry.ProjectPublic();
+        var secret = visibility == PortableEventVisibility.Secret ? Encrypt(entry, order) : null;
+        // Encryption and validation complete before the structural event
+        // becomes visible. The serial coordinator owns publication order.
+        _committed.Add(id, order);
+        _last[id.Context] = order;
+        _events.Add(new Stored(order, secret));
         return entry;
     }
 }

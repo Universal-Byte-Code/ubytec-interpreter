@@ -9,6 +9,51 @@ public sealed class PortableTemporalCoordinatorTests
         new(key, kind, value);
 
     [Fact]
+    public void PublicationEncryptsSecretPayloadsAndOrdersDependenciesWithoutDisclosure()
+    {
+        var session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 10, PortableEventDomain.Semantic);
+        var a = new PortableRuntimeContextId(session, 1);
+        var b = new PortableRuntimeContextId(session, 2);
+        var first = new PortableRuntimeEventId(a, 1);
+        var second = new PortableRuntimeEventId(b, 1);
+        var third = new PortableRuntimeEventId(a, 2);
+        var dependencies = new List<PortableRuntimeEventId> { first };
+        var view = ledger.Events;
+        ledger.Publish(new PortableTemporalEffect(first, PortableTemporalEffectKind.Yield, 1, 42, []),
+            PortableEventVisibility.Secret);
+        ledger.Publish(new PortableTemporalEffect(second, PortableTemporalEffectKind.Yield, 1, 7, dependencies));
+        dependencies.Clear();
+        ledger.Publish(new PortableTemporalEffect(third, PortableTemporalEffectKind.Yield, 2, 99, [second]),
+            PortableEventVisibility.Secret);
+        var order = ledger.ProjectPublicTimeline();
+        Assert.Equal(new ulong[] { 1, 2, 3 }, order.Select(x => x.CommitSequence).ToArray());
+        Assert.Equal(new ulong[] { 1, 2, 3 }, order.Select(x => x.LogicalTime).ToArray());
+        Assert.Null(order[0].PublicEvent);
+        Assert.Null(order[2].PublicEvent);
+        Assert.Equal(first, Assert.Single(order[1].Dependencies));
+        Assert.Equal(second, Assert.Single(order[2].Dependencies));
+        Assert.Equal(3, view.Count);
+        Assert.Equal(42UL, view[0].Effect!.Value);
+        Assert.Equal(99UL, view[2].Effect!.Value);
+        Assert.NotSame(view[0], view[0]);
+        using var authority = new PortableEventObservationAuthority(view);
+        var grant = authority.Issue([third]);
+        Assert.Equal(99UL, grant.Read(third).Effect!.Value);
+        Assert.Throws<System.Security.SecurityException>(() => grant.Read(first));
+        Assert.Throws<InvalidDataException>(() => ledger.Publish(
+            new PortableTemporalEffect(new(a, 4), PortableTemporalEffectKind.Yield, 2, 0, [])));
+        Assert.Equal(3, ledger.EventCount);
+        ledger.Dispose();
+        Assert.Null(ledger.ProjectPublicTimeline()[2].PublicEvent);
+        Assert.Throws<ObjectDisposedException>(() => { _ = view[0]; });
+        Assert.Throws<ObjectDisposedException>(() => ledger.Publish(
+            new PortableTemporalEffect(new(a, 3), PortableTemporalEffectKind.Yield, 2, 0, [])));
+        // A snapshot has an independent key and survives ledger retirement.
+        Assert.Equal(99UL, grant.Read(third).Effect!.Value);
+    }
+
+    [Fact]
     public void ConfidentialRevocationsAdmitInJournalOrderBeforePreparation()
     {
         Guid declaration = Guid.NewGuid();
