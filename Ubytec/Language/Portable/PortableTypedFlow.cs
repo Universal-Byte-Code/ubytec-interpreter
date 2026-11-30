@@ -10,7 +10,7 @@ namespace Ubytec.Language.Portable;
 internal enum PortableTypedOperation
 {
     Nop, Push, Designate, Evaluate, Store, StoreResult, Initialize, Stack, Scalar,
-    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, SharedDesignate, SendDesignation, ReceiveDesignation, RetireDesignation, CreateDesignation, Pack, Project, SelectElement, SelectElementDynamic
+    IdentityEqual, IdentityNotEqual, Call, BranchFalse, Jump, Return, Trap, Power, Select, EnterBlock, Send, TryReceive, Receive, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, SharedDesignate, SendDesignation, ReceiveDesignation, RetireDesignation, CreateDesignation, Pack, Project, SelectElement, SelectElementDynamic, SendComponent, ReceiveComponent
 }
 internal sealed record PortableTypedInstruction(PortableTypedOperation Operation,
     int Argument = 0, byte Opcode = 0, PortableEntityTypeEntry? LiteralType = null, ulong LiteralBits = 0, RuntimeSelection? Selection = null,
@@ -68,7 +68,7 @@ internal static class PortableTypedFlow
             var ins = function.Code[pc];
             if (!Enum.IsDefined(typeof(PortableTypedOperation), ins.Operation) ||
                 (ins.Operation is PortableTypedOperation.Push or PortableTypedOperation.SharedDesignate or
-                    PortableTypedOperation.SendDesignation or PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.RetireDesignation or PortableTypedOperation.CreateDesignation or PortableTypedOperation.Pack or PortableTypedOperation.Project or PortableTypedOperation.SelectElement or PortableTypedOperation.SelectElementDynamic) != (ins.LiteralType is not null) ||
+                    PortableTypedOperation.SendDesignation or PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.RetireDesignation or PortableTypedOperation.CreateDesignation or PortableTypedOperation.Pack or PortableTypedOperation.Project or PortableTypedOperation.SelectElement or PortableTypedOperation.SelectElementDynamic or PortableTypedOperation.SendComponent or PortableTypedOperation.ReceiveComponent) != (ins.LiteralType is not null) ||
                 (ins.LiteralType?.IsAggregate == true) != (ins.AggregateContract is not null) ||
                 ins.Operation != PortableTypedOperation.Push && ins.LiteralBits != 0 ||
                 (ins.Operation == PortableTypedOperation.Select) != (ins.Selection is not null) ||
@@ -84,7 +84,7 @@ internal static class PortableTypedFlow
                     PortableTypedOperation.SharedRead or PortableTypedOperation.SharedWrite or
                     PortableTypedOperation.SharedAdd or PortableTypedOperation.SharedCompareExchange or
                     PortableTypedOperation.SharedDesignate or PortableTypedOperation.SendDesignation or
-                    PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.Project or PortableTypedOperation.SelectElement) && ins.Argument != 0)
+                    PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.Project or PortableTypedOperation.SelectElement or PortableTypedOperation.SendComponent or PortableTypedOperation.ReceiveComponent) && ins.Argument != 0)
                 throw new InvalidDataException("Noncanonical typed instruction.");
             if (ins.AggregateContract is { } contract &&
                 (contract.Fingerprint != ins.LiteralType!.AggregateFingerprint ||
@@ -119,6 +119,11 @@ internal static class PortableTypedFlow
                         !type.IsAggregate && !PortableCallableTable.IsScalarSignatureType(type.Primitive, 0, 1, false))
                         throw new InvalidDataException("Invalid retired designation type.");
                     break;
+                case PortableTypedOperation.SendComponent:
+                case PortableTypedOperation.ReceiveComponent:
+                    if (ins.LiteralType is not { IsAggregate: true }) throw new InvalidDataException("Component pipe requires aggregate parent contract.");
+                    _ = ins.AggregateContract!.ArrayElementType;
+                    goto case PortableTypedOperation.SendDesignation;
                 case PortableTypedOperation.SharedDesignate:
                 case PortableTypedOperation.SendDesignation:
                 case PortableTypedOperation.ReceiveDesignation:
@@ -245,6 +250,14 @@ internal static class PortableTypedFlow
                     RuntimeOperandTypes.RequireAssignable(ins.LiteralType!.Evaluate().ToEntityType(), Pop());
                     stack.Add(ins.LiteralType!.ToEntityType());
                     break;
+                case PortableTypedOperation.SendComponent:
+                case PortableTypedOperation.ReceiveComponent:
+                {
+                    var type = new EntityType.Designation(EntityType.Of(ins.AggregateContract!.ArrayElementType), ins.LiteralType!.Domains!.Domain);
+                    if (ins.Operation == PortableTypedOperation.SendComponent) RuntimeOperandTypes.RequireAssignable(type, Pop());
+                    else stack.Add(type);
+                    break;
+                }
                 case PortableTypedOperation.RetireDesignation:
                 case PortableTypedOperation.SendDesignation:
                     RuntimeOperandTypes.RequireAssignable(ins.LiteralType!.ToEntityType(), Pop());

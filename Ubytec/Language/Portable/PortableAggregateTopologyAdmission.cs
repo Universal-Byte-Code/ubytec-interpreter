@@ -118,6 +118,7 @@ internal static class PortableAggregateTopologyAdmission
             foreach (var e in aggregate.Edges)
             {
                 RequireContract(e.Contract);
+                if (e.Component) _ = e.Contract.ArrayElementType;
                 if (e.Source == e.Destination ||
                     !domains.Contains((e.Source, e.From, e.Contract.Fingerprint)) ||
                     !domains.Contains((e.Destination, e.To, e.Contract.Fingerprint)) ||
@@ -145,9 +146,9 @@ internal static class PortableAggregateTopologyAdmission
                 Op.CreateDesignation => creator,
                 Op.RetireDesignation => creator || receiver || (medium.Slots ?? []).Any(Static),
                 Op.SharedDesignate => (medium.Slots ?? []).Any(g => g.Slot == instruction.Argument && Static(g)),
-                Op.SendDesignation => medium.Edges.Any(e => e.Source == root && e.Destination == instruction.Argument &&
+                Op.SendDesignation or Op.SendComponent => medium.Edges.Any(e => e.Component == (instruction.Operation == Op.SendComponent) && e.Source == root && e.Destination == instruction.Argument &&
                     e.From == domain.Binder && e.Contract.Fingerprint == fingerprint),
-                Op.ReceiveDesignation => medium.Edges.Any(e => e.Destination == root && e.Source == instruction.Argument &&
+                Op.ReceiveDesignation or Op.ReceiveComponent => medium.Edges.Any(e => e.Component == (instruction.Operation == Op.ReceiveComponent) && e.Destination == root && e.Source == instruction.Argument &&
                     e.To == domain.Binder && e.Contract.Fingerprint == fingerprint),
                 _ => false
             };

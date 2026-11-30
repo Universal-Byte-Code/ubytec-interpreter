@@ -16,7 +16,8 @@ internal enum EntityAccess { None = 0, Read = 1, Write = 2 }
 internal sealed class EntityBindingStorage<TIdentity, TValue>(
     Func<TIdentity, bool> isLive,
     Func<TValue, EntityType.Ordinary> ordinaryType,
-    Func<Ubytec.Language.Portable.PortableMediumDesignation, EntityType.Designation>? describeMedium = null)
+    Func<Ubytec.Language.Portable.PortableMediumDesignation, EntityType.Designation>? describeMedium = null,
+    Func<Ubytec.Language.Portable.PortableAggregateDesignation, Ubytec.Language.Portable.PortableAggregateContract, int, EntityType.Designation>? describeComponent = null)
     where TIdentity : notnull
 {
     private readonly RuntimeBindingBank<TIdentity, EntityType, EntityOperand<TIdentity, TValue>> cells = new();
@@ -137,6 +138,7 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
 
     private EntityType.Designation DescribeMediumElement(EntityOperand<TIdentity, TValue>.MediumElementDesignation element)
     {
+        if (describeComponent is not null) return describeComponent(element.Parent, element.Contract, element.Leaf);
         var parent = (describeMedium ?? throw Invalid("No common-medium resolver admitted."))(element.Parent);
         if (parent.Content != new EntityType.Aggregate(element.Contract.Fingerprint))
             throw Invalid("Component medium parent contract mismatch.");

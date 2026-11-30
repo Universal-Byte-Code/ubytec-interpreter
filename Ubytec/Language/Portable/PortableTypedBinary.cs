@@ -118,7 +118,7 @@ internal static class PortableTypedBinary
                         Type(ins.LiteralType!); writer.Write(ins.LiteralBits); break;
                     case Op.CreateDesignation: case Op.RetireDesignation:
                         Type(ins.LiteralType!); break;
-                    case Op.SharedDesignate: case Op.SendDesignation: case Op.ReceiveDesignation:
+                    case Op.SharedDesignate: case Op.SendDesignation: case Op.ReceiveDesignation: case Op.SendComponent: case Op.ReceiveComponent:
                         writer.Write(ins.Argument); Type(ins.LiteralType!); break;
                     case Op.Send: case Op.TryReceive: case Op.Receive:
                         writer.Write(ins.Argument); writer.Write((byte)ins.PipeType); break;
@@ -298,7 +298,7 @@ internal static class PortableTypedBinary
                 {
                     writer.Write(e.Source); writer.Write(e.Destination);
                     writer.Write(e.From.ToByteArray(bigEndian: true)); writer.Write(e.To.ToByteArray(bigEndian: true));
-                    writer.Write(Convert.FromHexString(e.Contract.Fingerprint)); writer.Write((byte)(e.AllowCreated ? 1 : 0));
+                    writer.Write(Convert.FromHexString(e.Contract.Fingerprint)); writer.Write((byte)((e.AllowCreated ? 1 : 0) | (e.Component ? 2 : 0)));
                 }
                 Check();
             }
@@ -359,7 +359,7 @@ internal static class PortableTypedBinary
                 {
                     Op.Push => new(op, LiteralType: read.TypeIndex(table, usedTypes), LiteralBits: read.U64()),
                     Op.CreateDesignation or Op.RetireDesignation => new(op, LiteralType: read.TypeIndex(table, usedTypes)),
-                    Op.SharedDesignate or Op.SendDesignation or Op.ReceiveDesignation => new(op, read.I32(), LiteralType: read.TypeIndex(table, usedTypes)),
+                    Op.SharedDesignate or Op.SendDesignation or Op.ReceiveDesignation or Op.SendComponent or Op.ReceiveComponent => new(op, read.I32(), LiteralType: read.TypeIndex(table, usedTypes)),
                     Op.Send or Op.TryReceive or Op.Receive => new(op, read.I32(), PipeType: (PrimitiveType)read.Byte()),
                     Op.Designate or Op.Initialize or Op.Call or Op.BranchFalse or
                     Op.SharedRead or Op.SharedWrite or Op.SharedAdd or Op.SharedCompareExchange => new(op, read.I32()),
@@ -525,7 +525,12 @@ internal static class PortableTypedBinary
                         (PortableSharedRights)read.Byte(), read.LeafGrants());
                 var edges = new PortableTypedAggregateEdge[read.Count(1024, 73)];
                 for (int i = 0; i < edges.Length; i++)
-                    edges[i] = new(read.I32(), read.I32(), read.Binder(), read.Binder(), contracts.ResolveFingerprint(read.Fingerprint()), read.Byte() == 1);
+                {
+                    int source = read.I32(), destination = read.I32(); Guid from = read.Binder(), to = read.Binder();
+                    var contract = contracts.ResolveFingerprint(read.Fingerprint()); byte flags = read.Byte();
+                    if (flags > 3) throw new InvalidDataException("Invalid aggregate edge mode.");
+                    edges[i] = new(source, destination, from, to, contract, (flags & 1) != 0, (flags & 2) != 0);
+                }
                 aggregates[m] = new(Array.AsReadOnly(creators), Array.AsReadOnly(receivers),
                     Array.AsReadOnly(edges), anchor == -1 ? null : anchor, Array.AsReadOnly(resources), Array.AsReadOnly(slots));
             }

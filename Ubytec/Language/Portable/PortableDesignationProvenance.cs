@@ -291,6 +291,12 @@ internal static class PortableDesignationProvenance
                         throw new InvalidDataException("Designation effect requires a proven common-medium origin.");
                     break;
                 }
+                case PortableTypedOperation.SendComponent:
+                    if (Pop().Items.Any(o => o.Kind != Kind.Medium || !o.Component))
+                        throw new InvalidDataException("Component send requires proven component identity.");
+                    break;
+                case PortableTypedOperation.ReceiveComponent:
+                    stack.Add(new OriginSet(new(Kind.Medium, ins.Argument, true))); break;
                 case PortableTypedOperation.ReceiveDesignation:
                     stack.Add(new OriginSet(new(Kind.Medium, ins.Argument))); break;
                 case PortableTypedOperation.SharedDesignate:

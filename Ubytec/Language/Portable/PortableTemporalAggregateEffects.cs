@@ -80,6 +80,7 @@ public sealed partial class PortableTemporalCoordinator
         internal readonly SortedDictionary<(ulong Context, Guid Binder, int Leaf), PortableSharedRights> LeafGrants = new();
         internal (ulong Context, Guid Binder)? Creator;
         internal readonly HashSet<(ulong Context, Guid Binder)> Resolved = [];
+        internal readonly HashSet<(ulong Context, Guid Binder, int Leaf)> ComponentResolutions = [];
         internal bool Created;
     }
     private readonly SortedDictionary<ulong, AggregateCell> _aggregateCells = new();
@@ -235,9 +236,12 @@ public sealed partial class PortableTemporalCoordinator
             !_aggregateCells.TryGetValue(target.Location.Ordinal, out var cell) ||
             target.Medium != cell.Medium || !StringComparer.Ordinal.Equals(target.Contract, cell.Contract.Fingerprint) ||
             !_mediumBindings.TryGetValue((key.Context.Ordinal, target.Domain.Binder), out var resolved) || resolved != cell.Medium ||
-            !cell.Grants.TryGetValue((key.Context.Ordinal, target.Domain.Binder), out var grant) ||
             ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
             throw new InvalidDataException("Aggregate designation is not live and resolvable in this public context.");
+        var principal = (key.Context.Ordinal, target.Domain.Binder);
+        bool whole = cell.Grants.TryGetValue(principal, out var grant);
+        if (request.Operation == PortableAggregateOperation.Retire && !whole)
+            throw new InvalidDataException("Retirement requires whole identity resolution.");
         var required = request.Operation switch
         {
             PortableAggregateOperation.Read => PortableSharedRights.Read,
@@ -248,13 +252,14 @@ public sealed partial class PortableTemporalCoordinator
         if (request.Operation != PortableAggregateOperation.Retire)
         {
             var (leaf, _) = cell.Contract.Locate(request.Path);
-            var principal = (key.Context.Ordinal, target.Domain.Binder);
+            bool component = cell.ComponentResolutions.Contains((principal.Item1, principal.Item2, leaf));
+            if (!whole && !component) throw new InvalidDataException("Component identity is not resolved.");
             grant |= cell.LeafGrants.GetValueOrDefault((principal.Item1, principal.Item2, leaf));
             var policyKey = (principal.Item1, principal.Item2, cell.Contract.Fingerprint);
             if (cell.Creator == principal && _aggregateCreators.TryGetValue(policyKey, out var creator))
                 grant |= creator.Leaves.GetValueOrDefault(leaf);
-            if (cell.Resolved.Contains(principal) && _aggregateResolution.TryGetValue(policyKey, out var receiver))
-                grant |= receiver.Leaves.GetValueOrDefault(leaf);
+            if ((cell.Resolved.Contains(principal) || component) && _aggregateResolution.TryGetValue(policyKey, out var receiver))
+                grant |= receiver.Leaves.GetValueOrDefault(leaf) | (component ? receiver.Rights & (PortableSharedRights.Read | PortableSharedRights.Write) : 0);
         }
         if ((grant & required) != required)
             throw new InvalidDataException("Aggregate access authority not granted.");
@@ -375,6 +380,7 @@ public sealed partial class PortableTemporalCoordinator
                 Writer = cell.Writer is { } writer ? new[] { writer.Context.Ordinal, writer.Sequence } : null,
                 cell.Created, Creator = cell.Creator is { } creator ? new { creator.Context, creator.Binder } : null,
                  Resolved = cell.Resolved.OrderBy(p => p.Context).ThenBy(p => p.Binder).Select(p => new { p.Context, p.Binder }).ToArray(), Grants = cell.Grants.Select(g => new { g.Key.Context, g.Key.Binder, Rights = (int)g.Value }).ToArray(),
+                 ComponentResolutions = cell.ComponentResolutions.OrderBy(p => p.Context).ThenBy(p => p.Binder).ThenBy(p => p.Leaf).ToArray(),
                  LeafGrants = cell.LeafGrants.Select(g => new { g.Key.Context, g.Key.Binder, g.Key.Leaf, Rights = (int)g.Value }).ToArray() }), false);
         }
         CaptureAggregateChannels(rows);

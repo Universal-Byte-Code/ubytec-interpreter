@@ -101,11 +101,11 @@ internal static class PortableTypedRawVerifier
                         break;
                     case Op.Scalar:
                         break;
-                    case Op.SharedDesignate: case Op.SendDesignation: case Op.ReceiveDesignation: case Op.RetireDesignation: case Op.CreateDesignation:
+                    case Op.SharedDesignate: case Op.SendDesignation: case Op.ReceiveDesignation: case Op.RetireDesignation: case Op.CreateDesignation: case Op.SendComponent: case Op.ReceiveComponent:
                         if (operation is not (Op.RetireDesignation or Op.CreateDesignation))
                             Index(scan.I32(), operation == Op.SharedDesignate ? 1024 : 128);
                         var designation = TypeReference(ref scan, primitives, depths, used, false, ref cellsLeft);
-                        if ((designation.Primitive != PrimitiveType.CustomType && !PortableCallableTable.IsScalarSignatureType(designation.Primitive, 0, 1, false)) || designation.Depth != 1)
+                        if ((designation.Primitive != PrimitiveType.CustomType && !PortableCallableTable.IsScalarSignatureType(designation.Primitive, 0, 1, false)) || designation.Depth != 1 || (operation is Op.SendComponent or Op.ReceiveComponent) && designation.Primitive != PrimitiveType.CustomType)
                             throw Invalid("Invalid typed common-medium designation descriptor.");
                         break;
                     case Op.SharedRead: case Op.SharedWrite: case Op.SharedAdd: case Op.SharedCompareExchange:
@@ -320,7 +320,7 @@ internal static class PortableTypedRawVerifier
                     if (source == destination || pair <= previous) throw Invalid("Noncanonical aggregate edge.");
                     previous = pair;
                     Binder(ref scan); Binder(ref scan); _ = scan.Take(32);
-                    if (scan.Byte() > 1) throw Invalid("Invalid aggregate edge mode.");
+                    if (scan.Byte() > 3) throw Invalid("Invalid aggregate edge mode.");
                 }
             }
         }

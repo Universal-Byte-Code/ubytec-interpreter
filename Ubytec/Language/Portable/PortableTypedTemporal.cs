@@ -26,7 +26,7 @@ internal sealed record PortableTypedCommonMedium(IReadOnlyList<ulong> InitialVal
 
 internal sealed record PortableTypedAggregateCreator(int Context, Guid Binder, PortableAggregateContract Contract, PortableSharedRights Rights, int Limit, IReadOnlyList<PortableTypedAggregateLeafGrant>? Leaves = null);
 internal sealed record PortableTypedAggregateReceiver(int Context, Guid Binder, PortableAggregateContract Contract, PortableSharedRights Rights, IReadOnlyList<PortableTypedAggregateLeafGrant>? Leaves = null);
-internal sealed record PortableTypedAggregateEdge(int Source, int Destination, Guid From, Guid To, PortableAggregateContract Contract, bool AllowCreated = true);
+internal sealed record PortableTypedAggregateEdge(int Source, int Destination, Guid From, Guid To, PortableAggregateContract Contract, bool AllowCreated = true, bool Component = false);
 internal sealed record PortableTypedAggregateResource(string Name, PortableAggregateContract Contract, PortableAggregateValue Initial);
 internal sealed record PortableTypedAggregateLeafGrant(int Leaf, PortableSharedRights Rights);
 internal sealed record PortableTypedAggregateSlot(int Context, int Slot, int Location, Guid Binder, PortableSharedRights Rights,
@@ -320,7 +320,7 @@ internal static class PortableTypedTemporal
                             .Select(s => s.Location).Intersect(aggregateSlots[edge.Destination].Values
                                 .Where(s => s.Medium == witness && s.Domain.Binder == edge.To && s.Contract == edge.Contract.Fingerprint).Select(s => s.Location));
                         coordinator.GrantAggregateChannel(peers[edge.Source], peers[edge.Destination], witness,
-                            edge.From, edge.To, edge.Contract, common, edge.AllowCreated);
+                            edge.From, edge.To, edge.Contract, common, edge.AllowCreated, edge.Component);
                     }
                 }
             }, resolveQuiescence: coordinator.ResolveTypedQuiescence);
@@ -335,7 +335,7 @@ internal static class PortableTypedTemporal
 
     private sealed record Pipe(bool Send, int Peer, ulong Payload, bool Blocking,
         EntityDomain.CommonMedium? Domain = null, PortableMediumDesignation? Designation = null,
-        PrimitiveType PayloadType = PrimitiveType.UInt64, string? AggregateContract = null);
+        PrimitiveType PayloadType = PrimitiveType.UInt64, string? AggregateContract = null, bool Component = false, int? Leaf = null);
     private sealed record Shared(PortableTypedOperation Operation, PortableSharedLocationId Location,
         ulong Operand, ulong Expected, PortableTypedOperation? Occurrence = null,
         Operand? StoreResult = null, EntityDomain.CommonMedium? CreationDomain = null,
@@ -359,7 +359,7 @@ internal static class PortableTypedTemporal
         private EntityBindingStorage<Id, RuntimeCellValue>? bank;
         private EntityBindingStorage<Id, RuntimeCellValue> Storage =>
             bank ??= new(id => live.Contains(id) && coordinator.Identity.IsScopeLive(id.Scope),
-                value => EntityType.Of(value.Type), DescribeMedium);
+                value => EntityType.Of(value.Type), DescribeMedium, DescribeComponent);
 
         private PortableSharedLocationId ResolveMedium(PortableMediumDesignation designation)
         {
@@ -369,6 +369,20 @@ internal static class PortableTypedTemporal
                     s.Medium == designation.Medium && s.DomainBinder == designation.Domain.Binder && s.Primitive == designation.Primitive)))
                 throw new InvalidDataException("Designation does not resolve in this admitted medium.");
             return designation.Location;
+        }
+
+        private readonly HashSet<Operand.MediumElementDesignation> receivedComponents = [];
+        private PortableSharedLocationId ResolveComponent(Operand.MediumElementDesignation component)
+        {
+            if (receivedComponents.Contains(component) || receivedComponents.Any(c => c.Parent == component.Parent && c.Leaf == component.Leaf && c.Contract.Fingerprint == component.Contract.Fingerprint))
+                return component.Parent.Location;
+            return ResolveMedium(component.Parent);
+        }
+        private EntityType.Designation DescribeComponent(PortableAggregateDesignation parent, PortableAggregateContract contract, int leaf)
+        {
+            _ = ResolveComponent(new Operand.MediumElementDesignation(parent, contract, leaf));
+            if (parent.Contract != contract.Fingerprint) throw new InvalidDataException("Component contract mismatch.");
+            return new(EntityType.Of(contract.LeafType(leaf)), parent.Domain);
         }
 
         private EntityType.Designation DescribeMedium(PortableMediumDesignation designation)
@@ -488,13 +502,23 @@ internal static class PortableTypedTemporal
                         }
                         case PortableTypedOperation.SendDesignation:
                         case PortableTypedOperation.ReceiveDesignation:
+                        case PortableTypedOperation.SendComponent:
+                        case PortableTypedOperation.ReceiveComponent:
                         {
                             if ((uint)ins.Argument >= (uint)peers.Length)
                                 throw new InvalidDataException("Unknown designation pipe peer slot.");
                             var domain = (EntityDomain.CommonMedium)ins.LiteralType!.Domains!.Domain;
-                            bool send = ins.Operation == PortableTypedOperation.SendDesignation;
+                            bool send = ins.Operation is PortableTypedOperation.SendDesignation or PortableTypedOperation.SendComponent;
+                            bool component = ins.Operation is PortableTypedOperation.SendComponent or PortableTypedOperation.ReceiveComponent;
                             PortableMediumDesignation? designation = null;
-                            if (send)
+                            int? leaf = null;
+                            if (send && component)
+                            {
+                                if (Pop() is not Operand.MediumElementDesignation selected || selected.Parent.DescribeType() != ins.LiteralType!.ToEntityType())
+                                    throw new InvalidDataException("Expected matching component identity.");
+                                _ = ResolveComponent(selected); designation = selected.Parent; leaf = selected.Leaf;
+                            }
+                            else if (send)
                             {
                                 if (Pop() is not Operand.MediumDesignation target || target.Identity.DescribeType() != ins.LiteralType!.ToEntityType())
                                     throw new InvalidDataException("Expected admitted common-medium designation.");
@@ -505,7 +529,7 @@ internal static class PortableTypedTemporal
                                 throw new InvalidDataException("Designation receive stack limit.");
                             return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                 reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
-                                pipe: new(send, ins.Argument, 0, !send, domain, designation, ins.LiteralType!.Primitive, ins.LiteralType.AggregateFingerprint));
+                                pipe: new(send, ins.Argument, 0, !send, domain, designation, ins.LiteralType!.Primitive, ins.LiteralType.AggregateFingerprint, component, leaf));
                         }
                         case PortableTypedOperation.Send:
                         case PortableTypedOperation.TryReceive:
@@ -581,7 +605,7 @@ internal static class PortableTypedTemporal
                             var target = Pop();
                             if (target is Operand.MediumElementDesignation component)
                             {
-                                _ = ResolveMedium(component.Parent);
+                                _ = ResolveComponent(component);
                                 return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
                                     reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next),
                                     aggregate: new(ins.Operation, component.Parent, Leaf: component.Leaf));
@@ -616,7 +640,7 @@ internal static class PortableTypedTemporal
                             var target = Pop();
                             if (target is Operand.MediumElementDesignation component)
                             {
-                                _ = ResolveMedium(component.Parent);
+                                _ = ResolveComponent(component);
                                 int bytes = component.Contract.ByteCount;
                                 if (bytes > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
                                     throw new InvalidDataException("Aggregate value lifetime allocation limit.");
@@ -693,7 +717,8 @@ internal static class PortableTypedTemporal
                                 var aPart = Describe(left); var bPart = Describe(right);
                                 if (aPart.Parent.Domain != bPart.Parent.Domain || aPart.Parent.Medium != bPart.Parent.Medium)
                                     throw new InvalidDataException("Identity comparison crosses common-medium domains.");
-                                equal = ResolveMedium(aPart.Parent) == ResolveMedium(bPart.Parent) && aPart.Leaf == bPart.Leaf;
+                                PortableSharedLocationId Resolve(Operand value, PortableMediumDesignation parent) => value is Operand.MediumElementDesignation e ? ResolveComponent(e) : ResolveMedium(parent);
+                                equal = Resolve(left, aPart.Parent) == Resolve(right, bPart.Parent) && aPart.Leaf == bPart.Leaf;
                             }
                             else if (left is Operand.MediumDesignation a && right is Operand.MediumDesignation b)
                             {
@@ -814,9 +839,10 @@ internal static class PortableTypedTemporal
                         {
                             proposal.Bindings?.Validate(Storage);
                             var typed = coordinator.AggregateInstruction(key, frame.Live, frame.Pc,
-                                aggregatePipe.Send ? PortableTypedOperation.SendDesignation : PortableTypedOperation.ReceiveDesignation);
+                                aggregatePipe.Component ? (aggregatePipe.Send ? PortableTypedOperation.SendComponent : PortableTypedOperation.ReceiveComponent) :
+                                (aggregatePipe.Send ? PortableTypedOperation.SendDesignation : PortableTypedOperation.ReceiveDesignation));
                             var received = coordinator.CommitAggregatePipe(key, peers[aggregatePipe.Peer], aggregatePipe.Send,
-                                aggregatePipe.Domain!.Binder, contract, aggregatePipe.Designation as PortableAggregateDesignation, typed);
+                                aggregatePipe.Domain!.Binder, contract, aggregatePipe.Designation as PortableAggregateDesignation, typed, aggregatePipe.Component, aggregatePipe.Leaf);
                             if (received.Status == PortableAggregateDeliveryStatus.Waiting)
                             {
                                 frame.DiscardWorkspace();
@@ -827,8 +853,16 @@ internal static class PortableTypedTemporal
                             proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
                             if (received.Designation is { } designation)
                             {
-                                dynamicDesignations.Add(designation);
-                                frame.AppendStack(new Operand.MediumDesignation(designation));
+                                if (received.Leaf is int leaf)
+                                {
+                                    var component = new Operand.MediumElementDesignation(designation, instruction.AggregateContract!, leaf);
+                                    receivedComponents.Add(component); frame.AppendStack(component);
+                                }
+                                else
+                                {
+                                    dynamicDesignations.Add(designation);
+                                    frame.AppendStack(new Operand.MediumDesignation(designation));
+                                }
                             }
                         }
                         else if (proposal.Metadata.Shared is { } shared)
