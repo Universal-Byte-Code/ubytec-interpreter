@@ -135,12 +135,14 @@ public sealed class PortableRuntimeIdentity
     // protected evidence even if orderly activation retirement was impossible.
     internal void DiscardGuardedEvidence()
     {
+        var retirement = new ConfidentialRetirement();
         foreach (var id in _instances.Where(entry => entry.Value.Guarded is not null).Select(entry => entry.Key).ToArray())
         {
             var loaded = _instances[id];
             _instances.Remove(id);
-            loaded.Guarded!.Dispose();
+            retirement.Dispose(loaded.Guarded);
         }
+        retirement.ThrowIfFailed();
     }
 
     // Internal registration of an already admitted managed source plan.

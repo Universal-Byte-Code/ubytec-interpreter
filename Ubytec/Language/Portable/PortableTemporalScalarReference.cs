@@ -95,10 +95,11 @@ public static class PortableTemporalScalarReference
 
         internal void ReleasePreparedTransfer()
         {
-            preparedTransfer?.Dispose();
+            var owner = preparedTransfer;
             preparedTransfer = null;
             if (preparedManagedArguments is not null) Array.Clear(preparedManagedArguments);
             preparedManagedArguments = null;
+            owner?.Dispose();
         }
 
         internal RuntimeCall<Plan, Operand> PrepareCall(Plan target, IList<Operand> stack)
@@ -238,22 +239,23 @@ public static class PortableTemporalScalarReference
         {
             // Whole-buffer disposal also erases failed/abandoned preparation,
             // without attempting to publish it or depend on its version.
-            ReleasePreparedTransfer();
-            pendingOverlay?.Discard();
+            var retirement = new ConfidentialRetirement();
+            retirement.Attempt(ReleasePreparedTransfer);
+            retirement.Attempt(() => pendingOverlay?.Discard());
             pendingOverlay = null;
-            RetireManagedReferences();
+            retirement.Attempt(RetireManagedReferences);
             Bindings = null;
-            nativeTransfer?.Dispose();
+            retirement.Dispose(nativeTransfer);
             nativeTransfer = null;
-            nativeOverlay?.Dispose();
+            retirement.Dispose(nativeOverlay);
             nativeOverlay = null;
-            pendingOverlay = null;
-            nativeStackScratch?.Dispose();
+            retirement.Dispose(nativeStackScratch);
             nativeStackScratch = null;
-            NativeStack?.Dispose();
+            retirement.Dispose(NativeStack);
             NativeStack = null;
-            NativeBindings?.Dispose();
+            retirement.Dispose(NativeBindings);
             NativeBindings = null;
+            retirement.ThrowIfFailed();
         }
     }
     private sealed class State
@@ -968,6 +970,7 @@ public static class PortableTemporalScalarReference
             (allowCall?.Invoke(caller, ordinal, target) ?? true) &&
             (allowContextCall?.Invoke(state.Ordinal, caller, ordinal, target) ?? true) &&
             !(revocations?.BlocksActivation(target, coordinator.Round, residents.ContainsKey(target)) ?? false);
+        Exception? primaryFailure = null;
         try
         {
         var session = RuntimeExecutionSession.Run(coordinator, loaded,
@@ -1115,23 +1118,31 @@ public static class PortableTemporalScalarReference
         outcomeTransferred = true;
         return outcome;
         }
+        catch (Exception failure)
+        {
+            primaryFailure = failure;
+            throw;
+        }
         finally
         {
-            if (!outcomeTransferred)
-            {
-                trace.Dispose();
-                completedSnapshot?.Dispose();
-                completedAuthority?.Dispose();
-                completedResults?.Dispose();
-            }
+            var retirement = new ConfidentialRetirement();
             // Failed commit aborts this entire trusted session. Do not publish a
             // successful unwind or attempt to unload still-live identities.
-            foreach (var frame in liveFrames) frame.DisposePrivateStorage();
+            foreach (var frame in liveFrames) retirement.Attempt(frame.DisposePrivateStorage);
             liveFrames.Clear();
-            foreach (var live in residents.Values) ForgetPlan(live.Plan);
+            foreach (var live in residents.Values) retirement.Attempt(() => ForgetPlan(live.Plan));
             residents.Clear();
-            identity.DiscardGuardedEvidence();
+            retirement.Attempt(identity.DiscardGuardedEvidence);
             if (lazySlots is not null) CryptographicOperations.ZeroMemory(bytes);
+            if (retirement.Failed) outcomeTransferred = false;
+            if (!outcomeTransferred)
+            {
+                retirement.Dispose(trace);
+                retirement.Dispose(completedSnapshot);
+                retirement.Dispose(completedAuthority);
+                retirement.Dispose(completedResults);
+            }
+            retirement.ThrowIfFailed(primaryFailure);
         }
     }
 }

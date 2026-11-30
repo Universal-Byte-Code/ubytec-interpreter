@@ -93,8 +93,9 @@ internal sealed unsafe class ConfidentialPlaintextBuffer : IDisposable
         disposed = true;
         if (managed is not null) CryptographicOperations.ZeroMemory(managed);
         managed = null;
-        pages?.Dispose();
+        var owner = pages;
         pages = null;
+        owner?.Retire();
     }
 
     // Whole-page allocation: inaccessible guard pages, read/write non-executable
@@ -105,6 +106,21 @@ internal sealed unsafe class ConfidentialPlaintextBuffer : IDisposable
         private readonly bool windows;
         private readonly int page, payloadBytes, totalBytes;
         private bool writable, locked, readOnly;
+        private bool releaseAttempted;
+        private int restoreError, unlockError, releaseError;
+        private bool restored = true, unlocked = true, released;
+
+        // Explicit disposal checks the result of SafeHandle's nonthrowing
+        // release callback. Finalization remains nonthrowing and best effort.
+        // No DangerousAddRef borrows are permitted by this private owner.
+        internal void Retire()
+        {
+            Dispose();
+            if (!releaseAttempted || !restored || !unlocked || !released)
+                throw new IOException($"Guarded plaintext retirement failed: " +
+                    $"restore={restored} ({restoreError}), unlock={unlocked} ({unlockError}), " +
+                    $"release={released} ({releaseError}).");
+        }
 
         internal bool IsReadOnly => readOnly;
 
@@ -142,7 +158,12 @@ internal sealed unsafe class ConfidentialPlaintextBuffer : IDisposable
                         throw Failure("Exclude plaintext pages from Linux core dumps");
                 }
             }
-            catch { Dispose(); throw; }
+            catch (Exception admission)
+            {
+                try { Retire(); }
+                catch (Exception retirement) { throw new AggregateException(admission, retirement); }
+                throw;
+            }
         }
 
         internal void SealReadOnly()
@@ -159,18 +180,31 @@ internal sealed unsafe class ConfidentialPlaintextBuffer : IDisposable
             // Restore write permission only during retirement, with no live
             // readers. If the OS refuses, release the mapping without writing
             // through read-only pages and report unsuccessful cleanup.
-            bool canErase = !readOnly || (windows
+            releaseAttempted = true;
+            restored = !readOnly || (windows
                 ? VirtualProtect(Payload, (nuint)payloadBytes, 0x04, out _)
                 : mprotect(Payload, (nuint)payloadBytes, 3) == 0);
-            if (writable && canErase)
+            if (!restored) restoreError = Marshal.GetLastPInvokeError();
+            if (writable && restored)
                 CryptographicOperations.ZeroMemory(new Span<byte>((void*)Payload, payloadBytes));
-            if (locked)
+
+            // Do not explicitly unlock unerased plaintext: successful unmap
+            // releases the lock with the mapping. If unmap fails, retain the
+            // lock and attempt to make the abandoned mapping inaccessible.
+            if (locked && restored)
             {
-                if (windows) _ = VirtualUnlock(Payload, (nuint)payloadBytes);
-                else _ = munlock(Payload, (nuint)payloadBytes);
+                unlocked = windows ? VirtualUnlock(Payload, (nuint)payloadBytes)
+                    : munlock(Payload, (nuint)payloadBytes) == 0;
+                if (!unlocked) unlockError = Marshal.GetLastPInvokeError();
             }
-            bool released = windows ? VirtualFree(handle, 0, 0x8000) : munmap(handle, (nuint)totalBytes) == 0;
-            return canErase && released;
+            released = windows ? VirtualFree(handle, 0, 0x8000) : munmap(handle, (nuint)totalBytes) == 0;
+            if (!released)
+            {
+                releaseError = Marshal.GetLastPInvokeError();
+                if (windows) _ = VirtualProtect(Payload, (nuint)payloadBytes, 0x01, out _);
+                else _ = mprotect(Payload, (nuint)payloadBytes, 0);
+            }
+            return restored && unlocked && released;
         }
 
         private static Exception Failure(string operation) =>

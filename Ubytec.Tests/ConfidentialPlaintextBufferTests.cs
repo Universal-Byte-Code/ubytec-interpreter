@@ -8,6 +8,24 @@ namespace Ubytec.Tests;
 public class ConfidentialPlaintextBufferTests
 {
     [Fact]
+    public void RetirementAttemptsEveryOwnerAndPreservesPrimaryFailure()
+    {
+        var primary = new InvalidDataException("admission");
+        var first = new IOException("first mapping");
+        var second = new IOException("second mapping");
+        var retirement = new ConfidentialRetirement();
+        int cleaned = 0;
+        retirement.Attempt(() => throw first);
+        retirement.Attempt(() => cleaned++);
+        retirement.Attempt(() => throw second);
+        retirement.Attempt(() => cleaned++);
+        Assert.Equal(2, cleaned);
+        Assert.True(retirement.Failed);
+        var error = Assert.Throws<AggregateException>(() => retirement.ThrowIfFailed(primary));
+        Assert.Equal(new Exception[] { primary, first, second }, error.InnerExceptions);
+    }
+
+    [Fact]
     public void GuardedPayloadCanBeSealedAndReadButNotBorrowedForWriting()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
