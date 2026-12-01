@@ -2412,30 +2412,47 @@ public sealed class PortableSelfHostedTemporalTests
             int Site(int fn, int pc) => checked((int)Marshal.ReadInt64(sites,
                 checked((int)((4 + Marshal.ReadInt64(sites, (2 + fn) * 8) + pc) * 8))));
             int eval = Site(0, 3), receive = Site(1, 0);
-            // Exercise the private committed dispatcher against the verified
-            // instruction sites with independently initialized process frames.
+            nint digest = Alloc(4), hashScratch = Alloc(352), receipt = Alloc(1);
+            Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
+            long Admit() => Invoke("TemporalTypedAdmitBatch", [Address(input), bytes.Length.ToString(), Address(digest),
+                Address(hashScratch), "352", .. common.Skip(2), Address(flow), "1024", Address(origins), "1024",
+                Address(effects), "32", Address(receipt)]);
+            Marshal.WriteByte(digest, 0, (byte)(Marshal.ReadByte(digest) ^ 1));
+            Assert.Equal(0L, Admit());
+            Assert.Equal(0L, Marshal.ReadInt64(receipt));
+            Marshal.WriteByte(digest, 0, (byte)(Marshal.ReadByte(digest) ^ 1));
+            Assert.Equal(1L, Admit());
+            Assert.Equal(2L, Marshal.ReadInt64(receipt));
+            // Exercise independently admitted roots and the shared ordinary dispatcher.
             nint queue = Alloc(19), senderFrames = Alloc(9), receiverFrames = Alloc(9),
                 senderArena = Alloc(10), receiverArena = Alloc(10), senderLoans = Alloc(11), receiverLoans = Alloc(11),
                 senderOperands = Alloc(514), receiverOperands = Alloc(514), pipeOutput = Alloc(7);
             Assert.Equal(1L, Invoke("TemporalTypedPipeInit", Address(queue), "19", "2", "2", Address(relations), "1", "3"));
-            void Start(nint frames, nint arena, nint loans, nint operands, int context, int fn, int pc, int height)
+            void Start(nint frames, nint arena, nint loans, nint operands, int context, int fn)
             {
                 Assert.Equal(1L, Invoke("TemporalTypedActivationInit", Address(frames), "9", context.ToString(), "1"));
                 Assert.Equal(1L, Invoke("TemporalTypedIndividualInit", Address(arena), "10", context.ToString(), "1"));
                 Assert.Equal(1L, Invoke("TemporalTypedLoanInit", Address(loans), "11", context.ToString(), "1"));
-                Assert.Equal(1L, Invoke("TemporalTypedActivationCall", Address(frames), Address(arena), Address(loans),
-                    "0", "0", "0", fn.ToString(), uint.MaxValue.ToString(), "0", "0", "0", "0"));
-                Marshal.WriteInt64(frames, 7 * 8, pc);
-                Marshal.WriteInt64(frames, 8 * 8, height);
-                Marshal.Copy(new long[] { 1,0,0 }, 0, operands + 130 * 8, 3);
+                long Root() => Invoke("TemporalTypedStartBatchRoot", Address(receipt), Address(input), Address(types),
+                    Address(functions), Address(topology), Address(frames), Address(arena), Address(loans), Address(operands), "514");
+                Assert.Equal(1L, Root());
+                Assert.Equal((long)fn, Marshal.ReadInt64(frames, 6 * 8));
+                Assert.Equal(0L, Root()); // cannot readmit a live process
             }
-            Start(senderFrames, senderArena, senderLoans, senderOperands, 1, 0, 4, 1);
-            Start(receiverFrames, receiverArena, receiverLoans, receiverOperands, 2, 1, 0, 0);
+            Start(senderFrames, senderArena, senderLoans, senderOperands, 1, 0);
+            Start(receiverFrames, receiverArena, receiverLoans, receiverOperands, 2, 1);
+            long Ordinary(nint frames, nint arena, nint loans, nint operands) =>
+                Invoke("TemporalTypedDispatchRoot", Address(receipt), Address(input), bytes.Length.ToString(), Address(types),
+                    Address(functions), Address(sites), "0", Address(frames), Address(arena), Address(loans),
+                    "0", Address(operands), "514", Address(pipeOutput));
+            for (int step = 0; step < 4; step++)
+                Assert.Equal(1L, Ordinary(senderFrames, senderArena, senderLoans, senderOperands));
+            Assert.Equal(4L, Marshal.ReadInt64(senderFrames, 7 * 8));
             long primitive = (byte)Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64;
-            Marshal.WriteInt64(senderOperands, 8, primitive);
-            Marshal.WriteInt64(senderOperands, 66 * 8, 73);
+            Assert.Equal(primitive, Marshal.ReadInt64(senderOperands, 8));
+            Assert.Equal(73L, Marshal.ReadInt64(senderOperands, 66 * 8));
             long Dispatch(nint frames, nint arena, nint loans, nint operands, int clock, int commit) =>
-                Invoke("TemporalTypedDispatchPipe", Address(input), bytes.Length.ToString(), Address(types),
+                Invoke("TemporalTypedDispatchPipe", Address(receipt), Address(input), bytes.Length.ToString(), Address(types),
                     Address(functions), Address(sites), Address(topology), Address(relations), Address(queue),
                     Address(frames), Address(arena), Address(loans), Address(operands), "514",
                     clock.ToString(), commit.ToString(), Address(pipeOutput), "6");

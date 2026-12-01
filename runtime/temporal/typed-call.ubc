@@ -115,8 +115,18 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
             t_uint64 mask 0 t_uint64 ceiling 0 t_uint64 token 0 t_uint64 useRow 0 t_uint64 row 0
             t_uint64 context 0 t_uint64 activation 0 t_uint64 edgeCount 0 t_uint64 resultKey 0 t_uint64 floor 0
         }
-        if TemporalCellGet(@receipt, 0) != 1 || @bank == 0 || TemporalCellGet(@effects, 0) != TemporalCellGet(@functions, 0) || TemporalCellGet(@effects, 1) != 0
+        if @receipt == 0 || TemporalCellGet(@effects, 0) != TemporalCellGet(@functions, 0) || TemporalCellGet(@effects, 1) != 0
             return 0
+        end
+        t_uint64 batch = TemporalCellGet(@receipt, 0) == 2
+        if @batch
+            if TemporalCellGet(@types, 0) != 20 || @bank != 0 || @directory != 0 || @policy != 0
+                return 0
+            end
+        else
+            if TemporalCellGet(@receipt, 0) != 1 || @bank == 0 || TemporalCellGet(@types, 0) < 21 || TemporalCellGet(@types, 0) > 23
+                return 0
+            end
         end
         frame = TemporalTypedActivationTop(@frames)
         if @frame == 0 || TemporalTypedOperandCells(TemporalCellGet(@frames, 2)) > @operandExtent
@@ -167,7 +177,10 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
             mask = TemporalTypedEffectGet(@effects, @target, @i) & 3
             ceiling = 0
             token = 0
-            useRow = TemporalTypedCallUse(@policy, @fn, @pc, @i)
+            useRow = 0
+            if !@batch
+                useRow = TemporalTypedCallUse(@policy, @fn, @pc, @i)
+            end
             if @key >= 65536
                 ceiling = @mask
                 if @useRow != 0
@@ -193,9 +206,12 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
             call TemporalCellSet(@row, 4, @token)
             ++i
         end
-        edgeCount = TemporalTypedCallEdges(@directory, @policy, @fn, @pc, @target, @edges, @edgeExtent)
-        if @edgeCount == 0
-            return 0
+        edgeCount = 1
+        if !@batch
+            edgeCount = TemporalTypedCallEdges(@directory, @policy, @fn, @pc, @target, @edges, @edgeExtent)
+            if @edgeCount == 0
+                return 0
+            end
         end
         t_uint64 child = TemporalTypedActivationCall(@frames, @arena, @ledger, @bank, @edges, @edgeCount - 1, @target, @pc, @arguments, @arity, @pc + 1, @first)
         if @child != 0

@@ -150,7 +150,7 @@ module (name:"temporal_typed_pipes",version:"0.1",author:"Ubytec")
     // primitive, payload, committed logical clock, causal send commit.
     // For sends the causal field is zero; waits produce no result row.
     // The scheduler supplies prior clock and next global commit ordinal.
-    func TemporalTypedDispatchPipe(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 queue,t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 operands,t_uint64 operandExtent,t_uint64 clock,t_uint64 commit,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    func TemporalTypedDispatchPipe(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 queue,t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 operands,t_uint64 operandExtent,t_uint64 clock,t_uint64 commit,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
         local
         {
@@ -160,7 +160,7 @@ module (name:"temporal_typed_pipes",version:"0.1",author:"Ubytec")
             t_uint64 keys 0 t_uint64 values 0 t_uint64 scope 0 t_uint64 floor 0
             t_uint64 bits 0 t_uint64 status 0 t_uint64 kind 0 t_uint64 merged 0 t_uint64 causal 0
         }
-        if TemporalCellGet(@types, 0) != 20 || TemporalCellGet(@types, 1) != 4294967295 || @queue == 0 || @output == 0 || @outputExtent < 6 || @clock == 0xFFFF_FFFF_FFFF_FFFF || @commit == 0
+        if @receipt == 0 || TemporalCellGet(@receipt, 0) != 2 || TemporalCellGet(@types, 0) != 20 || TemporalCellGet(@types, 1) != 4294967295 || @queue == 0 || @output == 0 || @outputExtent < 6 || @clock == 0xFFFF_FFFF_FFFF_FFFF || @commit == 0
             return 0
         end
         count = TemporalCellGet(@topology, 0)

@@ -74,8 +74,19 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
             t_uint64 parentFn 0 t_uint64 parentPc 0 t_uint64 parentActivation 0
             t_uint64 floor 0 t_uint64 blockMark 0 t_uint64 inputs 0 t_uint64 status 0 t_uint64 completion 0
         }
-        if TemporalCellGet(@receipt, 0) != 1
+        // Distinct private admission markers; batch mode never sees
+        // a nominal authority bank or descriptor.
+        if @receipt == 0
             return 0
+        end
+        if TemporalCellGet(@receipt, 0) == 2
+            if TemporalCellGet(@types, 0) != 20 || @bank != 0 || @authorityDirectory != 0
+                return 0
+            end
+        else
+            if TemporalCellGet(@receipt, 0) != 1 || TemporalCellGet(@types, 0) < 21 || TemporalCellGet(@types, 0) > 23
+                return 0
+            end
         end
         frame = TemporalTypedActivationTop(@frames)
         if @frame == 0 || TemporalTypedOperandCells(TemporalCellGet(@frames, 2)) > @operandExtent
