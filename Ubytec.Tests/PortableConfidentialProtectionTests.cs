@@ -227,6 +227,115 @@ public class PortableConfidentialProtectionTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    private sealed class CountingJournalStore(IJournalBlockStore inner) : IJournalBlockStore
+    {
+        internal int Reads, Writes;
+        internal bool FailWrite;
+        internal JournalStorageBlock? Substitute;
+        public void Put(JournalStorageBlock block)
+        {
+            Writes++;
+            if (FailWrite) throw new IOException("Injected journal persistence failure.");
+            inner.Put(block);
+        }
+        public JournalStorageBlock Read(JournalStorageReference expected)
+        {
+            Reads++;
+            return Substitute ?? inner.Read(expected);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void JournalCacheEvictsOnlyResidencyAndReopensExactHistory(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-journal-cache-").FullName;
+        try
+        {
+            var backing = new CountingJournalStore(new FileJournalBlockStore(directory,
+                mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered));
+            var cache = new CachedJournalBlockStore(backing, 8, maxEntries: 2);
+            var first = JournalStorageBlock.FromPublic([1, 0, 0, 0]);
+            var second = JournalStorageBlock.FromPublic([2, 0, 0, 0]);
+            var third = JournalStorageBlock.FromPublic([3, 0, 0, 0]);
+            cache.Put(first);
+            cache.Put(second);
+            Assert.Equal(0, backing.Reads);
+            Assert.Equal(8L, cache.ResidentBytes);
+            Assert.Equal(2, cache.ResidentCount);
+            Assert.Same(first, cache.Read(first.Reference)); // first becomes MRU
+            cache.Put(third); // evicts second, not first
+            Assert.Equal(0, backing.Reads);
+            Assert.Same(first, cache.Read(first.Reference));
+            Assert.Equal(second.Bytes.ToArray(), cache.Read(second.Reference).Bytes.ToArray());
+            Assert.Equal(1, backing.Reads);
+            Assert.Equal(8L, cache.ResidentBytes);
+
+            var oversized = JournalStorageBlock.FromPublic(new byte[9]);
+            cache.Put(oversized);
+            Assert.Equal(2, cache.ResidentCount);
+            Assert.Equal(oversized.Bytes.ToArray(), cache.Read(oversized.Reference).Bytes.ToArray());
+            Assert.Equal(2, backing.Reads);
+            Assert.Equal(8L, cache.ResidentBytes);
+
+            var neverPublished = JournalStorageBlock.FromPublic([99]);
+            backing.FailWrite = true;
+            Assert.Throws<IOException>(() => cache.Put(neverPublished));
+            backing.FailWrite = false;
+            Assert.Throws<FileNotFoundException>(() => cache.Read(neverPublished.Reference));
+            Assert.Equal(8L, cache.ResidentBytes);
+
+            cache.SetBudget(4);
+            Assert.Equal(4L, cache.ResidentBytes);
+            cache.SetBudget(0);
+            Assert.Equal(0L, cache.ResidentBytes);
+            Assert.Equal(0, cache.ResidentCount);
+            Assert.Equal(5, backing.Writes);
+            foreach (var original in new[] { first, second, third, oversized })
+                Assert.Equal(original.Bytes.ToArray(), cache.Read(original.Reference).Bytes.ToArray());
+            Assert.Equal(0, cache.ResidentCount);
+            Assert.Equal(4, Directory.GetFiles(directory).Length);
+
+            cache.SetBudget(8);
+            backing.Substitute = second;
+            Assert.Throws<CryptographicException>(() => cache.Read(first.Reference));
+            Assert.Equal(0, cache.ResidentCount);
+            backing.Substitute = null;
+
+            // Cache only ciphertext; decryption never becomes a cache entry.
+            var journal = Guid.NewGuid();
+            var domain = Guid.NewGuid();
+            var policy = Context();
+            var order = SHA256.HashData("timeline"u8);
+            byte[] payload = [71, 22, 99];
+            var secret = JournalStorageBlock.SealSecret(payload, journal, domain, 1, 1, 39,
+                256, order, policy, new TestSender(), ConfidentialPlaintextMemory.Managed);
+            cache.SetBudget(secret.Reference.Length);
+            cache.Put(secret);
+            Assert.Same(secret, cache.Read(secret.Reference));
+            Assert.Equal((long)secret.Reference.Length, cache.ResidentBytes);
+            cache.DropResident();
+            Assert.Equal(0L, cache.ResidentBytes);
+            var reloaded = cache.Read(secret.Reference);
+            Assert.Equal(JournalStorageKind.Confidential, reloaded.Reference.Kind);
+            Assert.Equal(secret.Bytes.ToArray(), reloaded.Bytes.ToArray());
+            using (var opened = ConfidentialJournalProtection.Open(reloaded.Bytes,
+                Convert.FromHexString(secret.Reference.Digest), journal, domain, 1, 1, 39, 256,
+                order, policy, new TestReceiver(), new TestReceiver(), (_, _) => true, ConfidentialPlaintextMemory.Managed))
+                Assert.Equal(payload, opened.Payload.ToArray());
+            Assert.Equal((long)secret.Reference.Length, cache.ResidentBytes);
+
+            // Count limit independently bounds small-block metadata.
+            var countBound = new CachedJournalBlockStore(backing, long.MaxValue, maxEntries: 1);
+            _ = countBound.Read(first.Reference);
+            _ = countBound.Read(second.Reference);
+            Assert.Equal(1, countBound.ResidentCount);
+            Assert.Equal(4L, countBound.ResidentBytes);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {
