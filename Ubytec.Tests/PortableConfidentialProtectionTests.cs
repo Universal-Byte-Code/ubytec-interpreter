@@ -1192,6 +1192,61 @@ public class PortableConfidentialProtectionTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CausalArchiveRetainsOnlyClocksAndOrdinalsUnderIndependentPin(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-causal-archive-").FullName;
+        try
+        {
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            var blocks = new CachedJournalBlockStore(
+                new FileJournalBlockStore(Path.Combine(directory, "blocks"), access), 0);
+            using var heads = new FileJournalHeadStore(Path.Combine(directory, "source"), blocks,
+                Guid.NewGuid(), 39, RandomNumberGenerator.GetBytes(32));
+            var genesis = heads.Create();
+            using var writer = new PublicJournalWriter(heads, genesis, directory, access, 47);
+            for (ulong i = 1; i <= 7; i++)
+            {
+                var row = new ulong[39]; row[3] = i * 19; row[4] = i; row[38] = 123456;
+                writer.Append(row);
+            }
+            var pinned = writer.Flush();
+            Guid archiveId = Guid.NewGuid();
+            byte[] key = RandomNumberGenerator.GetBytes(32);
+            using var archive = MediumJournalCausalArchive.OpenBound(Path.Combine(directory, "archive"),
+                blocks, heads.JournalId, archiveId, Convert.FromHexString(genesis.Digest), key);
+            var zero = archive.Create();
+            Assert.Equal(0UL, MediumJournalRetention.Full.RequestedThrough(7));
+            ulong through = MediumJournalRetention.Tail(3).RequestedThrough(7);
+            Assert.Equal(4UL, through);
+            var first = MediumJournalCausalArchive.Extend(heads, pinned, archive, zero, through,
+                directory, access, 18);
+            Assert.Equal(4UL, first.LastOrdinal);
+            var rest = MediumJournalCausalArchive.Extend(heads, pinned, archive, first, 7,
+                directory, access, 18);
+            Assert.Equal(7UL, rest.LastOrdinal);
+            var evidence = new ulong[39];
+            Assert.False(MediumJournalCausalArchive.TryReadDependency(archive, first, 5, evidence));
+            for (ulong i = 1; i <= 7; i++)
+            {
+                Assert.True(MediumJournalCausalArchive.TryReadDependency(archive, rest, i, evidence));
+                for (int cell = 0; cell < evidence.Length; cell++)
+                    Assert.Equal(cell == 3 ? i * 19 : cell == 4 ? i : 0UL, evidence[cell]);
+            }
+            Assert.Equal(rest.Digest, MediumJournalCausalArchive.Extend(heads, pinned, archive, rest,
+                7, directory, access, 18).Digest);
+            Assert.Null(archive.ReadNext(rest));
+            Assert.Null(heads.ReadNext(pinned));
+            using var wrong = MediumJournalCausalArchive.OpenBound(Path.Combine(directory, "archive"),
+                blocks, Guid.NewGuid(), archiveId, Convert.FromHexString(genesis.Digest), key);
+            Assert.Throws<CryptographicException>(() => wrong.OpenCheckpoint(0, zero.Digest));
+            Assert.Equal(0, blocks.ResidentCount);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void PublicationDriverRetriesStorageBeforeAcknowledgingAndDoesNotAdvanceAgain()
     {
