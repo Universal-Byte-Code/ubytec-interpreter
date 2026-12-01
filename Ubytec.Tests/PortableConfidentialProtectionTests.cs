@@ -238,6 +238,7 @@ public class PortableConfidentialProtectionTests
             if (FailWrite) throw new IOException("Injected journal persistence failure.");
             inner.Put(block);
         }
+        public void SynchronizePublished(IJournalDirectoryBarrier barrier) => inner.SynchronizePublished(barrier);
         public JournalStorageBlock Read(JournalStorageReference expected)
         {
             Reads++;
@@ -477,6 +478,94 @@ public class PortableConfidentialProtectionTests
             File.Delete(rootPath);
             Assert.Throws<FileNotFoundException>(() => reader.ReadNext(one));
             Assert.Equal(one.Digest, reader.OpenCheckpoint(1, one.Digest).Digest);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    private sealed class RecordingJournalBarrier : IJournalDirectoryBarrier
+    {
+        internal readonly List<string> Calls = [];
+        internal string? FailAt;
+        internal Action<string>? Observe;
+        public void Synchronize(string directory)
+        {
+            Calls.Add(directory);
+            Observe?.Invoke(directory);
+            if (directory == FailAt) throw new IOException("Injected persistence barrier failure.");
+        }
+    }
+
+    [Fact]
+    public void JournalDurabilityOrdersBlocksBeforeHeadAndRecoversUncertainPublication()
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-journal-durable-").FullName;
+        try
+        {
+            string heads = Path.Combine(directory, "heads"), blocks = Path.Combine(directory, "blocks");
+            var barrier = new RecordingJournalBarrier();
+            var backing = new CachedJournalBlockStore(new FileJournalBlockStore(blocks,
+                JournalStorageAccess.Buffered), 0);
+            Guid journal = Guid.NewGuid();
+            byte[] key = RandomNumberGenerator.GetBytes(32);
+            using var writer = new FileJournalHeadStore(heads, backing, journal, 39, key, barrier);
+            string firstPath = Path.Combine(heads, "0000000000000000.head");
+            string nextPath = Path.Combine(heads, "0000000000000001.head");
+            barrier.Observe = path =>
+            {
+                if (path == blocks) Assert.False(File.Exists(firstPath));
+                else Assert.True(File.Exists(firstPath));
+            };
+            var zero = writer.Create();
+            Assert.Equal(new[] { blocks, heads }, barrier.Calls);
+            barrier.Calls.Clear();
+            barrier.Observe = path => Assert.Equal(path == heads, File.Exists(nextPath));
+
+            var block = JournalStorageBlock.FromPublic([73]);
+            barrier.FailAt = blocks;
+            Assert.Throws<IOException>(() => writer.Append(zero, 1, 1, block));
+            Assert.False(File.Exists(nextPath));
+            Assert.Equal(new[] { blocks }, barrier.Calls);
+
+            barrier.Calls.Clear();
+            barrier.FailAt = heads;
+            var uncertain = Assert.Throws<JournalPublicationUncertainException>(() =>
+                writer.Append(zero, 1, 1, block));
+            Assert.Equal(1UL, uncertain.Checkpoint.Generation);
+            Assert.Equal(1UL, uncertain.Checkpoint.LastOrdinal);
+            Assert.Equal(new[] { blocks, heads }, barrier.Calls);
+            Assert.True(File.Exists(nextPath));
+
+            barrier.Calls.Clear();
+            barrier.FailAt = null;
+            barrier.Observe = null;
+            using var reader = new FileJournalHeadStore(heads, backing, journal, 39, key, barrier);
+            var recovered = Assert.IsType<JournalHeadCheckpoint>(reader.ReadNext(zero));
+            Assert.Equal(uncertain.Checkpoint.Digest, recovered.Digest);
+            Assert.Equal(new[] { blocks, heads }, barrier.Calls);
+            Assert.Throws<InvalidOperationException>(() => writer.Append(zero, 1, 1, block));
+            Assert.Equal(recovered.Digest, reader.OpenCheckpoint(1, recovered.Digest).Digest);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
+    public void LinuxJournalDurabilitySynchronizesAnActualDirectory()
+    {
+        if (!OperatingSystem.IsLinux())
+        {
+            Assert.Throws<PlatformNotSupportedException>(() => new LinuxJournalDirectoryBarrier());
+            return;
+        }
+        string directory = Directory.CreateTempSubdirectory("ubytec-journal-fsync-").FullName;
+        try
+        {
+            var barrier = new LinuxJournalDirectoryBarrier();
+            var backing = new FileJournalBlockStore(Path.Combine(directory, "blocks"), JournalStorageAccess.Buffered);
+            using var writer = new FileJournalHeadStore(Path.Combine(directory, "heads"), backing,
+                Guid.NewGuid(), 39, RandomNumberGenerator.GetBytes(32), barrier);
+            var initial = writer.Create();
+            var next = writer.Append(initial, 1, 1, JournalStorageBlock.FromPublic([42]));
+            Assert.Equal(next.Digest, writer.OpenCheckpoint(next.Generation, next.Digest).Digest);
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

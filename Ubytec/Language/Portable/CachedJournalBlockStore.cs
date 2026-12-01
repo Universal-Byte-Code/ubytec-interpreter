@@ -49,6 +49,11 @@ internal sealed class CachedJournalBlockStore : IJournalBlockStore
         }
     }
 
+    public void SynchronizePublished(IJournalDirectoryBarrier barrier)
+    {
+        lock (gate) backing.SynchronizePublished(barrier);
+    }
+
     public JournalStorageBlock Read(JournalStorageReference expected)
     {
         ArgumentNullException.ThrowIfNull(expected);

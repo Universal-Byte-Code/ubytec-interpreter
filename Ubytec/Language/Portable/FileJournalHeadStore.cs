@@ -19,6 +19,8 @@ internal sealed class FileJournalHeadStore : IDisposable
     private const int RecordBytes = BodyBytes + 32;
     private readonly string directory;
     private readonly PersistentJournalDirectory index;
+    private readonly IJournalBlockStore blocks;
+    private readonly IJournalDirectoryBarrier? directoryBarrier;
     private readonly Guid journal;
     private readonly int width;
     private readonly byte[] key;
@@ -26,11 +28,14 @@ internal sealed class FileJournalHeadStore : IDisposable
     private bool disposed;
 
     internal FileJournalHeadStore(string directory, IJournalBlockStore blocks,
-        Guid journal, int width, ReadOnlySpan<byte> authenticationKey)
+        Guid journal, int width, ReadOnlySpan<byte> authenticationKey,
+        IJournalDirectoryBarrier? directoryBarrier = null)
     {
         if (authenticationKey.Length != 32)
             throw new ArgumentException("Expected a dedicated 256-bit journal head key.", nameof(authenticationKey));
         index = new(blocks, journal, width);
+        this.blocks = blocks;
+        this.directoryBarrier = directoryBarrier;
         this.directory = Path.GetFullPath(directory);
         Directory.CreateDirectory(this.directory);
         this.journal = journal;
@@ -56,7 +61,9 @@ internal sealed class FileJournalHeadStore : IDisposable
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            return RequireCheckpoint(generation, expectedDigest);
+            var checkpoint = RequireCheckpoint(generation, expectedDigest);
+            SynchronizeRecovered();
+            return checkpoint;
         }
     }
 
@@ -78,7 +85,9 @@ internal sealed class FileJournalHeadStore : IDisposable
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            return ReadNextCore(RequireCheckpoint(expected.Generation, expected.Digest));
+            var next = ReadNextCore(RequireCheckpoint(expected.Generation, expected.Digest));
+            SynchronizeRecovered();
+            return next;
         }
     }
 
@@ -121,6 +130,13 @@ internal sealed class FileJournalHeadStore : IDisposable
         }
     }
 
+    private void SynchronizeRecovered()
+    {
+        if (directoryBarrier is null) return;
+        blocks.SynchronizePublished(directoryBarrier);
+        directoryBarrier.Synchronize(directory);
+    }
+
     private JournalHeadCheckpoint Publish(ulong generation, ulong last,
         JournalStorageReference root, ReadOnlySpan<byte> previous)
     {
@@ -135,6 +151,10 @@ internal sealed class FileJournalHeadStore : IDisposable
         Convert.FromHexString(root.Digest).CopyTo(bytes[44..76]);
         previous.CopyTo(bytes[76..108]);
         HMACSHA256.HashData(key, bytes[..BodyBytes], bytes[BodyBytes..]);
+        var checkpoint = new JournalHeadCheckpoint(generation, last, root,
+            Convert.ToHexString(SHA256.HashData(record)));
+        // Every referenced object must precede publication of its root.
+        if (directoryBarrier is not null) blocks.SynchronizePublished(directoryBarrier);
         string destination = PathFor(generation);
         string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".pending");
         try
@@ -147,12 +167,20 @@ internal sealed class FileJournalHeadStore : IDisposable
             // Same-directory rename with no replacement. A crash before
             // this point leaves only an unreachable temporary record.
             File.Move(temporary, destination, overwrite: false);
+            if (directoryBarrier is not null)
+            {
+                try { directoryBarrier.Synchronize(directory); }
+                catch (Exception failure)
+                {
+                    throw new JournalPublicationUncertainException(checkpoint, failure);
+                }
+            }
         }
         finally
         {
             if (File.Exists(temporary)) File.Delete(temporary);
         }
-        return new(generation, last, root, Convert.ToHexString(SHA256.HashData(record)));
+        return checkpoint;
     }
 
     private (JournalHeadCheckpoint Head, byte[] Previous) Read(ulong generation)

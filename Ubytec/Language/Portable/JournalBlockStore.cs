@@ -76,6 +76,11 @@ internal interface IJournalBlockStore
 {
     void Put(JournalStorageBlock block);
     JournalStorageBlock Read(JournalStorageReference expected);
+
+    // A strict head publisher must not assume durability from an unknown
+    // provider. Existing process-only adapters may omit this capability.
+    void SynchronizePublished(IJournalDirectoryBarrier barrier) =>
+        throw new PlatformNotSupportedException("Journal provider has no publication barrier.");
 }
 
 /// <summary>Reference host provider: one immutable content-addressed file
@@ -110,7 +115,7 @@ internal sealed class FileJournalBlockStore : IJournalBlockStore
         }
         // Never expose partial bytes under the published content key.
         // Flush the file before same-directory, no-overwrite publication.
-        // Directory fsync/root-manifest transactions are separate concerns.
+        // Directory persistence is batched by SynchronizePublished.
         string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".pending");
         try
         {
@@ -129,6 +134,13 @@ internal sealed class FileJournalBlockStore : IJournalBlockStore
         {
             if (File.Exists(temporary)) File.Delete(temporary);
         }
+    }
+
+    public void SynchronizePublished(IJournalDirectoryBarrier barrier)
+    {
+        ArgumentNullException.ThrowIfNull(barrier);
+        // Put flushes each file before publishing its immutable name.
+        barrier.Synchronize(directory);
     }
 
     public JournalStorageBlock Read(JournalStorageReference expected)
