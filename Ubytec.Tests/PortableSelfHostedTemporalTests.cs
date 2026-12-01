@@ -4585,16 +4585,20 @@ public sealed class PortableSelfHostedTemporalTests
                     $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
                 return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
             }
-            Assert.Equal(1L, Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
-                Address(hashScratch), "352", Address(types), "64", Address(functions), "64",
-                Address(topology), "16", Address(header), Address(names), "2304", Address(locations), "32",
-                Address(grants), "64", Address(authorities), "64", Address(relations), "64", Address(designations), "64",
-                Address(trusted), binding.Length.ToString(), Address(table), "128", Address(dynamicTable), "128",
-                Address(queue), "128", "4", "4", scenario == "full-inbox" ? "1" : "4", Address(sites), "64", Address(pool), "512", "32",
-                Address(scratch), "128", Address(work), "16", Address(flow), "2048", Address(origins), "4096",
-                Address(effects), "32", Address(receipt), "18"));
-            Assert.Equal(2L, Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
-                "2", "4", "4", Address(frames), "64", Address(arenas), "128", Address(loans), "128", Address(operands), "2056"));
+            void PrepareRun()
+            {
+                Assert.Equal(1L, Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
+                    Address(hashScratch), "352", Address(types), "64", Address(functions), "64",
+                    Address(topology), "16", Address(header), Address(names), "2304", Address(locations), "32",
+                    Address(grants), "64", Address(authorities), "64", Address(relations), "64", Address(designations), "64",
+                    Address(trusted), binding.Length.ToString(), Address(table), "128", Address(dynamicTable), "128",
+                    Address(queue), "128", "4", "4", scenario == "full-inbox" ? "1" : "4", Address(sites), "64", Address(pool), "512", "32",
+                    Address(scratch), "128", Address(work), "16", Address(flow), "2048", Address(origins), "4096",
+                    Address(effects), "32", Address(receipt), "18"));
+                Assert.Equal(2L, Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
+                    "2", "4", "4", Address(frames), "64", Address(arenas), "128", Address(loans), "128", Address(operands), "2056"));
+            }
+            PrepareRun();
             int count;
             if (paged)
             {
@@ -4671,6 +4675,57 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Equal((long)count, Marshal.ReadInt64(continuation, 8));
                     Assert.Equal((ulong)count, bridge.PublishedOrdinal);
                     Assert.Equal(0, blocks.ResidentCount);
+                    // Re-admit the identical artifact and initial state, then
+                    // actually replay from the pinned file-backed history.
+                    // Neither the native window nor the replay cursor holds
+                    // a full prefix, and the original journal is read-only.
+                    var pinned = writer.Published;
+                    PrepareRun();
+                    Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInitReplay", Address(continuation), "20"));
+                    var replay = new PublicMediumJournalReplay(heads, pinned);
+                    MediumReplayState Snapshot() => new(
+                        (ulong)Marshal.ReadInt64(continuation),
+                        (ulong)Marshal.ReadInt64(continuation, 8),
+                        (ulong)Marshal.ReadInt64(continuation, 18 * 8));
+                    void ReadEdges(Span<ulong> ordinals)
+                    {
+                        ordinals[0] = (ulong)Marshal.ReadInt64(window, 12 * 8);
+                        ordinals[1] = (ulong)Marshal.ReadInt64(window, 14 * 8);
+                        ordinals[2] = (ulong)Marshal.ReadInt64(window, 21 * 8);
+                        ordinals[3] = (ulong)Marshal.ReadInt64(window, 22 * 8);
+                    }
+                    bool ResolveReplay(ReadOnlySpan<ulong> rows)
+                    {
+                        var addresses = new string[4];
+                        for (int slot = 0; slot < 4; slot++)
+                        {
+                            var row = rows.Slice(slot * 39, 39);
+                            nint address = dependencyScratch + slot * 39 * 8;
+                            if (row[4] == 0) { addresses[slot] = "0"; continue; }
+                            Marshal.Copy(row.ToArray().Select(x => unchecked((long)x)).ToArray(), 0, address, 39);
+                            addresses[slot] = Address(address);
+                        }
+                        return Invoke("TemporalTypedMediumPagedResolve", Address(continuation), "20",
+                            Address(window), addresses[0], addresses[1], addresses[2], addresses[3]) == 5;
+                    }
+                    bool CompareReplay(ReadOnlySpan<ulong> expected, ulong last)
+                    {
+                        Marshal.Copy(expected.ToArray().Select(x => unchecked((long)x)).ToArray(),
+                            0, relocated, expected.Length);
+                        return Invoke("TemporalTypedMediumPagedReplayMatch", Address(continuation), "20",
+                            Address(relocated), expected.Length.ToString(), last.ToString()) == 1;
+                    }
+                    var driver = new MediumJournalReplayDriver(replay, Snapshot,
+                        () => (ulong)ContinuePage(replay.Matched == 0 ? 2 : 1),
+                        ReadEdges, ResolveReplay, CompareReplay);
+                    MediumReplayProgress progress = MediumReplayProgress.Advanced;
+                    for (int i = 0; i < 256 && progress == MediumReplayProgress.Advanced; i++)
+                        progress = driver.Step();
+                    Assert.Equal(MediumReplayProgress.Complete, progress);
+                    Assert.Equal((ulong)count, driver.Matched);
+                    Assert.Null(heads.ReadNext(pinned));
+                    Assert.Equal(0, blocks.ResidentCount);
+                    Assert.Throws<InvalidOperationException>(() => driver.Step());
                     // Only materialize the completed fixture for the existing
                     // differential assertions; execution never used this array.
                     for (int i = 1; i <= count; i++)
