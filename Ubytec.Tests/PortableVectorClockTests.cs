@@ -52,6 +52,56 @@ public sealed class PortableVectorClockTests
     }
 
     [Fact]
+    public void DeltaRequiresExactBaselineAndPreservesUnsignedAndSignedExtremes()
+    {
+        var session = Guid.NewGuid();
+        var zero = PortableVectorClock.Empty(session);
+        byte[] header = zero.Encode()[..20];
+        var max = PortableVectorClock.Decode([.. header, 1, 0,
+            255, 255, 255, 255, 255, 255, 255, 255, 255, 1], session);
+        var target = max.Tick(ulong.MaxValue);
+        foreach (var (before, after, mode) in new[]
+        {
+            (zero, max, CausalDeltaMode.Monotonic),
+            (zero, max, CausalDeltaMode.Signed),
+            (max, zero, CausalDeltaMode.Signed),
+            (max, target, CausalDeltaMode.Monotonic),
+            (target, zero.Tick(2), CausalDeltaMode.Signed),
+            (target, target, CausalDeltaMode.Monotonic)
+        })
+        {
+            byte[] delta = after.EncodeDelta(before, 12, 13, mode);
+            var recovered = PortableVectorClock.DecodeDelta(delta, before, 12, 13, mode);
+            Assert.Equal(CausalRelation.Equal, after.Compare(recovered));
+            Assert.Equal(delta, recovered.EncodeDelta(before, 12, 13, mode));
+            Assert.Throws<InvalidDataException>(() => PortableVectorClock.DecodeDelta(delta[..^1], before, 12, 13, mode));
+            Assert.Throws<InvalidDataException>(() => PortableVectorClock.DecodeDelta([.. delta, 0], before, 12, 13, mode));
+            Assert.Throws<InvalidDataException>(() => PortableVectorClock.DecodeDelta(delta, before, 11, 13, mode));
+            Assert.Throws<InvalidDataException>(() => PortableVectorClock.DecodeDelta(delta, before, 12, 14, mode));
+            Assert.Throws<System.Security.Cryptography.CryptographicException>(() =>
+                PortableVectorClock.DecodeDelta(delta, before.Tick(8), 12, 13, mode));
+        }
+        Assert.Throws<InvalidDataException>(() => zero.EncodeDelta(max, 1, 2, CausalDeltaMode.Monotonic));
+        byte[] overflow = zero.Tick(3).EncodeDelta(zero, 1, 2, CausalDeltaMode.Monotonic);
+        overflow[^1] = 0;
+        Assert.Throws<InvalidDataException>(() => PortableVectorClock.DecodeDelta(overflow, zero, 1, 2, CausalDeltaMode.Monotonic));
+
+        var beforeDense = zero;
+        for (ulong i = 0; i < 128; i++) beforeDense = beforeDense.Join(max.Tick(i == 0 ? 1UL : i));
+        var afterDense = beforeDense.Tick(1);
+        Assert.True(afterDense.EncodeDelta(beforeDense, 1, 2, CausalDeltaMode.Monotonic).Length <
+            afterDense.EncodeAdaptive().Length);
+        Assert.Equal(58, afterDense.EncodeDelta(beforeDense, 1, 2, CausalDeltaMode.Monotonic).Length);
+        Assert.Equal(56, beforeDense.EncodeDelta(beforeDense, 1, 2, CausalDeltaMode.Monotonic).Length);
+        // Positive causal increments do not pay ZigZag's reduced
+        // one-byte range. The 64 increment costs one vs two value bytes.
+        var sixtyFour = zero;
+        for (int i = 0; i < 64; i++) sixtyFour = sixtyFour.Tick(7);
+        Assert.Equal(sixtyFour.EncodeDelta(zero, 1, 2, CausalDeltaMode.Monotonic).Length + 1,
+            sixtyFour.EncodeDelta(zero, 1, 2, CausalDeltaMode.Signed).Length);
+    }
+
+    [Fact]
     public void AdaptiveEncodingSelectsActualSmallestRepresentation()
     {
         var session = Guid.NewGuid();
