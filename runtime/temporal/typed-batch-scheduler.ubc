@@ -136,6 +136,32 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
     // A zero return invalidates the entire run (including partial effects).
     func TemporalTypedScheduleBatch(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 relationExtent,t_uint64 effects,t_uint64 fuel,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 states,t_uint64 stateExtent,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 pipeOutput,t_uint64 pipeOutputExtent,t_uint64 events,t_uint64 eventExtent) -> t_uint64
     {
+        return TemporalTypedScheduleBatchCore(@receipt, @bytes, @length, @types, @functions, @sites, @topology, @relations, @relationExtent, @effects, @fuel, @frameCapacity, @individualCapacity, @loanCapacity, @states, @stateExtent, @frames, @frameExtent, @arenas, @arenaExtent, @loans, @loanExtent, @operands, @operandExtent, @arguments, @argumentExtent, @queue, @queueExtent, @queueCapacity, @pipeOutput, @pipeOutputExtent, @events, @eventExtent, 0, 0)
+    }
+
+    // Compare one complete private row before advancing the frontier.
+    func TemporalTypedBatchReplayMatch(t_uint64 events,t_uint64 expected,t_uint64 count,t_uint64 index) -> t_uint64
+    {
+        if @expected == 0
+            return 1
+        end
+        if @index >= @count
+            return 0
+        end
+        t_uint64 actualRow = TemporalTypedBatchEvent(@events, @index)
+        t_uint64 expectedRow = TemporalTypedBatchEvent(@expected, @index)
+        t_uint64 i = 0
+        while @i < 17
+            if TemporalCellGet(@actualRow, @i) != TemporalCellGet(@expectedRow, @i)
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
+
+    func TemporalTypedScheduleBatchCore(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 relationExtent,t_uint64 effects,t_uint64 fuel,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 states,t_uint64 stateExtent,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 pipeOutput,t_uint64 pipeOutputExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedCount) -> t_uint64
+    {
         local
         {
             t_uint64 contexts 0 t_uint64 frameCells 0 t_uint64 arenaCells 0 t_uint64 loanCells 0 t_uint64 operandCells 0
@@ -145,7 +171,7 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
             t_uint64 failed 0 t_uint64 kind 0 t_uint64 status 0 t_uint64 disposition 0 t_uint64 offset 0 t_uint64 op 0
             t_uint64 clock 0 t_uint64 peer 0 t_uint64 primitive 0 t_uint64 bits 0 t_uint64 sendCommit 0 t_uint64 waitCommit 0
         }
-        if @receipt == 0 || TemporalCellGet(@receipt, 0) != 2 || TemporalCellGet(@types, 0) != 20 || @fuel == 0 || @fuel > 1_000_000
+        if @receipt == 0 || TemporalCellGet(@receipt, 0) != 2 || TemporalCellGet(@types, 0) != 20 || @fuel == 0 || @fuel > 1_000_000 || @events == 0
             return 0
         end
         contexts = TemporalCellGet(@topology, 0)
@@ -187,6 +213,10 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
             end
             call TemporalCellSet(@state, 0, 1)
             call TemporalTypedBatchWrite(@events, @commit, 0, @context, @state, 8, @activation, TemporalCellGet(TemporalTypedProcessRow(@topology, @i), 2), 4294967295, 1, 0, 0, 0, 0, 0)
+            if !TemporalTypedBatchReplayMatch(@events, @expected, @expectedCount, @commit)
+                failed = 1
+                break
+            end
             ++commit
             ++live
             ++i
@@ -355,9 +385,16 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                     call TemporalCellSet(@state, 7, 0)
                 end
                 call TemporalTypedBatchWrite(@events, @commit, @round, @context, @state, @kind, @activation, @fn, @pc, @clock, @peer, @primitive, @bits, @sendCommit, @waitCommit)
+                if !TemporalTypedBatchReplayMatch(@events, @expected, @expectedCount, @commit)
+                    failed = 1
+                    break
+                end
                 ++commit
                 ++i
             end
+        end
+        if @expected != 0 && @commit != @expectedCount
+            failed = 1
         end
         if @failed != 0
             i = 0
@@ -365,6 +402,12 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                 call TemporalTypedPipeCloseDestination(@queue, @i + 1)
                 drop 0
                 call TemporalTypedScheduleAbort(TemporalCellAddress(@frames, @i * @frameCells), TemporalCellAddress(@arenas, @i * @arenaCells), TemporalCellAddress(@loans, @i * @loanCells), 0, TemporalCellAddress(@operands, @i * @operandCells))
+                state = TemporalTypedBatchState(@states, @i)
+                j = 0
+                while @j < 9
+                    call TemporalCellSet(@state, @j, 0)
+                    ++j
+                end
                 ++i
             end
             return 0
@@ -374,24 +417,24 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
 
     // Exact replay of the private batch journal including all causal
     // dependency fields. Replay rebuilds fresh frames and queue; no
-    // external effects or public trace are admitted. A mismatch invalidates
-    // the entire observed projection, not only the differing event.
+    // external effects or public trace are admitted. A mismatch aborts
+    // immediately, discarding private activations and inboxes. The divergent
+    // private effect is not rolled back; the immutable admission can be reused.
     func TemporalTypedScheduleBatchReplay(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 relationExtent,t_uint64 effects,t_uint64 fuel,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 states,t_uint64 stateExtent,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 pipeOutput,t_uint64 pipeOutputExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedExtent,t_uint64 expectedCount) -> t_uint64
     {
-        if @expected == 0 || @events == 0 || @expected == @events || @expectedCount == 0 || @expectedCount > 1_000_000 || @expectedCount > @expectedExtent / 17 || @expectedCount > @eventExtent / 17
+        if @expected == 0 || @events == 0 || @expectedCount == 0 || @expectedCount > 1_000_000 || @expectedCount > @expectedExtent / 17 || @expectedCount > @eventExtent / 17
             return 0
         end
-        t_uint64 count = TemporalTypedScheduleBatch(@receipt, @bytes, @length, @types, @functions, @sites, @topology, @relations, @relationExtent, @effects, @fuel, @frameCapacity, @individualCapacity, @loanCapacity, @states, @stateExtent, @frames, @frameExtent, @arenas, @arenaExtent, @loans, @loanExtent, @operands, @operandExtent, @arguments, @argumentExtent, @queue, @queueExtent, @queueCapacity, @pipeOutput, @pipeOutputExtent, @events, @expectedCount * 17)
-        if @count != @expectedCount
-            return 0
-        end
-        t_uint64 i = 0
-        while @i < @count * 17
-            if TemporalCellGet(@events, @i) != TemporalCellGet(@expected, @i)
+        t_uint64 size = @expectedCount * 17 * 8
+        if @expected >= @events
+            if @expected - @events < @size
                 return 0
             end
-            ++i
+        else
+            if @events - @expected < @size
+                return 0
+            end
         end
-        return @count
+        return TemporalTypedScheduleBatchCore(@receipt, @bytes, @length, @types, @functions, @sites, @topology, @relations, @relationExtent, @effects, @fuel, @frameCapacity, @individualCapacity, @loanCapacity, @states, @stateExtent, @frames, @frameExtent, @arenas, @arenaExtent, @loans, @loanExtent, @operands, @operandExtent, @arguments, @argumentExtent, @queue, @queueExtent, @queueCapacity, @pipeOutput, @pipeOutputExtent, @events, @expectedCount * 17, @expected, @expectedCount)
     }
 }

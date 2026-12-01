@@ -2547,7 +2547,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.WriteInt64(batchEvents, 17 * 32 * 8, 123456);
             Marshal.WriteInt64(batchStates, 18 * 8, 123456);
             long count = Schedule();
-            Assert.Equal(12L, count); // two admissions + seven sender + three receiver events
+            Assert.Equal(nonblocking ? 10L : 12L, count); // try-empty receiver closes before sender reaches SEND
             long[][] Events() => Enumerable.Range(0, checked((int)count)).Select(i =>
             {
                 long[] row = new long[17];
@@ -2555,18 +2555,19 @@ public sealed class PortableSelfHostedTemporalTests
                 return row;
             }).ToArray();
             var events = Events();
-            var sendEvent = Assert.Single(events.Where(e => e[5] == 9));
-            Assert.Equal(73L, sendEvent[14]);
-            Assert.Equal(2L, Marshal.ReadInt64(batchStates, 0));
+            Assert.Equal(nonblocking ? 3L : 2L, Marshal.ReadInt64(batchStates, 0));
             Assert.Equal(2L, Marshal.ReadInt64(batchStates, 9 * 8));
             Assert.Equal(nonblocking ? 0L : 73L, Marshal.ReadInt64(batchStates, 14 * 8));
             if (nonblocking)
             {
                 Assert.Single(events.Where(e => e[5] == 11));
-                Assert.DoesNotContain(events, e => e[5] == 12);
+                Assert.Single(events.Where(e => e[5] == 15));
+                Assert.DoesNotContain(events, e => e[5] is 9 or 12);
             }
             else
             {
+                var sendEvent = Assert.Single(events.Where(e => e[5] == 9));
+                Assert.Equal(73L, sendEvent[14]);
                 var waitEvent = Assert.Single(events.Where(e => e[5] == 12));
                 var receiveEvent = Assert.Single(events.Where(e => e[5] == 10));
                 Assert.Equal(waitEvent[9] - 1, receiveEvent[9]);
@@ -2589,6 +2590,18 @@ public sealed class PortableSelfHostedTemporalTests
                 Invoke("TemporalTypedScheduleBatchReplay", [.. ScheduleArgs(eventCells), Address(expectedBuffer),
                     extent.ToString(), expectedCount.ToString()]);
             Assert.Equal(count, Replay(count, expectedCells, expected));
+            // A first-root divergence must not initialize a second root
+            // event or execute any guest instruction. Private state is discarded.
+            Marshal.WriteInt64(expected, 0, 1);
+            Marshal.WriteInt64(batchEvents, 17 * 8, 123456);
+            Assert.Equal(0L, Replay(count, expectedCells, expected));
+            Assert.Equal(123456L, Marshal.ReadInt64(batchEvents, 17 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(batchFrames, 3 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(batchFrames, 12 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(batchStates));
+            Assert.Equal(0L, Marshal.ReadInt64(batchStates, 9 * 8));
+            Marshal.WriteInt64(expected, 0, 0);
+            Assert.Equal(count, Replay(count, expectedCells, expected));
             // Corrupt every field in a communication event (including both
             // dependencies), plus the final return value and event count.
             int eventIndex = Array.FindIndex(events, e => e[5] == (nonblocking ? 11 : 10));
@@ -2598,13 +2611,18 @@ public sealed class PortableSelfHostedTemporalTests
                 int offset = (eventIndex * 17 + field) * 8;
                 long original = Marshal.ReadInt64(expected, offset);
                 Marshal.WriteInt64(expected, offset, original ^ 1);
+                int nextRow = (eventIndex + 1) * 17 * 8;
+                Marshal.WriteInt64(batchEvents, nextRow, 123456);
                 Assert.Equal(0L, Replay(count, expectedCells, expected));
+                Assert.Equal(123456L, Marshal.ReadInt64(batchEvents, nextRow));
+                Assert.Equal(0L, Marshal.ReadInt64(batchQueue, 3 * 8));
                 Marshal.WriteInt64(expected, offset, original);
             }
             Assert.Equal(0L, Replay(count - 1, expectedCells, expected));
             Assert.Equal(0L, Replay(count, expectedCells - 1, expected));
             Assert.Equal(0L, Replay(count, expectedCells, expected, expectedCells - 1));
             Assert.Equal(0L, Replay(count, expectedCells, batchEvents));
+            Assert.Equal(0L, Replay(count, expectedCells, batchEvents + 8));
             Assert.Equal(count, Replay(count, expectedCells, expected));
             Assert.Equal(123456L, Marshal.ReadInt64(expected, expectedCells * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(batchEvents, 17 * 32 * 8));
