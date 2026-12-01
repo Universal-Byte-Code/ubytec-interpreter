@@ -20,7 +20,8 @@ internal sealed unsafe class NativeMediumJournalSession
     private readonly nint control, window;
     private readonly ulong[] schedule;
     private readonly int windowRows;
-    private readonly NativeMediumJournalMode mode;
+    private NativeMediumJournalMode mode;
+    private MediumJournalReplayDriver? recovery;
 
     internal NativeMediumJournalSession(InvokeEntry invoke, NativeMediumJournalMode mode,
         nint run, ulong fuel, nint states, ulong stateExtent,
@@ -157,4 +158,57 @@ internal sealed unsafe class NativeMediumJournalSession
         if (mode != NativeMediumJournalMode.ConfidentialReplay) throw new InvalidOperationException("Wrong native mode.");
         return new(cursor, Snapshot, Advance, ReadEdges, Resolve, MatchReplay);
     }
+    internal MediumJournalReplayDriver Recover(PublicMediumJournalReplay cursor)
+    {
+        if (mode != NativeMediumJournalMode.PublicReplay || recovery is not null || Snapshot().Status != 0)
+            throw new InvalidOperationException("Recovery requires a fresh replay session.");
+        return recovery = new(cursor, Snapshot, Advance, ReadEdges, Resolve, MatchReplay, stopAtPrefix: true);
+    }
+
+    internal MediumJournalReplayDriver Recover(ConfidentialMediumJournalReplay cursor)
+    {
+        if (mode != NativeMediumJournalMode.ConfidentialReplay || recovery is not null || Snapshot().Status != 0)
+            throw new InvalidOperationException("Recovery requires a fresh confidential replay session.");
+        return recovery = new(cursor, Snapshot, Advance, ReadEdges, Resolve, MatchReplay, stopAtPrefix: true);
+    }
+
+    // Only the exact cursor owned by this session may authorize the change.
+    // The writer must have independently reopened the identical head and
+    // exclusive journal custody. No ordinal-only or guest-issued receipt.
+    private ulong Promote(JournalHeadCheckpoint current, NativeMediumJournalMode expected)
+    {
+        if (mode != expected || recovery is not { PrefixMatched: true } proof)
+            throw new InvalidOperationException("No completed prefix recovery.");
+        var pin = proof.Checkpoint;
+        var s = Snapshot();
+        if (pin.Digest != current.Digest || pin.Generation != current.Generation ||
+            pin.LastOrdinal != current.LastOrdinal || proof.Matched != current.LastOrdinal ||
+            s.LastOrdinal != current.LastOrdinal || s.Count != 0 ||
+            (s.LastOrdinal == 0 ? s.Status != 0 : s.Status != 1))
+            throw new InvalidOperationException("Recovered continuation and writer checkpoint differ.");
+        if (invoke("TemporalTypedMediumPagedPromoteRecovery", [Address(control), 20, s.LastOrdinal]) != 1)
+            throw new InvalidOperationException("Native recovery promotion failed.");
+        mode = expected == NativeMediumJournalMode.PublicReplay
+            ? NativeMediumJournalMode.Public : NativeMediumJournalMode.Confidential;
+        recovery = null;
+        return s.LastOrdinal;
+    }
+
+    internal MediumJournalPublicationDriver Resume(PublicMediumJournalBridge bridge)
+    {
+        ulong ordinal = Promote(bridge.CleanCheckpoint, NativeMediumJournalMode.PublicReplay);
+        return new(bridge, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
+            AcknowledgePublic, ordinal);
+    }
+
+    internal MediumJournalPublicationDriver Resume(MixedMediumJournalBridge bridge, ConfidentialJournalRoute route)
+    {
+        ArgumentNullException.ThrowIfNull(route);
+        if (route.Memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
+            throw new InvalidOperationException("Confidential recovery requires protected memory.");
+        ulong ordinal = Promote(bridge.CleanCheckpoint, NativeMediumJournalMode.ConfidentialReplay);
+        return new(bridge, route, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
+            AcknowledgePublic, AcknowledgeSecret, ordinal);
+    }
+
 }

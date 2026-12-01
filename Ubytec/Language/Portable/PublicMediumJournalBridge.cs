@@ -20,6 +20,8 @@ internal sealed class PublicMediumJournalBridge
     }
 
     internal ulong PublishedOrdinal => writer.Published.LastOrdinal;
+    internal JournalHeadCheckpoint CleanCheckpoint => writer.LastAccepted == PublishedOrdinal
+        ? writer.Published : throw new InvalidOperationException("Publication bridge has pending rows.");
 
     // Dependency evidence must come from the published frontier, not a
     // pending row. Zero denotes no causal edge and requires no read.

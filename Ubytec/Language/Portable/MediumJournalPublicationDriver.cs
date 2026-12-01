@@ -31,21 +31,21 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
     internal MediumJournalPublicationDriver(PublicMediumJournalBridge bridge,
         Func<MediumReplayState> state, Func<ulong> advance, Func<ulong> route,
         MediumJournalReplayDriver.ReadEdges edges, MediumJournalReplayDriver.ResolveEdges resolve,
-        ReadWindow read, PublicMediumJournalReplay.CompareWindow acknowledge)
-        : this(bridge, null, null, state, advance, route, edges, resolve, read, acknowledge, acknowledge) { }
+        ReadWindow read, PublicMediumJournalReplay.CompareWindow acknowledge, ulong recoveredOrdinal = 0)
+        : this(bridge, null, null, state, advance, route, edges, resolve, read, acknowledge, acknowledge, recoveredOrdinal) { }
 
     internal MediumJournalPublicationDriver(MixedMediumJournalBridge bridge, ConfidentialJournalRoute secret,
         Func<MediumReplayState> state, Func<ulong> advance, Func<ulong> route,
         MediumJournalReplayDriver.ReadEdges edges, MediumJournalReplayDriver.ResolveEdges resolve,
         ReadWindow read, PublicMediumJournalReplay.CompareWindow acknowledgePublic,
-        PublicMediumJournalReplay.CompareWindow acknowledgeSecret)
-        : this(null, bridge, secret, state, advance, route, edges, resolve, read, acknowledgePublic, acknowledgeSecret) { }
+        PublicMediumJournalReplay.CompareWindow acknowledgeSecret, ulong recoveredOrdinal = 0)
+        : this(null, bridge, secret, state, advance, route, edges, resolve, read, acknowledgePublic, acknowledgeSecret, recoveredOrdinal) { }
 
     private MediumJournalPublicationDriver(PublicMediumJournalBridge? clear, MixedMediumJournalBridge? mixed,
         ConfidentialJournalRoute? secret, Func<MediumReplayState> state, Func<ulong> advance, Func<ulong> route,
         MediumJournalReplayDriver.ReadEdges edges, MediumJournalReplayDriver.ResolveEdges resolve,
         ReadWindow read, PublicMediumJournalReplay.CompareWindow acknowledgePublic,
-        PublicMediumJournalReplay.CompareWindow acknowledgeSecret)
+        PublicMediumJournalReplay.CompareWindow acknowledgeSecret, ulong recoveredOrdinal)
     {
         if ((clear is null) == (mixed is null) || (mixed is null) != (secret is null))
             throw new ArgumentException("Exactly one admitted publication mode is required.");
@@ -61,8 +61,13 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
         this.acknowledgePublic = acknowledgePublic ?? throw new ArgumentNullException(nameof(acknowledgePublic));
         this.acknowledgeSecret = acknowledgeSecret ?? throw new ArgumentNullException(nameof(acknowledgeSecret));
         dependency = clear is not null ? clear.TryReadDependency : mixed!.TryReadDependency;
-        if ((clear?.PublishedOrdinal ?? mixed!.PublishedOrdinal) != 0)
-            throw new InvalidOperationException("Publication requires a fresh journal.");
+        if ((clear?.CleanCheckpoint ?? mixed!.CleanCheckpoint).LastOrdinal != recoveredOrdinal)
+            throw new InvalidOperationException("Publication frontier differs from the admitted continuation.");
+        var initial = state();
+        if (initial.LastOrdinal != recoveredOrdinal || initial.Count != 0 ||
+            (recoveredOrdinal == 0 ? initial.Status != 0 : initial.Status != 1))
+            throw new InvalidOperationException("Publication requires an exact clean continuation.");
+        Acknowledged = recoveredOrdinal;
     }
 
     private MediumPublicationProgress Fail()

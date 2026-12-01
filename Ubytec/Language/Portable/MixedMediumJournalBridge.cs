@@ -28,6 +28,8 @@ internal sealed class MixedMediumJournalBridge : IDisposable
     }
 
     internal ulong PublishedOrdinal => writer.Published.LastOrdinal;
+    internal JournalHeadCheckpoint CleanCheckpoint => pending is null && writer.LastAccepted == PublishedOrdinal
+        ? writer.Published : throw new InvalidOperationException("Publication bridge has pending rows.");
 
     // Public causal evidence is sufficient for the native resolver, which
     // consumes only ordinal and clock. Do not fetch secret ciphertext or

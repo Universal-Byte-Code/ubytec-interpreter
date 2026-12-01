@@ -46,6 +46,7 @@ internal sealed class ConfidentialMediumJournalReplay
 
     internal ulong Matched { get; private set; }
     internal ulong ExpectedLast => checkpoint.LastOrdinal;
+    internal JournalHeadCheckpoint Checkpoint => checkpoint;
     internal bool Diverged => diverged;
 
     private void RequireActive()

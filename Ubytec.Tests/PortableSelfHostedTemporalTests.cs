@@ -4709,10 +4709,33 @@ public sealed class PortableSelfHostedTemporalTests
                         var secondBridge = new PublicMediumJournalBridge(secondWriter);
                         using var publication = Session(NativeMediumJournalMode.Public).Publish(secondBridge);
                         MediumPublicationProgress recorded = MediumPublicationProgress.Advanced;
-                        for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)
+                        // Simulate process loss after a committed non-root turn.
+                        for (int i = 0; i < 256 && publication.Acknowledged < 3; i++)
+                        {
                             recorded = publication.Step();
+                            Assert.Equal(MediumPublicationProgress.Advanced, recorded);
+                        }
+                        Assert.Equal(3UL, publication.Acknowledged);
+                        var interrupted = secondWriter.Published;
+                        publication.Dispose();
+                        PrepareRun();
+                        var restarted = Session(NativeMediumJournalMode.PublicReplay);
+                        var prefix = restarted.Recover(new PublicMediumJournalReplay(secondHeads, interrupted));
+                        Assert.Throws<InvalidOperationException>(() => restarted.Resume(secondBridge));
+                        MediumReplayProgress recovered = MediumReplayProgress.Advanced;
+                        for (int i = 0; i < 256 && recovered == MediumReplayProgress.Advanced; i++)
+                            recovered = prefix.Step();
+                        Assert.Equal(MediumReplayProgress.PrefixMatched, recovered);
+                        Assert.Equal(3UL, prefix.Matched);
+                        Assert.Null(secondHeads.ReadNext(interrupted));
+                        Assert.Throws<InvalidOperationException>(() => prefix.Step());
+                        using var resumed = restarted.Resume(secondBridge);
+                        Assert.Equal(3UL, resumed.Acknowledged);
+                        recorded = MediumPublicationProgress.Advanced;
+                        for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)
+                            recorded = resumed.Step();
                         Assert.Equal(MediumPublicationProgress.Complete, recorded);
-                        Assert.Equal((ulong)count, publication.Acknowledged);
+                        Assert.Equal((ulong)count, resumed.Acknowledged);
                         for (ulong i = 1; i <= (ulong)count; i++)
                         {
                             ulong[] original = new ulong[39], regenerated = new ulong[39];

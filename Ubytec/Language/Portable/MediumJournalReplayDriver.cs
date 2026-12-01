@@ -2,7 +2,7 @@ namespace Ubytec.Language.Portable;
 
 // Snapshot of the trusted private continuation, not a guest assertion.
 internal readonly record struct MediumReplayState(ulong Status, ulong LastOrdinal, ulong Count);
-internal enum MediumReplayProgress { Advanced, Complete, Diverged }
+internal enum MediumReplayProgress { Advanced, Complete, Diverged, PrefixMatched }
 
 /// <summary>Single-owner host orchestration of the bounded native replay
 /// handshake. The admitted native session and historical cursor must be
@@ -24,21 +24,24 @@ internal sealed class MediumJournalReplayDriver
     private readonly PublicMediumJournalReplay.CompareWindow compare;
     private readonly ReadDependency dependency;
     private bool terminal, busy;
+    private readonly bool stopAtPrefix;
+    internal bool PrefixMatched { get; private set; }
+    internal JournalHeadCheckpoint Checkpoint => clear?.Checkpoint ?? secret!.Checkpoint;
 
     internal MediumJournalReplayDriver(PublicMediumJournalReplay cursor,
         Func<MediumReplayState> state, Func<ulong> advance, ReadEdges edges,
-        ResolveEdges resolve, PublicMediumJournalReplay.CompareWindow compare)
-        : this(cursor, null, state, advance, edges, resolve, compare) { }
+        ResolveEdges resolve, PublicMediumJournalReplay.CompareWindow compare, bool stopAtPrefix = false)
+        : this(cursor, null, state, advance, edges, resolve, compare, stopAtPrefix) { }
 
     internal MediumJournalReplayDriver(ConfidentialMediumJournalReplay cursor,
         Func<MediumReplayState> state, Func<ulong> advance, ReadEdges edges,
-        ResolveEdges resolve, PublicMediumJournalReplay.CompareWindow compare)
-        : this(null, cursor, state, advance, edges, resolve, compare) { }
+        ResolveEdges resolve, PublicMediumJournalReplay.CompareWindow compare, bool stopAtPrefix = false)
+        : this(null, cursor, state, advance, edges, resolve, compare, stopAtPrefix) { }
 
     private MediumJournalReplayDriver(PublicMediumJournalReplay? clear,
         ConfidentialMediumJournalReplay? secret, Func<MediumReplayState> state,
         Func<ulong> advance, ReadEdges edges, ResolveEdges resolve,
-        PublicMediumJournalReplay.CompareWindow compare)
+        PublicMediumJournalReplay.CompareWindow compare, bool stopAtPrefix)
     {
         if ((clear is null) == (secret is null))
             throw new ArgumentException("Exactly one admitted replay cursor is required.");
@@ -47,7 +50,7 @@ internal sealed class MediumJournalReplayDriver
         ArgumentNullException.ThrowIfNull(edges);
         ArgumentNullException.ThrowIfNull(resolve);
         ArgumentNullException.ThrowIfNull(compare);
-        this.clear = clear; this.secret = secret; this.state = state;
+        this.clear = clear; this.secret = secret; this.state = state; this.stopAtPrefix = stopAtPrefix;
         this.advance = advance; this.edges = edges; this.resolve = resolve; this.compare = compare;
         dependency = clear is not null ? clear.TryReadDependency : secret!.TryReadDependency;
         if (Matched != 0) throw new InvalidOperationException("Replay driver requires a fresh cursor.");
@@ -76,6 +79,12 @@ internal sealed class MediumJournalReplayDriver
                 case 0:
                 case 1:
                     if (s.LastOrdinal != Matched || s.Count != 0) return Diverge();
+                    if (stopAtPrefix && Matched == Checkpoint.LastOrdinal)
+                    {
+                        if (!(clear?.Complete(s.LastOrdinal) ?? secret!.Complete(s.LastOrdinal))) return Diverge();
+                        terminal = true; PrefixMatched = true;
+                        return MediumReplayProgress.PrefixMatched;
+                    }
                     ulong status;
                     try { status = advance(); }
                     catch { terminal = true; throw; }
