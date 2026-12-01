@@ -106,7 +106,12 @@ internal sealed class MixedMediumJournalBridge : IDisposable
                 throw new InvalidDataException("Mixed medium publication frontier mismatch.");
             var owner = new ConfidentialPlaintextBuffer(rows.Length * sizeof(ulong),
                 route?.Memory ?? ConfidentialPlaintextMemory.Managed);
-            try { MemoryMarshal.AsBytes(rows).CopyTo(owner.Span); }
+            try
+            {
+                MemoryMarshal.AsBytes(rows).CopyTo(owner.Span);
+                if (route is not null && route.Memory != ConfidentialPlaintextMemory.Managed)
+                    owner.SealReadOnly();
+            }
             catch { owner.Dispose(); throw; }
             pending = owner;
             pendingRoute = route;
@@ -140,6 +145,26 @@ internal sealed class MixedMediumJournalBridge : IDisposable
             throw new InvalidDataException("Mixed medium checkpoint frontier mismatch.");
         published = checkpoint;
         return checkpoint;
+    }
+
+    // Trusted synchronous native callback; the borrowed row must never
+    // be retained, logged or copied into public storage. No reentrancy.
+    internal delegate bool SecretAcknowledgement(ReadOnlySpan<ulong> exactPublishedRow, ulong ordinal);
+
+    internal bool AcknowledgeSecret(ulong ordinal, SecretAcknowledgement acknowledge)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        ArgumentNullException.ThrowIfNull(acknowledge);
+        if (pending is null || pendingRoute is null || published is null ||
+            pendingLast != ordinal || published.LastOrdinal != ordinal ||
+            writer.Published.Digest != published.Digest)
+            throw new InvalidOperationException("No matching published secret window to acknowledge.");
+        // Borrow the protected exact snapshot directly; a plaintext hash
+        // or public receipt would create an unnecessary disclosure oracle.
+        if (!acknowledge(MemoryMarshal.Cast<byte, ulong>(pending.ReadOnlySpan), ordinal))
+            return false;
+        ConfirmAcknowledged(ordinal);
+        return true;
     }
 
     // Call only AFTER the native acknowledgement succeeds. Until then a

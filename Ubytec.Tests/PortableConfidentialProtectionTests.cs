@@ -975,7 +975,18 @@ public class PortableConfidentialProtectionTests
             Assert.True(writer.TryReadSecret(2, route.Domain, policy,
                 new TestReceiver(), new TestReceiver(), (_, _) => true, route.Memory, restored));
             Assert.Equal(secret, restored);
-            bridge.ConfirmAcknowledged(2);
+            Assert.Throws<InvalidOperationException>(() => bridge.AcknowledgeSecret(3, (_, _) => true));
+            Assert.False(bridge.AcknowledgeSecret(2, (exact, ordinal) =>
+            {
+                Assert.Equal(2UL, ordinal);
+                Assert.True(exact.SequenceEqual(secret));
+                return false;
+            }));
+            Assert.Throws<CryptographicException>(() => bridge.PublishPublic(secret, 2));
+            Assert.Equal(checkpoint.Digest, bridge.PublishSecret(secret, 2, route).Digest);
+            Assert.True(bridge.AcknowledgeSecret(2, (exact, ordinal) =>
+                ordinal == 2 && exact.SequenceEqual(secret)));
+            Assert.Throws<InvalidOperationException>(() => bridge.AcknowledgeSecret(2, (_, _) => true));
 
             // Causal reads do not depend on decryption or ciphertext availability.
             var range = Assert.IsType<JournalRangeReference>(heads.FindRange(checkpoint, 2));

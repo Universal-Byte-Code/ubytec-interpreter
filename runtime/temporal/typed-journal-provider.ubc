@@ -107,4 +107,37 @@ module (name:"temporal_typed_journal_provider",version:"0.1",author:"Ubytec")
         end
         return TemporalTypedMediumPagedAcknowledge(@control, @controlExtent, TemporalCellGet(@receipt, 2))
     }
+
+    // Confidential acknowledgement v0. The host supplies the exact full
+    // private row retained in its protected publication owner, only after
+    // authenticated encrypted publication. No public plaintext digest,
+    // serialized private receipt or secret-dependent segment extent.
+    // The host binds the borrow to this suspended session and route.
+    func TemporalTypedJournalProviderAcknowledgeSecret(t_uint64 control,t_uint64 controlExtent,t_uint64 publishedRow,t_uint64 rowExtent,t_uint64 ordinal) -> t_uint64
+    {
+        if @control == 0 || @controlExtent != 20 || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 5 || TemporalCellGet(@control, 18) != 1 || @publishedRow == 0 || @rowExtent != 39 || @ordinal == 0 || TemporalCellGet(@control, 1) != @ordinal
+            return 0
+        end
+        t_uint64 window = TemporalCellGet(@control, 17)
+        if !TemporalTypedJournalDisjoint(@control, 20, @window, 39) || !TemporalTypedJournalDisjoint(@publishedRow, 39, @window, 39) || !TemporalTypedJournalDisjoint(@publishedRow, 39, @control, 20)
+            return 0
+        end
+        if TemporalCellGet(@window, 4) != @ordinal || TemporalCellGet(@publishedRow, 4) != @ordinal || TemporalCellGet(@window, 3) == 0
+            return 0
+        end
+        // Inspect every cell, without an early exit on private mismatch.
+        // This is not a hardware side-channel resistance guarantee.
+        t_uint64 i = 0
+        t_uint64 different = 0
+        while @i < 39
+            if TemporalCellGet(@window, @i) != TemporalCellGet(@publishedRow, @i)
+                different = 1
+            end
+            ++i
+        end
+        if @different != 0
+            return 0
+        end
+        return TemporalTypedMediumPagedAcknowledge(@control, @controlExtent, @ordinal)
+    }
 }

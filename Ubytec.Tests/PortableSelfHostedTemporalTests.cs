@@ -5130,6 +5130,56 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeSecretJournalAcknowledgementRequiresIndependentExactPrivateRow()
+    {
+        var runtime = NativeRuntime.Value;
+        nint control = Marshal.AllocHGlobal(20 * 8), window = Marshal.AllocHGlobal(39 * 8),
+            frozen = Marshal.AllocHGlobal(39 * 8);
+        try
+        {
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+            Marshal.WriteInt64(control, 0, 5);
+            Marshal.WriteInt64(control, 8, 2);
+            Marshal.WriteInt64(control, 17 * 8, (long)window);
+            Marshal.WriteInt64(control, 18 * 8, 1);
+            long[] row = new long[39];
+            row[3] = 4; row[4] = 2; row[5] = 16; row[38] = 1234567;
+            Marshal.Copy(row, 0, window, row.Length);
+            Marshal.Copy(row, 0, frozen, row.Length);
+            long Ack(nint evidence, string extent = "39", string ordinal = "2") =>
+                Invoke("TemporalTypedJournalProviderAcknowledgeSecret", Address(control), "20",
+                    Address(evidence), extent, ordinal);
+            Assert.Equal(0L, Ack(window)); // alias is not independent evidence
+            Assert.Equal(0L, Ack(frozen, "38"));
+            Assert.Equal(0L, Ack(frozen, ordinal: "1"));
+            Marshal.WriteInt64(control, 18 * 8, 2);
+            Assert.Equal(0L, Ack(frozen)); // secret singleton only
+            Marshal.WriteInt64(control, 18 * 8, 1);
+            for (int i = 0; i < row.Length; i++)
+            {
+                Marshal.WriteInt64(window, i * 8, row[i] ^ 1);
+                Assert.Equal(0L, Ack(frozen));
+                Assert.Equal(5L, Marshal.ReadInt64(control));
+                Marshal.WriteInt64(window, i * 8, row[i]);
+            }
+            Assert.Equal(1L, Ack(frozen));
+            Assert.Equal(1L, Marshal.ReadInt64(control));
+            Assert.Equal(0L, Marshal.ReadInt64(control, 17 * 8));
+            Assert.Equal(0L, Ack(frozen));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(frozen); Marshal.FreeHGlobal(window); Marshal.FreeHGlobal(control);
+        }
+    }
+
+    [Fact]
     public void NativeJournalSegmentRotatesAndReadsAcrossSparseIndexWithoutLosingRows()
     {
         var runtime = NativeRuntime.Value;
