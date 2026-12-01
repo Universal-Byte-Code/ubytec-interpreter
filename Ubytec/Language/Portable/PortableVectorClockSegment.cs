@@ -42,7 +42,7 @@ internal sealed partial class PortableVectorClock
         // a varint-width boundary; admission includes that exact header cost.
         // Previously accepted records are never selected or encoded again.
         // Public/reference data only. This writer is not a protected lease.
-        internal interface IWriter
+        internal interface IWriter : IDisposable
         {
             int Count { get; }
             bool TryAppend(PortableVectorClock value);
@@ -104,6 +104,13 @@ internal sealed partial class PortableVectorClock
                 sealedWriter = true;
                 previous = null;
                 return result;
+            }
+
+            public void Dispose()
+            {
+                sealedWriter = true;
+                previous = null;
+                records.Clear();
             }
         }
 

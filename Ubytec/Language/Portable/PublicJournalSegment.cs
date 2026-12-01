@@ -1,5 +1,3 @@
-using System.IO.MemoryMappedFiles;
-
 namespace Ubytec.Language.Portable;
 
 /// <summary>Single-owner public staging chunk, with the same little-endian
@@ -7,17 +5,12 @@ namespace Ubytec.Language.Portable;
 /// This is trusted PUBLIC input only. Never pass a secret row to this type.
 /// Mapped staging files are not committed history; a sealed immutable copy
 /// is published through the block store. No implicit mmap downgrade.</summary>
-internal sealed unsafe class PublicJournalSegment : IDisposable
+internal sealed class PublicJournalSegment : IDisposable
 {
     private const int HeaderCells = 6;
-    private readonly int width, extent;
+    private readonly int width;
     private readonly ulong first;
-    private byte[]? buffer;
-    private FileStream? file;
-    private MemoryMappedFile? mapping;
-    private MemoryMappedViewAccessor? view;
-    private byte* pointer;
-    private bool acquired, disposed;
+    private readonly PublicJournalStagingBuffer staging;
     private int count, used = HeaderCells;
 
     internal PublicJournalSegment(string stagingDirectory, JournalStorageAccess access,
@@ -26,43 +19,13 @@ internal sealed unsafe class PublicJournalSegment : IDisposable
         if (width is not (10 or 12 or 17 or 39) || extent < HeaderCells + width + 2 ||
             extent > JournalStorageReference.MaximumBytes / 8 || first == 0)
             throw new InvalidDataException("Invalid public journal segment extent or identity.");
-        this.width = width; this.extent = extent; this.first = first;
-        try
-        {
-            switch (access)
-            {
-                case JournalStorageAccess.Buffered:
-                    buffer = new byte[extent * 8];
-                    break;
-                case JournalStorageAccess.Mapped:
-                    Directory.CreateDirectory(stagingDirectory);
-                    string path = Path.Combine(stagingDirectory, Guid.NewGuid().ToString("N") + ".staging");
-                    file = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None,
-                        bufferSize: 4096, FileOptions.DeleteOnClose);
-                    file.SetLength(extent * 8L);
-                    mapping = MemoryMappedFile.CreateFromFile(file, null, 0,
-                        MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, leaveOpen: true);
-                    view = mapping.CreateViewAccessor(0, extent * 8L, MemoryMappedFileAccess.ReadWrite);
-                    view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
-                    acquired = true;
-                    break;
-                default:
-                    throw new ArgumentOutOfRangeException(nameof(access));
-            }
-            JournalSegmentCodec.Initialize(Bytes, width, first);
-        }
-        catch { Dispose(); throw; }
+        this.width = width; this.first = first;
+        staging = new(stagingDirectory, access, checked(extent * 8));
+        try { JournalSegmentCodec.Initialize(Bytes, width, first); }
+        catch { staging.Dispose(); throw; }
     }
 
-    private Span<byte> Bytes
-    {
-        get
-        {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            return buffer is not null ? buffer :
-                new Span<byte>(pointer + view!.PointerOffset, extent * 8);
-        }
-    }
+    private Span<byte> Bytes => staging.Bytes;
 
     internal ulong First => first;
     internal int Count => count;
@@ -99,17 +62,5 @@ internal sealed unsafe class PublicJournalSegment : IDisposable
             JournalSegmentCodec.TryRead(block.Bytes, width, first, count, ordinal, destination);
     }
 
-    public void Dispose()
-    {
-        if (disposed) return;
-        disposed = true;
-        if (acquired)
-        {
-            view!.SafeMemoryMappedViewHandle.ReleasePointer();
-            acquired = false;
-        }
-        pointer = null;
-        view?.Dispose(); mapping?.Dispose(); file?.Dispose();
-        buffer = null;
-    }
+    public void Dispose() => staging.Dispose();
 }

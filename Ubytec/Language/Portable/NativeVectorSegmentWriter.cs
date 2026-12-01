@@ -1,10 +1,8 @@
-using System.Buffers;
-
 namespace Ubytec.Language.Portable;
 
 /// <summary>Trusted host adapter for the autonomous UVS0 record codec.
-/// Public vectors only: this implementation pins managed arrays for the
-/// synchronous native call and does not provide protected plaintext.
+/// Public vectors only: record staging is mapped or buffered, while
+/// lane arrays and full-record work frames remain managed.
 /// A caller-supplied invoker is not a loader or a guest-callable ABI.
 /// </summary>
 internal sealed unsafe class NativeVectorSegmentWriter : PortableVectorClock.Segment.IWriter
@@ -14,14 +12,16 @@ internal sealed unsafe class NativeVectorSegmentWriter : PortableVectorClock.Seg
     private readonly byte[] identity;
     private readonly ulong first;
     private readonly int budget;
-    private readonly ArrayBufferWriter<byte> records = new();
+    private readonly PublicJournalStagingBuffer records;
+    private int used;
     private ulong[]? previous;
     private int previousCount;
-    private bool sealedWriter, failed, busy;
+    private bool sealedWriter, failed, busy, disposed;
     public int Count { get; private set; }
 
     internal NativeVectorSegmentWriter(NativeMediumJournalSession.InvokeEntry invoke,
-        Guid session, ulong first, int budget)
+        Guid session, ulong first, int budget,
+        JournalStorageAccess access = JournalStorageAccess.Buffered, string? stagingDirectory = null)
     {
         ArgumentNullException.ThrowIfNull(invoke);
         if (session == Guid.Empty || first == 0 || budget < 22)
@@ -29,6 +29,7 @@ internal sealed unsafe class NativeVectorSegmentWriter : PortableVectorClock.Seg
         this.invoke = invoke; this.session = session;
         identity = session.ToByteArray();
         this.first = first; this.budget = budget;
+        records = new(stagingDirectory, access, budget);
     }
 
     private static ulong Address(void* ptr) => unchecked((ulong)(nuint)ptr);
@@ -41,7 +42,7 @@ internal sealed unsafe class NativeVectorSegmentWriter : PortableVectorClock.Seg
 
     private void Enter()
     {
-        if (sealedWriter || failed || busy)
+        if (sealedWriter || failed || busy || disposed)
             throw new InvalidOperationException("Native vector writer is unavailable.");
         busy = true;
     }
@@ -81,7 +82,7 @@ internal sealed unsafe class NativeVectorSegmentWriter : PortableVectorClock.Seg
                 ulong header = invoke("TemporalTypedVectorSegmentHeaderSize", [first, (ulong)Count + 1]);
                 if (header != (ulong)(20 + VarSize(first) + VarSize((ulong)Count + 1)))
                     throw new InvalidDataException("Native segment header size mismatch.");
-                int available = budget - records.WrittenCount;
+                int available = budget - used;
                 if (header > (ulong)available || body > (ulong)available - header ||
                     (ulong)VarSize(body) > (ulong)available - header - body)
                     return false;
@@ -92,7 +93,7 @@ internal sealed unsafe class NativeVectorSegmentWriter : PortableVectorClock.Seg
                     throw new InvalidDataException("Invalid native record mode.");
                 // Only full records require the temporary UVC1 frame.
                 byte[] work = tag == 1 ? new byte[checked((int)body + 19)] : [];
-                Span<byte> destination = records.GetSpan(extent)[..extent];
+                Span<byte> destination = records.Bytes.Slice(used, extent);
                 fixed (byte* dest = destination)
                 fixed (byte* scratch = work)
                 {
@@ -102,7 +103,7 @@ internal sealed unsafe class NativeVectorSegmentWriter : PortableVectorClock.Seg
                     if (written != (ulong)extent || destination[VarSize(body)] != tag - 1)
                         throw new InvalidDataException("Native vector record write mismatch.");
                 }
-                records.Advance(extent);
+                used += extent;
             }
             previous = cells;
             previousCount = laneCount;
@@ -126,7 +127,7 @@ internal sealed unsafe class NativeVectorSegmentWriter : PortableVectorClock.Seg
         {
             if (Count == 0) throw new InvalidOperationException("Empty native vector segment.");
             int header = 20 + VarSize(first) + VarSize((ulong)Count);
-            byte[] result = new byte[checked(header + records.WrittenCount)];
+            byte[] result = new byte[checked(header + used)];
             fixed (byte* id = identity)
             fixed (byte* output = result)
             {
@@ -134,12 +135,20 @@ internal sealed unsafe class NativeVectorSegmentWriter : PortableVectorClock.Seg
                     [Address(id), first, (ulong)Count, Address(output), (ulong)header]) != (ulong)header)
                     throw new InvalidDataException("Native segment header write mismatch.");
             }
-            records.WrittenSpan.CopyTo(result.AsSpan(header));
+            records.Bytes[..used].CopyTo(result.AsSpan(header));
             sealedWriter = true;
             previous = null;
             return result;
         }
         catch { failed = true; throw; }
         finally { busy = false; }
+    }
+    public void Dispose()
+    {
+        if (disposed) return;
+        if (busy) throw new InvalidOperationException("Native vector writer is active.");
+        disposed = true;
+        previous = null;
+        records.Dispose();
     }
 }

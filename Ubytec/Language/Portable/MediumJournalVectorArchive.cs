@@ -138,12 +138,16 @@ internal sealed class MediumJournalVectorArchive
     // managed implementation. Never fall back to a public projection of
     // a secret range; causal metadata itself may be sensitive.
     internal JournalHeadCheckpoint Extend(ulong through, int recordsPerChunk, int byteBudget,
-        NativeMediumJournalSession.InvokeEntry? native = null)
+        NativeMediumJournalSession.InvokeEntry? native = null,
+        JournalStorageAccess nativeAccess = JournalStorageAccess.Buffered, string? stagingDirectory = null)
     {
         if (through < Checkpoint.LastOrdinal || through > sourcePin.LastOrdinal ||
             recordsPerChunk < 1 || byteBudget <= HeaderBytes + 22 ||
             byteBudget > JournalStorageReference.MaximumBytes)
             throw new ArgumentException("Invalid vector archive extension.");
+        if (nativeAccess is not (JournalStorageAccess.Buffered or JournalStorageAccess.Mapped) ||
+            (nativeAccess == JournalStorageAccess.Mapped && (native is null || string.IsNullOrEmpty(stagingDirectory))))
+            throw new ArgumentException("Mapped vector staging requires the native writer and staging directory.");
         if (archive.ReadNext(Checkpoint) is not null)
             throw new InvalidOperationException("Reopen the latest archive head before retry.");
         JournalRangeReference? sourceRange = null;
@@ -153,9 +157,9 @@ internal sealed class MediumJournalVectorArchive
         {
             ulong first = Checkpoint.LastOrdinal + 1;
             var pending = new List<PortableVectorClock>();
-            PortableVectorClock.Segment.IWriter writer = native is null
+            using PortableVectorClock.Segment.IWriter writer = native is null
                 ? new PortableVectorClock.Segment.Writer(source.JournalId, first, byteBudget - HeaderBytes)
-                : new NativeVectorSegmentWriter(native, source.JournalId, first, byteBudget - HeaderBytes);
+                : new NativeVectorSegmentWriter(native, source.JournalId, first, byteBudget - HeaderBytes, nativeAccess, stagingDirectory);
             ulong ordinal = first;
             // Keep only this chunk's vectors for intra-chunk dependency
             // resolution. Each accepted record is encoded exactly once.

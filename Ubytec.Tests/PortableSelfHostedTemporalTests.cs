@@ -4758,7 +4758,7 @@ public sealed class PortableSelfHostedTemporalTests
                             vectorArchiveId, genesisDigest,
                             System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
                         var vectorStore = new MediumJournalVectorArchive(heads, pinned, vectorHeads, vectorHeads.Create());
-                        Assert.Equal((ulong)count, vectorStore.Extend((ulong)count, 4, 4096, CallEntry).LastOrdinal);
+                        Assert.Equal((ulong)count, vectorStore.Extend((ulong)count, 4, 4096, CallEntry, JournalStorageAccess.Mapped, journalPath).LastOrdinal);
                         for (ulong ordinal = 1; ordinal <= (ulong)count; ordinal++)
                         {
                             Assert.True(vectorStore.TryRead(ordinal, out var saved));
@@ -5372,11 +5372,20 @@ public sealed class PortableSelfHostedTemporalTests
             // bytes with the same per-segment budget and no recoding.
             ulong CallEntry(string entry, ReadOnlySpan<ulong> args) =>
                 unchecked((ulong)Invoke(entry, args.ToArray().Select(x => $"0x{x:X16}").ToArray()));
-            var nativeWriter = new NativeVectorSegmentWriter(CallEntry, session, 127, expected.Length);
-            foreach (var value in values) Assert.True(nativeWriter.TryAppend(value));
-            Assert.False(nativeWriter.TryAppend(dense));
-            Assert.Equal(values.Length, nativeWriter.Count);
-            Assert.Equal(expected, nativeWriter.Seal());
+            string stagingPath = Directory.CreateTempSubdirectory("ubytec-vector-staging-").FullName;
+            try
+            {
+                foreach (var access in new[] { JournalStorageAccess.Buffered, JournalStorageAccess.Mapped })
+                {
+                    using var nativeWriter = new NativeVectorSegmentWriter(CallEntry, session, 127, expected.Length, access, stagingPath);
+                    foreach (var value in values) Assert.True(nativeWriter.TryAppend(value));
+                    Assert.False(nativeWriter.TryAppend(dense));
+                    Assert.Equal(values.Length, nativeWriter.Count);
+                    Assert.Equal(expected, nativeWriter.Seal());
+                }
+                Assert.Empty(Directory.EnumerateFiles(stagingPath));
+            }
+            finally { Directory.Delete(stagingPath, recursive: true); }
             int length = offset;
             offset = checked((int)Invoke("TemporalTypedVectorSegmentHeaderRead", Address(encoded), length.ToString(), Address(identity), "127", count));
             Assert.True(offset > 0);
