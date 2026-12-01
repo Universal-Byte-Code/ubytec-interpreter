@@ -5236,6 +5236,90 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeVectorDeltaBodyMatchesManagedFullRangeZigZag()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int bytes) { nint p = Marshal.AllocHGlobal(bytes); buffers.Add(p); return p; }
+        try
+        {
+            Guid session = Guid.NewGuid();
+            nint basis = Alloc(128), target = Alloc(128), output = Alloc(128), encoded = Alloc(256);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long[] Cells(PortableVectorClock clock)
+            {
+                long[] cells = new long[clock.Components.Length * 2];
+                int index = 0;
+                foreach (var lane in clock.Components)
+                {
+                    cells[index++] = unchecked((long)lane.Dimension);
+                    cells[index++] = unchecked((long)lane.Counter);
+                }
+                return cells;
+            }
+            var empty = PortableVectorClock.Empty(session);
+            byte[] header = empty.Encode()[..20];
+            var maximum = PortableVectorClock.Decode([.. header, 1, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1], session);
+            var mixed = maximum.Tick(ulong.MaxValue).Tick(5);
+            foreach (var (prior, next, mode) in new[]
+            {
+                (empty, maximum, CausalDeltaMode.Monotonic),
+                (empty, maximum, CausalDeltaMode.Signed),
+                (maximum, empty, CausalDeltaMode.Signed),
+                (mixed, empty.Tick(7), CausalDeltaMode.Signed),
+                (mixed, mixed.Tick(5), CausalDeltaMode.Monotonic),
+                (mixed, mixed, CausalDeltaMode.Monotonic)
+            })
+            {
+                long[] left = Cells(prior), right = Cells(next);
+                if (left.Length != 0) Marshal.Copy(left, 0, basis, left.Length);
+                if (right.Length != 0) Marshal.Copy(right, 0, target, right.Length);
+                string[] args = [Address(basis), "16", prior.Components.Length.ToString(), Address(target), "16", next.Components.Length.ToString(), ((int)mode).ToString()];
+                // 21-byte header + two single-byte ordinals + 32-byte pin.
+                byte[] expected = next.EncodeDelta(prior, 1, 2, mode)[55..];
+                byte[] actual = new byte[expected.Length];
+                Assert.Equal((long)expected.Length, Invoke("TemporalTypedVectorDeltaBodySize", args));
+                Marshal.WriteByte(encoded, 0, 222);
+                Assert.Equal(0L, Invoke("TemporalTypedVectorDeltaBodyEncode", [.. args, Address(encoded), (expected.Length - 1).ToString()]));
+                Assert.Equal((byte)222, Marshal.ReadByte(encoded));
+                Assert.Equal((long)expected.Length, Invoke("TemporalTypedVectorDeltaBodyEncode", [.. args, Address(encoded), "256"]));
+                Marshal.Copy(encoded, actual, 0, actual.Length);
+                Assert.Equal(expected, actual);
+                string[] read = [Address(encoded), actual.Length.ToString(), Address(basis), "16", prior.Components.Length.ToString(), ((int)mode).ToString()];
+                Assert.Equal((long)next.Components.Length + 1, Invoke("TemporalTypedVectorDeltaBodyReadSize", read));
+                Assert.Equal((long)next.Components.Length + 1, Invoke("TemporalTypedVectorDeltaBodyDecode", [.. read, Address(output), "16"]));
+                for (int i = 0; i < right.Length; i++)
+                    Assert.Equal(right[i], Marshal.ReadInt64(output, i * 8));
+                Marshal.WriteInt64(output, 0, 987);
+                Assert.Equal(0L, Invoke("TemporalTypedVectorDeltaBodyDecode", Address(encoded), (actual.Length - 1).ToString(), Address(basis), "16", prior.Components.Length.ToString(), ((int)mode).ToString(), Address(output), "16"));
+                Assert.Equal(987L, Marshal.ReadInt64(output));
+            }
+            Marshal.WriteInt64(basis, 0, 0);
+            Marshal.WriteInt64(basis, 8, -1);
+            Assert.Equal(0L, Invoke("TemporalTypedVectorDeltaBodySize", Address(basis), "16", "1", Address(target), "16", "0", "0"));
+            foreach (byte[] bad in new[]
+            {
+                new byte[] { 1, 0, 0 }, new byte[] { 1, 0, 128, 0 },
+                new byte[] { 2, 0, 2, 0, 2 }, new byte[] { 0, 1 },
+                new byte[] { 1, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 3 },
+                new byte[] { 1, 0, 2 } // add one to maximum
+            })
+            {
+                Marshal.Copy(bad, 0, encoded, bad.Length);
+                Marshal.WriteInt64(output, 0, 987);
+                Assert.Equal(0L, Invoke("TemporalTypedVectorDeltaBodyDecode", Address(encoded), bad.Length.ToString(), Address(basis), "16", "1", "1", Address(output), "16"));
+                Assert.Equal(987L, Marshal.ReadInt64(output));
+            }
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativeAdaptiveVectorCodecMatchesAllManagedModes()
     {
         var runtime = NativeRuntime.Value;

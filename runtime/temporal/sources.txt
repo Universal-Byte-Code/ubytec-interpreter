@@ -51,3 +51,4 @@ typed-journal-provider.ubc
 typed-vector-clock.ubc
 typed-vector-codec.ubc
 typed-vector-adaptive.ubc
+typed-vector-delta.ubc
