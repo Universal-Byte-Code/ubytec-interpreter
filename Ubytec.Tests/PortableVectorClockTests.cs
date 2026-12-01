@@ -54,6 +54,45 @@ public sealed class PortableVectorClockTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void BorrowedPublicPublicationPreservesExactBlockAndHeadIdentity(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-borrowed-block-").FullName;
+        try
+        {
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            string blockPath = Path.Combine(directory, "blocks");
+            var cache = new CachedJournalBlockStore(new FileJournalBlockStore(blockPath, access), 0);
+            using var heads = new FileJournalHeadStore(Path.Combine(directory, "heads"), cache,
+                Guid.NewGuid(), MediumJournalVectorArchive.ArchiveWidth,
+                System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            var genesis = heads.Create();
+            byte[] prefix = [1, 2, 3];
+            using var staging = new PublicJournalStagingBuffer(directory, access, 4096);
+            for (int i = 0; i < staging.Bytes.Length; i++) staging.Bytes[i] = (byte)(i % 251);
+            byte[] exact = [.. prefix, .. staging.Bytes.ToArray()];
+            var expected = JournalStorageBlock.FromPublic(exact);
+            var published = heads.AppendPublicParts(genesis, 1, 2, prefix, staging.Bytes);
+            var range = heads.FindRange(published, 2)!;
+            Assert.Equal(expected.Reference.Digest, range.Block.Digest);
+            Assert.Equal(exact, heads.ReadBlock(range.Block).Bytes.ToArray());
+            Assert.Equal(published.Digest, heads.ReadNext(genesis)!.Digest);
+            Assert.Equal(expected.Reference.Digest, cache.PutPublicParts(prefix, staging.Bytes).Digest);
+            Assert.Throws<InvalidOperationException>(() => heads.AppendPublicParts(genesis, 1, 2, prefix, staging.Bytes));
+            // Reusing a corrupted content name must fail, not overwrite it.
+            string path = Path.Combine(blockPath, range.Block.Digest + ".block");
+            using (var file = new FileStream(path, FileMode.Open, FileAccess.Write))
+                file.WriteByte(255);
+            Assert.Throws<System.Security.Cryptography.CryptographicException>(() => cache.PutPublicParts(prefix, staging.Bytes));
+            Assert.Null(heads.ReadNext(published));
+            Assert.Equal(0, cache.ResidentCount);
+            Assert.Empty(Directory.EnumerateFiles(blockPath, "*.pending"));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void VectorArchiveExtendsPinnedPublicHistoryWithBoundedSegments(bool mapped)
     {
         string directory = Directory.CreateTempSubdirectory("ubytec-vector-archive-").FullName;

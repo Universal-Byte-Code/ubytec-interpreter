@@ -143,6 +143,38 @@ internal sealed unsafe class NativeVectorSegmentWriter : PortableVectorClock.Seg
         catch { failed = true; throw; }
         finally { busy = false; }
     }
+    // Archive publication uses a small stack header and borrows the
+    // exact staged record span. No array proportional to the segment
+    // is created here. On uncertain publication reopen the head.
+    internal JournalHeadCheckpoint Publish(FileJournalHeadStore heads,
+        JournalHeadCheckpoint expected, ReadOnlySpan<byte> archivePrefix)
+    {
+        Enter();
+        try
+        {
+            if (Count == 0 || archivePrefix.Length != 44 ||
+                !archivePrefix[..4].SequenceEqual("VJA0"u8) ||
+                heads.RowWidth != MediumJournalVectorArchive.ArchiveWidth)
+                throw new InvalidOperationException("Invalid native vector archive publication.");
+            int header = 20 + VarSize(first) + VarSize((ulong)Count);
+            Span<byte> prefix = stackalloc byte[44 + header];
+            archivePrefix.CopyTo(prefix);
+            fixed (byte* id = identity)
+            fixed (byte* output = prefix)
+            {
+                if (invoke("TemporalTypedVectorSegmentHeaderWrite",
+                    [Address(id), first, (ulong)Count, Address(output + 44), (ulong)header]) != (ulong)header)
+                    throw new InvalidDataException("Native segment header write mismatch.");
+            }
+            var committed = heads.AppendPublicParts(expected, first, (ulong)Count, prefix, records.Bytes[..used]);
+            sealedWriter = true;
+            previous = null;
+            return committed;
+        }
+        catch { failed = true; throw; }
+        finally { busy = false; }
+    }
+
     public void Dispose()
     {
         if (disposed) return;

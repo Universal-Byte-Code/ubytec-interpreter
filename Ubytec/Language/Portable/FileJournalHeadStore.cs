@@ -171,6 +171,26 @@ internal sealed class FileJournalHeadStore : IDisposable
         }
     }
 
+    // Same head transaction and durability order as Append. The caller
+    // retains exclusive immutable public staging custody until return.
+    internal JournalHeadCheckpoint AppendPublicParts(JournalHeadCheckpoint expected, ulong first,
+        ulong count, ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> payload)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var current = RequireCheckpoint(expected.Generation, expected.Digest);
+            if (current.Generation == ulong.MaxValue)
+                throw new InvalidOperationException("Journal head generation exhausted.");
+            if (ReadNextCore(current) is not null)
+                throw new InvalidOperationException("Journal checkpoint is stale; recover the successor first.");
+            var root = index.AppendPublicParts(current.Root, first, count, prefix, payload);
+            return Publish(current.Generation + 1, index.LastOrdinal(root), root,
+                Convert.FromHexString(current.Digest));
+        }
+    }
+
     private void SynchronizeRecovered()
     {
         if (directoryBarrier is null) return;

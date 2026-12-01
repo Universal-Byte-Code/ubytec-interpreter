@@ -153,6 +153,10 @@ internal sealed class MediumJournalVectorArchive
         JournalRangeReference? sourceRange = null;
         PublicJournalSegment.Reader? sourceReader = null;
         Span<ulong> row = stackalloc ulong[SourceWidth];
+        Span<byte> archivePrefix = stackalloc byte[HeaderBytes];
+        "VJA0"u8.CopyTo(archivePrefix);
+        BinaryPrimitives.WriteUInt64LittleEndian(archivePrefix[4..12], sourcePin.Generation);
+        Convert.FromHexString(sourcePin.Digest).CopyTo(archivePrefix[12..]);
         while (Checkpoint.LastOrdinal < through)
         {
             ulong first = Checkpoint.LastOrdinal + 1;
@@ -189,14 +193,18 @@ internal sealed class MediumJournalVectorArchive
                 if (ordinal == through) break;
                 ++ordinal;
             }
-            byte[] accepted = writer.Seal();
-            byte[] framed = new byte[HeaderBytes + accepted.Length];
-            "VJA0"u8.CopyTo(framed);
-            BinaryPrimitives.WriteUInt64LittleEndian(framed.AsSpan(4, 8), sourcePin.Generation);
-            Convert.FromHexString(sourcePin.Digest).CopyTo(framed, 12);
-            accepted.CopyTo(framed, HeaderBytes);
-            Checkpoint = archive.Append(Checkpoint, first, (ulong)pending.Count,
-                JournalStorageBlock.FromPublic(framed));
+            Span<byte> prefix = archivePrefix;
+            if (writer is NativeVectorSegmentWriter nativeWriter)
+                Checkpoint = nativeWriter.Publish(archive, Checkpoint, prefix);
+            else
+            {
+                byte[] accepted = writer.Seal();
+                byte[] framed = new byte[HeaderBytes + accepted.Length];
+                prefix.CopyTo(framed);
+                accepted.CopyTo(framed, HeaderBytes);
+                Checkpoint = archive.Append(Checkpoint, first, (ulong)pending.Count,
+                    JournalStorageBlock.FromPublic(framed));
+            }
         }
         return Checkpoint;
     }

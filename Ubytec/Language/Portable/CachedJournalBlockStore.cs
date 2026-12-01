@@ -49,6 +49,13 @@ internal sealed class CachedJournalBlockStore : IJournalBlockStore
         }
     }
 
+    // Borrowed publication deliberately does not populate the resident
+    // cache: doing so would recreate the full payload snapshot.
+    public JournalStorageReference PutPublicParts(ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> payload)
+    {
+        lock (gate) return backing.PutPublicParts(prefix, payload);
+    }
+
     public void SynchronizePublished(IJournalDirectoryBarrier barrier)
     {
         lock (gate) backing.SynchronizePublished(barrier);

@@ -42,15 +42,42 @@ internal sealed class PersistentJournalDirectory
         ulong first, ulong count, JournalStorageBlock sealedBlock)
     {
         ArgumentNullException.ThrowIfNull(sealedBlock);
+        Root root = ValidateAppend(rootPin, first, count);
+        store.Put(sealedBlock);
+        return AppendStored(root, first, count, sealedBlock.Reference);
+    }
+
+    internal JournalStorageReference AppendPublicParts(JournalStorageReference rootPin,
+        ulong first, ulong count, ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> payload)
+    {
+        Root root = ValidateAppend(rootPin, first, count);
+        var reference = store.PutPublicParts(prefix, payload);
+        if (reference.Kind != JournalStorageKind.Public ||
+            reference.Length != (long)prefix.Length + payload.Length)
+            throw new InvalidDataException("Borrowed public provider returned an invalid reference.");
+        // Check the returned content identity without a concatenated copy.
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(prefix);
+        hash.AppendData(payload);
+        if (!CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(), Convert.FromHexString(reference.Digest)))
+            throw new CryptographicException("Borrowed public provider returned the wrong content identity.");
+        return AppendStored(root, first, count, reference);
+    }
+
+    private Root ValidateAppend(JournalStorageReference rootPin, ulong first, ulong count)
+    {
         Root root = ReadRoot(rootPin);
         ulong last = root.Peaks.Length == 0 ? 0 : root.Peaks[^1].Last;
         if (last == ulong.MaxValue || first != last + 1 || count == 0 ||
             count - 1 > ulong.MaxValue - first || root.Leaves == ulong.MaxValue)
             throw new InvalidDataException("Invalid journal append range.");
-        // Trusted producer must verify that the payload actually describes
-        // this range and classification before calling Append.
-        var carry = new JournalRangeReference(first, first + (count - 1), 0, sealedBlock.Reference);
-        store.Put(sealedBlock);
+        return root;
+    }
+
+    private JournalStorageReference AppendStored(Root root, ulong first, ulong count, JournalStorageReference reference)
+    {
+        // Trusted producer must verify range and classification.
+        var carry = new JournalRangeReference(first, first + (count - 1), 0, reference);
         var peaks = root.Peaks.ToList();
         while (peaks.Count != 0 && peaks[^1].Level == carry.Level)
         {

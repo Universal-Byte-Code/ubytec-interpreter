@@ -77,6 +77,11 @@ internal interface IJournalBlockStore
     void Put(JournalStorageBlock block);
     JournalStorageBlock Read(JournalStorageReference expected);
 
+    // Synchronously borrow immutable classified-public spans. A backend
+    // must not retain them or silently allocate a full concatenated block.
+    JournalStorageReference PutPublicParts(ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> payload) =>
+        throw new PlatformNotSupportedException("Journal provider has no borrowed public publication.");
+
     // A strict head publisher must not assume durability from an unknown
     // provider. Existing process-only adapters may omit this capability.
     void SynchronizePublished(IJournalDirectoryBarrier barrier) =>
@@ -134,6 +139,64 @@ internal sealed class FileJournalBlockStore : IJournalBlockStore
         {
             if (File.Exists(temporary)) File.Delete(temporary);
         }
+    }
+
+    // Hash and write the two spans in wire order. Verify the actual
+    // temporary file before publication; even a bad caller mutation must
+    // not publish different bytes under the admitted content identity.
+    public JournalStorageReference PutPublicParts(ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> payload)
+    {
+        long length = (long)prefix.Length + payload.Length;
+        if (length <= 0 || length > JournalStorageReference.MaximumBytes)
+            throw new InvalidDataException("Invalid borrowed public block extent.");
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData(prefix);
+        hash.AppendData(payload);
+        var reference = new JournalStorageReference(JournalStorageKind.Public, (int)length,
+            Convert.ToHexString(hash.GetHashAndReset()));
+        string destination = PathFor(reference);
+        if (File.Exists(destination))
+        {
+            VerifyFile(destination, reference);
+            return reference;
+        }
+        string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".pending");
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None))
+            {
+                stream.Write(prefix);
+                stream.Write(payload);
+                stream.Flush(flushToDisk: true);
+                VerifyStream(stream, reference);
+            }
+            try { File.Move(temporary, destination, overwrite: false); }
+            catch (IOException) when (File.Exists(destination))
+            {
+                VerifyFile(destination, reference);
+            }
+            return reference;
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+    }
+
+    private static void VerifyFile(string path, JournalStorageReference expected)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        VerifyStream(stream, expected);
+    }
+
+    private static void VerifyStream(FileStream stream, JournalStorageReference expected)
+    {
+        if (stream.Length != expected.Length)
+            throw new InvalidDataException("Borrowed journal block extent mismatch.");
+        stream.Position = 0;
+        if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(stream), Convert.FromHexString(expected.Digest)) ||
+            stream.Length != expected.Length)
+            throw new CryptographicException("Borrowed journal block identity mismatch.");
     }
 
     public void SynchronizePublished(IJournalDirectoryBarrier barrier)
