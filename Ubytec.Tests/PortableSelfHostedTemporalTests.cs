@@ -2220,10 +2220,36 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(99L, Marshal.ReadInt64(output));
             Assert.Equal(10L, Marshal.ReadInt64(output, 8));
             Assert.Equal(3L, Marshal.ReadInt64(output, 16));
+            Assert.Equal(0L, Marshal.ReadInt64(queue, 3 * 8));
             Assert.Equal(1L, Send(1,2,4,7,10,9));
-            Assert.Equal(0L, Send(1,2,4,8,11,10)); // bounded append extent
-            Assert.Equal(1L, Receive(1,2,4,"10",11));
+            Assert.Equal(1L, Send(1,2,4,8,11,10));
+            Assert.Equal(1L, Send(3,2,11,101,12,11));
+            Assert.Equal(1L, Send(1,2,4,9,13,12));
+            Assert.Equal(4L, Marshal.ReadInt64(queue, 3 * 8));
+            Assert.Equal(0L, Send(1,2,4,10,14,13)); // all pending slots occupied
+            Assert.Equal(12L, Marshal.ReadInt64(queue, 4 * 8));
+            Assert.Equal(1L, Receive(1,2,4,"10",13));
             Assert.Equal(7L, Marshal.ReadInt64(output));
+            Assert.Equal(9L, Marshal.ReadInt64(output, 16));
+            // Removing the head swapped commit 12 ahead of commit 10.
+            Assert.Equal(12L, Marshal.ReadInt64(queue, (5 + 6) * 8));
+            Assert.Equal(1L, Send(1,2,4,10,14,14)); // reused physical slot
+            Assert.Equal(1L, Receive(1,2,4,"11",15));
+            Assert.Equal(8L, Marshal.ReadInt64(output));
+            Assert.Equal(10L, Marshal.ReadInt64(output, 16));
+            Assert.Equal(1L, Receive(1,2,4,"12",16));
+            Assert.Equal(9L, Marshal.ReadInt64(output));
+            Assert.Equal(12L, Marshal.ReadInt64(output, 16));
+            Assert.Equal(1L, Receive(1,2,4,"13",17));
+            Assert.Equal(10L, Marshal.ReadInt64(output));
+            Assert.Equal(14L, Marshal.ReadInt64(output, 16));
+            Assert.Equal(1L, Receive(3,2,11,"15",18));
+            Assert.Equal(101L, Marshal.ReadInt64(output));
+            Assert.Equal(11L, Marshal.ReadInt64(output, 16));
+            Assert.Equal(0L, Marshal.ReadInt64(queue, 3 * 8));
+            Assert.Equal(14L, Marshal.ReadInt64(queue, 4 * 8));
+            Assert.Equal(0L, Send(1,2,4,11,15,14)); // empty does not reset watermark
+            for (int i = 5; i < 33; i++) Assert.Equal(0L, Marshal.ReadInt64(queue, i * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(output, 24));
             Assert.Equal(123456L, Marshal.ReadInt64(queue, 33 * 8));
         }
@@ -2985,9 +3011,28 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(new long[] { 3, 30, 40, 10, 1, 10, 9, 10 }, Read());
             Assert.Equal(2L, Receive(10, 12));
             Assert.Equal(0L, Payload(3)); // retired dynamic identity
-            Assert.Equal(1L, Payload(2)); // legal payload, but append budget full
-            Assert.Equal(0L, Send(2, 12, 12));
+            Assert.Equal(0L, Marshal.ReadInt64(queue, 5 * 8));
+            Assert.Equal(1L, Payload(2));
+            Assert.Equal(1L, Send(2, 12, 12));
+            Assert.Equal(1L, Send(2, 13, 13));
+            Assert.Equal(1L, Send(2, 14, 14));
+            Assert.Equal(1L, Send(2, 15, 15));
             Assert.Equal(4L, Marshal.ReadInt64(queue, 5 * 8));
+            Assert.Equal(1L, Payload(2)); // legal payload, pending budget full
+            Assert.Equal(0L, Send(2, 16, 16));
+            Assert.Equal(1L, Receive(15, 16));
+            Assert.Equal(12L, Read()[6]);
+            Assert.Equal(15L, Marshal.ReadInt64(queue, (7 + 9 + 4) * 8)); // swapped tail
+            Assert.Equal(1L, Send(2, 17, 17));
+            foreach (int commit in new[] { 13, 14, 15, 17 })
+            {
+                Assert.Equal(1L, Receive(18, 19 + commit));
+                Assert.Equal((long)commit, Read()[6]);
+            }
+            Assert.Equal(0L, Marshal.ReadInt64(queue, 5 * 8));
+            Assert.Equal(17L, Marshal.ReadInt64(queue, 6 * 8));
+            Assert.Equal(0L, Send(2, 18, 17));
+            for (int i = 16; i < 36; i++) Assert.Equal(0L, Marshal.ReadInt64(queue, i * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(queue, 36 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(output, 13 * 8));
         }

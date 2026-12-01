@@ -2,7 +2,8 @@ module (name:"temporal_typed_designation_pipes",version:"0.1",author:"Ubytec")
 {
     // Private designation transport, separate from ordinary scalar FIFO.
     // Header: initialized, static table, dynamic table (optional),
-    // edge count, message capacity, appended count, last send commit.
+    // edge count, message capacity, pending count, last send commit.
+    // Pending rows are dense; FIFO is defined by the original send commit.
     // Edge: source, destination, primitive, allowCreated, fromLo/fromHi,
     // toLo/toHi, actual medium. Input edges omit actual medium.
     // Message: pending, edge index, identity, send clock, send commit.
@@ -182,6 +183,24 @@ module (name:"temporal_typed_designation_pipes",version:"0.1",author:"Ubytec")
         return 1
     }
 
+    // Reclaim a delivered or invalidated message without reusing its
+    // send identity. The old tail is cleared, including its payload.
+    func TemporalTypedDesignationPipeRemove(t_uint64 queue,t_uint64 index) -> t_void
+    {
+        t_uint64 last = TemporalCellGet(@queue, 5) - 1
+        t_uint64 tail = TemporalTypedDesignationPipeRow(@queue, @last)
+        if @index != @last
+            call TemporalTypedFlowCopy(@tail, TemporalTypedDesignationPipeRow(@queue, @index), 5)
+        end
+        t_uint64 i = 0
+        while @i < 5
+            call TemporalCellSet(@tail, @i, 0)
+            ++i
+        end
+        call TemporalCellSet(@queue, 5, @last)
+        return
+    }
+
     // Status: 0 denied (unchanged),1 delivered,2 empty (unchanged),
     // 3 invalidated by retirement (consume exactly the FIFO head).
     // Result: identity, destination binder lo/hi, primitive, medium,
@@ -194,6 +213,7 @@ module (name:"temporal_typed_designation_pipes",version:"0.1",author:"Ubytec")
         {
             t_uint64 ordinal 0 t_uint64 edge 0 t_uint64 i 0 t_uint64 row 0 t_uint64 identity 0
             t_uint64 table 0 t_uint64 dynamic 0 t_uint64 retirement 0 t_uint64 merged 0 t_uint64 status 1
+            t_uint64 selected 0 t_uint64 earliest 0 t_uint64 pending 0 t_uint64 sent 0
         }
         ordinal = TemporalTypedDesignationPipeFind(@queue, @source, @destination, @primitive, @lo, @hi, 0)
         if @ordinal == 0 || @output == 0 || @outputExtent < 8 || @commit == 0
@@ -202,52 +222,66 @@ module (name:"temporal_typed_designation_pipes",version:"0.1",author:"Ubytec")
         edge = TemporalTypedDesignationPipeEdge(@queue, @ordinal - 1)
         table = TemporalCellGet(@queue, 1)
         dynamic = TemporalCellGet(@queue, 2)
-        while @i < TemporalCellGet(@queue, 5)
+        pending = TemporalCellGet(@queue, 5)
+        if @pending > TemporalCellGet(@queue, 4)
+            return 0
+        end
+        while @i < @pending
             row = TemporalTypedDesignationPipeRow(@queue, @i)
             if TemporalCellGet(@row, 0) == 1 && TemporalCellGet(@row, 1) == @ordinal
-                identity = TemporalCellGet(@row, 2)
-                merged = TemporalCellGet(@row, 3)
-                if @clock > @merged
-                    merged = @clock
-                end
-                if @merged == 0xFFFF_FFFF_FFFF_FFFF || TemporalCellGet(@row, 4) >= @commit
+                sent = TemporalCellGet(@row, 4)
+                if @sent == 0
                     return 0
                 end
-                if @identity <= TemporalCellGet(@table, 3)
-                    retirement = TemporalTypedMediumRetirement(@table, @identity)
-                else
-                    retirement = TemporalTypedDynamicRetirement(@dynamic, @identity)
+                if @earliest == 0 || @sent < @earliest
+                    earliest = @sent
+                    selected = @i
                 end
-                if @retirement != 0
-                    if @retirement >= @commit || @retirement <= TemporalCellGet(@row, 4)
-                        return 0
-                    end
-                    status = 3
-                else
-                    if @identity <= TemporalCellGet(@table, 3)
-                        if !TemporalTypedMediumTransfer(@table, @source, @destination, TemporalCellGet(@edge, 4), TemporalCellGet(@edge, 5), @lo, @hi, @identity, @primitive)
-                            return 0
-                        end
-                    else
-                        if !TemporalTypedDynamicReceive(@dynamic, @source, @destination, TemporalCellGet(@edge, 4), TemporalCellGet(@edge, 5), @lo, @hi, @identity, @primitive)
-                            return 0
-                        end
-                    end
-                end
-                call TemporalCellSet(@output, 0, @identity)
-                call TemporalCellSet(@output, 1, @lo)
-                call TemporalCellSet(@output, 2, @hi)
-                call TemporalCellSet(@output, 3, @primitive)
-                call TemporalCellSet(@output, 4, TemporalCellGet(@edge, 8))
-                call TemporalCellSet(@output, 5, @merged + 1)
-                call TemporalCellSet(@output, 6, TemporalCellGet(@row, 4))
-                call TemporalCellSet(@output, 7, @retirement)
-                call TemporalCellSet(@row, 0, 0)
-                call TemporalCellSet(@row, 2, 0)
-                return @status
             end
             ++i
         end
-        return 2
+        if @earliest == 0
+            return 2
+        end
+        row = TemporalTypedDesignationPipeRow(@queue, @selected)
+        identity = TemporalCellGet(@row, 2)
+        merged = TemporalCellGet(@row, 3)
+        if @clock > @merged
+            merged = @clock
+        end
+        if @merged == 0xFFFF_FFFF_FFFF_FFFF || @earliest >= @commit
+            return 0
+        end
+        if @identity <= TemporalCellGet(@table, 3)
+            retirement = TemporalTypedMediumRetirement(@table, @identity)
+        else
+            retirement = TemporalTypedDynamicRetirement(@dynamic, @identity)
+        end
+        if @retirement != 0
+            if @retirement >= @commit || @retirement <= @earliest
+                return 0
+            end
+            status = 3
+        else
+            if @identity <= TemporalCellGet(@table, 3)
+                if !TemporalTypedMediumTransfer(@table, @source, @destination, TemporalCellGet(@edge, 4), TemporalCellGet(@edge, 5), @lo, @hi, @identity, @primitive)
+                    return 0
+                end
+            else
+                if !TemporalTypedDynamicReceive(@dynamic, @source, @destination, TemporalCellGet(@edge, 4), TemporalCellGet(@edge, 5), @lo, @hi, @identity, @primitive)
+                    return 0
+                end
+            end
+        end
+        call TemporalCellSet(@output, 0, @identity)
+        call TemporalCellSet(@output, 1, @lo)
+        call TemporalCellSet(@output, 2, @hi)
+        call TemporalCellSet(@output, 3, @primitive)
+        call TemporalCellSet(@output, 4, TemporalCellGet(@edge, 8))
+        call TemporalCellSet(@output, 5, @merged + 1)
+        call TemporalCellSet(@output, 6, @earliest)
+        call TemporalCellSet(@output, 7, @retirement)
+        call TemporalTypedDesignationPipeRemove(@queue, @selected)
+        return @status
     }
 }

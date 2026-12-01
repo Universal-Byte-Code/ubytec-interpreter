@@ -4,9 +4,11 @@ module (name:"temporal_typed_pipes",version:"0.1",author:"Ubytec")
     // trusted projection (source context, destination context, primitive).
     // Context IDs are 1-based; zero is never a context. No designations,
     // aggregates, secret values or dynamic endpoint creation are admitted.
-    // Header: initialized, contexts, capacity, appended rows, last send commit.
+    // Header: initialized, contexts, capacity, pending count, last send commit.
     // Message rows: pending, source, destination, primitive, bits, send clock,
-    // send commit. Retired slots are not reused within the bounded run.
+    // send commit. Pending rows are dense; physical positions are not identities.
+    // Receive selects the earliest commit and swaps the final live row into
+    // the vacancy. The last-send watermark never decreases, even when empty.
     func TemporalTypedPipeCells(t_uint64 capacity) -> t_uint64
     {
         if @capacity == 0 || @capacity > 1_000_000
@@ -105,6 +107,25 @@ module (name:"temporal_typed_pipes",version:"0.1",author:"Ubytec")
         return 1
     }
 
+    // Compact the private dense message prefix, erasing the old tail.
+    // All callers have already validated the live selected row. The
+    // globally monotonic send identity is deliberately not changed.
+    func TemporalTypedPipeRemove(t_uint64 queue,t_uint64 index) -> t_void
+    {
+        t_uint64 last = TemporalCellGet(@queue, 3) - 1
+        t_uint64 tail = TemporalTypedPipeRow(@queue, @last)
+        if @index != @last
+            call TemporalTypedFlowCopy(@tail, TemporalTypedPipeRow(@queue, @index), 7)
+        end
+        t_uint64 i = 0
+        while @i < 7
+            call TemporalCellSet(@tail, @i, 0)
+            ++i
+        end
+        call TemporalCellSet(@queue, 3, @last)
+        return
+    }
+
     // 0 denied/overflow, 1 delivered, 2 empty. Empty does not mutate
     // the queue or output: the scheduler decides wait vs try-receive.
     // Output: canonical bits, merged receiver clock, causal send commit.
@@ -112,34 +133,51 @@ module (name:"temporal_typed_pipes",version:"0.1",author:"Ubytec")
     // or receive may mutate this queue.
     func TemporalTypedPipeReceive(t_uint64 queue,t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 clock,t_uint64 commit,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
-        t_uint64 i = 0
-        t_uint64 row = 0
-        t_uint64 merged = @clock
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 selected 0 t_uint64 earliest 0
+            t_uint64 merged 0 t_uint64 pending 0 t_uint64 sent 0
+        }
+        merged = @clock
         if !TemporalTypedPipeAllowed(@queue, @relations, @count, @source, @destination, @primitive) || @output == 0 || @outputExtent < 3 || @commit == 0
             return 0
         end
-        while @i < TemporalCellGet(@queue, 3)
+        pending = TemporalCellGet(@queue, 3)
+        if @pending > TemporalCellGet(@queue, 2)
+            return 0
+        end
+        while @i < @pending
             row = TemporalTypedPipeRow(@queue, @i)
             if TemporalCellGet(@row, 0) == 1 && TemporalCellGet(@row, 1) == @source && TemporalCellGet(@row, 2) == @destination
-                if TemporalCellGet(@row, 3) != @primitive || TemporalCellGet(@row, 6) >= @commit
+                sent = TemporalCellGet(@row, 6)
+                if @sent == 0 || TemporalCellGet(@row, 3) != @primitive
                     return 0
                 end
-                if TemporalCellGet(@row, 5) > @merged
-                    merged = TemporalCellGet(@row, 5)
+                if @earliest == 0 || @sent < @earliest
+                    earliest = @sent
+                    selected = @i
                 end
-                if @merged == 0xFFFF_FFFF_FFFF_FFFF
-                    return 0
-                end
-                call TemporalCellSet(@output, 0, TemporalCellGet(@row, 4))
-                call TemporalCellSet(@output, 1, @merged + 1)
-                call TemporalCellSet(@output, 2, TemporalCellGet(@row, 6))
-                call TemporalCellSet(@row, 0, 0)
-                call TemporalCellSet(@row, 4, 0)
-                return 1
             end
             ++i
         end
-        return 2
+        if @earliest == 0
+            return 2
+        end
+        if @earliest >= @commit
+            return 0
+        end
+        row = TemporalTypedPipeRow(@queue, @selected)
+        if TemporalCellGet(@row, 5) > @merged
+            merged = TemporalCellGet(@row, 5)
+        end
+        if @merged == 0xFFFF_FFFF_FFFF_FFFF
+            return 0
+        end
+        call TemporalCellSet(@output, 0, TemporalCellGet(@row, 4))
+        call TemporalCellSet(@output, 1, @merged + 1)
+        call TemporalCellSet(@output, 2, @earliest)
+        call TemporalTypedPipeRemove(@queue, @selected)
+        return 1
     }
 
     // Committed pipe instruction of a verified v20 batch. This is a
