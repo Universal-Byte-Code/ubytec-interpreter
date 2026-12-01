@@ -160,6 +160,10 @@ module (name:"temporal_typed_scheduler",version:"0.1",author:"Ubytec")
                     call TemporalCellSet(@state, 1, TemporalCellGet(@state, 1) - 1)
                     status = TemporalTypedCommitStep(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @frameBase, @arena, @ledger, @bank, @operandBase, @operandCells, @arguments, @argumentExtent, @edges, @edgeExtent, @output)
                     if @status == 0
+                        failed = 1
+                        break
+                    end
+                    if @status == 6
                         kind = 6
                         call TemporalCellSet(@state, 0, 4)
                     end

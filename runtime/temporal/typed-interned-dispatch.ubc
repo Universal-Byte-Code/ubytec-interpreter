@@ -69,10 +69,11 @@ module (name:"temporal_typed_interned_dispatch",version:"0.1",author:"Ubytec")
             return 2
         end
         if @op == 96
-            if !TemporalTypedInternedDispatchCall(@run, @context)
-                return 0
+            t_uint64 callStatus = TemporalTypedInternedDispatchCallStatus(@run, @context)
+            if @callStatus == 1
+                return 3
             end
-            return 3
+            return @callStatus
         end
         if @op == 9
             if !TemporalTypedInternedDispatchReturn(@run, @context, @output, @extent)

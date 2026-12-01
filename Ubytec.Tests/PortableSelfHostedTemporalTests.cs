@@ -1502,6 +1502,18 @@ public sealed class PortableSelfHostedTemporalTests
                 Address(types), Address(functions), Address(sites), Address(authority), Address(policy), Address(inferred),
                 Address(dispatchFrames), Address(dispatchArena), Address(dispatchLoans), Address(freshBank),
                 Address(dispatchOperands), "1028", Address(dispatchArguments), "320", Address(dispatchEdges), "6");
+            // Exact CALL at its admitted depth limit: trap without
+            // allocating a child or modifying the caller continuation.
+            Marshal.WriteInt64(dispatchFrames, 2 * 8, 1);
+            long limited = PolicyInvoke("TemporalTypedCommitStep", Address(receipt), Address(input), typed.Length.ToString(),
+                Address(types), Address(functions), Address(sites), Address(authority), Address(policy), Address(inferred),
+                Address(dispatchFrames), Address(dispatchArena), Address(dispatchLoans), Address(freshBank),
+                Address(dispatchOperands), "1028", Address(dispatchArguments), "320", Address(dispatchEdges), "6", Address(dispatchOutput));
+            Assert.Equal(2L, limited);
+            Assert.Equal(1L, Marshal.ReadInt64(dispatchFrames, 3 * 8));
+            Assert.Equal(1L, Marshal.ReadInt64(dispatchFrames, 4 * 8));
+            Assert.Equal(pendingPc, Marshal.ReadInt64(dispatchFrames, 7 * 8));
+            Marshal.WriteInt64(dispatchFrames, 2 * 8, 2);
             Assert.Equal(2L, Call());
             Assert.Equal(2L, Marshal.ReadInt64(dispatchFrames, 3 * 8));
             Assert.Equal(pendingPc + 1, Marshal.ReadInt64(dispatchFrames, 7 * 8));
@@ -2655,6 +2667,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData(3)] // initially runnable receive after source closure
     [InlineData(4)] // send after destination closure faults only sender
     [InlineData(5)] // full admitted queue faults only sender
+    [InlineData(6)] // invocation exceeds admitted depth, other context finishes
     public void NativeTypedBatchClosedFrontierCancelsOrDeliversDeterministically(int scenario)
     {
         var integer = new PortableEntityTypeEntry(
@@ -2669,13 +2682,14 @@ public sealed class PortableSelfHostedTemporalTests
                 Push(73), new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)],
             5 => [Push(73), new(PortableTypedOperation.Send, 1), Push(99),
                 new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)],
+            6 => [new(PortableTypedOperation.Call, 1), new(PortableTypedOperation.Return)],
             _ => [Push(73), new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)]
         });
         var destination = new PortableTypedFunction([], 0, integer, scenario switch
         {
             2 or 3 or 5 => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 6),
                 new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)],
-            4 => [Push(42), new(PortableTypedOperation.Return)],
+            4 or 6 => [Push(42), new(PortableTypedOperation.Return)],
             _ => [new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)]
         });
         PortableTypedPipeGrant[] edges = scenario == 0 ? [new(0, 1), new(1, 0)] : [new(0, 1)];
@@ -2711,7 +2725,7 @@ public sealed class PortableSelfHostedTemporalTests
                 "20", "1", "1", "1", Address(states), "18", Address(frames), "18", Address(arenas), "20",
                 Address(loans), "22", Address(operands), "1028", Address(arguments), "320",
                 Address(queue), "19", scenario == 5 ? "1" : "2", Address(output), "6", Address(events), (17 * 32).ToString());
-            Assert.Equal(scenario switch { 0 or 1 => 6L, 2 or 5 => 14L, 3 => 11L, _ => 12L }, count);
+            Assert.Equal(scenario switch { 0 or 1 => 6L, 2 or 5 => 14L, 3 => 11L, 6 => 5L, _ => 12L }, count);
             long[][] rows = Enumerable.Range(0, (int)count).Select(i =>
             {
                 long[] row = new long[17];
@@ -2746,6 +2760,24 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Equal(0L, closed[16]);
                 }
                 Assert.Equal(7L, Marshal.ReadInt64(states, 9 * 8));
+            }
+            else if (scenario == 6)
+            {
+                var trap = Assert.Single(rows, r => r[5] == 5);
+                Assert.Equal(1L, trap[1]);
+                Assert.Equal(0L, trap[8]);
+                Assert.Equal(19L, trap[9]);
+                Assert.Equal(3L, Marshal.ReadInt64(states));
+                Assert.Equal(2L, Marshal.ReadInt64(states, 9 * 8));
+                Assert.Equal(42L, Marshal.ReadInt64(states, 14 * 8));
+                Assert.Equal(1L, Marshal.ReadInt64(frames, 4 * 8));
+                var managed = PortableTypedTemporal.Run([source, destination], [0, 1],
+                    fuel: 20, maxDepth: 1, pipes: edges);
+                using var snapshot = managed.Snapshot;
+                Assert.IsType<InvalidDataException>(managed.Results[0].Fault);
+                Assert.Equal(19, managed.Results[0].RemainingFuel);
+                Assert.Null(managed.Results[1].Fault);
+                Assert.Equal(42L, managed.Results[1].Value!.Value.Bits);
             }
             else if (scenario == 5)
             {
@@ -4124,6 +4156,12 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Marshal.ReadInt64(frames, 3 * 8));
             Assert.Equal(3L, Marshal.ReadInt64(frames, 7 * 8));
             Marshal.WriteInt64(operands, 66 * 8, 1);
+            Marshal.WriteInt64(frames, 2 * 8, 1);
+            Assert.Equal(2L, Invoke("TemporalTypedInternedDispatch", Address(run), "1", Address(output), "2"));
+            Assert.Equal(1L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(1L, Marshal.ReadInt64(frames, 4 * 8));
+            Assert.Equal(3L, Marshal.ReadInt64(frames, 7 * 8));
+            Marshal.WriteInt64(frames, 2 * 8, 2);
             Assert.Equal(2L, Call());
             Assert.Equal(2L, Marshal.ReadInt64(frames, 3 * 8));
             Assert.Equal(4L, Marshal.ReadInt64(frames, 7 * 8));

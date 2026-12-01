@@ -21,6 +21,16 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
     // never rewinds identity counters or changes the parent PC/height.
     func TemporalTypedInternedDispatchCall(t_uint64 run,t_uint64 context) -> t_uint64
     {
+        if TemporalTypedInternedDispatchCallStatus(@run, @context) != 1
+            return 0
+        end
+        return TemporalCellGet(TemporalTypedActivationTop(TemporalTypedMediumContextStorage(@run, @context, 0)), 0)
+    }
+
+    // 0 structural failure, 1 committed, 2 admitted resource limit,
+    // 6 explicitly denied capability. Identity is read only on success.
+    func TemporalTypedInternedDispatchCallStatus(t_uint64 run,t_uint64 context) -> t_uint64
+    {
         local
         {
             t_uint64 pool 0 t_uint64 receipt 0 t_uint64 bytes 0 t_uint64 length 0
@@ -52,7 +62,8 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
         end
         parent = TemporalTypedActivationTop(@frames)
         depth = TemporalCellGet(@frames, 3)
-        if @parent == 0 || @depth >= TemporalCellGet(@frames, 2) || TemporalCellGet(@frames, 4) == 0xFFFF_FFFF_FFFF_FFFF
+        t_uint64 capacity = TemporalCellGet(@frames, 2)
+        if @parent == 0 || TemporalTypedActivationCells(@capacity) == 0 || @depth > @capacity || TemporalCellGet(@frames, 4) == 0xFFFF_FFFF_FFFF_FFFF
             return 0
         end
         caller = TemporalCellGet(@parent, 0)
@@ -121,8 +132,11 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             end
             ++i
         end
-        if @arity > @freeCount || @loanCount > @loanFree || @arity > 0xFFFF_FFFF_FFFF_FFFF - TemporalCellGet(@arena, 3) || @loanCount > 0xFFFF_FFFF_FFFF_FFFF - TemporalCellGet(@ledger, 3)
+        if @arity > 0xFFFF_FFFF_FFFF_FFFF - TemporalCellGet(@arena, 3) || @loanCount > 0xFFFF_FFFF_FFFF_FFFF - TemporalCellGet(@ledger, 3)
             return 0
+        end
+        if @depth == @capacity || @arity > @freeCount || @loanCount > @loanFree
+            return 2
         end
         child = TemporalCellGet(@frames, 4) + 1
         call TemporalCellSet(@frames, 4, @child)
@@ -153,7 +167,7 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@parent, 2, @pc + 1)
         call TemporalCellSet(@parent, 3, @first)
         call TemporalCellSet(@frames, 3, @depth + 1)
-        return @child
+        return 1
     }
 
     // Exact RETURN. Status 1 resumes a parent, 2 finishes the root,

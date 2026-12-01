@@ -107,6 +107,16 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
     // Scratch: up to 64 argument rows and one edge per static slot.
     func TemporalTypedDispatchCall(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 directory,t_uint64 policy,t_uint64 effects,t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 edges,t_uint64 edgeExtent) -> t_uint64
     {
+        if TemporalTypedDispatchCallStatus(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @arguments, @argumentExtent, @edges, @edgeExtent) != 1
+            return 0
+        end
+        return TemporalCellGet(TemporalTypedActivationTop(@frames), 0)
+    }
+
+    // 0 structural failure, 1 committed, 2 admitted resource limit,
+    // 6 explicitly denied capability. Identity is read only on success.
+    func TemporalTypedDispatchCallStatus(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 directory,t_uint64 policy,t_uint64 effects,t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 edges,t_uint64 edgeExtent) -> t_uint64
+    {
         local
         {
             t_uint64 frame 0 t_uint64 fn 0 t_uint64 pc 0 t_uint64 offset 0 t_uint64 target 0
@@ -190,7 +200,7 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
                     end
                     token = TemporalAuthorityToken(@bank, @context, @activation, TemporalCellGet(@useRow, 3))
                     if !TemporalAuthorityActive(@bank, @context, @activation, @token)
-                        return 0
+                        return 6
                     end
                 end
             else
@@ -213,11 +223,19 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
                 return 0
             end
         end
-        t_uint64 child = TemporalTypedActivationCall(@frames, @arena, @ledger, @bank, @edges, @edgeCount - 1, @target, @pc, @arguments, @arity, @pc + 1, @first)
-        if @child != 0
-            call TemporalTypedScopeInit(TemporalTypedOperandScope(@operands, @depth + 1), @child)
+        t_uint64 capacity = TemporalCellGet(@frames, 2)
+        if TemporalTypedActivationCells(@capacity) == 0 || @depth > @capacity || TemporalCellGet(@frames, 4) == 0xFFFF_FFFF_FFFF_FFFF
+            return 0
         end
-        return @child
+        if @depth == @capacity
+            return 2
+        end
+        t_uint64 child = TemporalTypedActivationCall(@frames, @arena, @ledger, @bank, @edges, @edgeCount - 1, @target, @pc, @arguments, @arity, @pc + 1, @first)
+        if @child == 0
+            return 0
+        end
+        call TemporalTypedScopeInit(TemporalTypedOperandScope(@operands, @depth + 1), @child)
+        return 1
     }
 
     // Shared committed instruction boundary for serial and scheduled runs.
@@ -226,8 +244,9 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
     {
         t_uint64 status = TemporalTypedDispatchRoot(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @output)
         if @status == 3
-            if !TemporalTypedDispatchCall(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @arguments, @argumentExtent, @edges, @edgeExtent)
-                return 0
+            status = TemporalTypedDispatchCallStatus(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @arguments, @argumentExtent, @edges, @edgeExtent)
+            if @status == 1
+                return 3
             end
         end
         return @status
@@ -235,7 +254,8 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
 
     // Bounded serial runner for the contextual scalar designation profile.
     // One fuel unit per committed instruction including CALL and RETURN.
-    // 1 completed, 2 trap, 0 denied/unsupported/fuel exhausted. No temporal
+    // 1 completed, 2 trap/resource limit, 6 capability denied,
+    // 0 unclassified/structural failure or fuel exhausted. No temporal
     // journal yet; callers must discard failed private run state.
     func TemporalTypedRunRoot(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 directory,t_uint64 policy,t_uint64 effects,t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 edges,t_uint64 edgeExtent,t_uint64 fuel,t_uint64 output) -> t_uint64
     {
