@@ -62,6 +62,36 @@ internal static class MediumJournalRecovery
             checkpoint = next;
         return checkpoint;
     }
+    /// <summary>Recover a derived vector head independently of execution.
+    /// Both minimum pins must be supplied by trusted custody; a derived
+    /// head must never choose the source recovery frontier. The caller
+    /// admits the selected source pin before recovering its sidecar.
+    /// This authenticates metadata, not every derived payload or a
+    /// restorable scheduler state; it grants no retention authority.
+    /// </summary>
+    internal static JournalHeadCheckpoint RecoverDerivedLatest(FileJournalHeadStore source,
+        JournalHeadCheckpoint sourcePin, FileJournalHeadStore archive, JournalHeadCheckpoint archiveMinimum)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(sourcePin);
+        ArgumentNullException.ThrowIfNull(archive);
+        ArgumentNullException.ThrowIfNull(archiveMinimum);
+        if (source.RowWidth != PublicMediumJournalBridge.Width ||
+            archive.RowWidth != MediumJournalVectorArchive.ArchiveWidth ||
+            source.JournalId == archive.JournalId)
+            throw new ArgumentException("Invalid derived recovery binding.");
+        var admitted = source.OpenCheckpoint(sourcePin.Generation, sourcePin.Digest);
+        var current = archive.OpenCheckpoint(archiveMinimum.Generation, archiveMinimum.Digest);
+        while (true)
+        {
+            if (current.LastOrdinal > admitted.LastOrdinal)
+                throw new InvalidDataException("Derived archive exceeds admitted source frontier.");
+            var next = archive.ReadNext(current);
+            if (next is null) return current;
+            current = next;
+        }
+    }
+
     /// <summary>Repair a partially committed initial public root window
     /// using the exact regenerated rows from fresh trusted admission.
     /// No guest effect may run until normal recovery has replayed the

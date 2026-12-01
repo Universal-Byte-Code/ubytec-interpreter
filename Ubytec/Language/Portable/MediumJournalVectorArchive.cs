@@ -46,6 +46,13 @@ internal sealed class MediumJournalVectorArchive
         }
     }
 
+    // Explicit sidecar recovery from an independently trusted minimum.
+    // Normal constructor semantics remain exact-pin (not latest).
+    internal static MediumJournalVectorArchive Recover(FileJournalHeadStore source,
+        JournalHeadCheckpoint sourcePin, FileJournalHeadStore archive, JournalHeadCheckpoint archiveMinimum) =>
+        new(source, sourcePin, archive,
+            MediumJournalRecovery.RecoverDerivedLatest(source, sourcePin, archive, archiveMinimum));
+
     internal MediumJournalVectorArchive(FileJournalHeadStore source, JournalHeadCheckpoint sourcePin,
         FileJournalHeadStore archive, JournalHeadCheckpoint archivePin)
     {

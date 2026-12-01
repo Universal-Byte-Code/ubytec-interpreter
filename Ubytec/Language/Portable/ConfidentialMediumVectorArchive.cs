@@ -63,6 +63,25 @@ internal sealed class ConfidentialMediumVectorArchive
         finally { CryptographicOperations.ZeroMemory(key); }
     }
 
+    // Recover authenticated sidecar metadata and validate its final
+    // encrypted range against the independently admitted source leaves.
+    // No implicit declassification or replacement of a denied/corrupt
+    // range. Historical ranges retain per-read verification.
+    internal static ConfidentialMediumVectorArchive Recover(FileJournalHeadStore source,
+        JournalHeadCheckpoint sourcePin, FileJournalHeadStore archive, JournalHeadCheckpoint archiveMinimum,
+        ConfidentialMediumReplayAuthority access, NativeMediumJournalSession.InvokeEntry invoke,
+        int publicCapacity, int recordsPerSegment = 1)
+    {
+        var current = MediumJournalRecovery.RecoverDerivedLatest(source, sourcePin, archive, archiveMinimum);
+        var result = new ConfidentialMediumVectorArchive(source, sourcePin, archive, current,
+            access, invoke, publicCapacity, recordsPerSegment);
+        if (current.LastOrdinal != 0)
+        {
+            using var frontier = result.Read(current.LastOrdinal);
+        }
+        return result;
+    }
+
     internal ConfidentialMediumVectorArchive(FileJournalHeadStore source, JournalHeadCheckpoint sourcePin,
         FileJournalHeadStore archive, JournalHeadCheckpoint archivePin, ConfidentialMediumReplayAuthority access,
         NativeMediumJournalSession.InvokeEntry invoke, int publicCapacity, int recordsPerSegment = 1)

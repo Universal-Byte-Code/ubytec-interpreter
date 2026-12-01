@@ -4757,8 +4757,14 @@ public sealed class PortableSelfHostedTemporalTests
                             Path.Combine(journalPath, "native-vector-heads"), blocks, heads,
                             vectorArchiveId, genesisDigest,
                             System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-                        var vectorStore = new MediumJournalVectorArchive(heads, pinned, vectorHeads, vectorHeads.Create());
+                        var vectorGenesis = vectorHeads.Create();
+                        var vectorStore = new MediumJournalVectorArchive(heads, pinned, vectorHeads, vectorGenesis);
                         Assert.Equal((ulong)count, vectorStore.Extend((ulong)count, 4, 4096, CallEntry, JournalStorageAccess.Mapped, journalPath).LastOrdinal);
+                        var vectorPin = vectorStore.Checkpoint;
+                        vectorStore = MediumJournalVectorArchive.Recover(heads, pinned, vectorHeads, vectorGenesis);
+                        Assert.Equal(vectorPin, vectorStore.Checkpoint);
+                        Assert.Throws<InvalidDataException>(() => MediumJournalVectorArchive.Recover(
+                            heads, heads.OpenCheckpoint(0, genesisDigest), vectorHeads, vectorGenesis));
                         for (ulong ordinal = 1; ordinal <= (ulong)count; ordinal++)
                         {
                             Assert.True(vectorStore.TryRead(ordinal, out var saved, CallEntry));
@@ -5443,8 +5449,9 @@ public sealed class PortableSelfHostedTemporalTests
                 domain, policy, 8, master, recordsPerSegment: 4))
             {
                 Assert.Equal(splitFirst, splitHeads.ReadNext(splitGenesis));
-                var split = new ConfidentialMediumVectorArchive(source, last, splitHeads,
-                    splitFirst, access, Invoke, 8, recordsPerSegment: 4);
+                var split = ConfidentialMediumVectorArchive.Recover(source, last, splitHeads,
+                    splitGenesis, access, Invoke, 8, recordsPerSegment: 4);
+                Assert.Equal(splitFirst, split.Checkpoint);
                 splitLast = split.Extend(2, sender);
                 Assert.Equal(2UL, splitLast.Generation);
                 Assert.Equal(2UL, splitLast.LastOrdinal);
@@ -5454,6 +5461,20 @@ public sealed class PortableSelfHostedTemporalTests
                 Assert.True(restored.Cells.SequenceEqual(vector.Cells));
                 Assert.Equal(splitFirst, splitHeads.ReadNext(splitGenesis));
                 Assert.Null(splitHeads.ReadNext(splitLast));
+                var recoveredSplit = ConfidentialMediumVectorArchive.Recover(source, last, splitHeads,
+                    splitGenesis, access, Invoke, 8, recordsPerSegment: 4);
+                Assert.Equal(splitLast, recoveredSplit.Checkpoint);
+                Assert.Throws<InvalidDataException>(() => ConfidentialMediumVectorArchive.Recover(
+                    source, first, splitHeads, splitGenesis, access, Invoke, 8, recordsPerSegment: 4));
+                calls = device.Calls + authority.Calls;
+                var deniedRecovery = access with { AuthorizeOrdinal = ordinal => ordinal != 2 };
+                Assert.Throws<UnauthorizedAccessException>(() => ConfidentialMediumVectorArchive.Recover(
+                    source, last, splitHeads, splitGenesis, deniedRecovery, Invoke, 8, recordsPerSegment: 4));
+                Assert.Equal(calls, device.Calls + authority.Calls);
+                Assert.Equal(last, MediumJournalRecovery.RecoverLatest(source, genesis.Generation, genesis.Digest));
+                // Clock evidence is not a restorable semantic checkpoint.
+                Assert.Equal(0UL, MediumJournalRetention.RecoveryOnly.PlanRetireThrough(
+                    last.LastOrdinal, durableStateThrough: 0, causalThrough: splitLast.LastOrdinal));
                 var stale = new ConfidentialMediumVectorArchive(source, last, splitHeads,
                     splitFirst, access, Invoke, 8, recordsPerSegment: 4);
                 Assert.Throws<InvalidOperationException>(() => stale.Extend(2, sender));
