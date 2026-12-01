@@ -336,6 +336,81 @@ public class PortableConfidentialProtectionTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void JournalPersistentDirectoryGrowsAndRetainsEveryPriorRoot(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-journal-root-").FullName;
+        try
+        {
+            var backing = new CountingJournalStore(new FileJournalBlockStore(directory,
+                mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered));
+            var cache = new CachedJournalBlockStore(backing, 0);
+            Guid journal = Guid.NewGuid();
+            var index = new PersistentJournalDirectory(cache, journal, 39);
+            var roots = new List<JournalStorageReference> { index.Create() };
+            var blocks = new List<JournalStorageBlock>();
+            Assert.Equal(0UL, index.LastOrdinal(roots[0]));
+            Assert.Null(index.Find(roots[0], 1));
+            for (int i = 0; i < 17; i++)
+            {
+                ulong first = (ulong)i * 3 + 1;
+                var block = JournalStorageBlock.FromPublic([(byte)(i + 1), 42]);
+                blocks.Add(block);
+                roots.Add(index.Append(roots[^1], first, 3, block));
+                Assert.Equal(first + 2, index.LastOrdinal(roots[^1]));
+                Assert.Null(index.Find(roots[^1], first + 3));
+            }
+            // Reopen with the other provider, no in-memory index retained.
+            var reopened = new PersistentJournalDirectory(new FileJournalBlockStore(directory,
+                mapped ? JournalStorageAccess.Buffered : JournalStorageAccess.Mapped), journal, 39);
+            foreach (int generation in new[] { 1, 2, 3, 8, 16, 17 })
+            {
+                Assert.Equal((ulong)generation * 3, reopened.LastOrdinal(roots[generation]));
+                for (ulong ordinal = 1; ordinal <= (ulong)generation * 3; ordinal++)
+                {
+                    int slot = (int)((ordinal - 1) / 3);
+                    var found = Assert.IsType<JournalRangeReference>(reopened.Find(roots[generation], ordinal));
+                    Assert.Equal((ulong)slot * 3 + 1, found.First);
+                    Assert.Equal((ulong)slot * 3 + 3, found.Last);
+                    Assert.Equal(0, found.Level);
+                    Assert.Equal(blocks[slot].Reference.Digest, found.Block.Digest);
+                    Assert.Equal(blocks[slot].Bytes.ToArray(), cache.Read(found.Block).Bytes.ToArray());
+                }
+                Assert.Null(reopened.Find(roots[generation], (ulong)generation * 3 + 1));
+            }
+            Assert.Equal(0, cache.ResidentCount);
+            Assert.Throws<InvalidDataException>(() => index.Append(roots[^1], 53, 1, blocks[0]));
+            Assert.Throws<InvalidDataException>(() => index.Append(roots[^1], 51, 1, blocks[0]));
+            Assert.Throws<InvalidDataException>(() => index.Append(roots[^1], 52, 0, blocks[0]));
+            Assert.Throws<InvalidDataException>(() => new PersistentJournalDirectory(cache, Guid.NewGuid(), 39)
+                .LastOrdinal(roots[^1]));
+            Assert.Throws<InvalidDataException>(() => new PersistentJournalDirectory(cache, journal, 17)
+                .LastOrdinal(roots[^1]));
+            backing.FailWrite = true;
+            Assert.Throws<IOException>(() => index.Append(roots[^1], 52, 1, blocks[0]));
+            backing.FailWrite = false;
+            Assert.Equal(51UL, index.LastOrdinal(roots[^1]));
+            Assert.Null(index.Find(roots[^1], 52));
+
+            var huge = index.Append(roots[0], 1, ulong.MaxValue, blocks[0]);
+            Assert.Equal(ulong.MaxValue, index.LastOrdinal(huge));
+            Assert.Equal(blocks[0].Reference.Digest,
+                Assert.IsType<JournalRangeReference>(index.Find(huge, ulong.MaxValue)).Block.Digest);
+            Assert.Throws<InvalidDataException>(() => index.Append(huge, 1, 1, blocks[0]));
+
+            // Root pin is independent of the bytes on disk.
+            string path = Path.Combine(directory, roots[^1].Digest + ".block");
+            byte[] corrupt = File.ReadAllBytes(path);
+            corrupt[^1] ^= 1;
+            File.WriteAllBytes(path, corrupt);
+            Assert.Throws<CryptographicException>(() => reopened.LastOrdinal(roots[^1]));
+            Assert.Equal(48UL, reopened.LastOrdinal(roots[16]));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {
