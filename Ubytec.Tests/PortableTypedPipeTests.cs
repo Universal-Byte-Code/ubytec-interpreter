@@ -65,6 +65,47 @@ public sealed class PortableTypedPipeTests
         Assert.Equal(trace.Trace.ToArray(), serialTrace.Trace.ToArray());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BlockingWaitDoesNotConsumeAdditionalExecutionFuel(bool parallel)
+    {
+        var sender = Sender() with { Code = [new(Op.Nop), new(Op.Nop), new(Op.Nop),
+            Push(73), new(Op.Send, 1), Push(0), new(Op.Return)] };
+        PortableTypedInstruction[] padding = Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 12).ToArray();
+        var ready = new PortableTypedFunction([], 0, U(),
+            [.. padding, new(Op.Receive, 0), new(Op.Return)]);
+        var waiting = ready with { Code = [new(Op.Receive, 0), .. padding, new(Op.Return)] };
+
+        // Derive the exact managed-profile threshold from the same
+        // instructions with a ready queue; lifecycle turns remain charged.
+        int minimumFuel = 0;
+        for (int candidate = 1; candidate <= 32; candidate++)
+        {
+            var result = PortableTypedTemporal.Run([sender, ready], [0, 1],
+                fuel: candidate, parallel: parallel, pipes: [new(0, 1)]);
+            using var snapshot = result.Snapshot;
+            if (result.Results.Any(x => x.Fault is not null)) continue;
+            Assert.DoesNotContain(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceiveWait);
+            Assert.Equal(73L, result.Results[1].Value!.Value.Bits);
+            minimumFuel = candidate;
+            break;
+        }
+        Assert.InRange(minimumFuel, 2, 32);
+        var suspended = PortableTypedTemporal.Run([sender, waiting], [0, 1],
+            fuel: minimumFuel, parallel: parallel, pipes: [new(0, 1)]);
+        using var suspendedSnapshot = suspended.Snapshot;
+        Assert.All(suspended.Results, x => Assert.Null(x.Fault));
+        Assert.Equal(73L, suspended.Results[1].Value!.Value.Bits);
+        var wait = Assert.Single(suspended.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceiveWait);
+        var delivery = Assert.Single(suspended.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+        Assert.Contains(wait.Id, delivery.Effect!.Dependencies);
+        var exhausted = PortableTypedTemporal.Run([sender, waiting], [0, 1],
+            fuel: minimumFuel - 1, parallel: parallel, pipes: [new(0, 1)]);
+        using var exhaustedSnapshot = exhausted.Snapshot;
+        Assert.IsType<InvalidDataException>(exhausted.Results[1].Fault);
+    }
+
     [Fact]
     public void ClosedBatchDeadlockFaultsAndUnwindsInsteadOfSpinning()
     {

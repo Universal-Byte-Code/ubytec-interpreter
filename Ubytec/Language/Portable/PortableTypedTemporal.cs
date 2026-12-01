@@ -73,7 +73,7 @@ internal static class PortableTypedTemporal
         string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
         var admitted = plan.Functions;
         var roots = entries.ToArray();
-        var eventBound = EventBound(roots.Length, fuel, maxDepth);
+        var eventBound = EventBound(roots.Length, fuel, maxDepth, MaySuspendReceive(admitted));
         using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length);
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes);
     }
@@ -151,7 +151,7 @@ internal static class PortableTypedTemporal
         PortableNominalExecutionGate.RequireUnowned(plan.Functions, plan.AggregateContracts);
         var topology = plan.Topology ?? throw new InvalidDataException("Typed binary has no process topology.");
         int[] roots = topology.Processes.Select(p => p.Function).ToArray();
-        int bound = EventBound(roots.Length, fuel, maxDepth);
+        int bound = EventBound(roots.Length, fuel, maxDepth, MaySuspendReceive(plan.Functions));
         using var coordinator = new PortableTemporalCoordinator(maxEvents: bound, maxContexts: roots.Length);
         return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
             closedDigest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot)),
@@ -178,12 +178,20 @@ internal static class PortableTypedTemporal
     private static int CheckContexts(int contexts) => contexts is >= 1 and <= 128
         ? contexts : throw new InvalidDataException("Typed temporal context limit.");
 
-    private static int EventBound(int contexts, int fuel, int maxDepth)
+    private static bool MaySuspendReceive(IReadOnlyList<PortableTypedFunction> functions) =>
+        functions.Any(f => f.Code.Any(i => i.Operation is PortableTypedOperation.Receive or
+            PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.ReceiveComponent or
+            PortableTypedOperation.ReceiveAggregateValue));
+
+    private static int EventBound(int contexts, int fuel, int maxDepth, bool maySuspendReceive = false)
     {
         CheckContexts(contexts);
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128)
             throw new InvalidDataException("Invalid typed temporal execution extent.");
-        long bound = (long)contexts * (fuel + (long)maxDepth * 130 + 8);
+        // A blocking occurrence can publish one wait before its charged
+        // delivery/fault. Reserve that independent journal capacity rather
+        // than charging execution fuel for a suspended instruction.
+        long bound = (long)contexts * ((maySuspendReceive ? 2L : 1L) * fuel + (long)maxDepth * 130 + 8);
         if (bound > 4_000_000) throw new InvalidDataException("Typed temporal event budget.");
         return (int)bound;
     }
@@ -279,7 +287,9 @@ internal static class PortableTypedTemporal
         PortableNominalRuntimeAuthority? runtimeAuthority = null)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
-        coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth));
+        // Linked and owned entry profiles do not admit process channels.
+        coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth,
+            linked is null && !ownedAdmission && MaySuspendReceive(admitted)));
         foreach (int root in roots)
             if ((uint)root >= (uint)admitted.Count || admitted[root].ArgumentCount != 0 ||
                 admitted[root].Result.IsDesignation || admitted[root].Result.IsAggregate)
@@ -1018,6 +1028,8 @@ internal static class PortableTypedTemporal
                                 instruction.AggregateContract!, valuePipe.Value, typed);
                             if (received.Waiting)
                             {
+                                // No instruction completed. The wait has its own event budget.
+                                fuel++;
                                 frame.DiscardWorkspace();
                                 return;
                             }
@@ -1034,6 +1046,8 @@ internal static class PortableTypedTemporal
                                 aggregatePipe.Domain!.Binder, contract, aggregatePipe.Designation as PortableAggregateDesignation, typed, aggregatePipe.Component, aggregatePipe.Leaf);
                             if (received.Status == PortableAggregateDeliveryStatus.Waiting)
                             {
+                                // No instruction completed. The wait has its own event budget.
+                                fuel++;
                                 frame.DiscardWorkspace();
                                 return;
                             }
@@ -1090,6 +1104,8 @@ internal static class PortableTypedTemporal
                                 peers[designationPipe.Peer], designationPipe.Send, domain, designationPipe.Designation, designationPipe.PayloadType);
                             if (received.Waiting)
                             {
+                                // No instruction completed. The wait has its own event budget.
+                                fuel++;
                                 frame.DiscardWorkspace();
                                 return;
                             }
@@ -1111,6 +1127,8 @@ internal static class PortableTypedTemporal
                             {
                                 // Leave PC, stack and binding bank unchanged.
                                 // A later eligible turn prepares this same occurrence anew.
+                                // No instruction completed. The wait has its own event budget.
+                                fuel++;
                                 frame.DiscardWorkspace();
                                 return;
                             }
