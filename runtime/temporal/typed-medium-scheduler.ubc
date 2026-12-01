@@ -165,6 +165,59 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // consumed on completion; a zero result discards all projections.
     func TemporalTypedScheduleMedium(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent) -> t_uint64
     {
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0)
+    }
+
+    // Exact row comparison includes zero padding, local and cross-context
+    // causal edges, type identities and the complete effect witness.
+    // Index is zero-based, count is the expected journal's row count.
+    func TemporalTypedMediumReplayMatch(t_uint64 events,t_uint64 expected,t_uint64 count,t_uint64 index) -> t_uint64
+    {
+        if @expected == 0
+            return 1
+        end
+        if @index >= @count
+            return 0
+        end
+        t_uint64 actualRow = TemporalTypedMediumEvent(@events, @index)
+        t_uint64 expectedRow = TemporalTypedMediumEvent(@expected, @index)
+        t_uint64 i = 0
+        while @i < TemporalTypedMediumEventCells()
+            if TemporalCellGet(@actualRow, @i) != TemporalCellGet(@expectedRow, @i)
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
+
+    // Trusted caller has rebuilt admission and root preparation from
+    // the same immutable executable, capacities and fuel. Expected
+    // and observed journal ranges must be private and disjoint.
+    // Compare each row immediately; never commit a subsequent effect
+    // after a mismatch. A mismatching private effect is not rolled back.
+    func TemporalTypedScheduleMediumReplay(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedExtent,t_uint64 expectedCount) -> t_uint64
+    {
+        if @expected == 0 || @events == 0 || @expectedCount == 0 || @expectedCount > 1_000_000 || @expectedCount > @expectedExtent / 39 || @expectedCount > @eventExtent / 39
+            return 0
+        end
+        // Both accessed ranges have exactly expectedCount rows.
+        // Subtraction avoids overflowing an end-address calculation.
+        t_uint64 size = @expectedCount * 39 * 8
+        if @expected >= @events
+            if @expected - @events < @size
+                return 0
+            end
+        else
+            if @events - @expected < @size
+                return 0
+            end
+        end
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @expectedCount * 39, @expected, @expectedCount)
+    }
+
+    func TemporalTypedScheduleMediumCore(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedCount) -> t_uint64
+    {
         local
         {
             t_uint64 receipt 0 t_uint64 pool 0 t_uint64 contexts 0 t_uint64 functions 0
@@ -238,6 +291,10 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             call TemporalCellSet(@state, 0, 1)
             call TemporalCellSet(@state, 1, @fuel)
             call TemporalTypedMediumWrite(@events, @count, 0, @i + 1, @state, 8, 1, TemporalCellGet(TemporalTypedProcessRow(@topology, @i), 2), 4294967295, 1, 0, 0, 0)
+            if !TemporalTypedMediumReplayMatch(@events, @expected, @expectedCount, @count)
+                failed = 1
+                break
+            end
             ++count
             ++i
         end
@@ -420,9 +477,16 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     end
                 end
                 call TemporalTypedMediumWrite(@events, @count, @round, @context, @state, @kind, @activation, @fn, @pc, @clock, @waitCommit, @closedCommit, @evidence)
+                if !TemporalTypedMediumReplayMatch(@events, @expected, @expectedCount, @count)
+                    failed = 1
+                    break
+                end
                 ++count
                 ++i
             end
+        end
+        if @expected != 0 && @count != @expectedCount
+            failed = 1
         end
         if @failed != 0
             i = 0

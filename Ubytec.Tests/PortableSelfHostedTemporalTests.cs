@@ -3652,6 +3652,75 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(6L, Event(16, 21)); // previous shared writer
             Assert.Equal(15L, Event(17, 21)); // creation before retirement
             Assert.Equal(0L, Schedule()); // finished run cannot restart
+
+            // Re-admission reconstructs the exact initial type pool,
+            // media, authority and topology. Replay compares every row
+            // as it is emitted, not merely the terminal result.
+            const int journalCount = 20, journalWidth = 39;
+            nint expectedJournal = Alloc(journalWidth * 21 + 1);
+            long[] journal = new long[journalWidth * journalCount];
+            Marshal.Copy(events, journal, 0, journal.Length);
+            Marshal.Copy(journal, 0, expectedJournal, journal.Length);
+            Marshal.WriteInt64(expectedJournal, journalWidth * 21 * 8, 123456);
+            long Replay(int count = journalCount, int expectedExtent = journalWidth * 21, nint expectedAddress = default) =>
+                Invoke("TemporalTypedScheduleMediumReplay", Address(run), "20", Address(states), "22",
+                    Address(scalarQueue), "12", "1", Address(effect), "24", Address(events),
+                    (journalWidth * 24).ToString(), Address(expectedAddress == 0 ? expectedJournal : expectedAddress),
+                    expectedExtent.ToString(), count.ToString());
+            void Fresh()
+            {
+                Assert.Equal(1L, Admit());
+                Assert.Equal(2L, Prepare());
+            }
+            Fresh();
+            Assert.Equal(0L, Replay(expectedExtent: journal.Length - 1));
+            Assert.Equal(0L, Replay(expectedAddress: events));
+            Assert.Equal(0L, Replay(expectedAddress: events + 8)); // overlapping ranges
+            Assert.Equal(1L, Marshal.ReadInt64(run)); // invalid replay arguments did not execute
+            Assert.Equal(20L, Replay());
+            Assert.Equal(2L, Marshal.ReadInt64(run));
+            // First root divergence stops before any shared instruction.
+            Fresh();
+            Marshal.WriteInt64(expectedJournal, 3 * 8, journal[3] ^ 1);
+            Marshal.WriteInt64(events, journalWidth * 8, 123456);
+            Assert.Equal(0L, Replay());
+            Assert.Equal(0L, Marshal.ReadInt64(run));
+            Assert.Equal(0L, Marshal.ReadInt64(receipt));
+            Assert.Equal(123456L, Marshal.ReadInt64(events, journalWidth * 8));
+            Assert.Equal(73L, Marshal.ReadInt64(table, (5 + 3) * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(dynamicTable, 3 * 8));
+            Marshal.WriteInt64(expectedJournal, 3 * 8, journal[3]);
+
+            // Mutate individually a wait, local causal edge, send edge,
+            // type key, kernel evidence and final result. No next row
+            // may be published after the first divergent event.
+            foreach (var (ordinal, field) in new (int, int)[]
+                { (4, 2), (14, 12), (14, 13), (14, 21), (14, 24), (16, 29), (18, 11) })
+            {
+                Fresh();
+                int index = (ordinal - 1) * journalWidth + field;
+                Marshal.WriteInt64(expectedJournal, index * 8, journal[index] ^ 1);
+                Marshal.WriteInt64(events, ordinal * journalWidth * 8, 123456);
+                Assert.Equal(0L, Replay());
+                Assert.Equal(0L, Marshal.ReadInt64(run));
+                Assert.Equal(0L, Marshal.ReadInt64(receipt));
+                Assert.Equal(123456L, Marshal.ReadInt64(events, ordinal * journalWidth * 8));
+                Assert.Equal(0L, Marshal.ReadInt64(frames, 3 * 8));
+                Assert.Equal(0L, Marshal.ReadInt64(frames, (frameStride + 3) * 8));
+                Marshal.WriteInt64(expectedJournal, index * 8, journal[index]);
+            }
+            Fresh();
+            Assert.Equal(0L, Replay(count: 19)); // missing terminal row
+            Assert.Equal(0L, Marshal.ReadInt64(run));
+            Fresh();
+            Assert.Equal(0L, Replay(count: 21)); // surplus expected row
+            Assert.Equal(0L, Marshal.ReadInt64(receipt));
+            Fresh();
+            Assert.Equal(20L, Replay());
+            long[] observed = new long[journal.Length];
+            Marshal.Copy(events, observed, 0, observed.Length);
+            Assert.Equal(journal, observed);
+            Assert.Equal(123456L, Marshal.ReadInt64(expectedJournal, journalWidth * 21 * 8));
             Assert.Equal(1L, Admit());
             Assert.Equal(2L, Prepare());
             Assert.Equal(0L, Schedule(19)); // journal exhaustion invalidates everything
