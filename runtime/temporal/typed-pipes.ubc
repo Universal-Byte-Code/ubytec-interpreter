@@ -1,0 +1,144 @@
+module (name:"temporal_typed_pipes",version:"0.1",author:"Ubytec")
+{
+    // Private scalar transport kernel. The immutable relation table is a
+    // trusted projection (source context, destination context, primitive).
+    // Context IDs are 1-based; zero is never a context. No designations,
+    // aggregates, secret values or dynamic endpoint creation are admitted.
+    // Header: initialized, contexts, capacity, appended rows, last send commit.
+    // Message rows: pending, source, destination, primitive, bits, send clock,
+    // send commit. Retired slots are not reused within the bounded run.
+    func TemporalTypedPipeCells(t_uint64 capacity) -> t_uint64
+    {
+        if @capacity == 0 || @capacity > 1_000_000
+            return 0
+        end
+        return 5 + @capacity * 7
+    }
+
+    func TemporalTypedPipeRelation(t_uint64 relations,t_uint64 index) -> t_uint64 => TemporalCellAddress(@relations, @index * 3)
+
+    func TemporalTypedPipeRow(t_uint64 queue,t_uint64 index) -> t_uint64 => TemporalCellAddress(@queue, 5 + @index * 7)
+
+    func TemporalTypedPipeInit(t_uint64 queue,t_uint64 extent,t_uint64 contexts,t_uint64 capacity,t_uint64 relations,t_uint64 count,t_uint64 relationExtent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedPipeCells(@capacity)
+        t_uint64 i = 0
+        t_uint64 j = 0
+        t_uint64 row = 0
+        t_uint64 other = 0
+        t_uint64 source = 0
+        t_uint64 destination = 0
+        t_uint64 primitive = 0
+        if @queue == 0 || @relations == 0 || @contexts == 0 || @contexts > 128 || @needed == 0 || @needed > @extent || @count == 0 || @count > 1024 || @count > @relationExtent / 3
+            return 0
+        end
+        // Validate the entire relation projection before changing the queue.
+        while @i < @count
+            row = TemporalTypedPipeRelation(@relations, @i)
+            source = TemporalCellGet(@row, 0)
+            destination = TemporalCellGet(@row, 1)
+            primitive = TemporalCellGet(@row, 2)
+            if @source == 0 || @destination == 0 || @source > @contexts || @destination > @contexts || @source == @destination || @primitive == 0 || @primitive > 11
+                return 0
+            end
+            j = 0
+            while @j < @i
+                other = TemporalTypedPipeRelation(@relations, @j)
+                if TemporalCellGet(@other, 0) == @source && TemporalCellGet(@other, 1) == @destination
+                    return 0
+                end
+                ++j
+            end
+            ++i
+        end
+        i = 0
+        while @i < @needed
+            call TemporalCellSet(@queue, @i, 0)
+            ++i
+        end
+        call TemporalCellSet(@queue, 1, @contexts)
+        call TemporalCellSet(@queue, 2, @capacity)
+        call TemporalCellSet(@queue, 0, 1)
+        return 1
+    }
+
+    // Only the same immutable validated relation table may be supplied by
+    // the trusted dispatcher. Resolution is not guest-granted authority.
+    func TemporalTypedPipeAllowed(t_uint64 queue,t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive) -> t_uint64
+    {
+        t_uint64 i = 0
+        t_uint64 row = 0
+        if @queue == 0 || @relations == 0 || TemporalCellGet(@queue, 0) != 1 || @count == 0 || @count > 1024 || @source == 0 || @destination == 0 || @source == @destination || @source > TemporalCellGet(@queue, 1) || @destination > TemporalCellGet(@queue, 1) || @primitive == 0 || @primitive > 11
+            return 0
+        end
+        while @i < @count
+            row = TemporalTypedPipeRelation(@relations, @i)
+            if TemporalCellGet(@row, 0) == @source && TemporalCellGet(@row, 1) == @destination && TemporalCellGet(@row, 2) == @primitive
+                return 1
+            end
+            ++i
+        end
+        return 0
+    }
+
+    // The clock and commit are the sender's committed event identity,
+    // derived by the scheduler, not supplied by an executing guest.
+    func TemporalTypedPipeSend(t_uint64 queue,t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 bits,t_uint64 clock,t_uint64 commit) -> t_uint64
+    {
+        if !TemporalTypedPipeAllowed(@queue, @relations, @count, @source, @destination, @primitive) || @clock == 0 || @commit == 0 || @commit <= TemporalCellGet(@queue, 4)
+            return 0
+        end
+        t_uint64 index = TemporalCellGet(@queue, 3)
+        if @index >= TemporalCellGet(@queue, 2)
+            return 0
+        end
+        t_uint64 row = TemporalTypedPipeRow(@queue, @index)
+        call TemporalCellSet(@row, 1, @source)
+        call TemporalCellSet(@row, 2, @destination)
+        call TemporalCellSet(@row, 3, @primitive)
+        call TemporalCellSet(@row, 4, TemporalTypedCanonical(@primitive, @bits))
+        call TemporalCellSet(@row, 5, @clock)
+        call TemporalCellSet(@row, 6, @commit)
+        call TemporalCellSet(@row, 0, 1)
+        call TemporalCellSet(@queue, 3, @index + 1)
+        call TemporalCellSet(@queue, 4, @commit)
+        return 1
+    }
+
+    // 0 denied/overflow, 1 delivered, 2 empty. Empty does not mutate
+    // the queue or output: the scheduler decides wait vs try-receive.
+    // Output: canonical bits, merged receiver clock, causal send commit.
+    // All buffers are private, trusted and disjoint. No speculative send
+    // or receive may mutate this queue.
+    func TemporalTypedPipeReceive(t_uint64 queue,t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 clock,t_uint64 commit,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        t_uint64 i = 0
+        t_uint64 row = 0
+        t_uint64 merged = @clock
+        if !TemporalTypedPipeAllowed(@queue, @relations, @count, @source, @destination, @primitive) || @output == 0 || @outputExtent < 3 || @commit == 0
+            return 0
+        end
+        while @i < TemporalCellGet(@queue, 3)
+            row = TemporalTypedPipeRow(@queue, @i)
+            if TemporalCellGet(@row, 0) == 1 && TemporalCellGet(@row, 1) == @source && TemporalCellGet(@row, 2) == @destination
+                if TemporalCellGet(@row, 3) != @primitive || TemporalCellGet(@row, 6) >= @commit
+                    return 0
+                end
+                if TemporalCellGet(@row, 5) > @merged
+                    merged = TemporalCellGet(@row, 5)
+                end
+                if @merged == 0xFFFF_FFFF_FFFF_FFFF
+                    return 0
+                end
+                call TemporalCellSet(@output, 0, TemporalCellGet(@row, 4))
+                call TemporalCellSet(@output, 1, @merged + 1)
+                call TemporalCellSet(@output, 2, TemporalCellGet(@row, 6))
+                call TemporalCellSet(@row, 0, 0)
+                call TemporalCellSet(@row, 4, 0)
+                return 1
+            end
+            ++i
+        end
+        return 2
+    }
+}

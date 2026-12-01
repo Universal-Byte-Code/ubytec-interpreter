@@ -2165,6 +2165,71 @@ public sealed class PortableSelfHostedTemporalTests
         finally { Marshal.FreeHGlobal(values); Marshal.FreeHGlobal(keys); Marshal.FreeHGlobal(wire); }
     }
 
+    [Fact]
+    public void NativeTypedScalarPipeKernelPreservesFifoCausalityAndExactRelations()
+    {
+        var runtime = NativeRuntime.Value;
+        nint relations = Marshal.AllocHGlobal(6 * 8), queue = Marshal.AllocHGlobal(34 * 8),
+            output = Marshal.AllocHGlobal(4 * 8);
+        try
+        {
+            long Invoke(string name, params string[] operands)
+            {
+                string body = string.Join("\n", operands.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {operands.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Init() => Invoke("TemporalTypedPipeInit", Address(queue), "33", "3", "4", Address(relations), "2", "6");
+            long Send(int from, int to, int type, long bits, long clock, long commit) =>
+                Invoke("TemporalTypedPipeSend", Address(queue), Address(relations), "2", from.ToString(),
+                    to.ToString(), type.ToString(), bits.ToString(), clock.ToString(), commit.ToString());
+            long Receive(int from, int to, int type, string clock, long commit, int extent = 3) =>
+                Invoke("TemporalTypedPipeReceive", Address(queue), Address(relations), "2", from.ToString(),
+                    to.ToString(), type.ToString(), clock, commit.ToString(), Address(output), extent.ToString());
+            Marshal.Copy(new long[] { 1,2,4, 1,2,11 }, 0, relations, 6);
+            Marshal.WriteInt64(queue, 123456);
+            Assert.Equal(0L, Init()); // duplicate endpoint pair
+            Assert.Equal(123456L, Marshal.ReadInt64(queue));
+            Marshal.Copy(new long[] { 1,2,4, 3,2,11 }, 0, relations, 6);
+            Marshal.WriteInt64(queue, 33 * 8, 123456);
+            Assert.Equal(1L, Init());
+            Marshal.Copy(new long[] { 123,456,789,123456 }, 0, output, 4);
+            Assert.Equal(2L, Receive(1,2,4,"5",1));
+            Assert.Equal(123L, Marshal.ReadInt64(output));
+            Assert.Equal(0L, Send(2,1,4,1,1,1));
+            Assert.Equal(0L, Send(1,2,11,1,1,1));
+            Assert.Equal(0L, Send(1,2,65540,1,1,1));
+            Assert.Equal(1L, Send(1,2,4,300,7,2));
+            Assert.Equal(1L, Send(3,2,11,99,3,3));
+            Assert.Equal(1L, Send(1,2,4,22,8,4));
+            Assert.Equal(0L, Send(1,2,4,23,9,4)); // reused send commit
+            Assert.Equal(0L, Receive(1,2,4,"5",2)); // cannot precede send
+            Assert.Equal(0L, Receive(1,2,4,"0xFFFFFFFFFFFFFFFF",5));
+            Assert.Equal(0L, Receive(1,2,4,"5",5,2));
+            Assert.Equal(123L, Marshal.ReadInt64(output));
+            Assert.Equal(1L, Receive(1,2,4,"5",5));
+            Assert.Equal(44L, Marshal.ReadInt64(output)); // canonical byte
+            Assert.Equal(8L, Marshal.ReadInt64(output, 8));
+            Assert.Equal(2L, Marshal.ReadInt64(output, 16));
+            Assert.Equal(1L, Receive(1,2,4,"8",6));
+            Assert.Equal(22L, Marshal.ReadInt64(output));
+            Assert.Equal(9L, Marshal.ReadInt64(output, 8));
+            Assert.Equal(4L, Marshal.ReadInt64(output, 16));
+            Assert.Equal(2L, Receive(1,2,4,"9",7));
+            Assert.Equal(1L, Receive(3,2,11,"9",8));
+            Assert.Equal(99L, Marshal.ReadInt64(output));
+            Assert.Equal(10L, Marshal.ReadInt64(output, 8));
+            Assert.Equal(3L, Marshal.ReadInt64(output, 16));
+            Assert.Equal(1L, Send(1,2,4,7,10,9));
+            Assert.Equal(0L, Send(1,2,4,8,11,10)); // bounded append extent
+            Assert.Equal(1L, Receive(1,2,4,"10",11));
+            Assert.Equal(7L, Marshal.ReadInt64(output));
+            Assert.Equal(123456L, Marshal.ReadInt64(output, 24));
+            Assert.Equal(123456L, Marshal.ReadInt64(queue, 33 * 8));
+        }
+        finally { Marshal.FreeHGlobal(output); Marshal.FreeHGlobal(queue); Marshal.FreeHGlobal(relations); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
