@@ -2,16 +2,45 @@ using System.Security.Cryptography;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Requested retention policy, not an execution quota. Full history
-/// is the default. Tail specifies a desired number of recent full events;
-/// whole-segment boundaries and recovery/causal obligations can retain more.</summary>
-internal readonly record struct MediumJournalRetention(ulong? TailEvents)
-{
-    internal static MediumJournalRetention Full => new(null);
-    internal static MediumJournalRetention Tail(ulong events) => new(events);
+internal enum MediumJournalRetentionMode { Full = 0, Tail = 1, RecoveryOnly = 2 }
 
-    internal ulong RequestedThrough(ulong last) =>
-        TailEvents is ulong keep && last > keep ? last - keep : 0;
+/// <summary>Desired retention, not an execution quota or deletion authority.
+/// Full is the default even for a default-initialized policy. RecoveryOnly
+/// has no audit-history promise: preserve only crash-recovery state, the
+/// replay suffix after that state, and still-needed causal evidence.
+/// </summary>
+internal readonly record struct MediumJournalRetention
+{
+    internal MediumJournalRetentionMode Mode { get; }
+    internal ulong? TailEvents { get; }
+
+    private MediumJournalRetention(MediumJournalRetentionMode mode, ulong? tail)
+    { Mode = mode; TailEvents = tail; }
+
+    internal static MediumJournalRetention Full => default;
+    internal static MediumJournalRetention Tail(ulong events) => new(MediumJournalRetentionMode.Tail, events);
+    internal static MediumJournalRetention RecoveryOnly => new(MediumJournalRetentionMode.RecoveryOnly, null);
+
+    internal ulong RequestedThrough(ulong last) => Mode switch
+    {
+        MediumJournalRetentionMode.Full => 0,
+        MediumJournalRetentionMode.Tail => last > TailEvents!.Value ? last - TailEvents.Value : 0,
+        MediumJournalRetentionMode.RecoveryOnly => last,
+        _ => throw new InvalidOperationException("Unknown journal retention policy.")
+    };
+
+    // Advisory upper bound only. Both inputs must come from independently
+    // validated, durable state: a restorable semantic checkpoint at the
+    // specified ordinal and causal coverage sufficient for all surviving
+    // references to that prefix. An archive of clocks alone is NOT a
+    // recovery checkpoint. Zero means no coverage. Segment/pin reachability
+    // and atomic retention publication are additional deletion obligations.
+    internal ulong PlanRetireThrough(ulong last, ulong durableStateThrough, ulong causalThrough)
+    {
+        if (durableStateThrough > last || causalThrough > last)
+            throw new ArgumentOutOfRangeException(nameof(last), "Coverage exceeds committed history.");
+        return Math.Min(RequestedThrough(last), Math.Min(durableStateThrough, causalThrough));
+    }
 }
 
 /// <summary>Authenticated clock-only history, independent of full event

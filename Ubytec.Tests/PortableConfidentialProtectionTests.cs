@@ -1192,6 +1192,28 @@ public class PortableConfidentialProtectionTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Fact]
+    public void RecoveryOnlyRetiresNoAuditHistoryButNeverExceedsRecoveryOrCausalCoverage()
+    {
+        const ulong last = 100;
+        var mode = MediumJournalRetention.RecoveryOnly;
+        Assert.Equal(MediumJournalRetentionMode.RecoveryOnly, mode.Mode);
+        Assert.Null(mode.TailEvents);
+        Assert.Equal(last, mode.RequestedThrough(last));
+        Assert.Equal(0UL, mode.PlanRetireThrough(last, 0, last));
+        Assert.Equal(0UL, mode.PlanRetireThrough(last, last, 0));
+        Assert.Equal(80UL, mode.PlanRetireThrough(last, 80, 95));
+        Assert.Equal(60UL, mode.PlanRetireThrough(last, 80, 60));
+        Assert.Equal(last, mode.PlanRetireThrough(last, last, last));
+        Assert.Equal(70UL, MediumJournalRetention.Tail(30).PlanRetireThrough(last, 80, 95));
+        Assert.Equal(0UL, MediumJournalRetention.Full.PlanRetireThrough(last, last, last));
+        Assert.Equal(0UL, default(MediumJournalRetention).RequestedThrough(last));
+        Assert.Equal(0UL, mode.PlanRetireThrough(0, 0, 0));
+        Assert.Equal(ulong.MaxValue, mode.PlanRetireThrough(ulong.MaxValue, ulong.MaxValue, ulong.MaxValue));
+        Assert.Throws<ArgumentOutOfRangeException>(() => mode.PlanRetireThrough(last, 101, last));
+        Assert.Throws<ArgumentOutOfRangeException>(() => mode.PlanRetireThrough(last, last, 101));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
