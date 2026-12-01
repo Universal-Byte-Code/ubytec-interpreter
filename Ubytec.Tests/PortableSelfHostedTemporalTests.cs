@@ -2825,6 +2825,87 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void NativeTypedDynamicMediumPreservesIdentityAcrossRetirementAndNeverReusesQuota()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint initial = Alloc(6), staticGrants = Alloc(6), table = Alloc(23),
+                grants = Alloc(28), dynamicTable = Alloc(70), output = Alloc(14);
+            Marshal.Copy(new long[] { 1, 10, 73, 2, 10, 73 }, 0, initial, 6);
+            Marshal.Copy(new long[] { 1, 7, 1, 1, 10, 20 }, 0, staticGrants, 6);
+            Marshal.Copy(new long[] {
+                1, 1, 10, 15, 10, 20, 2,
+                2, 1, 10, 1, 30, 40, 0,
+                3, 2, 10, 15, 50, 60, 0,
+                2, 1, 10, 0, 31, 41, 0
+            }, 0, grants, 28);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedMediumInit", Address(table), "23", "3", "2",
+                Address(initial), "2", "6", Address(staticGrants), "1", "6"));
+            long Init(int extent = 69) => Invoke("TemporalTypedDynamicInit", Address(dynamicTable), extent.ToString(),
+                Address(table), "2", Address(grants), "4", "28", "3");
+            long Create(int context, int lo, int hi, int commit) =>
+                Invoke("TemporalTypedDynamicCreate", Address(dynamicTable), context.ToString(), lo.ToString(), hi.ToString(),
+                    "10", "73", commit.ToString(), Address(output), "13");
+            long Receive(int destination, int lo, int hi, int identity) =>
+                Invoke("TemporalTypedDynamicReceive", Address(dynamicTable), "1", destination.ToString(), "10", "20",
+                    lo.ToString(), hi.ToString(), identity.ToString(), "10");
+            long Resolve(int context, int lo, int hi, int identity, int rights) =>
+                Invoke("TemporalTypedDynamicResolve", Address(dynamicTable), context.ToString(), lo.ToString(), hi.ToString(),
+                    identity.ToString(), "10", rights.ToString());
+            long Commit(int context, int lo, int hi, int identity, int operation, int operand, int commit) =>
+                Invoke("TemporalTypedDynamicCommit", Address(dynamicTable), context.ToString(), lo.ToString(), hi.ToString(),
+                    identity.ToString(), "10", operation.ToString(), operand.ToString(), "0", commit.ToString(), Address(output), "13");
+            long Retire(int context, int lo, int hi, int identity, int commit) =>
+                Invoke("TemporalTypedDynamicRetire", Address(dynamicTable), context.ToString(), lo.ToString(), hi.ToString(),
+                    identity.ToString(), "10", commit.ToString(), Address(output), "13");
+            Marshal.WriteInt64(dynamicTable, 69 * 8, 123456);
+            Marshal.WriteInt64(output, 13 * 8, 123456);
+            Assert.Equal(0L, Init(68));
+            Marshal.WriteInt64(grants, 1 * 8, 2); // conflicts with static binder
+            Assert.Equal(0L, Init());
+            Marshal.WriteInt64(grants, 1 * 8, 1);
+            Assert.Equal(1L, Init());
+            Assert.Equal(0L, Create(2, 30, 40, 1)); // only receive authority
+            Assert.Equal(3L, Create(1, 10, 20, 1));
+            Assert.Equal(3L, Resolve(1, 10, 20, 3, 15));
+            Assert.Equal(0L, Resolve(2, 30, 40, 3, 0));
+            Assert.Equal(0L, Receive(3, 50, 60, 3)); // distinct medium
+            Assert.Equal(3L, Receive(2, 30, 40, 3));
+            Assert.Equal(3L, Receive(2, 30, 40, 3)); // idempotent
+            Assert.Equal(3L, Resolve(2, 30, 40, 3, 1));
+            Assert.Equal(0L, Resolve(2, 30, 40, 3, 2));
+            Assert.Equal(0L, Retire(2, 30, 40, 3, 2));
+            Assert.Equal(1L, Commit(2, 30, 40, 3, 1, 0, 2));
+            Assert.Equal(1L, Marshal.ReadInt64(output, 10 * 8)); // creation dependency
+            Assert.Equal(1L, Commit(1, 10, 20, 3, 2, 99, 3));
+            Assert.Equal(1L, Retire(1, 10, 20, 3, 4));
+            Assert.Equal(3L, Marshal.ReadInt64(output, 4 * 8)); // last writer
+            Assert.Equal(4L, Invoke("TemporalTypedDynamicRetirement", Address(dynamicTable), "3"));
+            Assert.Equal(3L, Resolve(2, 30, 40, 3, 0)); // identity survives
+            Assert.Equal(0L, Commit(2, 30, 40, 3, 1, 0, 5));
+            Assert.Equal(0L, Receive(2, 31, 41, 3)); // dead referent
+            Assert.Equal(0L, Retire(1, 10, 20, 3, 5));
+            Assert.Equal(4L, Create(1, 10, 20, 5)); // different ordinal, same content
+            Assert.Equal(0L, Create(1, 10, 20, 6)); // lifetime quota exhausted
+            Assert.Equal(0L, Receive(2, 30, 40, 4)); // resolution capacity exhausted
+            Assert.Equal(4L, Invoke("TemporalTypedDynamicRetirement", Address(dynamicTable), "3"));
+            Assert.Equal(0L, Invoke("TemporalTypedDynamicRetirement", Address(dynamicTable), "4"));
+            Assert.Equal(123456L, Marshal.ReadInt64(dynamicTable, 69 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(output, 13 * 8));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

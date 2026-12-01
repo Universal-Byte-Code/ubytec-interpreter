@@ -36,3 +36,4 @@ typed-pipes.ubc
 typed-topology.ubc
 typed-batch-scheduler.ubc
 typed-media.ubc
+typed-medium-lifetime.ubc

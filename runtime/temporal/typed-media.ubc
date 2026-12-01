@@ -216,8 +216,40 @@ module (name:"temporal_typed_media",version:"0.1",author:"Ubytec")
     {
         local
         {
-            t_uint64 required 0 t_uint64 identity 0 t_uint64 row 0 t_uint64 before 0 t_uint64 after 0
-            t_uint64 version 0 t_uint64 nextVersion 0 t_uint64 writer 0 t_uint64 written 0 t_uint64 result 0
+            t_uint64 required 0 t_uint64 identity 0
+        }
+        required = TemporalTypedMediumRequired(@operation)
+        if @required == 0
+            return 0
+        end
+        identity = TemporalTypedMediumResolve(@table, @context, @slot, @primitive, @required)
+        if @identity == 0
+            return 0
+        end
+        return TemporalTypedMediumCommitRow(TemporalTypedMediumLocation(@table, @identity), @identity, @primitive, @operation, @operand, @expected, @commit, @output, @outputExtent)
+    }
+
+    func TemporalTypedMediumRequired(t_uint64 operation) -> t_uint64
+    {
+        if @operation == 1
+            return 1
+        end
+        if @operation == 2
+            return 2
+        end
+        if @operation == 3 || @operation == 4
+            return 7
+        end
+        return 0
+    }
+
+    // Only call with a private row selected by a successful rights check.
+    func TemporalTypedMediumCommitRow(t_uint64 row,t_uint64 identity,t_uint64 primitive,t_uint64 operation,t_uint64 operand,t_uint64 expected,t_uint64 commit,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 before 0 t_uint64 after 0 t_uint64 version 0 t_uint64 nextVersion 0
+            t_uint64 writer 0 t_uint64 written 0 t_uint64 result 0
         }
         if @output == 0 || @outputExtent < 13 || @commit == 0 || @operation == 0 || @operation > 4
             return 0
@@ -225,18 +257,9 @@ module (name:"temporal_typed_media",version:"0.1",author:"Ubytec")
         if (@operation == 1 && @operand != 0) || (@operation != 4 && @expected != 0) || (@operation >= 3 && @primitive != 10)
             return 0
         end
-        required = 7
-        if @operation == 1
-            required = 1
-        end
-        if @operation == 2
-            required = 2
-        end
-        identity = TemporalTypedMediumResolve(@table, @context, @slot, @primitive, @required)
-        if @identity == 0
+        if @row == 0 || @identity == 0 || TemporalCellGet(@row, 0) != @identity || TemporalCellGet(@row, 2) != @primitive
             return 0
         end
-        row = TemporalTypedMediumLocation(@table, @identity)
         before = TemporalCellGet(@row, 3)
         after = @before
         version = TemporalCellGet(@row, 4)
