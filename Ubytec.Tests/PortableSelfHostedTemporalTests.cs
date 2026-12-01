@@ -5404,6 +5404,28 @@ public sealed class PortableSelfHostedTemporalTests
             int calls = device.Calls + authority.Calls;
             Assert.Throws<UnauthorizedAccessException>(() => resumed.Read(1));
             Assert.Equal(calls, device.Calls + authority.Calls);
+            permit = true;
+            Guid groupedId = Guid.NewGuid();
+            using var groupedHeads = ConfidentialMediumVectorArchive.OpenBound(
+                Path.Combine(directory, "grouped"), blocks, source, groupedId, genesis.Digest,
+                domain, policy, 8, master, recordsPerSegment: 4);
+            var grouped = new ConfidentialMediumVectorArchive(source, last, groupedHeads,
+                groupedHeads.Create(), access, Invoke, 8, recordsPerSegment: 4);
+            var groupedPin = grouped.Extend(2, sender);
+            Assert.Equal(2UL, groupedPin.LastOrdinal);
+            Assert.Equal(1UL, groupedPin.Generation);
+            var range = groupedHeads.FindRange(groupedPin, 2)!;
+            Assert.Equal(1UL, range.First);
+            Assert.Equal(2UL, range.Last);
+            Assert.Equal(JournalStorageKind.Confidential, range.Block.Kind);
+            using var groupedVector = grouped.Read(2);
+            Assert.True(groupedVector.Cells.SequenceEqual(vector.Cells));
+            var denied = access with { AuthorizeOrdinal = ordinal => ordinal == 2 };
+            var restricted = new ConfidentialMediumVectorArchive(source, last, groupedHeads,
+                groupedPin, denied, Invoke, 8, recordsPerSegment: 4);
+            calls = device.Calls + authority.Calls;
+            Assert.Throws<UnauthorizedAccessException>(() => restricted.Read(2));
+            Assert.Equal(calls, device.Calls + authority.Calls);
             Assert.Equal(0, blocks.ResidentCount);
             Assert.Null(source.ReadNext(last));
             Assert.Throws<InvalidOperationException>(() =>

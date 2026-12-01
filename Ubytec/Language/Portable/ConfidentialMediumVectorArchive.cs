@@ -16,21 +16,21 @@ internal sealed class ConfidentialMediumVectorArchive
     private readonly JournalHeadCheckpoint sourcePin;
     private readonly ConfidentialMediumReplayAuthority access;
     private readonly NativeMediumJournalSession.InvokeEntry invoke;
-    private readonly int capacity;
+    private readonly int capacity, segmentRecords;
     private bool busy;
     internal JournalHeadCheckpoint Checkpoint { get; private set; }
 
     internal static FileJournalHeadStore OpenBound(string directory, IJournalBlockStore blocks,
         FileJournalHeadStore source, Guid archiveId, string genesisDigest, Guid domain,
         ConfidentialProtectionContext policy, int publicCapacity, ReadOnlySpan<byte> masterKey,
-        IJournalDirectoryBarrier? barrier = null)
+        IJournalDirectoryBarrier? barrier = null, int recordsPerSegment = 1)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(policy);
         if (source.RowWidth != Width || archiveId == Guid.Empty || archiveId == source.JournalId ||
             domain == Guid.Empty || masterKey.Length != 32)
             throw new ArgumentException("Invalid confidential archive identity.");
-        _ = ConfidentialVectorBlock.BlockBytes(publicCapacity);
+        _ = ConfidentialVectorSegment.BlockBytes(publicCapacity, recordsPerSegment);
         var genesis = source.OpenCheckpoint(0, genesisDigest);
         Span<byte> binding = stackalloc byte[116];
         source.JournalId.TryWriteBytes(binding[..16]);
@@ -45,6 +45,15 @@ internal sealed class ConfidentialMediumVectorArchive
             using var mac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, masterKey);
             mac.AppendData("UBYTEC-CONFIDENTIAL-VECTOR-ARCHIVE-KEY-V0\0"u8);
             mac.AppendData(binding);
+            // Retain exact legacy singleton key; batching is an explicitly
+            // admitted archive policy, not an automatic reinterpretation.
+            if (recordsPerSegment != 1)
+            {
+                Span<byte> grouping = stackalloc byte[4];
+                BinaryPrimitives.WriteInt32LittleEndian(grouping, recordsPerSegment);
+                mac.AppendData("UVS0"u8);
+                mac.AppendData(grouping);
+            }
             if (!mac.TryGetHashAndReset(key, out int written) || written != 32)
                 throw new CryptographicException("Cannot derive confidential vector archive key.");
             return new(directory, blocks, archiveId, MediumJournalVectorArchive.ArchiveWidth, key, barrier);
@@ -54,7 +63,7 @@ internal sealed class ConfidentialMediumVectorArchive
 
     internal ConfidentialMediumVectorArchive(FileJournalHeadStore source, JournalHeadCheckpoint sourcePin,
         FileJournalHeadStore archive, JournalHeadCheckpoint archivePin, ConfidentialMediumReplayAuthority access,
-        NativeMediumJournalSession.InvokeEntry invoke, int publicCapacity)
+        NativeMediumJournalSession.InvokeEntry invoke, int publicCapacity, int recordsPerSegment = 1)
     {
         ArgumentNullException.ThrowIfNull(access);
         ArgumentNullException.ThrowIfNull(invoke);
@@ -67,7 +76,8 @@ internal sealed class ConfidentialMediumVectorArchive
             source.JournalId == archive.JournalId || access.Domain == Guid.Empty ||
             access.Memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
             throw new ArgumentException("Invalid protected archive binding.");
-        _ = ConfidentialVectorBlock.BlockBytes(publicCapacity);
+        _ = ConfidentialVectorSegment.BlockBytes(publicCapacity, recordsPerSegment);
+        segmentRecords = recordsPerSegment;
         this.source = source; this.archive = archive; this.access = access;
         this.invoke = invoke; capacity = publicCapacity;
         this.sourcePin = source.OpenCheckpoint(sourcePin.Generation, sourcePin.Digest);
@@ -96,6 +106,14 @@ internal sealed class ConfidentialMediumVectorArchive
         return hash.GetHashAndReset();
     }
 
+    private byte[] SegmentOrder(ulong first, ulong count)
+    {
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData("UBYTEC-SECRET-VECTOR-SOURCE-SEGMENT-V0\0"u8);
+        for (ulong i = 0; i < count; i++) hash.AppendData(Order(SourceRange(first + i)));
+        return hash.GetHashAndReset();
+    }
+
     private void Authorize(ulong ordinal)
     {
         if (!access.AuthorizeOrdinal(ordinal))
@@ -109,6 +127,16 @@ internal sealed class ConfidentialMediumVectorArchive
         Authorize(ordinal);
         var range = archive.FindRange(Checkpoint, ordinal)
             ?? throw new InvalidDataException("Missing confidential vector range.");
+        if (segmentRecords != 1)
+        {
+            ulong count = range.Last - range.First + 1;
+            if (count > (ulong)segmentRecords || range.Block.Kind != JournalStorageKind.Confidential ||
+                range.Block.Length != ConfidentialVectorSegment.BlockBytes(capacity, segmentRecords) + PortableConfidentialEnvelope.HeaderBytes + 64)
+                throw new InvalidDataException("Invalid protected vector segment range.");
+            return ConfidentialVectorSegment.Open(invoke, archive.ReadBlock(range.Block), range.Block,
+                source.JournalId, archive.JournalId, access.Domain, range.First, count, ordinal,
+                capacity, segmentRecords, SegmentOrder(range.First, count), access);
+        }
         if (range.First != ordinal || range.Last != ordinal || range.Block.Kind != JournalStorageKind.Confidential ||
             range.Block.Length != ConfidentialVectorBlock.BlockBytes(capacity) + PortableConfidentialEnvelope.HeaderBytes + 64)
             throw new InvalidDataException("Invalid confidential vector range identity.");
@@ -155,8 +183,8 @@ internal sealed class ConfidentialMediumVectorArchive
             throw new InvalidDataException("Invalid protected source event identity.");
     }
 
-    private JournalStorageBlock Derive(ulong ordinal, JournalRangeReference sourceRange,
-        IConfidentialKemEncapsulator encapsulator)
+    private ConfidentialVectorLanes Derive(ulong ordinal, JournalRangeReference sourceRange,
+        ulong first, IReadOnlyList<ConfidentialVectorLanes> pending)
     {
         Authorize(ordinal);
         using var owner = new ConfidentialPlaintextBuffer(Width * 8, access.Memory);
@@ -170,12 +198,14 @@ internal sealed class ConfidentialMediumVectorArchive
             {
                 ulong edge = row[NativeMediumVectorProjector.EdgeFields[i]];
                 if (edge >= ordinal) throw new InvalidDataException("Future protected dependency.");
-                if (edge != 0) parents[i] = ReadCore(edge);
+                if (edge != 0)
+                {
+                    Authorize(edge);
+                    parents[i] = edge >= first ? pending[checked((int)(edge - first))] : ReadCore(edge);
+                }
             }
-            using var vector = ConfidentialMediumVectorProjector.Project(invoke, source.JournalId,
+            return ConfidentialMediumVectorProjector.Project(invoke, source.JournalId,
                 row, parents, capacity, access.Memory);
-            return ConfidentialVectorBlock.Seal(invoke, vector, archive.JournalId, access.Domain,
-                ordinal, Order(sourceRange), access.Policy, encapsulator);
         }
         finally
         {
@@ -183,14 +213,14 @@ internal sealed class ConfidentialMediumVectorArchive
             List<Exception>? failures = null;
             foreach (var parent in parents)
             {
-                try { parent?.Dispose(); }
+                try { if (parent is not null && !pending.Contains(parent)) parent.Dispose(); }
                 catch (Exception ex) { (failures ??= new()).Add(ex); }
             }
             if (failures is not null) throw new AggregateException("Protected vector retirement failed.", failures);
         }
     }
 
-    // One fixed-size ciphertext per event; no batching based on sparsity.
+    // Fixed public group capacity; never rotate on private sparsity.
     // Recover the latest independently pinned head before retrying an
     // uncertain append. Already committed ciphertext is never re-encrypted
     // or replaced. Source execution/acknowledgement is independent.
@@ -208,8 +238,36 @@ internal sealed class ConfidentialMediumVectorArchive
             while (Checkpoint.LastOrdinal < through)
             {
                 ulong ordinal = Checkpoint.LastOrdinal + 1;
-                var block = Derive(ordinal, SourceRange(ordinal), encapsulator);
-                Checkpoint = archive.Append(Checkpoint, ordinal, 1, block);
+                int count = (int)Math.Min((ulong)segmentRecords, through - ordinal + 1);
+                var pending = new List<ConfidentialVectorLanes>(count);
+                JournalStorageBlock block;
+                try
+                {
+                    // Public frontier and policy alone choose group boundaries.
+                    for (int i = 0; i < count; i++) Authorize(ordinal + (ulong)i);
+                    for (int i = 0; i < count; i++)
+                    {
+                        ulong current = ordinal + (ulong)i;
+                        pending.Add(Derive(current, SourceRange(current), ordinal, pending));
+                    }
+                    block = segmentRecords == 1
+                        ? ConfidentialVectorBlock.Seal(invoke, pending[0], archive.JournalId, access.Domain,
+                            ordinal, Order(SourceRange(ordinal)), access.Policy, encapsulator)
+                        : ConfidentialVectorSegment.Seal(invoke, source.JournalId, archive.JournalId,
+                            access.Domain, ordinal, pending, capacity, segmentRecords,
+                            SegmentOrder(ordinal, (ulong)count), access.Policy, encapsulator, access.Memory);
+                }
+                finally
+                {
+                    List<Exception>? failures = null;
+                    foreach (var vector in pending)
+                    {
+                        try { vector.Dispose(); }
+                        catch (Exception ex) { (failures ??= new()).Add(ex); }
+                    }
+                    if (failures is not null) throw new AggregateException("Protected segment retirement failed.", failures);
+                }
+                Checkpoint = archive.Append(Checkpoint, ordinal, (ulong)count, block);
             }
             return Checkpoint;
         }
