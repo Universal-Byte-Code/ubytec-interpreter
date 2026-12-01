@@ -9,6 +9,31 @@ public sealed class PortableTemporalCoordinatorTests
         new(key, kind, value);
 
     [Fact]
+    public void ClosingDestinationReclaimsBudgetWithoutDiscardingRetiredSenderMessages()
+    {
+        using var c = new PortableTemporalCoordinator(maxMessages: 1);
+        var a = c.CreateContext();
+        var b = c.CreateContext();
+        var d = c.CreateContext();
+        c.GrantChannel(a, b);
+        c.GrantChannel(d, a);
+        c.RunRound(k => k.Context == a
+            ? new(k, PortableTurnKind.Send, Message: new(b, 11))
+            : k.Context == b ? Turn(k, PortableTurnKind.Terminate)
+            : new(k, PortableTurnKind.Send, Message: new(a, 22)));
+        Assert.Equal(1, c.QueuedMessageCount); // b's abandoned message released
+        c.RunRound(k => k.Context == d ? Turn(k, PortableTurnKind.Terminate) : Turn(k, PortableTurnKind.Yield));
+        Assert.Equal(1, c.QueuedMessageCount); // d's outbound message survives
+        c.RunRound(k => new(k, PortableTurnKind.Receive, Message: new(d)));
+        Assert.Equal(0, c.QueuedMessageCount);
+        c.RunRound(k => Turn(k, PortableTurnKind.Terminate));
+        var send = Assert.Single(c.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend && e.Id.Context == d);
+        var received = Assert.Single(c.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+        Assert.Equal(22UL, received.Effect!.Message!.Payload);
+        Assert.Contains(send.Id, received.Effect.Dependencies);
+    }
+
+    [Fact]
     public void ConfidentialAdmissionHistorySeparatesPendingAndCommittedPrefixes()
     {
         using var c = new PortableTemporalCoordinator();

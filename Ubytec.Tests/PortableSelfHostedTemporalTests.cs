@@ -2250,6 +2250,19 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(14L, Marshal.ReadInt64(queue, 4 * 8));
             Assert.Equal(0L, Send(1,2,4,11,15,14)); // empty does not reset watermark
             for (int i = 5; i < 33; i++) Assert.Equal(0L, Marshal.ReadInt64(queue, i * 8));
+            // Both admitted scalar edges target context 2. Closing the
+            // source 1 cannot discard its committed outbound messages.
+            Assert.Equal(1L, Send(1,2,4,11,20,20));
+            Assert.Equal(1L, Send(3,2,11,99,21,21));
+            Assert.Equal(1L, Send(1,2,4,12,22,22));
+            long Close(int destination) => Invoke("TemporalTypedPipeCloseDestination", Address(queue), destination.ToString());
+            Assert.Equal(0L, Close(1));
+            Assert.Equal(3L, Marshal.ReadInt64(queue, 3 * 8));
+            Assert.Equal(3L, Close(2));
+            Assert.Equal(0L, Close(2));
+            Assert.Equal(0L, Marshal.ReadInt64(queue, 3 * 8));
+            Assert.Equal(22L, Marshal.ReadInt64(queue, 4 * 8));
+            for (int i = 5; i < 33; i++) Assert.Equal(0L, Marshal.ReadInt64(queue, i * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(output, 24));
             Assert.Equal(123456L, Marshal.ReadInt64(queue, 33 * 8));
         }
@@ -3032,6 +3045,17 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Marshal.ReadInt64(queue, 5 * 8));
             Assert.Equal(17L, Marshal.ReadInt64(queue, 6 * 8));
             Assert.Equal(0L, Send(2, 18, 17));
+            for (int i = 16; i < 36; i++) Assert.Equal(0L, Marshal.ReadInt64(queue, i * 8));
+            Assert.Equal(1L, Send(2, 20, 20));
+            Assert.Equal(1L, Send(2, 21, 21));
+            long Close(int destination) => Invoke("TemporalTypedDesignationPipeCloseDestination", Address(queue), destination.ToString());
+            Assert.Equal(0L, Close(1));
+            Assert.Equal(2L, Marshal.ReadInt64(queue, 5 * 8));
+            Assert.Equal(2L, Close(2));
+            Assert.Equal(0L, Close(2));
+            Assert.Equal(0L, Marshal.ReadInt64(queue, 5 * 8));
+            Assert.Equal(21L, Marshal.ReadInt64(queue, 6 * 8));
+            Assert.Equal(1L, Payload(2)); // cleanup did not retire the individual
             for (int i = 16; i < 36; i++) Assert.Equal(0L, Marshal.ReadInt64(queue, i * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(queue, 36 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(output, 13 * 8));
@@ -4083,6 +4107,7 @@ public sealed class PortableSelfHostedTemporalTests
     [Theory]
     [InlineData("retired-in-transit")]
     [InlineData("retired-send")]
+    [InlineData("abandoned-inbox")]
     [InlineData("created-send-denied")]
     [InlineData("deadlock")]
     [InlineData("closed-source")]
@@ -4123,6 +4148,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             "retired-in-transit" or "late-closed-source" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
                 Receive(), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)],
+            "abandoned-inbox" => [Zero(), new(PortableTypedOperation.Return)],
             "quota" or "retired-send" or "created-send-denied" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
                 Zero(), new(PortableTypedOperation.Return)],
             _ => [Receive(), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]
@@ -4179,6 +4205,8 @@ public sealed class PortableSelfHostedTemporalTests
                 Address(events), (39 * 64).ToString()));
             Assert.InRange(count, 1, 64);
             Assert.Equal(2L, Marshal.ReadInt64(run));
+            Assert.Equal(0L, Marshal.ReadInt64(queue, 5 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(scalarQueue, 3 * 8));
             long Event(int ordinal, int field) => Marshal.ReadInt64(events, ((ordinal - 1) * 39 + field) * 8);
             int[] OfKind(long kind) => Enumerable.Range(1, count).Where(n => Event(n, 5) == kind).ToArray();
             foreach (bool parallel in new[] { false, true })
@@ -4223,6 +4251,13 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Equal((long)Assert.Single(OfKind(4)), Event(closed, 14));
                     Assert.Equal(scenario == "closed-source" ? 1 : 0, OfKind(12).Length);
                     if (scenario == "late-closed-source") Assert.Equal(0L, Event(closed, 12));
+                }
+                if (scenario == "abandoned-inbox")
+                {
+                    Assert.Single(OfKind(23));
+                    Assert.Empty(OfKind(24));
+                    Assert.Equal(2, OfKind(4).Length);
+                    Assert.Equal(0L, Marshal.ReadInt64(queue, 5 * 8));
                 }
                 if (scenario is "retired-send" or "created-send-denied")
                 {

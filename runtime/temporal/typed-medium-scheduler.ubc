@@ -496,6 +496,10 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 end
                 if TemporalCellGet(@state, 0) != 1 && TemporalCellGet(@state, 0) != 6
                     --live
+                    call TemporalTypedPipeCloseDestination(@queue, @context)
+                    drop 0
+                    call TemporalTypedDesignationPipeCloseDestination(@pipes, @context)
+                    drop 0
                     if @kind != 4
                         call TemporalTypedMediumAbort(@run, @context)
                     end
@@ -515,6 +519,10 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @failed != 0
             i = 0
             while @i < @contexts
+                call TemporalTypedPipeCloseDestination(@queue, @i + 1)
+                drop 0
+                call TemporalTypedDesignationPipeCloseDestination(@pipes, @i + 1)
+                drop 0
                 call TemporalTypedMediumAbort(@run, @i + 1)
                 ++i
             end

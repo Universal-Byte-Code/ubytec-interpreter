@@ -223,6 +223,18 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                         offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
                         op = TemporalTypedIdentity(@bytes, @length, @offset, 20)
                         if @op >= 512 && @op <= 514
+                            if @op == 512
+                                peer = TemporalReadU32(@bytes, @offset + 3) + 1
+                                if @peer == 0 || @peer > @contexts
+                                    failed = 1
+                                    break
+                                end
+                                status = TemporalCellGet(TemporalTypedBatchState(@states, @peer - 1), 0)
+                                if @status != 1 && @status != 6
+                                    failed = 1
+                                    break
+                                end
+                            end
                             status = TemporalTypedDispatchPipe(@receipt, @bytes, @length, @types, @functions, @sites, @topology, @relations, @queue, @frameBase, @arena, @ledger, @operandBase, @operandCells, @clock - 1, @commit + 1, @pipeOutput, @pipeOutputExtent)
                             if @status == 0
                                 failed = 1
@@ -281,6 +293,8 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                 end
                 if TemporalCellGet(@state, 0) != 1 && TemporalCellGet(@state, 0) != 6
                     --live
+                    call TemporalTypedPipeCloseDestination(@queue, @context)
+                    drop 0
                     if @kind != 4
                         call TemporalTypedScheduleAbort(@frameBase, @arena, @ledger, 0, @operandBase)
                         call TemporalCellSet(@state, 4, 0)
@@ -297,6 +311,8 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
         if @failed != 0
             i = 0
             while @i < @contexts
+                call TemporalTypedPipeCloseDestination(@queue, @i + 1)
+                drop 0
                 call TemporalTypedScheduleAbort(TemporalCellAddress(@frames, @i * @frameCells), TemporalCellAddress(@arenas, @i * @arenaCells), TemporalCellAddress(@loans, @i * @loanCells), 0, TemporalCellAddress(@operands, @i * @operandCells))
                 ++i
             end

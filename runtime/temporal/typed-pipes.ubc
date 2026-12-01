@@ -126,6 +126,27 @@ module (name:"temporal_typed_pipes",version:"0.1",author:"Ubytec")
         return
     }
 
+    // Closing a destination releases only its inbound messages. Sends
+    // originating from the same context remain deliverable elsewhere.
+    // Revisit a swapped slot so no matching message is skipped.
+    func TemporalTypedPipeCloseDestination(t_uint64 queue,t_uint64 destination) -> t_uint64
+    {
+        if @queue == 0 || TemporalCellGet(@queue, 0) != 1 || @destination == 0 || @destination > TemporalCellGet(@queue, 1) || TemporalCellGet(@queue, 3) > TemporalCellGet(@queue, 2)
+            return 0
+        end
+        t_uint64 i = 0
+        t_uint64 removed = 0
+        while @i < TemporalCellGet(@queue, 3)
+            if TemporalCellGet(TemporalTypedPipeRow(@queue, @i), 2) == @destination
+                call TemporalTypedPipeRemove(@queue, @i)
+                ++removed
+            else
+                ++i
+            end
+        end
+        return @removed
+    }
+
     // 0 denied/overflow, 1 delivered, 2 empty. Empty does not mutate
     // the queue or output: the scheduler decides wait vs try-receive.
     // Output: canonical bits, merged receiver clock, causal send commit.

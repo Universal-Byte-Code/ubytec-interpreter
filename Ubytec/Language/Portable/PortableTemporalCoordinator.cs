@@ -297,6 +297,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             retainedSource, 0, dependencies ?? Array.Empty<PortableRuntimeEventId>());
         Identity.RetireContext(Id(ordinal));
         _live.Remove(ordinal);
+        RetireInboundMessages(ordinal);
         _timers.Remove(ordinal);
         _blocked.Remove(ordinal);
         ClearTypedWait(ordinal);

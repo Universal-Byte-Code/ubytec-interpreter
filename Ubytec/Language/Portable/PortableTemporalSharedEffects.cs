@@ -636,6 +636,39 @@ public sealed partial class PortableTemporalCoordinator
         catch { rows.Dispose(); throw; }
     }
 
+    // Context closure makes inbound delivery impossible. Keep channel
+    // contracts and all already committed event evidence, but release
+    // undeliverable payloads and their shared queue budget. Outbound
+    // messages to other contexts are intentionally left alone.
+    private void RetireInboundMessages(ulong destination)
+    {
+        foreach (var pair in _channels)
+        {
+            if (pair.Key.Destination != destination) continue;
+            _messageCount -= pair.Value.Count;
+            pair.Value.Clear();
+        }
+        foreach (var pair in _designationChannels)
+        {
+            if (pair.Key.Destination != destination) continue;
+            _messageCount -= pair.Value.Count;
+            pair.Value.Clear();
+        }
+        foreach (var pair in _aggregateChannels)
+        {
+            if (pair.Key.Destination != destination) continue;
+            _messageCount -= pair.Value.Count;
+            pair.Value.Clear();
+        }
+        foreach (var pair in _aggregateValueChannels)
+        {
+            if (pair.Key.Destination != destination) continue;
+            _messageCount -= pair.Value.Count;
+            _aggregateValueQueuedBytes -= pair.Value.Count * pair.Value.Contract.ByteCount;
+            pair.Value.Clear();
+        }
+    }
+
     private void RetireResources()
     {
         _resourceCipher.Dispose();
