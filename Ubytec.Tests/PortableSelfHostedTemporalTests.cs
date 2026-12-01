@@ -2906,6 +2906,80 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void NativeTypedDesignationQueueDistinguishesDeliveryAndRetiredReferents()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint initial = Alloc(6), grants = Alloc(24), table = Alloc(41),
+                authorities = Alloc(14), dynamicTable = Alloc(42), edges = Alloc(8), queue = Alloc(37), output = Alloc(14);
+            Marshal.Copy(new long[] { 1, 10, 73, 1, 10, 73 }, 0, initial, 6);
+            Marshal.Copy(new long[] { 1, 7, 1, 8, 10, 20, 2, 99, 1, 0, 30, 40,
+                1, 8, 2, 8, 10, 20, 2, 100, 2, 1, 30, 40 }, 0, grants, 24);
+            Marshal.Copy(new long[] { 1, 1, 10, 15, 10, 20, 1, 2, 1, 10, 1, 30, 40, 0 }, 0, authorities, 14);
+            Marshal.Copy(new long[] { 1, 2, 10, 1, 10, 20, 30, 40 }, 0, edges, 8);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedMediumInit", Address(table), "41", "2", "1",
+                Address(initial), "2", "6", Address(grants), "4", "24"));
+            Assert.Equal(1L, Invoke("TemporalTypedDynamicInit", Address(dynamicTable), "41", Address(table),
+                "1", Address(authorities), "2", "14", "2"));
+            long Init() => Invoke("TemporalTypedDesignationPipeInit", Address(queue), "36", Address(table),
+                Address(dynamicTable), Address(edges), "1", "8", "4");
+            Marshal.WriteInt64(queue, 36 * 8, 123456);
+            Marshal.WriteInt64(output, 13 * 8, 123456);
+            Marshal.WriteInt64(edges, 7 * 8, 41);
+            Assert.Equal(0L, Init());
+            Marshal.WriteInt64(edges, 7 * 8, 40);
+            Assert.Equal(1L, Init());
+            long Send(int identity, int clock, int commit, int binder = 10) =>
+                Invoke("TemporalTypedDesignationPipeSend", Address(queue), "1", "2", "10",
+                    binder.ToString(), "20", identity.ToString(), clock.ToString(), commit.ToString());
+            long Receive(int clock, int commit, int binder = 30) =>
+                Invoke("TemporalTypedDesignationPipeReceive", Address(queue), "1", "2", "10",
+                    binder.ToString(), "40", clock.ToString(), commit.ToString(), Address(output), "8");
+            long Retire(int slot, int commit) =>
+                Invoke("TemporalTypedMediumRetire", Address(table), "1", slot.ToString(), "10", "10", "20",
+                    commit.ToString(), Address(output), "6");
+            long[] Read() { long[] row = new long[8]; Marshal.Copy(output, row, 0, 8); return row; }
+            Assert.Equal(2L, Receive(1, 1));
+            Assert.Equal(0L, Send(1, 2, 1, 11)); // wrong source binder
+            Assert.Equal(1L, Send(1, 2, 1));
+            Assert.Equal(1L, Send(2, 3, 2));
+            Assert.Equal(1L, Retire(7, 3));
+            Assert.Equal(1L, Invoke("TemporalTypedMediumResolve", Address(table), "2", "99", "10", "0"));
+            Assert.Equal(0L, Send(1, 4, 4)); // retired, cannot enqueue again
+            Assert.Equal(0L, Receive(4, 4, 31));
+            Assert.Equal(3L, Receive(4, 4));
+            Assert.Equal(new long[] { 1, 30, 40, 10, 1, 5, 1, 3 }, Read());
+            Assert.Equal(1L, Receive(5, 5));
+            Assert.Equal(new long[] { 2, 30, 40, 10, 1, 6, 2, 0 }, Read());
+            Assert.Equal(3L, Invoke("TemporalTypedDynamicCreate", Address(dynamicTable), "1", "10", "20",
+                "10", "73", "6", Address(output), "13"));
+            Assert.Equal(1L, Send(3, 7, 7));
+            Assert.Equal(0L, Invoke("TemporalTypedDynamicResolve", Address(dynamicTable), "2", "30", "40", "3", "10", "0"));
+            Assert.Equal(1L, Receive(6, 8));
+            Assert.Equal(new long[] { 3, 30, 40, 10, 1, 8, 7, 0 }, Read());
+            Assert.Equal(3L, Invoke("TemporalTypedDynamicResolve", Address(dynamicTable), "2", "30", "40", "3", "10", "1"));
+            Assert.Equal(0L, Invoke("TemporalTypedDynamicResolve", Address(dynamicTable), "2", "30", "40", "3", "10", "2"));
+            Assert.Equal(1L, Send(3, 9, 9));
+            Assert.Equal(1L, Invoke("TemporalTypedDynamicRetire", Address(dynamicTable), "1", "10", "20", "3", "10", "10", Address(output), "13"));
+            Assert.Equal(3L, Receive(8, 11));
+            Assert.Equal(new long[] { 3, 30, 40, 10, 1, 10, 9, 10 }, Read());
+            Assert.Equal(2L, Receive(10, 12));
+            Assert.Equal(123456L, Marshal.ReadInt64(queue, 36 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(output, 13 * 8));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

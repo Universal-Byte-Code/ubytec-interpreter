@@ -3,7 +3,8 @@ module (name:"temporal_typed_media",version:"0.1",author:"Ubytec")
     // Private static medium projection for one admitted run.
     // Header: publication marker, contexts, media, locations, grants.
     // Location row: live identity, medium ordinal, primitive, bits,
-    // version, last write commit. Grant: context, slot, location ordinal,
+    // version, last write commit (retirement commit for a tombstone).
+    // Grant: context, slot, location ordinal,
     // rights, low/high halves of the exact nominal binder.
     // Input locations: medium ordinal, primitive, canonical bits.
     // All ordinals are one-based except context-local slots (0..1023).
@@ -135,7 +136,7 @@ module (name:"temporal_typed_media",version:"0.1",author:"Ubytec")
             if TemporalCellGet(@grant, 0) == @context && TemporalCellGet(@grant, 1) == @slot
                 identity = TemporalCellGet(@grant, 2)
                 row = TemporalTypedMediumLocation(@table, @identity)
-                if TemporalCellGet(@row, 0) != @identity || TemporalCellGet(@row, 2) != @primitive || (TemporalCellGet(@grant, 3) & @required) != @required
+                if (@required != 0 && TemporalCellGet(@row, 0) != @identity) || TemporalCellGet(@row, 2) != @primitive || (TemporalCellGet(@grant, 3) & @required) != @required
                     return 0
                 end
                 return @identity
@@ -309,5 +310,60 @@ module (name:"temporal_typed_media",version:"0.1",author:"Ubytec")
             call TemporalCellSet(@row, 5, @commit)
         end
         return 1
+    }
+
+    // Static tombstones retain their ordinal through the immutable slot
+    // projection. No content survives; cell five records retirement.
+    // Output has the same six fields as dynamic retirement.
+    func TemporalTypedMediumRetire(t_uint64 table,t_uint64 context,t_uint64 slot,t_uint64 primitive,t_uint64 lo,t_uint64 hi,t_uint64 commit,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if @output == 0 || @outputExtent < 6 || @commit == 0 || (@lo == 0 && @hi == 0)
+            return 0
+        end
+        t_uint64 identity = TemporalTypedMediumResolve(@table, @context, @slot, @primitive, 8)
+        if @identity == 0
+            return 0
+        end
+        t_uint64 i = 0
+        t_uint64 grant = 0
+        t_uint64 found = 0
+        while @i < TemporalCellGet(@table, 4)
+            grant = TemporalTypedMediumGrant(@table, @i)
+            if TemporalCellGet(@grant, 0) == @context && TemporalCellGet(@grant, 1) == @slot && TemporalCellGet(@grant, 4) == @lo && TemporalCellGet(@grant, 5) == @hi
+                found = 1
+                break
+            end
+            ++i
+        end
+        if !@found
+            return 0
+        end
+        t_uint64 row = TemporalTypedMediumLocation(@table, @identity)
+        t_uint64 writer = TemporalCellGet(@row, 5)
+        if @commit <= @writer
+            return 0
+        end
+        call TemporalCellSet(@output, 0, @identity)
+        call TemporalCellSet(@output, 1, TemporalCellGet(@row, 1))
+        call TemporalCellSet(@output, 2, @primitive)
+        call TemporalCellSet(@output, 3, TemporalCellGet(@row, 4))
+        call TemporalCellSet(@output, 4, @writer)
+        call TemporalCellSet(@output, 5, @commit)
+        call TemporalCellSet(@row, 0, 0)
+        call TemporalCellSet(@row, 3, 0)
+        call TemporalCellSet(@row, 5, @commit)
+        return 1
+    }
+
+    func TemporalTypedMediumRetirement(t_uint64 table,t_uint64 identity) -> t_uint64
+    {
+        if @table == 0 || TemporalCellGet(@table, 0) != 1 || @identity == 0 || @identity > TemporalCellGet(@table, 3)
+            return 0
+        end
+        t_uint64 row = TemporalTypedMediumLocation(@table, @identity)
+        if TemporalCellGet(@row, 0) != 0
+            return 0
+        end
+        return TemporalCellGet(@row, 5)
     }
 }
