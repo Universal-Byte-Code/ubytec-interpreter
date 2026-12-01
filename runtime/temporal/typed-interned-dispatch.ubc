@@ -152,8 +152,9 @@ module (name:"temporal_typed_interned_dispatch",version:"0.1",author:"Ubytec")
                         if TemporalTypedOriginCommonType(@pool, @key)
                             return 5
                         end
-                        if !TemporalTypedInternedAccessRead(@run, @context, @activation, TemporalCellGet(@values, @height), @content, @output)
-                            return 0
+                        t_uint64 accessStatus = TemporalTypedInternedAccessReadStatus(@run, @context, @activation, TemporalCellGet(@values, @height), @content, @output)
+                        if @accessStatus != 1
+                            return @accessStatus
                         end
                         call TemporalTypedOperandSet(@keys, @values, @height, @content, TemporalCellGet(@output, 0))
                     else
@@ -170,8 +171,9 @@ module (name:"temporal_typed_interned_dispatch",version:"0.1",author:"Ubytec")
                                 return 5
                             end
                             bits = TemporalCellGet(@values, @height)
-                            if !TemporalTypedInternedAccessWrite(@run, @context, @activation, TemporalCellGet(@values, @height - 1), @key, @bits)
-                                return 0
+                            t_uint64 writeStatus = TemporalTypedInternedAccessWriteStatus(@run, @context, @activation, TemporalCellGet(@values, @height - 1), @key, @bits)
+                            if @writeStatus != 1
+                                return @writeStatus
                             end
                             height = @height - 2
                             if @op == 257

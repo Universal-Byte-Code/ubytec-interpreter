@@ -219,6 +219,57 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
         return @token
     }
 
+    // Classify only a positively resolved, exact live individual.
+    // 0 unresolved or structurally invalid; 1 authorized;
+    // 6 proven denial of a requested right on a resoluble individual.
+    // A broken lineage or missing identity is not proof of denial.
+    // Pool zero selects the legacy key algebra; otherwise exact interned IDs.
+    func TemporalTypedAccessAuthorityStatus(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 mask,t_uint64 pool) -> t_uint64
+    {
+        if @arena == 0 || @ledger == 0 || @activation == 0 || @mask > 3 || !TemporalTypedIndividualContext(@arena, @context) || !TemporalTypedLoanContext(@ledger, @context)
+            return 0
+        end
+        if TemporalTypedIndividualCells(TemporalCellGet(@arena, 2)) == 0 || TemporalTypedLoanCells(TemporalCellGet(@ledger, 2)) == 0
+            return 0
+        end
+        t_uint64 readonly 0
+        if @pool == 0
+            if !TemporalTypedIndividualKey(@key)
+                return 0
+            end
+            readonly = (@key & 1536) != 0
+        else
+            if !TemporalTypedInternValid(@pool, @key)
+                return 0
+            end
+            t_uint64 typeRow = TemporalTypedInternRow(@pool, @key)
+            if TemporalCellGet(@typeRow, 5) == 0
+                return 0
+            end
+            readonly = (TemporalCellGet(@typeRow, 6) & 1536) != 0
+        end
+        t_uint64 row = TemporalTypedIndividualFind(@arena, @context, @identity)
+        if @row == 0 || TemporalCellGet(@row, 4) != @key
+            return 0
+        end
+        if TemporalCellGet(@row, 1) == @activation
+            if (@mask & 2) != 0 && @readonly
+                return 6
+            end
+            return 1
+        end
+        if TemporalTypedLoanSelectCore(@arena, @ledger, @context, @activation, @identity, @key, 0, @pool) == 0
+            return 0
+        end
+        if (@mask & 2) != 0 && @readonly
+            return 6
+        end
+        if TemporalTypedLoanSelectCore(@arena, @ledger, @context, @activation, @identity, @key, @mask, @pool) == 0
+            return 6
+        end
+        return 1
+    }
+
     // A designation operand remains the individual identity. Resolve
     // authority from private activation state, never from operand bits.
     func TemporalTypedAccessRow(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 mask) -> t_uint64
@@ -271,6 +322,18 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
         return TemporalTypedIndividualAllocateStatus(@arena, @context, @activation, @region, @bindingIndex, @key, @bits, @primitive)
     }
 
+    func TemporalTypedAccessReadStatus(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 output) -> t_uint64
+    {
+        if @output == 0
+            return 0
+        end
+        t_uint64 status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @activation, @identity, @key, 1, 0)
+        if @status != 1
+            return @status
+        end
+        return TemporalTypedAccessRead(@arena, @ledger, @context, @activation, @identity, @key, @output)
+    }
+
     func TemporalTypedAccessRead(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 output) -> t_uint64
     {
         t_uint64 row = TemporalTypedAccessRow(@arena, @ledger, @context, @activation, @identity, @key, 1)
@@ -283,6 +346,18 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
         end
         call TemporalCellSet(@output, 0, @bits)
         return 1
+    }
+
+    func TemporalTypedAccessWriteStatus(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 bits) -> t_uint64
+    {
+        if !TemporalTypedAccessContentValid(@arena, @ledger, @context, @activation, @key, @bits)
+            return 0
+        end
+        t_uint64 status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @activation, @identity, @key, 2, 0)
+        if @status != 1
+            return @status
+        end
+        return TemporalTypedAccessWrite(@arena, @ledger, @context, @activation, @identity, @key, @bits)
     }
 
     func TemporalTypedAccessWrite(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 bits) -> t_uint64

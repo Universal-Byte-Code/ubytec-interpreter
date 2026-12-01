@@ -243,8 +243,12 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                                 end
                                 key = TemporalCellGet(@keys, @height)
                                 identity = TemporalCellGet(@values, @height)
-                                if @key < 65536 || !TemporalTypedAccessRead(@arena, @ledger, @context, @activation, @identity, @key - 65536, @output)
+                                if @key < 65536
                                     return 0
+                                end
+                                t_uint64 accessStatus = TemporalTypedAccessReadStatus(@arena, @ledger, @context, @activation, @identity, @key - 65536, @output)
+                                if @accessStatus != 1
+                                    return @accessStatus
                                 end
                                 call TemporalTypedOperandSet(@keys, @values, @height, @key - 65536, TemporalCellGet(@output, 0))
                             else
@@ -254,8 +258,12 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                                     end
                                     key = TemporalCellGet(@keys, @height)
                                     bits = TemporalCellGet(@values, @height)
-                                    if TemporalCellGet(@keys, @height - 1) != @key + 65536 || !TemporalTypedAccessWrite(@arena, @ledger, @context, @activation, TemporalCellGet(@values, @height - 1), @key, @bits)
+                                    if TemporalCellGet(@keys, @height - 1) != @key + 65536
                                         return 0
+                                    end
+                                    t_uint64 writeStatus = TemporalTypedAccessWriteStatus(@arena, @ledger, @context, @activation, TemporalCellGet(@values, @height - 1), @key, @bits)
+                                    if @writeStatus != 1
+                                        return @writeStatus
                                     end
                                     height = @height - 2
                                     if @op == 257

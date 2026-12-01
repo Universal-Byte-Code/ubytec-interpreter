@@ -145,6 +145,24 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
         return TemporalTypedIndividualAllocateStatus(@arena, @context, @activation, @region, @bindingIndex, @key, @bits, TemporalTypedInternedStoragePrimitive(TemporalTypedInternedPool(@run), @key))
     }
 
+    func TemporalTypedInternedAccessReadStatus(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 output) -> t_uint64
+    {
+        t_uint64 pool = TemporalTypedInternedPool(@run)
+        if @pool == 0
+            return 0
+        end
+        t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1)
+        t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @context, 2)
+        if @output == 0
+            return 0
+        end
+        t_uint64 status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @activation, @identity, @key, 1, @pool)
+        if @status != 1
+            return @status
+        end
+        return TemporalTypedInternedAccessRead(@run, @context, @activation, @identity, @key, @output)
+    }
+
     func TemporalTypedInternedAccessRead(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 output) -> t_uint64
     {
         t_uint64 row = TemporalTypedInternedAccessRow(@run, @context, @activation, @identity, @key, 1)
@@ -157,6 +175,24 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
         end
         call TemporalCellSet(@output, 0, @bits)
         return 1
+    }
+
+    func TemporalTypedInternedAccessWriteStatus(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 bits) -> t_uint64
+    {
+        t_uint64 pool = TemporalTypedInternedPool(@run)
+        if @pool == 0
+            return 0
+        end
+        t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1)
+        t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @context, 2)
+        if !TemporalTypedInternedContentValid(@run, @context, @activation, @key, @bits)
+            return 0
+        end
+        t_uint64 status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @activation, @identity, @key, 2, @pool)
+        if @status != 1
+            return @status
+        end
+        return TemporalTypedInternedAccessWrite(@run, @context, @activation, @identity, @key, @bits)
     }
 
     func TemporalTypedInternedAccessWrite(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 bits) -> t_uint64

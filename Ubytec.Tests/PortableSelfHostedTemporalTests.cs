@@ -2010,6 +2010,19 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Read(2));
             Assert.Equal(42L, Marshal.ReadInt64(output));
             Assert.Equal(0L, Write(2, 99));
+            long Authority(int activation, int identity, int key, int mask) =>
+                Invoke("TemporalTypedAccessAuthorityStatus", Address(arena), Address(ledger), "1",
+                    activation.ToString(), identity.ToString(), key.ToString(), mask.ToString(), "0");
+            Assert.Equal(1L, Authority(2, 1, 11, 0)); // resoluble without write
+            Assert.Equal(1L, Authority(2, 1, 11, 1));
+            Assert.Equal(6L, Authority(2, 1, 11, 2));
+            Assert.Equal(0L, Authority(2, 1, 10, 2)); // exact-type mismatch
+            Assert.Equal(0L, Authority(2, 999, 11, 2)); // nonexistent identity
+            Assert.Equal(0L, Authority(4, 1, 11, 2)); // no valid lineage
+            Assert.Equal(6L, Invoke("TemporalTypedAccessWriteStatus", Address(arena), Address(ledger),
+                "1", "2", "1", "11", "99"));
+            Assert.Equal(1L, Read(1));
+            Assert.Equal(42L, Marshal.ReadInt64(output)); // denial has no mutation
             Assert.Equal(0L, Enter(2, 3, 2));
             Assert.Equal(2L, Enter(2, 3, 1));
             Assert.Equal(1L, Read(3));
@@ -2018,6 +2031,7 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Read(2, 2, 65547));
             Assert.Equal(1L, Marshal.ReadInt64(output));
             Assert.Equal(2L, Invoke("TemporalTypedLoanClose", Address(ledger), "1", "2"));
+            Assert.Equal(0L, Authority(3, 1, 11, 1)); // retired lineage is not a proven rights denial
             Assert.Equal(0L, Read(3));
             Assert.Equal(0L, Read(2, 2, 65547));
             Assert.Equal(3L, Enter(1, 4, 3));
@@ -3778,6 +3792,10 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, LocalRead(1, 2, 1, scalarType));
             Assert.Equal(73L, Marshal.ReadInt64(stepOutput));
             Assert.Equal(0L, LocalWrite(1, 2, 1, scalarType, 42)); // no write authority
+            Assert.Equal(6L, Invoke("TemporalTypedInternedAccessWriteStatus", Address(run), "1", "2", "1", scalarType, "42"));
+            Assert.Equal(0L, Invoke("TemporalTypedInternedAccessWriteStatus", Address(run), "1", "2", "999", scalarType, "42"));
+            Assert.Equal(1L, LocalRead(1, 1, 1, scalarType));
+            Assert.Equal(73L, Marshal.ReadInt64(stepOutput));
             Assert.Equal(0L, Invoke("TemporalTypedInternedLoanEnter", Address(run), "1", "2", "3", "1", scalarType, "2"));
             Assert.Equal(2L, Invoke("TemporalTypedInternedLoanEnter", Address(run), "1", "2", "3", "1", scalarType, "1"));
             Assert.Equal(1L, LocalRead(1, 3, 1, scalarType));
