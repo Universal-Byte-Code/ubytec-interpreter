@@ -223,18 +223,11 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
                 return 0
             end
         end
-        t_uint64 capacity = TemporalCellGet(@frames, 2)
-        if TemporalTypedActivationCells(@capacity) == 0 || @depth > @capacity || TemporalCellGet(@frames, 4) == 0xFFFF_FFFF_FFFF_FFFF
-            return 0
+        t_uint64 callStatus = TemporalTypedActivationCallStatus(@frames, @arena, @ledger, @bank, @edges, @edgeCount - 1, @target, @pc, @arguments, @arity, @pc + 1, @first)
+        if @callStatus != 1
+            return @callStatus
         end
-        if @depth == @capacity
-            return 2
-        end
-        t_uint64 child = TemporalTypedActivationCall(@frames, @arena, @ledger, @bank, @edges, @edgeCount - 1, @target, @pc, @arguments, @arity, @pc + 1, @first)
-        if @child == 0
-            return 0
-        end
-        call TemporalTypedScopeInit(TemporalTypedOperandScope(@operands, @depth + 1), @child)
+        call TemporalTypedScopeInit(TemporalTypedOperandScope(@operands, @depth + 1), TemporalCellGet(@frames, 4))
         return 1
     }
 

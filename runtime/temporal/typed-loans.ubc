@@ -232,12 +232,12 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
         if TemporalTypedIndividualCells(TemporalCellGet(@arena, 2)) == 0 || TemporalTypedLoanCells(TemporalCellGet(@ledger, 2)) == 0
             return 0
         end
-        t_uint64 readonly 0
+        t_uint64 writeProtected 0
         if @pool == 0
             if !TemporalTypedIndividualKey(@key)
                 return 0
             end
-            readonly = (@key & 1536) != 0
+            writeProtected = (@key & 1536) != 0
         else
             if !TemporalTypedInternValid(@pool, @key)
                 return 0
@@ -246,14 +246,14 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
             if TemporalCellGet(@typeRow, 5) == 0
                 return 0
             end
-            readonly = (TemporalCellGet(@typeRow, 6) & 1536) != 0
+            writeProtected = (TemporalCellGet(@typeRow, 6) & 1536) != 0
         end
         t_uint64 row = TemporalTypedIndividualFind(@arena, @context, @identity)
         if @row == 0 || TemporalCellGet(@row, 4) != @key
             return 0
         end
         if TemporalCellGet(@row, 1) == @activation
-            if (@mask & 2) != 0 && @readonly
+            if (@mask & 2) != 0 && @writeProtected
                 return 6
             end
             return 1
@@ -261,7 +261,7 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
         if TemporalTypedLoanSelectCore(@arena, @ledger, @context, @activation, @identity, @key, 0, @pool) == 0
             return 0
         end
-        if (@mask & 2) != 0 && @readonly
+        if (@mask & 2) != 0 && @writeProtected
             return 6
         end
         if TemporalTypedLoanSelectCore(@arena, @ledger, @context, @activation, @identity, @key, @mask, @pool) == 0

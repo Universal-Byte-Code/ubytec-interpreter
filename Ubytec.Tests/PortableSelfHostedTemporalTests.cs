@@ -2076,10 +2076,31 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Marshal.ReadInt64(frames, 3 * 8));
             Assert.Equal(0L, Marshal.ReadInt64(frames, 7 * 8)); // parent's PC
             Assert.Equal(0L, Marshal.ReadInt64(ledger, 3 * 8));
+            long CallStatus(int target, long site, int count) =>
+                Invoke("TemporalTypedActivationCallStatus", Address(frames), Address(arena), Address(ledger), "0", "0", "0",
+                    target.ToString(), site.ToString(), Address(args), count.ToString(), "7", "0");
+            Assert.Equal(0L, CallStatus(1, 3, 2)); // unresolved second argument
+            Marshal.WriteInt64(arena, 2 * 8, 1);
+            Assert.Equal(2L, CallStatus(1, 3, 1)); // valid argument, no available binding row
+            Assert.Equal(1L, Marshal.ReadInt64(frames, 4 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(ledger, 3 * 8));
+            Marshal.WriteInt64(arena, 2 * 8, 4);
             Assert.Equal(2L, Call(1, 3, 1));
             Assert.Equal(2L, Marshal.ReadInt64(frames, 3 * 8));
             Assert.Equal(7L, Marshal.ReadInt64(frames, 7 * 8));
             Assert.Equal(2L, Invoke("TemporalTypedIndividualBinding", Address(arena), "1", "2", "0", "0"));
+            // The child can resolve/read the incoming loan but cannot amplify it.
+            Marshal.Copy(new long[] { 65547,1,2,2,0 }, 0, args, 5);
+            Assert.Equal(6L, CallStatus(2, 4, 1));
+            Assert.Equal(2L, Marshal.ReadInt64(frames, 4 * 8));
+            Assert.Equal(1L, Marshal.ReadInt64(ledger, 3 * 8));
+            Marshal.Copy(new long[] { 65547,1,1,1,0 }, 0, args, 5);
+            Marshal.WriteInt64(ledger, 2 * 8, 1);
+            Assert.Equal(2L, CallStatus(2, 4, 1)); // only loan row already occupied
+            Assert.Equal(2L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(2L, Marshal.ReadInt64(frames, 4 * 8));
+            Assert.Equal(1L, Marshal.ReadInt64(ledger, 3 * 8));
+            Marshal.WriteInt64(ledger, 2 * 8, 4);
             // Child-owned parameter binding may not escape as its own identity.
             Assert.Equal(0L, Return(65547, 2));
             Assert.Equal(2L, Marshal.ReadInt64(frames, 3 * 8));

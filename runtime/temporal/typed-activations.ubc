@@ -54,6 +54,43 @@ module (name:"temporal_typed_activations",version:"0.1",author:"Ubytec")
         return
     }
 
+    // Common private preflight: count only free physical rows, never
+    // reuse identities. Counter overflow dominates ordinary quota denial.
+    func TemporalTypedActivationCapacityStatus(t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 arguments,t_uint64 loans) -> t_uint64
+    {
+        if @frames == 0 || @arena == 0 || @ledger == 0 || TemporalCellGet(@frames, 0) != 1 || TemporalCellGet(@frames, 1) != @context || !TemporalTypedIndividualContext(@arena, @context) || !TemporalTypedLoanContext(@ledger, @context) || @arguments > 64 || @loans > @arguments
+            return 0
+        end
+        t_uint64 capacity = TemporalCellGet(@frames, 2)
+        t_uint64 depth = TemporalCellGet(@frames, 3)
+        if TemporalTypedActivationCells(@capacity) == 0 || @depth > @capacity || TemporalTypedIndividualCells(TemporalCellGet(@arena, 2)) == 0 || TemporalTypedLoanCells(TemporalCellGet(@ledger, 2)) == 0
+            return 0
+        end
+        if TemporalCellGet(@frames, 4) == 0xFFFF_FFFF_FFFF_FFFF || @arguments > 0xFFFF_FFFF_FFFF_FFFF - TemporalCellGet(@arena, 3) || @loans > 0xFFFF_FFFF_FFFF_FFFF - TemporalCellGet(@ledger, 3)
+            return 0
+        end
+        t_uint64 i 0
+        t_uint64 freeCount 0
+        t_uint64 loanFree 0
+        while @i < TemporalCellGet(@arena, 2)
+            if TemporalCellGet(TemporalTypedIndividualRow(@arena, @i), 0) == 0
+                ++freeCount
+            end
+            ++i
+        end
+        i = 0
+        while @i < TemporalCellGet(@ledger, 2)
+            if TemporalCellGet(TemporalTypedLoanRow(@ledger, @i), 0) == 0
+                ++loanFree
+            end
+            ++i
+        end
+        if @depth == @capacity || @arguments > @freeCount || @loans > @loanFree
+            return 2
+        end
+        return 1
+    }
+
     // Trusted committed transition. Argument rows contain exact type key,
     // content bits, inferred access mask, host ceiling, and optional
     // already-selected site capability token. The dispatcher must derive
@@ -63,20 +100,31 @@ module (name:"temporal_typed_activations",version:"0.1",author:"Ubytec")
     // The parent PC and evaluation stack are untouched on failure.
     func TemporalTypedActivationCall(t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 edges,t_uint64 edgeCount,t_uint64 target,t_uint64 site,t_uint64 arguments,t_uint64 argumentCount,t_uint64 resumePc,t_uint64 resumeHeight) -> t_uint64
     {
+        if TemporalTypedActivationCallStatus(@frames, @arena, @ledger, @bank, @edges, @edgeCount, @target, @site, @arguments, @argumentCount, @resumePc, @resumeHeight) != 1
+            return 0
+        end
+        return TemporalCellGet(@frames, 4)
+    }
+
+    // Status 0 structural, 1 committed, 2 admitted resource limit,
+    // 6 proven authority denial. No child is reserved on preflight failure.
+    func TemporalTypedActivationCallStatus(t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 edges,t_uint64 edgeCount,t_uint64 target,t_uint64 site,t_uint64 arguments,t_uint64 argumentCount,t_uint64 resumePc,t_uint64 resumeHeight) -> t_uint64
+    {
         local
         {
             t_uint64 context 0 t_uint64 depth 0 t_uint64 parent 0 t_uint64 caller 0
             t_uint64 callerFn 4294967295 t_uint64 child 0 t_uint64 frame 0
             t_uint64 i 0 t_uint64 row 0 t_uint64 key 0 t_uint64 bits 0
             t_uint64 mask 0 t_uint64 ceiling 0 t_uint64 capabilityToken 0 t_uint64 checkBank 0
-            t_uint64 freeCount 0 t_uint64 loanFree 0 t_uint64 loanCount 0
+            t_uint64 loanCount 0 t_uint64 status 0
         }
         if TemporalCellGet(@frames, 0) != 1 || @argumentCount > 64 || @resumeHeight > 64
             return 0
         end
         context = TemporalCellGet(@frames, 1)
         depth = TemporalCellGet(@frames, 3)
-        if @depth >= TemporalCellGet(@frames, 2) || !TemporalTypedIndividualContext(@arena, @context) || !TemporalTypedLoanContext(@ledger, @context)
+        t_uint64 capacity = TemporalCellGet(@frames, 2)
+        if TemporalTypedActivationCells(@capacity) == 0 || @depth > @capacity || !TemporalTypedIndividualContext(@arena, @context) || !TemporalTypedLoanContext(@ledger, @context)
             return 0
         end
         if TemporalCellGet(@frames, 4) == 0xFFFF_FFFF_FFFF_FFFF
@@ -104,12 +152,19 @@ module (name:"temporal_typed_activations",version:"0.1",author:"Ubytec")
                 return 0
             end
             if @key >= 65536
-                if @key >= 131072 || TemporalTypedAccessRow(@arena, @ledger, @context, @caller, @bits, @key - 65536, @mask) == 0
+                if @key >= 131072
                     return 0
                 end
+                status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @caller, @bits, @key - 65536, @mask, 0)
+                if @status != 1
+                    return @status
+                end
                 if @capabilityToken != 0
-                    if @bank == 0 || !TemporalAuthorityActive(@bank, @context, @caller, @capabilityToken)
+                    if @bank == 0
                         return 0
+                    end
+                    if !TemporalAuthorityActive(@bank, @context, @caller, @capabilityToken)
+                        return 6
                     end
                 end
                 ++loanCount
@@ -120,22 +175,9 @@ module (name:"temporal_typed_activations",version:"0.1",author:"Ubytec")
             end
             ++i
         end
-        i = 0
-        while @i < TemporalCellGet(@arena, 2)
-            if TemporalCellGet(TemporalTypedIndividualRow(@arena, @i), 0) == 0
-                ++freeCount
-            end
-            ++i
-        end
-        i = 0
-        while @i < TemporalCellGet(@ledger, 2)
-            if TemporalCellGet(TemporalTypedLoanRow(@ledger, @i), 0) == 0
-                ++loanFree
-            end
-            ++i
-        end
-        if @argumentCount > @freeCount || @loanCount > @loanFree || @argumentCount > 0xFFFF_FFFF_FFFF_FFFF - TemporalCellGet(@arena, 3) || @loanCount > 0xFFFF_FFFF_FFFF_FFFF - TemporalCellGet(@ledger, 3)
-            return 0
+        status = TemporalTypedActivationCapacityStatus(@frames, @arena, @ledger, @context, @argumentCount, @loanCount)
+        if @status != 1
+            return @status
         end
         // Reserve the ordinal before issuing any provisional identities.
         call TemporalCellSet(@frames, 4, @child)
@@ -176,7 +218,7 @@ module (name:"temporal_typed_activations",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@frame, 2, 0)
         call TemporalCellSet(@frame, 3, 0)
         call TemporalCellSet(@frames, 3, @depth + 1)
-        return @child
+        return 1
     }
 
     // Return only an exact ordinary value or a live scalar designation

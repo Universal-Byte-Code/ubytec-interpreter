@@ -41,7 +41,7 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             t_uint64 scope 0 t_uint64 height 0 t_uint64 floor 0 t_uint64 first 0
             t_uint64 arity 0 t_uint64 keys 0 t_uint64 values 0 t_uint64 i 0
             t_uint64 key 0 t_uint64 bits 0 t_uint64 content 0 t_uint64 mask 0
-            t_uint64 freeCount 0 t_uint64 loanFree 0 t_uint64 loanCount 0 t_uint64 frame 0
+            t_uint64 loanCount 0 t_uint64 frame 0 t_uint64 status 0
         }
         pool = TemporalTypedInternedPool(@run)
         if @pool == 0
@@ -107,8 +107,9 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             mask = TemporalTypedEffectGet(@effects, @target, @i) & 3
             content = TemporalTypedInternEvaluate(@pool, @key)
             if @content != 0
-                if TemporalTypedInternedAccessRow(@run, @context, @caller, @bits, @content, @mask) == 0
-                    return 0
+                status = TemporalTypedAccessAuthorityStatus(@arena, @ledger, @context, @caller, @bits, @content, @mask, @pool)
+                if @status != 1
+                    return @status
                 end
                 ++loanCount
             else
@@ -118,25 +119,9 @@ module (name:"temporal_typed_interned_calls",version:"0.1",author:"Ubytec")
             end
             ++i
         end
-        i = 0
-        while @i < TemporalCellGet(@arena, 2)
-            if TemporalCellGet(TemporalTypedIndividualRow(@arena, @i), 0) == 0
-                ++freeCount
-            end
-            ++i
-        end
-        i = 0
-        while @i < TemporalCellGet(@ledger, 2)
-            if TemporalCellGet(TemporalTypedLoanRow(@ledger, @i), 0) == 0
-                ++loanFree
-            end
-            ++i
-        end
-        if @arity > 0xFFFF_FFFF_FFFF_FFFF - TemporalCellGet(@arena, 3) || @loanCount > 0xFFFF_FFFF_FFFF_FFFF - TemporalCellGet(@ledger, 3)
-            return 0
-        end
-        if @depth == @capacity || @arity > @freeCount || @loanCount > @loanFree
-            return 2
+        status = TemporalTypedActivationCapacityStatus(@frames, @arena, @ledger, @context, @arity, @loanCount)
+        if @status != 1
+            return @status
         end
         child = TemporalCellGet(@frames, 4) + 1
         call TemporalCellSet(@frames, 4, @child)
