@@ -126,14 +126,33 @@ internal static unsafe class ConfidentialVectorSegment
     internal static ConfidentialVectorLanes Open(NativeMediumJournalSession.InvokeEntry invoke,
         JournalStorageBlock block, JournalStorageReference expected, Guid session, Guid archive,
         Guid domain, ulong first, ulong count, ulong requested, int lanes, int records,
+        ReadOnlySpan<byte> sourceOrder, ConfidentialMediumReplayAuthority access) =>
+        OpenMany(invoke, block, expected, session, archive, domain, first, count,
+            stackalloc ulong[] { requested }, lanes, records, sourceOrder, access)[0];
+
+    // One authenticated open and canonical scan for distinct requested
+    // ordinals of the same range. The five-slot causal ABI bounds the
+    // number of returned leases, not the length of journal history.
+    internal static ConfidentialVectorLanes[] OpenMany(NativeMediumJournalSession.InvokeEntry invoke,
+        JournalStorageBlock block, JournalStorageReference expected, Guid session, Guid archive,
+        Guid domain, ulong first, ulong count, ReadOnlySpan<ulong> requested, int lanes, int records,
         ReadOnlySpan<byte> sourceOrder, ConfidentialMediumReplayAuthority access)
     {
         if (first == 0 || count == 0 || count > (ulong)records || count - 1 > ulong.MaxValue - first ||
-            requested < first || requested - first >= count || domain != access.Domain ||
+            requested.Length is < 1 or > 5 || domain != access.Domain ||
             session == archive || expected.Kind != JournalStorageKind.Confidential ||
             block.Reference.Kind != expected.Kind || block.Bytes.Length != expected.Length ||
             access.Memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
             throw new InvalidDataException("Invalid protected segment read.");
+        Span<ulong> indices = stackalloc ulong[requested.Length];
+        for (int i = 0; i < requested.Length; i++)
+        {
+            if (requested[i] < first || requested[i] - first >= count)
+                throw new InvalidDataException("Requested vector is outside its protected segment.");
+            indices[i] = requested[i] - first;
+            if (indices[..i].Contains(indices[i]))
+                throw new InvalidDataException("Duplicate protected vector request.");
+        }
         // A differential record can expose the whole segment to the
         // trusted decoder. Check every ordinal before any decapsulation.
         for (ulong i = 0; i < count; i++)
@@ -141,36 +160,73 @@ internal static unsafe class ConfidentialVectorSegment
                 throw new UnauthorizedAccessException("Protected segment range is not authorized.");
         int blockBytes = BlockBytes(lanes, records);
         var memory = access.Memory;
-        using var opened = ConfidentialJournalProtection.Open(block.Bytes,
-            Convert.FromHexString(expected.Digest), archive, domain, first, count,
-            MediumJournalVectorArchive.ArchiveWidth, blockBytes, Bind(session, sourceOrder),
-            access.Policy, access.Device, access.Authority, access.AuthorizeOpen, memory);
-        Span<byte> identity = stackalloc byte[16];
-        session.TryWriteBytes(identity);
-        ulong offset;
-        fixed (byte* id = identity)
-        fixed (byte* bytes = opened.Payload)
-            offset = invoke("TemporalTypedVectorSegmentHeaderRead",
-                [Address(bytes), (ulong)opened.Payload.Length, Address(id), first, count]);
-        if (offset < 22 || offset > (ulong)opened.Payload.Length)
-            throw new InvalidDataException("Invalid protected segment header.");
-        return DecodeRecords(invoke, opened.Payload, offset, session, count, requested - first, lanes, memory);
+        ConfidentialVectorLanes[]? result = null;
+        try
+        {
+            using (var opened = ConfidentialJournalProtection.Open(block.Bytes,
+                Convert.FromHexString(expected.Digest), archive, domain, first, count,
+                MediumJournalVectorArchive.ArchiveWidth, blockBytes, Bind(session, sourceOrder),
+                access.Policy, access.Device, access.Authority, access.AuthorizeOpen, memory))
+            {
+                Span<byte> identity = stackalloc byte[16];
+                session.TryWriteBytes(identity);
+                ulong offset;
+                fixed (byte* id = identity)
+                fixed (byte* bytes = opened.Payload)
+                    offset = invoke("TemporalTypedVectorSegmentHeaderRead",
+                        [Address(bytes), (ulong)opened.Payload.Length, Address(id), first, count]);
+                if (offset < 22 || offset > (ulong)opened.Payload.Length)
+                    throw new InvalidDataException("Invalid protected segment header.");
+                result = DecodeMany(invoke, opened.Payload, offset, session, count, indices, lanes, memory);
+            }
+            return result!;
+        }
+        catch (Exception failure)
+        {
+            RetireAfterFailure(result, failure);
+            throw;
+        }
+    }
+
+    private static void RetireAfterFailure(ConfidentialVectorLanes[]? values, Exception failure)
+    {
+        if (values is null) return;
+        List<Exception>? failures = null;
+        foreach (var value in values)
+        {
+            try { value?.Dispose(); }
+            catch (Exception ex) { (failures ??= new() { failure }).Add(ex); }
+        }
+        if (failures is not null) throw new AggregateException("Protected vector retirement failed.", failures);
     }
 
     private static ConfidentialVectorLanes DecodeRecords(NativeMediumJournalSession.InvokeEntry invoke,
         ReadOnlySpan<byte> payload, ulong offset, Guid session, ulong count, ulong requestedIndex,
+        int lanes, ConfidentialPlaintextMemory memory, bool validateTail = true) =>
+        DecodeMany(invoke, payload, offset, session, count, stackalloc ulong[] { requestedIndex },
+            lanes, memory, validateTail)[0];
+
+    private static ConfidentialVectorLanes[] DecodeMany(NativeMediumJournalSession.InvokeEntry invoke,
+        ReadOnlySpan<byte> payload, ulong offset, Guid session, ulong count, ReadOnlySpan<ulong> requested,
         int lanes, ConfidentialPlaintextMemory memory, bool validateTail = true)
     {
         // Only the private writer may bypass the already-validated suffix.
         // Authenticated persisted input always receives full canonical validation.
-        if (count == 0 || requestedIndex >= count || offset < 22 || offset > (ulong)payload.Length)
+        if (count == 0 || requested.Length is < 1 or > 5 || offset < 22 || offset > (ulong)payload.Length)
             throw new InvalidDataException("Invalid protected record extent.");
-        using var a = new ConfidentialPlaintextBuffer(checked(lanes * 16), memory);
-        using var b = new ConfidentialPlaintextBuffer(checked(lanes * 16), memory);
-        using var work = new ConfidentialPlaintextBuffer(ConfidentialVectorBlock.BlockBytes(lanes), memory);
-        var result = new ConfidentialVectorLanes(session, lanes, memory);
+        ulong lastRequested = 0;
+        for (int i = 0; i < requested.Length; i++)
+        {
+            if (requested[i] >= count || requested[..i].Contains(requested[i]))
+                throw new InvalidDataException("Invalid protected record request.");
+            lastRequested = Math.Max(lastRequested, requested[i]);
+        }
+        var result = new ConfidentialVectorLanes[requested.Length];
         try
         {
+            using var a = new ConfidentialPlaintextBuffer(checked(lanes * 16), memory);
+            using var b = new ConfidentialPlaintextBuffer(checked(lanes * 16), memory);
+            using var work = new ConfidentialPlaintextBuffer(ConfidentialVectorBlock.BlockBytes(lanes), memory);
             Span<byte> identity = stackalloc byte[16];
             session.TryWriteBytes(identity);
             int found = 0;
@@ -184,7 +240,7 @@ internal static unsafe class ConfidentialVectorSegment
                 byte* prior = firstBuffer;
                 byte* candidate = secondBuffer;
                 ulong priorCount = 0;
-                ulong limit = validateTail ? count : requestedIndex + 1;
+                ulong limit = validateTail ? count : lastRequested + 1;
                 for (ulong i = 0; i < limit; i++)
                 {
                     ulong end = invoke("TemporalTypedVectorSegmentRecordEnd", [Address(bytes), length, offset, i, count]);
@@ -197,22 +253,30 @@ internal static unsafe class ConfidentialVectorSegment
                     if (decoded <= 1 || decoded - 1 > (ulong)lanes)
                         throw new InvalidDataException("Invalid protected segment record.");
                     priorCount = decoded - 1;
-                    if (i == requestedIndex)
+                    for (int j = 0; j < requested.Length; j++)
                     {
-                        found = checked((int)priorCount);
-                        new ReadOnlySpan<ulong>(candidate, found * 2).CopyTo(result.WritableCells);
+                        if (i != requested[j]) continue;
+                        var value = new ConfidentialVectorLanes(session, lanes, memory);
+                        result[j] = value;
+                        int laneCount = checked((int)priorCount);
+                        new ReadOnlySpan<ulong>(candidate, laneCount * 2).CopyTo(value.WritableCells);
+                        value.Seal(laneCount);
+                        found++;
                     }
                     byte* swap = prior;
                     prior = candidate;
                     candidate = swap;
                     offset = end;
                 }
-                if ((limit == count && offset != length) || found == 0)
+                if ((limit == count && offset != length) || found != requested.Length)
                     throw new InvalidDataException("Incomplete protected segment.");
             }
-            result.Seal(found);
             return result;
         }
-        catch { result.Dispose(); throw; }
+        catch (Exception failure)
+        {
+            RetireAfterFailure(result, failure);
+            throw;
+        }
     }
 }

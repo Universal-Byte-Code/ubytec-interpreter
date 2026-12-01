@@ -5532,6 +5532,38 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(streamedPin, streamed.Checkpoint);
             using var recovered = streamed.Read(3);
             Assert.True(recovered.Cells.SequenceEqual(streamedVector.Cells));
+
+            // Event four has two distinct committed parents from the same
+            // encrypted range and one duplicate edge slot.
+            row[2] = 4; row[3] = 4; row[4] = 4; row[13] = 3; row[21] = 1; row[22] = 1;
+            projection = row.ToArray();
+            projection[5] = 0;
+            writer.AppendSecret(projection, row, new ConfidentialJournalRoute(domain, policy, sender, memory, 1));
+            var fourth = writer.Flush();
+            // Ordinal two is not an explicit dependency of event four, but
+            // it is part of the same encrypted range and must be authorized.
+            var missingRangePermission = access with { AuthorizeOrdinal = ordinal => ordinal != 2 };
+            var deniedGroup = new ConfidentialMediumVectorArchive(source, fourth, streamedHeads,
+                streamedPin, missingRangePermission, Invoke, 8, recordsPerSegment: 4);
+            recordDecodes = 0;
+            calls = device.Calls + authority.Calls;
+            Assert.Throws<UnauthorizedAccessException>(() => deniedGroup.Extend(4, sender));
+            Assert.Equal(0, recordDecodes);
+            Assert.Equal(calls + 2, device.Calls + authority.Calls); // source row only
+            Assert.Null(streamedHeads.ReadNext(streamedPin));
+
+            var nextGroup = new ConfidentialMediumVectorArchive(source, fourth, streamedHeads,
+                streamedPin, access, Invoke, 8, recordsPerSegment: 4);
+            recordDecodes = 0;
+            calls = device.Calls + authority.Calls;
+            var fourthPin = nextGroup.Extend(4, sender);
+            Assert.Equal(3, recordDecodes); // one scan of the three-record range
+            Assert.Equal(calls + 4, device.Calls + authority.Calls); // source + one vector envelope
+            Assert.Equal(2UL, fourthPin.Generation);
+            using var fourthVector = nextGroup.Read(4);
+            Assert.Equal(1, fourthVector.Count);
+            Assert.Equal(1UL, fourthVector.Cells[0]);
+            Assert.Equal(4UL, fourthVector.Cells[1]);
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

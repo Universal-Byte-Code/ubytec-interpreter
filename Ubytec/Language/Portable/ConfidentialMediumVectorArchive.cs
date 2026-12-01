@@ -133,13 +133,7 @@ internal sealed class ConfidentialMediumVectorArchive
             ?? throw new InvalidDataException("Missing confidential vector range.");
         if (segmentRecords != 1)
         {
-            ulong count = range.Last - range.First + 1;
-            if (count > (ulong)segmentRecords || range.Block.Kind != JournalStorageKind.Confidential ||
-                range.Block.Length != ConfidentialVectorSegment.BlockBytes(capacity, segmentRecords) + PortableConfidentialEnvelope.HeaderBytes + 64)
-                throw new InvalidDataException("Invalid protected vector segment range.");
-            return ConfidentialVectorSegment.Open(invoke, archive.ReadBlock(range.Block), range.Block,
-                source.JournalId, archive.JournalId, access.Domain, range.First, count, ordinal,
-                capacity, segmentRecords, SegmentOrder(range.First, count), access);
+            return ReadGroup(range, stackalloc ulong[] { ordinal })[0];
         }
         if (range.First != ordinal || range.Last != ordinal || range.Block.Kind != JournalStorageKind.Confidential ||
             range.Block.Length != ConfidentialVectorBlock.BlockBytes(capacity) + PortableConfidentialEnvelope.HeaderBytes + 64)
@@ -148,6 +142,18 @@ internal sealed class ConfidentialMediumVectorArchive
             source.JournalId, archive.JournalId, access.Domain, ordinal, capacity,
             Order(SourceRange(ordinal)), access.Policy, access.Device, access.Authority,
             access.AuthorizeOpen, access.Memory);
+    }
+
+    private ConfidentialVectorLanes[] ReadGroup(JournalRangeReference range, ReadOnlySpan<ulong> ordinals)
+    {
+        ulong count = range.Last - range.First + 1;
+        if (range.First == 0 || range.Last > Checkpoint.LastOrdinal || range.Last < range.First ||
+            count > (ulong)segmentRecords || range.Block.Kind != JournalStorageKind.Confidential ||
+            range.Block.Length != ConfidentialVectorSegment.BlockBytes(capacity, segmentRecords) + PortableConfidentialEnvelope.HeaderBytes + 64)
+            throw new InvalidDataException("Invalid protected vector segment range.");
+        return ConfidentialVectorSegment.OpenMany(invoke, archive.ReadBlock(range.Block), range.Block,
+            source.JournalId, archive.JournalId, access.Domain, range.First, count, ordinals,
+            capacity, segmentRecords, SegmentOrder(range.First, count), access);
     }
 
     internal ConfidentialVectorLanes Read(ulong ordinal)
@@ -198,23 +204,52 @@ internal sealed class ConfidentialMediumVectorArchive
         var parents = new ConfidentialVectorLanes?[5];
         try
         {
+            // Admit every edge before opening any predecessor segment.
             for (int i = 0; i < parents.Length; i++)
             {
                 ulong edge = row[NativeMediumVectorProjector.EdgeFields[i]];
                 if (edge >= ordinal) throw new InvalidDataException("Future protected dependency.");
-                if (edge != 0)
+                if (edge != 0) Authorize(edge);
+            }
+            Span<ulong> requested = stackalloc ulong[5];
+            Span<int> slots = stackalloc int[5];
+            for (int i = 0; i < parents.Length; i++)
+            {
+                ulong edge = row[NativeMediumVectorProjector.EdgeFields[i]];
+                if (edge == 0 || parents[i] is not null) continue;
+                // The exact committed range is resolved under the same
+                // authenticated archive pin; no range supplied by the guest.
+                if (segmentRecords != 1 && edge <= Checkpoint.LastOrdinal)
                 {
-                    Authorize(edge);
-                    // Multiple semantic edge slots may name the same
-                    // committed ordinal. Keep every slot, but borrow its
-                    // exact same lease rather than decrypting/decoding twice.
-                    for (int j = 0; j < i; j++)
+                    var range = archive.FindRange(Checkpoint, edge)
+                        ?? throw new InvalidDataException("Missing confidential vector range.");
+                    int requests = 0;
+                    for (int j = i; j < parents.Length; j++)
+                    {
+                        ulong other = row[NativeMediumVectorProjector.EdgeFields[j]];
+                        if (other < range.First || other > range.Last || parents[j] is not null ||
+                            requested[..requests].Contains(other)) continue;
+                        requested[requests] = other;
+                        slots[requests++] = j;
+                    }
+                    var values = ReadGroup(range, requested[..requests]);
+                    for (int j = 0; j < requests; j++) parents[slots[j]] = values[j];
+                    // Preserve duplicate semantic slots as aliases to the
+                    // same exact lease, including those after other edges.
+                    for (int j = i; j < parents.Length; j++)
+                    {
+                        if (parents[j] is not null) continue;
+                        ulong other = row[NativeMediumVectorProjector.EdgeFields[j]];
+                        int match = requested[..requests].IndexOf(other);
+                        if (match >= 0) parents[j] = values[match];
+                    }
+                }
+                else
+                {
+                    parents[i] = resolve(edge);
+                    for (int j = i + 1; j < parents.Length; j++)
                         if (row[NativeMediumVectorProjector.EdgeFields[j]] == edge)
-                        {
-                            parents[i] = parents[j];
-                            break;
-                        }
-                    parents[i] ??= resolve(edge);
+                            parents[j] = parents[i];
                 }
             }
             return ConfidentialMediumVectorProjector.Project(invoke, source.JournalId,
