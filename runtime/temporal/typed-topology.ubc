@@ -34,16 +34,15 @@ module (name:"temporal_typed_topology",version:"0.1",author:"Ubytec")
     // are trusted and disjoint. A zero return invalidates ALL projections.
     // This does not grant execution admission: stack/provenance/effects
     // and root-reachable pipe authorization still require semantic proof.
-    func TemporalTypedReadBatch(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 topology,t_uint64 topologyExtent,t_uint64 relations,t_uint64 relationExtent,t_uint64 trustedBinding,t_uint64 bindingSize) -> t_uint64
+    func TemporalTypedReadBatchRoots(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 topology,t_uint64 topologyExtent) -> t_uint64
     {
         local
         {
             t_uint64 count 0 t_uint64 cursor 0 t_uint64 i 0 t_uint64 j 0
             t_uint64 row 0 t_uint64 other 0 t_uint64 budget 100000 t_uint64 size 0
-            t_uint64 roots 0 t_uint64 edges 0 t_uint64 target 0 t_uint64 source 0
-            t_uint64 destination 0 t_uint64 primitive 0 t_uint64 previous 0 t_uint64 pair 0
+            t_uint64 roots 0 t_uint64 target 0
         }
-        if @topologyExtent < 2 || @functionExtent < 3 || @bindingSize == 0 || @bindingSize > 16_777_216
+        if @topologyExtent < 2 || @functionExtent < 3
             return 0
         end
         call TemporalCellSet(@topology, 0, 0)
@@ -109,6 +108,28 @@ module (name:"temporal_typed_topology",version:"0.1",author:"Ubytec")
             cursor = @cursor + @size + 4
             ++i
         end
+        call TemporalCellSet(@functions, 1, 100000 - @budget)
+        call TemporalCellSet(@topology, 0, @roots)
+        return @cursor
+    }
+
+    func TemporalTypedReadBatch(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 topology,t_uint64 topologyExtent,t_uint64 relations,t_uint64 relationExtent,t_uint64 trustedBinding,t_uint64 bindingSize) -> t_uint64
+    {
+        local
+        {
+            t_uint64 cursor 0 t_uint64 roots 0 t_uint64 edges 0 t_uint64 i 0
+            t_uint64 source 0 t_uint64 destination 0 t_uint64 primitive 0
+            t_uint64 pair 0 t_uint64 previous 0 t_uint64 row 0 t_uint64 size 0
+        }
+        cursor = TemporalTypedReadBatchRoots(@bytes, @length, @types, @typeExtent, @functions, @functionExtent, @topology, @topologyExtent)
+        if @cursor == 0
+            return 0
+        end
+        roots = TemporalCellGet(@topology, 0)
+        call TemporalCellSet(@topology, 0, 0)
+        if @bindingSize == 0 || @bindingSize > 16_777_216
+            return 0
+        end
         if @length - @cursor < 8 || TemporalReadU32(@bytes, @cursor) != 0
             return 0
         end
@@ -152,9 +173,8 @@ module (name:"temporal_typed_topology",version:"0.1",author:"Ubytec")
             end
             ++i
         end
-        call TemporalCellSet(@functions, 1, 100000 - @budget)
         call TemporalCellSet(@functions, 2, @cursor)
-        call TemporalCellSet(@functions, 0, @count)
+        call TemporalCellSet(@functions, 0, TemporalCellGet(@types, 2))
         call TemporalCellSet(@topology, 1, @edges)
         call TemporalCellSet(@topology, 0, @roots)
         return 1

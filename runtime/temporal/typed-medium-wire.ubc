@@ -1,0 +1,298 @@
+module (name:"temporal_typed_medium_wire",version:"0.1",author:"Ubytec")
+{
+    // Fixed private scratch header: media, locations, static grants,
+    // dynamic authorities, designation edges, ordinary edges.
+    // These are preflight projections, never an execution receipt.
+    // Name scratch stores offsets/sizes for 128 media and 1024 resources.
+    func TemporalTypedWireName(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 names,t_uint64 start,t_uint64 count) -> t_uint64
+    {
+        t_uint64 i = 0
+        t_uint64 row = 0
+        if @cursor > @length || @length - @cursor < 4
+            return 0
+        end
+        t_uint64 size = TemporalReadU32(@bytes, @cursor)
+        cursor = @cursor + 4
+        if @size > @length - @cursor || !TemporalTypedProcessName(@bytes, @cursor, @size)
+            return 0
+        end
+        while @i < @count
+            row = TemporalCellAddress(@names, (@start + @i) * 2)
+            if TemporalCellGet(@row, 1) == @size && !TemporalTypedBytesLess(@bytes, @cursor, @size, TemporalCellGet(@row, 0), @size) && !TemporalTypedBytesLess(@bytes, TemporalCellGet(@row, 0), @size, @cursor, @size)
+                return 0
+            end
+            ++i
+        end
+        row = TemporalCellAddress(@names, (@start + @count) * 2)
+        call TemporalCellSet(@row, 0, @cursor)
+        call TemporalCellSet(@row, 1, @size)
+        return @cursor + @size
+    }
+
+    // Preserve all eight bytes, including GUID wire order. Equality of
+    // both halves is exact; no host Guid layout or truncation is assumed.
+    func TemporalTypedWireU64(t_uint64 bytes,t_uint64 offset) -> t_uint64 => TemporalReadU32(@bytes, @offset) + TemporalReadU32(@bytes, @offset + 4) * 4294967296
+
+    // Parse the medium trailer at the cursor returned by ReadBatchRoots.
+    // Static and dynamic arrays are the inputs of the existing kernels.
+    // All lengths are checked before reading, all extents are cells.
+    // A failure invalidates the entire projection, not only the last row.
+    func TemporalTypedReadMediumTrailer(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 roots,t_uint64 header,t_uint64 names,t_uint64 nameExtent,t_uint64 locations,t_uint64 locationExtent,t_uint64 grants,t_uint64 grantExtent,t_uint64 authorities,t_uint64 authorityExtent,t_uint64 relations,t_uint64 relationExtent,t_uint64 designations,t_uint64 designationExtent,t_uint64 trustedBinding,t_uint64 bindingSize) -> t_uint64
+    {
+        local
+        {
+            t_uint64 media 0 t_uint64 medium 0 t_uint64 resources 0 t_uint64 initial 0
+            t_uint64 locationCount 0 t_uint64 grantCount 0 t_uint64 authorityCount 0
+            t_uint64 ordinaryCount 0 t_uint64 designationCount 0 t_uint64 count 0
+            t_uint64 i 0 t_uint64 row 0 t_uint64 primitive 0 t_uint64 context 0
+            t_uint64 slot 0 t_uint64 location 0 t_uint64 rights 0 t_uint64 flag 0
+            t_uint64 lo 0 t_uint64 hi 0 t_uint64 limit 0 t_uint64 previous 0
+            t_uint64 pair 0 t_uint64 source 0 t_uint64 destination 0 t_uint64 mode 0
+        }
+        if @header == 0 || @nameExtent < 2304 || @cursor == 0 || @cursor > @length || @length - @cursor < 4 || @roots == 0 || @roots > 128 || @bindingSize == 0 || @bindingSize > 16_777_216
+            return 0
+        end
+        i = 0
+        while @i < 6
+            call TemporalCellSet(@header, @i, 0)
+            ++i
+        end
+        media = TemporalReadU32(@bytes, @cursor)
+        cursor = @cursor + 4
+        if @media == 0 || @media > 128
+            return 0
+        end
+        medium = 1
+        while @medium <= @media
+            cursor = TemporalTypedWireName(@bytes, @length, @cursor, @names, 0, @medium - 1)
+            if @cursor == 0 || @length - @cursor < 4
+                return 0
+            end
+            resources = TemporalReadU32(@bytes, @cursor)
+            cursor = @cursor + 4
+            initial = @locationCount
+            // Restricted profile: every medium has static resources.
+            if @resources == 0 || @resources > 1024 - @locationCount || @locationCount + @resources > @locationExtent / 3
+                return 0
+            end
+            i = 0
+            while @i < @resources
+                cursor = TemporalTypedWireName(@bytes, @length, @cursor, @names, 128 + @initial, @i)
+                if @cursor == 0 || @length - @cursor < 9
+                    return 0
+                end
+                primitive = TemporalAuthorityReadByte(@bytes, @cursor)
+                row = TemporalCellAddress(@locations, @locationCount * 3)
+                call TemporalCellSet(@row, 0, @medium)
+                call TemporalCellSet(@row, 1, @primitive)
+                call TemporalCellSet(@row, 2, TemporalTypedWireU64(@bytes, @cursor + 1))
+                ++locationCount
+                cursor = @cursor + 9
+                ++i
+            end
+            if @length - @cursor < 4
+                return 0
+            end
+            count = TemporalReadU32(@bytes, @cursor)
+            cursor = @cursor + 4
+            if @count > 4096 - @grantCount || @grantCount + @count > @grantExtent / 6
+                return 0
+            end
+            i = 0
+            previous = 0
+            while @i < @count
+                if @length - @cursor < 14
+                    return 0
+                end
+                context = TemporalReadU32(@bytes, @cursor)
+                slot = TemporalReadU32(@bytes, @cursor + 4)
+                location = TemporalReadU32(@bytes, @cursor + 8)
+                rights = TemporalAuthorityReadByte(@bytes, @cursor + 12)
+                flag = TemporalAuthorityReadByte(@bytes, @cursor + 13)
+                pair = @context * 1024 + @slot
+                if @context >= @roots || @slot >= 1024 || @location >= @resources || @flag > 1 || (@i != 0 && @pair <= @previous)
+                    return 0
+                end
+                previous = @pair
+                cursor = @cursor + 14
+                lo = 0
+                hi = 0
+                if @flag == 1
+                    if @length - @cursor < 16
+                        return 0
+                    end
+                    lo = TemporalTypedWireU64(@bytes, @cursor)
+                    hi = TemporalTypedWireU64(@bytes, @cursor + 8)
+                    if @lo == 0 && @hi == 0
+                        return 0
+                    end
+                    cursor = @cursor + 16
+                end
+                row = TemporalCellAddress(@grants, @grantCount * 6)
+                call TemporalCellSet(@row, 0, @context + 1)
+                call TemporalCellSet(@row, 1, @slot)
+                call TemporalCellSet(@row, 2, @initial + @location + 1)
+                call TemporalCellSet(@row, 3, @rights)
+                call TemporalCellSet(@row, 4, @lo)
+                call TemporalCellSet(@row, 5, @hi)
+                ++grantCount
+                ++i
+            end
+            // Creation then receive grants use the same seven-cell
+            // projection; zero limit is reserved for receive grants.
+            mode = 1
+            while @mode <= 2
+                if @length - @cursor < 4
+                    return 0
+                end
+                count = TemporalReadU32(@bytes, @cursor)
+                cursor = @cursor + 4
+                if @count > 4096 - @authorityCount || @authorityCount + @count > @authorityExtent / 7
+                    return 0
+                end
+                i = 0
+                while @i < @count
+                    if @length - @cursor < 22 || (@mode == 1 && @length - @cursor < 26)
+                        return 0
+                    end
+                    context = TemporalReadU32(@bytes, @cursor)
+                    lo = TemporalTypedWireU64(@bytes, @cursor + 4)
+                    hi = TemporalTypedWireU64(@bytes, @cursor + 12)
+                    primitive = TemporalAuthorityReadByte(@bytes, @cursor + 20)
+                    rights = TemporalAuthorityReadByte(@bytes, @cursor + 21)
+                    cursor = @cursor + 22
+                    limit = 0
+                    if @mode == 1
+                        limit = TemporalReadU32(@bytes, @cursor)
+                        cursor = @cursor + 4
+                        if @limit == 0 || @limit > 1024
+                            return 0
+                        end
+                    end
+                    if @context >= @roots || (@lo == 0 && @hi == 0)
+                        return 0
+                    end
+                    row = TemporalCellAddress(@authorities, @authorityCount * 7)
+                    call TemporalCellSet(@row, 0, @context + 1)
+                    call TemporalCellSet(@row, 1, @medium)
+                    call TemporalCellSet(@row, 2, @primitive)
+                    call TemporalCellSet(@row, 3, @rights)
+                    call TemporalCellSet(@row, 4, @lo)
+                    call TemporalCellSet(@row, 5, @hi)
+                    call TemporalCellSet(@row, 6, @limit)
+                    ++authorityCount
+                    ++i
+                end
+                ++mode
+            end
+            ++medium
+        end
+        if @length - @cursor < 4
+            return 0
+        end
+        count = TemporalReadU32(@bytes, @cursor)
+        cursor = @cursor + 4
+        if @count > 1024
+            return 0
+        end
+        i = 0
+        previous = 0
+        while @i < @count
+            if @length - @cursor < 10
+                return 0
+            end
+            source = TemporalReadU32(@bytes, @cursor)
+            destination = TemporalReadU32(@bytes, @cursor + 4)
+            primitive = TemporalAuthorityReadByte(@bytes, @cursor + 8)
+            mode = TemporalAuthorityReadByte(@bytes, @cursor + 9)
+            pair = @source * 128 + @destination
+            if @source >= @roots || @destination >= @roots || @source == @destination || !TemporalTypedFlowPredicate(@primitive) || @mode > 2 || (@i != 0 && @pair <= @previous)
+                return 0
+            end
+            previous = @pair
+            cursor = @cursor + 10
+            if @mode == 0
+                if @ordinaryCount >= @relationExtent / 3
+                    return 0
+                end
+                row = TemporalTypedPipeRelation(@relations, @ordinaryCount)
+                call TemporalCellSet(@row, 0, @source + 1)
+                call TemporalCellSet(@row, 1, @destination + 1)
+                call TemporalCellSet(@row, 2, @primitive)
+                ++ordinaryCount
+            else
+                if @length - @cursor < 32 || @designationCount >= @designationExtent / 8
+                    return 0
+                end
+                row = TemporalCellAddress(@designations, @designationCount * 8)
+                call TemporalCellSet(@row, 0, @source + 1)
+                call TemporalCellSet(@row, 1, @destination + 1)
+                call TemporalCellSet(@row, 2, @primitive)
+                call TemporalCellSet(@row, 3, @mode - 1)
+                call TemporalCellSet(@row, 4, TemporalTypedWireU64(@bytes, @cursor))
+                call TemporalCellSet(@row, 5, TemporalTypedWireU64(@bytes, @cursor + 8))
+                call TemporalCellSet(@row, 6, TemporalTypedWireU64(@bytes, @cursor + 16))
+                call TemporalCellSet(@row, 7, TemporalTypedWireU64(@bytes, @cursor + 24))
+                cursor = @cursor + 32
+                ++designationCount
+            end
+            ++i
+        end
+        if @length - @cursor < 4 || TemporalReadU32(@bytes, @cursor) != @bindingSize
+            return 0
+        end
+        cursor = @cursor + 4
+        if @length - @cursor != @bindingSize
+            return 0
+        end
+        i = 0
+        while @i < @bindingSize
+            if TemporalAuthorityReadByte(@bytes, @cursor + @i) != TemporalAuthorityReadByte(@trustedBinding, @i)
+                return 0
+            end
+            ++i
+        end
+        call TemporalCellSet(@header, 0, @media)
+        call TemporalCellSet(@header, 1, @locationCount)
+        call TemporalCellSet(@header, 2, @grantCount)
+        call TemporalCellSet(@header, 3, @authorityCount)
+        call TemporalCellSet(@header, 4, @designationCount)
+        call TemporalCellSet(@header, 5, @ordinaryCount)
+        return @cursor
+    }
+
+    // Full restricted preflight: parse actual v20 bytes and feed existing
+    // medium admission kernels. Tables are private and invalid on zero.
+    // Only the already-supported instruction decoder is used; shared
+    // opcodes and common-domain type entries are NOT enabled here.
+    func TemporalTypedReadMediumBatch(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 topology,t_uint64 topologyExtent,t_uint64 header,t_uint64 names,t_uint64 nameExtent,t_uint64 locations,t_uint64 locationExtent,t_uint64 grants,t_uint64 grantExtent,t_uint64 authorities,t_uint64 authorityExtent,t_uint64 relations,t_uint64 relationExtent,t_uint64 designations,t_uint64 designationExtent,t_uint64 trustedBinding,t_uint64 bindingSize,t_uint64 table,t_uint64 tableExtent,t_uint64 dynamic,t_uint64 dynamicExtent,t_uint64 queue,t_uint64 queueExtent) -> t_uint64
+    {
+        t_uint64 cursor = TemporalTypedReadBatchRoots(@bytes, @length, @types, @typeExtent, @functions, @functionExtent, @topology, @topologyExtent)
+        if @cursor == 0
+            return 0
+        end
+        t_uint64 roots = TemporalCellGet(@topology, 0)
+        call TemporalCellSet(@topology, 0, 0)
+        cursor = TemporalTypedReadMediumTrailer(@bytes, @length, @cursor, @roots, @header, @names, @nameExtent, @locations, @locationExtent, @grants, @grantExtent, @authorities, @authorityExtent, @relations, @relationExtent, @designations, @designationExtent, @trustedBinding, @bindingSize)
+        if @cursor == 0
+            return 0
+        end
+        if !TemporalTypedMediumInit(@table, @tableExtent, @roots, TemporalCellGet(@header, 0), @locations, TemporalCellGet(@header, 1), @locationExtent, @grants, TemporalCellGet(@header, 2), @grantExtent)
+            return 0
+        end
+        // Minimum private validation buffers, not execution capacities.
+        if !TemporalTypedDynamicInit(@dynamic, @dynamicExtent, @table, 1, @authorities, TemporalCellGet(@header, 3), @authorityExtent, 1)
+            return 0
+        end
+        if TemporalCellGet(@header, 4) != 0
+            if !TemporalTypedDesignationPipeInit(@queue, @queueExtent, @table, @dynamic, @designations, TemporalCellGet(@header, 4), @designationExtent, 1)
+                return 0
+            end
+        end
+        call TemporalCellSet(@functions, 2, @cursor)
+        call TemporalCellSet(@functions, 0, TemporalCellGet(@types, 2))
+        call TemporalCellSet(@topology, 1, TemporalCellGet(@header, 5))
+        call TemporalCellSet(@topology, 0, @roots)
+        return 1
+    }
+}
