@@ -2570,7 +2570,8 @@ public sealed class PortableSelfHostedTemporalTests
                 Assert.Equal(73L, sendEvent[14]);
                 var waitEvent = Assert.Single(events.Where(e => e[5] == 12));
                 var receiveEvent = Assert.Single(events.Where(e => e[5] == 10));
-                Assert.Equal(waitEvent[9] - 1, receiveEvent[9]);
+                Assert.Equal(waitEvent[9], receiveEvent[9]);
+                Assert.Equal(19L, waitEvent[9]);
                 Assert.Equal(waitEvent[4], receiveEvent[16]);
                 Assert.Equal(sendEvent[4], receiveEvent[15]);
                 Assert.True(waitEvent[0] < sendEvent[0] && sendEvent[0] < receiveEvent[0]);
@@ -2719,6 +2720,7 @@ public sealed class PortableSelfHostedTemporalTests
             if (scenario == 0)
             {
                 Assert.Equal(new long[] { 1, 2 }, rows.Where(r => r[5] == 14).Select(r => r[1]).ToArray());
+                Assert.All(rows.Where(r => r[5] is 12 or 14), r => Assert.Equal(19L, r[9]));
                 Assert.Equal(7L, Marshal.ReadInt64(states));
                 Assert.Equal(7L, Marshal.ReadInt64(states, 9 * 8));
             }
@@ -2732,6 +2734,8 @@ public sealed class PortableSelfHostedTemporalTests
                 {
                     var wait = Assert.Single(rows, r => r[5] == 12);
                     Assert.Equal(wait[4], closed[16]);
+                    Assert.Equal(wait[9], closed[9]);
+                    Assert.Equal(19L, wait[9]);
                 }
                 else
                 {
@@ -4294,13 +4298,26 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Contains(sent.Id, fault.Effect!.Dependencies);
                     Assert.Contains(retired.Id, fault.Effect.Dependencies);
                 }
-                if (scenario == "deadlock") Assert.Equal(2, OfKind(14).Length);
+                if (scenario == "deadlock")
+                {
+                    Assert.Equal(2, OfKind(14).Length);
+                    foreach (int ordinal in OfKind(12).Concat(OfKind(14)))
+                        Assert.Equal(31L, Event(ordinal, 9));
+                    Assert.All(managed.Results, r => Assert.Equal(31, r.RemainingFuel));
+                }
                 if (scenario is "closed-source" or "late-closed-source")
                 {
                     int closed = Assert.Single(OfKind(13));
                     Assert.Equal((long)Assert.Single(OfKind(4)), Event(closed, 14));
                     Assert.Equal(scenario == "closed-source" ? 1 : 0, OfKind(12).Length);
                     if (scenario == "late-closed-source") Assert.Equal(0L, Event(closed, 12));
+                    else
+                    {
+                        int wait = Assert.Single(OfKind(12));
+                        Assert.Equal(Event(wait, 9), Event(closed, 9));
+                        Assert.Equal(31L, Event(wait, 9));
+                        Assert.Equal(31, managed.Results[1].RemainingFuel);
+                    }
                 }
                 if (scenario == "abandoned-inbox")
                 {

@@ -270,10 +270,15 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                         end
                     end
                 else
-                    if TemporalCellGet(@state, 1) == 0
+                    if TemporalCellGet(@state, 1) == 0 && @waitCommit == 0
                         kind = 7
                         call TemporalCellSet(@state, 0, 5)
                     else
+                        // A suspended receive retains the charge for its
+                        // exact admitted occurrence. Retrying is not new work.
+                        if @waitCommit == 0
+                            call TemporalCellSet(@state, 1, TemporalCellGet(@state, 1) - 1)
+                        end
                         offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
                         op = TemporalTypedIdentity(@bytes, @length, @offset, 20)
                         if @op >= 512 && @op <= 514
@@ -356,9 +361,6 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                                     call TemporalCellSet(@state, 0, 2)
                                 end
                             end
-                        end
-                        if @kind != 12
-                            call TemporalCellSet(@state, 1, TemporalCellGet(@state, 1) - 1)
                         end
                     end
                 end

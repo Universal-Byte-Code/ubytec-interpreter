@@ -77,8 +77,8 @@ public sealed class PortableTypedPipeTests
             [.. padding, new(Op.Receive, 0), new(Op.Return)]);
         var waiting = ready with { Code = [new(Op.Receive, 0), .. padding, new(Op.Return)] };
 
-        // Derive the exact managed-profile threshold from the same
-        // instructions with a ready queue; lifecycle turns remain charged.
+        // The same instructions have the same total charge regardless
+        // of whether the receive suspends before delivery.
         int minimumFuel = 0;
         for (int candidate = 1; candidate <= 32; candidate++)
         {
@@ -91,12 +91,13 @@ public sealed class PortableTypedPipeTests
             minimumFuel = candidate;
             break;
         }
-        Assert.InRange(minimumFuel, 2, 32);
+        Assert.Equal(14, minimumFuel);
         var suspended = PortableTypedTemporal.Run([sender, waiting], [0, 1],
             fuel: minimumFuel, parallel: parallel, pipes: [new(0, 1)]);
         using var suspendedSnapshot = suspended.Snapshot;
         Assert.All(suspended.Results, x => Assert.Null(x.Fault));
         Assert.Equal(73L, suspended.Results[1].Value!.Value.Bits);
+        Assert.Equal(0, suspended.Results[1].RemainingFuel);
         var wait = Assert.Single(suspended.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceiveWait);
         var delivery = Assert.Single(suspended.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
         Assert.Contains(wait.Id, delivery.Effect!.Dependencies);
@@ -104,6 +105,31 @@ public sealed class PortableTypedPipeTests
             fuel: minimumFuel - 1, parallel: parallel, pipes: [new(0, 1)]);
         using var exhaustedSnapshot = exhausted.Snapshot;
         Assert.IsType<InvalidDataException>(exhausted.Results[1].Fault);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void RetainedReceiveCanDeliverWithZeroFuelButNextInstructionCannot(bool parallel)
+    {
+        // Receiver has the earlier ordinal and waits during the round
+        // in which the sender commits its second instruction.
+        var receiver = new PortableTypedFunction([], 0, U(),
+            [new(Op.Nop), new(Op.Receive, 1), new(Op.Return)]);
+        var sender = new PortableTypedFunction([], 0, U(),
+            [Push(73), new(Op.Send, 0), Push(0), new(Op.Return)]);
+        var result = PortableTypedTemporal.Run([receiver, sender], [0, 1],
+            fuel: 2, parallel: parallel, pipes: [new(1, 0)]);
+        using var snapshot = result.Snapshot;
+        Assert.All(result.Results, r =>
+        {
+            Assert.IsType<InvalidDataException>(r.Fault);
+            Assert.Equal(0, r.RemainingFuel);
+        });
+        var wait = Assert.Single(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceiveWait);
+        var delivery = Assert.Single(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+        Assert.Contains(wait.Id, delivery.Effect!.Dependencies);
+        Assert.Equal(73UL, delivery.Effect.Message!.Payload);
     }
 
     [Fact]

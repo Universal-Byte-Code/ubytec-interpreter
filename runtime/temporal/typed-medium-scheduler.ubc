@@ -342,10 +342,15 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     end
                     call TemporalCellSet(@state, 0, 7)
                 else
-                    if TemporalCellGet(@state, 1) == 0
+                    if TemporalCellGet(@state, 1) == 0 && @waitCommit == 0
                         kind = 7
                         call TemporalCellSet(@state, 0, 5)
                     else
+                        // A suspended receive retains the charge for its
+                        // exact admitted occurrence. Retrying is not new work.
+                        if @waitCommit == 0
+                            call TemporalCellSet(@state, 1, TemporalCellGet(@state, 1) - 1)
+                        end
                         status = TemporalTypedInternedDispatch(@run, @context, @effect, @effectExtent)
                         if @status == 5
                             offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
@@ -474,9 +479,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                                     call TemporalCellSet(@state, 5, TemporalCellGet(@effect, 1))
                                 end
                             end
-                        end
-                        if @kind != 12
-                            call TemporalCellSet(@state, 1, TemporalCellGet(@state, 1) - 1)
                         end
                     end
                 end

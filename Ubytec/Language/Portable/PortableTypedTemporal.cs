@@ -40,6 +40,7 @@ internal sealed record PortableNominalRevocation(ulong Round, int Function, stri
 
 internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exception? Fault)
 {
+    internal int RemainingFuel { get; init; }
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
     internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
 }
@@ -496,6 +497,7 @@ internal static class PortableTypedTemporal
         }
 
         private int fuel = initialFuel;
+        private (PortableActivationId Activation, int Pc)? pendingReceive;
         private int aggregateAllocatedBytes;
         private Exception? fault;
         private readonly List<PortableLifecycleEvent> activations = [];
@@ -503,6 +505,7 @@ internal static class PortableTypedTemporal
         internal PortableTypedTemporalResult Result() =>
             new((execution.TakeCompletedResult() as Operand.Value)?.Content, fault)
             {
+                RemainingFuel = fuel,
                 Residences = dispatch.Residences,
                 Activations = Array.AsReadOnly(activations.ToArray())
             };
@@ -517,7 +520,7 @@ internal static class PortableTypedTemporal
         {
             var decision = execution.PlanTurn<int>(f => f,
                 f => new(dispatch.Sites[f.Plan].Topology.Path(f.Pc), Reenter: f.Reentry));
-            if (decision.Kind != RuntimeTurnKind.Execute || fuel <= 0)
+            if (decision.Kind != RuntimeTurnKind.Execute || (fuel == 0 && pendingReceive is null))
                 return Proposal(decision, result: decision.Kind == RuntimeTurnKind.Return ? frames.Peek().Returned : null);
             var frame = frames.Peek();
             try
@@ -986,9 +989,22 @@ internal static class PortableTypedTemporal
                     RuntimeTurnKind.Call or RuntimeTurnKind.ReturnPending or RuntimeTurnKind.ScopeTransfer or RuntimeTurnKind.Trap;
                 if (charge)
                 {
-                    if (fuel == 0) throw new InvalidDataException("Typed temporal fuel exhausted.");
-                    fuel--;
+                    if (pendingReceive is { } retained)
+                    {
+                        var current = frames.Peek();
+                        if (decision.Kind != RuntimeTurnKind.Execute ||
+                            retained.Activation != current.Live || retained.Pc != current.Pc)
+                            throw new InvalidOperationException("Retained receive charge differs from the current instruction.");
+                        pendingReceive = null;
+                    }
+                    else
+                    {
+                        if (fuel == 0) throw new InvalidDataException("Typed temporal fuel exhausted.");
+                        fuel--;
+                    }
                 }
+                else if (cleanup)
+                    pendingReceive = null;
                 // The authorization point is the committed call or return
                 // boundary, not a speculative preparation. A revocation
                 // before this check denies the pending operation.
@@ -1046,8 +1062,8 @@ internal static class PortableTypedTemporal
                                 instruction.AggregateContract!, valuePipe.Value, typed);
                             if (received.Waiting)
                             {
-                                // No instruction completed. The wait has its own event budget.
-                                fuel++;
+                                // Retain the already-charged instruction across suspension.
+                                pendingReceive = (frame.Live, frame.Pc);
                                 frame.DiscardWorkspace();
                                 return;
                             }
@@ -1064,8 +1080,8 @@ internal static class PortableTypedTemporal
                                 aggregatePipe.Domain!.Binder, contract, aggregatePipe.Designation as PortableAggregateDesignation, typed, aggregatePipe.Component, aggregatePipe.Leaf);
                             if (received.Status == PortableAggregateDeliveryStatus.Waiting)
                             {
-                                // No instruction completed. The wait has its own event budget.
-                                fuel++;
+                                // Retain the already-charged instruction across suspension.
+                                pendingReceive = (frame.Live, frame.Pc);
                                 frame.DiscardWorkspace();
                                 return;
                             }
@@ -1122,8 +1138,8 @@ internal static class PortableTypedTemporal
                                 peers[designationPipe.Peer], designationPipe.Send, domain, designationPipe.Designation, designationPipe.PayloadType);
                             if (received.Waiting)
                             {
-                                // No instruction completed. The wait has its own event budget.
-                                fuel++;
+                                // Retain the already-charged instruction across suspension.
+                                pendingReceive = (frame.Live, frame.Pc);
                                 frame.DiscardWorkspace();
                                 return;
                             }
@@ -1145,8 +1161,8 @@ internal static class PortableTypedTemporal
                             {
                                 // Leave PC, stack and binding bank unchanged.
                                 // A later eligible turn prepares this same occurrence anew.
-                                // No instruction completed. The wait has its own event budget.
-                                fuel++;
+                                // Retain the already-charged instruction across suspension.
+                                pendingReceive = (frame.Live, frame.Pc);
                                 frame.DiscardWorkspace();
                                 return;
                             }
