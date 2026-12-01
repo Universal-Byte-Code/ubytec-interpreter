@@ -5236,6 +5236,71 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeVectorDeltaFrameBindsExactManagedBasisAndOrdinals()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int bytes) { nint p = Marshal.AllocHGlobal(bytes); buffers.Add(p); return p; }
+        try
+        {
+            Guid session = Guid.NewGuid();
+            nint basis = Alloc(128), target = Alloc(128), output = Alloc(128), encoded = Alloc(256);
+            nint identity = Alloc(16), staging = Alloc(256), scratch = Alloc(352);
+            Marshal.Copy(session.ToByteArray(), 0, identity, 16);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            var empty = PortableVectorClock.Empty(session);
+            var prior = empty.Tick(0).Tick(9);
+            var next = empty.Tick(9).Tick(9).Tick(ulong.MaxValue);
+            Marshal.Copy(new long[] { 0, 1, 9, 1 }, 0, basis, 4);
+            Marshal.Copy(new long[] { 9, 2, -1, 1 }, 0, target, 4);
+            const ulong first = 127, last = 16384;
+            byte[] expected = next.EncodeDelta(prior, first, last, CausalDeltaMode.Signed);
+            string[] args = [Address(basis), "16", "2", Address(target), "16", "2", "1", first.ToString(), last.ToString()];
+            string[] work = [Address(staging), "256", Address(scratch), "352"];
+            Assert.Equal((long)expected.Length, Invoke("TemporalTypedVectorDeltaFrameSize", args));
+            Assert.Equal((long)expected.Length, Invoke("TemporalTypedVectorDeltaFrameEncode", [.. args, Address(identity), Address(encoded), "256", .. work]));
+            byte[] actual = new byte[expected.Length];
+            Marshal.Copy(encoded, actual, 0, actual.Length);
+            Assert.Equal(expected, actual);
+            string[] read = [Address(encoded), actual.Length.ToString(), Address(basis), "16", "2", "1", first.ToString(), last.ToString(), Address(identity), .. work];
+            Assert.Equal(3L, Invoke("TemporalTypedVectorDeltaFrameReadSize", read));
+            Assert.Equal(3L, Invoke("TemporalTypedVectorDeltaFrameDecode", [.. read, Address(output), "16"]));
+            Assert.Equal(9L, Marshal.ReadInt64(output, 0));
+            Assert.Equal(2L, Marshal.ReadInt64(output, 8));
+            Assert.Equal(-1L, Marshal.ReadInt64(output, 16));
+            Assert.Equal(1L, Marshal.ReadInt64(output, 24));
+            void Reject()
+            {
+                Marshal.WriteInt64(output, 0, 987);
+                Assert.Equal(0L, Invoke("TemporalTypedVectorDeltaFrameDecode", [.. read, Address(output), "16"]));
+                Assert.Equal(987L, Marshal.ReadInt64(output));
+            }
+            Marshal.WriteInt64(basis, 8, 2);
+            Reject();
+            Marshal.WriteInt64(basis, 8, 1);
+            // 21 + 1 + 3 = 25: first digest byte.
+            Marshal.WriteByte(encoded, 25, (byte)(actual[25] ^ 1));
+            Reject();
+            Marshal.WriteByte(encoded, 25, actual[25]);
+            Marshal.WriteByte(encoded, 21, 126);
+            Reject();
+            Marshal.WriteByte(encoded, 21, actual[21]);
+            Marshal.WriteByte(identity, 0, (byte)(Marshal.ReadByte(identity) ^ 1));
+            Reject();
+            Marshal.Copy(session.ToByteArray(), 0, identity, 16);
+            Assert.Equal(0L, Invoke("TemporalTypedVectorDeltaFrameDecode", [.. read, Address(staging), "16"]));
+            Assert.Equal(0L, Invoke("TemporalTypedVectorDeltaFrameDecode", [.. read, Address(output), "2"]));
+            Assert.Equal(3L, Invoke("TemporalTypedVectorDeltaFrameDecode", [.. read, Address(output), "16"]));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativeVectorDeltaBodyMatchesManagedFullRangeZigZag()
     {
         var runtime = NativeRuntime.Value;
