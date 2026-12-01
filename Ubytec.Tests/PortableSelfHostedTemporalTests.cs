@@ -3141,6 +3141,95 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void NativeTypedInterningConstructsMissingSuffixesAndDistinguishesCollidingDomains()
+    {
+        var scalar = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        // Only nested type is declared; neither of its suffixes occurs
+        // in the executable table. All three must become exact DAG nodes.
+        var binder = new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(
+            Guid.Parse("01000000-0000-0000-0000-000000000000"));
+        byte[] descriptor = scalar.Designate(binder).Designate().Encode();
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        {
+            writer.Write(20); writer.Write(-1); writer.Write(1); writer.Write(1);
+            writer.Write(descriptor.Length); writer.Write(descriptor); writer.Write(new byte[22]);
+        }
+        byte[] bytes = stream.ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            const int capacity = 8, extent = 5 + 1 + capacity * 9;
+            nint input = Alloc(bytes.Length), types = Alloc(9), pool = Alloc(extent + 1),
+                scratch = Alloc(129), output = Alloc(8);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedReadPrefixCore", Address(input), bytes.Length.ToString(),
+                Address(types), "9", "2"));
+            long Init(int cap = capacity, int cells = extent) => Invoke("TemporalTypedInternInit", Address(pool),
+                cells.ToString(), cap.ToString(), Address(input), bytes.Length.ToString(), Address(types), Address(scratch), "128");
+            long Wire() => Invoke("TemporalTypedInternWire", Address(pool), "0");
+            long Eval(long id) => Invoke("TemporalTypedInternEvaluate", Address(pool), id.ToString());
+            long Scalar(int primitive, int flags = 0) => Invoke("TemporalTypedInternScalar", Address(pool),
+                primitive.ToString(), flags.ToString());
+            long Designate(long content, int tag, ulong lo = 0, ulong hi = 0) =>
+                Invoke("TemporalTypedInternDesignate", Address(pool), content.ToString(), tag.ToString(), lo.ToString(), hi.ToString());
+            long Describe(long id) => Invoke("TemporalTypedInternDescribe", Address(pool), id.ToString(), Address(output), "7");
+            Marshal.WriteInt64(pool, extent * 8, 123456);
+            Marshal.WriteInt64(scratch, 128 * 8, 123456);
+            Marshal.WriteInt64(output, 7 * 8, 123456);
+            Assert.Equal(0L, Init(2)); // cannot import all suffixes
+            Assert.Equal(0L, Wire()); // failed import invalidates pool
+            Assert.Equal(0L, Init(capacity, extent - 1));
+            Assert.Equal(1L, Init());
+            Assert.Equal(3L, Marshal.ReadInt64(pool, 2 * 8));
+            long nested = Wire(), shared = Eval(nested), ordinary = Eval(shared);
+            Assert.Equal(1L, ordinary);
+            Assert.Equal(2L, shared);
+            Assert.Equal(3L, nested);
+            Assert.Equal(ordinary, Scalar(10));
+            Assert.Equal(0L, Eval(ordinary));
+            Assert.Equal(shared, Designate(ordinary, 2, 1, 0));
+            Assert.Equal(nested, Designate(shared, 1));
+            // Same bucket (lo modulo 17) but exact binder differs.
+            long other = Designate(ordinary, 2, 18, 0);
+            Assert.NotEqual(shared, other);
+            Assert.Equal(other, Designate(ordinary, 2, 18, 0));
+            Assert.Equal(ordinary, Eval(other));
+            Assert.Equal(1L, Describe(other));
+            Assert.Equal(18L, Marshal.ReadInt64(output, 8));
+            Assert.Equal(0L, Designate(ordinary, 2));
+            Assert.Equal(0L, Designate(ordinary, 1, 1));
+            Assert.Equal(0L, Designate(0, 1));
+            long empty = Scalar(0);
+            Assert.NotEqual(0L, empty);
+            Assert.Equal(0L, Designate(empty, 1));
+            Assert.NotEqual(ordinary, Scalar(10, 512));
+            Assert.NotEqual(0L, Designate(other, 1));
+            Assert.NotEqual(0L, Scalar(1));
+            Assert.Equal(8L, Marshal.ReadInt64(pool, 2 * 8));
+            Assert.Equal(0L, Scalar(2)); // exhausted; exact existing IDs still resolve
+            Assert.Equal(other, Designate(ordinary, 2, 18));
+            Assert.Equal(8L, Marshal.ReadInt64(pool, 2 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(pool, extent * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(scratch, 128 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(output, 7 * 8));
+            Assert.Equal(1L, Init());
+            Assert.Equal(nested, Wire()); // deterministic fresh import
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

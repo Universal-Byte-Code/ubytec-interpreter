@@ -40,3 +40,4 @@ typed-medium-lifetime.ubc
 typed-designation-pipes.ubc
 typed-medium-wire.ubc
 typed-domain-types.ubc
+typed-type-intern.ubc
