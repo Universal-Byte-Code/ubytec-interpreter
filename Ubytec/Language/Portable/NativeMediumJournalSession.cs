@@ -114,6 +114,23 @@ internal sealed unsafe class NativeMediumJournalSession
         new ReadOnlySpan<ulong>((void*)window, destination.Length).CopyTo(destination);
     }
 
+    // Trusted caller supplies the session identity and exact protected
+    // predecessors from its admitted archive. No export to managed
+    // lane arrays, no acknowledgement and no execution advancement.
+    internal ConfidentialVectorLanes ProjectConfidentialPending(Guid session, ulong index,
+        ReadOnlySpan<ConfidentialVectorLanes?> parents, int publicCapacity,
+        ConfidentialPlaintextMemory memory)
+    {
+        if (rootRepairOnly || mode is not (NativeMediumJournalMode.Confidential or NativeMediumJournalMode.ConfidentialReplay))
+            throw new InvalidOperationException("Protected projection requires an admitted confidential session.");
+        var state = Snapshot();
+        if (state.Status != 5 || index >= state.Count)
+            throw new InvalidOperationException("No resolved pending vector event.");
+        var row = new ReadOnlySpan<ulong>((void*)(window + checked((int)index * Width * 8)), Width);
+        return ConfidentialMediumVectorProjector.Project(invoke, session, row, parents,
+            publicCapacity, memory, control, index);
+    }
+
     private bool Compare(string entry, ReadOnlySpan<ulong> expected, ulong last)
     {
         var s = Snapshot();

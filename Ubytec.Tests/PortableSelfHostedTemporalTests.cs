@@ -5341,6 +5341,55 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void ProtectedNativeProjectionUsesGuardedPredecessorsAndFixedWorkspaces()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows()) return;
+        var runtime = NativeRuntime.Value;
+        ulong Invoke(string entry, ReadOnlySpan<ulong> args)
+        {
+            string body = string.Join("\n", args.ToArray().Select(arg => $"mov rax, 0x{arg:X16}\npush rax")) +
+                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[entry])}\nadd rsp, {args.Length * 8}\npush rax";
+            return unchecked((ulong)Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly)));
+        }
+        Guid session = Guid.NewGuid();
+        var memory = ConfidentialPlaintextMemory.Guarded;
+        using var root = new ConfidentialVectorLanes(session, 8, memory);
+        root.WritableCells[0] = 1; root.WritableCells[1] = 1; root.Seal(1);
+        using var remote = new ConfidentialVectorLanes(session, 8, memory);
+        remote.WritableCells[0] = ulong.MaxValue; remote.WritableCells[1] = 9; remote.Seal(1);
+        using var rowOwner = new ConfidentialPlaintextBuffer(39 * 8, memory);
+        {
+            var row = MemoryMarshal.Cast<byte, ulong>(rowOwner.Span);
+            row.Clear();
+            row[1] = 1; row[2] = 2; row[3] = 10; row[4] = 3;
+            row[13] = 1; row[21] = 2;
+        }
+        rowOwner.SealReadOnly();
+        ConfidentialVectorLanes?[] parents = [root, null, null, remote, null];
+        ConfidentialVectorLanes Project(int capacity = 8) =>
+            ConfidentialMediumVectorProjector.Project(Invoke, session,
+                MemoryMarshal.Cast<byte, ulong>(rowOwner.ReadOnlySpan), parents, capacity, memory);
+        using var actual = Project();
+        Assert.Equal(2, actual.Count);
+        Assert.Equal(1UL, actual.Cells[0]);
+        Assert.Equal(2UL, actual.Cells[1]);
+        Assert.Equal(ulong.MaxValue, actual.Cells[2]);
+        Assert.Equal(9UL, actual.Cells[3]);
+        foreach (ulong cell in actual.Cells[4..]) Assert.Equal(0UL, cell);
+        Assert.Throws<InvalidOperationException>(() => { _ = actual.WritableCells.Length; });
+        Assert.Throws<InvalidDataException>(() => Project(4));
+        parents[3] = null;
+        Assert.Throws<InvalidDataException>(() => Project());
+        parents[3] = remote;
+        using var future = new ConfidentialVectorLanes(session, 8, memory);
+        future.WritableCells[0] = 1; future.WritableCells[1] = 2; future.Seal(1);
+        parents[3] = future;
+        Assert.Throws<InvalidDataException>(() => Project());
+        Assert.Equal(1UL, root.Cells[1]);
+        Assert.Equal(9UL, remote.Cells[1]);
+    }
+
+    [Fact]
     public void ProtectedNativeVectorsHideCodecAndLaneCountInFixedCiphertextExtent()
     {
         if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows()) return;
