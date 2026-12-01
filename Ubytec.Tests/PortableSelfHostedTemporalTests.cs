@@ -4563,7 +4563,8 @@ public sealed class PortableSelfHostedTemporalTests
                 work = Alloc(16), origins = Alloc(4096), effects = Alloc(32), digest = Alloc(4),
                 hashScratch = Alloc(352), receipt = Alloc(18), run = Alloc(11),
                 frames = Alloc(64), arenas = Alloc(128), loans = Alloc(128), operands = Alloc(2056),
-                states = Alloc(22), scalarQueue = Alloc(64), effect = Alloc(24), events = Alloc(39 * 64);
+                states = Alloc(22), scalarQueue = Alloc(64), effect = Alloc(24), events = Alloc(39 * 64),
+                continuation = Alloc(16), relocated = Alloc(39 * 64);
             Marshal.Copy(bytes, 0, input, bytes.Length);
             Marshal.Copy(binding, 0, trusted, binding.Length);
             Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
@@ -4583,9 +4584,36 @@ public sealed class PortableSelfHostedTemporalTests
                 Address(effects), "32", Address(receipt), "18"));
             Assert.Equal(2L, Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
                 "2", "4", "4", Address(frames), "64", Address(arenas), "128", Address(loans), "128", Address(operands), "2056"));
-            int count = checked((int)Invoke("TemporalTypedScheduleMedium", Address(run), "32",
-                Address(states), "22", Address(scalarQueue), "64", "4", Address(effect), "24",
-                Address(events), (39 * 64).ToString()));
+            Assert.Equal(1L, Invoke("TemporalTypedMediumContinuationInit", Address(continuation), "16"));
+            long Continue(nint journal, int capacity, int budget) =>
+                Invoke("TemporalTypedScheduleMediumContinue", Address(run), "32",
+                    Address(states), "22", Address(scalarQueue), "64", "4", Address(effect), "24",
+                    Address(journal), (39 * capacity).ToString(), Address(continuation), "16", budget.ToString());
+            // Only the two initial root entries fit. Suspend before any guest effect.
+            Assert.Equal(1L, Continue(events, 2, 1));
+            Assert.Equal(2L, Marshal.ReadInt64(continuation, 8));
+            Assert.Equal(1L, Marshal.ReadInt64(continuation, 16));
+            Assert.Equal(0L, Marshal.ReadInt64(continuation, 32));
+            long[] prefix = new long[39 * 2];
+            Marshal.Copy(events, prefix, 0, prefix.Length);
+            Assert.Equal(1L, Continue(events, 2, 1)); // repeated backpressure is inert
+            Assert.Equal(2L, Marshal.ReadInt64(continuation, 8));
+            long[] unchanged = new long[prefix.Length];
+            Marshal.Copy(events, unchanged, 0, unchanged.Length);
+            Assert.Equal(prefix, unchanged);
+            Marshal.Copy(prefix, 0, relocated, prefix.Length);
+            events = relocated;
+            long status = 1;
+            int attempts = 0;
+            while (status == 1 && attempts++ < 64)
+            {
+                long before = Marshal.ReadInt64(continuation, 8);
+                status = Continue(events, 64, 1);
+                long after = Marshal.ReadInt64(continuation, 8);
+                Assert.InRange(after - before, 0L, 1L);
+            }
+            Assert.Equal(2L, status);
+            int count = checked((int)Marshal.ReadInt64(continuation, 8));
             Assert.InRange(count, 1, 64);
             Assert.Equal(2L, Marshal.ReadInt64(run));
             Assert.Equal(0L, Marshal.ReadInt64(queue, 5 * 8));

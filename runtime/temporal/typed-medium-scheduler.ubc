@@ -165,7 +165,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // consumed on completion; a zero result discards all projections.
     func TemporalTypedScheduleMedium(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent) -> t_uint64
     {
-        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, 0)
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, 0, 0, 0)
     }
 
     // Shared logical message budget, independently of physical queue rows.
@@ -174,7 +174,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @messageBudget == 0
             return 0
         end
-        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, @messageBudget)
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, @messageBudget, 0, 0)
     }
 
     // Exact row comparison includes zero padding, local and cross-context
@@ -235,10 +235,49 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 return 0
             end
         end
-        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @expectedCount * 39, @expected, @expectedCount, @messageBudget)
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @expectedCount * 39, @expected, @expectedCount, @messageBudget, 0, 0)
     }
 
-    func TemporalTypedScheduleMediumCore(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedCount,t_uint64 messageBudget) -> t_uint64
+    // Trusted-host continuation (16 cells). Init zeroes the control only.
+    // 0 structural failure, 1 suspended, 2 finished. The count is cell 1.
+    // The full previously committed event prefix must remain accessible at
+    // events on resume; it may be relocated to a larger mapped extent.
+    // No guest trap or run retirement on quantum/physical output exhaustion.
+    // This is a continuation boundary, not yet the paged history provider.
+    func TemporalTypedMediumContinuationInit(t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if @control == 0 || @extent != 16
+            return 0
+        end
+        t_uint64 i = 0
+        while @i < 16
+            call TemporalCellSet(@control, @i, 0)
+            ++i
+        end
+        return 1
+    }
+
+    func TemporalTypedScheduleMediumContinue(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 control,t_uint64 controlExtent,t_uint64 turnBudget) -> t_uint64
+    {
+        if @control == 0 || @controlExtent != 16 || @turnBudget == 0
+            return 0
+        end
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, 0, @control, @turnBudget)
+    }
+
+    // Save the next unexecuted cursor. Round eligibility was frozen once,
+    // before this cursor was reached. Control is private trusted host state.
+    func TemporalTypedMediumSuspend(t_uint64 control,t_uint64 count,t_uint64 round,t_uint64 live,t_uint64 cursor) -> t_uint64
+    {
+        call TemporalCellSet(@control, 1, @count)
+        call TemporalCellSet(@control, 2, @round)
+        call TemporalCellSet(@control, 3, @live)
+        call TemporalCellSet(@control, 4, @cursor)
+        call TemporalCellSet(@control, 0, 1)
+        return 1
+    }
+
+    func TemporalTypedScheduleMediumCore(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedCount,t_uint64 messageBudget,t_uint64 control,t_uint64 turnBudget) -> t_uint64
     {
         local
         {
@@ -252,6 +291,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             t_uint64 disposition 0 t_uint64 kind 0 t_uint64 status 0 t_uint64 clock 0
             t_uint64 waitCommit 0 t_uint64 closedCommit 0 t_uint64 peer 0 t_uint64 evidence 0
             t_uint64 typeKey 0 t_uint64 primitive 0 t_uint64 prior 0
+            t_uint64 resumed 0 t_uint64 turns 0
         }
         pool = TemporalTypedInternedPool(@run)
         if @pool == 0 || @fuel == 0 || @fuel > 1_000_000 || @states == 0 || @effect == 0 || @effectExtent < 24 || @events == 0
@@ -268,77 +308,125 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         dynamic = TemporalCellGet(@receipt, 13)
         pipes = TemporalCellGet(@receipt, 14)
         relationCount = TemporalCellGet(@receipt, 17)
-        if @contexts == 0 || @contexts > 128 || @contexts > @stateExtent / 11 || @contexts > @eventExtent / 39 || @eventExtent / 39 > 1_000_000
+        if @contexts == 0 || @contexts > 128 || @contexts > @stateExtent / 11 || @contexts > @eventExtent / 39
             return 0
         end
-        if TemporalCellGet(@dynamic, 3) != 0 || TemporalCellGet(@dynamic, 6) != 0 || TemporalCellGet(@dynamic, 7) != 0
+        if @control == 0 && @eventExtent / 39 > 1_000_000
             return 0
         end
-        if @pipes != 0 && TemporalCellGet(@pipes, 5) != 0
-            return 0
+        if @control != 0
+            if TemporalCellGet(@control, 0) == 1
+                resumed = 1
+                if TemporalCellGet(@control, 5) != @run || TemporalCellGet(@control, 6) != @states || TemporalCellGet(@control, 7) != @queue || TemporalCellGet(@control, 8) != @effect || TemporalCellGet(@control, 9) != @fuel || TemporalCellGet(@control, 10) != @stateExtent || TemporalCellGet(@control, 11) != @queueExtent || TemporalCellGet(@control, 12) != @queueCapacity || TemporalCellGet(@control, 13) != @effectExtent || TemporalCellGet(@control, 14) != @receipt || TemporalCellGet(@control, 15) != @contexts
+                    return 0
+                end
+                count = TemporalCellGet(@control, 1)
+                round = TemporalCellGet(@control, 2)
+                live = TemporalCellGet(@control, 3)
+                i = TemporalCellGet(@control, 4)
+                if @count < @contexts || @count > @eventExtent / 39 || @live == 0 || @live > @contexts || @i >= @contexts || @round == 0
+                    return 0
+                end
+                if TemporalCellGet(TemporalTypedMediumEvent(@events, @count - 1), 4) != @count
+                    return 0
+                end
+            else
+                if TemporalCellGet(@control, 0) != 0
+                    return 0
+                end
+            end
         end
-        // Every admitted transport must be able to hold the entire shared
-        // budget. Otherwise a private physical shortage would add a
-        // backend-specific semantic trap before the shared quota is full.
-        if @messageBudget != 0
-            if @messageBudget > 1_000_000 || (@relationCount != 0 && @messageBudget > @queueCapacity)
+        if @resumed == 0
+            if TemporalCellGet(@dynamic, 3) != 0 || TemporalCellGet(@dynamic, 6) != 0 || TemporalCellGet(@dynamic, 7) != 0
                 return 0
             end
-            if @pipes != 0 && @messageBudget > TemporalCellGet(@pipes, 4)
+            if @pipes != 0 && TemporalCellGet(@pipes, 5) != 0
                 return 0
             end
-        end
-        while @i < TemporalCellGet(@table, 3)
-            frame = TemporalTypedMediumLocation(@table, @i + 1)
-            if TemporalCellGet(@frame, 0) != @i + 1 || TemporalCellGet(@frame, 4) != 0 || TemporalCellGet(@frame, 5) != 0
-                return 0
+            // Every admitted transport must be able to hold the entire shared
+            // budget. Otherwise a private physical shortage would add a
+            // backend-specific semantic trap before the shared quota is full.
+            if @messageBudget != 0
+                if @messageBudget > 1_000_000 || (@relationCount != 0 && @messageBudget > @queueCapacity)
+                    return 0
+                end
+                if @pipes != 0 && @messageBudget > TemporalCellGet(@pipes, 4)
+                    return 0
+                end
             end
-            ++i
-        end
-        i = 0
-        while @i < @contexts
-            context = @i + 1
-            frames = TemporalTypedMediumContextStorage(@run, @context, 0)
-            arena = TemporalTypedMediumContextStorage(@run, @context, 1)
-            ledger = TemporalTypedMediumContextStorage(@run, @context, 2)
-            if @frames == 0 || @arena == 0 || @ledger == 0 || TemporalCellGet(@frames, 3) != 1 || TemporalCellGet(@frames, 4) != 1 || TemporalCellGet(@arena, 3) != 0 || TemporalCellGet(@ledger, 3) != 0
-                return 0
-            end
-            frame = TemporalTypedActivationTop(@frames)
-            if TemporalCellGet(@frame, 0) != 1 || TemporalCellGet(@frame, 1) != TemporalCellGet(TemporalTypedProcessRow(@topology, @i), 2) || TemporalCellGet(@frame, 2) != 0 || TemporalCellGet(@frame, 3) != 0
-                return 0
-            end
-            ++i
-        end
-        if !TemporalTypedPipeInit(@queue, @queueExtent, @contexts, @queueCapacity, TemporalCellGet(@receipt, 11), @relationCount, @relationCount * 3)
-            return 0
-        end
-        i = 0
-        while @i < @contexts
-            state = TemporalTypedMediumState(@states, @i)
-            j = 0
-            while @j < 11
-                call TemporalCellSet(@state, @j, 0)
-                ++j
-            end
-            call TemporalCellSet(@state, 0, 1)
-            call TemporalCellSet(@state, 1, @fuel)
-            call TemporalTypedMediumWrite(@events, @count, 0, @i + 1, @state, 8, 1, TemporalCellGet(TemporalTypedProcessRow(@topology, @i), 2), 4294967295, 1, 0, 0, 0)
-            if !TemporalTypedMediumReplayMatch(@events, @expected, @expectedCount, @count)
-                failed = 1
-                break
-            end
-            ++count
-            ++i
-        end
-        live = @contexts
-        while @live != 0 && @failed == 0
-            ++round
-            if !TemporalTypedMediumFrontier(@states, @contexts, @queue, @pipes)
-                failed = 1
-                break
+            while @i < TemporalCellGet(@table, 3)
+                frame = TemporalTypedMediumLocation(@table, @i + 1)
+                if TemporalCellGet(@frame, 0) != @i + 1 || TemporalCellGet(@frame, 4) != 0 || TemporalCellGet(@frame, 5) != 0
+                    return 0
+                end
+                ++i
             end
             i = 0
+            while @i < @contexts
+                context = @i + 1
+                frames = TemporalTypedMediumContextStorage(@run, @context, 0)
+                arena = TemporalTypedMediumContextStorage(@run, @context, 1)
+                ledger = TemporalTypedMediumContextStorage(@run, @context, 2)
+                if @frames == 0 || @arena == 0 || @ledger == 0 || TemporalCellGet(@frames, 3) != 1 || TemporalCellGet(@frames, 4) != 1 || TemporalCellGet(@arena, 3) != 0 || TemporalCellGet(@ledger, 3) != 0
+                    return 0
+                end
+                frame = TemporalTypedActivationTop(@frames)
+                if TemporalCellGet(@frame, 0) != 1 || TemporalCellGet(@frame, 1) != TemporalCellGet(TemporalTypedProcessRow(@topology, @i), 2) || TemporalCellGet(@frame, 2) != 0 || TemporalCellGet(@frame, 3) != 0
+                    return 0
+                end
+                ++i
+            end
+            if !TemporalTypedPipeInit(@queue, @queueExtent, @contexts, @queueCapacity, TemporalCellGet(@receipt, 11), @relationCount, @relationCount * 3)
+                return 0
+            end
+            i = 0
+            while @i < @contexts
+                state = TemporalTypedMediumState(@states, @i)
+                j = 0
+                while @j < 11
+                    call TemporalCellSet(@state, @j, 0)
+                    ++j
+                end
+                call TemporalCellSet(@state, 0, 1)
+                call TemporalCellSet(@state, 1, @fuel)
+                call TemporalTypedMediumWrite(@events, @count, 0, @i + 1, @state, 8, 1, TemporalCellGet(TemporalTypedProcessRow(@topology, @i), 2), 4294967295, 1, 0, 0, 0)
+                if !TemporalTypedMediumReplayMatch(@events, @expected, @expectedCount, @count)
+                    failed = 1
+                    break
+                end
+                ++count
+                ++i
+            end
+            live = @contexts
+            if @control != 0
+                call TemporalCellSet(@control, 5, @run)
+                call TemporalCellSet(@control, 6, @states)
+                call TemporalCellSet(@control, 7, @queue)
+                call TemporalCellSet(@control, 8, @effect)
+                call TemporalCellSet(@control, 9, @fuel)
+                call TemporalCellSet(@control, 10, @stateExtent)
+                call TemporalCellSet(@control, 11, @queueExtent)
+                call TemporalCellSet(@control, 12, @queueCapacity)
+                call TemporalCellSet(@control, 13, @effectExtent)
+                call TemporalCellSet(@control, 14, @receipt)
+                call TemporalCellSet(@control, 15, @contexts)
+            end
+        end
+        while @live != 0 && @failed == 0
+            if @resumed == 0
+                if @round == 0xFFFF_FFFF_FFFF_FFFF
+                    failed = 1
+                    break
+                end
+                ++round
+                if !TemporalTypedMediumFrontier(@states, @contexts, @queue, @pipes)
+                    failed = 1
+                    break
+                end
+                i = 0
+            else
+                resumed = 0
+            end
             while @i < @contexts
                 context = @i + 1
                 state = TemporalTypedMediumState(@states, @i)
@@ -346,6 +434,9 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 if @disposition == 0
                     ++i
                     continue
+                end
+                if @control != 0 && (@count >= @eventExtent / 39 || @turns >= @turnBudget)
+                    return TemporalTypedMediumSuspend(@control, @count, @round, @live, @i)
                 end
                 if @count >= @eventExtent / 39 || TemporalCellGet(@state, 3) == 0xFFFF_FFFF_FFFF_FFFF
                     failed = 1
@@ -535,6 +626,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     break
                 end
                 ++count
+                ++turns
                 ++i
             end
         end
@@ -553,12 +645,23 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             end
             call TemporalCellSet(@run, 0, 0)
             call TemporalCellSet(@receipt, 0, 0)
+            if @control != 0
+                call TemporalCellSet(@control, 0, 3)
+            end
             return 0
         end
         // Finished state is inspectable by the trusted host only.
         // It cannot be used to dispatch or prepare another run.
         call TemporalCellSet(@receipt, 0, 5)
         call TemporalCellSet(@run, 0, 2)
+        if @control != 0
+            call TemporalCellSet(@control, 1, @count)
+            call TemporalCellSet(@control, 2, @round)
+            call TemporalCellSet(@control, 3, 0)
+            call TemporalCellSet(@control, 4, 0)
+            call TemporalCellSet(@control, 0, 2)
+            return 2
+        end
         return @count
     }
 }
