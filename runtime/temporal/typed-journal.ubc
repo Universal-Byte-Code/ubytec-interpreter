@@ -1,0 +1,109 @@
+module (name:"temporal_typed_journal",version:"0.1",author:"Ubytec")
+{
+    // Private lossless row codec v0. One 64-bit presence mask followed by
+    // nonzero cells in ascending field order. Width is supplied by the
+    // admitted journal schema, not by the untrusted record. No field or
+    // event is discarded; zero is exactly reconstructed.
+    func TemporalTypedJournalWidth(t_uint64 width) -> t_uint64 => @width == 10 || @width == 12 || @width == 17 || @width == 39
+
+    // Bounded disjoint accessed ranges. Counts are at most 40 cells.
+    func TemporalTypedJournalDisjoint(t_uint64 first,t_uint64 firstCells,t_uint64 second,t_uint64 secondCells) -> t_uint64
+    {
+        if @first == 0 || @second == 0
+            return 0
+        end
+        if @first >= @second
+            return @first - @second >= @secondCells * 8
+        end
+        return @second - @first >= @firstCells * 8
+    }
+
+    // Exact packed extent, independent of the destination buffer.
+    func TemporalTypedJournalPackedCells(t_uint64 row,t_uint64 width) -> t_uint64
+    {
+        if @row == 0 || !TemporalTypedJournalWidth(@width)
+            return 0
+        end
+        t_uint64 i 0
+        t_uint64 needed 1
+        while @i < @width
+            if TemporalCellGet(@row, @i) != 0
+                ++needed
+            end
+            ++i
+        end
+        return @needed
+    }
+
+    // On failure neither source nor destination is changed. The trusted
+    // caller supplies immutable row contents and private valid buffers.
+    func TemporalTypedJournalPack(t_uint64 row,t_uint64 width,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedJournalPackedCells(@row, @width)
+        if @needed == 0 || @needed > @extent || !TemporalTypedJournalDisjoint(@row, @width, @output, @needed)
+            return 0
+        end
+        t_uint64 mask 0
+        t_uint64 bit 1
+        t_uint64 i 0
+        t_uint64 position 1
+        t_uint64 value 0
+        while @i < @width
+            value = TemporalCellGet(@row, @i)
+            if @value != 0
+                mask = @mask | @bit
+                call TemporalCellSet(@output, @position, @value)
+                ++position
+            end
+            bit = @bit * 2
+            ++i
+        end
+        call TemporalCellSet(@output, 0, @mask)
+        return @needed
+    }
+
+    // Validate the entire record before publishing any decoded cell.
+    // Reject noncanonical explicit zeroes, bits outside the row schema,
+    // truncation and trailing cells. Return the number of decoded cells.
+    func TemporalTypedJournalUnpack(t_uint64 input,t_uint64 extent,t_uint64 row,t_uint64 width) -> t_uint64
+    {
+        if @input == 0 || !TemporalTypedJournalWidth(@width) || @extent == 0 || @extent > @width + 1
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@input, @extent, @row, @width)
+            return 0
+        end
+        t_uint64 mask = TemporalCellGet(@input, 0)
+        t_uint64 bit 1
+        t_uint64 i 0
+        t_uint64 position 1
+        while @i < @width
+            if (@mask & @bit) != 0
+                if @position >= @extent || TemporalCellGet(@input, @position) == 0
+                    return 0
+                end
+                ++position
+            end
+            bit = @bit * 2
+            ++i
+        end
+        if @mask >= @bit || @position != @extent
+            return 0
+        end
+        bit = 1
+        i = 0
+        position = 1
+        t_uint64 value 0
+        while @i < @width
+            value = 0
+            if (@mask & @bit) != 0
+                value = TemporalCellGet(@input, @position)
+                ++position
+            end
+            call TemporalCellSet(@row, @i, @value)
+            bit = @bit * 2
+            ++i
+        end
+        return @width
+    }
+}

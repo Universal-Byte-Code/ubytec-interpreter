@@ -4811,6 +4811,87 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Theory]
+    [InlineData(10)]
+    [InlineData(12)]
+    [InlineData(17)]
+    [InlineData(39)]
+    public void NativeJournalSparseCodecPreservesEveryCellAndRejectsMalformedRecords(int width)
+    {
+        var runtime = NativeRuntime.Value;
+        nint row = Marshal.AllocHGlobal(40 * 8), packed = Marshal.AllocHGlobal(41 * 8),
+            decoded = Marshal.AllocHGlobal(40 * 8);
+        try
+        {
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Pack(int extent, nint output) => Invoke("TemporalTypedJournalPack", Address(row),
+                width.ToString(), Address(output), extent.ToString());
+            long Unpack(int extent, nint output) => Invoke("TemporalTypedJournalUnpack", Address(packed),
+                extent.ToString(), Address(output), width.ToString());
+            long[] sparse = Enumerable.Range(0, width).Select(i => i % 4 == 0 ? (long)(i + 1) : 0L).ToArray();
+            sparse[^1] = -1; // all 64 bits survive, including sign bit
+            long[][] vectors = [new long[width], sparse,
+                Enumerable.Range(0, width).Select(i => long.MinValue + i).ToArray()];
+            foreach (long[] values in vectors)
+            {
+                Marshal.Copy(values, 0, row, width);
+                long mask = 0;
+                var expected = new List<long> { 0 };
+                for (int i = 0; i < width; i++)
+                    if (values[i] != 0)
+                    {
+                        mask |= 1L << i;
+                        expected.Add(values[i]);
+                    }
+                expected[0] = mask;
+                int cells = expected.Count;
+                Marshal.WriteInt64(packed, 0, 123456);
+                Assert.Equal(0L, Pack(cells - 1, packed));
+                Assert.Equal(123456L, Marshal.ReadInt64(packed));
+                Assert.Equal(0L, Pack(41, row + 8));
+                Marshal.WriteInt64(packed, cells * 8, 123456);
+                Assert.Equal((long)cells, Invoke("TemporalTypedJournalPackedCells", Address(row), width.ToString()));
+                Assert.Equal((long)cells, Pack(cells, packed));
+                var actual = new long[cells];
+                Marshal.Copy(packed, actual, 0, cells);
+                Assert.Equal(expected.ToArray(), actual);
+                Assert.Equal(123456L, Marshal.ReadInt64(packed, cells * 8));
+                Marshal.WriteInt64(decoded, width * 8, 123456);
+                Assert.Equal((long)width, Unpack(cells, decoded));
+                var restored = new long[width];
+                Marshal.Copy(decoded, restored, 0, width);
+                Assert.Equal(values, restored);
+                Assert.Equal(123456L, Marshal.ReadInt64(decoded, width * 8));
+
+                void Reject(int extent)
+                {
+                    Marshal.Copy(Enumerable.Repeat(123456L, width).ToArray(), 0, decoded, width);
+                    Assert.Equal(0L, Unpack(extent, decoded));
+                    Marshal.Copy(decoded, restored, 0, width);
+                    Assert.All(restored, value => Assert.Equal(123456L, value));
+                }
+                Reject(cells - 1);
+                Reject(cells + 1);
+                Marshal.WriteInt64(packed, mask | (1L << width));
+                Reject(cells);
+                Marshal.WriteInt64(packed, mask);
+                if (cells > 1)
+                {
+                    Marshal.WriteInt64(packed, 8, 0);
+                    Reject(cells);
+                    Marshal.WriteInt64(packed, 8, expected[1]);
+                }
+                Assert.Equal(0L, Unpack(cells, packed + 8));
+            }
+        }
+        finally { Marshal.FreeHGlobal(row); Marshal.FreeHGlobal(packed); Marshal.FreeHGlobal(decoded); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

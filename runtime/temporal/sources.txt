@@ -46,3 +46,4 @@ typed-interned-calls.ubc
 typed-interned-dispatch.ubc
 typed-interned-effects.ubc
 typed-medium-scheduler.ubc
+typed-journal.ubc
