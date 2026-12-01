@@ -43,6 +43,35 @@ internal sealed class FileJournalHeadStore : IDisposable
         key = authenticationKey.ToArray();
     }
 
+    internal int RowWidth => width;
+
+    // Resolve only under the exact authenticated head, using the same
+    // backing store as publication. This does not grant decryption rights.
+    internal JournalRangeReference? FindRange(JournalHeadCheckpoint expected, ulong ordinal)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var current = RequireCheckpoint(expected.Generation, expected.Digest);
+            return index.Find(current.Root, ordinal);
+        }
+    }
+
+    internal JournalStorageBlock ReadBlock(JournalStorageReference expected)
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var block = blocks.Read(expected);
+            if (block.Reference.Kind != expected.Kind || block.Bytes.Length != expected.Length ||
+                !CryptographicOperations.FixedTimeEquals(SHA256.HashData(block.Bytes),
+                    Convert.FromHexString(expected.Digest)))
+                throw new CryptographicException("Journal payload identity mismatch.");
+            return block;
+        }
+    }
+
     private string PathFor(ulong generation) =>
         Path.Combine(directory, generation.ToString("X16", System.Globalization.CultureInfo.InvariantCulture) + ".head");
 

@@ -632,6 +632,95 @@ public class PortableConfidentialProtectionTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PublicJournalWriterRotatesAndRetriesWithoutConsumingTheIncomingOrdinal(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-writer-journal-").FullName;
+        try
+        {
+            string headPath = Path.Combine(directory, "heads"), blockPath = Path.Combine(directory, "blocks");
+            string staging = Path.Combine(directory, "staging");
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            var backing = new CountingJournalStore(new FileJournalBlockStore(blockPath, access));
+            var cache = new CachedJournalBlockStore(backing, 0);
+            var barrier = new RecordingJournalBarrier();
+            Guid journal = Guid.NewGuid();
+            byte[] key = RandomNumberGenerator.GetBytes(32);
+            using var heads = new FileJournalHeadStore(headPath, cache, journal, 39, key, barrier);
+            var initial = heads.Create();
+            using var writer = new PublicJournalWriter(heads, initial, staging, access, 59);
+            ulong[] Vector(ulong ordinal)
+            {
+                ulong[] row = new ulong[39];
+                row[4] = ordinal;
+                row[38] = ordinal ^ ulong.MaxValue;
+                return row;
+            }
+            ulong[] restored = new ulong[39];
+            for (ulong i = 1; i <= 17; i++) writer.Append(Vector(i));
+            Assert.Equal(17UL, writer.LastAccepted);
+            Assert.Equal(0UL, writer.Published.LastOrdinal);
+            Assert.True(writer.TryRead(16, restored));
+            Assert.Equal(Vector(16), restored);
+            Assert.Throws<InvalidOperationException>(() => writer.Dispose());
+            backing.FailWrite = true;
+            Assert.Throws<IOException>(() => writer.Append(Vector(18)));
+            backing.FailWrite = false;
+            Assert.Equal(17UL, writer.LastAccepted);
+            Assert.Equal(initial.Digest, writer.Published.Digest);
+            Assert.False(writer.TryRead(18, restored));
+            Assert.True(writer.TryRead(1, restored));
+            Assert.Equal(Vector(1), restored);
+
+            // Publication happens but final persistence confirmation fails.
+            barrier.FailAt = headPath;
+            Assert.Throws<IOException>(() => writer.Append(Vector(18)));
+            // ReadNext in strict mode may fail at the pre-publication
+            // recovery barrier too; after restoring it the exact retry wins.
+            Assert.Equal(17UL, writer.LastAccepted);
+            barrier.FailAt = null;
+            writer.Append(Vector(18));
+            Assert.Equal(17UL, writer.Published.LastOrdinal);
+            Assert.Equal(18UL, writer.LastAccepted);
+
+            for (ulong i = 19; i <= 34; i++) writer.Append(Vector(i));
+            // Fail only after the next head has actually been renamed.
+            string nextPath = Path.Combine(headPath, "0000000000000002.head");
+            barrier.Observe = path =>
+            {
+                if (path == headPath && File.Exists(nextPath))
+                    throw new IOException("Injected post-rename failure.");
+            };
+            var uncertain = Assert.Throws<JournalPublicationUncertainException>(() => writer.Append(Vector(35)));
+            Assert.Equal(34UL, writer.LastAccepted);
+            Assert.Equal(17UL, writer.Published.LastOrdinal);
+            barrier.Observe = null;
+            writer.Append(Vector(35));
+            Assert.Equal(uncertain.Checkpoint.Digest, writer.Published.Digest);
+            Assert.Equal(35UL, writer.LastAccepted);
+            Assert.Throws<InvalidDataException>(() => writer.Append(Vector(35)));
+            var final = writer.Flush();
+            Assert.Equal(3UL, final.Generation);
+            Assert.Equal(35UL, final.LastOrdinal);
+            Assert.Equal(final.Digest, writer.Flush().Digest);
+            Assert.Equal(0, cache.ResidentCount);
+
+            using var reopened = new FileJournalHeadStore(headPath,
+                new FileJournalBlockStore(blockPath, mapped ? JournalStorageAccess.Buffered : JournalStorageAccess.Mapped),
+                journal, 39, key);
+            using var reader = new PublicJournalWriter(reopened, final, staging, access, 59);
+            for (ulong i = 35; i > 0; i--)
+            {
+                Assert.True(reader.TryRead(i, restored));
+                Assert.Equal(Vector(i), restored);
+            }
+            Assert.False(reader.TryRead(36, restored));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {

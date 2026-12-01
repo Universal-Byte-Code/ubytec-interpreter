@@ -101,6 +101,28 @@ internal sealed unsafe class PublicJournalSegment : IDisposable
         return true;
     }
 
+    // Read the single-owner staging state without sealing or copying it.
+    // All cells were created by TryAppend, not supplied by an untrusted file.
+    internal bool TryRead(ulong ordinal, Span<ulong> destination)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (destination.Length != width)
+            throw new ArgumentException("Wrong destination row width.", nameof(destination));
+        if (ordinal < first || ordinal - first >= (ulong)count) return false;
+        int local = (int)(ordinal - first);
+        int start = local / 16 * 16;
+        int position = checked((int)Get(extent - local / 16 - 1));
+        for (int i = start; i < local; i++)
+            position += 1 + BitOperations.PopCount(Get(position));
+        ulong mask = Get(position++);
+        for (int i = 0; i < width; i++)
+            destination[i] = (mask & (1UL << i)) != 0 ? Get(position++) : 0;
+        return true;
+    }
+
+    private ulong Get(int cell) =>
+        BinaryPrimitives.ReadUInt64LittleEndian(Bytes.Slice(cell * 8, 8));
+
     internal JournalStorageBlock Seal()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
