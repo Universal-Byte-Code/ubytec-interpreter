@@ -5487,6 +5487,27 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Null(source.ReadNext(last));
             Assert.Throws<InvalidOperationException>(() =>
                 new ConfidentialMediumVectorArchive(source, last, reopened, pin, access, Invoke, 8).Extend(2, sender));
+
+            // Event three depends on both the latest record and an older
+            // record within the uncommitted guarded UVS0 prefix.
+            row[2] = 3; row[3] = 3; row[4] = 3; row[13] = 2; row[21] = 1;
+            projection = row.ToArray();
+            projection[5] = 0;
+            writer.AppendSecret(projection, row, new ConfidentialJournalRoute(domain, policy, sender, memory, 1));
+            var third = writer.Flush();
+            using var streamedHeads = ConfidentialMediumVectorArchive.OpenBound(
+                Path.Combine(directory, "streamed"), blocks, source, Guid.NewGuid(),
+                genesis.Digest, domain, policy, 8, master, recordsPerSegment: 4);
+            var streamed = new ConfidentialMediumVectorArchive(source, third, streamedHeads,
+                streamedHeads.Create(), access, Invoke, 8, recordsPerSegment: 4);
+            var streamedPin = streamed.Extend(3, sender);
+            Assert.Equal(1UL, streamedPin.Generation);
+            Assert.Equal(3UL, streamedPin.LastOrdinal);
+            using var streamedVector = streamed.Read(3);
+            Assert.Equal(1, streamedVector.Count);
+            Assert.Equal(1UL, streamedVector.Cells[0]);
+            Assert.Equal(3UL, streamedVector.Cells[1]);
+            Assert.Equal(range.Block.Length, streamedHeads.FindRange(streamedPin, 3)!.Block.Length);
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

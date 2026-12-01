@@ -33,54 +33,93 @@ internal static unsafe class ConfidentialVectorSegment
         return hash.GetHashAndReset();
     }
 
-    internal static JournalStorageBlock Seal(NativeMediumJournalSession.InvokeEntry invoke,
-        Guid session, Guid archive, Guid domain, ulong first,
-        IReadOnlyList<ConfidentialVectorLanes> values, int lanes, int records,
-        ReadOnlySpan<byte> sourceOrder, ConfidentialProtectionContext policy,
-        IConfidentialKemEncapsulator encapsulator, ConfidentialPlaintextMemory memory)
+    // The provider transfers one newly derived lease at a time. Its
+    // pending resolver is a synchronous trusted borrow, never persisted.
+    // Reconstruct older dependencies from the guarded encoded prefix
+    // rather than retaining one guarded allocation per event.
+    internal static JournalStorageBlock SealStreaming(NativeMediumJournalSession.InvokeEntry invoke,
+        Guid session, Guid archive, Guid domain, ulong first, int count,
+        Func<ulong, Func<ulong, ConfidentialVectorLanes>, ConfidentialVectorLanes> derive,
+        int lanes, int records, ReadOnlySpan<byte> sourceOrder,
+        ConfidentialProtectionContext policy, IConfidentialKemEncapsulator encapsulator,
+        ConfidentialPlaintextMemory memory)
     {
-        if (session == archive || values.Count == 0 || values.Count > records ||
-            first == 0 || (ulong)(values.Count - 1) > ulong.MaxValue - first ||
+        ArgumentNullException.ThrowIfNull(derive);
+        if (session == archive || count <= 0 || count > records ||
+            first == 0 || (ulong)(count - 1) > ulong.MaxValue - first ||
             memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
             throw new InvalidDataException("Invalid confidential segment admission.");
         int blockBytes = BlockBytes(lanes, records);
         using var staging = new ConfidentialPlaintextBuffer(blockBytes - ConfidentialJournalProtection.LengthBytes, memory);
         using var work = new ConfidentialPlaintextBuffer(ConfidentialVectorBlock.BlockBytes(lanes), memory);
+        using var previous = new ConfidentialPlaintextBuffer(checked(lanes * 16), memory);
         Span<byte> identity = stackalloc byte[16];
         session.TryWriteBytes(identity);
-        int used;
+        ulong offset, header;
+        int writtenCount = 0, priorCount = 0;
+        bool resolving = false;
         fixed (byte* id = identity)
         fixed (byte* bytes = staging.Span)
-        fixed (byte* scratch = work.Span)
+            header = offset = invoke("TemporalTypedVectorSegmentHeaderWrite",
+                [Address(id), first, (ulong)count, Address(bytes), (ulong)staging.Span.Length]);
+        if (offset < 22 || offset > 40 || offset > (ulong)staging.Span.Length)
+            throw new InvalidDataException("Protected segment header failed.");
+
+        ConfidentialVectorLanes ReadPending(ulong ordinal)
         {
-            ulong length = (ulong)staging.Span.Length;
-            ulong offset = invoke("TemporalTypedVectorSegmentHeaderWrite",
-                [Address(id), first, (ulong)values.Count, Address(bytes), length]);
-            if (offset < 22 || offset > 40 || offset > length)
-                throw new InvalidDataException("Protected segment header failed.");
-            ConfidentialVectorLanes? previous = null;
-            foreach (var value in values)
+            if (!resolving || ordinal < first || ordinal - first >= (ulong)writtenCount)
+                throw new InvalidDataException("Protected dependency is not in the written prefix.");
+            ulong index = ordinal - first;
+            if (index != (ulong)writtenCount - 1)
+                // The owned staging header declares the final count. Only
+                // the already-written records form the admitted prefix;
+                // use their exact count and extent, not the future header.
+                return DecodeRecords(invoke, staging.ReadOnlySpan[..checked((int)offset)],
+                    header, session, (ulong)writtenCount, index, lanes, memory);
+            var result = new ConfidentialVectorLanes(session, lanes, memory);
+            try
+            {
+                System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>(previous.ReadOnlySpan)
+                    .CopyTo(result.WritableCells);
+                result.Seal(priorCount);
+                return result;
+            }
+            catch { result.Dispose(); throw; }
+        }
+
+        for (int i = 0; i < count; i++)
+        {
+            ConfidentialVectorLanes value;
+            resolving = true;
+            try { value = derive(first + (ulong)i, ReadPending); }
+            finally { resolving = false; }
+            using (value)
             {
                 if (value.Session != session || value.Capacity != lanes || value.Memory != memory)
                     throw new InvalidDataException("Mixed protected segment policy.");
-                fixed (ulong* prior = previous is null ? ReadOnlySpan<ulong>.Empty : previous.Cells)
+                fixed (byte* id = identity)
+                fixed (byte* bytes = staging.Span)
+                fixed (byte* scratch = work.Span)
+                fixed (byte* prior = previous.ReadOnlySpan)
                 fixed (ulong* current = value.Cells)
                 {
+                    ulong length = (ulong)staging.Span.Length;
                     ulong written = invoke("TemporalTypedVectorSegmentRecordWrite",
-                        [Address(prior), previous is null ? 0 : (ulong)lanes * 2, (ulong)(previous?.Count ?? 0),
+                        [i == 0 ? 0 : Address(prior), i == 0 ? 0 : (ulong)lanes * 2, (ulong)priorCount,
                          Address(current), (ulong)lanes * 2, (ulong)value.Count, Address(id),
                          Address(bytes + checked((int)offset)), length - offset, Address(scratch), (ulong)work.Span.Length]);
                     if (written == 0 || written > length - offset)
                         throw new InvalidDataException("Protected segment record failed.");
                     offset += written;
                 }
-                previous = value;
+                value.Cells.CopyTo(System.Runtime.InteropServices.MemoryMarshal.Cast<byte, ulong>(previous.Span));
+                priorCount = value.Count;
+                writtenCount++;
             }
-            used = checked((int)offset);
         }
         staging.SealReadOnly();
-        return JournalStorageBlock.SealSecret(staging.ReadOnlySpan[..used], archive, domain,
-            first, (ulong)values.Count, MediumJournalVectorArchive.ArchiveWidth, blockBytes,
+        return JournalStorageBlock.SealSecret(staging.ReadOnlySpan[..checked((int)offset)], archive, domain,
+            first, (ulong)count, MediumJournalVectorArchive.ArchiveWidth, blockBytes,
             Bind(session, sourceOrder), policy, encapsulator, memory);
     }
 
@@ -106,6 +145,24 @@ internal static unsafe class ConfidentialVectorSegment
             Convert.FromHexString(expected.Digest), archive, domain, first, count,
             MediumJournalVectorArchive.ArchiveWidth, blockBytes, Bind(session, sourceOrder),
             access.Policy, access.Device, access.Authority, access.AuthorizeOpen, memory);
+        Span<byte> identity = stackalloc byte[16];
+        session.TryWriteBytes(identity);
+        ulong offset;
+        fixed (byte* id = identity)
+        fixed (byte* bytes = opened.Payload)
+            offset = invoke("TemporalTypedVectorSegmentHeaderRead",
+                [Address(bytes), (ulong)opened.Payload.Length, Address(id), first, count]);
+        if (offset < 22 || offset > (ulong)opened.Payload.Length)
+            throw new InvalidDataException("Invalid protected segment header.");
+        return DecodeRecords(invoke, opened.Payload, offset, session, count, requested - first, lanes, memory);
+    }
+
+    private static ConfidentialVectorLanes DecodeRecords(NativeMediumJournalSession.InvokeEntry invoke,
+        ReadOnlySpan<byte> payload, ulong offset, Guid session, ulong count, ulong requestedIndex,
+        int lanes, ConfidentialPlaintextMemory memory)
+    {
+        if (count == 0 || requestedIndex >= count || offset < 22 || offset > (ulong)payload.Length)
+            throw new InvalidDataException("Invalid protected record extent.");
         using var a = new ConfidentialPlaintextBuffer(checked(lanes * 16), memory);
         using var b = new ConfidentialPlaintextBuffer(checked(lanes * 16), memory);
         using var work = new ConfidentialPlaintextBuffer(ConfidentialVectorBlock.BlockBytes(lanes), memory);
@@ -116,15 +173,12 @@ internal static unsafe class ConfidentialVectorSegment
             session.TryWriteBytes(identity);
             int found = 0;
             fixed (byte* id = identity)
-            fixed (byte* bytes = opened.Payload)
+            fixed (byte* bytes = payload)
             fixed (byte* scratch = work.Span)
             fixed (byte* firstBuffer = a.Span)
             fixed (byte* secondBuffer = b.Span)
             {
-                ulong length = (ulong)opened.Payload.Length;
-                ulong offset = invoke("TemporalTypedVectorSegmentHeaderRead", [Address(bytes), length, Address(id), first, count]);
-                if (offset < 22 || offset > length)
-                    throw new InvalidDataException("Invalid protected segment header.");
+                ulong length = (ulong)payload.Length;
                 byte* prior = firstBuffer;
                 byte* candidate = secondBuffer;
                 ulong priorCount = 0;
@@ -140,7 +194,7 @@ internal static unsafe class ConfidentialVectorSegment
                     if (decoded <= 1 || decoded - 1 > (ulong)lanes)
                         throw new InvalidDataException("Invalid protected segment record.");
                     priorCount = decoded - 1;
-                    if (first + i == requested)
+                    if (i == requestedIndex)
                     {
                         found = checked((int)priorCount);
                         new ReadOnlySpan<ulong>(candidate, found * 2).CopyTo(result.WritableCells);

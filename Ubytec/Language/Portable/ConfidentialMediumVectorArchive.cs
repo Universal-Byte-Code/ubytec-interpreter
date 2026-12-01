@@ -188,7 +188,7 @@ internal sealed class ConfidentialMediumVectorArchive
     }
 
     private ConfidentialVectorLanes Derive(ulong ordinal, JournalRangeReference sourceRange,
-        ulong first, IReadOnlyList<ConfidentialVectorLanes> pending)
+        Func<ulong, ConfidentialVectorLanes> resolve)
     {
         Authorize(ordinal);
         using var owner = new ConfidentialPlaintextBuffer(Width * 8, access.Memory);
@@ -205,7 +205,7 @@ internal sealed class ConfidentialMediumVectorArchive
                 if (edge != 0)
                 {
                     Authorize(edge);
-                    parents[i] = edge >= first ? pending[checked((int)(edge - first))] : ReadCore(edge);
+                    parents[i] = resolve(edge);
                 }
             }
             return ConfidentialMediumVectorProjector.Project(invoke, source.JournalId,
@@ -217,7 +217,7 @@ internal sealed class ConfidentialMediumVectorArchive
             List<Exception>? failures = null;
             foreach (var parent in parents)
             {
-                try { if (parent is not null && !pending.Contains(parent)) parent.Dispose(); }
+                try { parent?.Dispose(); }
                 catch (Exception ex) { (failures ??= new()).Add(ex); }
             }
             if (failures is not null) throw new AggregateException("Protected vector retirement failed.", failures);
@@ -243,33 +243,23 @@ internal sealed class ConfidentialMediumVectorArchive
             {
                 ulong ordinal = Checkpoint.LastOrdinal + 1;
                 int count = (int)Math.Min((ulong)segmentRecords, through - ordinal + 1);
-                var pending = new List<ConfidentialVectorLanes>(count);
                 JournalStorageBlock block;
-                try
+                // Public frontier and policy alone choose group boundaries.
+                for (int i = 0; i < count; i++) Authorize(ordinal + (ulong)i);
+                if (segmentRecords == 1)
                 {
-                    // Public frontier and policy alone choose group boundaries.
-                    for (int i = 0; i < count; i++) Authorize(ordinal + (ulong)i);
-                    for (int i = 0; i < count; i++)
-                    {
-                        ulong current = ordinal + (ulong)i;
-                        pending.Add(Derive(current, SourceRange(current), ordinal, pending));
-                    }
-                    block = segmentRecords == 1
-                        ? ConfidentialVectorBlock.Seal(invoke, pending[0], archive.JournalId, access.Domain,
-                            ordinal, Order(SourceRange(ordinal)), access.Policy, encapsulator)
-                        : ConfidentialVectorSegment.Seal(invoke, source.JournalId, archive.JournalId,
-                            access.Domain, ordinal, pending, capacity, segmentRecords,
-                            SegmentOrder(ordinal, (ulong)count), access.Policy, encapsulator, access.Memory);
+                    using var vector = Derive(ordinal, SourceRange(ordinal), ReadCore);
+                    block = ConfidentialVectorBlock.Seal(invoke, vector, archive.JournalId, access.Domain,
+                        ordinal, Order(SourceRange(ordinal)), access.Policy, encapsulator);
                 }
-                finally
+                else
                 {
-                    List<Exception>? failures = null;
-                    foreach (var vector in pending)
-                    {
-                        try { vector.Dispose(); }
-                        catch (Exception ex) { (failures ??= new()).Add(ex); }
-                    }
-                    if (failures is not null) throw new AggregateException("Protected segment retirement failed.", failures);
+                    block = ConfidentialVectorSegment.SealStreaming(invoke, source.JournalId, archive.JournalId,
+                        access.Domain, ordinal, count,
+                        (current, readPending) => Derive(current, SourceRange(current),
+                            edge => edge >= ordinal ? readPending(edge) : ReadCore(edge)),
+                        capacity, segmentRecords, SegmentOrder(ordinal, (ulong)count),
+                        access.Policy, encapsulator, access.Memory);
                 }
                 Checkpoint = archive.Append(Checkpoint, ordinal, (ulong)count, block);
             }
