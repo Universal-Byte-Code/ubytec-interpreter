@@ -3382,7 +3382,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.WriteInt32(input, create + 3, 0);
             Assert.Equal(0L, Read()); // creation expects a common designation descriptor
             Marshal.WriteInt32(input, create + 3, original);
-            Marshal.WriteByte(input, cas + 2, 4); // write in place of CAS: wrong resulting stack
+            Marshal.WriteByte(input, cas + 2, 3); // read in place of CAS: excess stack operands
             Assert.Equal(0L, Verify());
             Marshal.WriteByte(input, cas + 2, 6);
             Assert.Equal(1L, Verify());
