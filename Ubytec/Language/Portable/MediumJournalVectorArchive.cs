@@ -152,11 +152,10 @@ internal sealed class MediumJournalVectorArchive
         {
             ulong first = Checkpoint.LastOrdinal + 1;
             var pending = new List<PortableVectorClock>();
-            byte[]? accepted = null;
+            var writer = new PortableVectorClock.Segment.Writer(source.JournalId, first, byteBudget - HeaderBytes);
             ulong ordinal = first;
-            // Keep at most one configured batch of vectors. Re-encoding
-            // each candidate is deliberately a simple reference path;
-            // a native streaming writer can replace this quadratic work.
+            // Keep only this chunk's vectors for intra-chunk dependency
+            // resolution. Each accepted record is encoded exactly once.
             while (pending.Count < recordsPerChunk)
             {
                 if (sourceRange is null || ordinal > sourceRange.Last)
@@ -172,20 +171,19 @@ internal sealed class MediumJournalVectorArchive
                 }
                 if (!sourceReader!.TryRead(ordinal, row))
                     throw new InvalidDataException("Missing source event row.");
-                pending.Add(Project(row, ordinal, first, pending));
-                byte[] candidate = PortableVectorClock.Segment.Encode(source.JournalId, first, pending);
-                if (candidate.Length > byteBudget - HeaderBytes)
+                var candidate = Project(row, ordinal, first, pending);
+                if (!writer.TryAppend(candidate))
                 {
-                    pending.RemoveAt(pending.Count - 1);
                     if (pending.Count == 0)
                         throw new InvalidOperationException("One vector exceeds this archive block budget; source remains authoritative.");
                     break;
                 }
-                accepted = candidate;
+                pending.Add(candidate);
                 if (ordinal == through) break;
                 ++ordinal;
             }
-            byte[] framed = new byte[HeaderBytes + accepted!.Length];
+            byte[] accepted = writer.Seal();
+            byte[] framed = new byte[HeaderBytes + accepted.Length];
             "VJA0"u8.CopyTo(framed);
             BinaryPrimitives.WriteUInt64LittleEndian(framed.AsSpan(4, 8), sourcePin.Generation);
             Convert.FromHexString(sourcePin.Digest).CopyTo(framed, 12);

@@ -38,6 +38,68 @@ internal sealed partial class PortableVectorClock
             return best;
         }
 
+        // Incremental bounded reference writer. The final count can cross
+        // a varint-width boundary; admission includes that exact header cost.
+        // Previously accepted records are never selected or encoded again.
+        // Public/reference data only. This writer is not a protected lease.
+        internal sealed class Writer
+        {
+            private readonly Guid session;
+            private readonly ulong first;
+            private readonly int budget;
+            private readonly ArrayBufferWriter<byte> records = new();
+            private PortableVectorClock? previous;
+            private bool sealedWriter;
+            internal int Count { get; private set; }
+
+            internal Writer(Guid session, ulong first, int budget)
+            {
+                if (session == Guid.Empty || first == 0 || budget < 22)
+                    throw new ArgumentException("Invalid causal segment writer.");
+                this.session = session; this.first = first; this.budget = budget;
+            }
+
+            internal bool TryAppend(PortableVectorClock value)
+            {
+                ArgumentNullException.ThrowIfNull(value);
+                if (sealedWriter) throw new InvalidOperationException("Segment is sealed.");
+                if (value.Session != session) throw new InvalidDataException("Mixed causal session.");
+                if (Count == int.MaxValue || (ulong)Count > ulong.MaxValue - first)
+                    return false;
+                byte[] record = Select(value, previous);
+                long total = 20L + VarSize(first) + VarSize((ulong)Count + 1) +
+                    records.WrittenCount + VarSize((ulong)record.Length) + record.Length;
+                if (total > budget) return false;
+                // Reserve the entire record before mutating the logical writer.
+                // WriteVar then copies into that already reserved capacity.
+                _ = records.GetSpan(checked(VarSize((ulong)record.Length) + record.Length));
+                WriteVar(records, (ulong)record.Length);
+                record.CopyTo(records.GetSpan(record.Length));
+                records.Advance(record.Length);
+                previous = value;
+                Count++;
+                return true;
+            }
+
+            internal byte[] Seal()
+            {
+                if (sealedWriter || Count == 0)
+                    throw new InvalidOperationException("Segment must be nonempty and unsealed.");
+                int total = checked(20 + VarSize(first) + VarSize((ulong)Count) + records.WrittenCount);
+                var writer = new ArrayBufferWriter<byte>(total);
+                "UVS0"u8.CopyTo(writer.GetSpan(4)); writer.Advance(4);
+                session.TryWriteBytes(writer.GetSpan(16)); writer.Advance(16);
+                WriteVar(writer, first);
+                WriteVar(writer, (ulong)Count);
+                records.WrittenSpan.CopyTo(writer.GetSpan(records.WrittenCount));
+                writer.Advance(records.WrittenCount);
+                byte[] result = writer.WrittenSpan.ToArray();
+                sealedWriter = true;
+                previous = null;
+                return result;
+            }
+        }
+
         // Per-segment byte capacity is a storage policy, not a history cap.
         // Caller can rotate at any record boundary and start a fresh segment.
         internal static byte[] Encode(Guid session, ulong first, IReadOnlyList<PortableVectorClock> values)

@@ -119,6 +119,47 @@ public sealed class PortableVectorClockTests
     }
 
     [Fact]
+    public void IncrementalSegmentWriterPreservesExactBytesAtCountBoundaryAndRotation()
+    {
+        Guid session = Guid.NewGuid();
+        var zero = PortableVectorClock.Empty(session);
+        var dense = zero;
+        for (ulong i = 0; i < 128; i++) dense = dense.Tick(i);
+        var values = new List<PortableVectorClock> { dense };
+        for (int i = 1; i < 130; i++) values.Add(values[^1].Tick(0));
+        values.Add(zero.Tick(ulong.MaxValue));
+        values.Add(dense);
+        byte[] prefix = PortableVectorClock.Segment.Encode(session, 127, values.Take(127).ToArray());
+        byte[] next = PortableVectorClock.Segment.Encode(session, 127, values.Take(128).ToArray());
+        Assert.True(next.Length > prefix.Length);
+        // Crossing 127->128 requires one extra count-header byte.
+        var writer = new PortableVectorClock.Segment.Writer(session, 127, next.Length - 1);
+        foreach (var value in values.Take(127)) Assert.True(writer.TryAppend(value));
+        Assert.False(writer.TryAppend(values[127]));
+        Assert.Equal(127, writer.Count);
+        Assert.Throws<InvalidDataException>(() => writer.TryAppend(PortableVectorClock.Empty(Guid.NewGuid())));
+        Assert.Equal(prefix, writer.Seal());
+        Assert.Throws<InvalidOperationException>(() => writer.TryAppend(dense));
+        Assert.Throws<InvalidOperationException>(() => writer.Seal());
+
+        var rotated = values.Skip(127).ToArray();
+        byte[] suffix = PortableVectorClock.Segment.Encode(session, 254, rotated);
+        var second = new PortableVectorClock.Segment.Writer(session, 254, suffix.Length);
+        foreach (var value in rotated) Assert.True(second.TryAppend(value));
+        Assert.Equal(suffix, second.Seal());
+
+        var final = new PortableVectorClock.Segment.Writer(session, ulong.MaxValue, 4096);
+        Assert.True(final.TryAppend(zero));
+        Assert.False(final.TryAppend(zero));
+        Assert.Equal(PortableVectorClock.Segment.Encode(session, ulong.MaxValue, new[] { zero }), final.Seal());
+
+        var tooSmall = new PortableVectorClock.Segment.Writer(session, 1, 22);
+        Assert.False(tooSmall.TryAppend(dense));
+        Assert.Equal(0, tooSmall.Count);
+        Assert.Throws<InvalidOperationException>(() => tooSmall.Seal());
+    }
+
+    [Fact]
     public void IndependentSegmentsAmortizeBaselineAndPreserveConcurrentTransitions()
     {
         var session = Guid.NewGuid();
