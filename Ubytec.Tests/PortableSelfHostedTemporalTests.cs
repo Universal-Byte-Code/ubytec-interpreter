@@ -1472,7 +1472,7 @@ public sealed class PortableSelfHostedTemporalTests
             // Drive the real admitted v23 image through its direct CALL
             // and back to the original activation; no host turn callback.
             nint dispatchFrames = Allocate(13 * 8), dispatchArena = Allocate(28 * 8),
-                dispatchLoans = Allocate(32 * 8), dispatchOperands = Allocate(774 * 8), dispatchOutput = Allocate(16),
+                dispatchLoans = Allocate(32 * 8), dispatchOperands = Allocate(1028 * 8), dispatchOutput = Allocate(16),
                 dispatchArguments = Allocate(320 * 8), dispatchEdges = Allocate(6 * 8);
             void ResetDispatch()
             {
@@ -1483,10 +1483,10 @@ public sealed class PortableSelfHostedTemporalTests
             ResetDispatch();
             Assert.Equal(1L, PolicyInvoke("TemporalTypedStartRoot", Address(receipt), Address(input), Address(types),
                 Address(functions), Address(authority), Address(policy), Address(dispatchFrames), Address(dispatchArena),
-                Address(dispatchLoans), Address(freshBank), Address(dispatchEdges), "6", Address(dispatchOperands), "774"));
+                Address(dispatchLoans), Address(freshBank), Address(dispatchEdges), "6", Address(dispatchOperands), "1028"));
             long Step() => PolicyInvoke("TemporalTypedDispatchRoot", Address(receipt), Address(input), typed.Length.ToString(),
                 Address(types), Address(functions), Address(sites), Address(authority), Address(dispatchFrames),
-                Address(dispatchArena), Address(dispatchLoans), Address(freshBank), Address(dispatchOperands), "774", Address(dispatchOutput));
+                Address(dispatchArena), Address(dispatchLoans), Address(freshBank), Address(dispatchOperands), "1028", Address(dispatchOutput));
             long status = 1;
             for (int step = 0; step < 32 && status == 1; step++) status = Step();
             Assert.Equal(3L, status);
@@ -1501,7 +1501,7 @@ public sealed class PortableSelfHostedTemporalTests
             long Call() => PolicyInvoke("TemporalTypedDispatchCall", Address(receipt), Address(input), typed.Length.ToString(),
                 Address(types), Address(functions), Address(sites), Address(authority), Address(policy), Address(inferred),
                 Address(dispatchFrames), Address(dispatchArena), Address(dispatchLoans), Address(freshBank),
-                Address(dispatchOperands), "774", Address(dispatchArguments), "320", Address(dispatchEdges), "6");
+                Address(dispatchOperands), "1028", Address(dispatchArguments), "320", Address(dispatchEdges), "6");
             Assert.Equal(2L, Call());
             Assert.Equal(2L, Marshal.ReadInt64(dispatchFrames, 3 * 8));
             Assert.Equal(pendingPc + 1, Marshal.ReadInt64(dispatchFrames, 7 * 8));
@@ -1525,7 +1525,7 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, PolicyInvoke("TemporalTypedRunRoot", Address(receipt), Address(input), typed.Length.ToString(),
                 Address(types), Address(functions), Address(sites), Address(authority), Address(policy), Address(inferred),
                 Address(dispatchFrames), Address(dispatchArena), Address(dispatchLoans), Address(serialBank),
-                Address(dispatchOperands), "774", Address(dispatchArguments), "320", Address(dispatchEdges), "6", "64", Address(dispatchOutput)));
+                Address(dispatchOperands), "1028", Address(dispatchArguments), "320", Address(dispatchEdges), "6", "64", Address(dispatchOutput)));
             Assert.Equal(1L, Marshal.ReadInt64(dispatchOutput, 8));
             Assert.Equal(1L, PolicyInvoke("TemporalAuthorityEmpty", Address(serialBank)));
             var use = Assert.Single(request.Uses);
@@ -1995,7 +1995,7 @@ public sealed class PortableSelfHostedTemporalTests
     {
         var runtime = NativeRuntime.Value;
         nint bytes = Marshal.AllocHGlobal(64), function = Marshal.AllocHGlobal(8 * 8),
-            scope = Marshal.AllocHGlobal(258 * 8), arena = Marshal.AllocHGlobal(28 * 8);
+            scope = Marshal.AllocHGlobal(385 * 8), arena = Marshal.AllocHGlobal(28 * 8);
         try
         {
             // Static regions 1 (iteration) and 2 (nested); path sequence
@@ -2026,9 +2026,9 @@ public sealed class PortableSelfHostedTemporalTests
                 region.ToString(), binding.ToString(), "11", "42");
             long Binding(long region, int binding) => Invoke("TemporalTypedIndividualBinding", Address(arena), "1", "1",
                 region.ToString(), binding.ToString());
-            Marshal.Copy(new long[257], 0, scope, 257);
+            Marshal.Copy(new long[384], 0, scope, 384);
             Marshal.WriteInt64(scope, 1); // same initialized header as ScopeInit
-            Marshal.WriteInt64(scope, 257 * 8, 123456);
+            Marshal.WriteInt64(scope, 384 * 8, 123456);
             Assert.Equal(1L, Invoke("TemporalTypedIndividualInit", Address(arena), "28", "1", "4"));
             Assert.Equal(1L, Create(0, 0));
             Assert.Equal(1L, Transition(0, 1));
@@ -2047,9 +2047,52 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Binding(3, 1));
             Assert.Equal(1L, Binding(0, 0));
             Assert.Equal(0L, Resolve(1));
-            Assert.Equal(123456L, Marshal.ReadInt64(scope, 257 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(scope, 384 * 8));
         }
         finally { Marshal.FreeHGlobal(arena); Marshal.FreeHGlobal(scope); Marshal.FreeHGlobal(function); Marshal.FreeHGlobal(bytes); }
+    }
+
+    [Fact]
+    public void NativeTypedBlockConversionsAndPowerMatchScalarKernel()
+    {
+        var runtime = NativeRuntime.Value;
+        nint wire = Marshal.AllocHGlobal(32), keys = Marshal.AllocHGlobal(65 * 8), values = Marshal.AllocHGlobal(65 * 8);
+        try
+        {
+            long Invoke(string name, params string[] operands)
+            {
+                string body = string.Join("\n", operands.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {operands.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            byte[] block = [2, 2,0,0,0, 7,4, 0,1];
+            Marshal.Copy(block, 0, wire, block.Length);
+            Marshal.Copy(new long[] { 0,11,11,11 }, 0, keys, 4);
+            Marshal.Copy(new long[] { 0,42,12,256 }, 0, values, 4);
+            long Enter() => Invoke("TemporalTypedBlockEnter", Address(wire), "0", Address(keys), Address(values), "3", "1");
+            Assert.Equal(2L, Enter());
+            Assert.Equal(11L, Marshal.ReadInt64(keys, 16));
+            Assert.Equal(256L, Marshal.ReadInt64(values, 24));
+            Marshal.WriteByte(wire, 8, 0);
+            Assert.Equal(1L, Enter());
+            Assert.Equal(42L, Marshal.ReadInt64(values, 8));
+            Assert.Equal(7L, Marshal.ReadInt64(keys, 16));
+            Assert.Equal(4L, Marshal.ReadInt64(keys, 24));
+            Assert.Equal(0L, Marshal.ReadInt64(values, 24));
+            Assert.Equal(1024L, Invoke("TemporalTypedPower", "2", "10"));
+            Assert.Equal(1L, Invoke("TemporalTypedPower", "0", "0"));
+            Assert.Equal(0L, Invoke("TemporalTypedPower", "2", "64"));
+            byte[] select = new byte[33];
+            select[0] = 11;
+            BinaryPrimitives.WriteUInt32LittleEndian(select.AsSpan(1), 9);
+            BinaryPrimitives.WriteUInt32LittleEndian(select.AsSpan(5), 1);
+            BinaryPrimitives.WriteUInt64LittleEndian(select.AsSpan(9), 42);
+            BinaryPrimitives.WriteUInt32LittleEndian(select.AsSpan(17), 3);
+            Marshal.Copy(select, 0, wire, 21);
+            Assert.Equal(3L, Invoke("TemporalTypedSelect", Address(wire), "0", "42"));
+            Assert.Equal(9L, Invoke("TemporalTypedSelect", Address(wire), "0", "43"));
+        }
+        finally { Marshal.FreeHGlobal(values); Marshal.FreeHGlobal(keys); Marshal.FreeHGlobal(wire); }
     }
 
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,

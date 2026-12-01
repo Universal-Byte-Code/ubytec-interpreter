@@ -4,7 +4,8 @@ module (name:"temporal_typed_scopes",version:"0.1",author:"Ubytec")
     // current non-root depth, last dynamic scope ordinal. 127 pairs:
     // static region entry PC, dynamic ordinal. Root is always ordinal 0.
     // Scope identity is (context, activation, ordinal), not a wire PC.
-    func TemporalTypedScopeCells() -> t_uint64 => 257
+    // Tail: 127 BLOCK marks, indexed by dynamic scope position.
+    func TemporalTypedScopeCells() -> t_uint64 => 384
 
     func TemporalTypedScopeRow(t_uint64 scope,t_uint64 index) -> t_uint64 => TemporalCellAddress(@scope, 3 + @index * 2)
 
@@ -130,6 +131,7 @@ module (name:"temporal_typed_scopes",version:"0.1",author:"Ubytec")
             drop 0
             call TemporalCellSet(@row, 0, 0)
             call TemporalCellSet(@row, 1, 0)
+            call TemporalCellSet(@scope, 257 + @i, 0)
         end
         i = @retained
         while @i < @afterDepth
@@ -137,6 +139,7 @@ module (name:"temporal_typed_scopes",version:"0.1",author:"Ubytec")
             row = TemporalTypedScopeRow(@scope, @i)
             call TemporalCellSet(@row, 0, TemporalReadU32(@bytes, @afterPath + 1 + @i * 4))
             call TemporalCellSet(@row, 1, @nextOrdinal)
+            call TemporalCellSet(@scope, 257 + @i, 0)
             ++i
         end
         call TemporalCellSet(@scope, 2, @nextOrdinal)

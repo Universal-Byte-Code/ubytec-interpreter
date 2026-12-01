@@ -113,7 +113,7 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
             t_uint64 callee 0 t_uint64 height 0 t_uint64 arity 0 t_uint64 first 0 t_uint64 depth 0
             t_uint64 keys 0 t_uint64 values 0 t_uint64 i 0 t_uint64 key 0 t_uint64 bits 0
             t_uint64 mask 0 t_uint64 ceiling 0 t_uint64 token 0 t_uint64 useRow 0 t_uint64 row 0
-            t_uint64 context 0 t_uint64 activation 0 t_uint64 edgeCount 0 t_uint64 resultKey 0
+            t_uint64 context 0 t_uint64 activation 0 t_uint64 edgeCount 0 t_uint64 resultKey 0 t_uint64 floor 0
         }
         if TemporalCellGet(@receipt, 0) != 1 || @bank == 0 || TemporalCellGet(@effects, 0) != TemporalCellGet(@functions, 0) || TemporalCellGet(@effects, 1) != 0
             return 0
@@ -147,7 +147,8 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
         end
         height = TemporalCellGet(@frame, 3)
         arity = TemporalCellGet(@callee, 0)
-        if @height > 64 || @arity > @height || @arity * 5 > @argumentExtent
+        floor = TemporalTypedBlockFloor(TemporalTypedOperandScope(@operands, @depth))
+        if @height > 64 || @height < @floor || @arity > @height - @floor || @arity * 5 > @argumentExtent
             return 0
         end
         first = @height - @arity

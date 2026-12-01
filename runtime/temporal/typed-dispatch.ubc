@@ -2,7 +2,7 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
 {
     // Private evaluation storage: two parallel 65-cell rows per activation.
     // Index zero is unused; indices 1..64 contain exact type keys and bits.
-    // Each frame also reserves 257 cells for its dynamic lexical scope state.
+    // Each frame also reserves 384 cells for its dynamic lexical scope state.
     // A designation's bits are an individual identity, never an address.
     func TemporalTypedOperandCells(t_uint64 capacity) -> t_uint64
     {
@@ -72,6 +72,7 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
             t_uint64 stackIndex 0 t_uint64 changedHeight 0 t_uint64 slot 0 t_uint64 token 0
             t_uint64 count 0 t_uint64 i 0 t_uint64 scope 0 t_uint64 region 0
             t_uint64 parentFn 0 t_uint64 parentPc 0 t_uint64 parentActivation 0
+            t_uint64 floor 0 t_uint64 blockMark 0 t_uint64 inputs 0 t_uint64 status 0 t_uint64 completion 0
         }
         if TemporalCellGet(@receipt, 0) != 1
             return 0
@@ -97,6 +98,10 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
         values = TemporalTypedOperandBits(@operands, @depth)
         scope = TemporalTypedOperandScope(@operands, @depth)
         if TemporalCellGet(@scope, 0) != @activation
+            return 0
+        end
+        floor = TemporalTypedBlockFloor(@scope)
+        if @height < @floor
             return 0
         end
         offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
@@ -157,6 +162,24 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
         if @op != 262 && @op != 11 && @nextPc >= TemporalCellGet(@row, 4)
             return 0
         end
+        if @op == 2
+            status = TemporalTypedBlockEnter(@bytes, @offset, @keys, @values, @height, @floor)
+            if @status != 1
+                return @status
+            end
+            inputs = TemporalReadU32(@bytes, @offset + 1)
+            blockMark = @height + 1
+            if @inputs != 4294967295
+                blockMark = @height - @inputs + 1 + 128
+            end
+        else
+        if @op == 11
+            if @height <= @floor || !TemporalTypedFlowPredicate(TemporalCellGet(@keys, @height))
+                return 0
+            end
+            nextPc = TemporalTypedSelect(@bytes, @offset, TemporalCellGet(@values, @height))
+            --height
+        else
         if @op == 1
         else
             if @op == 17
@@ -192,7 +215,7 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                         ++height
                         call TemporalTypedOperandSet(@keys, @values, @height, @key + 65536, @identity)
                     else
-                        if @height == 0 || @bindingIndex < TemporalCellGet(@row, 0) || TemporalCellGet(@keys, @height) != @key
+                        if @height <= @floor || @bindingIndex < TemporalCellGet(@row, 0) || TemporalCellGet(@keys, @height) != @key
                             return 0
                         end
                         bits = TemporalCellGet(@values, @height)
@@ -203,7 +226,7 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                     end
                 else
                     if @op == 80
-                        if @height == 0
+                        if @height <= @floor
                             return 0
                         end
                         key = TemporalCellGet(@keys, @height)
@@ -214,7 +237,7 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                         call TemporalTypedOperandSet(@keys, @values, @height, @key - 65536, TemporalCellGet(@output, 0))
                     else
                         if @op == 81 || @op == 257
-                            if @height < 2
+                            if @height < @floor + 2
                                 return 0
                             end
                             key = TemporalCellGet(@keys, @height)
@@ -235,17 +258,17 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                                 if @op == 24 || @op == 29 || @op == 30
                                     stackIndex = TemporalReadU32(@bytes, @offset + 1)
                                 end
-                                changedHeight = TemporalTypedFlowStack(@keys, @height + 1, 0, @op, @stackIndex)
+                                changedHeight = TemporalTypedFlowStack(@keys, @height + 1, @floor, @op, @stackIndex)
                                 if @changedHeight == 0
                                     return 0
                                 end
                                 // Same preconditions and shape on both rows.
-                                call TemporalTypedFlowStack(@values, @height + 1, 0, @op, @stackIndex)
+                                call TemporalTypedFlowStack(@values, @height + 1, @floor, @op, @stackIndex)
                                 drop 0
                                 height = @changedHeight - 1
                             else
-                                if TemporalIsUnary(@op) || TemporalIsBinary(@op)
-                                    if @height == 0
+                                if TemporalIsUnary(@op) || TemporalIsBinary(@op) || @op == 263
+                                    if @height <= @floor
                                         return 0
                                     end
                                     key = TemporalCellGet(@keys, @height)
@@ -259,14 +282,18 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                                         end
                                         resultBits = TemporalUnary(@op, @second)
                                     else
-                                        if @height < 2 || TemporalCellGet(@keys, @height - 1) != @key || (@key == 1 && @op != 64 && @op != 65)
+                                        if @height < @floor + 2 || TemporalCellGet(@keys, @height - 1) != @key || (@key == 1 && @op != 64 && @op != 65)
                                             return 0
                                         end
                                         first = TemporalCellGet(@values, @height - 1)
-                                        if !TemporalArithmeticSafe(@op, @first, @second)
-                                            return 2
+                                        if @op == 263
+                                            resultBits = TemporalTypedPower(@first, @second)
+                                        else
+                                            if !TemporalArithmeticSafe(@op, @first, @second)
+                                                return 2
+                                            end
+                                            resultBits = TemporalBinary(@op, @first, @second)
                                         end
-                                        resultBits = TemporalBinary(@op, @first, @second)
                                         --height
                                         if @op >= 64 && @op <= 73
                                             key = 1
@@ -275,7 +302,7 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                                     call TemporalTypedOperandSet(@keys, @values, @height, @key, @resultBits)
                                 else
                                     if @op == 259 || @op == 260
-                                        if @height < 2 || TemporalCellGet(@keys, @height) < 65536 || TemporalCellGet(@keys, @height - 1) < 65536
+                                        if @height < @floor + 2 || TemporalCellGet(@keys, @height) < 65536 || TemporalCellGet(@keys, @height - 1) < 65536
                                             return 0
                                         end
                                         first = TemporalCellGet(@values, @height - 1)
@@ -311,7 +338,7 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                                         else
                                             if @op == 261 || @op == 262
                                                 if @op == 261
-                                                    if @height == 0 || !TemporalTypedFlowPredicate(TemporalCellGet(@keys, @height))
+                                                    if @height <= @floor || !TemporalTypedFlowPredicate(TemporalCellGet(@keys, @height))
                                                         return 0
                                                     end
                                                     if TemporalCellGet(@values, @height) == 0
@@ -319,8 +346,12 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                                                     end
                                                     --height
                                                 else
-                                                    if TemporalReadU32(@bytes, @offset + 7) != 4294967295
-                                                        return 0
+                                                    completion = TemporalReadU32(@bytes, @offset + 7)
+                                                    if @completion != 4294967295
+                                                        status = TemporalTypedBlockComplete(@bytes, TemporalTypedSite(@functions, @sites, @fn, @completion), @completion, @scope, @keys, @values, @height)
+                                                        if @status != 1
+                                                            return @status
+                                                        end
                                                     end
                                                     nextPc = TemporalReadU32(@bytes, @offset + 3)
                                                 end
@@ -336,8 +367,16 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                 end
             end
         end
+        end
+        end
         if !TemporalTypedScopeTransition(@bytes, @row, @pc, @nextPc, @scope, @arena, @context, @activation)
             return 0
+        end
+        if @blockMark != 0
+            if TemporalCellGet(@scope, 1) == 0
+                return 0
+            end
+            call TemporalCellSet(@scope, 257 + TemporalCellGet(@scope, 1) - 1, @blockMark)
         end
         call TemporalCellSet(@frame, 2, @nextPc)
         call TemporalCellSet(@frame, 3, @height)
