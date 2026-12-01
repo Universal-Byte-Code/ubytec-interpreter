@@ -5236,6 +5236,93 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeVectorSegmentStreamsExactManagedRecords()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int bytes) { nint p = Marshal.AllocHGlobal(bytes); buffers.Add(p); return p; }
+        try
+        {
+            Guid session = Guid.NewGuid();
+            nint identity = Alloc(16), a = Alloc(4096), b = Alloc(4096), encoded = Alloc(4096), work = Alloc(4096);
+            Marshal.Copy(session.ToByteArray(), 0, identity, 16);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            var empty = PortableVectorClock.Empty(session);
+            var dense = empty;
+            for (ulong i = 0; i < 128; i++) dense = dense.Tick(i);
+            PortableVectorClock[] values = [dense, dense.Tick(0), dense.Tick(1), empty.Tick(7), empty.Tick(8)];
+            byte[] expected = PortableVectorClock.Segment.Encode(session, 127, values);
+            long[] Cells(PortableVectorClock clock)
+            {
+                var cells = new long[clock.Components.Length * 2];
+                int index = 0;
+                foreach (var lane in clock.Components)
+                {
+                    cells[index++] = unchecked((long)lane.Dimension);
+                    cells[index++] = unchecked((long)lane.Counter);
+                }
+                return cells;
+            }
+            string count = values.Length.ToString();
+            int offset = checked((int)Invoke("TemporalTypedVectorSegmentHeaderWrite", Address(identity), "127", count, Address(encoded), "4096"));
+            Assert.True(offset > 0);
+            nint previous = 0, current = a;
+            int previousCount = 0;
+            string[] Previous() => previous == 0 ? ["0", "0", "0"] : [Address(previous), "512", previousCount.ToString()];
+            foreach (var value in values)
+            {
+                long[] cells = Cells(value);
+                Marshal.Copy(cells, 0, current, cells.Length);
+                long written = Invoke("TemporalTypedVectorSegmentRecordWrite", [.. Previous(), Address(current), "512",
+                    value.Components.Length.ToString(), Address(identity), Address(encoded + offset), (4096 - offset).ToString(), Address(work), "4096"]);
+                Assert.True(written > 0);
+                offset += checked((int)written);
+                previous = current; previousCount = value.Components.Length;
+                current = current == a ? b : a;
+            }
+            byte[] actual = new byte[offset];
+            Marshal.Copy(encoded, actual, 0, actual.Length);
+            Assert.Equal(expected, actual);
+            int length = offset;
+            offset = checked((int)Invoke("TemporalTypedVectorSegmentHeaderRead", Address(encoded), length.ToString(), Address(identity), "127", count));
+            Assert.True(offset > 0);
+            previous = 0; previousCount = 0; current = a;
+            for (int i = 0; i < values.Length; i++)
+            {
+                long finish = Invoke("TemporalTypedVectorSegmentRecordEnd", Address(encoded), length.ToString(), offset.ToString(), i.ToString(), count);
+                Assert.True(finish > offset);
+                long decoded = Invoke("TemporalTypedVectorSegmentRecordRead", Address(encoded), length.ToString(), offset.ToString(), i.ToString(), count,
+                    Address(identity), Previous()[0], Previous()[1], Previous()[2], Address(current), "512", Address(work), "4096");
+                Assert.Equal((long)values[i].Components.Length + 1, decoded);
+                long[] cells = Cells(values[i]);
+                for (int j = 0; j < cells.Length; j++) Assert.Equal(cells[j], Marshal.ReadInt64(current, j * 8));
+                previous = current; previousCount = cells.Length / 2;
+                current = current == a ? b : a;
+                if (i == values.Length - 1)
+                    Assert.Equal(0L, Invoke("TemporalTypedVectorSegmentRecordEnd", Address(encoded), (length + 1).ToString(), offset.ToString(), i.ToString(), count));
+                offset = checked((int)finish);
+            }
+            Assert.Equal(length, offset);
+            Assert.Equal(0L, Invoke("TemporalTypedVectorSegmentHeaderRead", Address(encoded), length.ToString(), Address(identity), "128", count));
+            int start = checked((int)Invoke("TemporalTypedVectorSegmentHeaderRead", Address(encoded), length.ToString(), Address(identity), "127", count));
+            // First record is full and cannot depend on an external basis.
+            Assert.Equal(0L, Invoke("TemporalTypedVectorSegmentRecordRead", Address(encoded), length.ToString(), start.ToString(), "0", count,
+                Address(identity), Address(b), "512", "1", Address(a), "512", Address(work), "4096"));
+            Assert.Equal(0L, Invoke("TemporalTypedVectorSegmentRecordRead", Address(encoded), length.ToString(), start.ToString(), "0", count,
+                Address(identity), "0", "0", "0", Address(a), "1", Address(work), "4096"));
+            Marshal.WriteByte(encoded, start + 1, 1);
+            Assert.Equal(0L, Invoke("TemporalTypedVectorSegmentRecordRead", Address(encoded), length.ToString(), start.ToString(), "0", count,
+                Address(identity), "0", "0", "0", Address(a), "512", Address(work), "4096"));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativeVectorDeltaFrameBindsExactManagedBasisAndOrdinals()
     {
         var runtime = NativeRuntime.Value;

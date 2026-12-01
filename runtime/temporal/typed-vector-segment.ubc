@@ -1,0 +1,233 @@
+module (name:"temporal_typed_vector_segment",version:"0.1",author:"Ubytec")
+{
+    // UVS0: session, first committed ordinal and count once, followed
+    // by length-delimited full/unsigned/signed records. No implicit
+    // causality from adjacent global commit ordinals. The caller owns
+    // the immutable authenticated segment and all private work buffers.
+    func TemporalTypedVectorSegmentHeaderSize(t_uint64 first,t_uint64 count) -> t_uint64
+    {
+        if @first == 0 || @count == 0 || @count - 1 > 0xFFFF_FFFF_FFFF_FFFF - @first
+            return 0
+        end
+        return 20 + TemporalTypedVectorVarSize(@first) + TemporalTypedVectorVarSize(@count)
+    }
+
+    func TemporalTypedVectorSegmentHeaderWrite(t_uint64 sessionBytes,t_uint64 first,t_uint64 count,t_uint64 output,t_uint64 capacity) -> t_uint64
+    {
+        t_uint64 size = TemporalTypedVectorSegmentHeaderSize(@first, @count)
+        if @size == 0 || @size > @capacity || !TemporalTypedVectorSessionValid(@sessionBytes) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @sessionBytes, 16)
+            return 0
+        end
+        call TemporalTypedVectorByteSet(@output, 0, 85)
+        call TemporalTypedVectorByteSet(@output, 1, 86)
+        call TemporalTypedVectorByteSet(@output, 2, 83)
+        call TemporalTypedVectorByteSet(@output, 3, 48)
+        t_uint64 i = 0
+        while @i < 16
+            call TemporalTypedVectorByteSet(@output, @i + 4, TemporalAuthorityReadByte(@sessionBytes, @i))
+            ++i
+        end
+        t_uint64 offset = 20 + TemporalTypedVectorVarWrite(@output, 20, @first)
+        return @offset + TemporalTypedVectorVarWrite(@output, @offset, @count)
+    }
+
+    // Return first record offset only after exact identity admission.
+    // Integrity/authenticity of the entire immutable block is external.
+    func TemporalTypedVectorSegmentHeaderRead(t_uint64 bytes,t_uint64 length,t_uint64 sessionBytes,t_uint64 first,t_uint64 count) -> t_uint64
+    {
+        if @length < 22 || TemporalTypedVectorSegmentHeaderSize(@first, @count) == 0 || !TemporalTypedVectorByteExtent(@bytes, @length) || !TemporalTypedVectorSessionValid(@sessionBytes)
+            return 0
+        end
+        if TemporalAuthorityReadByte(@bytes, 0) != 85 || TemporalAuthorityReadByte(@bytes, 1) != 86 || TemporalAuthorityReadByte(@bytes, 2) != 83 || TemporalAuthorityReadByte(@bytes, 3) != 48
+            return 0
+        end
+        t_uint64 i = 0
+        while @i < 16
+            if TemporalAuthorityReadByte(@bytes, @i + 4) != TemporalAuthorityReadByte(@sessionBytes, @i)
+                return 0
+            end
+            ++i
+        end
+        t_uint64 offset = 20
+        t_uint64 size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset)
+        if @size == 0 || TemporalTypedVectorVarValue(@bytes, @offset, @size) != @first
+            return 0
+        end
+        offset = @offset + @size
+        size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset)
+        if @size == 0 || TemporalTypedVectorVarValue(@bytes, @offset, @size) != @count
+            return 0
+        end
+        offset = @offset + @size
+        if @count > (@length - @offset) / 3
+            return 0
+        end
+        return @offset
+    }
+
+    // Selector zero: record body size including tag, excluding length.
+    // Selector one: tag+1. Null previous denotes first record only.
+    // Stable tie order full, unsigned, signed matches the managed codec.
+    func TemporalTypedVectorSegmentRecordPlan(t_uint64 previous,t_uint64 previousExtent,t_uint64 previousCount,t_uint64 vector,t_uint64 extent,t_uint64 count,t_uint64 selector) -> t_uint64
+    {
+        t_uint64 best = TemporalTypedVectorAdaptivePlan(@vector, @extent, @count, 0)
+        if @best < 22 || @selector > 1
+            return 0
+        end
+        best = @best - 19
+        t_uint64 tag = 0
+        if @previous == 0
+            if @previousExtent != 0 || @previousCount != 0
+                return 0
+            end
+        else
+            if !TemporalTypedVectorValidate(@previous, @previousExtent, @previousCount)
+                return 0
+            end
+            t_uint64 candidate = TemporalTypedVectorDeltaBodySize(@previous, @previousExtent, @previousCount, @vector, @extent, @count, 0)
+            if @candidate != 0 && @candidate < @best - 1
+                best = @candidate + 1
+                tag = 1
+            end
+            candidate = TemporalTypedVectorDeltaBodySize(@previous, @previousExtent, @previousCount, @vector, @extent, @count, 1)
+            if @candidate != 0 && @candidate < @best - 1
+                best = @candidate + 1
+                tag = 2
+            end
+        end
+        if @selector == 1
+            return @tag + 1
+        end
+        return @best
+    }
+
+    // Encode one length-delimited record. The full candidate uses a
+    // temporary UVC1 frame, dropping only its 20-byte identity header.
+    // Insufficient output/work extent may be retried without advancing.
+    func TemporalTypedVectorSegmentRecordWrite(t_uint64 previous,t_uint64 previousExtent,t_uint64 previousCount,t_uint64 vector,t_uint64 extent,t_uint64 count,t_uint64 sessionBytes,t_uint64 output,t_uint64 capacity,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        t_uint64 size = TemporalTypedVectorSegmentRecordPlan(@previous, @previousExtent, @previousCount, @vector, @extent, @count, 0)
+        t_uint64 prefix = TemporalTypedVectorVarSize(@size)
+        if @size == 0 || @prefix > @capacity || @size > @capacity - @prefix || !TemporalTypedVectorSessionValid(@sessionBytes) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @vector, @extent * 8) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @sessionBytes, 16)
+            return 0
+        end
+        if @previous != 0 && !TemporalTypedVectorByteDisjoint(@output, @capacity, @previous, @previousExtent * 8)
+            return 0
+        end
+        t_uint64 tag = TemporalTypedVectorSegmentRecordPlan(@previous, @previousExtent, @previousCount, @vector, @extent, @count, 1) - 1
+        if @tag == 0
+            if @size > 0xFFFF_FFFF_FFFF_FFFF - 19 || @size + 19 > @workExtent || !TemporalTypedVectorByteDisjoint(@work, @workExtent, @output, @capacity)
+                return 0
+            end
+            if @previous != 0 && !TemporalTypedVectorByteDisjoint(@work, @workExtent, @previous, @previousExtent * 8)
+                return 0
+            end
+            if TemporalTypedVectorAdaptiveEncode(@vector, @extent, @count, @sessionBytes, @work, @workExtent) != @size + 19
+                return 0
+            end
+        end
+        call TemporalTypedVectorVarWrite(@output, 0, @size)
+        call TemporalTypedVectorByteSet(@output, @prefix, @tag)
+        if @tag == 0
+            t_uint64 i = 0
+            while @i < @size - 1
+                call TemporalTypedVectorByteSet(@output, @prefix + 1 + @i, TemporalAuthorityReadByte(@work, 20 + @i))
+                ++i
+            end
+        else
+            if TemporalTypedVectorDeltaBodyEncode(@previous, @previousExtent, @previousCount, @vector, @extent, @count, @tag - 1, @output + @prefix + 1, @size - 1) != @size - 1
+                return 0
+            end
+        end
+        return @prefix + @size
+    }
+
+    // The trusted cursor supplies the next exact offset and record
+    // index. Require the final record to end at the segment boundary.
+    func TemporalTypedVectorSegmentRecordEnd(t_uint64 bytes,t_uint64 length,t_uint64 offset,t_uint64 index,t_uint64 count) -> t_uint64
+    {
+        if @index >= @count || @offset < 22
+            return 0
+        end
+        t_uint64 prefix = TemporalTypedVectorVarReadSize(@bytes, @length, @offset)
+        if @prefix == 0
+            return 0
+        end
+        t_uint64 size = TemporalTypedVectorVarValue(@bytes, @offset, @prefix)
+        t_uint64 start = @offset + @prefix
+        if @size < 2 || @size > @length - @start
+            return 0
+        end
+        t_uint64 finish = @start + @size
+        if @index == @count - 1
+            if @finish != @length
+                return 0
+            end
+        else
+            if @count - @index - 1 > (@length - @finish) / 3
+                return 0
+            end
+        end
+        return @finish
+    }
+
+    // Decode into private candidate scratch, NOT live scheduler state.
+    // On failure candidate/work may be dirty, but previous and segment
+    // remain untouched. Commit/swap candidate only after nonzero return.
+    // Returns lane count+1. The caller advances offset using RecordEnd.
+    func TemporalTypedVectorSegmentRecordRead(t_uint64 bytes,t_uint64 length,t_uint64 offset,t_uint64 index,t_uint64 count,t_uint64 sessionBytes,t_uint64 previous,t_uint64 previousExtent,t_uint64 previousCount,t_uint64 candidate,t_uint64 candidateExtent,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        t_uint64 finish = TemporalTypedVectorSegmentRecordEnd(@bytes, @length, @offset, @index, @count)
+        if @finish == 0 || !TemporalTypedVectorSessionValid(@sessionBytes) || !TemporalTypedVectorExtent(@candidate, @candidateExtent) || !TemporalTypedVectorByteDisjoint(@candidate, @candidateExtent * 8, @bytes, @length) || !TemporalTypedVectorByteDisjoint(@candidate, @candidateExtent * 8, @sessionBytes, 16)
+            return 0
+        end
+        if @index == 0
+            if @previous != 0 || @previousExtent != 0 || @previousCount != 0
+                return 0
+            end
+        else
+            if !TemporalTypedVectorValidate(@previous, @previousExtent, @previousCount) || !TemporalTypedVectorByteDisjoint(@candidate, @candidateExtent * 8, @previous, @previousExtent * 8)
+                return 0
+            end
+        end
+        t_uint64 start = @offset + TemporalTypedVectorVarReadSize(@bytes, @length, @offset)
+        t_uint64 size = @finish - @start
+        t_uint64 tag = TemporalAuthorityReadByte(@bytes, @start)
+        t_uint64 decoded = 0
+        if @tag == 0
+            if @size > 0xFFFF_FFFF_FFFF_FFFF - 19 || @size + 19 > @workExtent || !TemporalTypedVectorByteDisjoint(@work, @workExtent, @bytes, @length) || !TemporalTypedVectorByteDisjoint(@work, @workExtent, @candidate, @candidateExtent * 8) || !TemporalTypedVectorByteDisjoint(@work, @workExtent, @sessionBytes, 16)
+                return 0
+            end
+            if @previous != 0 && !TemporalTypedVectorByteDisjoint(@work, @workExtent, @previous, @previousExtent * 8)
+                return 0
+            end
+            call TemporalTypedVectorByteSet(@work, 0, 85)
+            call TemporalTypedVectorByteSet(@work, 1, 86)
+            call TemporalTypedVectorByteSet(@work, 2, 67)
+            call TemporalTypedVectorByteSet(@work, 3, 49)
+            t_uint64 i = 0
+            while @i < 16
+                call TemporalTypedVectorByteSet(@work, @i + 4, TemporalAuthorityReadByte(@sessionBytes, @i))
+                ++i
+            end
+            i = 0
+            while @i < @size - 1
+                call TemporalTypedVectorByteSet(@work, 20 + @i, TemporalAuthorityReadByte(@bytes, @start + 1 + @i))
+                ++i
+            end
+            decoded = TemporalTypedVectorAdaptiveDecode(@work, @size + 19, @sessionBytes, @candidate, @candidateExtent)
+        else
+            if @tag > 2 || @index == 0
+                return 0
+            end
+            decoded = TemporalTypedVectorDeltaBodyDecode(@bytes + @start + 1, @size - 1, @previous, @previousExtent, @previousCount, @tag - 1, @candidate, @candidateExtent)
+        end
+        if @decoded == 0
+            return 0
+        end
+        if TemporalTypedVectorSegmentRecordPlan(@previous, @previousExtent, @previousCount, @candidate, @candidateExtent, @decoded - 1, 0) != @size || TemporalTypedVectorSegmentRecordPlan(@previous, @previousExtent, @previousCount, @candidate, @candidateExtent, @decoded - 1, 1) != @tag + 1
+            return 0
+        end
+        return @decoded
+    }
+}
