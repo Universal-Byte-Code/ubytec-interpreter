@@ -2746,6 +2746,85 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void NativeTypedMediumEffectsPreserveVersionAuthorityAndWriterDependencies()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint locations = Alloc(6), grants = Alloc(30), table = Alloc(48), output = Alloc(14);
+            const int u64 = 10, u8 = 4;
+            Marshal.Copy(new long[] { 1, u64, 10, 1, u8, 255 }, 0, locations, 6);
+            Marshal.Copy(new long[] {
+                1, 7, 1, 7, 10, 20,
+                2, 99, 1, 7, 30, 40,
+                3, 5, 1, 1, 50, 60,
+                1, 8, 2, 7, 10, 20,
+                2, 100, 2, 2, 30, 40
+            }, 0, grants, 30);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedMediumInit", Address(table), "47", "3", "1",
+                Address(locations), "2", "6", Address(grants), "5", "30"));
+            long Commit(int context, int slot, int primitive, int operation, ulong operand, ulong expected, ulong commit, int extent = 13) =>
+                Invoke("TemporalTypedMediumCommit", Address(table), context.ToString(), slot.ToString(),
+                    primitive.ToString(), operation.ToString(), operand.ToString(), expected.ToString(),
+                    commit.ToString(), Address(output), extent.ToString());
+            long[] Read(nint p, int cells) { long[] row = new long[cells]; Marshal.Copy(p, row, 0, cells); return row; }
+            void Check(long[] expected) => Assert.Equal(expected, Read(output, 13));
+            void Denied(int context, int slot, int primitive, int op, ulong operand, ulong expected, ulong commit, int extent = 13)
+            {
+                var oldTable = Read(table, 47);
+                var oldOutput = Read(output, 14);
+                Assert.Equal(0L, Commit(context, slot, primitive, op, operand, expected, commit, extent));
+                Assert.Equal(oldTable, Read(table, 47));
+                Assert.Equal(oldOutput, Read(output, 14));
+            }
+            Marshal.WriteInt64(table, 47 * 8, 123456);
+            Marshal.WriteInt64(output, 13 * 8, 123456);
+            Assert.Equal(1L, Commit(1, 7, u64, 3, 2, 0, 1));
+            Check([1, 1, u64, 10, 12, 0, 1, 2, 0, 1, 0, 1, 12]);
+            Assert.Equal(1L, Commit(2, 99, u64, 3, 3, 0, 2));
+            Check([1, 1, u64, 12, 15, 1, 2, 3, 0, 1, 1, 2, 15]);
+            Assert.Equal(1L, Commit(3, 5, u64, 1, 0, 0, 3));
+            Check([1, 1, u64, 15, 15, 2, 2, 0, 0, 0, 2, 3, 15]);
+            Assert.Equal(1L, Commit(2, 99, u64, 4, 99, 12, 4));
+            Check([1, 1, u64, 15, 15, 2, 2, 99, 12, 0, 2, 4, 0]);
+            Assert.Equal(1L, Commit(2, 99, u64, 4, 20, 15, 5));
+            Check([1, 1, u64, 15, 20, 2, 3, 20, 15, 1, 2, 5, 1]);
+            Denied(3, 5, u64, 2, 22, 0, 6); // read-only
+            Denied(3, 5, u64, 3, 1, 0, 6);
+            Denied(1, 7, u8, 1, 0, 0, 6); // wrong primitive
+            Denied(1, 7, u64, 1, 1, 0, 6); // noncanonical request
+            Denied(1, 7, u64, 2, 1, 1, 6);
+            Denied(1, 7, u64, 1, 0, 0, 5); // prior writer's commit is not a new event
+            Denied(1, 7, u64, 1, 0, 0, 6, 12);
+            Denied(1, 8, u8, 3, 1, 0, 6); // atomic operations are UInt64 only
+            Denied(2, 100, u8, 1, 0, 0, 6); // write-only
+            Assert.Equal(1L, Commit(2, 100, u8, 2, 300, 0, 6));
+            Check([2, 1, u8, 255, 44, 0, 1, 300, 0, 1, 0, 6, 44]);
+            Assert.Equal(1L, Commit(1, 8, u8, 1, 0, 0, 7));
+            Check([2, 1, u8, 44, 44, 1, 1, 0, 0, 0, 6, 7, 44]);
+            Assert.Equal(1L, Commit(1, 7, u64, 2, ulong.MaxValue, 0, 8));
+            Assert.Equal(1L, Commit(2, 99, u64, 3, 1, 0, 9));
+            Check([1, 1, u64, -1, 0, 4, 5, 1, 0, 1, 8, 9, 0]);
+            Marshal.WriteInt64(table, (5 + 4) * 8, -1); // exhausted version
+            Denied(1, 7, u64, 2, 0, 0, 10);
+            Denied(1, 7, u64, 4, 0, 0, 10);
+            Assert.Equal(1L, Commit(3, 5, u64, 1, 0, 0, 10));
+            Check([1, 1, u64, 0, 0, -1, -1, 0, 0, 0, 9, 10, 0]);
+            Assert.Equal(123456L, Marshal.ReadInt64(table, 47 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(output, 13 * 8));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

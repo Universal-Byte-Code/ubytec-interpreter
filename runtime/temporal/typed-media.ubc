@@ -201,4 +201,90 @@ module (name:"temporal_typed_media",version:"0.1",author:"Ubytec")
         end
         return @target
     }
+
+    // Committed scalar shared effect, derived from an admitted instruction
+    // and its exact operand stack by a future scheduler adapter.
+    // Operation: 1 read, 2 write, 3 add, 4 compare-exchange.
+    // ADD/CAS are the legacy UInt64 atomic forms; narrow writes normalize
+    // to the location primitive. CAS compares expected, writes operand.
+    // Output: identity, medium, primitive, before, after, before version,
+    // after version, operand, expected, written, previous writer commit,
+    // current commit, instruction result (CAS Boolean; otherwise after).
+    // No failure mutates storage or output. All memory is private/disjoint.
+    // The global commit ordinal is reserved by the trusted scheduler.
+    func TemporalTypedMediumCommit(t_uint64 table,t_uint64 context,t_uint64 slot,t_uint64 primitive,t_uint64 operation,t_uint64 operand,t_uint64 expected,t_uint64 commit,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 required 0 t_uint64 identity 0 t_uint64 row 0 t_uint64 before 0 t_uint64 after 0
+            t_uint64 version 0 t_uint64 nextVersion 0 t_uint64 writer 0 t_uint64 written 0 t_uint64 result 0
+        }
+        if @output == 0 || @outputExtent < 13 || @commit == 0 || @operation == 0 || @operation > 4
+            return 0
+        end
+        if (@operation == 1 && @operand != 0) || (@operation != 4 && @expected != 0) || (@operation >= 3 && @primitive != 10)
+            return 0
+        end
+        required = 7
+        if @operation == 1
+            required = 1
+        end
+        if @operation == 2
+            required = 2
+        end
+        identity = TemporalTypedMediumResolve(@table, @context, @slot, @primitive, @required)
+        if @identity == 0
+            return 0
+        end
+        row = TemporalTypedMediumLocation(@table, @identity)
+        before = TemporalCellGet(@row, 3)
+        after = @before
+        version = TemporalCellGet(@row, 4)
+        nextVersion = @version
+        writer = TemporalCellGet(@row, 5)
+        if @writer >= @commit
+            return 0
+        end
+        if @operation == 2
+            after = TemporalTypedCanonical(@primitive, @operand)
+            written = 1
+        end
+        if @operation == 3
+            after = @before + @operand
+            written = 1
+        end
+        if @operation == 4 && @before == @expected
+            after = @operand
+            written = 1
+        end
+        if @written != 0
+            if @version == 0xFFFF_FFFF_FFFF_FFFF
+                return 0
+            end
+            nextVersion = @version + 1
+        end
+        result = @after
+        if @operation == 4
+            result = @written
+        end
+        call TemporalCellSet(@output, 0, @identity)
+        call TemporalCellSet(@output, 1, TemporalCellGet(@row, 1))
+        call TemporalCellSet(@output, 2, @primitive)
+        call TemporalCellSet(@output, 3, @before)
+        call TemporalCellSet(@output, 4, @after)
+        call TemporalCellSet(@output, 5, @version)
+        call TemporalCellSet(@output, 6, @nextVersion)
+        call TemporalCellSet(@output, 7, @operand)
+        call TemporalCellSet(@output, 8, @expected)
+        call TemporalCellSet(@output, 9, @written)
+        call TemporalCellSet(@output, 10, @writer)
+        call TemporalCellSet(@output, 11, @commit)
+        call TemporalCellSet(@output, 12, @result)
+        if @written != 0
+            call TemporalCellSet(@row, 3, @after)
+            call TemporalCellSet(@row, 4, @nextVersion)
+            call TemporalCellSet(@row, 5, @commit)
+        end
+        return 1
+    }
 }
