@@ -5236,6 +5236,76 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeAdaptiveVectorCodecMatchesAllManagedModes()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int bytes) { nint p = Marshal.AllocHGlobal(bytes); buffers.Add(p); return p; }
+        try
+        {
+            Guid session = Guid.NewGuid();
+            nint identity = Alloc(16), input = Alloc(4096), output = Alloc(4096), encoded = Alloc(4096);
+            Marshal.Copy(session.ToByteArray(), 0, identity, 16);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            var empty = PortableVectorClock.Empty(session);
+            var dense = empty;
+            for (ulong i = 0; i < 128; i++) dense = dense.Tick(i);
+            var bitmap = dense;
+            for (int i = 0; i < 4096; i++) bitmap = bitmap.Tick(0);
+            var narrow = empty.Tick(2).Tick(3).Tick(3).Tick(7);
+            foreach (var value in new[] { empty, empty.Tick(0).Tick(ulong.MaxValue), dense, bitmap, narrow })
+            {
+                int count = value.Components.Length;
+                long[] cells = new long[count * 2];
+                int index = 0;
+                foreach (var lane in value.Components)
+                {
+                    cells[index++] = unchecked((long)lane.Dimension);
+                    cells[index++] = unchecked((long)lane.Counter);
+                }
+                Marshal.Copy(cells, 0, input, cells.Length);
+                byte[] expected = value.EncodeAdaptive(), actual = new byte[expected.Length];
+                string[] args = [Address(input), "512", count.ToString()];
+                Assert.Equal((long)expected.Length, Invoke("TemporalTypedVectorAdaptivePlan", [.. args, "0"]));
+                Assert.Equal((long)expected[20] + 1, Invoke("TemporalTypedVectorAdaptivePlan", [.. args, "1"]));
+                Marshal.WriteByte(encoded, 0, 222);
+                Assert.Equal(0L, Invoke("TemporalTypedVectorAdaptiveEncode", [.. args, Address(identity), Address(encoded), (expected.Length - 1).ToString()]));
+                Assert.Equal((byte)222, Marshal.ReadByte(encoded));
+                Assert.Equal((long)expected.Length, Invoke("TemporalTypedVectorAdaptiveEncode", [.. args, Address(identity), Address(encoded), "4096"]));
+                Marshal.Copy(encoded, actual, 0, actual.Length);
+                Assert.Equal(expected, actual);
+                Assert.Equal((long)count + 1, Invoke("TemporalTypedVectorAdaptiveReadSize", Address(encoded), actual.Length.ToString(), Address(identity)));
+                Assert.Equal((long)count + 1, Invoke("TemporalTypedVectorAdaptiveDecode", Address(encoded), actual.Length.ToString(), Address(identity), Address(output), "512"));
+                for (int i = 0; i < cells.Length; i++)
+                    Assert.Equal(cells[i], Marshal.ReadInt64(output, i * 8));
+                Marshal.WriteInt64(output, 0, 987);
+                Assert.Equal(0L, Invoke("TemporalTypedVectorAdaptiveDecode", Address(encoded), (actual.Length - 1).ToString(), Address(identity), Address(output), "512"));
+                Assert.Equal(987L, Marshal.ReadInt64(output));
+            }
+            byte[] header = empty.EncodeAdaptive()[..20];
+            foreach (byte[] bad in new[]
+            {
+                new byte[] { 255, 0 }, new byte[] { 0, 1, 0, 0 },
+                new byte[] { 2, 8, 4, 1, 10 }, new byte[] { 2, 0, 1, 1, 129 },
+                new byte[] { 1, 0, 1, 1, 0 }, new byte[] { 0, 0, 1 }
+            })
+            {
+                byte[] malformed = [.. header, .. bad];
+                Marshal.Copy(malformed, 0, encoded, malformed.Length);
+                Marshal.WriteInt64(output, 0, 987);
+                Assert.Equal(0L, Invoke("TemporalTypedVectorAdaptiveDecode", Address(encoded), malformed.Length.ToString(), Address(identity), Address(output), "512"));
+                Assert.Equal(987L, Marshal.ReadInt64(output));
+            }
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativeSparseVectorCodecMatchesCanonicalManagedBytes()
     {
         var runtime = NativeRuntime.Value;
