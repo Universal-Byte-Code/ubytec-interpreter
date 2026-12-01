@@ -5130,6 +5130,54 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativePagedReplayCannotPublishOrResumeAfterDivergence()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint control = Alloc(20), window = Alloc(39), expected = Alloc(39),
+                run = Alloc(11), receipt = Alloc(18);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInitReplay", Address(control), "20"));
+            void Pending(long ordinal)
+            {
+                Marshal.WriteInt64(control, 0, 5);
+                Marshal.WriteInt64(control, 8, ordinal);
+                Marshal.WriteInt64(control, 5 * 8, (long)run);
+                Marshal.WriteInt64(control, 14 * 8, (long)receipt);
+                Marshal.WriteInt64(control, 17 * 8, (long)window);
+                Marshal.WriteInt64(control, 18 * 8, 1);
+                long[] row = new long[39]; row[3] = ordinal; row[4] = ordinal;
+                Marshal.Copy(row, 0, window, row.Length);
+                Marshal.Copy(row, 0, expected, row.Length);
+                Marshal.WriteInt64(run, 0, 1); Marshal.WriteInt64(receipt, 0, 1);
+            }
+            long Match(nint evidence, string last) => Invoke("TemporalTypedMediumPagedReplayMatch",
+                Address(control), "20", Address(evidence), "39", last);
+            Pending(1);
+            Assert.Equal(0L, Invoke("TemporalTypedMediumPagedAcknowledge", Address(control), "20", "1"));
+            Assert.Equal(0L, Invoke("TemporalTypedJournalProviderRoute", Address(control), "20"));
+            Assert.Equal(0L, Match(window, "1"));
+            Assert.Equal(1L, Match(expected, "1"));
+            Pending(2);
+            Marshal.WriteInt64(expected, 38 * 8, 99);
+            Assert.Equal(3L, Match(expected, "2"));
+            Assert.Equal(3L, Marshal.ReadInt64(control));
+            Assert.Equal(0L, Marshal.ReadInt64(run));
+            Assert.Equal(0L, Marshal.ReadInt64(receipt));
+            Assert.Equal(0L, Match(expected, "2"));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativeConfidentialPublicationPolicyRejectsPublicSerializationOfExecutionTurns()
     {
         var runtime = NativeRuntime.Value;

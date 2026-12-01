@@ -1028,6 +1028,56 @@ public class PortableConfidentialProtectionTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PublicMediumReplayPinsHistoryAndStopsAtFirstMismatch(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-replay-").FullName;
+        try
+        {
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            var blocks = new CachedJournalBlockStore(
+                new FileJournalBlockStore(Path.Combine(directory, "blocks"), access), 0);
+            using var heads = new FileJournalHeadStore(Path.Combine(directory, "heads"), blocks,
+                Guid.NewGuid(), 39, RandomNumberGenerator.GetBytes(32));
+            using var writer = new PublicJournalWriter(heads, heads.Create(), directory, access, 47);
+            ulong[] Row(ulong ordinal)
+            {
+                var row = new ulong[39]; row[3] = ordinal; row[4] = ordinal; row[38] = ordinal * 17;
+                return row;
+            }
+            for (ulong i = 1; i <= 5; i++) writer.Append(Row(i));
+            var pinned = writer.Flush();
+            writer.Append(Row(6));
+            var newer = writer.Flush();
+            var replay = new PublicMediumJournalReplay(heads, pinned);
+            ulong[] dependency = new ulong[39];
+            Assert.False(replay.TryReadDependency(1, dependency));
+            Assert.True(replay.Match(2, (expected, last) =>
+                last == 2 && expected.SequenceEqual(Row(1).Concat(Row(2)).ToArray())));
+            Assert.True(replay.TryReadDependency(1, dependency));
+            Assert.Equal(Row(1), dependency);
+            Assert.False(replay.TryReadDependency(3, dependency));
+            Assert.False(replay.Match(1, (expected, last) => false));
+            Assert.Equal(2UL, replay.Matched);
+            Assert.True(replay.Diverged);
+            Assert.Throws<InvalidOperationException>(() => replay.Match(1, (_, _) => true));
+            var complete = new PublicMediumJournalReplay(heads, pinned);
+            for (ulong i = 1; i <= 5; i++)
+                Assert.True(complete.Match(1, (expected, last) => last == i && expected.SequenceEqual(Row(i))));
+            Assert.True(complete.Complete(5));
+            var extra = new PublicMediumJournalReplay(heads, pinned);
+            Assert.True(extra.Match(5, (_, _) => true));
+            Assert.False(extra.Match(1, (_, _) => true));
+            var shortRun = new PublicMediumJournalReplay(heads, pinned);
+            Assert.False(shortRun.Complete(0));
+            Assert.Equal(newer.Digest, heads.ReadNext(pinned)!.Digest);
+            Assert.Equal(0, blocks.ResidentCount);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {
