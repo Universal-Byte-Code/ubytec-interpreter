@@ -5024,6 +5024,88 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeJournalProviderSealsCanonicalWindowAndRequiresExactPublishedReceipt()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        string directory = Directory.CreateTempSubdirectory("ubytec-native-provider-").FullName;
+        try
+        {
+            nint control = Alloc(20), window = Alloc(78), segment = Alloc(87),
+                request = Alloc(12), receipt = Alloc(12), scratch = Alloc(44);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+            // Trusted fixture models the status-5 root batch.
+            Marshal.WriteInt64(control, 0, 5);
+            Marshal.WriteInt64(control, 8, 2);
+            Marshal.WriteInt64(control, 17 * 8, (long)window);
+            Marshal.WriteInt64(control, 18 * 8, 2);
+            long[] rows = new long[78];
+            rows[3] = 1; rows[4] = 1; rows[38] = 17;
+            rows[39 + 3] = 1; rows[39 + 4] = 2; rows[39 + 38] = 23;
+            Marshal.Copy(rows, 0, window, rows.Length);
+            long Prepare() => Invoke("TemporalTypedJournalProviderPrepare", Address(control), "20",
+                Address(segment), "87", Address(request), "12", Address(scratch), "352");
+            long Ack() => Invoke("TemporalTypedJournalProviderAcknowledge", Address(control), "20",
+                Address(segment), "87", Address(request), "12", Address(receipt), "12", Address(scratch), "352");
+            Assert.Equal(1L, Prepare());
+            byte[] image = new byte[87 * 8];
+            Marshal.Copy(segment, image, 0, image.Length);
+            byte[] digest = System.Security.Cryptography.SHA256.HashData(image);
+            Assert.Equal(1L, Marshal.ReadInt64(request));
+            Assert.Equal(1L, Marshal.ReadInt64(request, 8));
+            Assert.Equal(2L, Marshal.ReadInt64(request, 16));
+            Assert.Equal(87L, Marshal.ReadInt64(request, 24));
+            for (int i = 0; i < 8; i++)
+                Assert.Equal((long)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(digest.AsSpan(i * 4)),
+                    Marshal.ReadInt64(request, (4 + i) * 8));
+            var block = JournalStorageBlock.FromPublic(image);
+            var reader = new PublicJournalSegment.Reader(block, 39, 1, 2);
+            ulong[] decoded = new ulong[39];
+            Assert.True(reader.TryRead(2, decoded));
+            Assert.Equal(rows.Skip(39).Select(x => unchecked((ulong)x)).ToArray(), decoded);
+
+            // The test provider publishes the very same sealed bytes, not
+            // an independently re-encoded or unverified projection.
+            var store = new FileJournalBlockStore(Path.Combine(directory, "blocks"), JournalStorageAccess.Buffered);
+            using var heads = new FileJournalHeadStore(Path.Combine(directory, "heads"), store,
+                Guid.NewGuid(), 39, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            var head = heads.Append(heads.Create(), 1, 2, block);
+            var range = Assert.IsType<JournalRangeReference>(heads.FindRange(head, 2));
+            Assert.Equal(block.Reference.Digest, range.Block.Digest);
+            long[] evidence = new long[12];
+            Marshal.Copy(request, evidence, 0, 12);
+            evidence[0] = 2;
+            evidence[4] ^= 1;
+            Marshal.Copy(evidence, 0, receipt, 12);
+            Assert.Equal(0L, Ack());
+            Assert.Equal(5L, Marshal.ReadInt64(control));
+            evidence[4] ^= 1;
+            Marshal.Copy(evidence, 0, receipt, 12);
+            Marshal.WriteInt64(window, 38 * 8, 18);
+            Assert.Equal(0L, Ack());
+            Assert.Equal(5L, Marshal.ReadInt64(control));
+            Marshal.Copy(rows, 0, window, rows.Length);
+            Assert.Equal(1L, Prepare());
+            Assert.Equal(1L, Ack());
+            Assert.Equal(1L, Marshal.ReadInt64(control));
+            Assert.Equal(2L, Marshal.ReadInt64(control, 8));
+            Assert.Equal(0L, Ack());
+        }
+        finally
+        {
+            foreach (nint p in buffers) Marshal.FreeHGlobal(p);
+            Directory.Delete(directory, recursive: true);
+        }
+    }
+
+    [Fact]
     public void NativeJournalSegmentRotatesAndReadsAcrossSparseIndexWithoutLosingRows()
     {
         var runtime = NativeRuntime.Value;
