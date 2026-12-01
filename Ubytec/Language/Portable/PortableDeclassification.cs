@@ -40,8 +40,7 @@ public sealed partial class PortableTemporalCoordinator
         RequireBoundary();
         ArgumentNullException.ThrowIfNull(signature);
         var grant = ResolveRelease(capability);
-        if (context.Session != Session || !_live.Contains(context.Ordinal) || grant.Context != context ||
-            grant.Revoked is not null || grant.Consumed is not null || Round >= grant.Through ||
+        if (!IsReleaseActive(grant, context) || Round >= grant.Through ||
             signature.Operation != EntityAuthorityOperation.Release ||
             signature.Slot >= PortableCallableTable.MaxSlotsPerFunction ||
             signature.Subject != EntityType.Of(PrimitiveType.UInt64) || signature.Result != signature.Subject)
@@ -86,6 +85,16 @@ public sealed partial class PortableTemporalCoordinator
             throw new UnauthorizedAccessException("Foreign or unknown declassification capability.");
         return grant;
     }
+
+    // Common lifetime predicate for slot admission and committed release.
+    // Grant identity, context identity and session identity are distinct.
+    // Expiration is inclusive for execution, but binding at that boundary
+    // cannot authorize a future turn.
+    private bool IsReleaseActive(ReleaseGrant grant, PortableRuntimeContextId context) =>
+        context.Session == Session && _live.Contains(context.Ordinal) &&
+        grant.Context == context && grant.Source.Context == context &&
+        ContextVisibility(context.Ordinal) == PortableEventVisibility.Secret &&
+        grant.Revoked is null && grant.Consumed is null && Round <= grant.Through;
 
     public void RevokeDeclassification(PortableDeclassificationCapability capability)
     {
@@ -132,17 +141,16 @@ public sealed partial class PortableTemporalCoordinator
         throw new UnauthorizedAccessException("Event has no compatible releasable scalar observation.");
     }
 
-    private void CommitDeclassification(PortableTurnKey key, PortableDeclassificationCapability capability)
+    private void CommitDeclassification(PortableTurnKey key, PortableDeclassificationCapability capability,
+        bool requireUInt64Resource)
     {
         RequireCommitTurn(key);
         var grant = ResolveRelease(capability);
-        if (grant.Context != key.Context || grant.Revoked is not null || grant.Consumed is not null ||
-            Round <= grant.Issued || Round > grant.Through ||
-            ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Secret)
+        if (!IsReleaseActive(grant, key.Context) || Round <= grant.Issued)
             throw new UnauthorizedAccessException("Declassification capability not valid for this turn.");
-        // A slot binding has already checked the exact immutable source's
-        // resource type. Revalidate the source at the release boundary.
-        ulong value = ReadReleaseValue(grant.Source);
+        // Revalidate the exact source and the actual invocation path.
+        // The slot path never falls back to the untyped host result contract.
+        ulong value = ReadReleaseValue(grant.Source, requireUInt64Resource);
         // Deliberate, narrowly scoped bypass of the context-label join.
         // The public projection is a new event, causally linked to the
         // exact source; the original event and context remain secret.

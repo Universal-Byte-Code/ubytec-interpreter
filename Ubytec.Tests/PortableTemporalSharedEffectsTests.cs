@@ -211,6 +211,95 @@ public sealed class PortableTemporalSharedEffectsTests
     }
 
     [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ReleaseSlotAliasesShareOneConsumptionOrRevocation(bool parallel, bool revoke)
+    {
+        using var c = new PortableTemporalCoordinator();
+        var context = c.CreateContext();
+        var secret = c.CreateSharedLocation(42, PortableEventVisibility.Secret);
+        c.GrantShared(context, secret, All);
+        c.RunRound(k => Mem(k, PortableTurnKind.SharedRead, secret), parallel);
+        var cap = c.GrantDeclassification(context, c.Events[^1].Id, c.Round + 2);
+        var u64 = EntityType.Of(PrimitiveType.UInt64);
+        c.BindReleaseSlot(context, new(7, EntityAuthorityOperation.Release, u64, u64), cap);
+        c.BindReleaseSlot(context, new(8, EntityAuthorityOperation.Release, u64, u64), cap);
+
+        if (revoke)
+        {
+            c.RevokeDeclassification(cap);
+            c.RevokeDeclassification(cap); // idempotent
+        }
+        else
+            c.RunRound(k => new(k, PortableTurnKind.Declassify, ReleaseSlot: 7), parallel);
+
+        int prior = c.Events.Count;
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            c.RunRound(k => new(k, PortableTurnKind.Declassify, ReleaseSlot: 8), parallel));
+        Assert.Equal(prior, c.Events.Count);
+        Assert.Equal(revoke ? 0 : 1,
+            c.ProjectPublicTimeline().Count(e => e.PublicEvent?.Effect?.Kind == PortableTemporalEffectKind.Declassify));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReleaseExpiryIsInclusiveForCommitButNotForNewSlotBinding(bool parallel)
+    {
+        using var c = new PortableTemporalCoordinator();
+        var context = c.CreateContext();
+        var secret = c.CreateSharedLocation(42, PortableEventVisibility.Secret);
+        c.GrantShared(context, secret, All);
+        c.RunRound(k => Mem(k, PortableTurnKind.SharedRead, secret), parallel);
+        var source = c.Events[^1].Id;
+        ulong deadline = c.Round + 1;
+        var expired = c.GrantDeclassification(context, source, deadline);
+        var usable = c.GrantDeclassification(context, source, deadline);
+        var u64 = EntityType.Of(PrimitiveType.UInt64);
+        c.BindReleaseSlot(context, new(7, EntityAuthorityOperation.Release, u64, u64), usable);
+        c.RunRound(k => new(k, PortableTurnKind.Declassify, ReleaseSlot: 7), parallel);
+        Assert.Equal(deadline, c.Round);
+        Assert.Equal(42UL, c.Events[^1].Effect!.Value);
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            c.BindReleaseSlot(context, new(8, EntityAuthorityOperation.Release, u64, u64), expired));
+        int prior = c.Events.Count;
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            c.RunRound(k => new(k, PortableTurnKind.Declassify, Release: expired), parallel));
+        Assert.Equal(prior, c.Events.Count);
+    }
+
+    [Fact]
+    public void ReleaseCapabilityCannotCrossSessionsWithEqualOrdinals()
+    {
+        using var first = new PortableTemporalCoordinator();
+        using var second = new PortableTemporalCoordinator();
+        static (PortableRuntimeContextId Context, PortableDeclassificationCapability Capability) Prepare(
+            PortableTemporalCoordinator coordinator)
+        {
+            var context = coordinator.CreateContext();
+            var secret = coordinator.CreateSharedLocation(42, PortableEventVisibility.Secret);
+            coordinator.GrantShared(context, secret, All);
+            coordinator.RunRound(k => Mem(k, PortableTurnKind.SharedRead, secret));
+            return (context, coordinator.GrantDeclassification(context, coordinator.Events[^1].Id,
+                coordinator.Round + 1));
+        }
+        var a = Prepare(first);
+        var b = Prepare(second);
+        Assert.Equal(a.Capability.Ordinal, b.Capability.Ordinal);
+        Assert.Equal(a.Context.Ordinal, b.Context.Ordinal);
+        Assert.NotEqual(a.Context.Session, b.Context.Session);
+        var u64 = EntityType.Of(PrimitiveType.UInt64);
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            second.BindReleaseSlot(b.Context, new(7, EntityAuthorityOperation.Release, u64, u64), a.Capability));
+        Assert.Throws<UnauthorizedAccessException>(() => second.RevokeDeclassification(a.Capability));
+        // Rejected foreign authority did not revoke or consume the real grant.
+        second.RunRound(k => new(k, PortableTurnKind.Declassify, Release: b.Capability));
+        Assert.Equal(42UL, second.Events[^1].Effect!.Value);
+    }
+
+    [Theory]
     [InlineData("reused")]
     [InlineData("expired")]
     [InlineData("revoked")]

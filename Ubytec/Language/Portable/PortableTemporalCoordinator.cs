@@ -471,7 +471,10 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             case PortableTurnKind.SharedCompareExchange:
                 CommitShared(ordinal, proposal.Kind, proposal.Shared!.Value); break;
             case PortableTurnKind.Declassify:
-                CommitDeclassification(proposal.Key, proposal.Release ?? ResolveReleaseSlot(proposal.Key, proposal.ReleaseSlot!.Value)); break;
+                CommitDeclassification(proposal.Key,
+                    proposal.Release ?? ResolveReleaseSlot(proposal.Key, proposal.ReleaseSlot!.Value),
+                    requireUInt64Resource: proposal.ReleaseSlot.HasValue);
+                break;
             case PortableTurnKind.Send:
             case PortableTurnKind.Receive:
                 CommitMessage(ordinal, proposal.Kind, proposal.Message!.Value); break;
