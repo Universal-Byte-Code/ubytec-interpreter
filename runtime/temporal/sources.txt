@@ -49,3 +49,4 @@ typed-medium-scheduler.ubc
 typed-journal.ubc
 typed-journal-provider.ubc
 typed-vector-clock.ubc
+typed-vector-codec.ubc

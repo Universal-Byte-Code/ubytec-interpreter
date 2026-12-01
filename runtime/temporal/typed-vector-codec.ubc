@@ -1,0 +1,237 @@
+module (name:"temporal_typed_vector_codec",version:"0.1",author:"Ubytec")
+{
+    // Exact byte ranges (not cell extents). Trusted host owns all buffers.
+    func TemporalTypedVectorByteExtent(t_uint64 bytes,t_uint64 length) -> t_uint64
+    {
+        if @bytes == 0 || @length == 0
+            return 0
+        end
+        return @bytes <= 0xFFFF_FFFF_FFFF_FFFF - @length
+    }
+
+    func TemporalTypedVectorByteDisjoint(t_uint64 lhs,t_uint64 lhsLength,t_uint64 rhs,t_uint64 rhsLength) -> t_uint64
+    {
+        if !TemporalTypedVectorByteExtent(@lhs, @lhsLength) || !TemporalTypedVectorByteExtent(@rhs, @rhsLength)
+            return 0
+        end
+        if @lhs >= @rhs
+            return @lhs - @rhs >= @rhsLength
+        end
+        return @rhs - @lhs >= @lhsLength
+    }
+
+    func TemporalTypedVectorByteSet(t_uint64 bytes,t_uint64 offset,t_uint64 value) -> t_void
+    {
+        push @bytes + @offset
+        load value
+        store t_byte
+        return
+    }
+
+    func TemporalTypedVectorVarSize(t_uint64 value) -> t_uint64
+    {
+        t_uint64 size = 1
+        while @value >= 128
+            value = @value / 128
+            ++size
+        end
+        return @size
+    }
+
+    // Validated canonical unsigned LEB128 length or zero on failure.
+    func TemporalTypedVectorVarReadSize(t_uint64 bytes,t_uint64 length,t_uint64 offset) -> t_uint64
+    {
+        if !TemporalTypedVectorByteExtent(@bytes, @length) || @offset >= @length
+            return 0
+        end
+        t_uint64 i = 0
+        t_uint64 octet = 0
+        while @i < 10 && @i < @length - @offset
+            octet = TemporalAuthorityReadByte(@bytes, @offset + @i)
+            if @i == 9 && @octet > 1
+                return 0
+            end
+            if @octet < 128
+                if @i != 0 && @octet == 0
+                    return 0
+                end
+                return @i + 1
+            end
+            ++i
+        end
+        return 0
+    }
+
+    // Internal: length must be previously validated against immutable bytes.
+    func TemporalTypedVectorVarValue(t_uint64 bytes,t_uint64 offset,t_uint64 size) -> t_uint64
+    {
+        t_uint64 value = 0
+        t_uint64 i = 0
+        while @i < @size
+            value = @value | ((TemporalAuthorityReadByte(@bytes, @offset + @i) & 127) << (@i * 7))
+            ++i
+        end
+        return @value
+    }
+
+    // Internal: output capacity must have been preflighted.
+    func TemporalTypedVectorVarWrite(t_uint64 bytes,t_uint64 offset,t_uint64 value) -> t_uint64
+    {
+        t_uint64 i = 0
+        while @value >= 128
+            call TemporalTypedVectorByteSet(@bytes, @offset + @i, @value % 128 + 128)
+            value = @value / 128
+            ++i
+        end
+        call TemporalTypedVectorByteSet(@bytes, @offset + @i, @value)
+        return @i + 1
+    }
+
+    // Session bytes use the existing Guid.TryWriteBytes order (16 bytes).
+    // Reject empty identity. Identity is not authority.
+    func TemporalTypedVectorSessionValid(t_uint64 sessionBytes) -> t_uint64
+    {
+        if !TemporalTypedVectorByteExtent(@sessionBytes, 16)
+            return 0
+        end
+        t_uint64 i = 0
+        t_uint64 nonzero = 0
+        while @i < 16
+            nonzero = @nonzero | TemporalAuthorityReadByte(@sessionBytes, @i)
+            ++i
+        end
+        return @nonzero != 0
+    }
+
+    // Full UVC0 byte extent, zero invalid. Check every addition.
+    func TemporalTypedVectorSparseSize(t_uint64 vector,t_uint64 extent,t_uint64 count) -> t_uint64
+    {
+        if !TemporalTypedVectorValidate(@vector, @extent, @count)
+            return 0
+        end
+        t_uint64 size = 20 + TemporalTypedVectorVarSize(@count)
+        t_uint64 i = 0
+        t_uint64 previous = 0
+        t_uint64 dimension = 0
+        t_uint64 needed = 0
+        while @i < @count
+            dimension = TemporalCellGet(@vector, @i * 2)
+            needed = TemporalTypedVectorVarSize(@dimension - @previous) + TemporalTypedVectorVarSize(TemporalCellGet(@vector, @i * 2 + 1))
+            if @needed > 0xFFFF_FFFF_FFFF_FFFF - @size
+                return 0
+            end
+            size = @size + @needed
+            previous = @dimension
+            ++i
+        end
+        return @size
+    }
+
+    // No writes before all range, capacity and canonical input checks.
+    func TemporalTypedVectorSparseEncode(t_uint64 vector,t_uint64 extent,t_uint64 count,t_uint64 sessionBytes,t_uint64 output,t_uint64 capacity) -> t_uint64
+    {
+        t_uint64 size = TemporalTypedVectorSparseSize(@vector, @extent, @count)
+        if @size == 0 || @size > @capacity || !TemporalTypedVectorSessionValid(@sessionBytes) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @vector, @extent * 8) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @sessionBytes, 16)
+            return 0
+        end
+        call TemporalTypedVectorByteSet(@output, 0, 85)
+        call TemporalTypedVectorByteSet(@output, 1, 86)
+        call TemporalTypedVectorByteSet(@output, 2, 67)
+        call TemporalTypedVectorByteSet(@output, 3, 48)
+        t_uint64 i = 0
+        while @i < 16
+            call TemporalTypedVectorByteSet(@output, @i + 4, TemporalAuthorityReadByte(@sessionBytes, @i))
+            ++i
+        end
+        t_uint64 offset = 20 + TemporalTypedVectorVarWrite(@output, 20, @count)
+        t_uint64 previous = 0
+        t_uint64 dimension = 0
+        i = 0
+        while @i < @count
+            dimension = TemporalCellGet(@vector, @i * 2)
+            offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @dimension - @previous)
+            offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, TemporalCellGet(@vector, @i * 2 + 1))
+            previous = @dimension
+            ++i
+        end
+        return @offset
+    }
+
+    // Shared sizing/decoding pass. The second pass is allowed to write
+    // only after the first validated the complete immutable input.
+    func TemporalTypedVectorSparseReadCore(t_uint64 bytes,t_uint64 length,t_uint64 output) -> t_uint64
+    {
+        t_uint64 offset = 20
+        t_uint64 size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset)
+        if @size == 0
+            return 0
+        end
+        t_uint64 count = TemporalTypedVectorVarValue(@bytes, @offset, @size)
+        offset = @offset + @size
+        if @count > (@length - @offset) / 2
+            return 0
+        end
+        local
+        {
+            t_uint64 i 0 t_uint64 previous 0 t_uint64 gap 0 t_uint64 counter 0
+        }
+        while @i < @count
+            size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset)
+            if @size == 0
+                return 0
+            end
+            gap = TemporalTypedVectorVarValue(@bytes, @offset, @size)
+            offset = @offset + @size
+            if (@i != 0 && @gap == 0) || @gap > 0xFFFF_FFFF_FFFF_FFFF - @previous
+                return 0
+            end
+            previous = @previous + @gap
+            size = TemporalTypedVectorVarReadSize(@bytes, @length, @offset)
+            if @size == 0
+                return 0
+            end
+            counter = TemporalTypedVectorVarValue(@bytes, @offset, @size)
+            offset = @offset + @size
+            if @counter == 0
+                return 0
+            end
+            if @output != 0
+                call TemporalCellSet(@output, @i * 2, @previous)
+                call TemporalCellSet(@output, @i * 2 + 1, @counter)
+            end
+            ++i
+        end
+        if @offset != @length
+            return 0
+        end
+        return @count + 1
+    }
+
+    // Return count + 1, including empty. Zero means invalid.
+    func TemporalTypedVectorSparseReadSize(t_uint64 bytes,t_uint64 length,t_uint64 sessionBytes) -> t_uint64
+    {
+        if @length < 21 || !TemporalTypedVectorByteExtent(@bytes, @length) || !TemporalTypedVectorSessionValid(@sessionBytes)
+            return 0
+        end
+        if TemporalAuthorityReadByte(@bytes, 0) != 85 || TemporalAuthorityReadByte(@bytes, 1) != 86 || TemporalAuthorityReadByte(@bytes, 2) != 67 || TemporalAuthorityReadByte(@bytes, 3) != 48
+            return 0
+        end
+        t_uint64 i = 0
+        while @i < 16
+            if TemporalAuthorityReadByte(@bytes, @i + 4) != TemporalAuthorityReadByte(@sessionBytes, @i)
+                return 0
+            end
+            ++i
+        end
+        return TemporalTypedVectorSparseReadCore(@bytes, @length, 0)
+    }
+
+    func TemporalTypedVectorSparseDecode(t_uint64 bytes,t_uint64 length,t_uint64 sessionBytes,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        t_uint64 required = TemporalTypedVectorSparseReadSize(@bytes, @length, @sessionBytes)
+        if @required == 0 || !TemporalTypedVectorExtent(@output, @extent) || @required - 1 > @extent / 2 || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @bytes, @length) || !TemporalTypedVectorByteDisjoint(@output, @extent * 8, @sessionBytes, 16)
+            return 0
+        end
+        return TemporalTypedVectorSparseReadCore(@bytes, @length, @output)
+    }
+}
