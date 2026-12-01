@@ -1959,6 +1959,14 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(3L, Create(0, 2, 1024 + 11, 7)); // readonly
             Assert.Equal(0L, Write(3, 1024 + 11, 9));
             Assert.Equal(0L, Create(0, 3, 11, 3)); // capacity
+            long AllocateStatus(long binding) => Invoke("TemporalTypedIndividualAllocateStatus",
+                Address(arena), "0", "1", "0", binding.ToString(), "11", "3", "11");
+            Assert.Equal(2L, AllocateStatus(3)); // valid fresh binding, no free row
+            Assert.Equal(0L, AllocateStatus(0)); // duplicate binding takes precedence over capacity
+            Assert.Equal(3L, Marshal.ReadInt64(arena, 3 * 8));
+            Marshal.WriteInt64(arena, 3 * 8, -1);
+            Assert.Equal(0L, AllocateStatus(3)); // identity overflow is not a guest quota
+            Marshal.WriteInt64(arena, 3 * 8, 3);
             Assert.Equal(1L, Invoke("TemporalTypedIndividualRetire", Address(arena), "0", "1", "1", "0"));
             Assert.Equal(0L, Read(1, 5));
             Assert.Equal(0L, Read(2, 65536 + 5)); // stale nested designation
@@ -2668,13 +2676,14 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData(4)] // send after destination closure faults only sender
     [InlineData(5)] // full admitted queue faults only sender
     [InlineData(6)] // invocation exceeds admitted depth, other context finishes
+    [InlineData(7)] // local arena exhausted, other context finishes
     public void NativeTypedBatchClosedFrontierCancelsOrDeliversDeterministically(int scenario)
     {
         var integer = new PortableEntityTypeEntry(
             Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
             Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
         PortableTypedInstruction Push(ulong value) => new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: value);
-        var source = new PortableTypedFunction([], 0, integer, scenario switch
+        var source = new PortableTypedFunction(scenario == 7 ? [integer, integer] : [], 0, integer, scenario switch
         {
             0 => [new(PortableTypedOperation.Receive, 1), new(PortableTypedOperation.Return)],
             1 or 3 => [Push(0), new(PortableTypedOperation.Return)],
@@ -2683,13 +2692,15 @@ public sealed class PortableSelfHostedTemporalTests
             5 => [Push(73), new(PortableTypedOperation.Send, 1), Push(99),
                 new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)],
             6 => [new(PortableTypedOperation.Call, 1), new(PortableTypedOperation.Return)],
+            7 => [Push(73), new(PortableTypedOperation.Initialize, 0),
+                Push(99), new(PortableTypedOperation.Initialize, 1), Push(0), new(PortableTypedOperation.Return)],
             _ => [Push(73), new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)]
         });
         var destination = new PortableTypedFunction([], 0, integer, scenario switch
         {
             2 or 3 or 5 => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 6),
                 new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)],
-            4 or 6 => [Push(42), new(PortableTypedOperation.Return)],
+            4 or 6 or 7 => [Push(42), new(PortableTypedOperation.Return)],
             _ => [new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)]
         });
         PortableTypedPipeGrant[] edges = scenario == 0 ? [new(0, 1), new(1, 0)] : [new(0, 1)];
@@ -2725,7 +2736,7 @@ public sealed class PortableSelfHostedTemporalTests
                 "20", "1", "1", "1", Address(states), "18", Address(frames), "18", Address(arenas), "20",
                 Address(loans), "22", Address(operands), "1028", Address(arguments), "320",
                 Address(queue), "19", scenario == 5 ? "1" : "2", Address(output), "6", Address(events), (17 * 32).ToString());
-            Assert.Equal(scenario switch { 0 or 1 => 6L, 2 or 5 => 14L, 3 => 11L, 6 => 5L, _ => 12L }, count);
+            Assert.Equal(scenario switch { 0 or 1 => 6L, 2 or 5 => 14L, 3 => 11L, 6 => 5L, 7 => 8L, _ => 12L }, count);
             long[][] rows = Enumerable.Range(0, (int)count).Select(i =>
             {
                 long[] row = new long[17];
@@ -2760,6 +2771,18 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Equal(0L, closed[16]);
                 }
                 Assert.Equal(7L, Marshal.ReadInt64(states, 9 * 8));
+            }
+            else if (scenario == 7)
+            {
+                var trap = Assert.Single(rows, r => r[5] == 5);
+                Assert.Equal(1L, trap[1]);
+                Assert.Equal(3L, trap[8]);
+                Assert.Equal(16L, trap[9]);
+                Assert.Equal(3L, Marshal.ReadInt64(states));
+                Assert.Equal(2L, Marshal.ReadInt64(states, 9 * 8));
+                Assert.Equal(42L, Marshal.ReadInt64(states, 14 * 8));
+                Assert.Equal(1L, Marshal.ReadInt64(arenas, 3 * 8)); // only first identity issued
+                Assert.Equal(0L, Marshal.ReadInt64(arenas, 4 * 8)); // abort retires first binding
             }
             else if (scenario == 6)
             {
@@ -4144,6 +4167,13 @@ public sealed class PortableSelfHostedTemporalTests
             long scalar = Invoke("TemporalTypedInternScalar", Address(pool), "10", "0");
             long reference = Invoke("TemporalTypedInternDesignate", Address(pool), scalar.ToString(), "1", "0", "0");
             Assert.Equal(1L, Invoke("TemporalTypedInternedAccessCreate", Address(run), "1", "1", "0", "0", scalar.ToString(), "42"));
+            Marshal.WriteInt64(arena, 2 * 8, 1);
+            long CreateStatus(long bindingIndex) => Invoke("TemporalTypedInternedAccessCreateStatus",
+                Address(run), "1", "1", "0", bindingIndex.ToString(), scalar.ToString(), "99");
+            Assert.Equal(2L, CreateStatus(1));
+            Assert.Equal(0L, CreateStatus(0));
+            Assert.Equal(1L, Marshal.ReadInt64(arena, 3 * 8));
+            Marshal.WriteInt64(arena, 2 * 8, 4);
             // Seed only the verified operand snapshots at the instruction
             // boundaries; the remaining dispatcher is not implemented yet.
             Marshal.WriteInt64(frames, 7 * 8, 3); // root CALL PC

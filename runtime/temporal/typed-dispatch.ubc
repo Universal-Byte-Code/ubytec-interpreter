@@ -230,8 +230,9 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
                                     return 0
                                 end
                                 bits = TemporalCellGet(@values, @height)
-                                if !TemporalTypedAccessCreate(@arena, @ledger, @context, @activation, @region, @bindingIndex, @key, @bits)
-                                    return 0
+                                t_uint64 allocationStatus = TemporalTypedAccessCreateStatus(@arena, @ledger, @context, @activation, @region, @bindingIndex, @key, @bits)
+                                if @allocationStatus != 1
+                                    return @allocationStatus
                                 end
                                 --height
                             end

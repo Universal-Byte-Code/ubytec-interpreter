@@ -251,10 +251,24 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
 
     func TemporalTypedAccessCreate(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 region,t_uint64 bindingIndex,t_uint64 key,t_uint64 bits) -> t_uint64
     {
+        if TemporalTypedAccessCreateStatus(@arena, @ledger, @context, @activation, @region, @bindingIndex, @key, @bits) != 1
+            return 0
+        end
+        return TemporalCellGet(@arena, 3)
+    }
+
+    // 0 structural/content validation failure, 1 committed,
+    // 2 admitted individual storage capacity exhausted.
+    func TemporalTypedAccessCreateStatus(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 region,t_uint64 bindingIndex,t_uint64 key,t_uint64 bits) -> t_uint64
+    {
         if !TemporalTypedAccessContentValid(@arena, @ledger, @context, @activation, @key, @bits)
             return 0
         end
-        return TemporalTypedIndividualCreateVerified(@arena, @context, @activation, @region, @bindingIndex, @key, @bits)
+        t_uint64 primitive = 0
+        if @key < 65536
+            primitive = @key & 255
+        end
+        return TemporalTypedIndividualAllocateStatus(@arena, @context, @activation, @region, @bindingIndex, @key, @bits, @primitive)
     }
 
     func TemporalTypedAccessRead(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 output) -> t_uint64

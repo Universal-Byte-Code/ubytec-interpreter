@@ -133,8 +133,9 @@ module (name:"temporal_typed_interned_dispatch",version:"0.1",author:"Ubytec")
                         if @height <= @floor || @bindingIndex < TemporalCellGet(@row, 0) || TemporalCellGet(@keys, @height) != @key
                             return 0
                         end
-                        if !TemporalTypedInternedAccessCreate(@run, @context, @activation, @region, @bindingIndex, @key, TemporalCellGet(@values, @height))
-                            return 0
+                        t_uint64 allocationStatus = TemporalTypedInternedAccessCreateStatus(@run, @context, @activation, @region, @bindingIndex, @key, TemporalCellGet(@values, @height))
+                        if @allocationStatus != 1
+                            return @allocationStatus
                         end
                         --height
                     end

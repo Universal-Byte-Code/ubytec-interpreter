@@ -166,6 +166,16 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
     // type identity and its scalar primitive (0 for a designation).
     func TemporalTypedIndividualAllocate(t_uint64 arena,t_uint64 context,t_uint64 activation,t_uint64 region,t_uint64 bindingIndex,t_uint64 key,t_uint64 bits,t_uint64 primitive) -> t_uint64
     {
+        if TemporalTypedIndividualAllocateStatus(@arena, @context, @activation, @region, @bindingIndex, @key, @bits, @primitive) != 1
+            return 0
+        end
+        return TemporalCellGet(@arena, 3)
+    }
+
+    // 0 structural/content validation failure, 1 committed,
+    // 2 admitted individual storage capacity exhausted.
+    func TemporalTypedIndividualAllocateStatus(t_uint64 arena,t_uint64 context,t_uint64 activation,t_uint64 region,t_uint64 bindingIndex,t_uint64 key,t_uint64 bits,t_uint64 primitive) -> t_uint64
+    {
         local
         {
             t_uint64 i 0 t_uint64 row 0 t_uint64 freeRow 0 t_uint64 identity 0
@@ -173,7 +183,7 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
         if @activation == 0 || @bindingIndex >= 4096 || !TemporalTypedIndividualContext(@arena, @context)
             return 0
         end
-        if @key == 0 || @primitive > 11
+        if @key == 0 || @primitive > 11 || TemporalTypedIndividualCells(TemporalCellGet(@arena, 2)) == 0
             return 0
         end
         if TemporalCellGet(@arena, 3) == 0xFFFF_FFFF_FFFF_FFFF
@@ -193,7 +203,7 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
             ++i
         end
         if @freeRow == 0
-            return 0
+            return 2
         end
         identity = TemporalCellGet(@arena, 3) + 1
         if @primitive != 0
@@ -206,7 +216,7 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@freeRow, 5, @bits)
         call TemporalCellSet(@arena, 3, @identity)
         call TemporalCellSet(@freeRow, 0, @identity)
-        return @identity
+        return 1
     }
 
     // On failure the output cell is untouched. Nested designations must

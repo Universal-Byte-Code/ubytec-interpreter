@@ -128,11 +128,21 @@ module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
 
     func TemporalTypedInternedAccessCreate(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 region,t_uint64 bindingIndex,t_uint64 key,t_uint64 bits) -> t_uint64
     {
+        if TemporalTypedInternedAccessCreateStatus(@run, @context, @activation, @region, @bindingIndex, @key, @bits) != 1
+            return 0
+        end
+        return TemporalCellGet(TemporalTypedMediumContextStorage(@run, @context, 1), 3)
+    }
+
+    // 0 structural/content validation failure, 1 committed,
+    // 2 admitted individual storage capacity exhausted.
+    func TemporalTypedInternedAccessCreateStatus(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 region,t_uint64 bindingIndex,t_uint64 key,t_uint64 bits) -> t_uint64
+    {
         if !TemporalTypedInternedContentValid(@run, @context, @activation, @key, @bits)
             return 0
         end
         t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1)
-        return TemporalTypedIndividualAllocate(@arena, @context, @activation, @region, @bindingIndex, @key, @bits, TemporalTypedInternedStoragePrimitive(TemporalTypedInternedPool(@run), @key))
+        return TemporalTypedIndividualAllocateStatus(@arena, @context, @activation, @region, @bindingIndex, @key, @bits, TemporalTypedInternedStoragePrimitive(TemporalTypedInternedPool(@run), @key))
     }
 
     func TemporalTypedInternedAccessRead(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 output) -> t_uint64
