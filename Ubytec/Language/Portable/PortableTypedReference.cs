@@ -178,7 +178,8 @@ internal static class PortableTypedReference
 
         void Charge()
         {
-            if (fuel-- <= 0) throw new InvalidDataException("Typed reference fuel exhausted.");
+            if (fuel == 0) throw new InvalidDataException("Typed reference fuel exhausted.");
+            fuel--;
         }
         Id Target(Operand operand) => operand is Operand.Designation target ? target.Identity :
             throw new InvalidDataException("Typed reference requires designation operand.");
@@ -187,7 +188,7 @@ internal static class PortableTypedReference
             PortableNominalRuntimeAuthority.Activation? callerCapability = null, int callerPc = -1)
         {
             if (depth >= maxDepth) throw new InvalidDataException("Typed reference invocation depth exceeded.");
-            Charge();
+            // CALL was charged by the caller; root admission is not an opcode.
             int index = AnalysisIndex(address);
             var capabilityFrame = runtimeAuthority?.Enter(index, callerCapability, callerPc);
             var function = modules[address.Module].Functions[address.Function];
@@ -201,11 +202,12 @@ internal static class PortableTypedReference
             var owned = new Dictionary<int, Id>();
             var stack = new List<Operand>();
 
-            void Transition(IReadOnlyList<int> target, int? reenter = null, bool cleanup = false)
+            void Transition(IReadOnlyList<int> target, int? reenter = null)
             {
+                // Canonical scope transitions belong to the preceding
+                // instruction or root admission and do not consume fuel.
                 foreach (var step in scopeStack.Plan(target, reenter))
                 {
-                    if (!cleanup) Charge();
                     scopeStack.Commit(step,
                         region =>
                         {
@@ -479,7 +481,7 @@ internal static class PortableTypedReference
             }
             finally
             {
-                Transition([], cleanup: true);
+                Transition([]);
                 authority.Close();
                 if (capabilityFrame is not null) runtimeAuthority!.Close(capabilityFrame);
                 activations.Add(identity.CloseObserved(activation, aborted: !completed));

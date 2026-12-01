@@ -73,7 +73,7 @@ internal static class PortableTypedTemporal
         string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
         var admitted = plan.Functions;
         var roots = entries.ToArray();
-        var eventBound = EventBound(roots.Length, fuel, maxDepth, MaySuspendReceive(admitted));
+        var eventBound = EventBound(roots.Length, fuel, maxDepth, admitted);
         using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length);
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes);
     }
@@ -101,7 +101,7 @@ internal static class PortableTypedTemporal
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 || maxStack is < 1 or > 4096)
             throw new InvalidDataException("Invalid owned nominal execution extent.");
         int[] roots = Enumerable.Repeat(plan.Entry, contexts).ToArray();
-        using var coordinator = new PortableTemporalCoordinator(maxEvents: EventBound(contexts, fuel, maxDepth),
+        using var coordinator = new PortableTemporalCoordinator(maxEvents: EventBound(contexts, fuel, maxDepth, plan.Functions),
             maxContexts: contexts, replay: expectedReplay?.Observations);
         // Scheduled/replayed authority never shares mutable state with the
         // host. The coordinator alone applies its admission journal.
@@ -151,7 +151,7 @@ internal static class PortableTypedTemporal
         PortableNominalExecutionGate.RequireUnowned(plan.Functions, plan.AggregateContracts);
         var topology = plan.Topology ?? throw new InvalidDataException("Typed binary has no process topology.");
         int[] roots = topology.Processes.Select(p => p.Function).ToArray();
-        int bound = EventBound(roots.Length, fuel, maxDepth, MaySuspendReceive(plan.Functions));
+        int bound = EventBound(roots.Length, fuel, maxDepth, plan.Functions);
         using var coordinator = new PortableTemporalCoordinator(maxEvents: bound, maxContexts: roots.Length);
         return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
             closedDigest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot)),
@@ -163,7 +163,7 @@ internal static class PortableTypedTemporal
         int fuel = 100_000, int maxDepth = 128, int maxStack = 4096, bool parallel = false)
     {
         var linked = PortableTypedModuleLinker.Link(modules, entryModule);
-        int bound = EventBound(contexts, fuel, maxDepth);
+        int bound = EventBound(contexts, fuel, maxDepth, linked.Plan.Functions);
         using var coordinator = new PortableTemporalCoordinator(maxEvents: bound, maxContexts: contexts);
         return RunLinked(coordinator, linked, contexts, fuel, maxDepth, maxStack, parallel);
     }
@@ -183,15 +183,26 @@ internal static class PortableTypedTemporal
             PortableTypedOperation.ReceiveDesignation or PortableTypedOperation.ReceiveComponent or
             PortableTypedOperation.ReceiveAggregateValue));
 
-    private static int EventBound(int contexts, int fuel, int maxDepth, bool maySuspendReceive = false)
+    private static int EventBound(int contexts, int fuel, int maxDepth,
+        IReadOnlyList<PortableTypedFunction> functions)
     {
         CheckContexts(contexts);
         if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128)
             throw new InvalidDataException("Invalid typed temporal execution extent.");
-        // A blocking occurrence can publish one wait before its charged
-        // delivery/fault. Reserve that independent journal capacity rather
-        // than charging execution fuel for a suspended instruction.
-        long bound = (long)contexts * ((maySuspendReceive ? 2L : 1L) * fuel + (long)maxDepth * 130 + 8);
+        // One primary event per charged instruction. A CALL's primary
+        // event is callee entry; its root scope enter/leave and activation
+        // leave cost at most three additional events. Verified lexical
+        // edges enter at most one nested region (including reentry);
+        // total nested exits are bounded by total nested entries.
+        // Each blocking receive can also publish one uncharged wait.
+        // Retain the previous bounded lifecycle/fault reserve.
+        long perInstruction = 1;
+        if (functions.Any(f => f.Code.Any(i => i.Operation == PortableTypedOperation.Call)))
+            perInstruction += 3;
+        if (functions.Any(f => f.Lexical is { } layout && layout.Paths.Any(p => p.Count > 1)))
+            perInstruction += 2;
+        if (MaySuspendReceive(functions)) perInstruction++;
+        long bound = (long)contexts * (perInstruction * fuel + (long)maxDepth * 130 + 8);
         if (bound > 4_000_000) throw new InvalidDataException("Typed temporal event budget.");
         return (int)bound;
     }
@@ -287,9 +298,7 @@ internal static class PortableTypedTemporal
         PortableNominalRuntimeAuthority? runtimeAuthority = null)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
-        // Linked and owned entry profiles do not admit process channels.
-        coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth,
-            linked is null && !ownedAdmission && MaySuspendReceive(admitted)));
+        coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
         foreach (int root in roots)
             if ((uint)root >= (uint)admitted.Count || admitted[root].ArgumentCount != 0 ||
                 admitted[root].Result.IsDesignation || admitted[root].Result.IsAggregate)
@@ -969,8 +978,17 @@ internal static class PortableTypedTemporal
             int? callerPc = caller?.Pc;
             try
             {
-                if (!cleanup && fuel-- <= 0)
-                    throw new InvalidDataException("Typed temporal fuel exhausted.");
+                // The portable fuel unit is an attempted guest instruction,
+                // not its separately journaled lifecycle bookkeeping.
+                // CALL and RETURN_PENDING already represent their instruction;
+                // root admission, scope transitions and final retirement do not.
+                bool charge = !cleanup && decision.Kind is RuntimeTurnKind.Execute or
+                    RuntimeTurnKind.Call or RuntimeTurnKind.ReturnPending or RuntimeTurnKind.ScopeTransfer or RuntimeTurnKind.Trap;
+                if (charge)
+                {
+                    if (fuel == 0) throw new InvalidDataException("Typed temporal fuel exhausted.");
+                    fuel--;
+                }
                 // The authorization point is the committed call or return
                 // boundary, not a speculative preparation. A revocation
                 // before this check denies the pending operation.

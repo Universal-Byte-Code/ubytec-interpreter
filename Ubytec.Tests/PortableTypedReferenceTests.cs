@@ -80,6 +80,44 @@ public sealed class PortableTypedReferenceTests
         Assert.Equal(0L, PortableTypedReference.Run([root]).Value!.Value.Bits);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void FuelCountsInstructionsNotActivationOrScopeLifecycle(bool call, bool nested)
+    {
+        var root = new PortableTypedFunction([], 0, I(),
+            [new(Op.Nop), call ? new(Op.Call, 1) : Number(42), new(Op.Return)],
+            nested ? new PortableTypedLexicalLayout([new[] { -1 }, new[] { -1, 1 }, new[] { -1 }], [], []) : null);
+        var callee = new PortableTypedFunction([], 0, I(), [Number(42), new(Op.Return)]);
+        PortableTypedFunction[] functions = call ? [root, callee] : [root];
+        int exact = call ? 5 : 3;
+        var direct = PortableTypedReference.Run(functions, fuel: exact);
+        Assert.Equal(42L, direct.Value!.Value.Bits);
+        Assert.Equal((call ? 2 : 1) + (nested ? 1 : 0), direct.Scopes.Count(s => s.Enter));
+        Assert.Equal(direct.Scopes.Count(s => s.Enter), direct.Scopes.Count(s => !s.Enter));
+        Assert.Throws<InvalidDataException>(() => PortableTypedReference.Run(functions, fuel: exact - 1));
+        foreach (bool parallel in new[] { false, true })
+        {
+            var temporal = PortableTypedTemporal.Run(functions, [0, 0], fuel: exact, parallel: parallel);
+            using var trace = temporal.Snapshot;
+            Assert.All(temporal.Results, r =>
+            {
+                Assert.Null(r.Fault);
+                Assert.Equal(42L, r.Value!.Value.Bits);
+                Assert.Equal(call ? 2 : 1, r.Activations.Count(a => a.Kind == PortableLifecycleKind.Leave));
+            });
+            Assert.Equal(2 * direct.Scopes.Count(s => s.Enter),
+                temporal.Events.Count(e => e.Effect?.Kind == PortableTemporalEffectKind.ScopeEnter));
+            Assert.Equal(temporal.Events.Count(e => e.Effect?.Kind == PortableTemporalEffectKind.ScopeEnter),
+                temporal.Events.Count(e => e.Effect?.Kind == PortableTemporalEffectKind.ScopeLeave));
+            var exhausted = PortableTypedTemporal.Run(functions, [0, 0], fuel: exact - 1, parallel: parallel);
+            using var exhaustedTrace = exhausted.Snapshot;
+            Assert.All(exhausted.Results, r => Assert.IsType<InvalidDataException>(r.Fault));
+        }
+    }
+
     [Fact]
     public void FuelTrapAndInvalidUnusedFunctionFailClosed()
     {
