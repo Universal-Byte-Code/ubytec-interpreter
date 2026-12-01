@@ -301,6 +301,12 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
                             identity = TemporalCellGet(@values, @height)
                             if @op == 520
                                 peer = @slot + 1
+                                // The site/edge has already been checked.
+                                // A denied payload is a guest-semantic fault;
+                                // a subsequent queue/clock failure is not.
+                                if !TemporalTypedDesignationPipePayload(@pipes, @context, @peer, @primitive, @lo, @hi, @identity)
+                                    return 4
+                                end
                                 if !TemporalTypedDesignationPipeSend(@pipes, @context, @peer, @primitive, @lo, @hi, @identity, @merged, @commit)
                                     return 0
                                 end

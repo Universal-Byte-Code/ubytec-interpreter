@@ -2942,6 +2942,9 @@ public sealed class PortableSelfHostedTemporalTests
             long Send(int identity, int clock, int commit, int binder = 10) =>
                 Invoke("TemporalTypedDesignationPipeSend", Address(queue), "1", "2", "10",
                     binder.ToString(), "20", identity.ToString(), clock.ToString(), commit.ToString());
+            long Payload(int identity, int binder = 10) =>
+                Invoke("TemporalTypedDesignationPipePayload", Address(queue), "1", "2", "10",
+                    binder.ToString(), "20", identity.ToString());
             long Receive(int clock, int commit, int binder = 30) =>
                 Invoke("TemporalTypedDesignationPipeReceive", Address(queue), "1", "2", "10",
                     binder.ToString(), "40", clock.ToString(), commit.ToString(), Address(output), "8");
@@ -2950,11 +2953,17 @@ public sealed class PortableSelfHostedTemporalTests
                     commit.ToString(), Address(output), "6");
             long[] Read() { long[] row = new long[8]; Marshal.Copy(output, row, 0, 8); return row; }
             Assert.Equal(2L, Receive(1, 1));
+            Assert.Equal(1L, Payload(1));
+            Assert.Equal(0L, Payload(1, 11));
+            Assert.Equal(0L, Payload(3)); // not created yet
+            Assert.Equal(0L, Marshal.ReadInt64(queue, 5 * 8)); // pure validation
             Assert.Equal(0L, Send(1, 2, 1, 11)); // wrong source binder
             Assert.Equal(1L, Send(1, 2, 1));
             Assert.Equal(1L, Send(2, 3, 2));
             Assert.Equal(1L, Retire(7, 3));
             Assert.Equal(1L, Invoke("TemporalTypedMediumResolve", Address(table), "2", "99", "10", "0"));
+            Assert.Equal(0L, Payload(1)); // historical identity, not live transport
+            Assert.Equal(1L, Payload(2)); // another individual remains live
             Assert.Equal(0L, Send(1, 4, 4)); // retired, cannot enqueue again
             Assert.Equal(0L, Receive(4, 4, 31));
             Assert.Equal(3L, Receive(4, 4));
@@ -2963,6 +2972,7 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(new long[] { 2, 30, 40, 10, 1, 6, 2, 0 }, Read());
             Assert.Equal(3L, Invoke("TemporalTypedDynamicCreate", Address(dynamicTable), "1", "10", "20",
                 "10", "73", "6", Address(output), "13"));
+            Assert.Equal(1L, Payload(3));
             Assert.Equal(1L, Send(3, 7, 7));
             Assert.Equal(0L, Invoke("TemporalTypedDynamicResolve", Address(dynamicTable), "2", "30", "40", "3", "10", "0"));
             Assert.Equal(1L, Receive(6, 8));
@@ -2974,6 +2984,10 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(3L, Receive(8, 11));
             Assert.Equal(new long[] { 3, 30, 40, 10, 1, 10, 9, 10 }, Read());
             Assert.Equal(2L, Receive(10, 12));
+            Assert.Equal(0L, Payload(3)); // retired dynamic identity
+            Assert.Equal(1L, Payload(2)); // legal payload, but append budget full
+            Assert.Equal(0L, Send(2, 12, 12));
+            Assert.Equal(4L, Marshal.ReadInt64(queue, 5 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(queue, 36 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(output, 13 * 8));
         }
@@ -4023,6 +4037,8 @@ public sealed class PortableSelfHostedTemporalTests
 
     [Theory]
     [InlineData("retired-in-transit")]
+    [InlineData("retired-send")]
+    [InlineData("created-send-denied")]
     [InlineData("deadlock")]
     [InlineData("closed-source")]
     [InlineData("late-closed-source")]
@@ -4044,6 +4060,10 @@ public sealed class PortableSelfHostedTemporalTests
         {
             "retired-in-transit" => [Designate(), new(PortableTypedOperation.SendDesignation, 1, LiteralType: a),
                 Designate(), new(PortableTypedOperation.RetireDesignation, LiteralType: a), Zero(), new(PortableTypedOperation.Return)],
+            "retired-send" => [Designate(), Designate(), new(PortableTypedOperation.RetireDesignation, LiteralType: a),
+                new(PortableTypedOperation.SendDesignation, 1, LiteralType: a), Zero(), new(PortableTypedOperation.Return)],
+            "created-send-denied" => [Zero(), new(PortableTypedOperation.CreateDesignation, LiteralType: a),
+                new(PortableTypedOperation.SendDesignation, 1, LiteralType: a), Zero(), new(PortableTypedOperation.Return)],
             "deadlock" => [new(PortableTypedOperation.ReceiveDesignation, 1, LiteralType: a),
                 new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)],
             "closed-source" or "late-closed-source" => [Zero(), new(PortableTypedOperation.Return)],
@@ -4058,7 +4078,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             "retired-in-transit" or "late-closed-source" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
                 Receive(), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)],
-            "quota" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
+            "quota" or "retired-send" or "created-send-denied" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
                 Zero(), new(PortableTypedOperation.Return)],
             _ => [Receive(), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]
         };
@@ -4159,7 +4179,14 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Equal(scenario == "closed-source" ? 1 : 0, OfKind(12).Length);
                     if (scenario == "late-closed-source") Assert.Equal(0L, Event(closed, 12));
                 }
-                if (scenario is "no-read" or "quota")
+                if (scenario is "retired-send" or "created-send-denied")
+                {
+                    Assert.Empty(OfKind(23));
+                    Assert.Equal(0L, Marshal.ReadInt64(queue, 5 * 8));
+                    Assert.Equal(scenario == "retired-send" ? 1 : 0, OfKind(22).Length);
+                    Assert.Equal(scenario == "created-send-denied" ? 1 : 0, OfKind(21).Length);
+                }
+                if (scenario is "no-read" or "quota" or "retired-send" or "created-send-denied")
                 {
                     Assert.Single(OfKind(6));
                     Assert.Single(OfKind(4)); // unaffected context completes

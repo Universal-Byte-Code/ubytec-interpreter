@@ -130,29 +130,46 @@ module (name:"temporal_typed_designation_pipes",version:"0.1",author:"Ubytec")
 
     // Send verifies existing resolution, not read authority. Dynamic
     // destination rights are not instantiated until committed delivery.
-    func TemporalTypedDesignationPipeSend(t_uint64 queue,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 lo,t_uint64 hi,t_uint64 identity,t_uint64 clock,t_uint64 commit) -> t_uint64
+    // Pure per-individual transport admission. Edge existence alone is
+    // not enough: the exact identity must resolve at both endpoints,
+    // or the destination must admit resolution of a created individual.
+    // No queue capacity, commit ordinal or clock is consumed here.
+    func TemporalTypedDesignationPipePayload(t_uint64 queue,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 lo,t_uint64 hi,t_uint64 identity) -> t_uint64
     {
         t_uint64 ordinal = TemporalTypedDesignationPipeFind(@queue, @source, @destination, @primitive, @lo, @hi, 1)
-        if @ordinal == 0 || @identity == 0 || @clock == 0 || @commit == 0 || @commit <= TemporalCellGet(@queue, 6) || TemporalCellGet(@queue, 5) >= TemporalCellGet(@queue, 4)
+        if @ordinal == 0 || @identity == 0
             return 0
         end
         t_uint64 edge = TemporalTypedDesignationPipeEdge(@queue, @ordinal - 1)
         t_uint64 table = TemporalCellGet(@queue, 1)
         t_uint64 dynamic = TemporalCellGet(@queue, 2)
-        t_uint64 row = 0
         if @identity <= TemporalCellGet(@table, 3)
             if !TemporalTypedMediumTransfer(@table, @source, @destination, @lo, @hi, TemporalCellGet(@edge, 6), TemporalCellGet(@edge, 7), @identity, @primitive)
                 return 0
             end
         else
-            if TemporalCellGet(@edge, 3) != 1 || TemporalTypedDynamicResolve(@dynamic, @source, @lo, @hi, @identity, @primitive, 0) == 0
+            if TemporalCellGet(@edge, 3) != 1 || @dynamic == 0 || TemporalTypedDynamicResolve(@dynamic, @source, @lo, @hi, @identity, @primitive, 0) == 0
                 return 0
             end
-            row = TemporalTypedDynamicFind(@dynamic, @identity)
-            if TemporalCellGet(@row, 0) != @identity || TemporalCellGet(@row, 1) != TemporalCellGet(@edge, 8)
+            t_uint64 row = TemporalTypedDynamicFind(@dynamic, @identity)
+            if @row == 0 || TemporalCellGet(@row, 0) != @identity || TemporalCellGet(@row, 1) != TemporalCellGet(@edge, 8)
+                return 0
+            end
+            t_uint64 authority = TemporalTypedDynamicFindAuthority(@dynamic, @destination, TemporalCellGet(@edge, 6), TemporalCellGet(@edge, 7), @primitive, 0)
+            if @authority == 0 || TemporalCellGet(@authority, 1) != TemporalCellGet(@edge, 8)
                 return 0
             end
         end
+        return @ordinal
+    }
+
+    func TemporalTypedDesignationPipeSend(t_uint64 queue,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 lo,t_uint64 hi,t_uint64 identity,t_uint64 clock,t_uint64 commit) -> t_uint64
+    {
+        t_uint64 ordinal = TemporalTypedDesignationPipePayload(@queue, @source, @destination, @primitive, @lo, @hi, @identity)
+        if @ordinal == 0 || @clock == 0 || @commit == 0 || @commit <= TemporalCellGet(@queue, 6) || TemporalCellGet(@queue, 5) >= TemporalCellGet(@queue, 4)
+            return 0
+        end
+        t_uint64 row = 0
         t_uint64 index = TemporalCellGet(@queue, 5)
         row = TemporalTypedDesignationPipeRow(@queue, @index)
         call TemporalCellSet(@row, 0, 1)
