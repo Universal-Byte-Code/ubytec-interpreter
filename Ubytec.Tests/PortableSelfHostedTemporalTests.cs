@@ -5341,6 +5341,78 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void ConfidentialVectorArchiveRecoversFixedCiphertextRangesAndExtendsSourcePin()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows()) return;
+        var runtime = NativeRuntime.Value;
+        ulong Invoke(string entry, ReadOnlySpan<ulong> args)
+        {
+            string body = string.Join("\n", args.ToArray().Select(arg => $"mov rax, 0x{arg:X16}\npush rax")) +
+                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[entry])}\nadd rsp, {args.Length * 8}\npush rax";
+            return unchecked((ulong)Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly)));
+        }
+        string directory = Directory.CreateTempSubdirectory("ubytec-secret-vectors-").FullName;
+        try
+        {
+            var blocks = new CachedJournalBlockStore(new FileJournalBlockStore(Path.Combine(directory, "blocks"), JournalStorageAccess.Buffered), 0);
+            using var source = new FileJournalHeadStore(Path.Combine(directory, "source"), blocks,
+                Guid.NewGuid(), 39, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            var genesis = source.Create();
+            Guid domain = Guid.NewGuid(), archiveId = Guid.NewGuid();
+            var memory = ConfidentialPlaintextMemory.Guarded;
+            var policy = new ConfidentialProtectionContext(new byte[32], ConfidentialProtectionProfile.SoftwareDual,
+                new(Enumerable.Repeat((byte)1, 1184).ToArray()), new(Enumerable.Repeat((byte)2, 1184).ToArray()));
+            var sender = new VectorTestSender();
+            using var writer = new MixedJournalWriter(source, genesis, directory, JournalStorageAccess.Buffered, 59);
+            ulong[] row = new ulong[39];
+            row[1] = 1; row[2] = 1; row[3] = 1; row[4] = 1; row[5] = 8;
+            writer.AppendPublic(row);
+            var first = writer.Flush();
+            row[0] = 1; row[2] = 2; row[3] = 2; row[4] = 2; row[5] = 1; row[13] = 1;
+            var projection = row.ToArray();
+            projection[5] = 0;
+            writer.AppendSecret(projection, row, new ConfidentialJournalRoute(domain, policy, sender, memory, 1));
+            var last = writer.Flush();
+            bool permit = true;
+            var device = new VectorTestReceiver();
+            var authority = new VectorTestReceiver();
+            var access = new ConfidentialMediumReplayAuthority(domain, policy, device, authority,
+                _ => permit, (_, _) => true, memory);
+            byte[] master = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+            string archivePath = Path.Combine(directory, "vectors");
+            JournalHeadCheckpoint pin;
+            using (var heads = ConfidentialMediumVectorArchive.OpenBound(archivePath, blocks, source, archiveId,
+                genesis.Digest, domain, policy, 8, master))
+            {
+                var store = new ConfidentialMediumVectorArchive(source, first, heads, heads.Create(), access, Invoke, 8);
+                pin = store.Extend(1, sender);
+            }
+            using var reopened = ConfidentialMediumVectorArchive.OpenBound(archivePath, blocks, source, archiveId,
+                genesis.Digest, domain, policy, 8, master);
+            var resumed = new ConfidentialMediumVectorArchive(source, last, reopened, pin, access, Invoke, 8);
+            Assert.Equal(2UL, resumed.Extend(2, sender).LastOrdinal);
+            var a = reopened.FindRange(resumed.Checkpoint, 1)!;
+            var b = reopened.FindRange(resumed.Checkpoint, 2)!;
+            Assert.Equal(JournalStorageKind.Confidential, a.Block.Kind);
+            Assert.Equal(JournalStorageKind.Confidential, b.Block.Kind);
+            Assert.Equal(a.Block.Length, b.Block.Length);
+            using var vector = resumed.Read(2);
+            Assert.Equal(1, vector.Count);
+            Assert.Equal(1UL, vector.Cells[0]);
+            Assert.Equal(2UL, vector.Cells[1]);
+            permit = false;
+            int calls = device.Calls + authority.Calls;
+            Assert.Throws<UnauthorizedAccessException>(() => resumed.Read(1));
+            Assert.Equal(calls, device.Calls + authority.Calls);
+            Assert.Equal(0, blocks.ResidentCount);
+            Assert.Null(source.ReadNext(last));
+            Assert.Throws<InvalidOperationException>(() =>
+                new ConfidentialMediumVectorArchive(source, last, reopened, pin, access, Invoke, 8).Extend(2, sender));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public void ProtectedNativeProjectionUsesGuardedPredecessorsAndFixedWorkspaces()
     {
         if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows()) return;
