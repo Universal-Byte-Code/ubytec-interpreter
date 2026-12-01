@@ -1,0 +1,157 @@
+using System.IO.MemoryMappedFiles;
+using System.Security.Cryptography;
+
+namespace Ubytec.Language.Portable;
+
+internal enum JournalStorageAccess { Buffered, Mapped }
+internal enum JournalStorageKind { Public = 1, Confidential = 2 }
+
+/// <summary>Trusted manifest reference. Digest and kind must be admitted by
+/// the caller, never inferred from untrusted file contents. No pointers.</summary>
+internal sealed class JournalStorageReference
+{
+    internal const int MaximumBytes = PortableConfidentialEnvelope.MaxPayloadBytes +
+        PortableConfidentialEnvelope.HeaderBytes + 64;
+
+    internal JournalStorageReference(JournalStorageKind kind, int length, string digest)
+    {
+        if (kind is not (JournalStorageKind.Public or JournalStorageKind.Confidential) ||
+            length <= 0 || length > MaximumBytes || digest is null || digest.Length != 64 ||
+            !digest.All(c => c is >= '0' and <= '9' or >= 'A' and <= 'F'))
+            throw new InvalidDataException("Invalid journal storage reference.");
+        Kind = kind; Length = length; Digest = digest;
+    }
+
+    internal JournalStorageKind Kind { get; }
+    internal int Length { get; }
+    internal string Digest { get; }
+}
+
+/// <summary>Owned immutable bytes admitted to the storage boundary.
+/// Only trusted classification can admit public content. Confidential
+/// creation always seals through the journal protection facade first.</summary>
+internal sealed class JournalStorageBlock
+{
+    private readonly byte[] bytes;
+
+    private JournalStorageBlock(JournalStorageKind kind, byte[] owned)
+    {
+        bytes = owned;
+        Reference = new(kind, owned.Length, Convert.ToHexString(SHA256.HashData(owned)));
+    }
+
+    internal JournalStorageReference Reference { get; }
+    internal ReadOnlySpan<byte> Bytes => bytes;
+
+    internal static JournalStorageBlock FromPublic(ReadOnlySpan<byte> classifiedPublic)
+    {
+        if (classifiedPublic.IsEmpty || classifiedPublic.Length > JournalStorageReference.MaximumBytes)
+            throw new InvalidDataException("Invalid public journal block extent.");
+        return new(JournalStorageKind.Public, classifiedPublic.ToArray());
+    }
+
+    internal static JournalStorageBlock SealSecret(ReadOnlySpan<byte> privatePayload, Guid journal,
+        Guid domain, ulong first, ulong count, int width, int blockBytes, ReadOnlySpan<byte> publicOrderDigest,
+        ConfidentialProtectionContext policy, IConfidentialKemEncapsulator encapsulator,
+        ConfidentialPlaintextMemory memory) =>
+        new(JournalStorageKind.Confidential, ConfidentialJournalProtection.Seal(privatePayload,
+            journal, domain, first, count, width, blockBytes, publicOrderDigest, policy, encapsulator, memory));
+
+    internal static JournalStorageBlock AdmitStored(JournalStorageReference expected, byte[] owned)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        if (owned.Length != expected.Length ||
+            !CryptographicOperations.FixedTimeEquals(SHA256.HashData(owned), Convert.FromHexString(expected.Digest)))
+            throw new CryptographicException("Journal storage block identity mismatch.");
+        // This is an authenticated ciphertext pin, not decryption authority.
+        // Validate the full envelope and domain at the protection boundary.
+        return new(expected.Kind, owned);
+    }
+}
+
+/// <summary>Backend-independent sealed-object storage. No plaintext lease,
+/// key or decryption authority crosses this boundary. Implementations must
+/// not overwrite published content or derive trusted references on reads.</summary>
+internal interface IJournalBlockStore
+{
+    void Put(JournalStorageBlock block);
+    JournalStorageBlock Read(JournalStorageReference expected);
+}
+
+/// <summary>Reference host provider: one immutable content-addressed file
+/// per sealed block. Mapped mode maps at most one block during a read;
+/// buffered mode uses ordinary file I/O and needs no mmap support.
+/// No automatic downgrade from the requested access mode.</summary>
+internal sealed class FileJournalBlockStore : IJournalBlockStore
+{
+    private readonly string directory;
+    private readonly JournalStorageAccess access;
+
+    internal FileJournalBlockStore(string directory, JournalStorageAccess access)
+    {
+        if (access is not (JournalStorageAccess.Buffered or JournalStorageAccess.Mapped))
+            throw new ArgumentOutOfRangeException(nameof(access));
+        this.directory = Path.GetFullPath(directory);
+        this.access = access;
+        Directory.CreateDirectory(this.directory);
+    }
+
+    private string PathFor(JournalStorageReference reference) =>
+        Path.Combine(directory, reference.Digest + ".block");
+
+    public void Put(JournalStorageBlock block)
+    {
+        ArgumentNullException.ThrowIfNull(block);
+        string destination = PathFor(block.Reference);
+        if (File.Exists(destination))
+        {
+            _ = Read(block.Reference);
+            return;
+        }
+        // Never expose partial bytes under the published content key.
+        // Flush the file before same-directory, no-overwrite publication.
+        // Directory fsync/root-manifest transactions are separate concerns.
+        string temporary = Path.Combine(directory, Guid.NewGuid().ToString("N") + ".pending");
+        try
+        {
+            using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                stream.Write(block.Bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            try { File.Move(temporary, destination, overwrite: false); }
+            catch (IOException) when (File.Exists(destination))
+            {
+                _ = Read(block.Reference); // concurrent identical publication only
+            }
+        }
+        finally
+        {
+            if (File.Exists(temporary)) File.Delete(temporary);
+        }
+    }
+
+    public JournalStorageBlock Read(JournalStorageReference expected)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        using var stream = new FileStream(PathFor(expected), FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: 4096, FileOptions.RandomAccess);
+        if (stream.Length != expected.Length)
+            throw new InvalidDataException("Journal storage block extent mismatch.");
+        byte[] bytes = new byte[expected.Length];
+        if (access == JournalStorageAccess.Buffered)
+        {
+            stream.ReadExactly(bytes);
+        }
+        else
+        {
+            using var map = MemoryMappedFile.CreateFromFile(stream, null, 0,
+                MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);
+            using var view = map.CreateViewStream(0, expected.Length, MemoryMappedFileAccess.Read);
+            view.ReadExactly(bytes);
+        }
+        if (stream.Length != expected.Length)
+            throw new InvalidDataException("Journal storage block changed extent.");
+        return JournalStorageBlock.AdmitStored(expected, bytes);
+    }
+}

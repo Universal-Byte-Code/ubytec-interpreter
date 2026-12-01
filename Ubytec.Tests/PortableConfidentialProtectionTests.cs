@@ -169,6 +169,64 @@ public class PortableConfidentialProtectionTests
             ulong.MaxValue, 2, 39, blockBytes, order, context, sender, ConfidentialPlaintextMemory.Managed));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void JournalFileProviderPersistsOnlySealedBytesAndVerifiesIndependentPins(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-journal-").FullName;
+        try
+        {
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            IJournalBlockStore store = new FileJournalBlockStore(directory, access);
+            byte[] publicBytes = [1, 2, 0, 4];
+            var clear = JournalStorageBlock.FromPublic(publicBytes);
+            publicBytes[0] = 99;
+            store.Put(clear);
+            store.Put(clear); // idempotent publication
+            Assert.Equal(new byte[] { 1, 2, 0, 4 }, store.Read(clear.Reference).Bytes.ToArray());
+            Guid journal = Guid.NewGuid(), domain = Guid.NewGuid();
+            var policy = Context();
+            byte[] order = SHA256.HashData("public timeline"u8);
+            byte[] payload = "private journal mask and event payload"u8.ToArray();
+            var sender = new TestSender();
+            var secret = JournalStorageBlock.SealSecret(payload, journal, domain, 1, 1, 39,
+                256, order, policy, sender, ConfidentialPlaintextMemory.Managed);
+            store.Put(secret);
+            Assert.Equal(JournalStorageKind.Confidential, secret.Reference.Kind);
+            Assert.Equal(2, Directory.GetFiles(directory).Length);
+            string path = Path.Combine(directory, secret.Reference.Digest + ".block");
+            byte[] disk = File.ReadAllBytes(path);
+            Assert.Equal(secret.Bytes.ToArray(), disk);
+            Assert.True(disk.AsSpan(0, 4).SequenceEqual("UBCE"u8));
+            Assert.Equal(-1, disk.AsSpan().IndexOf(payload));
+
+            // Reopen with the other access backend and the same trusted pin.
+            IJournalBlockStore reopened = new FileJournalBlockStore(directory,
+                mapped ? JournalStorageAccess.Buffered : JournalStorageAccess.Mapped);
+            var recovered = reopened.Read(secret.Reference);
+            Assert.Equal(secret.Bytes.ToArray(), recovered.Bytes.ToArray());
+            var device = new TestReceiver();
+            var authority = new TestReceiver();
+            using (var opened = ConfidentialJournalProtection.Open(recovered.Bytes,
+                Convert.FromHexString(secret.Reference.Digest), journal, domain, 1, 1, 39, 256,
+                order, policy, device, authority, (_, _) => true, ConfidentialPlaintextMemory.Managed))
+                Assert.Equal(payload, opened.Payload.ToArray());
+
+            disk[^1] ^= 1;
+            File.WriteAllBytes(path, disk);
+            Assert.Throws<CryptographicException>(() => reopened.Read(secret.Reference));
+            Assert.Throws<CryptographicException>(() => store.Put(secret)); // no repair by overwrite
+            File.WriteAllBytes(path, disk[..^1]);
+            Assert.Throws<InvalidDataException>(() => reopened.Read(secret.Reference));
+            Assert.Throws<InvalidDataException>(() =>
+                new JournalStorageReference(JournalStorageKind.Public, 1, new string('/', 64)));
+            Assert.Throws<FileNotFoundException>(() => reopened.Read(new JournalStorageReference(
+                JournalStorageKind.Public, 1, new string('A', 64))));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {
