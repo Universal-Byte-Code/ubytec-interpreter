@@ -3571,6 +3571,107 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void NativeTypedInternedCallsPreserveLoanIdentityAndRejectChildEscape()
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var loan = integer.Designate();
+        var root = new PortableTypedFunction([integer], 0, integer,
+            [new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 42),
+             new(PortableTypedOperation.Initialize, 0), new(PortableTypedOperation.Designate, 0),
+             new(PortableTypedOperation.Call, 1), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]);
+        var callee = new PortableTypedFunction([loan, integer], 1, loan,
+            [new(PortableTypedOperation.Designate, 0), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]);
+        var medium = new PortableTypedProcessMedium("M", [new("Value", 73)], []);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(-1, [root, callee],
+            Topology: new PortableTypedProcessTopology([new("Root", 0)], [], [medium])));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(64),
+                functions = Alloc(19), topology = Alloc(5), header = Alloc(6), names = Alloc(2304),
+                locations = Alloc(3), grants = Alloc(1), authorities = Alloc(1), relations = Alloc(1),
+                designations = Alloc(1), table = Alloc(11), dynamicTable = Alloc(20), queue = Alloc(1),
+                sites = Alloc(13), pool = Alloc(512), scratch = Alloc(128), flow = Alloc(1024),
+                work = Alloc(4), origins = Alloc(1024), effects = Alloc(8), digest = Alloc(4),
+                hashScratch = Alloc(352), receipt = Alloc(18), run = Alloc(11),
+                frames = Alloc(13), arena = Alloc(28), ledger = Alloc(18), operands = Alloc(1028), output = Alloc(3);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
+                Address(hashScratch), "352", Address(types), "64", Address(functions), "19",
+                Address(topology), "5", Address(header), Address(names), "2304", Address(locations), "3",
+                Address(grants), "0", Address(authorities), "0", Address(relations), "0", Address(designations), "0",
+                Address(trusted), binding.Length.ToString(), Address(table), "11", Address(dynamicTable), "20",
+                Address(queue), "1", "1", "1", "1", Address(sites), "13", Address(pool), "512", "32",
+                Address(scratch), "128", Address(work), "4", Address(flow), "1024", Address(origins), "1024",
+                Address(effects), "8", Address(receipt), "18"));
+            Assert.Equal(1L, Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
+                "2", "4", "2", Address(frames), "13", Address(arena), "28", Address(ledger), "18", Address(operands), "1028"));
+            long scalar = Invoke("TemporalTypedInternScalar", Address(pool), "10", "0");
+            long reference = Invoke("TemporalTypedInternDesignate", Address(pool), scalar.ToString(), "1", "0", "0");
+            Assert.Equal(1L, Invoke("TemporalTypedInternedAccessCreate", Address(run), "1", "1", "0", "0", scalar.ToString(), "42"));
+            // Seed only the verified operand snapshots at the instruction
+            // boundaries; the remaining dispatcher is not implemented yet.
+            Marshal.WriteInt64(frames, 7 * 8, 3); // root CALL PC
+            Marshal.WriteInt64(frames, 8 * 8, 1);
+            Marshal.WriteInt64(operands, 8, reference);
+            Marshal.WriteInt64(operands, 66 * 8, 999);
+            long Call() => Invoke("TemporalTypedInternedDispatchCall", Address(run), "1");
+            long Return() => Invoke("TemporalTypedInternedDispatchReturn", Address(run), "1", Address(output), "2");
+            Assert.Equal(0L, Call()); // nonexistent argument identity
+            Assert.Equal(1L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(3L, Marshal.ReadInt64(frames, 7 * 8));
+            Marshal.WriteInt64(operands, 66 * 8, 1);
+            Assert.Equal(2L, Call());
+            Assert.Equal(2L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(4L, Marshal.ReadInt64(frames, 7 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(frames, 8 * 8));
+            Assert.Equal(2L, Invoke("TemporalTypedIndividualBinding", Address(arena), "1", "2", "0", "0"));
+            Assert.Equal(3L, Invoke("TemporalTypedInternedAccessCreate", Address(run), "1", "2", "0", "1", scalar.ToString(), "99"));
+            Marshal.WriteInt64(frames, 11 * 8, 2); // child RETURN PC
+            Marshal.WriteInt64(frames, 12 * 8, 1);
+            Marshal.WriteInt64(operands, (514 + 1) * 8, reference);
+            Marshal.WriteInt64(operands, (514 + 66) * 8, 3); // child-owned identity
+            Marshal.WriteInt64(output, 0, 123456);
+            Marshal.WriteInt64(output, 16, 123456);
+            Assert.Equal(0L, Return());
+            Assert.Equal(123456L, Marshal.ReadInt64(output));
+            Assert.Equal(2L, Marshal.ReadInt64(frames, 3 * 8));
+            Marshal.WriteInt64(operands, (514 + 66) * 8, 1);
+            Assert.Equal(1L, Return());
+            Assert.Equal(reference, Marshal.ReadInt64(output));
+            Assert.Equal(1L, Marshal.ReadInt64(output, 8));
+            Assert.Equal(1L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(1L, Marshal.ReadInt64(frames, 8 * 8));
+            Assert.Equal(reference, Marshal.ReadInt64(operands, 8));
+            Assert.Equal(1L, Marshal.ReadInt64(operands, 66 * 8));
+            Assert.Equal(0L, Invoke("TemporalTypedIndividualBinding", Address(arena), "1", "2", "0", "0"));
+            Assert.Equal(0L, Invoke("TemporalTypedIndividualBinding", Address(arena), "1", "2", "0", "1"));
+            Marshal.WriteInt64(frames, 7 * 8, 5); // root RETURN
+            Marshal.WriteInt64(operands, 8, scalar);
+            Marshal.WriteInt64(operands, 66 * 8, 42);
+            Assert.Equal(2L, Return());
+            Assert.Equal(scalar, Marshal.ReadInt64(output));
+            Assert.Equal(42L, Marshal.ReadInt64(output, 8));
+            Assert.Equal(0L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(output, 16));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
