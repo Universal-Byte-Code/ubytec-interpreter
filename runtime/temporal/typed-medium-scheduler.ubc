@@ -302,6 +302,19 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return 1
     }
 
+    // Trusted admission variant. Cell 19 is the immutable per-run
+    // publication policy (0 public, 1 confidential). The entire execution
+    // of an admitted confidential run is secret; public root metadata is
+    // a separate explicit admission obligation. No guest can change it.
+    func TemporalTypedMediumPagedInitConfidential(t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedMediumPagedInit(@control, @extent)
+            return 0
+        end
+        call TemporalCellSet(@control, 19, 1)
+        return 1
+    }
+
     func TemporalTypedScheduleMediumPaged(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 window,t_uint64 windowExtent,t_uint64 control,t_uint64 controlExtent) -> t_uint64
     {
         if @control == 0 || @controlExtent != 20 || TemporalCellGet(@control, 16) != 1

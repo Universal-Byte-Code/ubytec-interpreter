@@ -5130,6 +5130,53 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeConfidentialPublicationPolicyRejectsPublicSerializationOfExecutionTurns()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint control = Alloc(20), window = Alloc(39), segment = Alloc(47),
+                request = Alloc(12), scratch = Alloc(44);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInitConfidential", Address(control), "20"));
+            Marshal.WriteInt64(control, 0, 5);
+            Marshal.WriteInt64(control, 8, 1);
+            Marshal.WriteInt64(control, 15 * 8, 1);
+            Marshal.WriteInt64(control, 17 * 8, (long)window);
+            Marshal.WriteInt64(control, 18 * 8, 1);
+            long[] root = new long[39];
+            root[1] = 1; root[2] = 1; root[3] = 1; root[4] = 1; root[5] = 8;
+            Marshal.Copy(root, 0, window, root.Length);
+            long Route() => Invoke("TemporalTypedJournalProviderRoute", Address(control), "20");
+            long Prepare() => Invoke("TemporalTypedJournalProviderPrepare", Address(control), "20",
+                Address(segment), "47", Address(request), "12", Address(scratch), "352");
+            Assert.Equal(1L, Route());
+            Assert.Equal(1L, Prepare());
+            Marshal.WriteInt64(window, 5 * 8, 7);
+            Assert.Equal(0L, Route());
+            Assert.Equal(0L, Prepare());
+            Marshal.WriteInt64(control, 2 * 8, 1);
+            Marshal.WriteInt64(control, 8, 2);
+            root[0] = 1; root[4] = 2; root[38] = 1234567;
+            Marshal.Copy(root, 0, window, root.Length);
+            Assert.Equal(2L, Route());
+            Marshal.WriteInt64(segment, 0, 99);
+            Marshal.WriteInt64(request, 0, 99);
+            Assert.Equal(0L, Prepare());
+            Assert.Equal(99L, Marshal.ReadInt64(segment));
+            Assert.Equal(99L, Marshal.ReadInt64(request));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
     public void NativeSecretJournalAcknowledgementRequiresIndependentExactPrivateRow()
     {
         var runtime = NativeRuntime.Value;
@@ -5143,18 +5190,28 @@ public sealed class PortableSelfHostedTemporalTests
                     $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
                 return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
             }
-            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInitConfidential", Address(control), "20"));
             Marshal.WriteInt64(control, 0, 5);
             Marshal.WriteInt64(control, 8, 2);
+            Marshal.WriteInt64(control, 2 * 8, 1);
             Marshal.WriteInt64(control, 17 * 8, (long)window);
             Marshal.WriteInt64(control, 18 * 8, 1);
             long[] row = new long[39];
-            row[3] = 4; row[4] = 2; row[5] = 16; row[38] = 1234567;
+            row[0] = 1; row[3] = 4; row[4] = 2; row[5] = 16; row[38] = 1234567;
             Marshal.Copy(row, 0, window, row.Length);
             Marshal.Copy(row, 0, frozen, row.Length);
             long Ack(nint evidence, string extent = "39", string ordinal = "2") =>
                 Invoke("TemporalTypedJournalProviderAcknowledgeSecret", Address(control), "20",
                     Address(evidence), extent, ordinal);
+            Assert.Equal(2L, Invoke("TemporalTypedJournalProviderRoute", Address(control), "20"));
+            // Even a root-looking kind cannot make an execution turn public.
+            Marshal.WriteInt64(window, 5 * 8, 8);
+            Assert.Equal(2L, Invoke("TemporalTypedJournalProviderRoute", Address(control), "20"));
+            Marshal.WriteInt64(window, 5 * 8, row[5]);
+            Marshal.WriteInt64(control, 19 * 8, 7);
+            Assert.Equal(0L, Invoke("TemporalTypedJournalProviderRoute", Address(control), "20"));
+            Assert.Equal(0L, Ack(frozen));
+            Marshal.WriteInt64(control, 19 * 8, 1);
             Assert.Equal(0L, Ack(window)); // alias is not independent evidence
             Assert.Equal(0L, Ack(frozen, "38"));
             Assert.Equal(0L, Ack(frozen, ordinal: "1"));
