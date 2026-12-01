@@ -773,6 +773,82 @@ public class PortableConfidentialProtectionTests
         Assert.Equal(Row(3, true), restored);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MixedJournalKeepsPublicProjectionAndAuthorizedSecretRowsInOneOrdinalStream(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-mixed-journal-").FullName;
+        try
+        {
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            string blockPath = Path.Combine(directory, "blocks"), headPath = Path.Combine(directory, "heads");
+            var backing = new CountingJournalStore(new FileJournalBlockStore(blockPath, access));
+            Guid journal = Guid.NewGuid(), domain = Guid.NewGuid();
+            byte[] key = RandomNumberGenerator.GetBytes(32);
+            var policy = Context();
+            var sender = new TestSender();
+            var route = new ConfidentialJournalRoute(domain, policy, sender, ConfidentialPlaintextMemory.Managed, 2);
+            using var heads = new FileJournalHeadStore(headPath, backing, journal, 39, key);
+            var initial = heads.Create();
+            using var writer = new MixedJournalWriter(heads, initial, directory, access, 59);
+            ulong[] Row(ulong ordinal, ulong payload)
+            {
+                var row = new ulong[39]; row[4] = ordinal; row[38] = payload; return row;
+            }
+            writer.AppendPublic(Row(1, 11));
+            writer.AppendSecret(Row(2, 0), Row(2, 222), route);
+            writer.AppendSecret(Row(3, 0), Row(3, 333), route);
+            Assert.Equal(1UL, writer.Published.LastOrdinal);
+            Assert.Equal(3UL, writer.LastAccepted);
+            ulong[] restored = new ulong[39];
+            Assert.True(writer.TryReadPublic(3, restored));
+            Assert.Equal(Row(3, 0), restored);
+            backing.FailWrite = true;
+            Assert.Throws<IOException>(() => writer.AppendSecret(Row(4, 0), Row(4, 444), route));
+            backing.FailWrite = false;
+            Assert.Equal(3UL, writer.LastAccepted);
+            Assert.Equal(2, sender.Secrets.Count); // sealed once before I/O
+            writer.AppendSecret(Row(4, 0), Row(4, 444), route);
+            Assert.Equal(2, sender.Secrets.Count);
+            writer.AppendPublic(Row(5, 55));
+            var final = writer.Flush();
+            Assert.Equal(5UL, final.LastOrdinal);
+            Assert.Equal(4UL, final.Generation);
+            using var reopened = new FileJournalHeadStore(headPath,
+                new FileJournalBlockStore(blockPath, mapped ? JournalStorageAccess.Buffered : JournalStorageAccess.Mapped),
+                journal, 39, key);
+            using var reader = new MixedJournalWriter(reopened, final, directory, access, 59);
+            for (ulong i = 1; i <= 5; i++)
+            {
+                Assert.True(reader.TryReadPublic(i, restored));
+                Assert.Equal(Row(i, i == 1 ? 11UL : i == 5 ? 55UL : 0UL), restored);
+            }
+            var device = new TestReceiver();
+            var authority = new TestReceiver();
+            bool Secret(ulong i, Guid d, Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> allow) =>
+                reader.TryReadSecret(i, d, policy, device, authority, allow,
+                    ConfidentialPlaintextMemory.Managed, restored);
+            Assert.False(Secret(1, domain, (_, _) => true));
+            Assert.Throws<UnauthorizedAccessException>(() => Secret(2, Guid.NewGuid(), (_, _) => true));
+            Assert.ThrowsAny<CryptographicException>(() => Secret(2, domain, (_, _) => false));
+            Assert.Empty(device.Requests);
+            Assert.Empty(authority.Requests);
+            for (ulong i = 2; i <= 4; i++)
+            {
+                Assert.True(Secret(i, domain, (_, _) => true));
+                Assert.Equal(Row(i, i * 111), restored);
+            }
+            var range = Assert.IsType<JournalRangeReference>(reopened.FindRange(final, 2));
+            var descriptor = ConfidentialJournalRange.Decode(reopened.ReadBlock(range.Block), journal, 39, 2, 2);
+            File.Delete(Path.Combine(blockPath, descriptor.Ciphertext.Digest + ".block"));
+            Assert.True(reader.TryReadPublic(2, restored)); // public read never needs ciphertext
+            Assert.Equal(Row(2, 0), restored);
+            Assert.Throws<FileNotFoundException>(() => Secret(2, domain, (_, _) => true));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {

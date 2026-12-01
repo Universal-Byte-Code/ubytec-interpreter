@@ -44,6 +44,18 @@ internal sealed class FileJournalHeadStore : IDisposable
     }
 
     internal int RowWidth => width;
+    internal Guid JournalId => journal;
+
+    // Auxiliary immutable objects must be written before the head which
+    // references them. They participate in the same provider barrier.
+    internal void PutAuxiliary(JournalStorageBlock block)
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            blocks.Put(block);
+        }
+    }
 
     // Resolve only under the exact authenticated head, using the same
     // backing store as publication. This does not grant decryption rights.
