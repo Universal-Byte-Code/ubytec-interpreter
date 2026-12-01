@@ -4700,6 +4700,117 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NativeMediumSharedMessageBudgetMatchesManagedAcrossTransports(bool designationFirst)
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        Guid from = Guid.Parse("01000000-0000-0000-0000-000000000000");
+        Guid to = Guid.Parse("02000000-0000-0000-0000-000000000000");
+        var a = integer.Designate(new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(from));
+        var b = integer.Designate(new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(to));
+        PortableTypedInstruction Push(ulong value) => new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: value);
+        PortableTypedInstruction[] scalarSend = [Push(42), new(PortableTypedOperation.Send, 1)];
+        PortableTypedInstruction[] designationSend = [new(PortableTypedOperation.SharedDesignate, 7, LiteralType: a),
+            new(PortableTypedOperation.SendDesignation, 2, LiteralType: a)];
+        PortableTypedInstruction[] delay = Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 12).ToArray();
+        var producer = new PortableTypedFunction([], 0, integer,
+            [.. (designationFirst ? designationSend : scalarSend), .. (designationFirst ? scalarSend : designationSend),
+                Push(0), new(PortableTypedOperation.Return)]);
+        var scalar = new PortableTypedFunction([], 0, integer, designationFirst
+            ? [.. delay, Push(99), new(PortableTypedOperation.Return)]
+            : [.. delay, new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)]);
+        var designation = new PortableTypedFunction([], 0, integer, designationFirst
+            ? [.. delay, new(PortableTypedOperation.ReceiveDesignation, 0, LiteralType: b),
+                new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]
+            : [.. delay, Push(99), new(PortableTypedOperation.Return)]);
+        var medium = new PortableTypedProcessMedium("M", [new("Value", 73)],
+            [new(0, 7, 0, PortableSharedRights.Read, from), new(2, 99, 0, PortableSharedRights.Read, to)]);
+        var plan = new PortableTypedBinaryPlan(-1, [producer, scalar, designation],
+            Topology: new PortableTypedProcessTopology([new("Producer", 0), new("Scalar", 1), new("Designation", 2)],
+                [new(0, 1), new(0, 2, from, to)], [medium]));
+        byte[] bytes = PortableTypedBinary.EncodePayload(plan);
+        byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
+            [new((ushort)PortableModuleSectionKind.SemanticAst, PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
+        byte[] image = PortableTypedBinary.EncodeModule(ast, plan);
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(128),
+                functions = Alloc(128), topology = Alloc(32), header = Alloc(6), names = Alloc(2304),
+                locations = Alloc(64), grants = Alloc(128), authorities = Alloc(128), relations = Alloc(128),
+                designations = Alloc(128), table = Alloc(256), dynamicTable = Alloc(256), queue = Alloc(128),
+                sites = Alloc(128), pool = Alloc(1024), scratch = Alloc(256), flow = Alloc(8192),
+                work = Alloc(64), origins = Alloc(8192), effects = Alloc(128), digest = Alloc(4),
+                hashScratch = Alloc(352), receipt = Alloc(18), run = Alloc(11),
+                frames = Alloc(64), arenas = Alloc(128), loans = Alloc(128), operands = Alloc(3084),
+                states = Alloc(33), scalarQueue = Alloc(64), effect = Alloc(24), events = Alloc(39 * 64);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
+                Address(hashScratch), "352", Address(types), "128", Address(functions), "128",
+                Address(topology), "32", Address(header), Address(names), "2304", Address(locations), "64",
+                Address(grants), "128", Address(authorities), "128", Address(relations), "128", Address(designations), "128",
+                Address(trusted), binding.Length.ToString(), Address(table), "256", Address(dynamicTable), "256",
+                Address(queue), "128", "4", "4", "2", Address(sites), "128", Address(pool), "1024", "64",
+                Address(scratch), "256", Address(work), "64", Address(flow), "8192", Address(origins), "8192",
+                Address(effects), "128", Address(receipt), "18"));
+            Assert.Equal(3L, Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
+                "2", "4", "4", Address(frames), "64", Address(arenas), "128", Address(loans), "128", Address(operands), "3084"));
+            long Schedule(string budget) => Invoke("TemporalTypedScheduleMediumBudget", Address(run), "32",
+                Address(states), "33", Address(scalarQueue), "64", "2", Address(effect), "24",
+                Address(events), (39 * 64).ToString(), budget);
+            Assert.Equal(0L, Schedule("3")); // insufficient physical backing for the shared quota
+            Assert.Equal(1L, Marshal.ReadInt64(run));
+            int count = checked((int)Schedule("1"));
+            Assert.InRange(count, 1, 64);
+            Assert.Equal(2L, Marshal.ReadInt64(run));
+            Assert.Equal(0L, Marshal.ReadInt64(queue, 5 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(scalarQueue, 3 * 8));
+            long Event(int index, int field) => Marshal.ReadInt64(events, (index * 39 + field) * 8);
+            int CountKind(long kind) => Enumerable.Range(0, count).Count(i => Event(i, 5) == kind);
+            Assert.Equal(1, CountKind(6));
+            Assert.Equal(designationFirst ? 1 : 0, CountKind(23));
+            Assert.Equal(designationFirst ? 0 : 1, CountKind(16));
+            Assert.Equal(3L, Marshal.ReadInt64(states));
+            Assert.Equal(2L, Marshal.ReadInt64(states, 11 * 8));
+            Assert.Equal(2L, Marshal.ReadInt64(states, 22 * 8));
+            Assert.Equal(designationFirst ? 99L : 42L, Marshal.ReadInt64(states, 16 * 8));
+            Assert.Equal(designationFirst ? 73L : 99L, Marshal.ReadInt64(states, 27 * 8));
+            foreach (bool parallel in new[] { false, true })
+            {
+                var managed = PortableTypedTemporal.RunProcessModule(image, fuel: 32, maxDepth: 2, maxStack: 64,
+                    parallel: parallel, maxMessages: 1, maxIndividuals: 4, maxLoans: 4);
+                using var snapshot = managed.Snapshot;
+                Assert.IsType<InvalidDataException>(managed.Results[0].Fault);
+                Assert.Null(managed.Results[1].Fault);
+                Assert.Null(managed.Results[2].Fault);
+                Assert.Equal(designationFirst ? 99L : 42L, managed.Results[1].Value!.Value.Bits);
+                Assert.Equal(designationFirst ? 73L : 99L, managed.Results[2].Value!.Value.Bits);
+                var sent = Assert.Single(managed.Events, x => x.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+                var received = Assert.Single(managed.Events, x => x.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+                Assert.Contains(sent.Id, received.Effect!.Dependencies);
+                for (int context = 0; context < 3; context++)
+                    Assert.Equal((long)managed.Results[context].RemainingFuel,
+                        Marshal.ReadInt64(states, (context * 11 + 1) * 8));
+            }
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

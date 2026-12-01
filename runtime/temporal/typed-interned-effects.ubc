@@ -12,6 +12,13 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
 
     func TemporalTypedInternedCommitEffect(t_uint64 run,t_uint64 context,t_uint64 scalarQueue,t_uint64 clock,t_uint64 commit,t_uint64 output,t_uint64 extent) -> t_uint64
     {
+        return TemporalTypedInternedCommitEffectBudget(@run, @context, @scalarQueue, @clock, @commit, @output, @extent, 0)
+    }
+
+    // A positive messageBudget is shared by the two transports. Zero
+    // preserves the original independent physical-capacity contract.
+    func TemporalTypedInternedCommitEffectBudget(t_uint64 run,t_uint64 context,t_uint64 scalarQueue,t_uint64 clock,t_uint64 commit,t_uint64 output,t_uint64 extent,t_uint64 messageBudget) -> t_uint64
+    {
         local
         {
             t_uint64 pool 0 t_uint64 receipt 0 t_uint64 bytes 0 t_uint64 length 0
@@ -81,6 +88,28 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
         op = TemporalTypedIdentity(@bytes, @length, @offset, 20)
         detail = TemporalCellAddress(@output, 11)
         merged = @clock + 1
+        t_uint64 scalarLimit = 1_000_000
+        t_uint64 designationLimit = 1_000_000
+        if @messageBudget != 0 && (@op == 512 || @op == 520)
+            if @messageBudget > 1_000_000 || @scalarQueue == 0 || TemporalCellGet(@scalarQueue, 0) != 1
+                return 0
+            end
+            t_uint64 scalarCount = TemporalCellGet(@scalarQueue, 3)
+            t_uint64 scalarCapacity = TemporalCellGet(@scalarQueue, 2)
+            if TemporalTypedPipeCells(@scalarCapacity) == 0 || @scalarCount > @scalarCapacity || @scalarCount > @messageBudget
+                return 0
+            end
+            t_uint64 designationCount 0
+            if @pipes != 0
+                designationCount = TemporalCellGet(@pipes, 5)
+                t_uint64 designationCapacity = TemporalCellGet(@pipes, 4)
+                if TemporalCellGet(@pipes, 0) != 1 || TemporalTypedDesignationPipeCells(TemporalCellGet(@pipes, 3), @designationCapacity) == 0 || @designationCount > @designationCapacity || @designationCount > @messageBudget - @scalarCount
+                    return 0
+                end
+            end
+            scalarLimit = @messageBudget - @designationCount
+            designationLimit = @messageBudget - @scalarCount
+        end
 
         if @op >= 512 && @op <= 514
             if @scalarQueue == 0 || TemporalCellGet(@scalarQueue, 1) != TemporalCellGet(@run, 2) || @length - @offset < 8
@@ -97,7 +126,7 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
                     return 0
                 end
                 bits = TemporalTypedCanonical(@primitive, TemporalCellGet(@values, @height))
-                status = TemporalTypedPipeSendStatus(@scalarQueue, @relations, @relationCount, @context, @peer, @primitive, @bits, @merged, @commit)
+                status = TemporalTypedPipeSendStatusBounded(@scalarQueue, @relations, @relationCount, @context, @peer, @primitive, @bits, @merged, @commit, @scalarLimit)
                 if @status == 2
                     return 4
                 end
@@ -312,7 +341,7 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
                                 if !TemporalTypedDesignationPipePayload(@pipes, @context, @peer, @primitive, @lo, @hi, @identity)
                                     return 4
                                 end
-                                status = TemporalTypedDesignationPipeSendStatus(@pipes, @context, @peer, @primitive, @lo, @hi, @identity, @merged, @commit)
+                                status = TemporalTypedDesignationPipeSendStatusBounded(@pipes, @context, @peer, @primitive, @lo, @hi, @identity, @merged, @commit, @designationLimit)
                                 if @status == 2
                                     return 4
                                 end

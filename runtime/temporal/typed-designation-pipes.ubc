@@ -169,6 +169,13 @@ module (name:"temporal_typed_designation_pipes",version:"0.1",author:"Ubytec")
     // 0 structural/payload/commit denial, 1 committed, 2 admitted quota exhausted.
     func TemporalTypedDesignationPipeSendStatus(t_uint64 queue,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 lo,t_uint64 hi,t_uint64 identity,t_uint64 clock,t_uint64 commit) -> t_uint64
     {
+        return TemporalTypedDesignationPipeSendStatusBounded(@queue, @source, @destination, @primitive, @lo, @hi, @identity, @clock, @commit, 1_000_000)
+    }
+
+    // maxPending is an independently admitted logical limit on this
+    // transport's occupied rows, possibly zero. Physical capacity is unchanged.
+    func TemporalTypedDesignationPipeSendStatusBounded(t_uint64 queue,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 lo,t_uint64 hi,t_uint64 identity,t_uint64 clock,t_uint64 commit,t_uint64 maxPending) -> t_uint64
+    {
         t_uint64 ordinal = TemporalTypedDesignationPipePayload(@queue, @source, @destination, @primitive, @lo, @hi, @identity)
         if @ordinal == 0 || @clock == 0 || @commit == 0 || @commit <= TemporalCellGet(@queue, 6)
             return 0
@@ -179,7 +186,7 @@ module (name:"temporal_typed_designation_pipes",version:"0.1",author:"Ubytec")
         if @capacity == 0 || @capacity > 1_000_000 || @index > @capacity
             return 0
         end
-        if @index == @capacity
+        if @index == @capacity || @index >= @maxPending
             return 2
         end
         row = TemporalTypedDesignationPipeRow(@queue, @index)

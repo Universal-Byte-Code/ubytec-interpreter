@@ -165,7 +165,16 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // consumed on completion; a zero result discards all projections.
     func TemporalTypedScheduleMedium(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent) -> t_uint64
     {
-        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0)
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, 0)
+    }
+
+    // Shared logical message budget, independently of physical queue rows.
+    func TemporalTypedScheduleMediumBudget(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 messageBudget) -> t_uint64
+    {
+        if @messageBudget == 0
+            return 0
+        end
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, @messageBudget)
     }
 
     // Exact row comparison includes zero padding, local and cross-context
@@ -198,6 +207,19 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // after a mismatch. A mismatching private effect is not rolled back.
     func TemporalTypedScheduleMediumReplay(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedExtent,t_uint64 expectedCount) -> t_uint64
     {
+        return TemporalTypedScheduleMediumReplayCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, @expected, @expectedExtent, @expectedCount, 0)
+    }
+
+    func TemporalTypedScheduleMediumBudgetReplay(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedExtent,t_uint64 expectedCount,t_uint64 messageBudget) -> t_uint64
+    {
+        if @messageBudget == 0
+            return 0
+        end
+        return TemporalTypedScheduleMediumReplayCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, @expected, @expectedExtent, @expectedCount, @messageBudget)
+    }
+
+    func TemporalTypedScheduleMediumReplayCore(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedExtent,t_uint64 expectedCount,t_uint64 messageBudget) -> t_uint64
+    {
         if @expected == 0 || @events == 0 || @expectedCount == 0 || @expectedCount > 1_000_000 || @expectedCount > @expectedExtent / 39 || @expectedCount > @eventExtent / 39
             return 0
         end
@@ -213,10 +235,10 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 return 0
             end
         end
-        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @expectedCount * 39, @expected, @expectedCount)
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @expectedCount * 39, @expected, @expectedCount, @messageBudget)
     }
 
-    func TemporalTypedScheduleMediumCore(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedCount) -> t_uint64
+    func TemporalTypedScheduleMediumCore(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedCount,t_uint64 messageBudget) -> t_uint64
     {
         local
         {
@@ -254,6 +276,17 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         if @pipes != 0 && TemporalCellGet(@pipes, 5) != 0
             return 0
+        end
+        // Every admitted transport must be able to hold the entire shared
+        // budget. Otherwise a private physical shortage would add a
+        // backend-specific semantic trap before the shared quota is full.
+        if @messageBudget != 0
+            if @messageBudget > 1_000_000 || (@relationCount != 0 && @messageBudget > @queueCapacity)
+                return 0
+            end
+            if @pipes != 0 && @messageBudget > TemporalCellGet(@pipes, 4)
+                return 0
+            end
         end
         while @i < TemporalCellGet(@table, 3)
             frame = TemporalTypedMediumLocation(@table, @i + 1)
@@ -389,7 +422,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                                 end
                             end
                             if @status == 5
-                                status = TemporalTypedInternedCommitEffect(@run, @context, @queue, @prior, @count + 1, @effect, @effectExtent)
+                                status = TemporalTypedInternedCommitEffectBudget(@run, @context, @queue, @prior, @count + 1, @effect, @effectExtent, @messageBudget)
                                 if !TemporalTypedMediumOutcomeValid(@status)
                                     failed = 1
                                     break
