@@ -1,0 +1,160 @@
+using System.Runtime.InteropServices;
+
+namespace Ubytec.Language.Portable;
+
+internal enum NativeMediumJournalMode : ulong
+{
+    Public = 0, Confidential = 1, PublicReplay = 2, ConfidentialReplay = 3
+}
+
+/// <summary>Trusted host bridge to the UBC native calling convention.
+/// The invoker is synchronous, does not retain arguments, and must dispatch
+/// only the named trusted runtime entry points. This is not a C ABI or a
+/// guest-callable interface. Caller owns the admitted session allocations
+/// and keeps them alive and exclusive for the entire driver lifetime.</summary>
+internal sealed unsafe class NativeMediumJournalSession
+{
+    internal delegate ulong InvokeEntry(string entry, ReadOnlySpan<ulong> arguments);
+    private const int Width = PublicMediumJournalBridge.Width;
+    private readonly InvokeEntry invoke;
+    private readonly nint control, window;
+    private readonly ulong[] schedule;
+    private readonly int windowRows;
+    private readonly NativeMediumJournalMode mode;
+
+    internal NativeMediumJournalSession(InvokeEntry invoke, NativeMediumJournalMode mode,
+        nint run, ulong fuel, nint states, ulong stateExtent,
+        nint queue, ulong queueExtent, ulong queueCapacity, nint effect, ulong effectExtent,
+        nint window, int windowRows, nint control)
+    {
+        ArgumentNullException.ThrowIfNull(invoke);
+        if (mode is not (NativeMediumJournalMode.Public or NativeMediumJournalMode.Confidential or
+            NativeMediumJournalMode.PublicReplay or NativeMediumJournalMode.ConfidentialReplay) ||
+            run == 0 || states == 0 || queue == 0 || effect == 0 || control == 0 ||
+            window == 0 || windowRows < 1 || windowRows > 128)
+            throw new ArgumentException("Invalid trusted native session binding.");
+        this.invoke = invoke; this.mode = mode; this.control = control;
+        this.window = window; this.windowRows = windowRows;
+        schedule = [Address(run), fuel, Address(states), stateExtent, Address(queue), queueExtent,
+            queueCapacity, Address(effect), effectExtent, Address(window), (ulong)(windowRows * Width),
+            Address(control), 20];
+        string init = mode switch
+        {
+            NativeMediumJournalMode.Public => "TemporalTypedMediumPagedInit",
+            NativeMediumJournalMode.Confidential => "TemporalTypedMediumPagedInitConfidential",
+            NativeMediumJournalMode.PublicReplay => "TemporalTypedMediumPagedInitReplay",
+            _ => "TemporalTypedMediumPagedInitConfidentialReplay"
+        };
+        if (invoke(init, [Address(control), 20]) != 1)
+            throw new InvalidOperationException("Native continuation initialization failed.");
+        _ = Snapshot();
+    }
+
+    private static ulong Address(nint address) => unchecked((ulong)(nuint)address);
+    private ulong Cell(int index) => unchecked((ulong)Marshal.ReadInt64(control, index * 8));
+
+    internal MediumReplayState Snapshot()
+    {
+        if (Cell(16) != 1 || Cell(19) != (ulong)mode)
+            throw new InvalidDataException("Native continuation policy changed.");
+        var state = new MediumReplayState(Cell(0), Cell(1), Cell(18));
+        if (state.Status is 4 or 5)
+        {
+            if (Cell(17) != Address(window) || state.Count == 0 || state.Count > (ulong)windowRows)
+                throw new InvalidDataException("Native pending window differs from admitted buffer.");
+        }
+        else if (Cell(17) != 0 || state.Count != 0)
+            throw new InvalidDataException("Unexpected native pending window.");
+        return state;
+    }
+
+    internal ulong Advance()
+    {
+        if (Snapshot().Status is not (0 or 1))
+            throw new InvalidOperationException("Native session is suspended.");
+        return invoke("TemporalTypedScheduleMediumPaged", schedule);
+    }
+
+    internal ulong Route()
+    {
+        if (Snapshot().Status != 5 || mode is NativeMediumJournalMode.PublicReplay or NativeMediumJournalMode.ConfidentialReplay)
+            return 0;
+        return invoke("TemporalTypedJournalProviderRoute", [Address(control), 20]);
+    }
+
+    internal void ReadEdges(Span<ulong> ordinals)
+    {
+        if (ordinals.Length != 4 || Snapshot().Status != 4)
+            throw new InvalidOperationException("No provisional causal window.");
+        var row = new ReadOnlySpan<ulong>((void*)window, Width);
+        ordinals[0] = row[12]; ordinals[1] = row[14];
+        ordinals[2] = row[21]; ordinals[3] = row[22];
+    }
+
+    internal bool Resolve(ReadOnlySpan<ulong> rows)
+    {
+        if (rows.Length != 4 * Width || Snapshot().Status != 4) return false;
+        fixed (ulong* ptr = rows)
+        {
+            Span<ulong> args = stackalloc ulong[7];
+            args[0] = Address(control); args[1] = 20; args[2] = Address(window);
+            for (int i = 0; i < 4; i++)
+                args[i + 3] = rows[i * Width + 4] == 0 ? 0 : Address((nint)(ptr + i * Width));
+            return invoke("TemporalTypedMediumPagedResolve", args) == 5;
+        }
+    }
+
+    internal void ReadWindow(Span<ulong> destination)
+    {
+        var s = Snapshot();
+        if (s.Status != 5 || destination.Length != (int)s.Count * Width)
+            throw new InvalidOperationException("No exact admitted publication window.");
+        new ReadOnlySpan<ulong>((void*)window, destination.Length).CopyTo(destination);
+    }
+
+    private bool Compare(string entry, ReadOnlySpan<ulong> expected, ulong last)
+    {
+        var s = Snapshot();
+        if (s.Status != 5 || s.LastOrdinal != last || expected.Length != (int)s.Count * Width)
+            return false;
+        // The native ABI borrows the exact protected span directly.
+        // No secret bytes are marshalled into arrays, strings or files.
+        fixed (ulong* ptr = expected)
+            return invoke(entry, [Address(control), 20, Address((nint)ptr), (ulong)expected.Length, last]) == 1;
+    }
+
+    internal bool AcknowledgePublic(ReadOnlySpan<ulong> expected, ulong last) =>
+        Route() == 1 && Compare("TemporalTypedJournalProviderAcknowledgePublicRows", expected, last);
+
+    internal bool AcknowledgeSecret(ReadOnlySpan<ulong> expected, ulong last) =>
+        Route() == 2 && Compare("TemporalTypedJournalProviderAcknowledgeSecret", expected, last);
+
+    internal bool MatchReplay(ReadOnlySpan<ulong> expected, ulong last) =>
+        (mode is NativeMediumJournalMode.PublicReplay or NativeMediumJournalMode.ConfidentialReplay) &&
+        Compare("TemporalTypedMediumPagedReplayMatch", expected, last);
+
+    internal MediumJournalPublicationDriver Publish(PublicMediumJournalBridge bridge)
+    {
+        if (mode != NativeMediumJournalMode.Public) throw new InvalidOperationException("Wrong native mode.");
+        return new(bridge, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow, AcknowledgePublic);
+    }
+
+    internal MediumJournalPublicationDriver Publish(MixedMediumJournalBridge bridge, ConfidentialJournalRoute route)
+    {
+        if (mode != NativeMediumJournalMode.Confidential) throw new InvalidOperationException("Wrong native mode.");
+        return new(bridge, route, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
+            AcknowledgePublic, AcknowledgeSecret);
+    }
+
+    internal MediumJournalReplayDriver Replay(PublicMediumJournalReplay cursor)
+    {
+        if (mode != NativeMediumJournalMode.PublicReplay) throw new InvalidOperationException("Wrong native mode.");
+        return new(cursor, Snapshot, Advance, ReadEdges, Resolve, MatchReplay);
+    }
+
+    internal MediumJournalReplayDriver Replay(ConfidentialMediumJournalReplay cursor)
+    {
+        if (mode != NativeMediumJournalMode.ConfidentialReplay) throw new InvalidOperationException("Wrong native mode.");
+        return new(cursor, Snapshot, Advance, ReadEdges, Resolve, MatchReplay);
+    }
+}

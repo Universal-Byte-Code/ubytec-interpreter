@@ -4681,43 +4681,14 @@ public sealed class PortableSelfHostedTemporalTests
                     // a full prefix, and the original journal is read-only.
                     var pinned = writer.Published;
                     PrepareRun();
-                    Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInitReplay", Address(continuation), "20"));
+                    ulong CallEntry(string entry, ReadOnlySpan<ulong> args) =>
+                        unchecked((ulong)Invoke(entry, args.ToArray().Select(x =>
+                            x.ToString(System.Globalization.CultureInfo.InvariantCulture)).ToArray()));
+                    NativeMediumJournalSession Session(NativeMediumJournalMode mode) =>
+                        new(CallEntry, mode, run, 32, states, 22, scalarQueue, 64, 4,
+                            effect, 24, window, 2, continuation);
                     var replay = new PublicMediumJournalReplay(heads, pinned);
-                    MediumReplayState Snapshot() => new(
-                        (ulong)Marshal.ReadInt64(continuation),
-                        (ulong)Marshal.ReadInt64(continuation, 8),
-                        (ulong)Marshal.ReadInt64(continuation, 18 * 8));
-                    void ReadEdges(Span<ulong> ordinals)
-                    {
-                        ordinals[0] = (ulong)Marshal.ReadInt64(window, 12 * 8);
-                        ordinals[1] = (ulong)Marshal.ReadInt64(window, 14 * 8);
-                        ordinals[2] = (ulong)Marshal.ReadInt64(window, 21 * 8);
-                        ordinals[3] = (ulong)Marshal.ReadInt64(window, 22 * 8);
-                    }
-                    bool ResolveReplay(ReadOnlySpan<ulong> rows)
-                    {
-                        var addresses = new string[4];
-                        for (int slot = 0; slot < 4; slot++)
-                        {
-                            var row = rows.Slice(slot * 39, 39);
-                            nint address = dependencyScratch + slot * 39 * 8;
-                            if (row[4] == 0) { addresses[slot] = "0"; continue; }
-                            Marshal.Copy(row.ToArray().Select(x => unchecked((long)x)).ToArray(), 0, address, 39);
-                            addresses[slot] = Address(address);
-                        }
-                        return Invoke("TemporalTypedMediumPagedResolve", Address(continuation), "20",
-                            Address(window), addresses[0], addresses[1], addresses[2], addresses[3]) == 5;
-                    }
-                    bool CompareReplay(ReadOnlySpan<ulong> expected, ulong last)
-                    {
-                        Marshal.Copy(expected.ToArray().Select(x => unchecked((long)x)).ToArray(),
-                            0, relocated, expected.Length);
-                        return Invoke("TemporalTypedMediumPagedReplayMatch", Address(continuation), "20",
-                            Address(relocated), expected.Length.ToString(), last.ToString()) == 1;
-                    }
-                    var driver = new MediumJournalReplayDriver(replay, Snapshot,
-                        () => (ulong)ContinuePage(replay.Matched == 0 ? 2 : 1),
-                        ReadEdges, ResolveReplay, CompareReplay);
+                    var driver = Session(NativeMediumJournalMode.PublicReplay).Replay(replay);
                     MediumReplayProgress progress = MediumReplayProgress.Advanced;
                     for (int i = 0; i < 256 && progress == MediumReplayProgress.Advanced; i++)
                         progress = driver.Step();
@@ -4726,6 +4697,30 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Null(heads.ReadNext(pinned));
                     Assert.Equal(0, blocks.ResidentCount);
                     Assert.Throws<InvalidOperationException>(() => driver.Step());
+                    // Exercise the common publication driver through the
+                    // same concrete native binding, not a mock scheduler.
+                    if (scenario == "late-closed-source")
+                    {
+                        PrepareRun();
+                        using var secondHeads = new FileJournalHeadStore(Path.Combine(journalPath, "second-heads"),
+                            blocks, Guid.NewGuid(), 39, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                        using var secondWriter = new PublicJournalWriter(secondHeads, secondHeads.Create(),
+                            journalPath, JournalStorageAccess.Mapped, 59);
+                        var secondBridge = new PublicMediumJournalBridge(secondWriter);
+                        using var publication = Session(NativeMediumJournalMode.Public).Publish(secondBridge);
+                        MediumPublicationProgress recorded = MediumPublicationProgress.Advanced;
+                        for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)
+                            recorded = publication.Step();
+                        Assert.Equal(MediumPublicationProgress.Complete, recorded);
+                        Assert.Equal((ulong)count, publication.Acknowledged);
+                        for (ulong i = 1; i <= (ulong)count; i++)
+                        {
+                            ulong[] original = new ulong[39], regenerated = new ulong[39];
+                            Assert.True(writer.TryRead(i, original));
+                            Assert.True(secondWriter.TryRead(i, regenerated));
+                            Assert.Equal(original, regenerated);
+                        }
+                    }
                     // Only materialize the completed fixture for the existing
                     // differential assertions; execution never used this array.
                     for (int i = 1; i <= count; i++)
