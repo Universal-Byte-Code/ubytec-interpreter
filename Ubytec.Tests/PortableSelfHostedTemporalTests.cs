@@ -2363,6 +2363,75 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NativeTypedBatchSemanticsRejectContextualPipeContentAndInvalidOperandFlow(bool nonblocking)
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        PortableTypedInstruction Push(ulong value) => new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: value);
+        var sender = new PortableTypedFunction([integer], 0, integer,
+            [Push(73), new(PortableTypedOperation.Initialize, 0), new(PortableTypedOperation.Designate, 0),
+             new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)]);
+        var receiver = new PortableTypedFunction([], 0, integer, nonblocking
+            ? [new(PortableTypedOperation.TryReceive, 0), new(PortableTypedOperation.Stack, Opcode: 0x12), new(PortableTypedOperation.Return)]
+            : [new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)]);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(-1, [sender, receiver],
+            Topology: new PortableTypedProcessTopology([new("Producer", 0), new("Consumer", 1)], [new(0, 1)])));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(128),
+                functions = Alloc(19), topology = Alloc(8), relations = Alloc(3), sites = Alloc(32),
+                work = Alloc(5), flow = Alloc(1025), origins = Alloc(1025), effects = Alloc(33);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            string[] common = [Address(input), bytes.Length.ToString(), Address(types), "128",
+                Address(functions), "19", Address(topology), "8", Address(relations), "3",
+                Address(trusted), binding.Length.ToString(), Address(sites), "32", Address(work), "4"];
+            long Relations() => Invoke("TemporalTypedCheckBatchRelations", common);
+            long Verify(string flowExtent = "1024", string originExtent = "1024") =>
+                Invoke("TemporalTypedCheckBatchSemantics", [.. common, Address(flow), flowExtent,
+                    Address(origins), originExtent, Address(effects), "32"]);
+            Marshal.WriteInt64(work, 4 * 8, 123456);
+            Marshal.WriteInt64(flow, 1024 * 8, 123456);
+            Marshal.WriteInt64(origins, 1024 * 8, 123456);
+            Marshal.WriteInt64(effects, 32 * 8, 123456);
+            Assert.Equal(1L, Verify());
+            int Site(int fn, int pc) => checked((int)Marshal.ReadInt64(sites,
+                checked((int)((4 + Marshal.ReadInt64(sites, (2 + fn) * 8) + pc) * 8))));
+            int eval = Site(0, 3), receive = Site(1, 0);
+            void RejectFlow(int offset, byte value)
+            {
+                Marshal.WriteByte(input, offset, value);
+                Assert.Equal(1L, Relations()); // topology alone remains valid
+                Assert.Equal(0L, Verify());
+                Marshal.WriteByte(input, offset, bytes[offset]);
+            }
+            RejectFlow(eval, 0x01); // leave the contextual designation on the stack
+            RejectFlow(receive + 2, (byte)(nonblocking ? 2 : 1)); // wrong result stack shape
+            Assert.Equal(0L, Verify("1"));
+            Assert.Equal(0L, Verify(originExtent: "1"));
+            Assert.Equal(1L, Verify());
+            Assert.Equal(123456L, Marshal.ReadInt64(work, 4 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(flow, 1024 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(origins, 1024 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(effects, 32 * 8));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

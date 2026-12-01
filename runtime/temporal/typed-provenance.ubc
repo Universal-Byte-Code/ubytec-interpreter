@@ -519,6 +519,22 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
                 call TemporalCellSet(@current, @height, 1)
                 ++height
             end
+            // Pipe content is ordinary scalar data, not a local identity
+            // or a loan. Receive creates no contextual provenance/rights.
+            if @op == 512
+                if @height < 2 || TemporalCellGet(@current, @height - 1) != 1
+                    return 0
+                end
+                --height
+            end
+            if @op == 513 || @op == 514
+                call TemporalCellSet(@current, @height, 1)
+                ++height
+                if @op == 513
+                    call TemporalCellSet(@current, @height, 1)
+                    ++height
+                end
+            end
             if @op == 96
                 target = TemporalReadU32(@bytes, @offset + 1)
                 calleeRow = TemporalTypedFunctionRow(@functions, @target)

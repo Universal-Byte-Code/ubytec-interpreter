@@ -211,7 +211,7 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
         while @i < @count
             offset = TemporalTypedSite(@functions, @sites, @fn, @i)
             op = TemporalTypedIdentity(@bytes, @length, @offset, TemporalCellGet(@types, 0))
-            if !TemporalTypedFlowSupported(@op)
+            if !TemporalTypedFlowSupported(@op) && !(TemporalCellGet(@types, 0) == 20 && @op >= 512 && @op <= 514)
                 return 0
             end
             call TemporalCellSet(TemporalTypedFlowRow(@work, @i), 0, 0)
@@ -378,6 +378,34 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
                 height = @height - 2
                 call TemporalCellSet(@current, @height, 1)
                 ++height
+            end
+            // Scalar pipes do not provide a common individuation domain.
+            // SEND consumes an exact ordinary value above the protected
+            // prefix; TRY_RECEIVE produces value then success predicate.
+            if @op >= 512 && @op <= 514
+                if @length - @offset < 8
+                    return 0
+                end
+                key = TemporalAuthorityReadByte(@bytes, @offset + 7)
+                if !TemporalTypedFlowPredicate(@key)
+                    return 0
+                end
+                if @op == 512
+                    if @height <= @floor + 1 || TemporalCellGet(@current, @height - 1) != @key
+                        return 0
+                    end
+                    --height
+                else
+                    if @height == 65 || (@op == 513 && @height == 64)
+                        return 0
+                    end
+                    call TemporalCellSet(@current, @height, @key)
+                    ++height
+                    if @op == 513
+                        call TemporalCellSet(@current, @height, 1)
+                        ++height
+                    end
+                end
             end
             if @op == 96
                 target = TemporalReadU32(@bytes, @offset + 1)

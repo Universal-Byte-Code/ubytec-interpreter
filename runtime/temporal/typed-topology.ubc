@@ -303,4 +303,17 @@ module (name:"temporal_typed_topology",version:"0.1",author:"Ubytec")
         end
         return TemporalTypedVerifyBatchRelations(@bytes, @length, @types, @functions, @sites, @topology, @relations, @work, @workExtent)
     }
+
+    // Complete static verification for the restricted unowned scalar
+    // batch profile. These are private projections, NOT an execution
+    // receipt. Immutable bytes and disjoint trusted scratch are required.
+    func TemporalTypedCheckBatchSemantics(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 topology,t_uint64 topologyExtent,t_uint64 relations,t_uint64 relationExtent,t_uint64 trustedBinding,t_uint64 bindingSize,t_uint64 sites,t_uint64 siteExtent,t_uint64 work,t_uint64 workExtent,t_uint64 flow,t_uint64 flowExtent,t_uint64 origins,t_uint64 originExtent,t_uint64 effects,t_uint64 effectExtent) -> t_uint64
+    {
+        if !TemporalTypedCheckBatchRelations(@bytes, @length, @types, @typeExtent, @functions, @functionExtent, @topology, @topologyExtent, @relations, @relationExtent, @trustedBinding, @bindingSize, @sites, @siteExtent, @work, @workExtent)
+            return 0
+        end
+        // Effect inference independently reruns type/lexical flow for
+        // each function and converges over the entire closed call graph.
+        return TemporalTypedInferEffects(@bytes, @length, @types, @functions, @sites, @flow, @flowExtent, @origins, @originExtent, @effects, @effectExtent)
+    }
 }
