@@ -722,6 +722,58 @@ public class PortableConfidentialProtectionTests
     }
 
     [Fact]
+    public void ConfidentialJournalSegmentsRotateIndependentlyOfSparsityAndRecoverExactRows()
+    {
+        Guid journal = Guid.NewGuid(), domain = Guid.NewGuid();
+        var policy = Context();
+        var order = SHA256.HashData("public timeline"u8);
+        var memory = ConfidentialPlaintextMemory.Managed;
+        using var sparse = new ConfidentialJournalSegment(journal, domain, 39, 3, 1, policy, memory);
+        using var dense = new ConfidentialJournalSegment(journal, domain, 39, 3, 1, policy, memory);
+        ulong[] Row(ulong ordinal, bool full)
+        {
+            var row = new ulong[39];
+            if (full) Array.Fill(row, ulong.MaxValue);
+            row[4] = ordinal;
+            return row;
+        }
+        for (ulong i = 1; i <= 3; i++)
+        {
+            Assert.True(sparse.TryAppend(Row(i, false)));
+            Assert.True(dense.TryAppend(Row(i, true)));
+        }
+        Assert.False(sparse.TryAppend(Row(4, false)));
+        Assert.False(dense.TryAppend(Row(4, true)));
+        Assert.Equal(3, sparse.Count);
+        Assert.Equal(3, dense.Count);
+        var sender = new TestSender { FailSecond = true };
+        Assert.ThrowsAny<CryptographicException>(() => dense.Seal(order, sender));
+        Assert.Throws<InvalidOperationException>(() => dense.TryAppend(Row(4, true)));
+        Assert.All(sender.Secrets, s => Assert.All(s, b => Assert.Equal((byte)0, b)));
+        var a = sparse.Seal(order, new TestSender());
+        var b = dense.Seal(order, new TestSender());
+        Assert.Equal(a.Reference.Length, b.Reference.Length);
+        Assert.Same(b, dense.Seal(order, new TestSender()));
+        Assert.Throws<CryptographicException>(() => dense.Seal(SHA256.HashData("other timeline"u8), new TestSender()));
+        ulong[] restored = new ulong[39];
+        bool Read(JournalStorageBlock block, Guid d, ulong ordinal,
+            Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> allow) =>
+            ConfidentialJournalSegment.TryRead(block, block.Reference, journal, d, 39, 1, 3,
+                dense.BlockBytes, order, policy, new TestReceiver(), new TestReceiver(),
+                allow, memory, ordinal, restored);
+        Assert.True(Read(a, domain, 2, (_, _) => true));
+        Assert.Equal(Row(2, false), restored);
+        Assert.True(Read(b, domain, 3, (_, _) => true));
+        Assert.Equal(Row(3, true), restored);
+        Assert.ThrowsAny<CryptographicException>(() => Read(a, domain, 1, (_, _) => false));
+        Assert.Equal(Row(3, true), restored);
+        Assert.Throws<InvalidDataException>(() => Read(a, Guid.NewGuid(), 1, (_, _) => true));
+        Assert.Equal(Row(3, true), restored);
+        Assert.False(Read(a, domain, 4, (_, _) => true));
+        Assert.Equal(Row(3, true), restored);
+    }
+
+    [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {
         var sender = new TestSender { FailSecond = true };
