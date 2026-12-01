@@ -4618,6 +4618,63 @@ public sealed class PortableSelfHostedTemporalTests
                         Marshal.Copy(window, cells, 0, cells.Length);
                         return cells.Select(x => unchecked((ulong)x)).ToArray();
                     }
+                    // Materialize the exact vector projection while each
+                    // resolved native window is still pending. Test-only
+                    // in-memory history is the trusted predecessor provider.
+                    bool checkVectors = scenario is "late-closed-source" or "retired-in-transit";
+                    Guid vectorSession = Guid.NewGuid();
+                    var vectorHistory = new Dictionary<ulong, (nint Buffer, PortableVectorClock Clock)>();
+                    nint vectorEvidence = Alloc(20), vectorA = Alloc(8), vectorB = Alloc(8);
+                    void CheckPendingVectors(int rowCount)
+                    {
+                        if (!checkVectors) return;
+                        ulong[] rows = ReadWindow(rowCount);
+                        for (int index = 0; index < rowCount; index++)
+                        {
+                            int start = index * 39;
+                            ulong ordinal = rows[start + 4];
+                            long[] table = new long[20];
+                            var parents = new List<PortableVectorClock>();
+                            int[] fields = [13, 12, 14, 21, 22];
+                            for (int slot = 0; slot < fields.Length; slot++)
+                            {
+                                ulong edge = rows[start + fields[slot]];
+                                if (edge == 0) continue;
+                                var source = vectorHistory[edge];
+                                parents.Add(source.Clock);
+                                table[slot * 4] = checked((long)edge);
+                                table[slot * 4 + 1] = (long)source.Buffer;
+                                table[slot * 4 + 2] = 8;
+                                table[slot * 4 + 3] = source.Clock.Components.Length;
+                            }
+                            Marshal.Copy(table, 0, vectorEvidence, 20);
+                            var expected = PortableVectorClock.Commit(
+                                new(new(vectorSession, rows[start + 1]), rows[start + 2]), parents);
+                            nint result = Alloc(8);
+                            string[] args = [Address(continuation), "20", index.ToString(), Address(vectorEvidence), "20",
+                                Address(vectorA), Address(vectorB), "8", Address(result)];
+                            Marshal.WriteInt64(result, 0, 987);
+                            Assert.Equal(0L, Invoke("TemporalTypedMediumPagedVector", [.. args, "1"]));
+                            Assert.Equal(987L, Marshal.ReadInt64(result));
+                            // Wrong ordinal must not authorize even an
+                            // otherwise valid vector from the provider.
+                            Marshal.WriteInt64(vectorEvidence, 0, unchecked((long)ordinal));
+                            Assert.Equal(0L, Invoke("TemporalTypedMediumPagedVector", [.. args, "8"]));
+                            Assert.Equal(987L, Marshal.ReadInt64(result));
+                            Marshal.Copy(table, 0, vectorEvidence, 20);
+                            Assert.Equal((long)expected.Components.Length + 1,
+                                Invoke("TemporalTypedMediumPagedVector", [.. args, "8"]));
+                            int cell = 0;
+                            foreach (var lane in expected.Components)
+                            {
+                                Assert.Equal(lane.Dimension, unchecked((ulong)Marshal.ReadInt64(result, cell++ * 8)));
+                                Assert.Equal(lane.Counter, unchecked((ulong)Marshal.ReadInt64(result, cell++ * 8)));
+                            }
+                            vectorHistory.Add(ordinal, (result, expected));
+                        }
+                        Assert.Equal(rows, ReadWindow(rowCount));
+                        Assert.Equal(5L, Marshal.ReadInt64(continuation));
+                    }
                     Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(continuation), "20"));
                     long ContinuePage(int capacity) => Invoke("TemporalTypedScheduleMediumPaged", Address(run), "32",
                         Address(states), "22", Address(scalarQueue), "64", "4", Address(effect), "24",
@@ -4629,6 +4686,7 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Equal(2L, Marshal.ReadInt64(continuation, 18 * 8));
                     Assert.Equal(0L, ContinuePage(2)); // cannot execute before publication
                     Assert.Equal(0L, Ack(1));
+                    CheckPendingVectors(2);
                     Assert.Equal(2UL, bridge.Publish(ReadWindow(2), 2).LastOrdinal);
                     Assert.Equal(1L, Ack(2));
                     int accepted = 2;
@@ -4666,6 +4724,7 @@ public sealed class PortableSelfHostedTemporalTests
                         Assert.Equal(5L, Resolve(deps));
                         Assert.Equal(0L, ContinuePage(1));
                         ulong ordinal = (ulong)accepted + 1;
+                        CheckPendingVectors(1);
                         Assert.Equal(ordinal, bridge.Publish(ReadWindow(1), ordinal).LastOrdinal);
                         accepted++;
                         Assert.Equal(1L, Ack(ordinal));
