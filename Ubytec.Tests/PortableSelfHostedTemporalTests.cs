@@ -4886,7 +4886,9 @@ public sealed class PortableSelfHostedTemporalTests
                     Reject(cells);
                     Marshal.WriteInt64(packed, 8, expected[1]);
                 }
-                Assert.Equal(0L, Unpack(cells, packed + 8));
+                Assert.Equal(0L, Unpack(cells, packed));
+                if (cells > 1)
+                    Assert.Equal(0L, Unpack(cells, packed + 8));
             }
         }
         finally { Marshal.FreeHGlobal(row); Marshal.FreeHGlobal(packed); Marshal.FreeHGlobal(decoded); }
