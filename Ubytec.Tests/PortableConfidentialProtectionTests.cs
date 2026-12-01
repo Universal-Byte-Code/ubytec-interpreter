@@ -411,6 +411,76 @@ public class PortableConfidentialProtectionTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void JournalHeadPublicationRecoversAuthenticatedSuccessorsAndRejectsRollbackOrCorruption(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-journal-head-").FullName;
+        try
+        {
+            string headPath = Path.Combine(directory, "heads");
+            string blockPath = Path.Combine(directory, "blocks");
+            var backing = new CountingJournalStore(new FileJournalBlockStore(blockPath,
+                mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered));
+            Guid journal = Guid.NewGuid();
+            byte[] key = RandomNumberGenerator.GetBytes(32);
+            using var writer = new FileJournalHeadStore(headPath, backing, journal, 39, key);
+            var zero = writer.Create();
+            Assert.Equal(0UL, zero.Generation);
+            Assert.Equal(0UL, zero.LastOrdinal);
+            Assert.Null(writer.ReadNext(zero));
+            Assert.Throws<IOException>(() => writer.Create());
+            var one = writer.Append(zero, 1, 2, JournalStorageBlock.FromPublic([42]));
+            Assert.Equal(1UL, one.Generation);
+            Assert.Equal(2UL, one.LastOrdinal);
+            Assert.Throws<InvalidOperationException>(() => writer.Append(zero, 1, 1,
+                JournalStorageBlock.FromPublic([99])));
+            backing.FailWrite = true;
+            Assert.Throws<IOException>(() => writer.Append(one, 3, 1, JournalStorageBlock.FromPublic([73])));
+            backing.FailWrite = false;
+            Assert.Null(writer.ReadNext(one));
+            // An uncommitted temporary file never becomes a successor.
+            File.WriteAllBytes(Path.Combine(headPath, "abandoned.pending"), [1, 2, 3]);
+            Assert.Null(writer.ReadNext(one));
+            var two = writer.Append(one, 3, 1, JournalStorageBlock.FromPublic([73]));
+            Assert.Equal(2UL, two.Generation);
+            Assert.Equal(3UL, two.LastOrdinal);
+
+            using var reader = new FileJournalHeadStore(headPath,
+                new FileJournalBlockStore(blockPath, mapped ? JournalStorageAccess.Buffered : JournalStorageAccess.Mapped),
+                journal, 39, key);
+            var reopened = reader.OpenCheckpoint(0, zero.Digest);
+            var next = Assert.IsType<JournalHeadCheckpoint>(reader.ReadNext(reopened));
+            Assert.Equal(one.Digest, next.Digest);
+            var last = Assert.IsType<JournalHeadCheckpoint>(reader.ReadNext(next));
+            Assert.Equal(two.Digest, last.Digest);
+            Assert.Null(reader.ReadNext(last));
+            Assert.Throws<CryptographicException>(() => reader.OpenCheckpoint(1, two.Digest));
+            using var wrongKey = new FileJournalHeadStore(headPath, backing, journal, 39,
+                key.Select(b => (byte)(b ^ 255)).ToArray());
+            Assert.Throws<CryptographicException>(() => wrongKey.OpenCheckpoint(0, zero.Digest));
+            using var wrongJournal = new FileJournalHeadStore(headPath, backing, Guid.NewGuid(), 39, key);
+            Assert.Throws<InvalidDataException>(() => wrongJournal.OpenCheckpoint(0, zero.Digest));
+
+            string secondHead = Path.Combine(headPath, "0000000000000002.head");
+            byte[] bytes = File.ReadAllBytes(secondHead);
+            var damaged = bytes.ToArray();
+            damaged[^1] ^= 1;
+            File.WriteAllBytes(secondHead, damaged);
+            Assert.Throws<CryptographicException>(() => reader.ReadNext(one));
+            File.WriteAllBytes(secondHead, bytes[..^1]);
+            Assert.Throws<InvalidDataException>(() => reader.ReadNext(one));
+            File.WriteAllBytes(secondHead, bytes);
+            // Missing referenced root is corruption, not an absent successor.
+            string rootPath = Path.Combine(blockPath, two.Root.Digest + ".block");
+            File.Delete(rootPath);
+            Assert.Throws<FileNotFoundException>(() => reader.ReadNext(one));
+            Assert.Equal(one.Digest, reader.OpenCheckpoint(1, one.Digest).Digest);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {
