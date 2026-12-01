@@ -51,12 +51,29 @@ internal static class ConfidentialJournalProtection
         if (privatePayload.IsEmpty || privatePayload.Length > blockBytes - LengthBytes)
             throw new InvalidDataException("Secret journal payload does not fit its admitted block.");
         using var staging = new ConfidentialPlaintextBuffer(blockBytes, memory);
-        var plain = staging.Span;
-        plain.Clear();
-        BinaryPrimitives.WriteUInt32LittleEndian(plain, (uint)privatePayload.Length);
-        privatePayload.CopyTo(plain[LengthBytes..]);
+        EncodePrivatePayloadV0(privatePayload, staging.Span);
         return PortableConfidentialProtection.Seal(staging.ReadOnlySpan, context, encapsulator);
     }
+
+    // Reserved lossless codec boundary: canonical original bytes enter
+    // here BEFORE encryption. V0 deliberately uses the identity codec.
+    // A future codec must write only into bounded private scratch with
+    // the same admitted memory policy, never a public block or mmap file.
+    // Version/codec identity, original length and compressed length must
+    // be authenticated inside a new encrypted frame. Do not reinterpret
+    // V0 or silently fall back to another codec after an error.
+    private static void EncodePrivatePayloadV0(ReadOnlySpan<byte> original, Span<byte> frame)
+    {
+        frame.Clear();
+        BinaryPrimitives.WriteUInt32LittleEndian(frame, (uint)original.Length);
+        original.CopyTo(frame[LengthBytes..]);
+    }
+
+    // Inverse reserved boundary: called only after authenticated open
+    // and V0 frame validation. A future decoder must reconstruct exact
+    // original bytes in owned protected memory before semantic parsing.
+    private static ReadOnlySpan<byte> DecodePrivatePayloadV0(ReadOnlySpan<byte> frame, int length) =>
+        frame.Slice(LengthBytes, length);
 
     /// <summary>Trusted authorized read. The exact envelope pin and public
     /// order digest must come from authenticated custody, not the file
@@ -94,7 +111,7 @@ internal static class ConfidentialJournalProtection
 
     internal sealed class OpenedBlock(ConfidentialPlaintextBuffer owner, int length) : IDisposable
     {
-        internal ReadOnlySpan<byte> Payload => owner.ReadOnlySpan.Slice(LengthBytes, length);
+        internal ReadOnlySpan<byte> Payload => DecodePrivatePayloadV0(owner.ReadOnlySpan, length);
         public void Dispose() => owner.Dispose();
     }
 }

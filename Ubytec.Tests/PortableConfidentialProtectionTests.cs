@@ -169,6 +169,33 @@ public class PortableConfidentialProtectionTests
             ulong.MaxValue, 2, 39, blockBytes, order, context, sender, ConfidentialPlaintextMemory.Managed));
     }
 
+    [Fact]
+    public void SecretJournalIdentityCodecPreservesOriginalBytesAndPublicBlockExtent()
+    {
+        Guid journal = Guid.NewGuid(), domain = Guid.NewGuid();
+        var policy = Context();
+        byte[] order = SHA256.HashData("codec order"u8);
+        const int extent = 256;
+        // Exact full-capacity input includes embedded and trailing zeros.
+        byte[] dense = Enumerable.Range(0, extent - ConfidentialJournalProtection.LengthBytes)
+            .Select(i => (byte)(i % 251)).ToArray();
+        dense[^1] = 0;
+        byte[] sparse = new byte[dense.Length];
+        sparse[7] = 42;
+        int? sealedLength = null;
+        foreach (byte[] original in new[] { dense, sparse, new byte[] { 0 } })
+        {
+            byte[] envelope = ConfidentialJournalProtection.Seal(original, journal, domain,
+                1, 1, 39, extent, order, policy, new TestSender(), ConfidentialPlaintextMemory.Managed);
+            sealedLength ??= envelope.Length;
+            Assert.Equal(sealedLength.Value, envelope.Length);
+            using var opened = ConfidentialJournalProtection.Open(envelope, SHA256.HashData(envelope),
+                journal, domain, 1, 1, 39, extent, order, policy, new TestReceiver(), new TestReceiver(),
+                (_, _) => true, ConfidentialPlaintextMemory.Managed);
+            Assert.True(opened.Payload.SequenceEqual(original));
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
