@@ -1,0 +1,443 @@
+module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
+{
+    // State: phase, fuel, sequence, clock, result type/bits, waiting peer,
+    // wait commit, frozen disposition, wait opcode, last local commit.
+    // Phases: 1 runnable,2 done,3 fault,5 exhausted,6 waiting,7 cancelled.
+    // Event: round/context/sequence/clock/commit/kind/activation/function/
+    // PC/fuel/result type/result bits/wait commit/previous local commit/
+    // closed-source commit, followed by the 24-cell exact effect record.
+    // Kinds 1..8 retain local semantics; 12 wait,13 closed source,
+    // 14 deadlock; 16..25 map effect kinds 1..10 respectively.
+    func TemporalTypedMediumStateCells() -> t_uint64 => 11
+
+    func TemporalTypedMediumEventCells() -> t_uint64 => 39
+
+    func TemporalTypedMediumState(t_uint64 states,t_uint64 index) -> t_uint64 => TemporalCellAddress(@states, @index * TemporalTypedMediumStateCells())
+
+    func TemporalTypedMediumEvent(t_uint64 events,t_uint64 index) -> t_uint64 => TemporalCellAddress(@events, @index * TemporalTypedMediumEventCells())
+
+    func TemporalTypedMediumPending(t_uint64 queue,t_uint64 pipes,t_uint64 source,t_uint64 destination,t_uint64 op) -> t_uint64
+    {
+        if @op == 514
+            return TemporalTypedBatchPending(@queue, @source, @destination)
+        end
+        if @op != 521 || @pipes == 0
+            return 0
+        end
+        t_uint64 i = 0
+        t_uint64 row = 0
+        t_uint64 edge = 0
+        while @i < TemporalCellGet(@pipes, 5)
+            row = TemporalTypedDesignationPipeRow(@pipes, @i)
+            if TemporalCellGet(@row, 0) == 1
+                edge = TemporalTypedDesignationPipeEdge(@pipes, TemporalCellGet(@row, 1) - 1)
+                if TemporalCellGet(@edge, 0) == @source && TemporalCellGet(@edge, 1) == @destination
+                    return 1
+                end
+            end
+            ++i
+        end
+        return 0
+    }
+
+    // Freeze eligibility, including pending retired identities. A
+    // pending invalidation is work, not an empty or deadlocked queue.
+    func TemporalTypedMediumFrontier(t_uint64 states,t_uint64 contexts,t_uint64 queue,t_uint64 pipes) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 ready 0 t_uint64 state 0
+            t_uint64 peer 0 t_uint64 phase 0 t_uint64 disposition 0
+        }
+        while @i < @contexts
+            state = TemporalTypedMediumState(@states, @i)
+            phase = TemporalCellGet(@state, 0)
+            disposition = 0
+            if @phase == 1
+                disposition = 1
+            end
+            if @phase == 6
+                peer = TemporalCellGet(@state, 6)
+                if @peer == 0 || @peer > @contexts
+                    return 0
+                end
+                if TemporalTypedMediumPending(@queue, @pipes, @peer, @i + 1, TemporalCellGet(@state, 9))
+                    disposition = 1
+                else
+                    phase = TemporalCellGet(TemporalTypedMediumState(@states, @peer - 1), 0)
+                    if @phase != 1 && @phase != 6
+                        disposition = 2
+                    end
+                end
+            end
+            call TemporalCellSet(@state, 8, @disposition)
+            if @disposition != 0
+                ++ready
+            end
+            ++i
+        end
+        if @ready != 0
+            return @ready
+        end
+        i = 0
+        while @i < @contexts
+            state = TemporalTypedMediumState(@states, @i)
+            if TemporalCellGet(@state, 0) == 6
+                call TemporalCellSet(@state, 8, 3)
+                ++ready
+            end
+            ++i
+        end
+        return @ready
+    }
+
+    // Zero dependency means no edge. Any nonzero edge must point to an
+    // earlier committed event, and contributes clock + 1.
+    func TemporalTypedMediumDependencyClock(t_uint64 events,t_uint64 count,t_uint64 dependency,t_uint64 clock) -> t_uint64
+    {
+        if @dependency == 0
+            return @clock
+        end
+        if @dependency > @count
+            return 0
+        end
+        t_uint64 row = TemporalTypedMediumEvent(@events, @dependency - 1)
+        if TemporalCellGet(@row, 4) != @dependency || TemporalCellGet(@row, 3) == 0 || TemporalCellGet(@row, 3) == 0xFFFF_FFFF_FFFF_FFFF
+            return 0
+        end
+        t_uint64 required = TemporalCellGet(@row, 3) + 1
+        if @required > @clock
+            return @required
+        end
+        return @clock
+    }
+
+    func TemporalTypedMediumWrite(t_uint64 events,t_uint64 count,t_uint64 round,t_uint64 context,t_uint64 state,t_uint64 kind,t_uint64 activation,t_uint64 fn,t_uint64 pc,t_uint64 clock,t_uint64 waitCommit,t_uint64 closedCommit,t_uint64 evidence) -> t_void
+    {
+        t_uint64 row = TemporalTypedMediumEvent(@events, @count)
+        t_uint64 seq = TemporalCellGet(@state, 2) + 1
+        call TemporalCellSet(@row, 0, @round)
+        call TemporalCellSet(@row, 1, @context)
+        call TemporalCellSet(@row, 2, @seq)
+        call TemporalCellSet(@row, 3, @clock)
+        call TemporalCellSet(@row, 4, @count + 1)
+        call TemporalCellSet(@row, 5, @kind)
+        call TemporalCellSet(@row, 6, @activation)
+        call TemporalCellSet(@row, 7, @fn)
+        call TemporalCellSet(@row, 8, @pc)
+        call TemporalCellSet(@row, 9, TemporalCellGet(@state, 1))
+        call TemporalCellSet(@row, 10, 0)
+        call TemporalCellSet(@row, 11, 0)
+        if @kind == 4
+            call TemporalCellSet(@row, 10, TemporalCellGet(@state, 4))
+            call TemporalCellSet(@row, 11, TemporalCellGet(@state, 5))
+        end
+        call TemporalCellSet(@row, 12, @waitCommit)
+        call TemporalCellSet(@row, 13, TemporalCellGet(@state, 10))
+        call TemporalCellSet(@row, 14, @closedCommit)
+        t_uint64 i = 0
+        while @i < 24
+            if @evidence == 0
+                call TemporalCellSet(@row, 15 + @i, 0)
+            else
+                call TemporalCellSet(@row, 15 + @i, TemporalCellGet(@evidence, @i))
+            end
+            ++i
+        end
+        call TemporalCellSet(@state, 2, @seq)
+        call TemporalCellSet(@state, 3, @clock)
+        call TemporalCellSet(@state, 10, @count + 1)
+        return
+    }
+
+    // Private storage cleanup also works after the run marker has
+    // been invalidated by an unexpected post-effect scope failure.
+    func TemporalTypedMediumAbort(t_uint64 run,t_uint64 context) -> t_void
+    {
+        t_uint64 i = @context - 1
+        call TemporalTypedScheduleAbort(TemporalCellAddress(TemporalCellGet(@run, 3), @i * TemporalCellGet(@run, 4)), TemporalCellAddress(TemporalCellGet(@run, 5), @i * TemporalCellGet(@run, 6)), TemporalCellAddress(TemporalCellGet(@run, 7), @i * TemporalCellGet(@run, 8)), 0, TemporalCellAddress(TemporalCellGet(@run, 9), @i * TemporalCellGet(@run, 10)))
+        return
+    }
+
+    // Execute a freshly prepared batch to closure. One committed
+    // instruction per eligible context per round, ascending ordinal.
+    // No host callbacks or externally visible effects. The run is
+    // consumed on completion; a zero result discards all projections.
+    func TemporalTypedScheduleMedium(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 receipt 0 t_uint64 pool 0 t_uint64 contexts 0 t_uint64 functions 0
+            t_uint64 sites 0 t_uint64 bytes 0 t_uint64 length 0 t_uint64 pipes 0
+            t_uint64 table 0 t_uint64 dynamic 0 t_uint64 relationCount 0 t_uint64 topology 0
+            t_uint64 i 0 t_uint64 j 0 t_uint64 context 0 t_uint64 state 0
+            t_uint64 frames 0 t_uint64 frame 0 t_uint64 arena 0 t_uint64 ledger 0
+            t_uint64 activation 0 t_uint64 fn 0 t_uint64 pc 0 t_uint64 offset 0 t_uint64 op 0
+            t_uint64 count 0 t_uint64 round 0 t_uint64 live 0 t_uint64 failed 0
+            t_uint64 disposition 0 t_uint64 kind 0 t_uint64 status 0 t_uint64 clock 0
+            t_uint64 waitCommit 0 t_uint64 closedCommit 0 t_uint64 peer 0 t_uint64 evidence 0
+            t_uint64 typeKey 0 t_uint64 primitive 0 t_uint64 prior 0
+        }
+        pool = TemporalTypedInternedPool(@run)
+        if @pool == 0 || @fuel == 0 || @fuel > 1_000_000 || @states == 0 || @effect == 0 || @effectExtent < 24 || @events == 0
+            return 0
+        end
+        receipt = TemporalCellGet(@run, 1)
+        contexts = TemporalCellGet(@run, 2)
+        functions = TemporalCellGet(@receipt, 8)
+        sites = TemporalCellGet(@receipt, 9)
+        bytes = TemporalCellGet(@receipt, 1)
+        length = TemporalCellGet(@receipt, 2)
+        topology = TemporalCellGet(@receipt, 10)
+        table = TemporalCellGet(@receipt, 12)
+        dynamic = TemporalCellGet(@receipt, 13)
+        pipes = TemporalCellGet(@receipt, 14)
+        relationCount = TemporalCellGet(@receipt, 17)
+        if @contexts == 0 || @contexts > 128 || @contexts > @stateExtent / 11 || @contexts > @eventExtent / 39 || @eventExtent / 39 > 1_000_000
+            return 0
+        end
+        if TemporalCellGet(@dynamic, 3) != 0 || TemporalCellGet(@dynamic, 6) != 0 || TemporalCellGet(@dynamic, 7) != 0
+            return 0
+        end
+        if @pipes != 0 && TemporalCellGet(@pipes, 5) != 0
+            return 0
+        end
+        while @i < TemporalCellGet(@table, 3)
+            frame = TemporalTypedMediumLocation(@table, @i + 1)
+            if TemporalCellGet(@frame, 0) != @i + 1 || TemporalCellGet(@frame, 4) != 0 || TemporalCellGet(@frame, 5) != 0
+                return 0
+            end
+            ++i
+        end
+        i = 0
+        while @i < @contexts
+            context = @i + 1
+            frames = TemporalTypedMediumContextStorage(@run, @context, 0)
+            arena = TemporalTypedMediumContextStorage(@run, @context, 1)
+            ledger = TemporalTypedMediumContextStorage(@run, @context, 2)
+            if @frames == 0 || @arena == 0 || @ledger == 0 || TemporalCellGet(@frames, 3) != 1 || TemporalCellGet(@frames, 4) != 1 || TemporalCellGet(@arena, 3) != 0 || TemporalCellGet(@ledger, 3) != 0
+                return 0
+            end
+            frame = TemporalTypedActivationTop(@frames)
+            if TemporalCellGet(@frame, 0) != 1 || TemporalCellGet(@frame, 1) != TemporalCellGet(TemporalTypedProcessRow(@topology, @i), 2) || TemporalCellGet(@frame, 2) != 0 || TemporalCellGet(@frame, 3) != 0
+                return 0
+            end
+            ++i
+        end
+        if !TemporalTypedPipeInit(@queue, @queueExtent, @contexts, @queueCapacity, TemporalCellGet(@receipt, 11), @relationCount, @relationCount * 3)
+            return 0
+        end
+        i = 0
+        while @i < @contexts
+            state = TemporalTypedMediumState(@states, @i)
+            j = 0
+            while @j < 11
+                call TemporalCellSet(@state, @j, 0)
+                ++j
+            end
+            call TemporalCellSet(@state, 0, 1)
+            call TemporalCellSet(@state, 1, @fuel)
+            call TemporalTypedMediumWrite(@events, @count, 0, @i + 1, @state, 8, 1, TemporalCellGet(TemporalTypedProcessRow(@topology, @i), 2), 4294967295, 1, 0, 0, 0)
+            ++count
+            ++i
+        end
+        live = @contexts
+        while @live != 0 && @failed == 0
+            ++round
+            if !TemporalTypedMediumFrontier(@states, @contexts, @queue, @pipes)
+                failed = 1
+                break
+            end
+            i = 0
+            while @i < @contexts
+                context = @i + 1
+                state = TemporalTypedMediumState(@states, @i)
+                disposition = TemporalCellGet(@state, 8)
+                if @disposition == 0
+                    ++i
+                    continue
+                end
+                if @count >= @eventExtent / 39 || TemporalCellGet(@state, 3) == 0xFFFF_FFFF_FFFF_FFFF
+                    failed = 1
+                    break
+                end
+                frames = TemporalTypedMediumContextStorage(@run, @context, 0)
+                frame = TemporalTypedActivationTop(@frames)
+                if @frame == 0
+                    failed = 1
+                    break
+                end
+                activation = TemporalCellGet(@frame, 0)
+                fn = TemporalCellGet(@frame, 1)
+                pc = TemporalCellGet(@frame, 2)
+                prior = TemporalCellGet(@state, 3)
+                clock = @prior + 1
+                waitCommit = TemporalCellGet(@state, 7)
+                closedCommit = 0
+                evidence = 0
+                kind = 1
+                if @disposition >= 2
+                    kind = 11 + @disposition
+                    if @disposition == 2
+                        peer = TemporalCellGet(@state, 6)
+                        closedCommit = TemporalCellGet(TemporalTypedMediumState(@states, @peer - 1), 10)
+                        clock = TemporalTypedMediumDependencyClock(@events, @count, @closedCommit, @clock)
+                    end
+                    call TemporalCellSet(@state, 0, 7)
+                else
+                    if TemporalCellGet(@state, 1) == 0
+                        kind = 7
+                        call TemporalCellSet(@state, 0, 5)
+                    else
+                        status = TemporalTypedInternedDispatch(@run, @context, @effect, @effectExtent)
+                        if @status == 5
+                            offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+                            op = TemporalTypedIdentity(@bytes, @length, @offset, 20)
+                            // No new send to a terminated endpoint.
+                            if @op == 512 || @op == 520
+                                peer = TemporalReadU32(@bytes, @offset + 3) + 1
+                                if @peer == 0 || @peer > @contexts
+                                    failed = 1
+                                    break
+                                end
+                                status = TemporalCellGet(TemporalTypedMediumState(@states, @peer - 1), 0)
+                                if @status != 1 && @status != 6
+                                    kind = 6
+                                    call TemporalCellSet(@state, 0, 3)
+                                    status = 0
+                                else
+                                    status = 5
+                                end
+                            end
+                            if @status == 5
+                                status = TemporalTypedInternedCommitEffect(@run, @context, @queue, @prior, @count + 1, @effect, @effectExtent)
+                                if @status == 0
+                                    failed = 1
+                                    break
+                                end
+                                evidence = @effect
+                                if @status == 2
+                                    if @waitCommit != 0 || (@op != 514 && @op != 521)
+                                        failed = 1
+                                        break
+                                    end
+                                    peer = TemporalReadU32(@bytes, @offset + 3) + 1
+                                    kind = 12
+                                    typeKey = 0
+                                    primitive = 0
+                                    if @op == 514
+                                        primitive = TemporalAuthorityReadByte(@bytes, @offset + 7)
+                                        typeKey = TemporalTypedInternScalar(@pool, @primitive, 0)
+                                    else
+                                        typeKey = TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, @offset + 7))
+                                        if TemporalTypedInternValid(@pool, @typeKey)
+                                            primitive = TemporalCellGet(TemporalTypedInternRow(@pool, @typeKey), 5)
+                                        end
+                                    end
+                                    if @typeKey == 0 || @peer == 0 || @peer > @contexts
+                                        failed = 1
+                                        break
+                                    end
+                                    j = 0
+                                    while @j < 24
+                                        call TemporalCellSet(@effect, @j, 0)
+                                        ++j
+                                    end
+                                    call TemporalCellSet(@effect, 0, @op)
+                                    call TemporalCellSet(@effect, 2, @peer)
+                                    call TemporalCellSet(@effect, 3, @primitive)
+                                    call TemporalCellSet(@effect, 5, @clock)
+                                    call TemporalCellSet(@effect, 8, @count + 1)
+                                    call TemporalCellSet(@effect, 9, @typeKey)
+                                    call TemporalCellSet(@state, 0, 6)
+                                    call TemporalCellSet(@state, 6, @peer)
+                                    call TemporalCellSet(@state, 7, @count + 1)
+                                    call TemporalCellSet(@state, 9, @op)
+                                else
+                                    kind = 15 + TemporalCellGet(@effect, 1)
+                                    clock = TemporalCellGet(@effect, 5)
+                                    clock = TemporalTypedMediumDependencyClock(@events, @count, TemporalCellGet(@effect, 6), @clock)
+                                    if @clock == 0
+                                        failed = 1
+                                        break
+                                    end
+                                    clock = TemporalTypedMediumDependencyClock(@events, @count, TemporalCellGet(@effect, 7), @clock)
+                                    if @clock == 0
+                                        failed = 1
+                                        break
+                                    end
+                                    call TemporalCellSet(@state, 0, 1)
+                                    if @status == 3
+                                        call TemporalCellSet(@state, 0, 3)
+                                    end
+                                end
+                            end
+                        else
+                            if @status == 0
+                                failed = 1
+                                break
+                            end
+                            if @status == 2
+                                kind = 5
+                                call TemporalCellSet(@state, 0, 3)
+                            end
+                            if @status == 3
+                                kind = 2
+                            end
+                            if @status == 4
+                                kind = 3
+                                if TemporalCellGet(@frames, 3) == 0
+                                    kind = 4
+                                    call TemporalCellSet(@state, 0, 2)
+                                    call TemporalCellSet(@state, 4, TemporalCellGet(@effect, 0))
+                                    call TemporalCellSet(@state, 5, TemporalCellGet(@effect, 1))
+                                end
+                            end
+                        end
+                        if @kind != 12
+                            call TemporalCellSet(@state, 1, TemporalCellGet(@state, 1) - 1)
+                        end
+                    end
+                end
+                if @clock == 0
+                    failed = 1
+                    break
+                end
+                clock = TemporalTypedMediumDependencyClock(@events, @count, @waitCommit, @clock)
+                if @clock == 0
+                    failed = 1
+                    break
+                end
+                if @kind != 12
+                    call TemporalCellSet(@state, 6, 0)
+                    call TemporalCellSet(@state, 7, 0)
+                    call TemporalCellSet(@state, 9, 0)
+                end
+                if TemporalCellGet(@state, 0) != 1 && TemporalCellGet(@state, 0) != 6
+                    --live
+                    if @kind != 4
+                        call TemporalTypedMediumAbort(@run, @context)
+                    end
+                end
+                call TemporalTypedMediumWrite(@events, @count, @round, @context, @state, @kind, @activation, @fn, @pc, @clock, @waitCommit, @closedCommit, @evidence)
+                ++count
+                ++i
+            end
+        end
+        if @failed != 0
+            i = 0
+            while @i < @contexts
+                call TemporalTypedMediumAbort(@run, @i + 1)
+                ++i
+            end
+            call TemporalCellSet(@run, 0, 0)
+            call TemporalCellSet(@receipt, 0, 0)
+            return 0
+        end
+        // Finished state is inspectable by the trusted host only.
+        // It cannot be used to dispatch or prepare another run.
+        call TemporalCellSet(@receipt, 0, 5)
+        call TemporalCellSet(@run, 0, 2)
+        return @count
+    }
+}

@@ -3621,6 +3621,47 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(4L, Step(1));
             Assert.Equal(0L, Marshal.ReadInt64(stepOutput, 8));
             Assert.Equal(123456L, Marshal.ReadInt64(effect, 24 * 8));
+            // Autonomous execution: the scheduler supplies every turn,
+            // unique commit, wait dependency and merged logical clock.
+            nint states = Alloc(23), scalarQueue = Alloc(13), events = Alloc(39 * 24 + 1);
+            Marshal.WriteInt64(states, 22 * 8, 123456);
+            Marshal.WriteInt64(scalarQueue, 12 * 8, 123456);
+            Marshal.WriteInt64(events, 39 * 24 * 8, 123456);
+            long Schedule(int capacity = 24) => Invoke("TemporalTypedScheduleMedium", Address(run), "20",
+                Address(states), "22", Address(scalarQueue), "12", "1", Address(effect), "24",
+                Address(events), (39 * capacity).ToString());
+            long Event(int ordinal, int field) => Marshal.ReadInt64(events, ((ordinal - 1) * 39 + field) * 8);
+            Assert.Equal(1L, Admit());
+            Assert.Equal(2L, Prepare());
+            Assert.Equal(20L, Schedule());
+            Assert.Equal(2L, Marshal.ReadInt64(run));
+            Assert.Equal(5L, Marshal.ReadInt64(receipt));
+            Assert.Equal(2L, Marshal.ReadInt64(states));
+            Assert.Equal(2L, Marshal.ReadInt64(states, 11 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(states, 5 * 8));
+            Assert.Equal(146L, Marshal.ReadInt64(states, (11 + 5) * 8));
+            Assert.Equal(12L, Event(4, 5)); // blocking receive
+            Assert.Equal(9L, Event(12, 0)); // send round
+            Assert.Equal(23L, Event(12, 5)); // designation send
+            Assert.Equal(10L, Event(14, 0)); // wake only next round
+            Assert.Equal(24L, Event(14, 5)); // designation delivery
+            Assert.Equal(4L, Event(14, 12)); // wait dependency
+            Assert.Equal(4L, Event(14, 13)); // previous local event
+            Assert.Equal(12L, Event(14, 21)); // send dependency
+            Assert.Equal(11L, Event(14, 3)); // causal clock
+            Assert.Equal(6L, Event(16, 21)); // previous shared writer
+            Assert.Equal(15L, Event(17, 21)); // creation before retirement
+            Assert.Equal(0L, Schedule()); // finished run cannot restart
+            Assert.Equal(1L, Admit());
+            Assert.Equal(2L, Prepare());
+            Assert.Equal(0L, Schedule(19)); // journal exhaustion invalidates everything
+            Assert.Equal(0L, Marshal.ReadInt64(run));
+            Assert.Equal(0L, Marshal.ReadInt64(receipt));
+            Assert.Equal(0L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(frames, (frameStride + 3) * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(states, 22 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(scalarQueue, 12 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(events, 39 * 24 * 8));
             Assert.Equal(0L, Invoke("TemporalTypedVerifyFlow", Address(input), bytes.Length.ToString(), Address(types),
                 Address(functions), Address(sites), Address(flow), "1031"));
             Assert.Equal(0L, Invoke("TemporalTypedReadBatchRoots", Address(input), bytes.Length.ToString(),
