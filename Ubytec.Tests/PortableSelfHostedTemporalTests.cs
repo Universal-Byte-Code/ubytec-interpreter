@@ -3464,6 +3464,58 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(3L, Marshal.ReadInt64(receipt));
             Assert.Equal(123456L, Marshal.ReadInt64(receipt, 18 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(authorityWork, 4 * 8));
+
+            const int frameStride = 13, arenaStride = 16, loanStride = 18, operandStride = 1028;
+            nint run = Alloc(12), frames = Alloc(frameStride * 2 + 1), arenas = Alloc(arenaStride * 2 + 1),
+                loans = Alloc(loanStride * 2 + 1), operands = Alloc(operandStride * 2 + 1);
+            Marshal.WriteInt64(run, 11 * 8, 123456);
+            Marshal.WriteInt64(frames, frameStride * 2 * 8, 123456);
+            Marshal.WriteInt64(arenas, arenaStride * 2 * 8, 123456);
+            Marshal.WriteInt64(loans, loanStride * 2 * 8, 123456);
+            Marshal.WriteInt64(operands, operandStride * 2 * 8, 123456);
+            long Prepare(int operandExtent = operandStride * 2) => Invoke("TemporalTypedPrepareMediumBatch",
+                Address(receipt), "18", Address(run), "11", "2", "2", "2",
+                Address(frames), (frameStride * 2).ToString(), Address(arenas), (arenaStride * 2).ToString(),
+                Address(loans), (loanStride * 2).ToString(), Address(operands), operandExtent.ToString());
+            long Storage(int context, int kind) => Invoke("TemporalTypedMediumContextStorage",
+                Address(run), context.ToString(), kind.ToString());
+            Assert.Equal(0L, Prepare(operandStride * 2 - 1));
+            Assert.Equal(3L, Marshal.ReadInt64(receipt));
+            Assert.Equal(0L, Marshal.ReadInt64(run));
+            Assert.Equal(2L, Prepare());
+            Assert.Equal(4L, Marshal.ReadInt64(receipt));
+            Assert.Equal(1L, Marshal.ReadInt64(run));
+            for (int context = 1; context <= 2; context++)
+            {
+                int frameOffset = (context - 1) * frameStride * 8;
+                Assert.Equal(frames.ToInt64() + frameOffset, Storage(context, 0));
+                Assert.Equal(arenas.ToInt64() + (context - 1) * arenaStride * 8, Storage(context, 1));
+                Assert.Equal(loans.ToInt64() + (context - 1) * loanStride * 8, Storage(context, 2));
+                Assert.Equal(operands.ToInt64() + (context - 1) * operandStride * 8, Storage(context, 3));
+                Assert.Equal((long)context, Marshal.ReadInt64(frames, frameOffset + 8));
+                Assert.Equal(1L, Marshal.ReadInt64(frames, frameOffset + 3 * 8));
+                Assert.Equal(1L, Marshal.ReadInt64(frames, frameOffset + 5 * 8)); // root ordinal
+                Assert.Equal((long)(context - 1), Marshal.ReadInt64(frames, frameOffset + 6 * 8));
+                Assert.Equal(0L, Marshal.ReadInt64(frames, frameOffset + 7 * 8)); // PC
+                Assert.Equal(0L, Marshal.ReadInt64(frames, frameOffset + 8 * 8)); // empty stack
+                Assert.Equal(1L, Marshal.ReadInt64(operands, ((context - 1) * operandStride + 130) * 8));
+            }
+            Assert.Equal(0L, Storage(0, 0));
+            Assert.Equal(0L, Storage(3, 0));
+            Assert.Equal(0L, Storage(1, 4));
+            Assert.Equal(0L, Prepare()); // one-shot, no state destruction
+            Assert.Equal(4L, Marshal.ReadInt64(receipt));
+            Assert.Equal(1L, Marshal.ReadInt64(run));
+            Assert.Equal(123456L, Marshal.ReadInt64(run, 11 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(frames, frameStride * 2 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(arenas, arenaStride * 2 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(loans, loanStride * 2 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(operands, operandStride * 2 * 8));
+            nint stepOutput = Alloc(2);
+            Assert.Equal(0L, Invoke("TemporalTypedDispatchRoot", Address(receipt), Address(input),
+                bytes.Length.ToString(), Address(types), Address(functions), Address(sites), "0",
+                Address(frames), Address(arenas), Address(loans), "0", Address(operands),
+                operandStride.ToString(), Address(stepOutput))); // legacy execution is closed
             Assert.Equal(0L, Invoke("TemporalTypedVerifyFlow", Address(input), bytes.Length.ToString(), Address(types),
                 Address(functions), Address(sites), Address(flow), "1031"));
             Assert.Equal(0L, Invoke("TemporalTypedReadBatchRoots", Address(input), bytes.Length.ToString(),

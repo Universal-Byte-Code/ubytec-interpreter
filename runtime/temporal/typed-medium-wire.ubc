@@ -370,4 +370,118 @@ module (name:"temporal_typed_medium_wire",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@receipt, 0, 3)
         return 1
     }
+
+    // Private prepared batch view: marker, consumed receipt, contexts,
+    // frame base/stride, arena base/stride, loan base/stride,
+    // operand base/stride. All four arrays have disjoint context slices.
+    // Marker 4 of the receipt is consumed admission, not a legacy
+    // execution marker. No instruction has committed at preparation.
+    func TemporalTypedMediumRunCells() -> t_uint64 => 11
+
+    // Resolve only within the prepared run's own context directory.
+    // Select 0 frames, 1 arena, 2 loans, 3 operands.
+    func TemporalTypedMediumContextStorage(t_uint64 run,t_uint64 context,t_uint64 storageKind) -> t_uint64
+    {
+        if @run == 0 || TemporalCellGet(@run, 0) != 1 || @storageKind > 3 || @context == 0 || @context > TemporalCellGet(@run, 2)
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        if @receipt == 0 || TemporalCellGet(@receipt, 0) != 4
+            return 0
+        end
+        t_uint64 index = 3 + @storageKind * 2
+        return TemporalCellAddress(TemporalCellGet(@run, @index), (@context - 1) * TemporalCellGet(@run, @index + 1))
+    }
+
+    // One-shot root preparation. All pointers and extents are trusted
+    // private storage, not guest inputs. No legacy type-key operation
+    // is used: a root has zero arguments and an ordinary result, so the
+    // shared activation constructor issues no typed argument or loan.
+    // Validation failures before consumption preserve the proof; after
+    // consumption any infrastructure failure invalidates the run.
+    func TemporalTypedPrepareMediumBatch(t_uint64 receipt,t_uint64 receiptExtent,t_uint64 run,t_uint64 runExtent,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 topology 0 t_uint64 functions 0 t_uint64 pool 0 t_uint64 contexts 0
+            t_uint64 frameStride 0 t_uint64 arenaStride 0 t_uint64 loanStride 0 t_uint64 operandStride 0
+            t_uint64 context 1 t_uint64 target 0 t_uint64 row 0 t_uint64 key 0
+            t_uint64 frame 0 t_uint64 arena 0 t_uint64 ledger 0 t_uint64 stack 0
+            t_uint64 activation 0 t_uint64 i 0
+        }
+        // Do not touch an already prepared run on a repeated call.
+        if @receipt == 0 || @receiptExtent < TemporalTypedMediumReceiptCells() || TemporalCellGet(@receipt, 0) != 3 || @run == 0 || @runExtent < TemporalTypedMediumRunCells()
+            return 0
+        end
+        call TemporalCellSet(@run, 0, 0)
+        topology = TemporalCellGet(@receipt, 10)
+        functions = TemporalCellGet(@receipt, 8)
+        pool = TemporalCellGet(@receipt, 15)
+        if @topology == 0 || @functions == 0 || @pool == 0 || TemporalCellGet(@pool, 0) != 1
+            return 0
+        end
+        contexts = TemporalCellGet(@topology, 0)
+        frameStride = TemporalTypedActivationCells(@frameCapacity)
+        arenaStride = TemporalTypedIndividualCells(@individualCapacity)
+        loanStride = TemporalTypedLoanCells(@loanCapacity)
+        operandStride = TemporalTypedOperandCells(@frameCapacity)
+        if @contexts == 0 || @contexts > 128 || @frames == 0 || @arenas == 0 || @loans == 0 || @operands == 0 || @frameStride == 0 || @arenaStride == 0 || @loanStride == 0 || @operandStride == 0
+            return 0
+        end
+        if @contexts > @frameExtent / @frameStride || @contexts > @arenaExtent / @arenaStride || @contexts > @loanExtent / @loanStride || @contexts > @operandExtent / @operandStride
+            return 0
+        end
+        // Every root is selected from the admitted topology, never
+        // from a caller-selected function ordinal. Check all first.
+        while @context <= @contexts
+            target = TemporalCellGet(TemporalTypedProcessRow(@topology, @context - 1), 2)
+            if @target >= TemporalCellGet(@functions, 0)
+                return 0
+            end
+            row = TemporalTypedFunctionRow(@functions, @target)
+            key = TemporalTypedInternWire(@pool, TemporalCellGet(@row, 2))
+            if TemporalCellGet(@row, 0) != 0 || !TemporalTypedInternValid(@pool, @key) || TemporalTypedInternEvaluate(@pool, @key) != 0
+                return 0
+            end
+            ++context
+        end
+        // Consume once before constructing state. On failure these
+        // private slices are unusable, and admission must be rebuilt.
+        call TemporalCellSet(@receipt, 0, 0)
+        context = 1
+        while @context <= @contexts
+            frame = TemporalCellAddress(@frames, (@context - 1) * @frameStride)
+            arena = TemporalCellAddress(@arenas, (@context - 1) * @arenaStride)
+            ledger = TemporalCellAddress(@loans, (@context - 1) * @loanStride)
+            stack = TemporalCellAddress(@operands, (@context - 1) * @operandStride)
+            if !TemporalTypedActivationInit(@frame, @frameStride, @context, @frameCapacity) || !TemporalTypedIndividualInit(@arena, @arenaStride, @context, @individualCapacity) || !TemporalTypedLoanInit(@ledger, @loanStride, @context, @loanCapacity)
+                return 0
+            end
+            i = 0
+            while @i < @operandStride
+                call TemporalCellSet(@stack, @i, 0)
+                ++i
+            end
+            target = TemporalCellGet(TemporalTypedProcessRow(@topology, @context - 1), 2)
+            activation = TemporalTypedActivationCall(@frame, @arena, @ledger, 0, 0, 0, @target, 4294967295, 0, 0, 0, 0)
+            if @activation == 0
+                return 0
+            end
+            call TemporalTypedScopeInit(TemporalTypedOperandScope(@stack, 1), @activation)
+            ++context
+        end
+        call TemporalCellSet(@run, 1, @receipt)
+        call TemporalCellSet(@run, 2, @contexts)
+        call TemporalCellSet(@run, 3, @frames)
+        call TemporalCellSet(@run, 4, @frameStride)
+        call TemporalCellSet(@run, 5, @arenas)
+        call TemporalCellSet(@run, 6, @arenaStride)
+        call TemporalCellSet(@run, 7, @loans)
+        call TemporalCellSet(@run, 8, @loanStride)
+        call TemporalCellSet(@run, 9, @operands)
+        call TemporalCellSet(@run, 10, @operandStride)
+        call TemporalCellSet(@receipt, 0, 4)
+        call TemporalCellSet(@run, 0, 1)
+        return @contexts
+    }
 }
