@@ -18,6 +18,21 @@ public class PortableModuleFormatTests
         """;
 
     [Fact]
+    public void DistributionIdentityPreservesCanonicalArtifactAndVerifierBoundary()
+    {
+        byte[] canonical = Encode();
+        byte[] distributed = PortableArtifactCompression.EncodeDistribution(canonical);
+        Assert.Same(canonical, distributed);
+        byte[] restored = PortableArtifactCompression.DecodeDistribution(distributed);
+        Assert.Same(canonical, restored);
+        PortableModuleFormat.Verify(restored);
+        byte[] malformed = canonical.ToArray();
+        malformed[0] ^= 1;
+        Assert.Throws<InvalidDataException>(() =>
+            PortableModuleFormat.Verify(PortableArtifactCompression.DecodeDistribution(malformed)));
+    }
+
+    [Fact]
     public void EncodingIsDeterministicAndVerifiable()
     {
         var firstCompilation = SourceCompiler.Compile(Source);

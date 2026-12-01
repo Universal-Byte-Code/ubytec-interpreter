@@ -102,7 +102,7 @@ internal static class CommandLineDriver
                         throw new ArgumentException("Usage: --compile-processes source.ubc -o batch.ubcm");
                     RequireDistinctTypedOutput(args[3], [args[1]]);
                     var batch = PortableTypedProcessSource.Compile(File.ReadAllText(args[1]));
-                    File.WriteAllBytes(args[3], batch.Image);
+                    WritePortableArtifact(args[3], batch.Image);
                     Console.WriteLine($"Typed process UBCM written to {Path.GetFullPath(args[3])}");
                     return 0;
                 }
@@ -110,7 +110,7 @@ internal static class CommandLineDriver
                 {
                     if (args.Length is not (2 or 3) || args.Length == 3 && args[2] != "--parallel")
                         throw new ArgumentException("Usage: --run-processes batch.ubcm [--parallel]");
-                    byte[] image = File.ReadAllBytes(args[1]);
+                    byte[] image = ReadPortableArtifact(args[1]);
                     var plan = PortableTypedBinary.DecodeModule(image);
                     var topology = plan.Topology ?? throw new InvalidDataException("Missing process topology.");
                     var result = PortableTypedTemporal.RunProcessModule(image, parallel: args.Length == 3);
@@ -141,7 +141,7 @@ internal static class CommandLineDriver
                     else if (args.Length != 4) throw new ArgumentException("Invalid typed entry option.");
                     RequireDistinctTypedOutput(args[3], [args[1]]);
                     var bytes = PortableTypedSourceContracts.Compile(File.ReadAllText(args[1]), entry);
-                    File.WriteAllBytes(args[3], bytes);
+                    WritePortableArtifact(args[3], bytes);
                     Console.WriteLine($"Typed UBCM written to {Path.GetFullPath(args[3])}");
                     return 0;
                 }
@@ -158,14 +158,14 @@ internal static class CommandLineDriver
                     }).ToArray();
                     RequireDistinctTypedOutput(args[3], inputs.Select(x => x.Path));
                     var linked = PortableTypedModuleLinker.Link(inputs.Select(x =>
-                        new PortableLinkInput(x.Name, File.ReadAllBytes(x.Path))), args[1]);
+                        new PortableLinkInput(x.Name, ReadPortableArtifact(x.Path))), args[1]);
                     // No merged semantic AST is claimed by the static linker.
                     // This transitional container retains an empty AST object;
                     // executable admission depends exclusively on typed code.
                     byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
                         [new((ushort)PortableModuleSectionKind.SemanticAst,
                             PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
-                    File.WriteAllBytes(args[3], PortableTypedBinary.EncodeModule(ast, linked.Plan));
+                    WritePortableArtifact(args[3], PortableTypedBinary.EncodeModule(ast, linked.Plan));
                     Console.WriteLine($"Linked typed UBCM written to {Path.GetFullPath(args[3])}");
                     return 0;
                 }
@@ -178,7 +178,7 @@ internal static class CommandLineDriver
                         int split = value.IndexOf('=');
                         if (split <= 0 || split == value.Length - 1)
                             throw new ArgumentException("Typed module inputs must be name=module.ubcm.");
-                        return new PortableLinkInput(value[..split], File.ReadAllBytes(value[(split + 1)..]));
+                        return new PortableLinkInput(value[..split], ReadPortableArtifact(value[(split + 1)..]));
                     });
                     var result = PortableTypedReference.RunModules(inputs, args[1]);
                     if (result.Value is { } value)
@@ -189,7 +189,7 @@ internal static class CommandLineDriver
                 {
                     if (args.Length != 2)
                         throw new ArgumentException("Usage: --run-typed module.ubcm");
-                    var result = PortableTypedBinary.RunModule(File.ReadAllBytes(args[1]));
+                    var result = PortableTypedBinary.RunModule(ReadPortableArtifact(args[1]));
                     if (result.Value is { } value)
                         Console.WriteLine(value.Bits.ToString(System.Globalization.CultureInfo.InvariantCulture));
                     return 0;
@@ -212,11 +212,19 @@ internal static class CommandLineDriver
             throw new ArgumentException("Typed output must be distinct from all input paths.");
     }
 
+    // Distribution transformation is deliberately outside raw PMF
+    // validation, so canonical artifact digests and offsets stay stable.
+    private static byte[] ReadPortableArtifact(string path) =>
+        PortableArtifactCompression.DecodeDistribution(File.ReadAllBytes(path));
+
+    private static void WritePortableArtifact(string path, byte[] canonical) =>
+        File.WriteAllBytes(path, PortableArtifactCompression.EncodeDistribution(canonical));
+
     private static int VerifyPortableModule(string path, PortableExecutionProfile? requiredProfile = null)
     {
         try
         {
-            byte[] bytes = File.ReadAllBytes(path);
+            byte[] bytes = ReadPortableArtifact(path);
             if (requiredProfile is PortableExecutionProfile profile)
                 PortableBinaryVerifier.Verify(bytes, profile);
             PortableProcessEntrypoint.Verify(bytes);
@@ -443,7 +451,7 @@ internal static class CommandLineDriver
         string finalAssembly = result.NativeCompilation.Assembly.ReplaceLineEndings(CanonicalLineEnding);
         File.WriteAllText(options.OutputPath, finalAssembly, encoding);
         if (options.PortableModulePath is not null)
-            File.WriteAllBytes(options.PortableModulePath, result.ModuleBytes);
+            WritePortableArtifact(options.PortableModulePath, result.ModuleBytes);
         WriteOptionalSidecars(result.SemanticModule, source, finalAssembly, options, encoding);
         PrintOutputs(options);
     }
@@ -474,7 +482,7 @@ internal static class CommandLineDriver
                 options.IndexedExecutable ? null : compilation.ContractManifest,
                 includeIndexedExecutable: options.IndexedExecutable,
                 portableContracts: options.IndexedExecutable ? compilation.PortableContracts : null);
-            File.WriteAllBytes(options.PortableModulePath, portableModule);
+            WritePortableArtifact(options.PortableModulePath, portableModule);
         }
 
         WriteOptionalSidecars(compilation.Module, source, finalAssembly, options, encoding);

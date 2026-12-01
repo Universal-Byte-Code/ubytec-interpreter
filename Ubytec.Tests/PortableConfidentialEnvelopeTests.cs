@@ -24,6 +24,21 @@ public class PortableConfidentialEnvelopeTests
             (_, _) => device ?? Device, (_, _) => authority ?? Authority);
 
     [Fact]
+    public void ProtectedCodecPreservesOriginalPayloadWithoutChangingV0Framing()
+    {
+        byte[] original = [0, 0, 255, 17, 0, 0, 0];
+        byte[] image = PortableConfidentialEnvelope.Seal(original, Context, DeviceId,
+            AuthorityId, DeviceCipher, AuthorityCipher, Device, Authority);
+        Assert.Equal(PortableConfidentialEnvelope.HeaderBytes + 64 + original.Length, image.Length);
+        Assert.Equal(original, Open(image));
+        // Outer distribution sees only the sealed envelope, never its original.
+        byte[] transported = PortableArtifactCompression.DecodeDistribution(
+            PortableArtifactCompression.EncodeDistribution(image));
+        Assert.Same(image, transported);
+        Assert.Equal(original, Open(transported));
+    }
+
+    [Fact]
     public void RoundTripRequiresBothContributionsAndClearsProviderBuffers()
     {
         byte[] image = Seal(), device = Device, authority = Authority;

@@ -41,6 +41,11 @@ public static class PortableConfidentialEnvelope
             deviceEncapsulation.SequenceEqual(authorityEncapsulation))
             throw new InvalidDataException("Invalid confidential envelope input.");
 
+        // Every UBCE producer (protected functions, data, directory,
+        // code objects, journals) crosses this private codec boundary.
+        // V0 borrows the exact original bytes and does not change length.
+        payload = PortableArtifactCompression.EncodeProtectedV0(payload);
+
         byte[] envelope = new byte[checked(HeaderBytes + WrappedKeyBytes + payload.Length + TagBytes)];
         Span<byte> header = envelope.AsSpan(0, HeaderBytes);
         "UBCE"u8.CopyTo(header);
@@ -150,7 +155,7 @@ public static class PortableConfidentialEnvelope
             cipher.Decrypt(header.Slice(ContentNonceOffset, 12),
                 image.AsSpan(HeaderBytes + WrappedKeyBytes, (int)length),
                 image.AsSpan(image.Length - TagBytes), plaintext.Span, header);
-            ConfidentialPlaintextBuffer result = plaintext;
+            ConfidentialPlaintextBuffer result = PortableArtifactCompression.DecodeProtectedV0(plaintext);
             plaintext = null;
             return result;
         }
