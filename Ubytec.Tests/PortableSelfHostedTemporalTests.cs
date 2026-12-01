@@ -4894,6 +4894,87 @@ public sealed class PortableSelfHostedTemporalTests
         finally { Marshal.FreeHGlobal(row); Marshal.FreeHGlobal(packed); Marshal.FreeHGlobal(decoded); }
     }
 
+    [Fact]
+    public void NativeJournalSegmentRotatesAndReadsAcrossSparseIndexWithoutLosingRows()
+    {
+        var runtime = NativeRuntime.Value;
+        const int width = 39, extent = 59; // 17 records of 3 cells, 2 index cells, 6 header cells
+        nint segment = Marshal.AllocHGlobal(extent * 8), next = Marshal.AllocHGlobal(extent * 8),
+            row = Marshal.AllocHGlobal(width * 8), decoded = Marshal.AllocHGlobal(width * 8);
+        try
+        {
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Init(nint chunk, ulong first) => Invoke("TemporalTypedJournalSegmentInit", Address(chunk),
+                extent.ToString(), width.ToString(), first.ToString());
+            long Append(nint chunk) => Invoke("TemporalTypedJournalSegmentAppend", Address(chunk),
+                extent.ToString(), Address(row), width.ToString());
+            long Read(nint chunk, ulong ordinal) => Invoke("TemporalTypedJournalSegmentRead", Address(chunk),
+                extent.ToString(), ordinal.ToString(), Address(decoded), width.ToString());
+            long Validate(nint chunk) => Invoke("TemporalTypedJournalSegmentValidate", Address(chunk), extent.ToString());
+            long Seal(nint chunk) => Invoke("TemporalTypedJournalSegmentSeal", Address(chunk), extent.ToString());
+            long[] Vector(ulong ordinal)
+            {
+                long[] cells = new long[width];
+                cells[4] = unchecked((long)ordinal);
+                cells[38] = unchecked((long)(ordinal ^ ulong.MaxValue));
+                return cells;
+            }
+            Assert.Equal(1L, Init(segment, 100));
+            for (ulong ordinal = 100; ordinal < 117; ordinal++)
+            {
+                Marshal.Copy(Vector(ordinal), 0, row, width);
+                Assert.Equal(1L, Append(segment));
+            }
+            Assert.Equal(17L, Marshal.ReadInt64(segment, 3 * 8));
+            Assert.Equal(57L, Marshal.ReadInt64(segment, 4 * 8));
+            Assert.Equal(6L, Marshal.ReadInt64(segment, (extent - 1) * 8));
+            Assert.Equal(54L, Marshal.ReadInt64(segment, (extent - 2) * 8));
+            Marshal.Copy(Vector(117), 0, row, width);
+            long[] before = new long[extent], after = new long[extent];
+            Marshal.Copy(segment, before, 0, extent);
+            Assert.Equal(2L, Append(segment));
+            Marshal.Copy(segment, after, 0, extent);
+            Assert.Equal(before, after);
+            Assert.Equal(1L, Seal(segment));
+            Assert.Equal(3L, Append(segment));
+            Assert.Equal(1L, Init(next, 117));
+            Assert.Equal(1L, Append(next));
+            Assert.Equal(1L, Validate(next));
+            foreach (ulong ordinal in new ulong[] { 116, 100, 115, 108, 101, 117 })
+            {
+                Assert.Equal((long)width, Read(ordinal == 117 ? next : segment, ordinal));
+                var restored = new long[width];
+                Marshal.Copy(decoded, restored, 0, width);
+                Assert.Equal(Vector(ordinal), restored);
+            }
+            Assert.Equal(0L, Read(segment, 99));
+            Assert.Equal(0L, Read(segment, 117));
+            Marshal.WriteInt64(segment, (extent - 2) * 8, 6); // index points to wrong ordinal
+            Marshal.WriteInt64(decoded, 0, 123456);
+            Assert.Equal(0L, Read(segment, 116));
+            Assert.Equal(123456L, Marshal.ReadInt64(decoded));
+            Assert.Equal(0L, Validate(segment));
+            Marshal.WriteInt64(segment, (extent - 2) * 8, 54);
+            Assert.Equal(1L, Validate(segment));
+            Assert.Equal(1L, Init(next, ulong.MaxValue));
+            Marshal.Copy(Vector(ulong.MaxValue), 0, row, width);
+            Assert.Equal(1L, Append(next));
+            Assert.Equal((long)width, Read(next, ulong.MaxValue));
+            Assert.Equal(0L, Append(next)); // no ordinal wrap
+            Assert.Equal(1L, Seal(next));
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(segment); Marshal.FreeHGlobal(next);
+            Marshal.FreeHGlobal(row); Marshal.FreeHGlobal(decoded);
+        }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
