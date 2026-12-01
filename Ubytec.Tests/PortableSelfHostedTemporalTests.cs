@@ -1588,6 +1588,30 @@ public sealed class PortableSelfHostedTemporalTests
                     Address(scheduledEvents), "1536", Address(expected), expectedExtent, count);
             string countText = eventCount.ToString(), extentText = projection.Length.ToString();
             Assert.Equal(eventCount, Replay("64", countText, extentText, expectedEvents));
+            // Divergence during first root admission must not execute a
+            // subsequent root or instruction, and cannot retain live leases.
+            Marshal.WriteInt64(expectedEvents, 0, projection[0] ^ 1L);
+            Marshal.WriteInt64(scheduledEvents, 12 * 8, 123456);
+            Assert.Equal(0L, Replay("64", countText, extentText, expectedEvents));
+            Assert.Equal(123456L, Marshal.ReadInt64(scheduledEvents, 12 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(scheduledFrames, 3 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(scheduledFrames, (13 + 3) * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(scheduledStates));
+            Assert.Equal(0L, Marshal.ReadInt64(scheduledStates, 6 * 8));
+            Assert.Equal(1L, PolicyInvoke("TemporalAuthorityEmpty", Address(scheduledBank)));
+            Marshal.WriteInt64(expectedEvents, 0, projection[0]);
+            Assert.Equal(eventCount, Replay("64", countText, extentText, expectedEvents));
+            // Also stop at the first CALL mismatch, not just at admission.
+            int firstCall = Enumerable.Range(0, (int)eventCount).First(i => projection[i * 12 + 5] == 2);
+            int callKindOffset = (firstCall * 12 + 5) * 8;
+            Marshal.WriteInt64(expectedEvents, callKindOffset, projection[firstCall * 12 + 5] ^ 1L);
+            int nextRowOffset = (firstCall + 1) * 12 * 8;
+            Marshal.WriteInt64(scheduledEvents, nextRowOffset, 123456);
+            Assert.Equal(0L, Replay("64", countText, extentText, expectedEvents));
+            Assert.Equal(123456L, Marshal.ReadInt64(scheduledEvents, nextRowOffset));
+            Assert.Equal(1L, PolicyInvoke("TemporalAuthorityEmpty", Address(scheduledBank)));
+            Marshal.WriteInt64(expectedEvents, callKindOffset, projection[firstCall * 12 + 5]);
+            Assert.Equal(eventCount, Replay("64", countText, extentText, expectedEvents));
             // Every field participates in equality, including identities and final value.
             for (int field = 0; field < 12; field++)
             {
@@ -1601,6 +1625,7 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Replay("64", (eventCount - 1).ToString(), extentText, expectedEvents));
             Assert.Equal(0L, Replay("64", countText, (projection.Length - 1).ToString(), expectedEvents));
             Assert.Equal(0L, Replay("64", countText, extentText, scheduledEvents));
+            Assert.Equal(0L, Replay("64", countText, extentText, scheduledEvents + 8));
             Assert.Equal(0L, Replay("64", "0", extentText, expectedEvents));
             Assert.Equal(eventCount, Replay("64", countText, extentText, expectedEvents));
             Assert.Equal(123456L, Marshal.ReadInt64(scheduledEvents, 128 * 12 * 8));
