@@ -2412,6 +2412,70 @@ public sealed class PortableSelfHostedTemporalTests
             int Site(int fn, int pc) => checked((int)Marshal.ReadInt64(sites,
                 checked((int)((4 + Marshal.ReadInt64(sites, (2 + fn) * 8) + pc) * 8))));
             int eval = Site(0, 3), receive = Site(1, 0);
+            // Exercise the private committed dispatcher against the verified
+            // instruction sites with independently initialized process frames.
+            nint queue = Alloc(19), senderFrames = Alloc(9), receiverFrames = Alloc(9),
+                senderArena = Alloc(10), receiverArena = Alloc(10), senderLoans = Alloc(11), receiverLoans = Alloc(11),
+                senderOperands = Alloc(514), receiverOperands = Alloc(514), pipeOutput = Alloc(7);
+            Assert.Equal(1L, Invoke("TemporalTypedPipeInit", Address(queue), "19", "2", "2", Address(relations), "1", "3"));
+            void Start(nint frames, nint arena, nint loans, nint operands, int context, int fn, int pc, int height)
+            {
+                Assert.Equal(1L, Invoke("TemporalTypedActivationInit", Address(frames), "9", context.ToString(), "1"));
+                Assert.Equal(1L, Invoke("TemporalTypedIndividualInit", Address(arena), "10", context.ToString(), "1"));
+                Assert.Equal(1L, Invoke("TemporalTypedLoanInit", Address(loans), "11", context.ToString(), "1"));
+                Assert.Equal(1L, Invoke("TemporalTypedActivationCall", Address(frames), Address(arena), Address(loans),
+                    "0", "0", "0", fn.ToString(), uint.MaxValue.ToString(), "0", "0", "0", "0"));
+                Marshal.WriteInt64(frames, 7 * 8, pc);
+                Marshal.WriteInt64(frames, 8 * 8, height);
+                Marshal.Copy(new long[] { 1,0,0 }, 0, operands + 130 * 8, 3);
+            }
+            Start(senderFrames, senderArena, senderLoans, senderOperands, 1, 0, 4, 1);
+            Start(receiverFrames, receiverArena, receiverLoans, receiverOperands, 2, 1, 0, 0);
+            long primitive = (byte)Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64;
+            Marshal.WriteInt64(senderOperands, 8, primitive);
+            Marshal.WriteInt64(senderOperands, 66 * 8, 73);
+            long Dispatch(nint frames, nint arena, nint loans, nint operands, int clock, int commit) =>
+                Invoke("TemporalTypedDispatchPipe", Address(input), bytes.Length.ToString(), Address(types),
+                    Address(functions), Address(sites), Address(topology), Address(relations), Address(queue),
+                    Address(frames), Address(arena), Address(loans), Address(operands), "514",
+                    clock.ToString(), commit.ToString(), Address(pipeOutput), "6");
+            Marshal.Copy(new long[] { 123,123,123,123,123,123,123456 }, 0, pipeOutput, 7);
+            Assert.Equal(nonblocking ? 1L : 2L, Dispatch(receiverFrames, receiverArena, receiverLoans, receiverOperands, 1, 1));
+            if (nonblocking)
+            {
+                Assert.Equal(3L, Marshal.ReadInt64(pipeOutput));
+                Assert.Equal(0L, Marshal.ReadInt64(receiverOperands, 66 * 8));
+                Assert.Equal(1L, Marshal.ReadInt64(receiverOperands, 2 * 8));
+                Assert.Equal(0L, Marshal.ReadInt64(receiverOperands, 67 * 8));
+                Assert.Equal(2L, Marshal.ReadInt64(receiverFrames, 8 * 8));
+                // Reset the private fixture to the initial receive site.
+                Marshal.WriteInt64(receiverFrames, 7 * 8, 0);
+                Marshal.WriteInt64(receiverFrames, 8 * 8, 0);
+            }
+            else
+            {
+                Assert.Equal(0L, Marshal.ReadInt64(receiverFrames, 7 * 8));
+                Assert.Equal(0L, Marshal.ReadInt64(receiverFrames, 8 * 8));
+                Assert.Equal(123L, Marshal.ReadInt64(pipeOutput));
+            }
+            Marshal.WriteInt64(senderOperands, 8, primitive + 65536);
+            Assert.Equal(0L, Dispatch(senderFrames, senderArena, senderLoans, senderOperands, 7, 2));
+            Assert.Equal(0L, Marshal.ReadInt64(queue, 3 * 8));
+            Marshal.WriteInt64(senderOperands, 8, primitive);
+            Assert.Equal(1L, Dispatch(senderFrames, senderArena, senderLoans, senderOperands, 7, 2));
+            Assert.Equal(1L, Marshal.ReadInt64(pipeOutput));
+            Assert.Equal(8L, Marshal.ReadInt64(pipeOutput, 4 * 8));
+            Assert.Equal(5L, Marshal.ReadInt64(senderFrames, 7 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(senderFrames, 8 * 8));
+            Assert.Equal(1L, Dispatch(receiverFrames, receiverArena, receiverLoans, receiverOperands, 2, 3));
+            Assert.Equal(2L, Marshal.ReadInt64(pipeOutput));
+            Assert.Equal(73L, Marshal.ReadInt64(pipeOutput, 3 * 8));
+            Assert.Equal(9L, Marshal.ReadInt64(pipeOutput, 4 * 8));
+            Assert.Equal(2L, Marshal.ReadInt64(pipeOutput, 5 * 8));
+            Assert.Equal(73L, Marshal.ReadInt64(receiverOperands, 66 * 8));
+            Assert.Equal(nonblocking ? 2L : 1L, Marshal.ReadInt64(receiverFrames, 8 * 8));
+            if (nonblocking) Assert.Equal(1L, Marshal.ReadInt64(receiverOperands, 67 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(pipeOutput, 6 * 8));
             void RejectFlow(int offset, byte value)
             {
                 Marshal.WriteByte(input, offset, value);
