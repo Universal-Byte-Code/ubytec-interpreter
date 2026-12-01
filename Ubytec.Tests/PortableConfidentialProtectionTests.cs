@@ -902,6 +902,94 @@ public class PortableConfidentialProtectionTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MixedMediumBridgePreservesSecretRetryIdentityAndPublicCausality(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-mixed-medium-").FullName;
+        try
+        {
+            string headPath = Path.Combine(directory, "heads"), blockPath = Path.Combine(directory, "blocks");
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            var backing = new CountingJournalStore(new FileJournalBlockStore(blockPath, access));
+            var barrier = new RecordingJournalBarrier();
+            using var heads = new FileJournalHeadStore(headPath, backing, Guid.NewGuid(), 39,
+                RandomNumberGenerator.GetBytes(32), barrier);
+            using var writer = new MixedJournalWriter(heads, heads.Create(), directory, access, 59);
+            using var bridge = new MixedMediumJournalBridge(writer);
+            var sender = new TestSender();
+            var policy = Context();
+            var route = new ConfidentialJournalRoute(Guid.NewGuid(), policy, sender,
+                ConfidentialPlaintextMemory.Managed, 2);
+            ulong[] Row(ulong ordinal)
+            {
+                var row = new ulong[39]; row[1] = 1; row[2] = ordinal;
+                row[3] = ordinal; row[4] = ordinal; row[5] = 16;
+                row[38] = 0x123456789ABCDEF0UL;
+                return row;
+            }
+            var root = bridge.PublishPublic(Row(1), 1);
+            Assert.Throws<InvalidOperationException>(() => bridge.ConfirmAcknowledged(2));
+            Assert.Throws<CryptographicException>(() => bridge.PublishSecret(Row(2), 2, route));
+            bridge.ConfirmAcknowledged(1);
+
+            ulong[] secret = Row(2);
+            secret[13] = 1;
+            secret[21] = 1;
+            backing.FailWrite = true;
+            Assert.Throws<IOException>(() => bridge.PublishSecret(secret, 2, route));
+            backing.FailWrite = false;
+            Assert.Equal(1UL, bridge.PublishedOrdinal);
+            Assert.Equal(2UL, writer.LastAccepted);
+            Assert.Equal(2, sender.Secrets.Count);
+            Assert.Throws<InvalidOperationException>(() => bridge.ConfirmAcknowledged(2));
+            Assert.Throws<CryptographicException>(() => bridge.PublishPublic(secret, 2));
+            Assert.Throws<CryptographicException>(() => bridge.PublishSecret(secret, 2, route with { Domain = Guid.NewGuid() }));
+            ulong[] altered = secret.ToArray();
+            altered[38] ^= 1;
+            Assert.Throws<CryptographicException>(() => bridge.PublishSecret(altered, 2, route));
+            ulong[] restored = Enumerable.Repeat(99UL, 39).ToArray();
+            Assert.False(bridge.TryReadDependency(2, restored));
+            Assert.All(restored, cell => Assert.Equal(99UL, cell));
+
+            string secondHead = Path.Combine(headPath, "0000000000000002.head");
+            barrier.Observe = path =>
+            {
+                if (path == headPath && File.Exists(secondHead)) throw new IOException("post-rename");
+            };
+            var uncertain = Assert.Throws<JournalPublicationUncertainException>(() => bridge.PublishSecret(secret, 2, route));
+            barrier.Observe = null;
+            var checkpoint = bridge.PublishSecret(secret, 2, route);
+            Assert.Equal(uncertain.Checkpoint.Digest, checkpoint.Digest);
+            Assert.Equal(checkpoint.Digest, bridge.PublishSecret(secret, 2, route).Digest);
+            Assert.Equal(2, sender.Secrets.Count);
+            Assert.True(bridge.TryReadDependency(2, restored));
+            for (int i = 0; i < restored.Length; i++)
+                Assert.Equal(i is 3 or 4 ? 2UL : 0UL, restored[i]);
+            Assert.True(writer.TryReadPublic(2, restored));
+            Assert.Equal(0UL, restored[5]);
+            Assert.Equal(0UL, restored[38]);
+            Assert.Equal(1UL, restored[13]);
+            Assert.Equal(1UL, restored[21]);
+            Assert.True(writer.TryReadSecret(2, route.Domain, policy,
+                new TestReceiver(), new TestReceiver(), (_, _) => true, route.Memory, restored));
+            Assert.Equal(secret, restored);
+            bridge.ConfirmAcknowledged(2);
+
+            // Causal reads do not depend on decryption or ciphertext availability.
+            var range = Assert.IsType<JournalRangeReference>(heads.FindRange(checkpoint, 2));
+            var descriptor = ConfidentialJournalRange.Decode(heads.ReadBlock(range.Block), heads.JournalId, 39, 2, 1);
+            File.Delete(Path.Combine(blockPath, descriptor.Ciphertext.Digest + ".block"));
+            Assert.True(bridge.TryReadDependency(2, restored));
+            Assert.Equal(2UL, restored[3]);
+            Assert.Equal(2UL, restored[4]);
+            Assert.Equal(3UL, bridge.PublishPublic(Row(3), 3).LastOrdinal);
+            bridge.ConfirmAcknowledged(3);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {
