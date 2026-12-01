@@ -54,21 +54,41 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
     // Validate the entire loan lineage against the still-live original
     // individual. A single lineage must cover the requested mask; never
     // combine unrelated partial grants to synthesize a stronger loan.
+    // Shared lineage validator. Only ordinary scalar content can be
+    // loaned in either profile. Pool zero uses legacy contextual keys;
+    // a nonzero pool uses exact interned type metadata.
+    func TemporalTypedLoanKey(t_uint64 pool,t_uint64 key,t_uint64 mask) -> t_uint64
+    {
+        if @mask > 3
+            return 0
+        end
+        if @pool == 0
+            return @key < 65536 && ((@mask & 2) == 0 || (@key & 1536) == 0)
+        end
+        if !TemporalTypedInternValid(@pool, @key)
+            return 0
+        end
+        t_uint64 row = TemporalTypedInternRow(@pool, @key)
+        return TemporalCellGet(@row, 0) == 0 && TemporalCellGet(@row, 5) != 0 && ((@mask & 2) == 0 || (TemporalCellGet(@row, 6) & 1536) == 0)
+    }
+
     func TemporalTypedLoanActive(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask,t_uint64 token) -> t_uint64
+    {
+        return TemporalTypedLoanActiveCore(@arena, @ledger, @context, @borrower, @identity, @key, @mask, @token, 0)
+    }
+
+    func TemporalTypedLoanActiveCore(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask,t_uint64 token,t_uint64 pool) -> t_uint64
     {
         local
         {
             t_uint64 row 0 t_uint64 individual 0 t_uint64 depth 0
             t_uint64 caller 0 t_uint64 parent 0 t_uint64 owner 0
         }
-        if @borrower == 0 || @mask > 3 || @key >= 65536 || !TemporalTypedLoanContext(@ledger, @context)
+        if @borrower == 0 || !TemporalTypedLoanKey(@pool, @key, @mask) || !TemporalTypedLoanContext(@ledger, @context)
             return 0
         end
         individual = TemporalTypedIndividualFind(@arena, @context, @identity)
         if @individual == 0 || TemporalCellGet(@individual, 4) != @key
-            return 0
-        end
-        if (@mask & 2) != 0 && (@key & 1536) != 0
             return 0
         end
         owner = TemporalCellGet(@individual, 1)
@@ -105,6 +125,11 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
 
     func TemporalTypedLoanSelect(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask) -> t_uint64
     {
+        return TemporalTypedLoanSelectCore(@arena, @ledger, @context, @borrower, @identity, @key, @mask, 0)
+    }
+
+    func TemporalTypedLoanSelectCore(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask,t_uint64 pool) -> t_uint64
+    {
         t_uint64 i = 0
         t_uint64 token = 0
         if !TemporalTypedLoanContext(@ledger, @context)
@@ -112,7 +137,7 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
         end
         while @i < TemporalCellGet(@ledger, 2)
             token = TemporalCellGet(TemporalTypedLoanRow(@ledger, @i), 0)
-            if @token != 0 && TemporalTypedLoanActive(@arena, @ledger, @context, @borrower, @identity, @key, @mask, @token)
+            if @token != 0 && TemporalTypedLoanActiveCore(@arena, @ledger, @context, @borrower, @identity, @key, @mask, @token, @pool)
                 return @token
             end
             ++i
@@ -127,13 +152,18 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
     // retroactively revoked by surrender of that site capability.
     func TemporalTypedLoanEnter(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 caller,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask,t_uint64 bank,t_uint64 capabilityToken,t_uint64 ceiling) -> t_uint64
     {
+        return TemporalTypedLoanEnterCore(@arena, @ledger, @context, @caller, @borrower, @identity, @key, @mask, @bank, @capabilityToken, @ceiling, 0)
+    }
+
+    func TemporalTypedLoanEnterCore(t_uint64 arena,t_uint64 ledger,t_uint64 context,t_uint64 caller,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask,t_uint64 bank,t_uint64 capabilityToken,t_uint64 ceiling,t_uint64 pool) -> t_uint64
+    {
         local
         {
             t_uint64 individual 0 t_uint64 parent 0 t_uint64 i 0
             t_uint64 row 0 t_uint64 freeRow 0 t_uint64 token 0 t_uint64 depth 0
             t_uint64 ancestor 0
         }
-        if @caller == 0 || @borrower <= @caller || @key >= 65536 || @mask > 3 || @ceiling > 3 || !TemporalAuthoritySubset(@mask, @ceiling) || !TemporalTypedLoanContext(@ledger, @context)
+        if @caller == 0 || @borrower <= @caller || !TemporalTypedLoanKey(@pool, @key, @mask) || @ceiling > 3 || !TemporalAuthoritySubset(@mask, @ceiling) || !TemporalTypedLoanContext(@ledger, @context)
             return 0
         end
         if @capabilityToken != 0
@@ -149,11 +179,8 @@ module (name:"temporal_typed_loans",version:"0.1",author:"Ubytec")
         if @individual == 0 || TemporalCellGet(@individual, 4) != @key
             return 0
         end
-        if (@mask & 2) != 0 && (@key & 1536) != 0
-            return 0
-        end
         if TemporalCellGet(@individual, 1) != @caller
-            parent = TemporalTypedLoanSelect(@arena, @ledger, @context, @caller, @identity, @key, @mask)
+            parent = TemporalTypedLoanSelectCore(@arena, @ledger, @context, @caller, @identity, @key, @mask, @pool)
             if @parent == 0
                 return 0
             end

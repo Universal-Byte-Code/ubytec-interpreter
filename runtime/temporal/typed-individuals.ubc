@@ -152,6 +152,20 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
     // Private allocator; callers must have validated exact content authority.
     func TemporalTypedIndividualCreateVerified(t_uint64 arena,t_uint64 context,t_uint64 activation,t_uint64 region,t_uint64 bindingIndex,t_uint64 key,t_uint64 bits) -> t_uint64
     {
+        if !TemporalTypedIndividualKey(@key)
+            return 0
+        end
+        t_uint64 primitive = 0
+        if @key < 65536
+            primitive = @key & 255
+        end
+        return TemporalTypedIndividualAllocate(@arena, @context, @activation, @region, @bindingIndex, @key, @bits, @primitive)
+    }
+
+    // Shared private row allocator. Caller supplies an already validated
+    // type identity and its scalar primitive (0 for a designation).
+    func TemporalTypedIndividualAllocate(t_uint64 arena,t_uint64 context,t_uint64 activation,t_uint64 region,t_uint64 bindingIndex,t_uint64 key,t_uint64 bits,t_uint64 primitive) -> t_uint64
+    {
         local
         {
             t_uint64 i 0 t_uint64 row 0 t_uint64 freeRow 0 t_uint64 identity 0
@@ -159,7 +173,7 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
         if @activation == 0 || @bindingIndex >= 4096 || !TemporalTypedIndividualContext(@arena, @context)
             return 0
         end
-        if !TemporalTypedIndividualKey(@key)
+        if @key == 0 || @primitive > 11
             return 0
         end
         if TemporalCellGet(@arena, 3) == 0xFFFF_FFFF_FFFF_FFFF
@@ -182,8 +196,8 @@ module (name:"temporal_typed_individuals",version:"0.1",author:"Ubytec")
             return 0
         end
         identity = TemporalCellGet(@arena, 3) + 1
-        if @key < 65536
-            bits = TemporalTypedCanonical(@key & 255, @bits)
+        if @primitive != 0
+            bits = TemporalTypedCanonical(@primitive, @bits)
         end
         call TemporalCellSet(@freeRow, 1, @activation)
         call TemporalCellSet(@freeRow, 2, @region)

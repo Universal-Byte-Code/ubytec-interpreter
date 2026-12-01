@@ -3512,6 +3512,53 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(123456L, Marshal.ReadInt64(loans, loanStride * 2 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(operands, operandStride * 2 * 8));
             nint stepOutput = Alloc(2);
+            // Exercise the new private access kernel with the already
+            // admitted pool and prepared context-local storage.
+            string TypeId(int wireIndex) => Invoke("TemporalTypedInternWire", Address(pool), wireIndex.ToString()).ToString();
+            string scalarType = TypeId(0), fromType = TypeId(original), toType = TypeId(peerType);
+            long Create(int context, int bindingIndex, string key, ulong bits) =>
+                Invoke("TemporalTypedInternedAccessCreate", Address(run), context.ToString(), "1",
+                    "0", bindingIndex.ToString(), key, bits.ToString());
+            long LocalRead(int context, int activation, int identity, string key) =>
+                Invoke("TemporalTypedInternedAccessRead", Address(run), context.ToString(), activation.ToString(),
+                    identity.ToString(), key, Address(stepOutput));
+            long LocalWrite(int context, int activation, int identity, string key, ulong bits) =>
+                Invoke("TemporalTypedInternedAccessWrite", Address(run), context.ToString(), activation.ToString(),
+                    identity.ToString(), key, bits.ToString());
+            long Common(int context, string key, int identity, int rights) =>
+                Invoke("TemporalTypedInternedCommonResolved", Address(run), context.ToString(), key,
+                    identity.ToString(), rights.ToString());
+            Assert.Equal(1L, Common(1, fromType, 1, 7));
+            Assert.Equal(1L, Common(2, toType, 1, 1));
+            Assert.Equal(0L, Common(2, toType, 1, 2));
+            Assert.Equal(0L, Common(1, toType, 1, 0));
+            Assert.Equal(1L, Create(1, 0, scalarType, 73));
+            Assert.Equal(1L, Create(2, 0, toType, 1)); // same numeric local identity, distinct context
+            Assert.Equal(0L, Create(1, 1, toType, 1)); // wrong binder
+            Assert.Equal(2L, Create(1, 1, fromType, 1));
+            Assert.Equal(0L, Create(1, 2, scalarType, 0)); // arena exhausted
+            Assert.Equal(1L, LocalRead(1, 1, 1, scalarType));
+            Assert.Equal(73L, Marshal.ReadInt64(stepOutput));
+            Assert.Equal(0L, LocalRead(2, 1, 1, scalarType));
+            Assert.Equal(1L, LocalRead(2, 1, 1, toType));
+            Assert.Equal(1L, Marshal.ReadInt64(stepOutput));
+            Assert.Equal(0L, LocalWrite(1, 1, 2, fromType, 999));
+            Assert.Equal(1L, LocalRead(1, 1, 2, fromType));
+            Assert.Equal(1L, Marshal.ReadInt64(stepOutput));
+            Assert.Equal(0L, LocalRead(1, 2, 1, scalarType));
+            Assert.Equal(1L, Invoke("TemporalTypedInternedLoanEnter", Address(run), "1", "1", "2", "1", scalarType, "1"));
+            Assert.Equal(1L, LocalRead(1, 2, 1, scalarType));
+            Assert.Equal(73L, Marshal.ReadInt64(stepOutput));
+            Assert.Equal(0L, LocalWrite(1, 2, 1, scalarType, 42)); // no write authority
+            Assert.Equal(0L, Invoke("TemporalTypedInternedLoanEnter", Address(run), "1", "2", "3", "1", scalarType, "2"));
+            Assert.Equal(2L, Invoke("TemporalTypedInternedLoanEnter", Address(run), "1", "2", "3", "1", scalarType, "1"));
+            Assert.Equal(1L, LocalRead(1, 3, 1, scalarType));
+            Assert.Equal(0L, Invoke("TemporalTypedInternedLoanEnter", Address(run), "1", "1", "2", "2", fromType, "1"));
+            Assert.Equal(2L, Invoke("TemporalTypedLoanClose", Address(loans), "1", "2"));
+            Assert.Equal(0L, LocalRead(1, 3, 1, scalarType));
+            Assert.Equal(2L, Invoke("TemporalTypedIndividualRetire", Address(arenas), "1", "1", "0", "1"));
+            Assert.Equal(0L, LocalRead(1, 1, 1, scalarType));
+            Assert.Equal(3L, Create(1, 0, scalarType, 44)); // no token reuse
             Assert.Equal(0L, Invoke("TemporalTypedDispatchRoot", Address(receipt), Address(input),
                 bytes.Length.ToString(), Address(types), Address(functions), Address(sites), "0",
                 Address(frames), Address(arenas), Address(loans), "0", Address(operands),

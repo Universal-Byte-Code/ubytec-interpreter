@@ -1,0 +1,183 @@
+module (name:"temporal_typed_interned_access",version:"0.1",author:"Ubytec")
+{
+    // Private exact-type operations. All storage is selected from a
+    // prepared run; no guest pointer, type ID or activation is trusted
+    // without the dispatcher's independently verified operand state.
+    func TemporalTypedInternedPool(t_uint64 run) -> t_uint64
+    {
+        if @run == 0 || TemporalCellGet(@run, 0) != 1
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        if @receipt == 0 || TemporalCellGet(@receipt, 0) != 4
+            return 0
+        end
+        return TemporalCellGet(@receipt, 15)
+    }
+
+    // Historical resolution is independent of access to live content.
+    // Zero rights may preserve a tombstoned identity for comparison.
+    // For nonzero rights, require both exact authority and a live row.
+    func TemporalTypedInternedCommonSlot(t_uint64 run,t_uint64 context,t_uint64 key,t_uint64 identity,t_uint64 required) -> t_uint64
+    {
+        local
+        {
+            t_uint64 pool 0 t_uint64 typeRow 0 t_uint64 table 0 t_uint64 row 0
+            t_uint64 lo 0 t_uint64 hi 0 t_uint64 primitive 0 t_uint64 i 0
+        }
+        pool = TemporalTypedInternedPool(@run)
+        if !TemporalTypedInternValid(@pool, @key) || @identity == 0 || @required > 15 || @context == 0 || @context > TemporalCellGet(@run, 2)
+            return 0
+        end
+        typeRow = TemporalTypedInternRow(@pool, @key)
+        if TemporalCellGet(@typeRow, 0) != 2 || TemporalCellGet(@typeRow, 4) != 1 || TemporalCellGet(@typeRow, 6) != 0
+            return 0
+        end
+        lo = TemporalCellGet(@typeRow, 1)
+        hi = TemporalCellGet(@typeRow, 2)
+        primitive = TemporalCellGet(@typeRow, 5)
+        table = TemporalCellGet(TemporalCellGet(@run, 1), 12)
+        if @identity > TemporalCellGet(@table, 3)
+            return 0
+        end
+        while @i < TemporalCellGet(@table, 4)
+            row = TemporalTypedMediumGrant(@table, @i)
+            if TemporalCellGet(@row, 0) == @context && TemporalCellGet(@row, 2) == @identity && TemporalCellGet(@row, 4) == @lo && TemporalCellGet(@row, 5) == @hi
+                if TemporalTypedMediumResolve(@table, @context, TemporalCellGet(@row, 1), @primitive, @required) == @identity
+                    return TemporalCellGet(@row, 1) + 1
+                end
+                return 0
+            end
+            ++i
+        end
+        return 0
+    }
+
+    func TemporalTypedInternedCommonResolved(t_uint64 run,t_uint64 context,t_uint64 key,t_uint64 identity,t_uint64 required) -> t_uint64
+    {
+        t_uint64 pool = TemporalTypedInternedPool(@run)
+        if !TemporalTypedInternValid(@pool, @key) || @identity == 0 || @required > 15 || @context == 0 || @context > TemporalCellGet(@run, 2)
+            return 0
+        end
+        t_uint64 typeRow = TemporalTypedInternRow(@pool, @key)
+        if TemporalCellGet(@typeRow, 0) != 2 || TemporalCellGet(@typeRow, 4) != 1 || TemporalCellGet(@typeRow, 6) != 0
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        if @identity <= TemporalCellGet(TemporalCellGet(@receipt, 12), 3)
+            return TemporalTypedInternedCommonSlot(@run, @context, @key, @identity, @required) != 0
+        end
+        return TemporalTypedDynamicResolve(TemporalCellGet(@receipt, 13), @context, TemporalCellGet(@typeRow, 1), TemporalCellGet(@typeRow, 2), @identity, TemporalCellGet(@typeRow, 5), @required) == @identity
+    }
+
+    // Local row resolution is separate from medium membership. A loan
+    // must resolve the same exact content type and complete lineage.
+    func TemporalTypedInternedAccessRow(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 mask) -> t_uint64
+    {
+        t_uint64 pool = TemporalTypedInternedPool(@run)
+        if !TemporalTypedInternValid(@pool, @key) || @activation == 0 || @mask > 3
+            return 0
+        end
+        t_uint64 typeRow = TemporalTypedInternRow(@pool, @key)
+        if TemporalCellGet(@typeRow, 5) == 0 || ((@mask & 2) != 0 && (TemporalCellGet(@typeRow, 6) & 1536) != 0)
+            return 0
+        end
+        t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1)
+        t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @context, 2)
+        if @arena == 0 || @ledger == 0
+            return 0
+        end
+        t_uint64 row = TemporalTypedIndividualOwnRow(@arena, @context, @activation, @identity, @key)
+        if @row != 0
+            return @row
+        end
+        if TemporalTypedLoanSelectCore(@arena, @ledger, @context, @activation, @identity, @key, @mask, @pool) == 0
+            return 0
+        end
+        return TemporalTypedIndividualFind(@arena, @context, @identity)
+    }
+
+    func TemporalTypedInternedContentValid(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 key,t_uint64 bits) -> t_uint64
+    {
+        t_uint64 pool = TemporalTypedInternedPool(@run)
+        if !TemporalTypedInternValid(@pool, @key) || @activation == 0 || @context == 0 || @context > TemporalCellGet(@run, 2)
+            return 0
+        end
+        t_uint64 row = TemporalTypedInternRow(@pool, @key)
+        t_uint64 tag = TemporalCellGet(@row, 0)
+        if @tag == 0
+            return TemporalCellGet(@row, 5) != 0
+        end
+        if @tag == 1
+            return TemporalTypedInternedAccessRow(@run, @context, @activation, @bits, TemporalCellGet(@row, 3), 0) != 0
+        end
+        return TemporalTypedInternedCommonResolved(@run, @context, @key, @bits, 0)
+    }
+
+    func TemporalTypedInternedStoragePrimitive(t_uint64 pool,t_uint64 key) -> t_uint64
+    {
+        if !TemporalTypedInternValid(@pool, @key)
+            return 0
+        end
+        t_uint64 row = TemporalTypedInternRow(@pool, @key)
+        if TemporalCellGet(@row, 0) != 0
+            return 0
+        end
+        return TemporalCellGet(@row, 5)
+    }
+
+    func TemporalTypedInternedAccessCreate(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 region,t_uint64 bindingIndex,t_uint64 key,t_uint64 bits) -> t_uint64
+    {
+        if !TemporalTypedInternedContentValid(@run, @context, @activation, @key, @bits)
+            return 0
+        end
+        t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1)
+        return TemporalTypedIndividualAllocate(@arena, @context, @activation, @region, @bindingIndex, @key, @bits, TemporalTypedInternedStoragePrimitive(TemporalTypedInternedPool(@run), @key))
+    }
+
+    func TemporalTypedInternedAccessRead(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 output) -> t_uint64
+    {
+        t_uint64 row = TemporalTypedInternedAccessRow(@run, @context, @activation, @identity, @key, 1)
+        if @row == 0 || @output == 0
+            return 0
+        end
+        t_uint64 bits = TemporalCellGet(@row, 5)
+        if !TemporalTypedInternedContentValid(@run, @context, @activation, @key, @bits)
+            return 0
+        end
+        call TemporalCellSet(@output, 0, @bits)
+        return 1
+    }
+
+    func TemporalTypedInternedAccessWrite(t_uint64 run,t_uint64 context,t_uint64 activation,t_uint64 identity,t_uint64 key,t_uint64 bits) -> t_uint64
+    {
+        t_uint64 row = TemporalTypedInternedAccessRow(@run, @context, @activation, @identity, @key, 2)
+        if @row == 0 || !TemporalTypedInternedContentValid(@run, @context, @activation, @key, @bits)
+            return 0
+        end
+        t_uint64 primitive = TemporalTypedInternedStoragePrimitive(TemporalTypedInternedPool(@run), @key)
+        if @primitive == 0
+            if TemporalCellGet(@row, 1) != @activation
+                return 0
+            end
+        else
+            bits = TemporalTypedCanonical(@primitive, @bits)
+        end
+        call TemporalCellSet(@row, 5, @bits)
+        return 1
+    }
+
+    // Trusted call adapter will choose borrower and inferred mask. No
+    // nominal bank is used by this profile. Common designations are
+    // not loaned as local references or passed through invocation ABI.
+    func TemporalTypedInternedLoanEnter(t_uint64 run,t_uint64 context,t_uint64 caller,t_uint64 borrower,t_uint64 identity,t_uint64 key,t_uint64 mask) -> t_uint64
+    {
+        t_uint64 pool = TemporalTypedInternedPool(@run)
+        t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1)
+        t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @context, 2)
+        if @pool == 0 || @arena == 0 || @ledger == 0
+            return 0
+        end
+        return TemporalTypedLoanEnterCore(@arena, @ledger, @context, @caller, @borrower, @identity, @key, @mask, 0, 0, @mask, @pool)
+    }
+}
