@@ -46,9 +46,7 @@ public sealed partial class PortableTemporalCoordinator
             signature.Slot >= PortableCallableTable.MaxSlotsPerFunction ||
             signature.Subject != EntityType.Of(PrimitiveType.UInt64) || signature.Result != signature.Subject)
             throw new UnauthorizedAccessException("Incompatible release slot admission.");
-        var source = Publication.ReadCommitted(grant.Source);
-        if (source.Effect?.Kind is not (PortableTemporalEffectKind.SharedRead or PortableTemporalEffectKind.MessageReceive))
-            throw new UnauthorizedAccessException("Release slot requires a typed UInt64 observation.");
+        _ = ReadReleaseValue(grant.Source, requireUInt64Resource: true);
         if (_releaseSlots.Count >= _maxEvents ||
             _releaseSlots.ContainsKey((context.Ordinal, signature.Slot)))
             throw new InvalidOperationException("Release slot already admitted or bank limit exceeded.");
@@ -96,17 +94,42 @@ public sealed partial class PortableTemporalCoordinator
         grant.Revoked ??= Round;
     }
 
-    private ulong ReadReleaseValue(PortableRuntimeEventId source)
+    private ulong ReadReleaseValue(PortableRuntimeEventId source, bool requireUInt64Resource = false)
     {
-        var eventValue = Publication.ReadCommitted(source);
-        if (eventValue.Visibility != PortableEventVisibility.Secret)
-            throw new UnauthorizedAccessException("Declassification source must be secret.");
-        // Only defined scalar observation results are eligible. Do not
-        // implicitly release metadata, faults, control state or raw arguments.
-        if (eventValue.Scalar?.Result is ulong result) return result;
-        if (eventValue.Effect is { Kind: PortableTemporalEffectKind.SharedRead or PortableTemporalEffectKind.MessageReceive } effect)
-            return effect.Value;
-        throw new UnauthorizedAccessException("Event has no releasable scalar observation.");
+        var observation = Publication.ReadCommitted(source);
+        if (observation.Id != source || observation.Visibility != PortableEventVisibility.Secret ||
+            observation.Domain != PortableEventDomain.Semantic)
+            throw new UnauthorizedAccessException("Declassification requires an exact committed secret semantic observation.");
+
+        // Host scalar results have their own legacy contract. A UInt64
+        // resource slot cannot use that untyped result as its subject.
+        if (!requireUInt64Resource && observation.Effect is null && observation.Scalar?.Result is ulong result)
+            return result;
+
+        if (observation.Effect is { } effect && effect.Id == source &&
+            observation.Scalar is null && effect.DesignationMessage is null &&
+            effect.Aggregate is null && effect.AggregateMessage is null &&
+            effect.AggregateValueMessage is null && effect.ReferentType is null)
+        {
+            if (effect.Kind == PortableTemporalEffectKind.SharedRead &&
+                effect.Shared is { } shared && effect.Message is null &&
+                !shared.Written && shared.Before == shared.After &&
+                shared.BeforeVersion == shared.AfterVersion && shared.After == effect.Value &&
+                (!requireUInt64Resource || shared.Primitive == PrimitiveType.UInt64) &&
+                PortableCallableTable.IsScalarSignatureType(shared.Primitive, 0, 1, false) &&
+                RuntimeCellOperand.Canonical(shared.Primitive, shared.After) == shared.After)
+                return shared.After;
+
+            if (effect.Kind == PortableTemporalEffectKind.MessageReceive &&
+                effect.Message is { } message && effect.Shared is null &&
+                message.Destination == source.Context.Ordinal && message.Payload == effect.Value &&
+                // Legacy untyped scalar channels carry UInt64 values.
+                (!requireUInt64Resource || message.PayloadType is null or PrimitiveType.UInt64) &&
+                PortableCallableTable.IsScalarSignatureType(message.PayloadType ?? PrimitiveType.UInt64, 0, 1, false) &&
+                RuntimeCellOperand.Canonical(message.PayloadType ?? PrimitiveType.UInt64, message.Payload) == message.Payload)
+                return message.Payload;
+        }
+        throw new UnauthorizedAccessException("Event has no compatible releasable scalar observation.");
     }
 
     private void CommitDeclassification(PortableTurnKey key, PortableDeclassificationCapability capability)
@@ -117,6 +140,8 @@ public sealed partial class PortableTemporalCoordinator
             Round <= grant.Issued || Round > grant.Through ||
             ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Secret)
             throw new UnauthorizedAccessException("Declassification capability not valid for this turn.");
+        // A slot binding has already checked the exact immutable source's
+        // resource type. Revalidate the source at the release boundary.
         ulong value = ReadReleaseValue(grant.Source);
         // Deliberate, narrowly scoped bypass of the context-label join.
         // The public projection is a new event, causally linked to the

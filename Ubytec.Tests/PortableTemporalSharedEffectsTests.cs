@@ -145,6 +145,72 @@ public sealed class PortableTemporalSharedEffectsTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReleaseSlotPreservesOriginalObservationAfterResourceChanges(bool parallel)
+    {
+        using var c = new PortableTemporalCoordinator();
+        var context = c.CreateContext();
+        var secret = c.CreateSharedLocation(42, PortableEventVisibility.Secret);
+        c.GrantShared(context, secret, All);
+        c.RunRound(k => Mem(k, PortableTurnKind.SharedRead, secret), parallel);
+        var original = c.Events[^1];
+        var capability = c.GrantDeclassification(context, original.Id, c.Round + 3);
+        var u64 = EntityType.Of(PrimitiveType.UInt64);
+        c.BindReleaseSlot(context, new(7, EntityAuthorityOperation.Release, u64, u64), capability);
+        c.RunRound(k => Mem(k, PortableTurnKind.SharedWrite, secret, 99), parallel);
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            c.GrantDeclassification(context, c.Events[^1].Id, c.Round + 1));
+        c.RunRound(k => Mem(k, PortableTurnKind.SharedRead, secret), parallel);
+        var later = c.Events[^1];
+        Assert.Equal(99UL, later.Effect!.Value);
+        c.RunRound(k => new(k, PortableTurnKind.Declassify, ReleaseSlot: 7), parallel);
+        var released = c.Events[^1];
+        Assert.Equal(42UL, released.Effect!.Value);
+        Assert.Equal(original.Id, Assert.Single(released.Effect.Dependencies));
+        Assert.DoesNotContain(later.Id, released.Effect.Dependencies);
+        var publicOrder = c.ProjectPublicTimeline();
+        Assert.Null(publicOrder.Single(e => e.Id == original.Id).PublicEvent);
+        Assert.Null(publicOrder.Single(e => e.Id == later.Id).PublicEvent);
+        c.RunRound(End, parallel);
+        Assert.Equal(PortableEventVisibility.Secret, c.Events[^1].Visibility);
+    }
+
+    [Theory]
+    [InlineData("wrong-type")]
+    [InlineData("missing-evidence")]
+    [InlineData("inconsistent-value")]
+    public void ReleaseSlotRejectsNonUInt64OrInvalidResourceEvidence(string scenario)
+    {
+        using var c = new PortableTemporalCoordinator();
+        var context = c.CreateContext();
+        // Trusted private test fixture: simulate an admitted observation
+        // from a future labelled typed adapter. No guest can mint this row.
+        c.RunScalarRound(k => k, (k, _) =>
+        {
+            c.ClassifyScalarTurn(k, PortableEventVisibility.Secret);
+            var id = c.Identity.AllocateEffect(k.Context);
+            var primitive = scenario == "wrong-type" ? PrimitiveType.Int64 : PrimitiveType.UInt64;
+            PortableSharedEffectData? detail = scenario == "missing-evidence" ? null :
+                new(1, 42, 42, 0, 0, 0, 0, false, primitive);
+            c.Publication.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.SharedRead,
+                k.Round, scenario == "inconsistent-value" ? 99UL : 42UL, [], Shared: detail),
+                PortableEventVisibility.Secret);
+        }, false);
+        var source = c.Events[^1].Id;
+        if (scenario == "wrong-type")
+        {
+            var capability = c.GrantDeclassification(context, source, c.Round + 1);
+            var u64 = EntityType.Of(PrimitiveType.UInt64);
+            Assert.Throws<UnauthorizedAccessException>(() =>
+                c.BindReleaseSlot(context, new(7, EntityAuthorityOperation.Release, u64, u64), capability));
+        }
+        else
+            Assert.Throws<UnauthorizedAccessException>(() => c.GrantDeclassification(context, source, c.Round + 1));
+        Assert.DoesNotContain(c.ProjectPublicTimeline(), e => e.PublicEvent?.Effect?.Kind == PortableTemporalEffectKind.Declassify);
+    }
+
+    [Theory]
     [InlineData("reused")]
     [InlineData("expired")]
     [InlineData("revoked")]
