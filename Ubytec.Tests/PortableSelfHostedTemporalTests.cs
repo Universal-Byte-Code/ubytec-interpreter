@@ -5235,6 +5235,84 @@ public sealed class PortableSelfHostedTemporalTests
         }
     }
 
+    [Fact]
+    public void NativeSparseVectorAlgebraMatchesManagedReference()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            var session = Guid.NewGuid();
+            var empty = PortableVectorClock.Empty(session);
+            var left = empty.Tick(0).Tick(3).Tick(3).Tick(ulong.MaxValue);
+            var right = empty.Tick(3).Tick(9).Tick(9);
+            nint a = Alloc(16), b = Alloc(16), result = Alloc(16);
+            void Write(nint p, PortableVectorClock clock)
+            {
+                long[] cells = new long[16];
+                int index = 0;
+                foreach (var lane in clock.Components)
+                {
+                    cells[index++] = unchecked((long)lane.Dimension);
+                    cells[index++] = unchecked((long)lane.Counter);
+                }
+                Marshal.Copy(cells, 0, p, cells.Length);
+            }
+            void Check(PortableVectorClock clock)
+            {
+                int i = 0;
+                foreach (var lane in clock.Components)
+                {
+                    Assert.Equal(lane.Dimension, unchecked((ulong)Marshal.ReadInt64(result, i++ * 8)));
+                    Assert.Equal(lane.Counter, unchecked((ulong)Marshal.ReadInt64(result, i++ * 8)));
+                }
+            }
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Write(a, left); Write(b, right);
+            string[] pair = [Address(a), "16", "3", Address(b), "16", "2"];
+            Assert.Equal(4L, Invoke("TemporalTypedVectorCompare", pair));
+            var joined = left.Join(right);
+            Assert.Equal(5L, Invoke("TemporalTypedVectorJoinSize", pair));
+            Marshal.WriteInt64(result, 0, 12345);
+            Assert.Equal(0L, Invoke("TemporalTypedVectorJoin", [.. pair, Address(result), "6"]));
+            Assert.Equal(12345L, Marshal.ReadInt64(result));
+            Assert.Equal(0L, Invoke("TemporalTypedVectorJoin", [.. pair, Address(a), "16"]));
+            Assert.Equal(5L, Invoke("TemporalTypedVectorJoin", [.. pair, Address(result), "16"]));
+            Check(joined);
+            Write(b, joined);
+            Assert.Equal(2L, Invoke("TemporalTypedVectorCompare", Address(a), "16", "3", Address(b), "16", "4"));
+            Assert.Equal(3L, Invoke("TemporalTypedVectorCompare", Address(b), "16", "4", Address(a), "16", "3"));
+            Assert.Equal(1L, Invoke("TemporalTypedVectorCompare", Address(a), "16", "3", Address(a), "16", "3"));
+            foreach (ulong dimension in new[] { 0UL, 2UL, 3UL, 10UL, ulong.MaxValue })
+            {
+                var tick = left.Tick(dimension);
+                Assert.Equal((long)tick.Components.Length + 1, Invoke("TemporalTypedVectorTick",
+                    Address(a), "16", "3", $"0x{dimension:X16}", Address(result), "16"));
+                Check(tick);
+            }
+            // Invalid ordering, zero and overflow must not write output.
+            Marshal.WriteInt64(result, 0, 456);
+            Marshal.WriteInt64(a, 8, -1);
+            Assert.Equal(0L, Invoke("TemporalTypedVectorTick", Address(a), "16", "3", "0", Address(result), "16"));
+            Assert.Equal(456L, Marshal.ReadInt64(result));
+            Marshal.WriteInt64(a, 8, 0);
+            Assert.Equal(0L, Invoke("TemporalTypedVectorJoin", [.. pair, Address(result), "16"]));
+            Assert.Equal(456L, Marshal.ReadInt64(result));
+            Write(a, left);
+            Marshal.WriteInt64(a, 16, 0);
+            Assert.Equal(0L, Invoke("TemporalTypedVectorValidate", Address(a), "16", "3"));
+            Assert.Equal(0L, Invoke("TemporalTypedVectorValidate", Address(a), "16", "9"));
+            Assert.Equal(1L, Invoke("TemporalTypedVectorJoin", Address(a), "16", "0", Address(b), "16", "0", Address(result), "16"));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
