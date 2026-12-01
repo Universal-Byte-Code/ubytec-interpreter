@@ -2678,6 +2678,74 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void NativeTypedStaticMediumSeparatesResolutionIdentityAndRights()
+    {
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint locations = Alloc(9), grants = Alloc(24), table = Alloc(48);
+            long primitive = (byte)Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64;
+            Marshal.Copy(new long[] { 1, primitive, 73, 1, primitive, 73, 2, primitive, 73 }, 0, locations, 9);
+            // Equal contents do not collapse identity. Same binder in a
+            // different context is independent; different binders can
+            // resolve to the same medium and same shared individual.
+            Marshal.Copy(new long[] {
+                1, 7, 1, 3, 10, 20,
+                2, 99, 1, 0, 30, 40,
+                2, 100, 2, 1, 30, 40,
+                3, 7, 3, 1, 10, 20
+            }, 0, grants, 24);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Init(int extent = 47) => Invoke("TemporalTypedMediumInit", Address(table), extent.ToString(), "3", "2",
+                Address(locations), "3", "9", Address(grants), "4", "24");
+            long Resolve(int context, int slot, int required) => Invoke("TemporalTypedMediumResolve", Address(table),
+                context.ToString(), slot.ToString(), primitive.ToString(), required.ToString());
+            long Transfer(int from, int to, int lo, int hi, int toLo, int toHi, int identity, long type) =>
+                Invoke("TemporalTypedMediumTransfer", Address(table), from.ToString(), to.ToString(), lo.ToString(),
+                    hi.ToString(), toLo.ToString(), toHi.ToString(), identity.ToString(), type.ToString());
+            Marshal.WriteInt64(table, 0, 123456);
+            Marshal.WriteInt64(table, 47 * 8, 123456);
+            Assert.Equal(0L, Init(46));
+            Assert.Equal(123456L, Marshal.ReadInt64(table));
+            Marshal.WriteInt64(grants, 20 * 8, 2); // same context/binder across distinct media below
+            Marshal.WriteInt64(grants, 18 * 8, 1);
+            Assert.Equal(0L, Init()); // duplicate slot in context 1
+            Marshal.WriteInt64(grants, 18 * 8, 3);
+            Marshal.WriteInt64(grants, 20 * 8, 3);
+            Assert.Equal(1L, Init());
+            Assert.Equal(1L, Resolve(1, 7, 3));
+            Assert.Equal(1L, Resolve(2, 99, 0));
+            Assert.Equal(0L, Resolve(2, 99, 1));
+            Assert.Equal(0L, Resolve(2, 99, 2));
+            Assert.Equal(2L, Resolve(2, 100, 1));
+            Assert.Equal(3L, Resolve(3, 7, 1));
+            Assert.Equal(100L, Transfer(1, 2, 10, 20, 30, 40, 1, primitive));
+            Assert.Equal(0L, Transfer(1, 2, 10, 20, 30, 40, 2, primitive)); // source cannot resolve this individual
+            Assert.Equal(0L, Transfer(1, 3, 10, 20, 10, 20, 1, primitive)); // equal binder, distinct medium
+            Assert.Equal(0L, Transfer(1, 2, 10, 21, 30, 40, 1, primitive));
+            Assert.Equal(0L, Transfer(1, 2, 10, 20, 30, 40, 1, 1));
+            Assert.Equal(0L, Resolve(2, 99, 1)); // transfer did not grant read authority
+            Assert.Equal(123456L, Marshal.ReadInt64(table, 47 * 8));
+            // Reject a binder mapped to two media within a single context,
+            // even if the second grant has a different slot/identity.
+            Marshal.WriteInt64(grants, 18 * 8, 2);
+            Marshal.WriteInt64(grants, 19 * 8, 101);
+            Marshal.WriteInt64(grants, 22 * 8, 30);
+            Marshal.WriteInt64(grants, 23 * 8, 40);
+            Assert.Equal(0L, Init());
+            Assert.Equal(3L, Resolve(3, 7, 1)); // failed init did not replace projection
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
