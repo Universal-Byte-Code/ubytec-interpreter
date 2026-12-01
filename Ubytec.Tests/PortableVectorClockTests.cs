@@ -28,6 +28,7 @@ public sealed class PortableVectorClockTests
             sequences[context] = sequence; last[context] = n;
             Assert.Equal(sequence, clock.Counter(context));
             Assert.Equal(CausalRelation.Equal, clock.Compare(PortableVectorClock.Decode(clock.Encode(), session)));
+            Assert.Equal(CausalRelation.Equal, clock.Compare(PortableVectorClock.DecodeAdaptive(clock.EncodeAdaptive(), session)));
         }
         bool Reaches(int from, int to)
         {
@@ -48,6 +49,42 @@ public sealed class PortableVectorClockTests
                     : Reaches(j, i) ? CausalRelation.After : CausalRelation.Concurrent;
                 Assert.Equal(expected, events[i].Clock.Compare(events[j].Clock));
             }
+    }
+
+    [Fact]
+    public void AdaptiveEncodingSelectsActualSmallestRepresentation()
+    {
+        var session = Guid.NewGuid();
+        var empty = PortableVectorClock.Empty(session);
+        var sparse = empty.Tick(0).Tick(ulong.MaxValue);
+        var packed = empty;
+        for (ulong i = 0; i < 128; i++) packed = packed.Tick(i);
+        var bitmap = packed;
+        // A single large counter forces the packed lane width up, but
+        // does not expand all of the other lanes in bitmap representation.
+        for (int i = 0; i < 4096; i++) bitmap = bitmap.Tick(0);
+        foreach (var (clock, mode) in new[]
+        {
+            (empty, CausalVectorEncoding.Sparse), (sparse, CausalVectorEncoding.Sparse),
+            (packed, CausalVectorEncoding.Packed), (bitmap, CausalVectorEncoding.Bitmap)
+        })
+        {
+            byte[] bytes = clock.EncodeAdaptive();
+            Assert.Equal((byte)mode, bytes[20]);
+            Assert.True(bytes.Length <= clock.Encode().Length + 1);
+            Assert.Equal(CausalRelation.Equal, clock.Compare(PortableVectorClock.DecodeAdaptive(bytes, session)));
+            Assert.Equal(bytes, PortableVectorClock.DecodeAdaptive(bytes, session).EncodeAdaptive());
+            Assert.Throws<InvalidDataException>(() => PortableVectorClock.DecodeAdaptive(bytes[..^1], session));
+            Assert.Throws<InvalidDataException>(() => PortableVectorClock.DecodeAdaptive([.. bytes, 0], session));
+        }
+        Assert.Equal(41, packed.EncodeAdaptive().Length); // 21 header + base + span(2) + width + 16 bits bytes
+        byte[] invalid = packed.EncodeAdaptive();
+        invalid[20] = 255;
+        Assert.Throws<InvalidDataException>(() => PortableVectorClock.DecodeAdaptive(invalid, session));
+        Assert.Throws<InvalidDataException>(() => PortableVectorClock.DecodeAdaptive(packed.EncodeAdaptive(), Guid.NewGuid()));
+        var untrimmed = empty.Tick(9).Tick(11);
+        byte[] noncanonical = [.. untrimmed.EncodeAdaptive()[..20], 2, 8, 4, 1, 10];
+        Assert.Throws<InvalidDataException>(() => PortableVectorClock.DecodeAdaptive(noncanonical, session));
     }
 
     [Fact]

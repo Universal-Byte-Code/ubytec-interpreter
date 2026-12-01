@@ -1,5 +1,4 @@
 using System.Buffers;
-using System.Buffers.Binary;
 
 namespace Ubytec.Language.Portable;
 
@@ -11,7 +10,7 @@ internal readonly record struct CausalComponent(ulong Dimension, ulong Counter);
 /// Absent components mean zero; dimensions are stable context ordinals,
 /// never recycled memory slots. The global commit ordinal is not a lane.
 /// </summary>
-internal sealed class PortableVectorClock
+internal sealed partial class PortableVectorClock
 {
     private readonly CausalComponent[] lanes;
     internal Guid Session { get; }
