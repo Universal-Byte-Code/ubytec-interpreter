@@ -65,7 +65,7 @@ module (name:"temporal_typed_topology",version:"0.1",author:"Ubytec")
         cursor = TemporalCellGet(@types, 4)
         while @i < @count
             row = TemporalTypedFunctionRow(@functions, @i)
-            cursor = TemporalTypedReadFunction(@bytes, @length, @cursor, @types, @i, @row, @budget)
+            cursor = TemporalTypedReadFunctionCore(@bytes, @length, @cursor, @types, @i, @row, @budget, @profile)
             if @cursor == 0
                 return 0
             end

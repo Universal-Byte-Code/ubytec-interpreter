@@ -26,8 +26,9 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
             return 65535
         end
         extensionCode = TemporalAuthorityReadByte(@bytes, @cursor + 2)
-        // v20 batch preflight only: linked typed-temporal FF F1 00..02.
-        if @wireVersion == 20 && TemporalAuthorityReadByte(@bytes, @cursor + 1) == 241 && @extensionCode <= 2
+        // v20 linked typed-temporal FF F1 00..0B. The restricted
+        // scalar admission separately rejects the medium operations.
+        if @wireVersion == 20 && TemporalAuthorityReadByte(@bytes, @cursor + 1) == 241 && @extensionCode <= 11
             return 512 + @extensionCode
         end
         if TemporalAuthorityReadByte(@bytes, @cursor + 1) != 240
@@ -80,6 +81,39 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
                 return 0
             end
             return @cursor + 5
+        end
+        if @op >= 515 && @op <= 518
+            if !TemporalTypedIndex(@bytes, @length, @cursor, 1024)
+                return 0
+            end
+            return @cursor + 4
+        end
+        if @op >= 519 && @op <= 523
+            if @op <= 521
+                size = 128
+                if @op == 519
+                    size = 1024
+                end
+                if !TemporalTypedIndex(@bytes, @length, @cursor, @size)
+                    return 0
+                end
+                cursor = @cursor + 4
+            end
+            if !TemporalTypedIndex(@bytes, @length, @cursor, TemporalCellGet(@directory, 3))
+                return 0
+            end
+            typeIndex = TemporalReadU32(@bytes, @cursor)
+            row = TemporalTypedTypeRow(@directory, @typeIndex)
+            // Executable scalar medium operations require exactly one
+            // common-domain layer, an ordinary nonvoid scalar and no flags.
+            if TemporalCellGet(@row, 3) != 1 || TemporalCellGet(@row, 1) != 23 || TemporalCellGet(@row, 2) == 0
+                return 0
+            end
+            target = TemporalCellGet(@row, 0)
+            if TemporalAuthorityReadByte(@bytes, @target) != 2 || TemporalReadU32(@bytes, @target + 19) != 0
+                return 0
+            end
+            return @cursor + 4
         end
         if @op == 17
             if @length - @cursor < 12 || !TemporalTypedIndex(@bytes, @length, @cursor, TemporalCellGet(@directory, 3))
@@ -183,6 +217,11 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
 
     func TemporalTypedReadFunction(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 directory,t_uint64 fn,t_uint64 row,t_uint64 budget) -> t_uint64
     {
+        return TemporalTypedReadFunctionCore(@bytes, @length, @cursor, @directory, @fn, @row, @budget, 0)
+    }
+
+    func TemporalTypedReadFunctionCore(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 directory,t_uint64 fn,t_uint64 row,t_uint64 budget,t_uint64 profile) -> t_uint64
+    {
         local
         {
             t_uint64 arguments 0 t_uint64 bindings 0 t_uint64 resultIndex 0 t_uint64 i 0
@@ -190,7 +229,7 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
             t_uint64 count 0 t_uint64 prior 0 t_uint64 depth 0 t_uint64 j 0
             t_uint64 bindingOffset 0 t_uint64 codeOffset 0 t_uint64 lexicalOffset 0
         }
-        if @cursor > @length || @length - @cursor < 12
+        if @cursor > @length || @length - @cursor < 12 || @profile > 2
             return 0
         end
         arguments = TemporalReadU32(@bytes, @cursor)
@@ -198,6 +237,13 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
         resultIndex = TemporalReadU32(@bytes, @cursor + 8)
         cursor = @cursor + 12
         if @bindings > 4096 || @arguments > @bindings || @resultIndex >= TemporalCellGet(@directory, 3)
+            return 0
+        end
+        // Common-domain values do not cross invocation boundaries in
+        // the managed executable profile either. Local bindings may
+        // hold a scalar medium designation behind contextual layers.
+        typeRow = TemporalTypedTypeRow(@directory, @resultIndex)
+        if @profile == 2 && TemporalCellGet(@typeRow, 1) != TemporalCellGet(@typeRow, 3) + 6
             return 0
         end
         if @fn == TemporalCellGet(@directory, 1)
@@ -218,6 +264,14 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
             if TemporalCellGet(@typeRow, 2) == 0
                 return 0
             end
+            if @profile == 2 && TemporalCellGet(@typeRow, 1) != TemporalCellGet(@typeRow, 3) + 6
+                if @i < @arguments || TemporalCellGet(@typeRow, 1) != TemporalCellGet(@typeRow, 3) + 22
+                    return 0
+                end
+                if TemporalAuthorityReadByte(@bytes, TemporalCellGet(@typeRow, 0) + TemporalCellGet(@typeRow, 3) - 1) != 2
+                    return 0
+                end
+            end
             cursor = @cursor + 4
             ++i
         end
@@ -229,6 +283,12 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
         codeOffset = @cursor
         i = 0
         while @i < @codeCount
+            if @profile != 2
+                typeIndex = TemporalTypedIdentity(@bytes, @length, @cursor, TemporalCellGet(@directory, 0))
+                if @typeIndex >= 515 && @typeIndex <= 523
+                    return 0
+                end
+            end
             cursor = TemporalTypedInstructionEnd(@bytes, @length, @cursor, @directory, @bindings, @arguments, @codeCount, @i)
             if @cursor == 0
                 return 0

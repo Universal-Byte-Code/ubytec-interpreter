@@ -3308,6 +3308,92 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void NativeTypedMediumOpcodeFlowChecksExactDesignationAndSharedStackSignatures()
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        Guid from = Guid.Parse("01000000-0000-0000-0000-000000000000");
+        Guid to = Guid.Parse("02000000-0000-0000-0000-000000000000");
+        var a = integer.Designate(new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(from));
+        var b = integer.Designate(new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(to));
+        PortableTypedInstruction Push(ulong value) => new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: value);
+        var producer = new PortableTypedFunction([], 0, integer,
+            [new(PortableTypedOperation.SharedRead, 7), new(PortableTypedOperation.SharedAdd, 7),
+             new(PortableTypedOperation.SharedWrite, 7), Push(73), Push(74),
+             new(PortableTypedOperation.SharedCompareExchange, 7), new(PortableTypedOperation.Stack, Opcode: 0x12),
+             new(PortableTypedOperation.SharedDesignate, 7, LiteralType: a), new(PortableTypedOperation.SendDesignation, 1, LiteralType: a),
+             Push(42), new(PortableTypedOperation.CreateDesignation, LiteralType: a),
+             new(PortableTypedOperation.RetireDesignation, LiteralType: a), Push(0), new(PortableTypedOperation.Return)]);
+        var consumer = new PortableTypedFunction([], 0, integer,
+            [new(PortableTypedOperation.ReceiveDesignation, 0, LiteralType: b), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]);
+        var medium = new PortableTypedProcessMedium("M", [new("Value", 73)],
+            [new(0, 7, 0, PortableSharedRights.Read | PortableSharedRights.Write | PortableSharedRights.Atomic, from),
+             new(1, 99, 0, PortableSharedRights.Read, to)],
+            [new(0, from, PortableSharedRights.Retire, 1)]);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(-1, [producer, consumer],
+            Topology: new PortableTypedProcessTopology([new("Producer", 0), new("Consumer", 1)],
+                [new(0, 1, from, to)], [medium])));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(17),
+                functions = Alloc(19), topology = Alloc(8), header = Alloc(6), names = Alloc(2304),
+                locations = Alloc(3), grants = Alloc(12), authorities = Alloc(7), relations = Alloc(3),
+                designations = Alloc(8), table = Alloc(23), dynamicTable = Alloc(28), queue = Alloc(21),
+                sites = Alloc(21), pool = Alloc(5 + 3 + 32 * 9), scratch = Alloc(128), flow = Alloc(1032);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Read() => Invoke("TemporalTypedReadMediumBatch", Address(input), bytes.Length.ToString(), Address(types), "17",
+                Address(functions), "19", Address(topology), "8", Address(header), Address(names), "2304",
+                Address(locations), "3", Address(grants), "12", Address(authorities), "7",
+                Address(relations), "3", Address(designations), "8", Address(trusted), binding.Length.ToString(),
+                Address(table), "23", Address(dynamicTable), "28", Address(queue), "21");
+            long Verify()
+            {
+                Assert.Equal(1L, Read());
+                Assert.Equal(1L, Invoke("TemporalTypedBuildSites", Address(input), bytes.Length.ToString(), Address(types),
+                    Address(functions), Address(sites), "21"));
+                Assert.Equal(1L, Invoke("TemporalTypedInternInit", Address(pool), (5 + 3 + 32 * 9).ToString(),
+                    "32", Address(input), bytes.Length.ToString(), Address(types), Address(scratch), "128"));
+                return Invoke("TemporalTypedVerifyInternedFlow", Address(input), bytes.Length.ToString(), Address(types),
+                    Address(functions), Address(sites), Address(flow), "1031", Address(pool));
+            }
+            Assert.Equal(1L, Verify());
+            int Site(int fn, int pc) => checked((int)Marshal.ReadInt64(sites,
+                checked((int)((4 + Marshal.ReadInt64(sites, (2 + fn) * 8) + pc) * 8))));
+            int send = Site(0, 8), receive = Site(1, 0), create = Site(0, 10), cas = Site(0, 5);
+            int original = Marshal.ReadInt32(input, send + 7);
+            int peerType = Marshal.ReadInt32(input, receive + 7);
+            Assert.NotEqual(original, peerType);
+            Marshal.WriteInt32(input, send + 7, peerType);
+            Assert.Equal(0L, Verify()); // same-depth binder mismatch
+            Marshal.WriteInt32(input, send + 7, original);
+            Marshal.WriteInt32(input, create + 3, 0);
+            Assert.Equal(0L, Read()); // creation expects a common designation descriptor
+            Marshal.WriteInt32(input, create + 3, original);
+            Marshal.WriteByte(input, cas + 2, 4); // write in place of CAS: wrong resulting stack
+            Assert.Equal(0L, Verify());
+            Marshal.WriteByte(input, cas + 2, 6);
+            Assert.Equal(1L, Verify());
+            Assert.Equal(0L, Invoke("TemporalTypedVerifyFlow", Address(input), bytes.Length.ToString(), Address(types),
+                Address(functions), Address(sites), Address(flow), "1031"));
+            Assert.Equal(0L, Invoke("TemporalTypedReadBatchRoots", Address(input), bytes.Length.ToString(),
+                Address(types), "17", Address(functions), "19", Address(topology), "8"));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

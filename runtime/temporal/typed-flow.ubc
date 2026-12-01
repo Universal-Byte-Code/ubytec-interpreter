@@ -301,7 +301,7 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
         while @i < @count
             offset = TemporalTypedSite(@functions, @sites, @fn, @i)
             op = TemporalTypedIdentity(@bytes, @length, @offset, TemporalCellGet(@types, 0))
-            if !TemporalTypedFlowSupported(@op) && !(TemporalCellGet(@types, 0) == 20 && @op >= 512 && @op <= 514)
+            if !TemporalTypedFlowSupported(@op) && !(TemporalCellGet(@types, 0) == 20 && @op >= 512 && (@op <= 514 || (@pool != 0 && @op <= 523)))
                 return 0
             end
             call TemporalCellSet(TemporalTypedFlowRow(@work, @i), 0, 0)
@@ -509,6 +509,81 @@ module (name:"temporal_typed_flow",version:"0.1",author:"Ubytec")
                     if @op == 513
                         key = TemporalTypedFlowScalar(@pool, 1)
                         if @key == 0
+                            return 0
+                        end
+                        call TemporalCellSet(@current, @height, @key)
+                        ++height
+                    end
+                end
+            end
+            // Exact shared-operation signatures. This does not check
+            // the executing process's slot, binder or relation authority.
+            if @op >= 515 && @op <= 518
+                if @pool == 0
+                    return 0
+                end
+                key = TemporalTypedFlowScalar(@pool, 10)
+                if @key == 0
+                    return 0
+                end
+                arity = 0
+                if @op == 516 || @op == 517
+                    arity = 1
+                end
+                if @op == 518
+                    arity = 2
+                end
+                if @height <= @floor + @arity
+                    return 0
+                end
+                i = 0
+                while @i < @arity
+                    if TemporalCellGet(@current, @height - 1 - @i) != @key
+                        return 0
+                    end
+                    ++i
+                end
+                height = @height - @arity
+                if @op != 516
+                    if @height == 65
+                        return 0
+                    end
+                    if @op == 518
+                        key = TemporalTypedFlowScalar(@pool, 1)
+                        if @key == 0
+                            return 0
+                        end
+                    end
+                    call TemporalCellSet(@current, @height, @key)
+                    ++height
+                end
+            end
+            if @op >= 519 && @op <= 523
+                if @pool == 0
+                    return 0
+                end
+                target = @offset + 3
+                if @op <= 521
+                    target = @target + 4
+                end
+                key = TemporalTypedFlowType(@pool, @bytes, @types, TemporalReadU32(@bytes, @target))
+                if @key == 0
+                    return 0
+                end
+                if @op == 523
+                    first = TemporalTypedFlowContent(@pool, @key)
+                    if @first == 0 || @height <= @floor + 1 || TemporalCellGet(@current, @height - 1) != @first
+                        return 0
+                    end
+                    call TemporalCellSet(@current, @height - 1, @key)
+                else
+                    if @op == 520 || @op == 522
+                        if @height <= @floor + 1 || TemporalCellGet(@current, @height - 1) != @key
+                            return 0
+                        end
+                        --height
+                    else
+                        if @height == 65
                             return 0
                         end
                         call TemporalCellSet(@current, @height, @key)

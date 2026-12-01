@@ -263,9 +263,8 @@ module (name:"temporal_typed_medium_wire",version:"0.1",author:"Ubytec")
 
     // Full restricted preflight: parse actual v20 bytes and feed existing
     // medium admission kernels. Tables are private and invalid on zero.
-    // Only the already-supported instruction decoder is used; shared
-    // opcodes are NOT enabled here. Common-domain type entries are
-    // structural only and require a separate exact-type flow proof.
+    // The medium opcode grammar is structural only; exact flow and
+    // root-relative authority/provenance proofs remain separate.
     func TemporalTypedReadMediumBatch(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 topology,t_uint64 topologyExtent,t_uint64 header,t_uint64 names,t_uint64 nameExtent,t_uint64 locations,t_uint64 locationExtent,t_uint64 grants,t_uint64 grantExtent,t_uint64 authorities,t_uint64 authorityExtent,t_uint64 relations,t_uint64 relationExtent,t_uint64 designations,t_uint64 designationExtent,t_uint64 trustedBinding,t_uint64 bindingSize,t_uint64 table,t_uint64 tableExtent,t_uint64 dynamic,t_uint64 dynamicExtent,t_uint64 queue,t_uint64 queueExtent) -> t_uint64
     {
         t_uint64 cursor = TemporalTypedReadBatchRootsCore(@bytes, @length, @types, @typeExtent, @functions, @functionExtent, @topology, @topologyExtent, 2)
