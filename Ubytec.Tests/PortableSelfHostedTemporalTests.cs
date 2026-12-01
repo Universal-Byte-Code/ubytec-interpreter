@@ -3349,7 +3349,8 @@ public sealed class PortableSelfHostedTemporalTests
                 locations = Alloc(3), grants = Alloc(12), authorities = Alloc(7), relations = Alloc(3),
                 designations = Alloc(8), table = Alloc(23), dynamicTable = Alloc(28), queue = Alloc(21),
                 sites = Alloc(21), pool = Alloc(5 + 3 + 32 * 9), scratch = Alloc(128), flow = Alloc(1032),
-                authorityWork = Alloc(5), origins = Alloc(2049), effects = Alloc(5);
+                authorityWork = Alloc(5), origins = Alloc(2049), effects = Alloc(5),
+                digest = Alloc(4), hashScratch = Alloc(352), receipt = Alloc(19);
             Marshal.Copy(bytes, 0, input, bytes.Length);
             Marshal.Copy(binding, 0, trusted, binding.Length);
             long Invoke(string name, params string[] args)
@@ -3387,6 +3388,42 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.WriteInt64(effects, 4 * 8, 123456);
             Assert.Equal(1L, Authority());
             Assert.Equal(1L, Provenance());
+            void RefreshDigest()
+            {
+                byte[] current = new byte[bytes.Length];
+                Marshal.Copy(input, current, 0, current.Length);
+                Marshal.Copy(System.Security.Cryptography.SHA256.HashData(current), 0, digest, 32);
+            }
+            long Admit(int receiptExtent = 18, int poolCapacity = 32, int creationCapacity = 1) =>
+                Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
+                    Address(hashScratch), "352", Address(types), "17", Address(functions), "19",
+                    Address(topology), "8", Address(header), Address(names), "2304",
+                    Address(locations), "3", Address(grants), "12", Address(authorities), "7",
+                    Address(relations), "3", Address(designations), "8", Address(trusted), binding.Length.ToString(),
+                    Address(table), "23", Address(dynamicTable), "28", Address(queue), "21",
+                    creationCapacity.ToString(), "1", "1", Address(sites), "21", Address(pool),
+                    (5 + 3 + 32 * 9).ToString(), poolCapacity.ToString(), Address(scratch), "128",
+                    Address(authorityWork), "4", Address(flow), "1031", Address(origins), "2048",
+                    Address(effects), "4", Address(receipt), receiptExtent.ToString());
+            RefreshDigest();
+            Marshal.WriteInt64(receipt, 18 * 8, 123456);
+            Assert.Equal(1L, Admit());
+            Assert.Equal(3L, Marshal.ReadInt64(receipt));
+            Assert.Equal(input.ToInt64(), Marshal.ReadInt64(receipt, 8));
+            Assert.Equal(bytes.Length, Marshal.ReadInt64(receipt, 16));
+            Assert.Equal(pool.ToInt64(), Marshal.ReadInt64(receipt, 15 * 8));
+            Assert.Equal(0L, Admit(receiptExtent: 17));
+            Assert.Equal(0L, Marshal.ReadInt64(receipt));
+            Assert.Equal(0L, Admit(poolCapacity: 1));
+            Assert.Equal(0L, Marshal.ReadInt64(receipt));
+            Assert.Equal(0L, Admit(creationCapacity: 2)); // actual extent too small
+            Assert.Equal(0L, Marshal.ReadInt64(receipt));
+            Assert.Equal(1L, Admit());
+            Marshal.WriteByte(digest, 0, (byte)(Marshal.ReadByte(digest) ^ 1));
+            Assert.Equal(0L, Admit());
+            Assert.Equal(0L, Marshal.ReadInt64(receipt));
+            RefreshDigest();
+            Assert.Equal(1L, Admit());
             int send = Site(0, 8), receive = Site(1, 0), create = Site(0, 10), cas = Site(0, 5);
             // The same function is not authorized under another root.
             Marshal.WriteInt64(topology, 7 * 8, 0);
@@ -3394,6 +3431,10 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.WriteInt64(topology, 7 * 8, 1);
             Assert.Equal(1L, Authority());
             Marshal.WriteInt32(input, cas + 3, 8);
+            Assert.Equal(0L, Admit()); // digest mismatch
+            RefreshDigest();
+            Assert.Equal(0L, Admit()); // authenticated but unauthorized
+            Assert.Equal(0L, Marshal.ReadInt64(receipt));
             Assert.Equal(1L, Verify()); // valid type, unauthorized slot
             Assert.Equal(0L, Authority());
             Marshal.WriteInt32(input, cas + 3, 7);
@@ -3418,6 +3459,10 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Provenance());
             Assert.Equal(123456L, Marshal.ReadInt64(origins, 2048 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(effects, 4 * 8));
+            RefreshDigest();
+            Assert.Equal(1L, Admit());
+            Assert.Equal(3L, Marshal.ReadInt64(receipt));
+            Assert.Equal(123456L, Marshal.ReadInt64(receipt, 18 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(authorityWork, 4 * 8));
             Assert.Equal(0L, Invoke("TemporalTypedVerifyFlow", Address(input), bytes.Length.ToString(), Address(types),
                 Address(functions), Address(sites), Address(flow), "1031"));

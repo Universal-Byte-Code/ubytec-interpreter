@@ -267,6 +267,13 @@ module (name:"temporal_typed_medium_wire",version:"0.1",author:"Ubytec")
     // root-relative authority/provenance proofs remain separate.
     func TemporalTypedReadMediumBatch(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 topology,t_uint64 topologyExtent,t_uint64 header,t_uint64 names,t_uint64 nameExtent,t_uint64 locations,t_uint64 locationExtent,t_uint64 grants,t_uint64 grantExtent,t_uint64 authorities,t_uint64 authorityExtent,t_uint64 relations,t_uint64 relationExtent,t_uint64 designations,t_uint64 designationExtent,t_uint64 trustedBinding,t_uint64 bindingSize,t_uint64 table,t_uint64 tableExtent,t_uint64 dynamic,t_uint64 dynamicExtent,t_uint64 queue,t_uint64 queueExtent) -> t_uint64
     {
+        return TemporalTypedReadMediumBatchCore(@bytes, @length, @types, @typeExtent, @functions, @functionExtent, @topology, @topologyExtent, @header, @names, @nameExtent, @locations, @locationExtent, @grants, @grantExtent, @authorities, @authorityExtent, @relations, @relationExtent, @designations, @designationExtent, @trustedBinding, @bindingSize, @table, @tableExtent, @dynamic, @dynamicExtent, @queue, @queueExtent, 1, 1, 1)
+    }
+
+    // Capacity is chosen by the trusted caller, not by the artifact.
+    // The compatibility reader uses minimum-sized validation tables.
+    func TemporalTypedReadMediumBatchCore(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 topology,t_uint64 topologyExtent,t_uint64 header,t_uint64 names,t_uint64 nameExtent,t_uint64 locations,t_uint64 locationExtent,t_uint64 grants,t_uint64 grantExtent,t_uint64 authorities,t_uint64 authorityExtent,t_uint64 relations,t_uint64 relationExtent,t_uint64 designations,t_uint64 designationExtent,t_uint64 trustedBinding,t_uint64 bindingSize,t_uint64 table,t_uint64 tableExtent,t_uint64 dynamic,t_uint64 dynamicExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 creationCapacity,t_uint64 resolutionCapacity,t_uint64 messageCapacity) -> t_uint64
+    {
         t_uint64 cursor = TemporalTypedReadBatchRootsCore(@bytes, @length, @types, @typeExtent, @functions, @functionExtent, @topology, @topologyExtent, 2)
         if @cursor == 0
             return 0
@@ -280,8 +287,7 @@ module (name:"temporal_typed_medium_wire",version:"0.1",author:"Ubytec")
         if !TemporalTypedMediumInit(@table, @tableExtent, @roots, TemporalCellGet(@header, 0), @locations, TemporalCellGet(@header, 1), @locationExtent, @grants, TemporalCellGet(@header, 2), @grantExtent)
             return 0
         end
-        // Minimum private validation buffers, not execution capacities.
-        if !TemporalTypedDynamicInit(@dynamic, @dynamicExtent, @table, 1, @authorities, TemporalCellGet(@header, 3), @authorityExtent, 1)
+        if !TemporalTypedDynamicInit(@dynamic, @dynamicExtent, @table, @creationCapacity, @authorities, TemporalCellGet(@header, 3), @authorityExtent, @resolutionCapacity)
             return 0
         end
         // Clear stale designation relations when reusing scratch.
@@ -289,7 +295,7 @@ module (name:"temporal_typed_medium_wire",version:"0.1",author:"Ubytec")
             call TemporalCellSet(@queue, 0, 0)
         end
         if TemporalCellGet(@header, 4) != 0
-            if !TemporalTypedDesignationPipeInit(@queue, @queueExtent, @table, @dynamic, @designations, TemporalCellGet(@header, 4), @designationExtent, 1)
+            if !TemporalTypedDesignationPipeInit(@queue, @queueExtent, @table, @dynamic, @designations, TemporalCellGet(@header, 4), @designationExtent, @messageCapacity)
                 return 0
             end
         end
@@ -297,6 +303,71 @@ module (name:"temporal_typed_medium_wire",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@functions, 0, TemporalCellGet(@types, 2))
         call TemporalCellSet(@topology, 1, TemporalCellGet(@header, 5))
         call TemporalCellSet(@topology, 0, @roots)
+        return 1
+    }
+
+    // Proof receipt layout (private, trusted, disjoint from all scratch):
+    // 0 marker=3; 1 payload address; 2 length; 3..6 digest bytes;
+    // 7 types; 8 functions; 9 sites; 10 topology; 11 scalar relations;
+    // 12 static medium; 13 dynamic medium; 14 designation queue (or 0);
+    // 15 type pool; 16 effects; 17 ordinary relation count.
+    // No existing dispatcher accepts marker 3. This receipt certifies
+    // static admission, not execution state, freshness after mutation,
+    // a signature, guest-accessible capability or externally visible effect.
+    func TemporalTypedMediumReceiptCells() -> t_uint64 => 18
+
+    func TemporalTypedAdmitMediumBatch(t_uint64 bytes,t_uint64 length,t_uint64 expectedDigest,t_uint64 hashScratch,t_uint64 hashExtent,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 topology,t_uint64 topologyExtent,t_uint64 header,t_uint64 names,t_uint64 nameExtent,t_uint64 locations,t_uint64 locationExtent,t_uint64 grants,t_uint64 grantExtent,t_uint64 authorities,t_uint64 authorityExtent,t_uint64 relations,t_uint64 relationExtent,t_uint64 designations,t_uint64 designationExtent,t_uint64 trustedBinding,t_uint64 bindingSize,t_uint64 table,t_uint64 tableExtent,t_uint64 dynamic,t_uint64 dynamicExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 creationCapacity,t_uint64 resolutionCapacity,t_uint64 messageCapacity,t_uint64 sites,t_uint64 siteExtent,t_uint64 pool,t_uint64 poolExtent,t_uint64 poolCapacity,t_uint64 layers,t_uint64 layerExtent,t_uint64 work,t_uint64 workExtent,t_uint64 flow,t_uint64 flowExtent,t_uint64 origins,t_uint64 originExtent,t_uint64 effects,t_uint64 effectExtent,t_uint64 receipt,t_uint64 receiptExtent) -> t_uint64
+    {
+        if @receipt == 0 || @receiptExtent == 0
+            return 0
+        end
+        call TemporalCellSet(@receipt, 0, 0)
+        if @receiptExtent < TemporalTypedMediumReceiptCells() || @bytes == 0 || @expectedDigest == 0 || @hashScratch == 0 || @length < 16 || @length > 16_777_216
+            return 0
+        end
+        if !Sha256(@bytes, @length, @hashScratch, @hashExtent) || !ShaMatches(@hashScratch, @expectedDigest)
+            return 0
+        end
+        if !TemporalTypedReadMediumBatchCore(@bytes, @length, @types, @typeExtent, @functions, @functionExtent, @topology, @topologyExtent, @header, @names, @nameExtent, @locations, @locationExtent, @grants, @grantExtent, @authorities, @authorityExtent, @relations, @relationExtent, @designations, @designationExtent, @trustedBinding, @bindingSize, @table, @tableExtent, @dynamic, @dynamicExtent, @queue, @queueExtent, @creationCapacity, @resolutionCapacity, @messageCapacity)
+            return 0
+        end
+        if !TemporalTypedBuildSites(@bytes, @length, @types, @functions, @sites, @siteExtent)
+            return 0
+        end
+        t_uint64 pipes = 0
+        if TemporalCellGet(@header, 4) != 0
+            pipes = @queue
+        end
+        if !TemporalTypedVerifyMediumRelations(@bytes, @length, @types, @functions, @sites, @topology, @relations, @work, @workExtent, @table, @dynamic, @pipes)
+            return 0
+        end
+        if !TemporalTypedInternInit(@pool, @poolExtent, @poolCapacity, @bytes, @length, @types, @layers, @layerExtent)
+            return 0
+        end
+        // This fixed point independently verifies exact stack/lexical
+        // flow for every function, including unused functions.
+        if !TemporalTypedInferMediumEffects(@bytes, @length, @types, @functions, @sites, @flow, @flowExtent, @origins, @originExtent, @effects, @effectExtent, @pool)
+            return 0
+        end
+        call TemporalCellSet(@receipt, 1, @bytes)
+        call TemporalCellSet(@receipt, 2, @length)
+        t_uint64 i = 0
+        while @i < 4
+            call TemporalCellSet(@receipt, 3 + @i, TemporalTypedWireU64(@expectedDigest, @i * 8))
+            ++i
+        end
+        call TemporalCellSet(@receipt, 7, @types)
+        call TemporalCellSet(@receipt, 8, @functions)
+        call TemporalCellSet(@receipt, 9, @sites)
+        call TemporalCellSet(@receipt, 10, @topology)
+        call TemporalCellSet(@receipt, 11, @relations)
+        call TemporalCellSet(@receipt, 12, @table)
+        call TemporalCellSet(@receipt, 13, @dynamic)
+        call TemporalCellSet(@receipt, 14, @pipes)
+        call TemporalCellSet(@receipt, 15, @pool)
+        call TemporalCellSet(@receipt, 16, @effects)
+        call TemporalCellSet(@receipt, 17, TemporalCellGet(@topology, 1))
+        call TemporalCellSet(@receipt, 0, 3)
         return 1
     }
 }
