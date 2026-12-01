@@ -56,9 +56,10 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
         IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null,
         IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null,
-        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
+        int maxMessages = 4096)
     {
-        if (fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
+        if (maxMessages <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
             functions.Count > PortableTypedFlow.MaxInstructions ||
             functions.Sum(f => (long)f.Code.Count) > PortableTypedFlow.MaxInstructions)
@@ -75,7 +76,8 @@ internal static class PortableTypedTemporal
         var admitted = plan.Functions;
         var roots = entries.ToArray();
         var eventBound = EventBound(roots.Length, fuel, maxDepth, admitted);
-        using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length);
+        using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length,
+            maxMessages: maxMessages);
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes);
     }
 
@@ -145,15 +147,18 @@ internal static class PortableTypedTemporal
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(
         ReadOnlySpan<byte> image, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096,
-        bool parallel = false, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
+        bool parallel = false, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
+        int maxMessages = 4096)
     {
+        if (maxMessages <= 0) throw new InvalidDataException("Invalid typed message budget.");
         byte[] snapshot = image.ToArray();
         var plan = PortableTypedBinary.DecodeModule(snapshot, trustedAggregates);
         PortableNominalExecutionGate.RequireUnowned(plan.Functions, plan.AggregateContracts);
         var topology = plan.Topology ?? throw new InvalidDataException("Typed binary has no process topology.");
         int[] roots = topology.Processes.Select(p => p.Function).ToArray();
         int bound = EventBound(roots.Length, fuel, maxDepth, plan.Functions);
-        using var coordinator = new PortableTemporalCoordinator(maxEvents: bound, maxContexts: roots.Length);
+        using var coordinator = new PortableTemporalCoordinator(maxEvents: bound, maxContexts: roots.Length,
+            maxMessages: maxMessages);
         return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
             closedDigest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot)),
             pipes: topology.Pipes, media: topology.Media?.Select(m => m.Runtime()).ToArray(), aggregateMedia: topology.AllAggregateMedia(), aggregateValuePipes: topology.AggregateValuePipes);

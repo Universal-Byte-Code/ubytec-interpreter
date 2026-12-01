@@ -2903,6 +2903,23 @@ public sealed class PortableSelfHostedTemporalTests
                 Assert.Equal(2L, Marshal.ReadInt64(states, 9 * 8));
                 Assert.Equal(73L, Marshal.ReadInt64(states, 14 * 8));
                 Assert.Equal(0L, Marshal.ReadInt64(queue, 3 * 8));
+                foreach (bool parallel in new[] { false, true })
+                {
+                    var managed = PortableTypedTemporal.Run([source, destination], [0, 1],
+                        fuel: 20, maxDepth: 1, maxStack: 64, pipes: edges, parallel: parallel, maxMessages: 1);
+                    using var snapshot = managed.Snapshot;
+                    Assert.IsType<InvalidDataException>(managed.Results[0].Fault);
+                    Assert.Null(managed.Results[1].Fault);
+                    Assert.Equal(73L, managed.Results[1].Value!.Value.Bits);
+                    for (int context = 0; context < 2; context++)
+                        Assert.Equal((long)managed.Results[context].RemainingFuel,
+                            Marshal.ReadInt64(states, (context * 9 + 1) * 8));
+                    var managedSend = Assert.Single(managed.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+                    var managedReceive = Assert.Single(managed.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+                    Assert.Equal(73UL, managedSend.Effect!.Message!.Payload);
+                    Assert.Equal(73UL, managedReceive.Effect!.Message!.Payload);
+                    Assert.Contains(managedSend.Id, managedReceive.Effect.Dependencies);
+                }
             }
             else if (scenario == 4)
             {
@@ -4445,8 +4462,8 @@ public sealed class PortableSelfHostedTemporalTests
             int[] OfKind(long kind) => Enumerable.Range(1, count).Where(n => Event(n, 5) == kind).ToArray();
             if (scenario == "full-inbox")
             {
-                // Native capacity is one; the managed public fixture uses
-                // its default larger capacity, so do not compare unlike budgets.
+                // The native designation queue and the managed combined
+                // queue have equal capacity for this single-transport fixture.
                 int sent = Assert.Single(OfKind(23));
                 int denied = Assert.Single(OfKind(6));
                 int delivered = Assert.Single(OfKind(24));
@@ -4455,11 +4472,11 @@ public sealed class PortableSelfHostedTemporalTests
                 Assert.Equal(3L, Marshal.ReadInt64(states));
                 Assert.Equal(2L, Marshal.ReadInt64(states, 11 * 8));
                 Assert.Equal(73L, Marshal.ReadInt64(states, 16 * 8));
-                return;
             }
             foreach (bool parallel in new[] { false, true })
             {
-                var managed = PortableTypedTemporal.RunProcessModule(image, fuel: 32, maxDepth: 2, maxStack: 64, parallel: parallel);
+                var managed = PortableTypedTemporal.RunProcessModule(image, fuel: 32, maxDepth: 2, maxStack: 64,
+                    parallel: parallel, maxMessages: scenario == "full-inbox" ? 1 : 4);
                 using var snapshot = managed.Snapshot;
                 for (int context = 0; context < 2; context++)
                 {
@@ -4478,7 +4495,21 @@ public sealed class PortableSelfHostedTemporalTests
                 Assert.Equal(Count(PortableTemporalEffectKind.SharedCreate), OfKind(21).Length);
                 Assert.Equal(Count(PortableTemporalEffectKind.SharedRetire), OfKind(22).Length);
                 Assert.Equal(Count(PortableTemporalEffectKind.MessageReceiveInvalidated), OfKind(25).Length);
-                Assert.Equal(0, Count(PortableTemporalEffectKind.SharedRead));
+                Assert.Equal(scenario == "full-inbox" ? 1 : 0, Count(PortableTemporalEffectKind.SharedRead));
+                if (scenario == "full-inbox")
+                {
+                    Assert.IsType<InvalidDataException>(managed.Results[0].Fault);
+                    Assert.Null(managed.Results[1].Fault);
+                    Assert.Equal(73L, managed.Results[1].Value!.Value.Bits);
+                    for (int context = 0; context < 2; context++)
+                        Assert.Equal((long)managed.Results[context].RemainingFuel,
+                            Marshal.ReadInt64(states, (context * 11 + 1) * 8));
+                    var sent = Assert.Single(managed.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+                    var delivered = Assert.Single(managed.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+                    Assert.Contains(sent.Id, delivered.Effect!.Dependencies);
+                    Assert.Equal(sent.Effect!.DesignationMessage!.Location, delivered.Effect.DesignationMessage!.Location);
+                    Assert.Single(OfKind(19)); // shared read of delivered identity
+                }
                 if (scenario == "retired-in-transit")
                 {
                     int invalid = Assert.Single(OfKind(25));

@@ -165,6 +165,37 @@ public sealed class PortableTypedPipeTests
         Assert.Equal(73L, queued.Results[1].Value!.Value.Bits);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ExplicitMessageBudgetFaultsOnlySenderAndPreservesCommittedValue(bool parallel)
+    {
+        var sender = Sender() with { Code = [Push(73), new(Op.Send, 1),
+            Push(99), new(Op.Send, 1), Push(0), new(Op.Return)] };
+        var receiver = new PortableTypedFunction([], 0, U(),
+            [.. Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 12),
+             new(Op.Receive, 0), new(Op.Return)]);
+        Assert.Throws<InvalidDataException>(() =>
+            PortableTypedTemporal.Run([sender, receiver], [0, 1], pipes: [new(0, 1)], maxMessages: 0));
+        var limited = PortableTypedTemporal.Run([sender, receiver], [0, 1],
+            fuel: 20, parallel: parallel, pipes: [new(0, 1)], maxMessages: 1);
+        using var limitedSnapshot = limited.Snapshot;
+        Assert.IsType<InvalidDataException>(limited.Results[0].Fault);
+        Assert.Equal(16, limited.Results[0].RemainingFuel);
+        Assert.Null(limited.Results[1].Fault);
+        Assert.Equal(73L, limited.Results[1].Value!.Value.Bits);
+        var send = Assert.Single(limited.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+        var receive = Assert.Single(limited.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+        Assert.Contains(send.Id, receive.Effect!.Dependencies);
+
+        var sufficient = PortableTypedTemporal.Run([sender, receiver], [0, 1],
+            fuel: 20, parallel: parallel, pipes: [new(0, 1)], maxMessages: 2);
+        using var sufficientSnapshot = sufficient.Snapshot;
+        Assert.All(sufficient.Results, r => Assert.Null(r.Fault));
+        Assert.Equal(73L, sufficient.Results[1].Value!.Value.Bits);
+        Assert.Equal(2, sufficient.Events.Count(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend));
+    }
+
     [Fact]
     public void MissingGrantAndDesignationPayloadFailClosed()
     {
