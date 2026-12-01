@@ -63,8 +63,7 @@ internal sealed class MediumJournalVectorArchive
             // under which it was derived. Verify ancestry, not just ordinal.
             var range = archive.FindRange(Checkpoint, Checkpoint.LastOrdinal)
                 ?? throw new InvalidDataException("Missing vector archive frontier.");
-            var block = archive.ReadBlock(range.Block);
-            var (generation, digest) = Anchor(block);
+            var (generation, digest) = archive.ReadPublic(range.Block, Anchor);
             var anchor = source.OpenCheckpoint(generation, digest);
             if (anchor.LastOrdinal < range.Last || anchor.Generation > this.sourcePin.Generation)
                 throw new InvalidDataException("Invalid vector source anchor.");
@@ -76,10 +75,9 @@ internal sealed class MediumJournalVectorArchive
         }
     }
 
-    private static (ulong Generation, string Digest) Anchor(JournalStorageBlock block)
+    private static (ulong Generation, string Digest) Anchor(ReadOnlySpan<byte> bytes)
     {
-        var bytes = block.Bytes;
-        if (block.Reference.Kind != JournalStorageKind.Public || bytes.Length <= HeaderBytes ||
+        if (bytes.Length <= HeaderBytes ||
             !bytes[..4].SequenceEqual("VJA0"u8))
             throw new InvalidDataException("Invalid vector archive block.");
         return (BinaryPrimitives.ReadUInt64LittleEndian(bytes[4..12]), Convert.ToHexString(bytes[12..44]));
@@ -87,27 +85,32 @@ internal sealed class MediumJournalVectorArchive
 
     // Read one independently decodable UVS0 range, retaining only the
     // requested vector and decoder's previous/current working values.
-    internal bool TryRead(ulong ordinal, out PortableVectorClock? clock)
+    internal bool TryRead(ulong ordinal, out PortableVectorClock? clock,
+        NativeMediumJournalSession.InvokeEntry? native = null)
     {
         clock = null;
         if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal) return false;
         var range = archive.FindRange(Checkpoint, ordinal)
             ?? throw new InvalidDataException("Missing vector archive range.");
-        var block = archive.ReadBlock(range.Block);
-        _ = Anchor(block);
-        PortableVectorClock? found = null;
-        var payload = block.Bytes[HeaderBytes..];
-        // The block's digest has already been checked against the
-        // authenticated directory. This derived payload pin is local.
-        PortableVectorClock.Segment.Read(payload, source.JournalId, range.First,
-            range.Last - range.First + 1, SHA256.HashData(payload), (index, value) =>
-            { if (index == ordinal) found = value; });
-        clock = found ?? throw new InvalidDataException("Missing vector in admitted segment.");
+        clock = archive.ReadPublic(range.Block, bytes =>
+        {
+            _ = Anchor(bytes);
+            var payload = bytes[HeaderBytes..];
+            ulong count = range.Last - range.First + 1;
+            if (native is not null)
+                return NativeVectorSegmentReader.Read(native, payload, source.JournalId, range.First, count, ordinal);
+            PortableVectorClock? found = null;
+            // The complete containing block was independently verified.
+            PortableVectorClock.Segment.Read(payload, source.JournalId, range.First,
+                count, SHA256.HashData(payload), (index, value) =>
+                { if (index == ordinal) found = value; });
+            return found ?? throw new InvalidDataException("Missing vector in admitted segment.");
+        });
         return true;
     }
 
     private PortableVectorClock Project(ReadOnlySpan<ulong> row, ulong ordinal,
-        ulong first, List<PortableVectorClock> pending)
+        ulong first, List<PortableVectorClock> pending, NativeMediumJournalSession.InvokeEntry? native)
     {
         if (row[4] != ordinal || row[1] == 0 || row[2] == 0 || row[3] == 0 ||
             (row[2] == 1 ? row[13] != 0 : row[13] == 0))
@@ -123,7 +126,7 @@ internal sealed class MediumJournalVectorArchive
                 parent = pending[checked((int)(edge - first))];
             else
             {
-                if (!TryRead(edge, out var saved))
+                if (!TryRead(edge, out var saved, native))
                     throw new InvalidDataException("Missing committed vector dependency.");
                 parent = saved!;
             }
@@ -182,7 +185,7 @@ internal sealed class MediumJournalVectorArchive
                 }
                 if (!sourceReader!.TryRead(ordinal, row))
                     throw new InvalidDataException("Missing source event row.");
-                var candidate = Project(row, ordinal, first, pending);
+                var candidate = Project(row, ordinal, first, pending, native);
                 if (!writer.TryAppend(candidate))
                 {
                     if (pending.Count == 0)

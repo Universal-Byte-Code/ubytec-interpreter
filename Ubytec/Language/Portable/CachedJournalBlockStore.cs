@@ -61,6 +61,13 @@ internal sealed class CachedJournalBlockStore : IJournalBlockStore
         lock (gate) backing.SynchronizePublished(barrier);
     }
 
+    // Borrow directly from backing storage rather than create or retain
+    // an owned cache snapshot. Callback must not reenter this cache.
+    public T ReadPublic<T>(JournalStorageReference expected, JournalPublicBlockReader<T> read)
+    {
+        lock (gate) return backing.ReadPublic(expected, read);
+    }
+
     public JournalStorageBlock Read(JournalStorageReference expected)
     {
         ArgumentNullException.ThrowIfNull(expected);

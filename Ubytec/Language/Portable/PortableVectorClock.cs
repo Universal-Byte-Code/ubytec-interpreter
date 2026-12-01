@@ -24,6 +24,21 @@ internal sealed partial class PortableVectorClock
 
     internal static PortableVectorClock Empty(Guid session) => new(session, []);
 
+    // Only admitted PUBLIC lanes cross this managed boundary.
+    internal static PortableVectorClock FromNativePublicCells(Guid session, ReadOnlySpan<ulong> cells)
+    {
+        if ((cells.Length & 1) != 0) throw new InvalidDataException("Invalid vector lane extent.");
+        var owned = new CausalComponent[cells.Length / 2];
+        for (int i = 0; i < owned.Length; i++)
+        {
+            ulong dimension = cells[i * 2], counter = cells[i * 2 + 1];
+            if (counter == 0 || (i != 0 && dimension <= owned[i - 1].Dimension))
+                throw new InvalidDataException("Invalid native public vector lane.");
+            owned[i] = new(dimension, counter);
+        }
+        return new(session, owned);
+    }
+
     internal ulong Counter(ulong dimension)
     {
         int lo = 0, hi = lanes.Length - 1;

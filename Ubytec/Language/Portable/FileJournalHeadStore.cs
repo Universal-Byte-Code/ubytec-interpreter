@@ -84,6 +84,25 @@ internal sealed class FileJournalHeadStore : IDisposable
         }
     }
 
+    internal T ReadPublic<T>(JournalStorageReference expected, JournalPublicBlockReader<T> read)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(read);
+        if (expected.Kind != JournalStorageKind.Public)
+            throw new InvalidDataException("Expected public journal block.");
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            return blocks.ReadPublic(expected, bytes =>
+            {
+                if (bytes.Length != expected.Length ||
+                    !CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), Convert.FromHexString(expected.Digest)))
+                    throw new CryptographicException("Journal borrowed payload identity mismatch.");
+                return read(bytes);
+            });
+        }
+    }
+
     private string PathFor(ulong generation) =>
         Path.Combine(directory, generation.ToString("X16", System.Globalization.CultureInfo.InvariantCulture) + ".head");
 

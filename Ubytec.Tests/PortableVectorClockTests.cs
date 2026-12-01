@@ -75,6 +75,14 @@ public sealed class PortableVectorClockTests
             var range = heads.FindRange(published, 2)!;
             Assert.Equal(expected.Reference.Digest, range.Block.Digest);
             Assert.Equal(exact, heads.ReadBlock(range.Block).Bytes.ToArray());
+            Assert.Equal(exact.Length, heads.ReadPublic(range.Block, bytes =>
+            {
+                Assert.True(bytes.SequenceEqual(exact));
+                return bytes.Length;
+            }));
+            Assert.Throws<InvalidOperationException>(() => heads.ReadPublic<int>(range.Block,
+                _ => throw new InvalidOperationException("Injected callback failure.")));
+            Assert.Equal(exact.Length, heads.ReadPublic(range.Block, bytes => bytes.Length));
             Assert.Equal(published.Digest, heads.ReadNext(genesis)!.Digest);
             Assert.Equal(expected.Reference.Digest, cache.PutPublicParts(prefix, staging.Bytes).Digest);
             Assert.Throws<InvalidOperationException>(() => heads.AppendPublicParts(genesis, 1, 2, prefix, staging.Bytes));
@@ -83,6 +91,10 @@ public sealed class PortableVectorClockTests
             using (var file = new FileStream(path, FileMode.Open, FileAccess.Write))
                 file.WriteByte(255);
             Assert.Throws<System.Security.Cryptography.CryptographicException>(() => cache.PutPublicParts(prefix, staging.Bytes));
+            bool entered = false;
+            Assert.Throws<System.Security.Cryptography.CryptographicException>(() =>
+                heads.ReadPublic(range.Block, bytes => { entered = true; return bytes.Length; }));
+            Assert.False(entered);
             Assert.Null(heads.ReadNext(published));
             Assert.Equal(0, cache.ResidentCount);
             Assert.Empty(Directory.EnumerateFiles(blockPath, "*.pending"));

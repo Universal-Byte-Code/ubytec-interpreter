@@ -175,18 +175,29 @@ module (name:"temporal_typed_vector_segment",version:"0.1",author:"Ubytec")
     // On failure candidate/work may be dirty, but previous and segment
     // remain untouched. Commit/swap candidate only after nonzero return.
     // Returns lane count+1. The caller advances offset using RecordEnd.
+    // Null candidate and zero extent perform a sizing-only pass; the
+    // canonical record selection is still checked on actual decode.
     func TemporalTypedVectorSegmentRecordRead(t_uint64 bytes,t_uint64 length,t_uint64 offset,t_uint64 index,t_uint64 count,t_uint64 sessionBytes,t_uint64 previous,t_uint64 previousExtent,t_uint64 previousCount,t_uint64 candidate,t_uint64 candidateExtent,t_uint64 work,t_uint64 workExtent) -> t_uint64
     {
         t_uint64 finish = TemporalTypedVectorSegmentRecordEnd(@bytes, @length, @offset, @index, @count)
-        if @finish == 0 || !TemporalTypedVectorSessionValid(@sessionBytes) || !TemporalTypedVectorExtent(@candidate, @candidateExtent) || !TemporalTypedVectorByteDisjoint(@candidate, @candidateExtent * 8, @bytes, @length) || !TemporalTypedVectorByteDisjoint(@candidate, @candidateExtent * 8, @sessionBytes, 16)
+        if @finish == 0 || !TemporalTypedVectorSessionValid(@sessionBytes)
             return 0
+        end
+        if @candidate == 0
+            if @candidateExtent != 0
+                return 0
+            end
+        else
+            if !TemporalTypedVectorExtent(@candidate, @candidateExtent) || !TemporalTypedVectorByteDisjoint(@candidate, @candidateExtent * 8, @bytes, @length) || !TemporalTypedVectorByteDisjoint(@candidate, @candidateExtent * 8, @sessionBytes, 16)
+                return 0
+            end
         end
         if @index == 0
             if @previous != 0 || @previousExtent != 0 || @previousCount != 0
                 return 0
             end
         else
-            if !TemporalTypedVectorValidate(@previous, @previousExtent, @previousCount) || !TemporalTypedVectorByteDisjoint(@candidate, @candidateExtent * 8, @previous, @previousExtent * 8)
+            if !TemporalTypedVectorValidate(@previous, @previousExtent, @previousCount) || (@candidate != 0 && !TemporalTypedVectorByteDisjoint(@candidate, @candidateExtent * 8, @previous, @previousExtent * 8))
                 return 0
             end
         end
@@ -195,7 +206,7 @@ module (name:"temporal_typed_vector_segment",version:"0.1",author:"Ubytec")
         t_uint64 tag = TemporalAuthorityReadByte(@bytes, @start)
         t_uint64 decoded = 0
         if @tag == 0
-            if @size > 0xFFFF_FFFF_FFFF_FFFF - 19 || @size + 19 > @workExtent || !TemporalTypedVectorByteDisjoint(@work, @workExtent, @bytes, @length) || !TemporalTypedVectorByteDisjoint(@work, @workExtent, @candidate, @candidateExtent * 8) || !TemporalTypedVectorByteDisjoint(@work, @workExtent, @sessionBytes, 16)
+            if @size > 0xFFFF_FFFF_FFFF_FFFF - 19 || @size + 19 > @workExtent || !TemporalTypedVectorByteDisjoint(@work, @workExtent, @bytes, @length) || (@candidate != 0 && !TemporalTypedVectorByteDisjoint(@work, @workExtent, @candidate, @candidateExtent * 8)) || !TemporalTypedVectorByteDisjoint(@work, @workExtent, @sessionBytes, 16)
                 return 0
             end
             if @previous != 0 && !TemporalTypedVectorByteDisjoint(@work, @workExtent, @previous, @previousExtent * 8)
@@ -215,10 +226,16 @@ module (name:"temporal_typed_vector_segment",version:"0.1",author:"Ubytec")
                 call TemporalTypedVectorByteSet(@work, 20 + @i, TemporalAuthorityReadByte(@bytes, @start + 1 + @i))
                 ++i
             end
+            if @candidate == 0
+                return TemporalTypedVectorAdaptiveReadSize(@work, @size + 19, @sessionBytes)
+            end
             decoded = TemporalTypedVectorAdaptiveDecode(@work, @size + 19, @sessionBytes, @candidate, @candidateExtent)
         else
             if @tag > 2 || @index == 0
                 return 0
+            end
+            if @candidate == 0
+                return TemporalTypedVectorDeltaBodyReadSize(@bytes + @start + 1, @size - 1, @previous, @previousExtent, @previousCount, @tag - 1)
             end
             decoded = TemporalTypedVectorDeltaBodyDecode(@bytes + @start + 1, @size - 1, @previous, @previousExtent, @previousCount, @tag - 1, @candidate, @candidateExtent)
         end

@@ -72,6 +72,8 @@ internal sealed class JournalStorageBlock
 /// <summary>Backend-independent sealed-object storage. No plaintext lease,
 /// key or decryption authority crosses this boundary. Implementations must
 /// not overwrite published content or derive trusted references on reads.</summary>
+internal delegate T JournalPublicBlockReader<T>(ReadOnlySpan<byte> bytes);
+
 internal interface IJournalBlockStore
 {
     void Put(JournalStorageBlock block);
@@ -81,6 +83,22 @@ internal interface IJournalBlockStore
     // must not retain them or silently allocate a full concatenated block.
     JournalStorageReference PutPublicParts(ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> payload) =>
         throw new PlatformNotSupportedException("Journal provider has no borrowed public publication.");
+
+    // Borrow public bytes synchronously; callback must not retain pointers,
+    // reenter the provider or commit external effects. Legacy providers
+    // retain their explicit owned-read path.
+    T ReadPublic<T>(JournalStorageReference expected, JournalPublicBlockReader<T> read)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(read);
+        if (expected.Kind != JournalStorageKind.Public)
+            throw new InvalidDataException("Expected public journal block.");
+        var block = Read(expected);
+        if (block.Reference.Kind != expected.Kind || block.Bytes.Length != expected.Length ||
+            !CryptographicOperations.FixedTimeEquals(SHA256.HashData(block.Bytes), Convert.FromHexString(expected.Digest)))
+            throw new CryptographicException("Public block identity mismatch.");
+        return read(block.Bytes);
+    }
 
     // A strict head publisher must not assume durability from an unknown
     // provider. Existing process-only adapters may omit this capability.
@@ -204,6 +222,49 @@ internal sealed class FileJournalBlockStore : IJournalBlockStore
         ArgumentNullException.ThrowIfNull(barrier);
         // Put flushes each file before publishing its immutable name.
         barrier.Synchronize(directory);
+    }
+
+    // Published files are immutable under trusted provider custody.
+    // A read-only mapping is not protection against external writers
+    // truncating or modifying the backing file. Use buffered snapshots
+    // if that custody cannot be guaranteed.
+    public unsafe T ReadPublic<T>(JournalStorageReference expected, JournalPublicBlockReader<T> read)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(read);
+        if (expected.Kind != JournalStorageKind.Public)
+            throw new InvalidDataException("Expected public journal block.");
+        using var stream = new FileStream(PathFor(expected), FileMode.Open, FileAccess.Read, FileShare.Read,
+            bufferSize: 4096, FileOptions.RandomAccess);
+        if (stream.Length != expected.Length)
+            throw new InvalidDataException("Journal storage block extent mismatch.");
+        byte[] digest = Convert.FromHexString(expected.Digest);
+        if (access == JournalStorageAccess.Buffered)
+        {
+            byte[] snapshot = new byte[expected.Length];
+            stream.ReadExactly(snapshot);
+            if (stream.Length != expected.Length ||
+                !CryptographicOperations.FixedTimeEquals(SHA256.HashData(snapshot), digest))
+                throw new CryptographicException("Public block identity mismatch.");
+            return read(snapshot);
+        }
+        using var map = MemoryMappedFile.CreateFromFile(stream, null, 0,
+            MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);
+        using var view = map.CreateViewAccessor(0, expected.Length, MemoryMappedFileAccess.Read);
+        byte* ptr = null;
+        view.SafeMemoryMappedViewHandle.AcquirePointer(ref ptr);
+        try
+        {
+            var bytes = new ReadOnlySpan<byte>(ptr + view.PointerOffset, expected.Length);
+            if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), digest))
+                throw new CryptographicException("Public mapped block identity mismatch.");
+            T result = read(bytes);
+            if (stream.Length != expected.Length ||
+                !CryptographicOperations.FixedTimeEquals(SHA256.HashData(bytes), digest))
+                throw new CryptographicException("Public mapped block changed during borrow.");
+            return result;
+        }
+        finally { view.SafeMemoryMappedViewHandle.ReleasePointer(); }
     }
 
     public JournalStorageBlock Read(JournalStorageReference expected)

@@ -4761,9 +4761,11 @@ public sealed class PortableSelfHostedTemporalTests
                         Assert.Equal((ulong)count, vectorStore.Extend((ulong)count, 4, 4096, CallEntry, JournalStorageAccess.Mapped, journalPath).LastOrdinal);
                         for (ulong ordinal = 1; ordinal <= (ulong)count; ordinal++)
                         {
-                            Assert.True(vectorStore.TryRead(ordinal, out var saved));
+                            Assert.True(vectorStore.TryRead(ordinal, out var saved, CallEntry));
                             var reference = vectorHistory[ordinal].Clock;
                             Assert.Equal(reference.Components.ToArray(), saved!.Components.ToArray());
+                            Assert.True(vectorStore.TryRead(ordinal, out var managedSaved));
+                            Assert.Equal(managedSaved!.Components.ToArray(), saved.Components.ToArray());
                         }
                         Assert.Equal(0, blocks.ResidentCount);
                     }
