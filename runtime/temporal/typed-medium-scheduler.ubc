@@ -390,7 +390,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                             end
                             if @status == 5
                                 status = TemporalTypedInternedCommitEffect(@run, @context, @queue, @prior, @count + 1, @effect, @effectExtent)
-                                if @status == 0
+                                if !TemporalTypedMediumOutcomeValid(@status)
                                     failed = 1
                                     break
                                 end
@@ -459,29 +459,15 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                                 end
                             end
                         else
-                            if @status == 0
+                            kind = TemporalTypedStepEventKind(@status, TemporalCellGet(@frames, 3))
+                            if @kind == 0
                                 failed = 1
                                 break
                             end
-                            if @status == 2
-                                kind = 5
-                                call TemporalCellSet(@state, 0, 3)
-                            end
-                            if @status == 6
-                                kind = 6
-                                call TemporalCellSet(@state, 0, 3)
-                            end
-                            if @status == 3
-                                kind = 2
-                            end
-                            if @status == 4
-                                kind = 3
-                                if TemporalCellGet(@frames, 3) == 0
-                                    kind = 4
-                                    call TemporalCellSet(@state, 0, 2)
-                                    call TemporalCellSet(@state, 4, TemporalCellGet(@effect, 0))
-                                    call TemporalCellSet(@state, 5, TemporalCellGet(@effect, 1))
-                                end
+                            call TemporalCellSet(@state, 0, TemporalTypedStepPhase(@kind, 3))
+                            if @kind == 4
+                                call TemporalCellSet(@state, 4, TemporalCellGet(@effect, 0))
+                                call TemporalCellSet(@state, 5, TemporalCellGet(@effect, 1))
                             end
                         end
                     end

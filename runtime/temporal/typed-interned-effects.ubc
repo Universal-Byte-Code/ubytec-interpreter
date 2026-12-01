@@ -4,7 +4,7 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
     // minimum clock, dependency 1, dependency 2, commit, exact type ID,
     // detail count, then 13 detail cells (kernel-specific evidence).
     // Scheduler must merge dependency clocks and attach any wait event.
-    // 0 denied, 1 committed, 2 blocking wait (unchanged), 3 invalidated
+    // 0 structural/unclassified failure, 1 committed, 2 blocking wait (unchanged), 3 invalidated
     // receive (FIFO consumed, PC unchanged, scheduler must fault).
     // 4 semantic denial (no effect or PC mutation, scheduler faults only
     // this context). Infrastructure/structural failures remain status 0.

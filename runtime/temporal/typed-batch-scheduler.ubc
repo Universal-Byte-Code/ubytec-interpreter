@@ -312,7 +312,7 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                             end
                             if @kind != 13 && @kind != 15
                                 status = TemporalTypedDispatchPipe(@receipt, @bytes, @length, @types, @functions, @sites, @topology, @relations, @queue, @frameBase, @arena, @ledger, @operandBase, @operandCells, @clock - 1, @commit + 1, @pipeOutput, @pipeOutputExtent)
-                                if @status == 0
+                                if !TemporalTypedPipeOutcomeValid(@status)
                                     failed = 1
                                     break
                                 end
@@ -349,28 +349,12 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                             end
                         else
                             status = TemporalTypedCommitStep(@receipt, @bytes, @length, @types, @functions, @sites, 0, 0, @effects, @frameBase, @arena, @ledger, 0, @operandBase, @operandCells, @arguments, @argumentExtent, 0, 0, TemporalCellAddress(@state, 4))
-                            if @status == 0
+                            kind = TemporalTypedStepEventKind(@status, TemporalCellGet(@frameBase, 3))
+                            if @kind == 0
                                 failed = 1
                                 break
                             end
-                            if @status == 2
-                                kind = 5
-                                call TemporalCellSet(@state, 0, 3)
-                            end
-                            if @status == 6
-                                kind = 6
-                                call TemporalCellSet(@state, 0, 3)
-                            end
-                            if @status == 3
-                                kind = 2
-                            end
-                            if @status == 4
-                                kind = 3
-                                if TemporalCellGet(@frameBase, 3) == 0
-                                    kind = 4
-                                    call TemporalCellSet(@state, 0, 2)
-                                end
-                            end
+                            call TemporalCellSet(@state, 0, TemporalTypedStepPhase(@kind, 3))
                         end
                     end
                 end

@@ -1928,6 +1928,35 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeTypedStepProjectionRejectsUnknownOrUncommittedOutcomes()
+    {
+        var runtime = NativeRuntime.Value;
+        long Invoke(string name, params long[] args)
+        {
+            string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+            return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+        }
+        long Kind(long status, long depth) => Invoke("TemporalTypedStepEventKind", status, depth);
+        long Phase(long kind, long denialPhase) => Invoke("TemporalTypedStepPhase", kind, denialPhase);
+        Assert.Equal(new long[] { 0, 1, 5, 2, 3, 0, 6, 0 },
+            Enumerable.Range(0, 8).Select(status => Kind(status, 1)).ToArray());
+        Assert.Equal(4L, Kind(4, 0));
+        Assert.Equal(0L, Kind(1, 0));
+        Assert.Equal(0L, Kind(3, 0));
+        Assert.Equal(0L, Kind(2, 129));
+        Assert.Equal(0L, Kind(long.MaxValue, 1));
+        Assert.Equal(new long[] { 0, 1, 1, 1, 2, 3, 4, 0 },
+            Enumerable.Range(0, 8).Select(kind => Phase(kind, 4)).ToArray());
+        Assert.Equal(3L, Phase(6, 3));
+        Assert.Equal(0L, Phase(6, 5));
+        Assert.Equal(new long[] { 0, 1, 1, 0, 1, 0, 0 },
+            Enumerable.Range(0, 7).Select(status => Invoke("TemporalTypedPipeOutcomeValid", status)).ToArray());
+        Assert.Equal(new long[] { 0, 1, 1, 1, 1, 0, 0 },
+            Enumerable.Range(0, 7).Select(status => Invoke("TemporalTypedMediumOutcomeValid", status)).ToArray());
+    }
+
+    [Fact]
     public void NativeTypedIndividualsSeparateIdentityStorageTypeAndLifetime()
     {
         var runtime = NativeRuntime.Value;

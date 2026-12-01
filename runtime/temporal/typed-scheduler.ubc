@@ -9,6 +9,67 @@ module (name:"temporal_typed_scheduler",version:"0.1",author:"Ubytec")
     // 5 trap, 6 denied, 7 fuel exhausted, 8 root admission.
     // All output remains private until a confidentiality-aware projector
     // exists. No shared-memory or pipe events are admitted in this profile.
+    // Common committed-step result algebra. These are private dispatch
+    // statuses, NOT effect-commit statuses, activation IDs or wire events.
+    // 0 structural failure, 1 instruction, 2 trap/resource limit,
+    // 3 committed CALL, 4 completed RETURN, 6 proven guest denial.
+    // 5 is reserved for a pending effect in the interned dispatcher and
+    // must not reach this committed-local-step projection.
+    // Map to the stable private journal kind; zero rejects the run.
+    func TemporalTypedStepEventKind(t_uint64 status,t_uint64 depth) -> t_uint64
+    {
+        if @status == 4 && @depth == 0
+            return 4
+        end
+        if @depth == 0 || @depth > 128
+            return 0
+        end
+        if @status == 1
+            return 1
+        end
+        if @status == 2
+            return 5
+        end
+        if @status == 3
+            return 2
+        end
+        if @status == 4
+            return 3
+        end
+        if @status == 6
+            return 6
+        end
+        return 0
+    }
+
+    // Only the nominal scheduler has a distinct denied phase (4).
+    // Scalar and common-medium batches encode all semantic faults as 3.
+    func TemporalTypedStepPhase(t_uint64 kind,t_uint64 denialPhase) -> t_uint64
+    {
+        if @denialPhase != 3 && @denialPhase != 4
+            return 0
+        end
+        if @kind >= 1 && @kind <= 3
+            return 1
+        end
+        if @kind == 4
+            return 2
+        end
+        if @kind == 5
+            return 3
+        end
+        if @kind == 6
+            return @denialPhase
+        end
+        return 0
+    }
+
+    // The effect and pipe adapters have their own bounded status spaces.
+    // Reject unknown outcomes before interpreting any output buffer.
+    func TemporalTypedPipeOutcomeValid(t_uint64 status) -> t_uint64 => @status == 1 || @status == 2 || @status == 4
+
+    func TemporalTypedMediumOutcomeValid(t_uint64 status) -> t_uint64 => @status >= 1 && @status <= 4
+
     func TemporalTypedScheduleState(t_uint64 states,t_uint64 index) -> t_uint64 => TemporalCellAddress(@states, @index * 6)
 
     func TemporalTypedScheduleEvent(t_uint64 events,t_uint64 commit) -> t_uint64 => TemporalCellAddress(@events, @commit * 12)
@@ -159,28 +220,12 @@ module (name:"temporal_typed_scheduler",version:"0.1",author:"Ubytec")
                 else
                     call TemporalCellSet(@state, 1, TemporalCellGet(@state, 1) - 1)
                     status = TemporalTypedCommitStep(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @frameBase, @arena, @ledger, @bank, @operandBase, @operandCells, @arguments, @argumentExtent, @edges, @edgeExtent, @output)
-                    if @status == 0
+                    kind = TemporalTypedStepEventKind(@status, TemporalCellGet(@frameBase, 3))
+                    if @kind == 0
                         failed = 1
                         break
                     end
-                    if @status == 6
-                        kind = 6
-                        call TemporalCellSet(@state, 0, 4)
-                    end
-                    if @status == 2
-                        kind = 5
-                        call TemporalCellSet(@state, 0, 3)
-                    end
-                    if @status == 3
-                        kind = 2
-                    end
-                    if @status == 4
-                        kind = 3
-                        if TemporalCellGet(@frameBase, 3) == 0
-                            kind = 4
-                            call TemporalCellSet(@state, 0, 2)
-                        end
-                    end
+                    call TemporalCellSet(@state, 0, TemporalTypedStepPhase(@kind, 4))
                 end
                 if TemporalCellGet(@state, 0) != 1
                     --live

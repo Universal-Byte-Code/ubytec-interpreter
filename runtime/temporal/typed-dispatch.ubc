@@ -56,7 +56,8 @@ module (name:"temporal_typed_dispatch",version:"0.1",author:"Ubytec")
 
     // Serialized committed instruction, using exact admitted directories.
     // Return 1: instruction committed; 2: trap; 3: pending CALL (no
-    // mutation); 4: completed RETURN; 0: unsupported or failed check.
+    // mutation); 4: completed RETURN; 6: proven authority denial;
+    // 0: structural/unclassified failure. Status 2 also covers admitted quotas.
     // The publication marker and all buffers are PRIVATE trusted state
     // from admission, not guest-controlled arguments or a standalone API.
     // No temporal journal publication is performed by this component.
