@@ -5345,8 +5345,12 @@ public sealed class PortableSelfHostedTemporalTests
     {
         if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows()) return;
         var runtime = NativeRuntime.Value;
+        int recordDecodes = 0;
+        int failDecodeAt = -1;
         ulong Invoke(string entry, ReadOnlySpan<ulong> args)
         {
+            if (entry == "TemporalTypedVectorSegmentRecordRead" && ++recordDecodes == failDecodeAt)
+                return 0;
             string body = string.Join("\n", args.ToArray().Select(arg => $"mov rax, 0x{arg:X16}\npush rax")) +
                 $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[entry])}\nadd rsp, {args.Length * 8}\npush rax";
             return unchecked((ulong)Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly)));
@@ -5490,7 +5494,7 @@ public sealed class PortableSelfHostedTemporalTests
 
             // Event three depends on both the latest record and an older
             // record within the uncommitted guarded UVS0 prefix.
-            row[2] = 3; row[3] = 3; row[4] = 3; row[13] = 2; row[21] = 1;
+            row[2] = 3; row[3] = 3; row[4] = 3; row[13] = 2; row[21] = 1; row[22] = 1;
             projection = row.ToArray();
             projection[5] = 0;
             writer.AppendSecret(projection, row, new ConfidentialJournalRoute(domain, policy, sender, memory, 1));
@@ -5500,7 +5504,11 @@ public sealed class PortableSelfHostedTemporalTests
                 genesis.Digest, domain, policy, 8, master, recordsPerSegment: 4);
             var streamed = new ConfidentialMediumVectorArchive(source, third, streamedHeads,
                 streamedHeads.Create(), access, Invoke, 8, recordsPerSegment: 4);
+            recordDecodes = 0;
             var streamedPin = streamed.Extend(3, sender);
+            // The two older edge slots identify the same ordinal. Only
+            // that record is decoded once; the latest is already resident.
+            Assert.Equal(1, recordDecodes);
             Assert.Equal(1UL, streamedPin.Generation);
             Assert.Equal(3UL, streamedPin.LastOrdinal);
             using var streamedVector = streamed.Read(3);
@@ -5508,6 +5516,22 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1UL, streamedVector.Cells[0]);
             Assert.Equal(3UL, streamedVector.Cells[1]);
             Assert.Equal(range.Block.Length, streamedHeads.FindRange(streamedPin, 3)!.Block.Length);
+            // Persisted reads must still check the entire encrypted segment,
+            // even when the requested vector is the first record.
+            recordDecodes = 0;
+            using (var oldest = streamed.Read(1))
+            {
+                Assert.Equal(1UL, oldest.Cells[1]);
+                Assert.Equal(3, recordDecodes);
+            }
+            recordDecodes = 0;
+            failDecodeAt = 3;
+            Assert.Throws<InvalidDataException>(() => streamed.Read(1));
+            Assert.Equal(3, recordDecodes);
+            failDecodeAt = -1;
+            Assert.Equal(streamedPin, streamed.Checkpoint);
+            using var recovered = streamed.Read(3);
+            Assert.True(recovered.Cells.SequenceEqual(streamedVector.Cells));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

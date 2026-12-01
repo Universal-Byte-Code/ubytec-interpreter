@@ -75,7 +75,7 @@ internal static unsafe class ConfidentialVectorSegment
                 // the already-written records form the admitted prefix;
                 // use their exact count and extent, not the future header.
                 return DecodeRecords(invoke, staging.ReadOnlySpan[..checked((int)offset)],
-                    header, session, (ulong)writtenCount, index, lanes, memory);
+                    header, session, (ulong)writtenCount, index, lanes, memory, validateTail: false);
             var result = new ConfidentialVectorLanes(session, lanes, memory);
             try
             {
@@ -159,8 +159,10 @@ internal static unsafe class ConfidentialVectorSegment
 
     private static ConfidentialVectorLanes DecodeRecords(NativeMediumJournalSession.InvokeEntry invoke,
         ReadOnlySpan<byte> payload, ulong offset, Guid session, ulong count, ulong requestedIndex,
-        int lanes, ConfidentialPlaintextMemory memory)
+        int lanes, ConfidentialPlaintextMemory memory, bool validateTail = true)
     {
+        // Only the private writer may bypass the already-validated suffix.
+        // Authenticated persisted input always receives full canonical validation.
         if (count == 0 || requestedIndex >= count || offset < 22 || offset > (ulong)payload.Length)
             throw new InvalidDataException("Invalid protected record extent.");
         using var a = new ConfidentialPlaintextBuffer(checked(lanes * 16), memory);
@@ -182,7 +184,8 @@ internal static unsafe class ConfidentialVectorSegment
                 byte* prior = firstBuffer;
                 byte* candidate = secondBuffer;
                 ulong priorCount = 0;
-                for (ulong i = 0; i < count; i++)
+                ulong limit = validateTail ? count : requestedIndex + 1;
+                for (ulong i = 0; i < limit; i++)
                 {
                     ulong end = invoke("TemporalTypedVectorSegmentRecordEnd", [Address(bytes), length, offset, i, count]);
                     if (end <= offset || end > length)
@@ -204,7 +207,7 @@ internal static unsafe class ConfidentialVectorSegment
                     candidate = swap;
                     offset = end;
                 }
-                if (offset != length || found == 0)
+                if ((limit == count && offset != length) || found == 0)
                     throw new InvalidDataException("Incomplete protected segment.");
             }
             result.Seal(found);

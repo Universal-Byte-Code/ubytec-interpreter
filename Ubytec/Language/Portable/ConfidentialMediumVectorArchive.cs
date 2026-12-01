@@ -205,7 +205,16 @@ internal sealed class ConfidentialMediumVectorArchive
                 if (edge != 0)
                 {
                     Authorize(edge);
-                    parents[i] = resolve(edge);
+                    // Multiple semantic edge slots may name the same
+                    // committed ordinal. Keep every slot, but borrow its
+                    // exact same lease rather than decrypting/decoding twice.
+                    for (int j = 0; j < i; j++)
+                        if (row[NativeMediumVectorProjector.EdgeFields[j]] == edge)
+                        {
+                            parents[i] = parents[j];
+                            break;
+                        }
+                    parents[i] ??= resolve(edge);
                 }
             }
             return ConfidentialMediumVectorProjector.Project(invoke, source.JournalId,
@@ -215,9 +224,15 @@ internal sealed class ConfidentialMediumVectorArchive
         {
             // All leases must be retired even if an individual retirement fails.
             List<Exception>? failures = null;
-            foreach (var parent in parents)
+            for (int i = 0; i < parents.Length; i++)
             {
-                try { parent?.Dispose(); }
+                var parent = parents[i];
+                if (parent is null) continue;
+                bool alreadyRetired = false;
+                for (int j = 0; j < i; j++)
+                    if (ReferenceEquals(parent, parents[j])) { alreadyRetired = true; break; }
+                if (alreadyRetired) continue;
+                try { parent.Dispose(); }
                 catch (Exception ex) { (failures ??= new()).Add(ex); }
             }
             if (failures is not null) throw new AggregateException("Protected vector retirement failed.", failures);
