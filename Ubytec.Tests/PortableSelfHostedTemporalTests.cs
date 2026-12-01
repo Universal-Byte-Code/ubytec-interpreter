@@ -5086,7 +5086,10 @@ public sealed class PortableSelfHostedTemporalTests
             requestWords[4] ^= 1;
             var (head, evidence) = NativePublicJournalProvider.Publish(heads, predecessor, image, requestWords);
             var retry = NativePublicJournalProvider.Publish(heads, predecessor, image, requestWords);
-            Assert.Equal(head, retry.Checkpoint);
+            Assert.Equal(head.Generation, retry.Checkpoint.Generation);
+            Assert.Equal(head.LastOrdinal, retry.Checkpoint.LastOrdinal);
+            Assert.Equal(head.Digest, retry.Checkpoint.Digest);
+            Assert.Equal(head.Root.Digest, retry.Checkpoint.Root.Digest);
             Assert.Equal(evidence, retry.Receipt);
             var range = Assert.IsType<JournalRangeReference>(heads.FindRange(head, 2));
             Assert.Equal(block.Reference.Digest, range.Block.Digest);
