@@ -2960,6 +2960,126 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Theory]
+    [InlineData(false, 1)] // simultaneous aliases exceed the loan budget
+    [InlineData(false, 2)] // simultaneous aliases fit
+    [InlineData(true, 1)] // sequential loans reuse storage, not tokens
+    public void NativeTypedLoanBudgetMatchesManagedAndReclaimsRows(bool sequential, int capacity)
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var reference = new PortableEntityTypeEntry(integer.Primitive, integer.Modifiers, 1);
+        PortableTypedInstruction Push(ulong value) =>
+            new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: value);
+        var producer = new PortableTypedFunction([integer], 0, integer, sequential
+            ? [Push(42), new(PortableTypedOperation.Initialize, 0), new(PortableTypedOperation.Designate, 0),
+                new(PortableTypedOperation.Call, 2), new(PortableTypedOperation.Call, 2),
+                new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]
+            : [Push(42), new(PortableTypedOperation.Initialize, 0), new(PortableTypedOperation.Designate, 0),
+                new(PortableTypedOperation.Designate, 0), new(PortableTypedOperation.Call, 2),
+                new(PortableTypedOperation.Return)]);
+        var consumer = new PortableTypedFunction([], 0, integer, [Push(99), new(PortableTypedOperation.Return)]);
+        var callee = sequential
+            ? new PortableTypedFunction([reference], 1, reference,
+                [new(PortableTypedOperation.Designate, 0), new(PortableTypedOperation.Evaluate),
+                 new(PortableTypedOperation.Return)])
+            : new PortableTypedFunction([reference, reference], 2, integer,
+                [new(PortableTypedOperation.Designate, 0), new(PortableTypedOperation.Evaluate),
+                 new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]);
+        PortableTypedFunction[] functions = [producer, consumer, callee];
+        PortableTypedPipeGrant[] edges = [new(0, 1)];
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(-1, functions,
+            Topology: new PortableTypedProcessTopology([new("Producer", 0), new("Consumer", 1)], edges)));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            int loanCells = 4 + 7 * capacity;
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(128),
+                directory = Alloc(27), topology = Alloc(8), relations = Alloc(6), sites = Alloc(64),
+                work = Alloc(16), flow = Alloc(4096), origins = Alloc(4096), effects = Alloc(64),
+                digest = Alloc(4), scratch = Alloc(352), receipt = Alloc(1), states = Alloc(18),
+                frames = Alloc(26), arenas = Alloc(44), loans = Alloc(2 * loanCells), operands = Alloc(2056),
+                arguments = Alloc(320), queue = Alloc(19), output = Alloc(6), events = Alloc(17 * 32);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedAdmitBatch", Address(input), bytes.Length.ToString(), Address(digest),
+                Address(scratch), "352", Address(types), "128", Address(directory), "27", Address(topology), "8",
+                Address(relations), "6", Address(trusted), binding.Length.ToString(), Address(sites), "64",
+                Address(work), "16", Address(flow), "4096", Address(origins), "4096", Address(effects), "64", Address(receipt)));
+            long count = Invoke("TemporalTypedScheduleBatch", Address(receipt), Address(input), bytes.Length.ToString(),
+                Address(types), Address(directory), Address(sites), Address(topology), Address(relations), "6", Address(effects),
+                "20", "2", "3", capacity.ToString(), Address(states), "18", Address(frames), "26", Address(arenas), "44",
+                Address(loans), (2 * loanCells).ToString(), Address(operands), "2056", Address(arguments), "320",
+                Address(queue), "19", "2", Address(output), "6", Address(events), (17 * 32).ToString());
+            bool exhausted = !sequential && capacity == 1;
+            Assert.Equal(exhausted ? 9L : sequential ? 17L : 14L, count);
+            long Event(int index, int field) => Marshal.ReadInt64(events, (index * 17 + field) * 8);
+            int[] OfKind(long kind) => Enumerable.Range(0, checked((int)count))
+                .Where(i => Event(i, 5) == kind && Event(i, 1) == 1).ToArray();
+            Assert.Equal(exhausted ? 3L : 2L, Marshal.ReadInt64(states));
+            Assert.Equal(2L, Marshal.ReadInt64(states, 9 * 8));
+            Assert.Equal(99L, Marshal.ReadInt64(states, 14 * 8));
+            Assert.Equal(exhausted ? 1L : sequential ? 3L : 2L, Marshal.ReadInt64(frames, 4 * 8));
+            Assert.Equal(exhausted ? 1L : 3L, Marshal.ReadInt64(arenas, 3 * 8));
+            // Successful sequential calls each issued a new loan token,
+            // despite reusing the only physical row.
+            Assert.Equal(exhausted ? 0L : 2L, Marshal.ReadInt64(loans, 3 * 8));
+            for (int context = 0; context < 2; context++)
+            {
+                Assert.Equal(0L, Marshal.ReadInt64(frames, (context * 13 + 3) * 8));
+                for (int row = 0; row < 3; row++)
+                    Assert.Equal(0L, Marshal.ReadInt64(arenas, (context * 22 + 4 + row * 6) * 8));
+                for (int row = 0; row < capacity; row++)
+                    Assert.Equal(0L, Marshal.ReadInt64(loans, (context * loanCells + 4 + row * 7) * 8));
+            }
+            if (exhausted)
+            {
+                int trap = Assert.Single(OfKind(5));
+                Assert.Equal(4L, Event(trap, 8));
+                Assert.Equal(15L, Event(trap, 9));
+                Assert.Empty(OfKind(2));
+            }
+            else
+            {
+                Assert.Empty(OfKind(5));
+                Assert.Equal(sequential ? 2 : 1, OfKind(2).Length);
+                Assert.Equal(sequential ? 2 : 1, OfKind(3).Length);
+                Assert.Equal(42L, Marshal.ReadInt64(states, 5 * 8));
+            }
+            foreach (bool parallel in new[] { false, true })
+            {
+                var managed = PortableTypedTemporal.Run(functions, [0, 1], fuel: 20, maxDepth: 2,
+                    maxStack: 64, pipes: edges, parallel: parallel, maxIndividuals: 3, maxLoans: capacity);
+                using var snapshot = managed.Snapshot;
+                if (exhausted) Assert.IsType<InvalidDataException>(managed.Results[0].Fault);
+                else
+                {
+                    Assert.Null(managed.Results[0].Fault);
+                    Assert.Equal(42L, managed.Results[0].Value!.Value.Bits);
+                }
+                Assert.Null(managed.Results[1].Fault);
+                Assert.Equal(99L, managed.Results[1].Value!.Value.Bits);
+                Assert.Equal(exhausted ? 1 : sequential ? 3 : 2,
+                    managed.Results[0].Activations.Count(x => x.Kind == PortableLifecycleKind.Enter));
+                for (int context = 0; context < 2; context++)
+                    Assert.Equal((long)managed.Results[context].RemainingFuel,
+                        Marshal.ReadInt64(states, (context * 9 + 1) * 8));
+            }
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     [Fact]
     public void NativeTypedStaticMediumSeparatesResolutionIdentityAndRights()
     {
