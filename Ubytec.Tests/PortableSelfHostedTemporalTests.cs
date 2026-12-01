@@ -5420,6 +5420,63 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(JournalStorageKind.Confidential, range.Block.Kind);
             using var groupedVector = grouped.Read(2);
             Assert.True(groupedVector.Cells.SequenceEqual(vector.Cells));
+            // A partial encrypted group has the same public extent as any
+            // other group admitted under the same fixed capacity policy.
+            Guid splitId = Guid.NewGuid();
+            string splitPath = Path.Combine(directory, "split");
+            JournalHeadCheckpoint splitGenesis, splitFirst, splitLast;
+            using (var splitHeads = ConfidentialMediumVectorArchive.OpenBound(
+                splitPath, blocks, source, splitId, genesis.Digest,
+                domain, policy, 8, master, recordsPerSegment: 4))
+            {
+                splitGenesis = splitHeads.Create();
+                var split = new ConfidentialMediumVectorArchive(source, first, splitHeads,
+                    splitGenesis, access, Invoke, 8, recordsPerSegment: 4);
+                splitFirst = split.Extend(1, sender);
+            }
+            using (var splitHeads = ConfidentialMediumVectorArchive.OpenBound(
+                splitPath, blocks, source, splitId, genesis.Digest,
+                domain, policy, 8, master, recordsPerSegment: 4))
+            {
+                Assert.Equal(splitFirst, splitHeads.ReadNext(splitGenesis));
+                var split = new ConfidentialMediumVectorArchive(source, last, splitHeads,
+                    splitFirst, access, Invoke, 8, recordsPerSegment: 4);
+                splitLast = split.Extend(2, sender);
+                Assert.Equal(2UL, splitLast.Generation);
+                Assert.Equal(2UL, splitLast.LastOrdinal);
+                Assert.Equal(range.Block.Length, splitHeads.FindRange(splitLast, 1)!.Block.Length);
+                Assert.Equal(range.Block.Length, splitHeads.FindRange(splitLast, 2)!.Block.Length);
+                using var restored = split.Read(2);
+                Assert.True(restored.Cells.SequenceEqual(vector.Cells));
+                Assert.Equal(splitFirst, splitHeads.ReadNext(splitGenesis));
+                Assert.Null(splitHeads.ReadNext(splitLast));
+                var stale = new ConfidentialMediumVectorArchive(source, last, splitHeads,
+                    splitFirst, access, Invoke, 8, recordsPerSegment: 4);
+                Assert.Throws<InvalidOperationException>(() => stale.Extend(2, sender));
+            }
+            foreach (int wrongGrouping in new[] { 1, 2 })
+            {
+                using var wrong = ConfidentialMediumVectorArchive.OpenBound(
+                    splitPath, blocks, source, splitId, genesis.Digest,
+                    domain, policy, 8, master, recordsPerSegment: wrongGrouping);
+                Assert.Throws<System.Security.Cryptography.CryptographicException>(() =>
+                    wrong.OpenCheckpoint(splitLast.Generation, splitLast.Digest));
+            }
+
+            // Singleton mode must retain the full original UVC1 capacity;
+            // it does not reserve the extra UVS0 segment framing.
+            int maxSingleton = (PortableConfidentialEnvelope.MaxPayloadBytes - 31 -
+                ConfidentialJournalProtection.LengthBytes) / 20;
+            _ = ConfidentialVectorBlock.BlockBytes(maxSingleton);
+            Assert.Throws<ArgumentOutOfRangeException>(() =>
+                ConfidentialVectorSegment.BlockBytes(maxSingleton, 1));
+            using var largeHeads = ConfidentialMediumVectorArchive.OpenBound(
+                Path.Combine(directory, "large-singleton"), blocks, source, Guid.NewGuid(),
+                genesis.Digest, domain, policy, maxSingleton, master);
+            var large = new ConfidentialMediumVectorArchive(source, last, largeHeads,
+                largeHeads.Create(), access, Invoke, maxSingleton);
+            Assert.Equal(0UL, large.Checkpoint.LastOrdinal);
+
             var denied = access with { AuthorizeOrdinal = ordinal => ordinal == 2 };
             var restricted = new ConfidentialMediumVectorArchive(source, last, groupedHeads,
                 groupedPin, denied, Invoke, 8, recordsPerSegment: 4);

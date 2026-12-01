@@ -30,7 +30,9 @@ internal sealed class ConfidentialMediumVectorArchive
         if (source.RowWidth != Width || archiveId == Guid.Empty || archiveId == source.JournalId ||
             domain == Guid.Empty || masterKey.Length != 32)
             throw new ArgumentException("Invalid confidential archive identity.");
-        _ = ConfidentialVectorSegment.BlockBytes(publicCapacity, recordsPerSegment);
+        _ = recordsPerSegment == 1
+            ? ConfidentialVectorBlock.BlockBytes(publicCapacity)
+            : ConfidentialVectorSegment.BlockBytes(publicCapacity, recordsPerSegment);
         var genesis = source.OpenCheckpoint(0, genesisDigest);
         Span<byte> binding = stackalloc byte[116];
         source.JournalId.TryWriteBytes(binding[..16]);
@@ -76,7 +78,9 @@ internal sealed class ConfidentialMediumVectorArchive
             source.JournalId == archive.JournalId || access.Domain == Guid.Empty ||
             access.Memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
             throw new ArgumentException("Invalid protected archive binding.");
-        _ = ConfidentialVectorSegment.BlockBytes(publicCapacity, recordsPerSegment);
+        _ = recordsPerSegment == 1
+            ? ConfidentialVectorBlock.BlockBytes(publicCapacity)
+            : ConfidentialVectorSegment.BlockBytes(publicCapacity, recordsPerSegment);
         segmentRecords = recordsPerSegment;
         this.source = source; this.archive = archive; this.access = access;
         this.invoke = invoke; capacity = publicCapacity;
