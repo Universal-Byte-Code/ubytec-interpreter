@@ -5129,8 +5129,10 @@ public sealed class PortableSelfHostedTemporalTests
         }
     }
 
-    [Fact]
-    public void NativePagedReplayCannotPublishOrResumeAfterDivergence()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NativePagedReplayCannotPublishOrResumeAfterDivergence(bool confidential)
     {
         var runtime = NativeRuntime.Value;
         var buffers = new List<nint>();
@@ -5145,7 +5147,7 @@ public sealed class PortableSelfHostedTemporalTests
                     $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
                 return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
             }
-            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInitReplay", Address(control), "20"));
+            Assert.Equal(1L, Invoke(confidential ? "TemporalTypedMediumPagedInitConfidentialReplay" : "TemporalTypedMediumPagedInitReplay", Address(control), "20"));
             void Pending(long ordinal)
             {
                 Marshal.WriteInt64(control, 0, 5);

@@ -326,6 +326,17 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return 1
     }
 
+    // Confidential replay is separate from public replay and all
+    // publication modes; its expected bytes require trusted private custody.
+    func TemporalTypedMediumPagedInitConfidentialReplay(t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedMediumPagedInit(@control, @extent)
+            return 0
+        end
+        call TemporalCellSet(@control, 19, 3)
+        return 1
+    }
+
     func TemporalTypedScheduleMediumPaged(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 window,t_uint64 windowExtent,t_uint64 control,t_uint64 controlExtent) -> t_uint64
     {
         if @control == 0 || @controlExtent != 20 || TemporalCellGet(@control, 16) != 1
@@ -419,7 +430,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // buffers on divergence; there are no external effects in this profile.
     func TemporalTypedMediumPagedReplayMatch(t_uint64 control,t_uint64 extent,t_uint64 expected,t_uint64 expectedExtent,t_uint64 lastOrdinal) -> t_uint64
     {
-        if @control == 0 || @extent != 20 || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 19) != 2 || TemporalCellGet(@control, 0) != 5 || @expected == 0 || @lastOrdinal != TemporalCellGet(@control, 1)
+        if @control == 0 || @extent != 20 || TemporalCellGet(@control, 16) != 1 || (TemporalCellGet(@control, 19) != 2 && TemporalCellGet(@control, 19) != 3) || TemporalCellGet(@control, 0) != 5 || @expected == 0 || @lastOrdinal != TemporalCellGet(@control, 1)
             return 0
         end
         t_uint64 count = TemporalCellGet(@control, 18)
@@ -428,9 +439,17 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             return 0
         end
         t_uint64 i = 0
+        t_uint64 different = 0
+        // Do not stop at the first differing private cell. This is not
+        // a claim of hardware constant-time behaviour.
         while @i < @expectedExtent
             if TemporalCellGet(@window, @i) != TemporalCellGet(@expected, @i)
-                // No subsequent turn can run. Invalidate admission and
+                different = 1
+            end
+            ++i
+        end
+        if @different != 0
+            // No subsequent turn can run. Invalidate admission and
                 // run identities as well as the continuation. This is
                 // terminal discard, not rollback of the tentative effect.
                 t_uint64 run = TemporalCellGet(@control, 5)
@@ -445,8 +464,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 call TemporalCellSet(@control, 18, 0)
                 call TemporalCellSet(@control, 0, 3)
                 return 3
-            end
-            ++i
         end
         call TemporalCellSet(@control, 17, 0)
         call TemporalCellSet(@control, 18, 0)

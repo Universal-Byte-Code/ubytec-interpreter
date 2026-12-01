@@ -1031,6 +1031,64 @@ public class PortableConfidentialProtectionTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void ConfidentialMediumReplayRequiresOrdinalAndDualAuthorityWithoutLeakingDependencyPayload(bool mapped)
+    {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;
+        string directory = Directory.CreateTempSubdirectory("ubytec-secret-replay-").FullName;
+        try
+        {
+            var storage = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            var blocks = new FileJournalBlockStore(Path.Combine(directory, "blocks"), storage);
+            using var heads = new FileJournalHeadStore(Path.Combine(directory, "heads"), blocks,
+                Guid.NewGuid(), 39, RandomNumberGenerator.GetBytes(32));
+            using var writer = new MixedJournalWriter(heads, heads.Create(), directory, storage, 59);
+            using var bridge = new MixedMediumJournalBridge(writer);
+            var policy = Context();
+            var route = new ConfidentialJournalRoute(Guid.NewGuid(), policy, new TestSender(),
+                ConfidentialPlaintextMemory.Guarded, 2);
+            ulong[] Row(ulong ordinal)
+            {
+                var row = new ulong[39]; row[3] = ordinal; row[4] = ordinal; row[38] = 123456789;
+                return row;
+            }
+            bridge.PublishPublic(Row(1), 1); bridge.ConfirmAcknowledged(1);
+            var pin = bridge.PublishSecret(Row(2), 2, route); bridge.ConfirmAcknowledged(2);
+            bool allowOrdinal = false, allowBoth = false;
+            var device = new TestReceiver(); var authority = new TestReceiver();
+            var grant = new ConfidentialMediumReplayAuthority(route.Domain, policy, device, authority,
+                ordinal => allowOrdinal && ordinal == 2,
+                (request, _) => allowBoth || request.Role == ConfidentialRecipientRole.Device,
+                ConfidentialPlaintextMemory.Guarded);
+            var replay = new ConfidentialMediumJournalReplay(heads, pin, grant);
+            Assert.True(replay.Match(1, false, (expected, last) => last == 1 && expected.SequenceEqual(Row(1))));
+            Assert.Throws<UnauthorizedAccessException>(() => replay.Match(1, true, (_, _) => true));
+            Assert.Empty(device.Requests); Assert.Empty(authority.Requests);
+            Assert.Equal(1UL, replay.Matched);
+            allowOrdinal = true;
+            Assert.ThrowsAny<CryptographicException>(() => replay.Match(1, true, (_, _) => true));
+            Assert.Empty(device.Requests); Assert.Empty(authority.Requests);
+            allowBoth = true;
+            Assert.True(replay.Match(1, true, (expected, last) => last == 2 && expected.SequenceEqual(Row(2))));
+            Assert.Single(device.Requests); Assert.Single(authority.Requests);
+            allowOrdinal = false;
+            var range = Assert.IsType<JournalRangeReference>(heads.FindRange(pin, 2));
+            var descriptor = ConfidentialJournalRange.Decode(heads.ReadBlock(range.Block), heads.JournalId, 39, 2, 1);
+            File.Delete(Path.Combine(directory, "blocks", descriptor.Ciphertext.Digest + ".block"));
+            ulong[] causal = new ulong[39];
+            Assert.True(replay.TryReadDependency(2, causal));
+            Assert.All(Enumerable.Range(0, 39), i => Assert.Equal(i is 3 or 4 ? 2UL : 0UL, causal[i]));
+            Assert.Single(device.Requests); Assert.Single(authority.Requests);
+            Assert.True(replay.Complete(2));
+            var wrongRoute = new ConfidentialMediumJournalReplay(heads, pin, grant);
+            Assert.False(wrongRoute.Match(1, true, (_, _) => true));
+            Assert.True(wrongRoute.Diverged);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void PublicMediumReplayPinsHistoryAndStopsAtFirstMismatch(bool mapped)
     {
         string directory = Directory.CreateTempSubdirectory("ubytec-replay-").FullName;
