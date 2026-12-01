@@ -2230,6 +2230,76 @@ public sealed class PortableSelfHostedTemporalTests
         finally { Marshal.FreeHGlobal(output); Marshal.FreeHGlobal(queue); Marshal.FreeHGlobal(relations); }
     }
 
+    [Fact]
+    public void NativeTypedBatchPreflightProjectsCanonicalProcessRelationsWithoutOwnedAdmission()
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var sender = new PortableTypedFunction([], 0, integer,
+            [new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 73),
+             new(PortableTypedOperation.Send, 1), new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 0),
+             new(PortableTypedOperation.Return)]);
+        var receiver = new PortableTypedFunction([], 0, integer,
+            [new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)]);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(-1, [sender, receiver],
+            Topology: new PortableTypedProcessTopology([new("Producer", 0), new("Consumer", 1)], [new(0, 1)])));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int size) { nint p = Marshal.AllocHGlobal(size); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(128 * 8),
+                functions = Alloc(20 * 8), topology = Alloc(9 * 8), relations = Alloc(4 * 8);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            long Invoke(string name, params string[] operands)
+            {
+                string body = string.Join("\n", operands.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {operands.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Read(int length, int relationExtent = 3) => Invoke("TemporalTypedReadBatch", Address(input), length.ToString(),
+                Address(types), "128", Address(functions), "19", Address(topology), "8",
+                Address(relations), relationExtent.ToString(), Address(trusted), binding.Length.ToString());
+            Marshal.WriteInt64(functions, 19 * 8, 123456);
+            Marshal.WriteInt64(topology, 8 * 8, 123456);
+            Marshal.WriteInt64(relations, 3 * 8, 123456);
+            Assert.Equal(1L, Read(bytes.Length));
+            Assert.Equal(2L, Marshal.ReadInt64(topology));
+            Assert.Equal(1L, Marshal.ReadInt64(topology, 8));
+            Assert.Equal(0L, Marshal.ReadInt64(topology, 4 * 8));
+            Assert.Equal(1L, Marshal.ReadInt64(topology, 7 * 8));
+            Assert.Equal(1L, Marshal.ReadInt64(relations));
+            Assert.Equal(2L, Marshal.ReadInt64(relations, 8));
+            Assert.Equal((long)(byte)Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64, Marshal.ReadInt64(relations, 16));
+            int trailer = checked((int)Marshal.ReadInt64(functions, 18 * 8));
+            int edge = trailer + 12 + 4 + "Producer".Length + 4 + 4 + "Consumer".Length + 4 + 8;
+            Assert.Equal(0L, Invoke("TemporalTypedReadPrefix", Address(input), bytes.Length.ToString(), Address(types), "128"));
+            Assert.Equal(0L, Read(bytes.Length - 1));
+            Assert.Equal(0L, Read(bytes.Length, 2));
+            void RejectMutation(int offset, byte value)
+            {
+                Marshal.WriteByte(input, offset, value);
+                Assert.Equal(0L, Read(bytes.Length));
+                Assert.Equal(0L, Marshal.ReadInt64(topology));
+                Marshal.WriteByte(input, offset, bytes[offset]);
+            }
+            RejectMutation(4, 0); // entry must be NoEntry
+            RejectMutation(trailer, 1); // imports
+            RejectMutation(trailer + 16, (byte)'!'); // invalid process name
+            RejectMutation(edge + 4, 0); // self relation
+            RejectMutation(edge + 9, 1); // common-medium binder unsupported
+            RejectMutation(bytes.Length - 1, (byte)(bytes[^1] ^ 1));
+            Assert.Equal(1L, Read(bytes.Length));
+            Assert.Equal(123456L, Marshal.ReadInt64(functions, 19 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(topology, 8 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(relations, 3 * 8));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

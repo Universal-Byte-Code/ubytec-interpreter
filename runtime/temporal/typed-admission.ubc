@@ -115,23 +115,41 @@ module (name:"temporal_typed_admission",version:"0.1",author:"Ubytec")
     // scratch may be dirty on failure; never consume it unless return == 1.
     func TemporalTypedReadPrefix(t_uint64 bytes,t_uint64 length,t_uint64 directory,t_uint64 extent) -> t_uint64
     {
+        return TemporalTypedReadPrefixCore(@bytes, @length, @directory, @extent, 0)
+    }
+
+    // Batch framing is explicitly separate from owned scalar admission.
+    // v20 has no authority digest and its entry must be NoEntry.
+    func TemporalTypedReadPrefixCore(t_uint64 bytes,t_uint64 length,t_uint64 directory,t_uint64 extent,t_uint64 batch) -> t_uint64
+    {
         local
         {
             t_uint64 wireVersion 0 t_uint64 entryIndex 0 t_uint64 functionCount 0 t_uint64 typeCount 0
-            t_uint64 cursor 48 t_uint64 i 0 t_uint64 size 0 t_uint64 depthCode 0
+            t_uint64 cursor 48 t_uint64 i 0 t_uint64 size 0 t_uint64 depthCode 0 t_uint64 header 36
             t_uint64 previousOffset 0 t_uint64 previousSize 0 t_uint64 row 0
         }
-        if @length < 48 || @length > 16_777_216 || @extent < 5
+        if @length < 16 || @length > 16_777_216 || @extent < 5
             return 0
         end
         wireVersion = TemporalReadU32(@bytes, 0)
-        if @wireVersion < 21 || @wireVersion > 23
+        if @batch == 1
+            if @wireVersion != 20
+                return 0
+            end
+            header = 4
+            cursor = 16
+        else
+            if @batch != 0 || @length < 48 || @wireVersion < 21 || @wireVersion > 23
+                return 0
+            end
+        end
+        entryIndex = TemporalReadU32(@bytes, @header)
+        functionCount = TemporalReadU32(@bytes, @header + 4)
+        typeCount = TemporalReadU32(@bytes, @header + 8)
+        if @functionCount == 0 || @functionCount > 4096 || @typeCount == 0 || @typeCount > 8192
             return 0
         end
-        entryIndex = TemporalReadU32(@bytes, 36)
-        functionCount = TemporalReadU32(@bytes, 40)
-        typeCount = TemporalReadU32(@bytes, 44)
-        if @functionCount == 0 || @functionCount > 4096 || @entryIndex >= @functionCount || @typeCount == 0 || @typeCount > 8192
+        if (@batch == 1 && @entryIndex != 4294967295) || (@batch == 0 && @entryIndex >= @functionCount)
             return 0
         end
         if 5 + @typeCount * 4 > @extent

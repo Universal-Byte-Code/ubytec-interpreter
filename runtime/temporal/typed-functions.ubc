@@ -25,10 +25,14 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
         if @length - @cursor < 3
             return 65535
         end
+        extensionCode = TemporalAuthorityReadByte(@bytes, @cursor + 2)
+        // v20 batch preflight only: linked typed-temporal FF F1 00..02.
+        if @wireVersion == 20 && TemporalAuthorityReadByte(@bytes, @cursor + 1) == 241 && @extensionCode <= 2
+            return 512 + @extensionCode
+        end
         if TemporalAuthorityReadByte(@bytes, @cursor + 1) != 240
             return 65535
         end
-        extensionCode = TemporalAuthorityReadByte(@bytes, @cursor + 2)
         if @extensionCode <= 7
             return 256 + @extensionCode
         end
@@ -66,6 +70,16 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
         ++cursor
         if @op >= 256
             cursor = @cursor + 2
+        end
+        if @op >= 512 && @op <= 514
+            if @length - @cursor < 5 || !TemporalTypedIndex(@bytes, @length, @cursor, 128)
+                return 0
+            end
+            primitive = TemporalAuthorityReadByte(@bytes, @cursor + 4)
+            if @primitive == 0 || @primitive > 11
+                return 0
+            end
+            return @cursor + 5
         end
         if @op == 17
             if @length - @cursor < 12 || !TemporalTypedIndex(@bytes, @length, @cursor, TemporalCellGet(@directory, 3))
