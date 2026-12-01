@@ -223,7 +223,96 @@ module (name:"temporal_typed_topology",version:"0.1",author:"Ubytec")
     // Every instruction in each transitively reachable function is
     // checked, even if its local control-flow path cannot execute.
     // Process authority stays with the root context across CALL.
+    // Exact typed domain or slot membership; resolution is not access.
+    func TemporalTypedBatchMediumMember(t_uint64 table,t_uint64 context,t_uint64 slot,t_uint64 primitive,t_uint64 lo,t_uint64 hi,t_uint64 anySlot) -> t_uint64
+    {
+        t_uint64 i = 0
+        t_uint64 grant = 0
+        while @i < TemporalCellGet(@table, 4)
+            grant = TemporalTypedMediumGrant(@table, @i)
+            if TemporalCellGet(@grant, 0) == @context && (@anySlot != 0 || TemporalCellGet(@grant, 1) == @slot) && TemporalCellGet(@grant, 4) == @lo && TemporalCellGet(@grant, 5) == @hi
+                if TemporalCellGet(TemporalTypedMediumLocation(@table, TemporalCellGet(@grant, 2)), 2) == @primitive
+                    return 1
+                end
+            end
+            ++i
+        end
+        return 0
+    }
+
+    // Private paired preflight projections. Actual retirement rights
+    // and remaining creation quotas are checked at commit.
+    func TemporalTypedBatchMediumSite(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 offset,t_uint64 op,t_uint64 context,t_uint64 table,t_uint64 dynamic,t_uint64 pipes) -> t_uint64
+    {
+        local
+        {
+            t_uint64 slot 0 t_uint64 index 0 t_uint64 row 0 t_uint64 descriptor 0
+            t_uint64 primitive 0 t_uint64 lo 0 t_uint64 hi 0 t_uint64 required 0
+        }
+        if @offset >= @length || @length - @offset < 7
+            return 0
+        end
+        if @op >= 515 && @op <= 518
+            slot = TemporalReadU32(@bytes, @offset + 3)
+            required = TemporalTypedMediumRequired(@op - 514)
+            return TemporalTypedMediumResolve(@table, @context, @slot, 10, @required) != 0
+        end
+        if @op < 519 || @op > 523
+            return 0
+        end
+        index = @offset + 3
+        if @op <= 521
+            if @length - @offset < 11
+                return 0
+            end
+            slot = TemporalReadU32(@bytes, @index)
+            index = @index + 4
+        end
+        index = TemporalReadU32(@bytes, @index)
+        if @index >= TemporalCellGet(@types, 3)
+            return 0
+        end
+        row = TemporalTypedTypeRow(@types, @index)
+        descriptor = TemporalCellGet(@row, 0)
+        primitive = TemporalCellGet(@row, 2)
+        if TemporalCellGet(@row, 3) != 1 || TemporalCellGet(@row, 1) != 23 || !TemporalTypedFlowPredicate(@primitive) || @descriptor > @length || @length - @descriptor < 23
+            return 0
+        end
+        if TemporalAuthorityReadByte(@bytes, @descriptor) != 2 || TemporalReadU32(@bytes, @descriptor + 19) != 0
+            return 0
+        end
+        lo = TemporalTypedWireU64(@bytes, @descriptor + 1)
+        hi = TemporalTypedWireU64(@bytes, @descriptor + 9)
+        if @lo == 0 && @hi == 0
+            return 0
+        end
+        if @op == 519
+            return TemporalTypedBatchMediumMember(@table, @context, @slot, @primitive, @lo, @hi, 0)
+        end
+        if @op == 520 || @op == 521
+            if @pipes == 0 || @slot >= TemporalCellGet(@table, 1)
+                return 0
+            end
+            if @op == 520
+                return TemporalTypedDesignationPipeFind(@pipes, @context, @slot + 1, @primitive, @lo, @hi, 1) != 0
+            end
+            return TemporalTypedDesignationPipeFind(@pipes, @slot + 1, @context, @primitive, @lo, @hi, 0) != 0
+        end
+        if TemporalTypedDynamicFindAuthority(@dynamic, @context, @lo, @hi, @primitive, 1) != 0
+            return 1
+        end
+        if @op == 522
+            return TemporalTypedDynamicFindAuthority(@dynamic, @context, @lo, @hi, @primitive, 0) != 0 || TemporalTypedBatchMediumMember(@table, @context, 0, @primitive, @lo, @hi, 1)
+        end
+        return 0
+    }
+
     func TemporalTypedVerifyBatchRelations(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 work,t_uint64 extent) -> t_uint64
+    {
+        return TemporalTypedVerifyBatchRelationsCore(@bytes, @length, @types, @functions, @sites, @topology, @relations, @work, @extent, 0, 0, 0)
+    }
+
+    func TemporalTypedVerifyBatchRelationsCore(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 work,t_uint64 extent,t_uint64 table,t_uint64 dynamic,t_uint64 pipes) -> t_uint64
     {
         local
         {
@@ -290,6 +379,12 @@ module (name:"temporal_typed_topology",version:"0.1",author:"Ubytec")
                             ++tail
                         end
                     end
+                    if @op >= 515 && @op <= 523
+                        if @table == 0 || @budget == 0 || !TemporalTypedBatchMediumSite(@bytes, @length, @types, @offset, @op, @context, @table, @dynamic, @pipes)
+                            return 0
+                        end
+                        --budget
+                    end
                     if @op >= 512 && @op <= 514
                         if @length - @offset < 8
                             return 0
@@ -315,6 +410,20 @@ module (name:"temporal_typed_topology",version:"0.1",author:"Ubytec")
             ++context
         end
         return 1
+    }
+
+    // Only fresh paired medium projections; no execution receipt.
+    func TemporalTypedVerifyMediumRelations(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 work,t_uint64 extent,t_uint64 table,t_uint64 dynamic,t_uint64 pipes) -> t_uint64
+    {
+        if @table == 0 || @dynamic == 0 || TemporalCellGet(@table, 0) != 1 || TemporalCellGet(@table, 1) != TemporalCellGet(@topology, 0) || TemporalCellGet(@dynamic, 0) != 1 || TemporalCellGet(@dynamic, 1) != @table || TemporalCellGet(@dynamic, 3) != 0 || TemporalCellGet(@dynamic, 6) != 0 || TemporalCellGet(@dynamic, 7) != 0
+            return 0
+        end
+        if @pipes != 0
+            if TemporalCellGet(@pipes, 0) != 1 || TemporalCellGet(@pipes, 1) != @table || TemporalCellGet(@pipes, 2) != @dynamic || TemporalCellGet(@pipes, 5) != 0
+                return 0
+            end
+        end
+        return TemporalTypedVerifyBatchRelationsCore(@bytes, @length, @types, @functions, @sites, @topology, @relations, @work, @extent, @table, @dynamic, @pipes)
     }
 
     // Rebuild every structural projection before checking call-graph

@@ -3345,7 +3345,8 @@ public sealed class PortableSelfHostedTemporalTests
                 functions = Alloc(19), topology = Alloc(8), header = Alloc(6), names = Alloc(2304),
                 locations = Alloc(3), grants = Alloc(12), authorities = Alloc(7), relations = Alloc(3),
                 designations = Alloc(8), table = Alloc(23), dynamicTable = Alloc(28), queue = Alloc(21),
-                sites = Alloc(21), pool = Alloc(5 + 3 + 32 * 9), scratch = Alloc(128), flow = Alloc(1032);
+                sites = Alloc(21), pool = Alloc(5 + 3 + 32 * 9), scratch = Alloc(128), flow = Alloc(1032),
+                authorityWork = Alloc(5);
             Marshal.Copy(bytes, 0, input, bytes.Length);
             Marshal.Copy(binding, 0, trusted, binding.Length);
             long Invoke(string name, params string[] args)
@@ -3372,12 +3373,29 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Verify());
             int Site(int fn, int pc) => checked((int)Marshal.ReadInt64(sites,
                 checked((int)((4 + Marshal.ReadInt64(sites, (2 + fn) * 8) + pc) * 8))));
+            long Authority() => Invoke("TemporalTypedVerifyMediumRelations", Address(input), bytes.Length.ToString(),
+                Address(types), Address(functions), Address(sites), Address(topology), Address(relations),
+                Address(authorityWork), "4", Address(table), Address(dynamicTable), Address(queue));
+            Marshal.WriteInt64(authorityWork, 4 * 8, 123456);
+            Assert.Equal(1L, Authority());
             int send = Site(0, 8), receive = Site(1, 0), create = Site(0, 10), cas = Site(0, 5);
+            // The same function is not authorized under another root.
+            Marshal.WriteInt64(topology, 7 * 8, 0);
+            Assert.Equal(0L, Authority());
+            Marshal.WriteInt64(topology, 7 * 8, 1);
+            Assert.Equal(1L, Authority());
+            Marshal.WriteInt32(input, cas + 3, 8);
+            Assert.Equal(1L, Verify()); // valid type, unauthorized slot
+            Assert.Equal(0L, Authority());
+            Marshal.WriteInt32(input, cas + 3, 7);
+            Assert.Equal(1L, Verify());
+            Assert.Equal(1L, Authority());
             int original = Marshal.ReadInt32(input, send + 7);
             int peerType = Marshal.ReadInt32(input, receive + 7);
             Assert.NotEqual(original, peerType);
             Marshal.WriteInt32(input, send + 7, peerType);
             Assert.Equal(0L, Verify()); // same-depth binder mismatch
+            Assert.Equal(0L, Authority());
             Marshal.WriteInt32(input, send + 7, original);
             Marshal.WriteInt32(input, create + 3, 0);
             Assert.Equal(0L, Read()); // creation expects a common designation descriptor
@@ -3386,6 +3404,8 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Verify());
             Marshal.WriteByte(input, cas + 2, 6);
             Assert.Equal(1L, Verify());
+            Assert.Equal(1L, Authority());
+            Assert.Equal(123456L, Marshal.ReadInt64(authorityWork, 4 * 8));
             Assert.Equal(0L, Invoke("TemporalTypedVerifyFlow", Address(input), bytes.Length.ToString(), Address(types),
                 Address(functions), Address(sites), Address(flow), "1031"));
             Assert.Equal(0L, Invoke("TemporalTypedReadBatchRoots", Address(input), bytes.Length.ToString(),
