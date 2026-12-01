@@ -5072,6 +5072,116 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint address in buffers) Marshal.FreeHGlobal(address); }
     }
 
+    [Fact]
+    public void NativeJournalDirectoryDescendsLevelsAndRotatesWithoutResidentPointers()
+    {
+        const int width = 39, chunkExtent = 64, pageExtent = 9, nodeExtent = 13;
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint address = Marshal.AllocHGlobal(cells * 8); buffers.Add(address); return address; }
+        try
+        {
+            nint chunk = Alloc(chunkExtent), row = Alloc(width), restored = Alloc(width),
+                p1 = Alloc(pageExtent), p2 = Alloc(pageExtent), p3 = Alloc(pageExtent),
+                left = Alloc(nodeExtent), right = Alloc(nodeExtent), root = Alloc(nodeExtent),
+                moved = Alloc(nodeExtent), childRef = Alloc(4), descriptor = Alloc(3);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long[] Snapshot(nint address, int cells)
+            {
+                var values = new long[cells];
+                Marshal.Copy(address, values, 0, cells);
+                return values;
+            }
+            void BuildPage(nint page, ulong first)
+            {
+                Assert.Equal(1L, Invoke("TemporalTypedJournalSegmentInit", Address(chunk),
+                    chunkExtent.ToString(), width.ToString(), first.ToString()));
+                var values = new long[width];
+                values[4] = unchecked((long)first);
+                values[38] = 123;
+                Marshal.Copy(values, 0, row, width);
+                Assert.Equal(1L, Invoke("TemporalTypedJournalSegmentAppend", Address(chunk),
+                    chunkExtent.ToString(), Address(row), width.ToString()));
+                Assert.Equal(1L, Invoke("TemporalTypedJournalSegmentSeal", Address(chunk), chunkExtent.ToString()));
+                Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogInit", Address(page),
+                    pageExtent.ToString(), width.ToString(), first.ToString()));
+                Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogAppend", Address(page),
+                    pageExtent.ToString(), Address(chunk), chunkExtent.ToString()));
+                Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogSeal", Address(page), pageExtent.ToString()));
+            }
+            long Init(nint node, int level, ulong first) => Invoke("TemporalTypedJournalDirectoryInit", Address(node),
+                nodeExtent.ToString(), width.ToString(), level.ToString(), first.ToString());
+            long Add(nint node, nint child, int extent) => Invoke("TemporalTypedJournalDirectoryAppend", Address(node),
+                nodeExtent.ToString(), Address(child), extent.ToString());
+            long Seal(nint node) => Invoke("TemporalTypedJournalDirectorySeal", Address(node), nodeExtent.ToString());
+            long Validate(nint node) => Invoke("TemporalTypedJournalDirectoryValidate", Address(node), nodeExtent.ToString());
+            long Find(nint node, ulong ordinal) => Invoke("TemporalTypedJournalDirectoryFind", Address(node),
+                nodeExtent.ToString(), ordinal.ToString(), Address(childRef), "4");
+            long Match(nint child, int extent) => Invoke("TemporalTypedJournalDirectoryMatch", Address(childRef),
+                Address(child), extent.ToString(), width.ToString());
+
+            BuildPage(p1, 100);
+            BuildPage(p2, 101);
+            BuildPage(p3, 102);
+            Assert.Equal(1L, Init(left, 1, 100));
+            Assert.Equal(0L, Add(left, p2, pageExtent)); // gap
+            Assert.Equal(1L, Add(left, p1, pageExtent));
+            Assert.Equal(0L, Add(left, p1, pageExtent)); // duplicate
+            Assert.Equal(1L, Add(left, p2, pageExtent));
+            long[] before = Snapshot(left, nodeExtent);
+            Assert.Equal(2L, Add(left, p3, pageExtent));
+            Assert.Equal(before, Snapshot(left, nodeExtent));
+            Assert.Equal(1L, Seal(left));
+            Assert.Equal(3L, Add(left, p3, pageExtent));
+            Assert.Equal(1L, Init(right, 1, 102));
+            Assert.Equal(1L, Add(right, p3, pageExtent));
+            Assert.Equal(1L, Seal(right));
+            Assert.Equal(1L, Init(root, 2, 100));
+            Assert.Equal(0L, Add(root, p1, pageExtent)); // wrong level
+            Assert.Equal(1L, Add(root, left, nodeExtent));
+            Assert.Equal(1L, Add(root, right, nodeExtent));
+            Assert.Equal(1L, Seal(root));
+            Marshal.Copy(Snapshot(right, nodeExtent), 0, moved, nodeExtent);
+            Assert.Equal(1L, Find(root, 102));
+            Assert.Equal(new long[] { 1, 102, 102, nodeExtent }, Snapshot(childRef, 4));
+            Assert.Equal(0L, Match(left, nodeExtent));
+            Assert.Equal(1L, Match(moved, nodeExtent));
+            Assert.Equal(1L, Find(moved, 102));
+            Assert.Equal(new long[] { 0, 102, 102, pageExtent }, Snapshot(childRef, 4));
+            Assert.Equal(0L, Match(p2, pageExtent));
+            Assert.Equal(1L, Match(p3, pageExtent));
+            Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogFind", Address(p3), pageExtent.ToString(),
+                "102", Address(descriptor), "3"));
+            Assert.Equal(1L, Invoke("TemporalTypedJournalCatalogMatch", Address(descriptor), Address(chunk),
+                chunkExtent.ToString(), width.ToString()));
+            Assert.Equal((long)width, Invoke("TemporalTypedJournalSegmentRead", Address(chunk),
+                chunkExtent.ToString(), "102", Address(restored), width.ToString()));
+            Assert.Equal(Snapshot(row, width), Snapshot(restored, width));
+            Assert.Equal(0L, Find(root, 103));
+            Assert.Equal(0L, Find(root, 99));
+            Assert.Equal(1L, Find(root, 100));
+            Assert.Equal(new long[] { 1, 100, 101, nodeExtent }, Snapshot(childRef, 4));
+            Marshal.WriteInt64(root, 10 * 8, 103);
+            Assert.Equal(0L, Validate(root)); // corrupt range
+            Marshal.WriteInt64(root, 10 * 8, 102);
+            Assert.Equal(1L, Validate(root));
+
+            BuildPage(p3, ulong.MaxValue);
+            Assert.Equal(1L, Init(right, 1, ulong.MaxValue));
+            Assert.Equal(1L, Add(right, p3, pageExtent));
+            Assert.Equal(0L, Add(right, p3, pageExtent)); // no wrap
+            Assert.Equal(1L, Seal(right));
+            Assert.Equal(1L, Find(right, ulong.MaxValue));
+            Assert.Equal(1L, Match(p3, pageExtent));
+        }
+        finally { foreach (nint address in buffers) Marshal.FreeHGlobal(address); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
