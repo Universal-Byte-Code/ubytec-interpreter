@@ -1137,6 +1137,49 @@ public class PortableConfidentialProtectionTests
     }
 
     [Fact]
+    public void PublicationDriverRetriesStorageBeforeAcknowledgingAndDoesNotAdvanceAgain()
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-publication-driver-").FullName;
+        try
+        {
+            var backing = new CountingJournalStore(new FileJournalBlockStore(Path.Combine(directory, "blocks"),
+                JournalStorageAccess.Buffered));
+            using var heads = new FileJournalHeadStore(Path.Combine(directory, "heads"), backing,
+                Guid.NewGuid(), 39, RandomNumberGenerator.GetBytes(32));
+            using var writer = new PublicJournalWriter(heads, heads.Create(), directory, JournalStorageAccess.Buffered, 47);
+            var bridge = new PublicMediumJournalBridge(writer);
+            var state = new MediumReplayState(0, 0, 0);
+            ulong[] row = new ulong[39]; row[3] = 1; row[4] = 1; row[38] = 99;
+            int advances = 0, reads = 0, acknowledgements = 0;
+            using var driver = new MediumJournalPublicationDriver(bridge, () => state,
+                () => { advances++; state = advances == 1 ? new(5, 1, 1) : new(2, 1, 0); return state.Status; },
+                () => 1, _ => throw new InvalidOperationException(), _ => false,
+                destination => { reads++; row.AsSpan().CopyTo(destination); },
+                (expected, ordinal) =>
+                {
+                    Assert.Equal(1UL, bridge.PublishedOrdinal);
+                    Assert.True(expected.SequenceEqual(row));
+                    acknowledgements++; state = new(1, ordinal, 0); return true;
+                });
+            Assert.Equal(MediumPublicationProgress.Advanced, driver.Step());
+            backing.FailWrite = true;
+            Assert.Throws<IOException>(() => driver.Step());
+            Assert.Equal(0UL, driver.Acknowledged);
+            Assert.Equal(0, acknowledgements);
+            Assert.Equal(1, advances);
+            backing.FailWrite = false;
+            Assert.Equal(MediumPublicationProgress.Advanced, driver.Step());
+            Assert.Equal(1, reads);
+            Assert.Equal(1, acknowledgements);
+            Assert.Equal(1UL, driver.Acknowledged);
+            Assert.Equal(MediumPublicationProgress.Advanced, driver.Step());
+            Assert.Equal(MediumPublicationProgress.Complete, driver.Step());
+            Assert.Throws<InvalidOperationException>(() => driver.Step());
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {
         var sender = new TestSender { FailSecond = true };

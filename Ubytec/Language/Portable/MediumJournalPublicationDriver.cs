@@ -1,0 +1,168 @@
+using System.Runtime.InteropServices;
+
+namespace Ubytec.Language.Portable;
+
+internal enum MediumPublicationProgress { Advanced, Complete, Failed }
+
+/// <summary>Single-owner host driver for a fresh admitted native session.
+/// The route and callbacks are trusted, bound to that session, and never
+/// selected from guest data. Storage failures leave the pending turn
+/// suspended; callback failures after native mutation are terminal.
+/// </summary>
+internal sealed class MediumJournalPublicationDriver : IDisposable
+{
+    private const int Width = PublicMediumJournalBridge.Width;
+    internal delegate void ReadWindow(Span<ulong> destination);
+    private readonly PublicMediumJournalBridge? clear;
+    private readonly MixedMediumJournalBridge? mixed;
+    private readonly ConfidentialJournalRoute? secret;
+    private readonly Func<MediumReplayState> state;
+    private readonly Func<ulong> advance, route;
+    private readonly MediumJournalReplayDriver.ReadEdges edges;
+    private readonly MediumJournalReplayDriver.ResolveEdges resolve;
+    private readonly MediumJournalReplayDriver.ReadDependency dependency;
+    private readonly ReadWindow read;
+    private readonly PublicMediumJournalReplay.CompareWindow acknowledgePublic, acknowledgeSecret;
+    private ConfidentialPlaintextBuffer? pending;
+    private MediumReplayState pendingState;
+    private bool terminal, busy;
+    internal ulong Acknowledged { get; private set; }
+
+    internal MediumJournalPublicationDriver(PublicMediumJournalBridge bridge,
+        Func<MediumReplayState> state, Func<ulong> advance, Func<ulong> route,
+        MediumJournalReplayDriver.ReadEdges edges, MediumJournalReplayDriver.ResolveEdges resolve,
+        ReadWindow read, PublicMediumJournalReplay.CompareWindow acknowledge)
+        : this(bridge, null, null, state, advance, route, edges, resolve, read, acknowledge, acknowledge) { }
+
+    internal MediumJournalPublicationDriver(MixedMediumJournalBridge bridge, ConfidentialJournalRoute secret,
+        Func<MediumReplayState> state, Func<ulong> advance, Func<ulong> route,
+        MediumJournalReplayDriver.ReadEdges edges, MediumJournalReplayDriver.ResolveEdges resolve,
+        ReadWindow read, PublicMediumJournalReplay.CompareWindow acknowledgePublic,
+        PublicMediumJournalReplay.CompareWindow acknowledgeSecret)
+        : this(null, bridge, secret, state, advance, route, edges, resolve, read, acknowledgePublic, acknowledgeSecret) { }
+
+    private MediumJournalPublicationDriver(PublicMediumJournalBridge? clear, MixedMediumJournalBridge? mixed,
+        ConfidentialJournalRoute? secret, Func<MediumReplayState> state, Func<ulong> advance, Func<ulong> route,
+        MediumJournalReplayDriver.ReadEdges edges, MediumJournalReplayDriver.ResolveEdges resolve,
+        ReadWindow read, PublicMediumJournalReplay.CompareWindow acknowledgePublic,
+        PublicMediumJournalReplay.CompareWindow acknowledgeSecret)
+    {
+        if ((clear is null) == (mixed is null) || (mixed is null) != (secret is null))
+            throw new ArgumentException("Exactly one admitted publication mode is required.");
+        if (secret is not null && secret.Memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
+            throw new ArgumentException("Confidential publication requires protected memory.");
+        this.clear = clear; this.mixed = mixed; this.secret = secret;
+        this.state = state ?? throw new ArgumentNullException(nameof(state));
+        this.advance = advance ?? throw new ArgumentNullException(nameof(advance));
+        this.route = route ?? throw new ArgumentNullException(nameof(route));
+        this.edges = edges ?? throw new ArgumentNullException(nameof(edges));
+        this.resolve = resolve ?? throw new ArgumentNullException(nameof(resolve));
+        this.read = read ?? throw new ArgumentNullException(nameof(read));
+        this.acknowledgePublic = acknowledgePublic ?? throw new ArgumentNullException(nameof(acknowledgePublic));
+        this.acknowledgeSecret = acknowledgeSecret ?? throw new ArgumentNullException(nameof(acknowledgeSecret));
+        dependency = clear is not null ? clear.TryReadDependency : mixed!.TryReadDependency;
+        if ((clear?.PublishedOrdinal ?? mixed!.PublishedOrdinal) != 0)
+            throw new InvalidOperationException("Publication requires a fresh journal.");
+    }
+
+    private MediumPublicationProgress Fail()
+    {
+        terminal = true;
+        return MediumPublicationProgress.Failed;
+    }
+
+    internal MediumPublicationProgress Step()
+    {
+        if (terminal || busy) throw new InvalidOperationException("Publication driver is not active.");
+        busy = true;
+        try
+        {
+            var s = state();
+            if (pending is not null && s != pendingState) return Fail();
+            switch (s.Status)
+            {
+                case 0:
+                case 1:
+                    if (s.LastOrdinal != Acknowledged || s.Count != 0) return Fail();
+                    try
+                    {
+                        ulong status = advance();
+                        if (status is not (2 or 4 or 5) || state().Status != status) return Fail();
+                    }
+                    catch { terminal = true; throw; }
+                    return MediumPublicationProgress.Advanced;
+                case 4:
+                    if (Acknowledged == ulong.MaxValue || s.LastOrdinal != Acknowledged + 1 || s.Count != 1)
+                        return Fail();
+                    Span<ulong> ordinals = stackalloc ulong[4];
+                    ordinals.Clear(); edges(ordinals);
+                    Span<ulong> evidence = stackalloc ulong[4 * Width];
+                    evidence.Clear();
+                    for (int i = 0; i < 4; i++)
+                    {
+                        if (ordinals[i] == 0) continue;
+                        if (ordinals[i] > Acknowledged ||
+                            !dependency(ordinals[i], evidence.Slice(i * Width, Width))) return Fail();
+                    }
+                    try
+                    {
+                        if (!resolve(evidence) || state().Status != 5) return Fail();
+                    }
+                    catch { terminal = true; throw; }
+                    return MediumPublicationProgress.Advanced;
+                case 5:
+                    if (s.Count == 0 || s.Count > 128 || s.Count > ulong.MaxValue - Acknowledged ||
+                        s.LastOrdinal != Acknowledged + s.Count || (Acknowledged != 0 && s.Count != 1))
+                        return Fail();
+                    bool privateTurn = secret is not null && Acknowledged != 0;
+                    if (route() != (privateTurn ? 2UL : 1UL)) return Fail();
+                    if (pending is null)
+                    {
+                        var owner = new ConfidentialPlaintextBuffer((int)s.Count * Width * sizeof(ulong),
+                            secret?.Memory ?? ConfidentialPlaintextMemory.Managed);
+                        try
+                        {
+                            read(MemoryMarshal.Cast<byte, ulong>(owner.Span));
+                            if (secret is not null) owner.SealReadOnly();
+                            pendingState = s; pending = owner;
+                        }
+                        catch { owner.Dispose(); throw; }
+                    }
+                    var rows = MemoryMarshal.Cast<byte, ulong>(pending.ReadOnlySpan);
+                    // Exact snapshot and route survive a failed/uncertain write.
+                    var checkpoint = clear is not null ? clear.Publish(rows, s.LastOrdinal)
+                        : privateTurn ? mixed!.PublishSecret(rows, s.LastOrdinal, secret!)
+                        : mixed!.PublishPublic(rows, s.LastOrdinal);
+                    if (checkpoint.LastOrdinal != s.LastOrdinal) return Fail();
+                    try
+                    {
+                        bool ok = privateTurn
+                            ? mixed!.AcknowledgeSecret(s.LastOrdinal, (row, ordinal) => acknowledgeSecret(row, ordinal))
+                            : acknowledgePublic(rows, s.LastOrdinal);
+                        if (!ok) return Fail();
+                        if (!privateTurn) mixed?.ConfirmAcknowledged(s.LastOrdinal);
+                        var next = state();
+                        if (next.Status != 1 || next.LastOrdinal != s.LastOrdinal || next.Count != 0) return Fail();
+                        var retired = pending; pending = null; retired.Dispose();
+                        Acknowledged = s.LastOrdinal;
+                    }
+                    catch { terminal = true; throw; }
+                    return MediumPublicationProgress.Advanced;
+                case 2:
+                    terminal = true;
+                    return s.Count == 0 && s.LastOrdinal == Acknowledged &&
+                        (clear?.PublishedOrdinal ?? mixed!.PublishedOrdinal) == Acknowledged
+                        ? MediumPublicationProgress.Complete : MediumPublicationProgress.Failed;
+                default: return Fail();
+            }
+        }
+        finally { busy = false; }
+    }
+
+    public void Dispose()
+    {
+        if (busy) throw new InvalidOperationException("Cannot dispose an active publication step.");
+        terminal = true;
+        var retired = pending; pending = null; retired?.Dispose();
+    }
+}

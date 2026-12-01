@@ -183,4 +183,27 @@ module (name:"temporal_typed_journal_provider",version:"0.1",author:"Ubytec")
         end
         return TemporalTypedMediumPagedAcknowledge(@control, @controlExtent, @ordinal)
     }
+
+    // Trusted exact-row acknowledgement for the host writer path. The
+    // independent window is supplied only after authenticated publication.
+    // The sealed native segment/receipt API remains available separately.
+    func TemporalTypedJournalProviderAcknowledgePublicRows(t_uint64 control,t_uint64 extent,t_uint64 publishedRows,t_uint64 rowsExtent,t_uint64 ordinal) -> t_uint64
+    {
+        if TemporalTypedJournalProviderRoute(@control, @extent) != 1 || @ordinal != TemporalCellGet(@control, 1)
+            return 0
+        end
+        t_uint64 count = TemporalCellGet(@control, 18)
+        t_uint64 window = TemporalCellGet(@control, 17)
+        if @rowsExtent != @count * 39 || !TemporalTypedJournalDisjoint(@publishedRows, @rowsExtent, @window, @rowsExtent) || !TemporalTypedJournalDisjoint(@publishedRows, @rowsExtent, @control, 20)
+            return 0
+        end
+        t_uint64 i = 0
+        while @i < @rowsExtent
+            if TemporalCellGet(@publishedRows, @i) != TemporalCellGet(@window, @i)
+                return 0
+            end
+            ++i
+        end
+        return TemporalTypedMediumPagedAcknowledge(@control, @extent, @ordinal)
+    }
 }
