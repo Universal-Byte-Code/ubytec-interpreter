@@ -4609,7 +4609,9 @@ public sealed class PortableSelfHostedTemporalTests
                         Path.Combine(journalPath, "blocks"), JournalStorageAccess.Mapped), 0);
                     using var heads = new FileJournalHeadStore(Path.Combine(journalPath, "heads"), blocks,
                         Guid.NewGuid(), 39, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-                    using var writer = new PublicJournalWriter(heads, heads.Create(),
+                    var sourceGenesis = heads.Create();
+                    string genesisDigest = sourceGenesis.Digest;
+                    using var writer = new PublicJournalWriter(heads, sourceGenesis,
                         journalPath, JournalStorageAccess.Mapped, 59);
                     var bridge = new PublicMediumJournalBridge(writer);
                     ulong[] ReadWindow(int rowCount)
@@ -4746,6 +4748,25 @@ public sealed class PortableSelfHostedTemporalTests
                     NativeMediumJournalSession Session(NativeMediumJournalMode mode) =>
                         new(CallEntry, mode, run, 32, states, 22, scalarQueue, 64, 4,
                             effect, 24, window, 2, continuation);
+                    if (scenario == "late-closed-source")
+                    {
+                        // Exercise the real persistent archive with the
+                        // native writer, not only a standalone codec test.
+                        Guid vectorArchiveId = Guid.NewGuid();
+                        using var vectorHeads = MediumJournalVectorArchive.OpenBound(
+                            Path.Combine(journalPath, "native-vector-heads"), blocks, heads,
+                            vectorArchiveId, genesisDigest,
+                            System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                        var vectorStore = new MediumJournalVectorArchive(heads, pinned, vectorHeads, vectorHeads.Create());
+                        Assert.Equal((ulong)count, vectorStore.Extend((ulong)count, 4, 4096, CallEntry).LastOrdinal);
+                        for (ulong ordinal = 1; ordinal <= (ulong)count; ordinal++)
+                        {
+                            Assert.True(vectorStore.TryRead(ordinal, out var saved));
+                            var reference = vectorHistory[ordinal].Clock;
+                            Assert.Equal(reference.Components.ToArray(), saved!.Components.ToArray());
+                        }
+                        Assert.Equal(0, blocks.ResidentCount);
+                    }
                     var replay = new PublicMediumJournalReplay(heads, pinned);
                     var driver = Session(NativeMediumJournalMode.PublicReplay).Replay(replay);
                     MediumReplayProgress progress = MediumReplayProgress.Advanced;
@@ -5347,6 +5368,15 @@ public sealed class PortableSelfHostedTemporalTests
             byte[] actual = new byte[offset];
             Marshal.Copy(encoded, actual, 0, actual.Length);
             Assert.Equal(expected, actual);
+            // The production host adapter must produce the identical
+            // bytes with the same per-segment budget and no recoding.
+            ulong CallEntry(string entry, ReadOnlySpan<ulong> args) =>
+                unchecked((ulong)Invoke(entry, args.ToArray().Select(x => $"0x{x:X16}").ToArray()));
+            var nativeWriter = new NativeVectorSegmentWriter(CallEntry, session, 127, expected.Length);
+            foreach (var value in values) Assert.True(nativeWriter.TryAppend(value));
+            Assert.False(nativeWriter.TryAppend(dense));
+            Assert.Equal(values.Length, nativeWriter.Count);
+            Assert.Equal(expected, nativeWriter.Seal());
             int length = offset;
             offset = checked((int)Invoke("TemporalTypedVectorSegmentHeaderRead", Address(encoded), length.ToString(), Address(identity), "127", count));
             Assert.True(offset > 0);

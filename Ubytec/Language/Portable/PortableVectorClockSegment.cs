@@ -42,7 +42,14 @@ internal sealed partial class PortableVectorClock
         // a varint-width boundary; admission includes that exact header cost.
         // Previously accepted records are never selected or encoded again.
         // Public/reference data only. This writer is not a protected lease.
-        internal sealed class Writer
+        internal interface IWriter
+        {
+            int Count { get; }
+            bool TryAppend(PortableVectorClock value);
+            byte[] Seal();
+        }
+
+        internal sealed class Writer : IWriter
         {
             private readonly Guid session;
             private readonly ulong first;
@@ -50,7 +57,7 @@ internal sealed partial class PortableVectorClock
             private readonly ArrayBufferWriter<byte> records = new();
             private PortableVectorClock? previous;
             private bool sealedWriter;
-            internal int Count { get; private set; }
+            public int Count { get; private set; }
 
             internal Writer(Guid session, ulong first, int budget)
             {
@@ -59,7 +66,7 @@ internal sealed partial class PortableVectorClock
                 this.session = session; this.first = first; this.budget = budget;
             }
 
-            internal bool TryAppend(PortableVectorClock value)
+            public bool TryAppend(PortableVectorClock value)
             {
                 ArgumentNullException.ThrowIfNull(value);
                 if (sealedWriter) throw new InvalidOperationException("Segment is sealed.");
@@ -81,7 +88,7 @@ internal sealed partial class PortableVectorClock
                 return true;
             }
 
-            internal byte[] Seal()
+            public byte[] Seal()
             {
                 if (sealedWriter || Count == 0)
                     throw new InvalidOperationException("Segment must be nonempty and unsealed.");

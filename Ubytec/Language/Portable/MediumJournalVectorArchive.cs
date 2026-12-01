@@ -137,7 +137,8 @@ internal sealed class MediumJournalVectorArchive
     // Only already durable PUBLIC event rows may be materialized by this
     // managed implementation. Never fall back to a public projection of
     // a secret range; causal metadata itself may be sensitive.
-    internal JournalHeadCheckpoint Extend(ulong through, int recordsPerChunk, int byteBudget)
+    internal JournalHeadCheckpoint Extend(ulong through, int recordsPerChunk, int byteBudget,
+        NativeMediumJournalSession.InvokeEntry? native = null)
     {
         if (through < Checkpoint.LastOrdinal || through > sourcePin.LastOrdinal ||
             recordsPerChunk < 1 || byteBudget <= HeaderBytes + 22 ||
@@ -152,7 +153,9 @@ internal sealed class MediumJournalVectorArchive
         {
             ulong first = Checkpoint.LastOrdinal + 1;
             var pending = new List<PortableVectorClock>();
-            var writer = new PortableVectorClock.Segment.Writer(source.JournalId, first, byteBudget - HeaderBytes);
+            PortableVectorClock.Segment.IWriter writer = native is null
+                ? new PortableVectorClock.Segment.Writer(source.JournalId, first, byteBudget - HeaderBytes)
+                : new NativeVectorSegmentWriter(native, source.JournalId, first, byteBudget - HeaderBytes);
             ulong ordinal = first;
             // Keep only this chunk's vectors for intra-chunk dependency
             // resolution. Each accepted record is encoded exactly once.
