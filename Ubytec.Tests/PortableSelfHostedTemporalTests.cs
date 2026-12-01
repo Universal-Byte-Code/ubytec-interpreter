@@ -2493,6 +2493,56 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(nonblocking ? 2L : 1L, Marshal.ReadInt64(receiverFrames, 8 * 8));
             if (nonblocking) Assert.Equal(1L, Marshal.ReadInt64(receiverOperands, 67 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(pipeOutput, 6 * 8));
+            // Run the same admitted program autonomously: no manual frame
+            // edits, host turn callbacks, or nominal authority bank.
+            nint batchStates = Alloc(19), batchFrames = Alloc(19), batchArenas = Alloc(21),
+                batchLoans = Alloc(23), batchOperands = Alloc(1029), batchArguments = Alloc(320),
+                batchQueue = Alloc(20), batchEvents = Alloc(17 * 32 + 1);
+            long Schedule(int eventCells = 17 * 32) => Invoke("TemporalTypedScheduleBatch", Address(receipt),
+                Address(input), bytes.Length.ToString(), Address(types), Address(functions), Address(sites),
+                Address(topology), Address(relations), "3", Address(effects), "20", "1", "1", "1",
+                Address(batchStates), "18", Address(batchFrames), "18", Address(batchArenas), "20",
+                Address(batchLoans), "22", Address(batchOperands), "1028", Address(batchArguments), "320",
+                Address(batchQueue), "19", "2", Address(pipeOutput), "6", Address(batchEvents), eventCells.ToString());
+            Marshal.WriteInt64(batchEvents, 17 * 32 * 8, 123456);
+            Marshal.WriteInt64(batchStates, 18 * 8, 123456);
+            long count = Schedule();
+            Assert.Equal(12L, count); // two admissions + seven sender + three receiver events
+            long[][] Events() => Enumerable.Range(0, checked((int)count)).Select(i =>
+            {
+                long[] row = new long[17];
+                Marshal.Copy(batchEvents + i * 17 * 8, row, 0, row.Length);
+                return row;
+            }).ToArray();
+            var events = Events();
+            var sendEvent = Assert.Single(events.Where(e => e[5] == 9));
+            Assert.Equal(73L, sendEvent[14]);
+            Assert.Equal(2L, Marshal.ReadInt64(batchStates, 0));
+            Assert.Equal(2L, Marshal.ReadInt64(batchStates, 9 * 8));
+            Assert.Equal(nonblocking ? 0L : 73L, Marshal.ReadInt64(batchStates, 14 * 8));
+            if (nonblocking)
+            {
+                Assert.Single(events.Where(e => e[5] == 11));
+                Assert.DoesNotContain(events, e => e[5] == 12);
+            }
+            else
+            {
+                var waitEvent = Assert.Single(events.Where(e => e[5] == 12));
+                var receiveEvent = Assert.Single(events.Where(e => e[5] == 10));
+                Assert.Equal(waitEvent[9] - 1, receiveEvent[9]);
+                Assert.Equal(waitEvent[4], receiveEvent[16]);
+                Assert.Equal(sendEvent[4], receiveEvent[15]);
+                Assert.True(waitEvent[0] < sendEvent[0] && sendEvent[0] < receiveEvent[0]);
+                Assert.True(receiveEvent[3] > sendEvent[3]);
+                Assert.DoesNotContain(events, e => e[1] == 2 && e[4] > waitEvent[4] && e[4] < receiveEvent[4]);
+            }
+            Assert.Equal(0L, Schedule(17 * 3)); // bounded journal; unwind both contexts
+            Assert.Equal(0L, Marshal.ReadInt64(batchFrames, 3 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(batchFrames, 12 * 8));
+            Assert.Equal(count, Schedule());
+            Assert.Equal(events.SelectMany(e => e).ToArray(), Events().SelectMany(e => e).ToArray());
+            Assert.Equal(123456L, Marshal.ReadInt64(batchEvents, 17 * 32 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(batchStates, 18 * 8));
             void RejectFlow(int offset, byte value)
             {
                 Marshal.WriteByte(input, offset, value);

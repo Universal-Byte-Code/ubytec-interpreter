@@ -29,7 +29,7 @@ module (name:"temporal_typed_pipes",version:"0.1",author:"Ubytec")
         t_uint64 source = 0
         t_uint64 destination = 0
         t_uint64 primitive = 0
-        if @queue == 0 || @relations == 0 || @contexts == 0 || @contexts > 128 || @needed == 0 || @needed > @extent || @count == 0 || @count > 1024 || @count > @relationExtent / 3
+        if @queue == 0 || (@count != 0 && @relations == 0) || @contexts == 0 || @contexts > 128 || @needed == 0 || @needed > @extent || @count > 1024 || @count > @relationExtent / 3
             return 0
         end
         // Validate the entire relation projection before changing the queue.
