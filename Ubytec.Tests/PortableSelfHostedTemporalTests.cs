@@ -2300,6 +2300,69 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void NativeTypedBatchRelationsFollowRootAuthorityThroughCallsAndCycles()
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        PortableTypedInstruction Push(ulong value) => new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: value);
+        var producer = new PortableTypedFunction([], 0, integer,
+            [new(PortableTypedOperation.Call, 2), new(PortableTypedOperation.Return)]);
+        var consumer = new PortableTypedFunction([], 0, integer,
+            [new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)]);
+        var helper = new PortableTypedFunction([], 0, integer,
+            [Push(73), new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)]);
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(-1, [producer, consumer, helper],
+            Topology: new PortableTypedProcessTopology([new("Producer", 0), new("Consumer", 1)], [new(0, 1)])));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int size) { nint p = Marshal.AllocHGlobal(size); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(128 * 8),
+                functions = Alloc(28 * 8), topology = Alloc(8 * 8), relations = Alloc(3 * 8),
+                sites = Alloc(14 * 8), work = Alloc(7 * 8);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            long Check(int extent = 6)
+            {
+                string[] args = [Address(input), bytes.Length.ToString(), Address(types), "128",
+                    Address(functions), "27", Address(topology), "8", Address(relations), "3",
+                    Address(trusted), binding.Length.ToString(), Address(sites), "13", Address(work), extent.ToString()];
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedCheckBatchRelations"])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Marshal.WriteInt64(work, 6 * 8, 123456);
+            Marshal.WriteInt64(sites, 13 * 8, 123456);
+            Assert.Equal(1L, Check());
+            int Site(int fn, int pc) => checked((int)Marshal.ReadInt64(sites,
+                checked((int)((5 + Marshal.ReadInt64(sites, (2 + fn) * 8) + pc) * 8))));
+            int send = Site(2, 1), call = Site(0, 0), receive = Site(1, 0);
+            int consumerName = checked((int)Marshal.ReadInt64(topology, 5 * 8));
+            int consumerRoot = consumerName + "Consumer".Length;
+            void Mutate(int offset, byte value, long expected)
+            {
+                Marshal.WriteByte(input, offset, value);
+                Assert.Equal(expected, Check());
+                Marshal.WriteByte(input, offset, bytes[offset]);
+            }
+            Mutate(send + 3, 0, 0); // self send inside helper
+            Mutate(send + 7, 4, 0); // mismatched payload primitive
+            Mutate(receive + 3, 1, 0); // self receive
+            Mutate(consumerRoot, 0, 0); // same function, different root authority
+            Mutate(call + 1, 0, 1); // cycle terminates; relation-only proof, not execution
+            Mutate(call + 1, 1, 0); // producer cannot receive consumer's relation
+            Assert.Equal(0L, Check(5));
+            Assert.Equal(1L, Check());
+            Assert.Equal(123456L, Marshal.ReadInt64(work, 6 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(sites, 13 * 8));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

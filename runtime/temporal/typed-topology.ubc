@@ -159,4 +159,148 @@ module (name:"temporal_typed_topology",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@topology, 0, @roots)
         return 1
     }
+
+    // The preflight relation table is strictly sorted by endpoint pair.
+    // Lookup is logarithmic, with exact primitive matching and no coercion.
+    func TemporalTypedBatchRelationAllowed(t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive) -> t_uint64
+    {
+        t_uint64 low = 0
+        t_uint64 high = @count
+        t_uint64 mid = 0
+        t_uint64 row = 0
+        t_uint64 key = @source * 128 + @destination
+        t_uint64 found = 0
+        if @count > 1024 || @source == 0 || @source > 128 || @destination == 0 || @destination > 128 || @source == @destination || @primitive == 0 || @primitive > 11
+            return 0
+        end
+        while @low < @high
+            mid = @low + (@high - @low) / 2
+            row = TemporalTypedPipeRelation(@relations, @mid)
+            found = TemporalCellGet(@row, 0) * 128 + TemporalCellGet(@row, 1)
+            if @found == @key
+                return TemporalCellGet(@row, 2) == @primitive
+            end
+            if @found < @key
+                low = @mid + 1
+            else
+                high = @mid
+            end
+        end
+        return 0
+    }
+
+    // Only successful preflight directories of the same immutable bytes
+    // are accepted by this private verifier. The scratch consists of one
+    // generation marker and one queue slot per function. Mark on enqueue
+    // so recursive and diamond-shaped graphs cannot grow the queue.
+    // Every instruction in each transitively reachable function is
+    // checked, even if its local control-flow path cannot execute.
+    // Process authority stays with the root context across CALL.
+    func TemporalTypedVerifyBatchRelations(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 work,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 count 0 t_uint64 roots 0 t_uint64 edges 0 t_uint64 context 1
+            t_uint64 i 0 t_uint64 queue 0 t_uint64 head 0 t_uint64 tail 0
+            t_uint64 fn 0 t_uint64 row 0 t_uint64 pc 0 t_uint64 codeCount 0
+            t_uint64 offset 0 t_uint64 op 0 t_uint64 target 0 t_uint64 peer 0
+            t_uint64 primitive 0 t_uint64 budget 0
+        }
+        count = TemporalCellGet(@functions, 0)
+        roots = TemporalCellGet(@topology, 0)
+        edges = TemporalCellGet(@topology, 1)
+        if TemporalCellGet(@types, 0) != 20 || TemporalCellGet(@types, 1) != 4294967295 || @count == 0 || @count > 4096 || @count != TemporalCellGet(@types, 2) || @count != TemporalCellGet(@sites, 0) || TemporalCellGet(@functions, 1) != TemporalCellGet(@sites, 1) || TemporalTypedSiteCells(@count, TemporalCellGet(@sites, 1)) == 0 || @roots == 0 || @roots > 128 || @edges > 1024 || @extent < @count * 2
+            return 0
+        end
+        queue = TemporalCellAddress(@work, @count)
+        while @i < @count
+            call TemporalCellSet(@work, @i, 0)
+            ++i
+        end
+        budget = 128 * 100000 * 2
+        while @context <= @roots
+            fn = TemporalCellGet(TemporalTypedProcessRow(@topology, @context - 1), 2)
+            if @fn >= @count
+                return 0
+            end
+            head = 0
+            tail = 1
+            call TemporalCellSet(@work, @fn, @context)
+            call TemporalCellSet(@queue, 0, @fn)
+            while @head < @tail
+                fn = TemporalCellGet(@queue, @head)
+                ++head
+                row = TemporalTypedFunctionRow(@functions, @fn)
+                codeCount = TemporalCellGet(@row, 4)
+                if @codeCount + 1 > @budget
+                    return 0
+                end
+                budget = @budget - @codeCount - 1
+                pc = 0
+                while @pc < @codeCount
+                    offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+                    if @offset == 0 || @offset >= @length
+                        return 0
+                    end
+                    op = TemporalTypedIdentity(@bytes, @length, @offset, 20)
+                    if @op == 65535
+                        return 0
+                    end
+                    if @op == 96
+                        if @length - @offset < 5
+                            return 0
+                        end
+                        target = TemporalReadU32(@bytes, @offset + 1)
+                        if @target >= @count
+                            return 0
+                        end
+                        if TemporalCellGet(@work, @target) != @context
+                            if @tail >= @count
+                                return 0
+                            end
+                            call TemporalCellSet(@work, @target, @context)
+                            call TemporalCellSet(@queue, @tail, @target)
+                            ++tail
+                        end
+                    end
+                    if @op >= 512 && @op <= 514
+                        if @length - @offset < 8
+                            return 0
+                        end
+                        peer = TemporalReadU32(@bytes, @offset + 3)
+                        primitive = TemporalAuthorityReadByte(@bytes, @offset + 7)
+                        if @peer >= @roots
+                            return 0
+                        end
+                        if @op == 512
+                            if !TemporalTypedBatchRelationAllowed(@relations, @edges, @context, @peer + 1, @primitive)
+                                return 0
+                            end
+                        else
+                            if !TemporalTypedBatchRelationAllowed(@relations, @edges, @peer + 1, @context, @primitive)
+                                return 0
+                            end
+                        end
+                    end
+                    ++pc
+                end
+            end
+            ++context
+        end
+        return 1
+    }
+
+    // Rebuild every structural projection before checking call-graph
+    // relation authority. Still NOT an execution receipt: independent
+    // stack and designation provenance verification remain necessary.
+    func TemporalTypedCheckBatchRelations(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 topology,t_uint64 topologyExtent,t_uint64 relations,t_uint64 relationExtent,t_uint64 trustedBinding,t_uint64 bindingSize,t_uint64 sites,t_uint64 siteExtent,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        if !TemporalTypedReadBatch(@bytes, @length, @types, @typeExtent, @functions, @functionExtent, @topology, @topologyExtent, @relations, @relationExtent, @trustedBinding, @bindingSize)
+            return 0
+        end
+        if !TemporalTypedBuildSites(@bytes, @length, @types, @functions, @sites, @siteExtent)
+            return 0
+        end
+        return TemporalTypedVerifyBatchRelations(@bytes, @length, @types, @functions, @sites, @topology, @relations, @work, @workExtent)
+    }
 }
