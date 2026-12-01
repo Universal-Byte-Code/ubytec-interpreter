@@ -7,9 +7,10 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
     func TemporalTypedBatchState(t_uint64 states,t_uint64 index) -> t_uint64 => TemporalCellAddress(@states, @index * 9)
 
     // Event row: original twelve fields followed by peer, primitive,
-    // payload, causal send commit, causal wait commit. Kinds 1..8 retain
-    // their previous meanings; 9 send,10 receive,11 try-empty,12 wait,
-    // 13 closed source,14 closed-batch deadlock. Private, not wire journal.
+    // payload, causal send or peer-terminal commit, causal wait commit.
+    // Kinds 1..8 retain their previous meanings; 9 send,10 receive,
+    // 11 try-empty,12 wait,13 closed source,14 closed-batch deadlock,
+    // 15 closed destination. Private, not wire journal.
     func TemporalTypedBatchEvent(t_uint64 events,t_uint64 index) -> t_uint64 => TemporalCellAddress(@events, @index * 17)
 
     func TemporalTypedBatchWrite(t_uint64 events,t_uint64 commit,t_uint64 round,t_uint64 context,t_uint64 state,t_uint64 kind,t_uint64 activation,t_uint64 fn,t_uint64 pc,t_uint64 clock,t_uint64 peer,t_uint64 primitive,t_uint64 bits,t_uint64 sendCommit,t_uint64 waitCommit) -> t_void
@@ -40,6 +41,22 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@row, 15, @sendCommit)
         call TemporalCellSet(@row, 16, @waitCommit)
         return
+    }
+
+    // A terminal peer is already absent from the runnable frontier.
+    // Its last event is the terminal event, which supplies the causal
+    // edge for a subsequent denied send or closed-source receive.
+    func TemporalTypedBatchPeerTerminal(t_uint64 events,t_uint64 count,t_uint64 peer) -> t_uint64
+    {
+        t_uint64 row = 0
+        while @count != 0
+            row = TemporalTypedBatchEvent(@events, @count - 1)
+            if TemporalCellGet(@row, 1) == @peer
+                return @count
+            end
+            --count
+        end
+        return 0
     }
 
     // Only the scheduler observes the immutable relation's pending
@@ -215,6 +232,13 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                 if @disposition >= 2
                     kind = 11 + @disposition
                     call TemporalCellSet(@state, 0, 7)
+                    if @disposition == 2
+                        sendCommit = TemporalTypedBatchPeerTerminal(@events, @commit, @peer)
+                        if @sendCommit == 0
+                            failed = 1
+                            break
+                        end
+                    end
                 else
                     if TemporalCellGet(@state, 1) == 0
                         kind = 7
@@ -223,7 +247,7 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                         offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
                         op = TemporalTypedIdentity(@bytes, @length, @offset, 20)
                         if @op >= 512 && @op <= 514
-                            if @op == 512
+                            if @op == 512 || @op == 514
                                 peer = TemporalReadU32(@bytes, @offset + 3) + 1
                                 if @peer == 0 || @peer > @contexts
                                     failed = 1
@@ -231,39 +255,56 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                                 end
                                 status = TemporalCellGet(TemporalTypedBatchState(@states, @peer - 1), 0)
                                 if @status != 1 && @status != 6
+                                    if @op == 512
+                                        kind = 15
+                                        call TemporalCellSet(@state, 0, 3)
+                                    else
+                                        if !TemporalTypedBatchPending(@queue, @peer, @context)
+                                            kind = 13
+                                            call TemporalCellSet(@state, 0, 7)
+                                        end
+                                    end
+                                    if @kind == 13 || @kind == 15
+                                        sendCommit = TemporalTypedBatchPeerTerminal(@events, @commit, @peer)
+                                        if @sendCommit == 0
+                                            failed = 1
+                                            break
+                                        end
+                                        primitive = TemporalAuthorityReadByte(@bytes, @offset + 7)
+                                    end
+                                end
+                            end
+                            if @kind != 13 && @kind != 15
+                                status = TemporalTypedDispatchPipe(@receipt, @bytes, @length, @types, @functions, @sites, @topology, @relations, @queue, @frameBase, @arena, @ledger, @operandBase, @operandCells, @clock - 1, @commit + 1, @pipeOutput, @pipeOutputExtent)
+                                if @status == 0
                                     failed = 1
                                     break
                                 end
-                            end
-                            status = TemporalTypedDispatchPipe(@receipt, @bytes, @length, @types, @functions, @sites, @topology, @relations, @queue, @frameBase, @arena, @ledger, @operandBase, @operandCells, @clock - 1, @commit + 1, @pipeOutput, @pipeOutputExtent)
-                            if @status == 0
-                                failed = 1
-                                break
-                            end
-                            if @status == 2
-                                // Only an initially runnable receive can wait.
-                                // A frozen ready waiter owns the sole incoming
-                                // consumer for that endpoint pair.
-                                if @waitCommit != 0
-                                    failed = 1
-                                    break
+                                if @status == 2
+                                    // Only an initially runnable receive can wait.
+                                    // A frozen ready waiter owns the sole incoming
+                                    // consumer for that endpoint pair.
+                                    if @waitCommit != 0
+                                        failed = 1
+                                        break
+                                    end
+                                    kind = 12
+                                    peer = TemporalReadU32(@bytes, @offset + 3) + 1
+                                    primitive = TemporalAuthorityReadByte(@bytes, @offset + 7)
+                                    call TemporalCellSet(@state, 0, 6)
+                                    call TemporalCellSet(@state, 6, @peer)
+                                    call TemporalCellSet(@state, 7, @commit + 1)
+                                else
+                                    kind = 8 + TemporalCellGet(@pipeOutput, 0)
+                                    peer = TemporalCellGet(@pipeOutput, 1)
+                                    primitive = TemporalCellGet(@pipeOutput, 2)
+                                    bits = TemporalCellGet(@pipeOutput, 3)
+                                    clock = TemporalCellGet(@pipeOutput, 4)
+                                    sendCommit = TemporalCellGet(@pipeOutput, 5)
+                                    call TemporalCellSet(@state, 0, 1)
+                                    call TemporalCellSet(@state, 6, 0)
+                                    call TemporalCellSet(@state, 7, 0)
                                 end
-                                kind = 12
-                                peer = TemporalReadU32(@bytes, @offset + 3) + 1
-                                primitive = TemporalAuthorityReadByte(@bytes, @offset + 7)
-                                call TemporalCellSet(@state, 0, 6)
-                                call TemporalCellSet(@state, 6, @peer)
-                                call TemporalCellSet(@state, 7, @commit + 1)
-                            else
-                                kind = 8 + TemporalCellGet(@pipeOutput, 0)
-                                peer = TemporalCellGet(@pipeOutput, 1)
-                                primitive = TemporalCellGet(@pipeOutput, 2)
-                                bits = TemporalCellGet(@pipeOutput, 3)
-                                clock = TemporalCellGet(@pipeOutput, 4)
-                                sendCommit = TemporalCellGet(@pipeOutput, 5)
-                                call TemporalCellSet(@state, 0, 1)
-                                call TemporalCellSet(@state, 6, 0)
-                                call TemporalCellSet(@state, 7, 0)
                             end
                         else
                             status = TemporalTypedCommitStep(@receipt, @bytes, @length, @types, @functions, @sites, 0, 0, @effects, @frameBase, @arena, @ledger, 0, @operandBase, @operandCells, @arguments, @argumentExtent, 0, 0, TemporalCellAddress(@state, 4))
@@ -289,6 +330,16 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                         if @kind != 12
                             call TemporalCellSet(@state, 1, TemporalCellGet(@state, 1) - 1)
                         end
+                    end
+                end
+                if @kind == 13 || @kind == 15
+                    status = TemporalCellGet(TemporalTypedBatchEvent(@events, @sendCommit - 1), 3)
+                    if @status == 0xFFFF_FFFF_FFFF_FFFF
+                        failed = 1
+                        break
+                    end
+                    if @clock <= @status
+                        clock = @status + 1
                     end
                 end
                 if TemporalCellGet(@state, 0) != 1 && TemporalCellGet(@state, 0) != 6

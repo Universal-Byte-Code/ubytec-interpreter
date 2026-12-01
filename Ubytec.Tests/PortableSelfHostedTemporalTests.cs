@@ -2633,6 +2633,8 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData(0)] // mutually waiting
     [InlineData(1)] // source retires without sending
     [InlineData(2)] // queued value survives source retirement
+    [InlineData(3)] // initially runnable receive after source closure
+    [InlineData(4)] // send after destination closure faults only sender
     public void NativeTypedBatchClosedFrontierCancelsOrDeliversDeterministically(int scenario)
     {
         var integer = new PortableEntityTypeEntry(
@@ -2642,13 +2644,18 @@ public sealed class PortableSelfHostedTemporalTests
         var source = new PortableTypedFunction([], 0, integer, scenario switch
         {
             0 => [new(PortableTypedOperation.Receive, 1), new(PortableTypedOperation.Return)],
-            1 => [Push(0), new(PortableTypedOperation.Return)],
+            1 or 3 => [Push(0), new(PortableTypedOperation.Return)],
+            4 => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 6),
+                Push(73), new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)],
             _ => [Push(73), new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)]
         });
-        var destination = new PortableTypedFunction([], 0, integer, scenario == 2
-            ? [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 6),
-                new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)]
-            : [new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)]);
+        var destination = new PortableTypedFunction([], 0, integer, scenario switch
+        {
+            2 or 3 => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 6),
+                new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)],
+            4 => [Push(42), new(PortableTypedOperation.Return)],
+            _ => [new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)]
+        });
         PortableTypedPipeGrant[] edges = scenario == 0 ? [new(0, 1), new(1, 0)] : [new(0, 1)];
         byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(-1, [source, destination],
             Topology: new PortableTypedProcessTopology([new("Producer", 0), new("Consumer", 1)], edges)));
@@ -2682,7 +2689,7 @@ public sealed class PortableSelfHostedTemporalTests
                 "20", "1", "1", "1", Address(states), "18", Address(frames), "18", Address(arenas), "20",
                 Address(loans), "22", Address(operands), "1028", Address(arguments), "320",
                 Address(queue), "19", "2", Address(output), "6", Address(events), (17 * 32).ToString());
-            Assert.Equal(scenario switch { 0 => 6L, 1 => 6L, _ => 14L }, count);
+            Assert.Equal(scenario switch { 0 or 1 => 6L, 2 => 14L, 3 => 11L, _ => 12L }, count);
             long[][] rows = Enumerable.Range(0, (int)count).Select(i =>
             {
                 long[] row = new long[17];
@@ -2697,12 +2704,37 @@ public sealed class PortableSelfHostedTemporalTests
                 Assert.Equal(7L, Marshal.ReadInt64(states));
                 Assert.Equal(7L, Marshal.ReadInt64(states, 9 * 8));
             }
-            else if (scenario == 1)
+            else if (scenario is 1 or 3)
             {
                 var closed = Assert.Single(rows, r => r[5] == 13);
-                var wait = Assert.Single(rows, r => r[5] == 12);
-                Assert.Equal(wait[4], closed[16]);
+                var retired = Assert.Single(rows, r => r[5] == 4 && r[1] == 1);
+                Assert.Equal(retired[4], closed[15]);
+                Assert.True(closed[3] > retired[3]);
+                if (scenario == 1)
+                {
+                    var wait = Assert.Single(rows, r => r[5] == 12);
+                    Assert.Equal(wait[4], closed[16]);
+                }
+                else
+                {
+                    Assert.DoesNotContain(rows, r => r[5] == 12);
+                    Assert.Equal(0L, closed[16]);
+                }
                 Assert.Equal(7L, Marshal.ReadInt64(states, 9 * 8));
+            }
+            else if (scenario == 4)
+            {
+                var retired = Assert.Single(rows, r => r[5] == 4 && r[1] == 2);
+                var denied = Assert.Single(rows, r => r[5] == 15);
+                Assert.Equal(1L, denied[1]);
+                Assert.Equal(2L, denied[12]);
+                Assert.Equal(retired[4], denied[15]);
+                Assert.True(denied[3] > retired[3]);
+                Assert.Equal(3L, Marshal.ReadInt64(states));
+                Assert.Equal(2L, Marshal.ReadInt64(states, 9 * 8));
+                Assert.Equal(42L, Marshal.ReadInt64(states, 14 * 8));
+                Assert.Equal(0L, Marshal.ReadInt64(queue, 3 * 8));
+                Assert.DoesNotContain(rows, r => r[5] == 9);
             }
             else
             {
