@@ -3721,6 +3721,158 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(events, observed, 0, observed.Length);
             Assert.Equal(journal, observed);
             Assert.Equal(123456L, Marshal.ReadInt64(expectedJournal, journalWidth * 21 * 8));
+
+            // Independent managed execution of precisely the admitted wire
+            // payload. Normalize only the journal representation: managed
+            // context/activation lifecycle events introduce extra ordinals.
+            // Compare effect order, sites, payloads, and explicit causal edges.
+            PortableTemporalEffectKind? SemanticKind(int ordinal) => Event(ordinal, 5) switch
+            {
+                12 => PortableTemporalEffectKind.MessageReceiveWait,
+                16 or 23 => PortableTemporalEffectKind.MessageSend,
+                17 or 24 => PortableTemporalEffectKind.MessageReceive,
+                18 => PortableTemporalEffectKind.MessageReceiveEmpty,
+                19 => Event(ordinal, 15) switch
+                {
+                    515 or 80 => PortableTemporalEffectKind.SharedRead,
+                    516 or 81 or 257 => PortableTemporalEffectKind.SharedWrite,
+                    517 => PortableTemporalEffectKind.SharedAdd,
+                    518 => PortableTemporalEffectKind.SharedCompareExchange,
+                    _ => throw new InvalidDataException("Unknown native shared effect.")
+                },
+                21 => PortableTemporalEffectKind.SharedCreate,
+                22 => PortableTemporalEffectKind.SharedRetire,
+                25 => PortableTemporalEffectKind.MessageReceiveInvalidated,
+                _ => null
+            };
+            bool Comparable(PortableTemporalEffectKind kind) => kind is
+                PortableTemporalEffectKind.SharedRead or PortableTemporalEffectKind.SharedWrite or
+                PortableTemporalEffectKind.SharedAdd or PortableTemporalEffectKind.SharedCompareExchange or
+                PortableTemporalEffectKind.SharedCreate or PortableTemporalEffectKind.SharedRetire or
+                PortableTemporalEffectKind.MessageSend or PortableTemporalEffectKind.MessageReceive or
+                PortableTemporalEffectKind.MessageReceiveWait or PortableTemporalEffectKind.MessageReceiveEmpty or
+                PortableTemporalEffectKind.MessageReceiveInvalidated;
+            nint descriptor = Alloc(7);
+            Guid Binder(int ordinal)
+            {
+                Invoke("TemporalTypedInternDescribe", Address(pool), Event(ordinal, 24).ToString(),
+                    Address(descriptor), "7");
+                Assert.Equal(2L, Marshal.ReadInt64(descriptor));
+                byte[] binder = new byte[16];
+                BinaryPrimitives.WriteInt64LittleEndian(binder.AsSpan(0, 8), Marshal.ReadInt64(descriptor, 8));
+                BinaryPrimitives.WriteInt64LittleEndian(binder.AsSpan(8, 8), Marshal.ReadInt64(descriptor, 16));
+                return new Guid(binder, bigEndian: true);
+            }
+            void CompareManaged(int count, long finalValue, bool casWritten)
+            {
+                byte[] payload = new byte[bytes.Length];
+                Marshal.Copy(input, payload, 0, payload.Length);
+                var decoded = PortableTypedBinary.DecodePayload(payload);
+                Assert.Equal(payload, PortableTypedBinary.EncodePayload(decoded));
+                byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
+                    [new((ushort)PortableModuleSectionKind.SemanticAst, PortableModuleSectionFlags.Critical,
+                        "{}"u8.ToArray())], null));
+                byte[] image = PortableTypedBinary.EncodeModule(ast, decoded);
+                Assert.Equal(payload, PortableTypedBinary.EncodePayload(PortableTypedBinary.DecodeModule(image)));
+                int[] nativeOrder = Enumerable.Range(1, count).Where(n => SemanticKind(n).HasValue).ToArray();
+                var nativeIndex = nativeOrder.Select((ordinal, index) => (ordinal, index))
+                    .ToDictionary(x => (long)x.ordinal, x => x.index);
+                foreach (bool parallel in new[] { false, true })
+                {
+                    var managed = PortableTypedTemporal.RunProcessModule(image, fuel: 20, maxDepth: 2,
+                        maxStack: 64, parallel: parallel);
+                    using var snapshot = managed.Snapshot;
+                    Assert.All(managed.Results, result => Assert.Null(result.Fault));
+                    Assert.Equal(0L, managed.Results[0].Value!.Value.Bits);
+                    Assert.Equal(finalValue, managed.Results[1].Value!.Value.Bits);
+                    Assert.Equal(managed.Results[0].Value!.Value.Bits, Marshal.ReadInt64(states, 5 * 8));
+                    Assert.Equal(managed.Results[1].Value!.Value.Bits, Marshal.ReadInt64(states, (11 + 5) * 8));
+                    var managedOrder = managed.Events.Where(e => e.Effect is { } effectData &&
+                        Comparable(effectData.Kind)).ToArray();
+                    Assert.Equal(nativeOrder.Length, managedOrder.Length);
+                    var managedIndex = managedOrder.Select((entry, index) => (entry.Id, index))
+                        .ToDictionary(x => x.Id, x => x.index);
+                    var managedClocks = managed.Events.ToDictionary(e => e.Id, e => e.LogicalTime);
+                    for (int k = 0; k < nativeOrder.Length; k++)
+                    {
+                        int ordinal = nativeOrder[k];
+                        var published = managedOrder[k];
+                        var semantic = published.Effect!;
+                        Assert.Equal(SemanticKind(ordinal)!.Value, semantic.Kind);
+                        Assert.Equal(Event(ordinal, 1), checked((long)published.Id.Context.Ordinal));
+                        var site = semantic.Typed!.Instruction!;
+                        Assert.Equal(Event(ordinal, 6), checked((long)site.Activation.ActivationOrdinal));
+                        Assert.Equal(Event(ordinal, 7), (long)site.Activation.FunctionIndex);
+                        Assert.Equal(Event(ordinal, 8), (long)site.InstructionOrdinal);
+                        // Explicit dependency IDs are translated to the same
+                        // semantic-event index, never compared as raw ordinals.
+                        long[] nativeDependencies = new[] { Event(ordinal, 12), Event(ordinal, 21), Event(ordinal, 22) }
+                            .Where(n => n != 0).Distinct().ToArray();
+                        int[] actualEdges = nativeDependencies.Select(n => nativeIndex[n]).Order().ToArray();
+                        int[] referenceEdges = semantic.Dependencies.Select(id => managedIndex[id]).Distinct().Order().ToArray();
+                        Assert.Equal(referenceEdges, actualEdges);
+                        foreach (long dependency in nativeDependencies)
+                        {
+                            Assert.True(dependency < ordinal);
+                            Assert.True(Event(checked((int)dependency), 3) < Event(ordinal, 3));
+                        }
+                        Assert.All(semantic.Dependencies, id => Assert.True(managedClocks[id] < published.LogicalTime));
+                        if (semantic.Shared is { } shared)
+                        {
+                            Assert.Equal(new long[] {
+                                checked((long)shared.Location), (long)shared.Primitive,
+                                unchecked((long)shared.Before), unchecked((long)shared.After),
+                                checked((long)shared.BeforeVersion), checked((long)shared.AfterVersion),
+                                unchecked((long)shared.Operand), unchecked((long)shared.Expected),
+                                shared.Written ? 1L : 0L
+                            }, new long[] {
+                                Event(ordinal, 26), Event(ordinal, 28), Event(ordinal, 29), Event(ordinal, 30),
+                                Event(ordinal, 31), Event(ordinal, 32), Event(ordinal, 33), Event(ordinal, 34),
+                                Event(ordinal, 35)
+                            });
+                            if (semantic.Kind == PortableTemporalEffectKind.SharedCompareExchange)
+                            {
+                                Assert.Equal(casWritten, shared.Written);
+                                Assert.Equal(casWritten ? 1L : 0L, Event(ordinal, 19));
+                            }
+                        }
+                        if (semantic.DesignationMessage is { } message)
+                        {
+                            bool sending = semantic.Kind == PortableTemporalEffectKind.MessageSend;
+                            Assert.Equal(sending ? message.Source : message.Destination, (ulong)Event(ordinal, 1));
+                            Assert.Equal(sending ? message.Destination : message.Source, (ulong)Event(ordinal, 17));
+                            Assert.Equal(message.Location.GetValueOrDefault(), (ulong)Event(ordinal, 19));
+                            Assert.Equal((long)message.Primitive, Event(ordinal, 18));
+                            Assert.Equal(sending ? message.SourceBinder : message.DestinationBinder, Binder(ordinal));
+                            Assert.Equal(from, message.SourceBinder);
+                            Assert.Equal(to, message.DestinationBinder);
+                        }
+                        if (semantic.Kind is PortableTemporalEffectKind.SharedCreate or PortableTemporalEffectKind.SharedRetire)
+                        {
+                            Assert.Equal(semantic.Value, (ulong)Event(ordinal, 19));
+                            if (semantic.Kind == PortableTemporalEffectKind.SharedCreate)
+                            {
+                                Assert.Equal(semantic.Auxiliary, (ulong)Event(ordinal, 29));
+                                Assert.Equal((long)semantic.ReferentType!.Value, Event(ordinal, 18));
+                            }
+                        }
+                    }
+                }
+            }
+            CompareManaged(journalCount, 146, casWritten: false);
+            // Change only the expected CAS literal. Both runtimes must
+            // decode the new artifact, commit the successful CAS, and
+            // transfer the changed value with the new writer dependency.
+            int expectedLiteral = Site(0, 3) + 5;
+            Marshal.WriteInt64(input, expectedLiteral, 146);
+            RefreshDigest();
+            Fresh();
+            Assert.Equal(20L, Schedule());
+            Assert.Equal(74L, Marshal.ReadInt64(states, (11 + 5) * 8));
+            Assert.Equal(9L, Event(16, 21));
+            CompareManaged(journalCount, 74, casWritten: true);
+            Marshal.WriteInt64(input, expectedLiteral, 73);
+            RefreshDigest();
             Assert.Equal(1L, Admit());
             Assert.Equal(2L, Prepare());
             Assert.Equal(0L, Schedule(19)); // journal exhaustion invalidates everything
