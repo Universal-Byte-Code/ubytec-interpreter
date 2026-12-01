@@ -3060,7 +3060,7 @@ public sealed class PortableSelfHostedTemporalTests
         var a = new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(from);
         var b = new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(to);
         var entries = new[] { scalar, scalar.Designate(), scalar.Designate(a), scalar.Designate(b),
-            scalar.Designate(a).Designate(a), scalar.Designate(b).Designate(b), scalar.Designate(a).Designate() }
+            scalar.Designate(a).Designate(a), scalar.Designate(b).Designate(b), scalar.Designate(a).Designate(), scalar.Designate().Designate() }
             .Select(t => t.Encode()).OrderBy(t => Convert.ToHexString(t), StringComparer.Ordinal).ToArray();
         int Index(PortableEntityTypeEntry entry) => Array.FindIndex(entries, e => e.SequenceEqual(entry.Encode()));
         // Prefix-only fixture. The remaining minimum function bytes are
@@ -3078,7 +3078,7 @@ public sealed class PortableSelfHostedTemporalTests
         nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
         try
         {
-            nint input = Alloc(bytes.Length), types = Alloc(34), output = Alloc(5),
+            nint input = Alloc(bytes.Length), types = Alloc(38), output = Alloc(5), pool = Alloc(5 + 8 + 32 * 9), scratch = Alloc(128),
                 initial = Alloc(3), grants = Alloc(12), table = Alloc(23);
             Marshal.Copy(bytes, 0, input, bytes.Length);
             long Invoke(string name, params string[] args)
@@ -3088,15 +3088,29 @@ public sealed class PortableSelfHostedTemporalTests
                 return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
             }
             long Prefix(int profile) => Invoke("TemporalTypedReadPrefixCore", Address(input), bytes.Length.ToString(),
-                Address(types), "33", profile.ToString());
+                Address(types), "37", profile.ToString());
             Assert.Equal(0L, Prefix(1));
-            Marshal.WriteInt64(types, 33 * 8, 123456);
+            Marshal.WriteInt64(types, 37 * 8, 123456);
             Marshal.WriteInt64(output, 4 * 8, 123456);
             Assert.Equal(1L, Prefix(2));
             int mixed = Index(scalar.Designate(a).Designate());
             int nested = Index(scalar.Designate(a).Designate(a));
             int peer = Index(scalar.Designate(b).Designate(b));
             int single = Index(scalar.Designate(a));
+            int local = Index(scalar.Designate()), nestedLocal = Index(scalar.Designate().Designate());
+            Assert.Equal(1L, Invoke("TemporalTypedInternInit", Address(pool), (5 + 8 + 32 * 9).ToString(),
+                "32", Address(input), bytes.Length.ToString(), Address(types), Address(scratch), "128"));
+            foreach (int index in Enumerable.Range(0, entries.Length))
+            {
+                long expected = index == Index(scalar) || index == local ? 1L : 0L;
+                long key = Invoke("TemporalTypedInternWire", Address(pool), index.ToString());
+                Assert.NotEqual(0L, key);
+                Assert.Equal(expected, Invoke("TemporalTypedMediumInvocationType",
+                    Address(types + (5 + index * 4) * 8), "1"));
+                Assert.Equal(expected, Invoke("TemporalTypedOriginSignature", Address(pool), key.ToString()));
+                Assert.Equal(expected, Invoke("TemporalTypedInternedCallType", Address(pool), key.ToString(), "1"));
+            }
+            Assert.True(nestedLocal >= 0); // parsed/interned, not an invocation type
             int offset = checked((int)Marshal.ReadInt64(types, (5 + mixed * 4) * 8));
             Assert.Equal(2L, Marshal.ReadInt64(types, (8 + mixed * 4) * 8));
             Assert.Equal(10L, Marshal.ReadInt64(types, (7 + mixed * 4) * 8));
@@ -3135,7 +3149,7 @@ public sealed class PortableSelfHostedTemporalTests
             byte[] deep = max.Encode();
             Marshal.Copy(deep, 0, raw, deep.Length);
             Assert.Equal(129L, Parse(deep.Length));
-            Assert.Equal(123456L, Marshal.ReadInt64(types, 33 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(types, 37 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(output, 4 * 8));
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
@@ -4011,6 +4025,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("retired-in-transit")]
     [InlineData("deadlock")]
     [InlineData("closed-source")]
+    [InlineData("late-closed-source")]
     [InlineData("no-read")]
     [InlineData("quota")]
     public void NativeMediumFaultsAndWaitClosureAgreeWithManaged(string scenario)
@@ -4031,7 +4046,7 @@ public sealed class PortableSelfHostedTemporalTests
                 Designate(), new(PortableTypedOperation.RetireDesignation, LiteralType: a), Zero(), new(PortableTypedOperation.Return)],
             "deadlock" => [new(PortableTypedOperation.ReceiveDesignation, 1, LiteralType: a),
                 new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)],
-            "closed-source" => [Zero(), new(PortableTypedOperation.Return)],
+            "closed-source" or "late-closed-source" => [Zero(), new(PortableTypedOperation.Return)],
             "quota" => [Zero(), new(PortableTypedOperation.CreateDesignation, LiteralType: a),
                 new(PortableTypedOperation.Stack, Opcode: 0x12), Zero(),
                 new(PortableTypedOperation.CreateDesignation, LiteralType: a),
@@ -4041,7 +4056,7 @@ public sealed class PortableSelfHostedTemporalTests
         };
         PortableTypedInstruction[] consumer = scenario switch
         {
-            "retired-in-transit" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
+            "retired-in-transit" or "late-closed-source" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
                 Receive(), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)],
             "quota" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
                 Zero(), new(PortableTypedOperation.Return)],
@@ -4137,10 +4152,12 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Contains(retired.Id, fault.Effect.Dependencies);
                 }
                 if (scenario == "deadlock") Assert.Equal(2, OfKind(14).Length);
-                if (scenario == "closed-source")
+                if (scenario is "closed-source" or "late-closed-source")
                 {
                     int closed = Assert.Single(OfKind(13));
                     Assert.Equal((long)Assert.Single(OfKind(4)), Event(closed, 14));
+                    Assert.Equal(scenario == "closed-source" ? 1 : 0, OfKind(12).Length);
+                    if (scenario == "late-closed-source") Assert.Equal(0L, Event(closed, 12));
                 }
                 if (scenario is "no-read" or "quota")
                 {

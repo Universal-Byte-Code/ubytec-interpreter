@@ -340,23 +340,14 @@ module (name:"temporal_typed_provenance",version:"0.1",author:"Ubytec")
         return TemporalCellGet(TemporalTypedInternRow(@pool, @key), 0) == 2
     }
 
-    // Reject contextual values that hide a common domain in invocation
-    // signatures: loan summaries do not yet describe those values.
+    // The proof and CALL/RETURN implementation use the same bounded
+    // invocation algebra. Recursive local values are not thereby banned.
     func TemporalTypedOriginSignature(t_uint64 pool,t_uint64 key) -> t_uint64
     {
         if @pool == 0
             return 1
         end
-        if !TemporalTypedInternValid(@pool, @key)
-            return 0
-        end
-        while @key != 0
-            if TemporalTypedOriginCommonType(@pool, @key)
-                return 0
-            end
-            key = TemporalTypedInternEvaluate(@pool, @key)
-        end
-        return 1
+        return TemporalTypedInternedCallType(@pool, @key, 1)
     }
 
     func TemporalTypedProvenanceFunction(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 flow,t_uint64 flowExtent,t_uint64 work,t_uint64 extent,t_uint64 effects) -> t_uint64

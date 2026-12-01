@@ -220,6 +220,19 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
         return TemporalTypedReadFunctionCore(@bytes, @length, @cursor, @directory, @fn, @row, @budget, 0)
     }
 
+    // This execution profile's invocation ABI admits ordinary scalars
+    // and a single contextual layer over a scalar. Recursive types are
+    // still valid local storage types, not general callable signatures.
+    // The row is from a validated exact domain type directory.
+    func TemporalTypedMediumInvocationType(t_uint64 row,t_uint64 allowVoid) -> t_uint64
+    {
+        t_uint64 depth = TemporalCellGet(@row, 3)
+        if @depth > 1 || TemporalCellGet(@row, 1) != @depth + 6
+            return 0
+        end
+        return TemporalCellGet(@row, 2) != 0 || (@allowVoid != 0 && @depth == 0)
+    }
+
     func TemporalTypedReadFunctionCore(t_uint64 bytes,t_uint64 length,t_uint64 cursor,t_uint64 directory,t_uint64 fn,t_uint64 row,t_uint64 budget,t_uint64 profile) -> t_uint64
     {
         local
@@ -239,11 +252,10 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
         if @bindings > 4096 || @arguments > @bindings || @resultIndex >= TemporalCellGet(@directory, 3)
             return 0
         end
-        // Common-domain values do not cross invocation boundaries in
-        // the managed executable profile either. Local bindings may
-        // hold a scalar medium designation behind contextual layers.
+        // Match the exact invocation contract of the native dispatcher.
+        // Common-domain and nested contextual values remain local types.
         typeRow = TemporalTypedTypeRow(@directory, @resultIndex)
-        if @profile == 2 && TemporalCellGet(@typeRow, 1) != TemporalCellGet(@typeRow, 3) + 6
+        if @profile == 2 && !TemporalTypedMediumInvocationType(@typeRow, 1)
             return 0
         end
         if @fn == TemporalCellGet(@directory, 1)
@@ -264,12 +276,17 @@ module (name:"temporal_typed_functions",version:"0.1",author:"Ubytec")
             if TemporalCellGet(@typeRow, 2) == 0
                 return 0
             end
-            if @profile == 2 && TemporalCellGet(@typeRow, 1) != TemporalCellGet(@typeRow, 3) + 6
-                if @i < @arguments || TemporalCellGet(@typeRow, 1) != TemporalCellGet(@typeRow, 3) + 22
-                    return 0
-                end
-                if TemporalAuthorityReadByte(@bytes, TemporalCellGet(@typeRow, 0) + TemporalCellGet(@typeRow, 3) - 1) != 2
-                    return 0
+            if @profile == 2
+                if @i < @arguments
+                    if !TemporalTypedMediumInvocationType(@typeRow, 0)
+                        return 0
+                    end
+                else
+                    if TemporalCellGet(@typeRow, 1) != TemporalCellGet(@typeRow, 3) + 6
+                        if TemporalCellGet(@typeRow, 1) != TemporalCellGet(@typeRow, 3) + 22 || TemporalAuthorityReadByte(@bytes, TemporalCellGet(@typeRow, 0) + TemporalCellGet(@typeRow, 3) - 1) != 2
+                            return 0
+                        end
+                    end
                 end
             end
             cursor = @cursor + 4

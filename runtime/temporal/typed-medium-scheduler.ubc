@@ -350,8 +350,11 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                         if @status == 5
                             offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
                             op = TemporalTypedIdentity(@bytes, @length, @offset, 20)
-                            // No new send to a terminated endpoint.
-                            if @op == 512 || @op == 520
+                            // No send to a terminated endpoint; an empty
+                            // blocking receive from a closed source faults
+                            // immediately rather than publishing a fake wait.
+                            // Already queued messages remain receivable.
+                            if @op == 512 || @op == 520 || @op == 514 || @op == 521
                                 peer = TemporalReadU32(@bytes, @offset + 3) + 1
                                 if @peer == 0 || @peer > @contexts
                                     failed = 1
@@ -359,9 +362,23 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                                 end
                                 status = TemporalCellGet(TemporalTypedMediumState(@states, @peer - 1), 0)
                                 if @status != 1 && @status != 6
-                                    kind = 6
-                                    call TemporalCellSet(@state, 0, 3)
-                                    status = 0
+                                    if @op == 512 || @op == 520
+                                        kind = 6
+                                        call TemporalCellSet(@state, 0, 3)
+                                        status = 0
+                                    else
+                                        if TemporalTypedMediumPending(@queue, @pipes, @peer, @context, @op)
+                                            status = 5
+                                        else
+                                            kind = 13
+                                            call TemporalCellSet(@state, 0, 7)
+                                            status = 0
+                                        end
+                                    end
+                                    if @status == 0
+                                        closedCommit = TemporalCellGet(TemporalTypedMediumState(@states, @peer - 1), 10)
+                                        clock = TemporalTypedMediumDependencyClock(@events, @count, @closedCommit, @clock)
+                                    end
                                 else
                                     status = 5
                                 end
