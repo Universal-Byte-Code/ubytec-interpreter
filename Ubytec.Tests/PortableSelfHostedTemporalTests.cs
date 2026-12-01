@@ -3512,6 +3512,12 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(123456L, Marshal.ReadInt64(loans, loanStride * 2 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(operands, operandStride * 2 * 8));
             nint stepOutput = Alloc(2);
+            Marshal.WriteInt64(stepOutput, 123456);
+            Assert.Equal(5L, Invoke("TemporalTypedInternedDispatch", Address(run), "1", Address(stepOutput), "2"));
+            Assert.Equal(5L, Invoke("TemporalTypedInternedDispatch", Address(run), "2", Address(stepOutput), "2"));
+            Assert.Equal(0L, Marshal.ReadInt64(frames, 7 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(frames, (frameStride + 7) * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(stepOutput));
             // Exercise the new private access kernel with the already
             // admitted pool and prepared context-local storage.
             string TypeId(int wireIndex) => Invoke("TemporalTypedInternWire", Address(pool), wireIndex.ToString()).ToString();
@@ -3610,16 +3616,18 @@ public sealed class PortableSelfHostedTemporalTests
                     $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
                 return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
             }
-            Assert.Equal(1L, Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
+            long Admit() => Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
                 Address(hashScratch), "352", Address(types), "64", Address(functions), "19",
                 Address(topology), "5", Address(header), Address(names), "2304", Address(locations), "3",
                 Address(grants), "0", Address(authorities), "0", Address(relations), "0", Address(designations), "0",
                 Address(trusted), binding.Length.ToString(), Address(table), "11", Address(dynamicTable), "20",
                 Address(queue), "1", "1", "1", "1", Address(sites), "13", Address(pool), "512", "32",
                 Address(scratch), "128", Address(work), "4", Address(flow), "1024", Address(origins), "1024",
-                Address(effects), "8", Address(receipt), "18"));
-            Assert.Equal(1L, Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
-                "2", "4", "2", Address(frames), "13", Address(arena), "28", Address(ledger), "18", Address(operands), "1028"));
+                Address(effects), "8", Address(receipt), "18");
+            long Prepare() => Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
+                "2", "4", "2", Address(frames), "13", Address(arena), "28", Address(ledger), "18", Address(operands), "1028");
+            Assert.Equal(1L, Admit());
+            Assert.Equal(1L, Prepare());
             long scalar = Invoke("TemporalTypedInternScalar", Address(pool), "10", "0");
             long reference = Invoke("TemporalTypedInternDesignate", Address(pool), scalar.ToString(), "1", "0", "0");
             Assert.Equal(1L, Invoke("TemporalTypedInternedAccessCreate", Address(run), "1", "1", "0", "0", scalar.ToString(), "42"));
@@ -3667,6 +3675,19 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(scalar, Marshal.ReadInt64(output));
             Assert.Equal(42L, Marshal.ReadInt64(output, 8));
             Assert.Equal(0L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(output, 16));
+
+            // Fresh admission after root completion. Execute the entire
+            // program with no seeded operands or manually advanced PCs.
+            Assert.Equal(1L, Admit());
+            Assert.Equal(1L, Prepare());
+            long Step() => Invoke("TemporalTypedInternedDispatch", Address(run), "1", Address(output), "2");
+            foreach (long expected in new long[] { 1, 1, 1, 3, 1, 1, 4, 1, 4 })
+                Assert.Equal(expected, Step());
+            Assert.Equal(scalar, Marshal.ReadInt64(output));
+            Assert.Equal(42L, Marshal.ReadInt64(output, 8));
+            Assert.Equal(0L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(0L, Step());
             Assert.Equal(123456L, Marshal.ReadInt64(output, 16));
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }

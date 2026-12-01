@@ -43,3 +43,4 @@ typed-domain-types.ubc
 typed-type-intern.ubc
 typed-interned-access.ubc
 typed-interned-calls.ubc
+typed-interned-dispatch.ubc
