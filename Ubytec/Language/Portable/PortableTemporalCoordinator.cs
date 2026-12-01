@@ -547,10 +547,21 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         Publication.RequireCapacity();
     }
 
+    // The source and typed adapters currently admit public execution
+    // only. They must never publish an unlabelled payload or mutate a
+    // public resource after a context has observed confidential control.
+    // The scalar confidential adapter uses its own labelled boundaries.
+    private void RequirePublicInterpreterTurn(PortableTurnKey key)
+    {
+        RequireCommitTurn(key);
+        if (ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
+            throw new UnauthorizedAccessException("Public interpreter cannot execute a confidential context.");
+    }
+
     internal PortableActivationId EnterSource(PortableTurnKey key,
         PortableLoadedInstanceId instance, uint function)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         Identity.RequireManagedSource(instance);
         var entry = Identity.EnterObserved(key.Context, instance, function);
         Publication.Publish(new PortableTemporalEffect(entry.Id, PortableTemporalEffectKind.SourceActivationEnter,
@@ -560,7 +571,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
 
     internal void LeaveSource(PortableTurnKey key, PortableActivationId activation, bool aborted)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign activation.");
         Identity.RequireCurrentSource(activation);
         var exit = Identity.CloseObserved(activation, aborted);
@@ -574,7 +585,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     internal PortableActivationId EnterTyped(PortableTurnKey key, PortableLoadedInstanceId instance,
         uint function, PortableActivationId? caller = null, int? callerPc = null)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         Identity.RequireManagedTyped(instance);
         if (caller.HasValue != callerPc.HasValue || caller is { } c && c.Context != key.Context)
             throw new InvalidOperationException("Invalid typed call attribution.");
@@ -593,7 +604,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
 
     internal void LeaveTyped(PortableTurnKey key, PortableActivationId activation, bool aborted)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign typed activation.");
         var site = Identity.CurrentTypedActivation(activation);
         var exit = Identity.CloseObserved(activation, aborted);
@@ -606,7 +617,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // may be followed by a separate fault boundary and ordered unwinding.
     internal void AdmitTypedInstruction(PortableTurnKey key, PortableActivationId activation, int pc)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign typed activation.");
         var site = Identity.CurrentTypedInstruction(activation, pc);
         Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
@@ -617,7 +628,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     internal void CommitCapabilitySurrender(PortableTurnKey key, PortableActivationId activation,
         int pc, int slot, Func<bool> surrender)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context || slot < 0)
             throw new InvalidDataException("Invalid capability surrender boundary.");
         var site = Identity.CurrentTypedInstruction(activation, pc);
@@ -633,7 +644,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     internal bool CommitCapabilityQuery(PortableTurnKey key, PortableActivationId activation,
         int pc, int slot, Func<bool> query)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context || slot < 0)
             throw new InvalidDataException("Invalid capability query boundary.");
         var site = Identity.CurrentTypedInstruction(activation, pc);
@@ -649,7 +660,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
 
     internal void RecordTypedFault(PortableTurnKey key)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         Publish(key.Context.Ordinal, PortableTemporalEffectKind.TypedFault, 0, 0, NominalAdmissionDependencies());
         ClearTypedWait(key.Context.Ordinal);
     }
@@ -676,7 +687,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
 
     internal void AdmitSourceStatement(PortableTurnKey key, PortableActivationId activation, int pc)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign activation.");
         Identity.RequireCurrentSource(activation, pc);
         Publish(key.Context.Ordinal, PortableTemporalEffectKind.SourceStatement, checked((ulong)pc), activation.Ordinal);
@@ -684,7 +695,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
 
     internal void RecordSourceExpression(PortableTurnKey key, PortableActivationId activation, int steps)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context || steps < 0) throw new InvalidOperationException("Invalid expression boundary.");
         Identity.RequireCurrentSource(activation);
         Publish(key.Context.Ordinal, PortableTemporalEffectKind.SourceExpression, checked((ulong)steps), activation.Ordinal);
@@ -692,13 +703,13 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
 
     internal void RecordSourceFault(PortableTurnKey key)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         Publish(key.Context.Ordinal, PortableTemporalEffectKind.SourceFault, 0);
     }
 
     internal void TerminateSource(PortableTurnKey key, bool aborted)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         Terminate(key.Context.Ordinal, aborted);
     }
 

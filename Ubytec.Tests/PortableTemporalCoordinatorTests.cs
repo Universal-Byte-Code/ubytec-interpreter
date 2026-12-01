@@ -75,6 +75,37 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Throws<ObjectDisposedException>(() => { _ = complete.Journal[0]; });
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PublicInterpreterBoundariesRejectConfidentialContextBeforePublication(bool parallel)
+    {
+        using var coordinator = new PortableTemporalCoordinator();
+        var context = coordinator.CreateContext();
+        int before = coordinator.Events.Count;
+        bool attempted = false;
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            coordinator.RunScalarRound(key => key, (key, prepared) =>
+            {
+                Assert.Equal(context, prepared.Context);
+                Assert.Equal(PortableEventVisibility.Secret,
+                    coordinator.ClassifyScalarTurn(key, PortableEventVisibility.Secret));
+                attempted = true;
+                // Deliberately invalid identity/slot: confidentiality must
+                // be checked before accessing the public typed identity bank.
+                Assert.Throws<UnauthorizedAccessException>(() => coordinator.EnterTyped(key, default, 0));
+                Assert.Throws<UnauthorizedAccessException>(() => coordinator.EnterSource(key, default, 0));
+                Assert.Throws<UnauthorizedAccessException>(() => coordinator.AdmitTypedInstruction(key, default, 0));
+                Assert.Throws<UnauthorizedAccessException>(() => coordinator.CommitTypedPipe(key, default, 0, context, false, 0, true));
+                Assert.Throws<UnauthorizedAccessException>(() => coordinator.CommitCapabilityQuery(key, default, 0, 0,
+                    () => throw new InvalidOperationException("Capability callback must not execute.")));
+                Assert.Equal(before, coordinator.Events.Count);
+                coordinator.RecordTypedFault(key);
+            }, parallel));
+        Assert.True(attempted);
+        Assert.Equal(before, coordinator.ProjectPublicTimeline().Count);
+    }
+
     [Fact]
     public void PublicationEncryptsSecretPayloadsAndOrdersDependenciesWithoutDisclosure()
     {

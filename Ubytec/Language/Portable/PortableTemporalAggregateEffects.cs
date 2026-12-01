@@ -197,7 +197,7 @@ public sealed partial class PortableTemporalCoordinator
     internal PortableAggregateDesignation CommitAggregateCreation(PortableTurnKey key,
         PortableAggregateCreationRequest request, PortableTypedEventData? typed = null)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         ArgumentNullException.ThrowIfNull(request);
         var authorityKey = (key.Context.Ordinal, request.Binder, request.Contract);
         if (ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public ||
@@ -230,7 +230,7 @@ public sealed partial class PortableTemporalCoordinator
     // operation. No worker obtains mutable aggregate storage.
     internal RuntimeCellValue? CommitAggregate(PortableTurnKey key, PortableAggregateRequest request, PortableTypedEventData? typed = null)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         ArgumentNullException.ThrowIfNull(request);
         var target = request.Target;
         if (target is null || target.Location.Session != Session ||
@@ -321,7 +321,7 @@ public sealed partial class PortableTemporalCoordinator
     internal PortableTypedEventData AggregateInstruction(PortableTurnKey key, PortableActivationId activation,
         int pc, PortableTypedOperation operation)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context) throw new InvalidDataException("Foreign aggregate activation.");
         var site = Identity.CurrentTypedInstruction(activation, pc);
         if (site.Opcode != Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(operation).Encode()))
@@ -332,7 +332,7 @@ public sealed partial class PortableTemporalCoordinator
     internal PortableAggregateValue CommitWholeAggregate(PortableTurnKey key, PortableAggregateDesignation target,
         PortableAggregateValue? replacement, PortableTypedEventData typed)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         var required = replacement is null ? PortableSharedRights.Read : PortableSharedRights.Write;
         if (target.Location.Session != Session || !_aggregateCells.TryGetValue(target.Location.Ordinal, out var cell) ||
             target.Medium != cell.Medium || target.Contract != cell.Contract.Fingerprint ||

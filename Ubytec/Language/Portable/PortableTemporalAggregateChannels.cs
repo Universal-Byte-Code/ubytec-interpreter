@@ -83,7 +83,7 @@ public sealed partial class PortableTemporalCoordinator
         bool send, Guid binder, string contract, PortableAggregateDesignation? designation = null, PortableTypedEventData? typed = null,
         bool component = false, int? leaf = null)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (peer.Session != Session || ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
             throw new InvalidDataException("Foreign or confidential aggregate channel endpoint.");
         var channel = send ? (key.Context.Ordinal, peer.Ordinal) : (peer.Ordinal, key.Context.Ordinal);

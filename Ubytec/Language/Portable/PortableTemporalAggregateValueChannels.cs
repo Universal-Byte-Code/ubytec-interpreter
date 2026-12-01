@@ -42,7 +42,7 @@ public sealed partial class PortableTemporalCoordinator
         PortableRuntimeContextId peer, bool send, PortableAggregateContract contract,
         PortableAggregateValue? value = null, PortableTypedEventData? typed = null)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         ArgumentNullException.ThrowIfNull(contract);
         if (peer.Session != Session || ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
             throw new InvalidDataException("Foreign or confidential aggregate value channel endpoint.");

@@ -231,7 +231,7 @@ public sealed partial class PortableTemporalCoordinator
         PortableSharedLocationId location, ulong operand, ulong expected,
         PortableTypedOperation? occurrenceOperation = null, PrimitiveType primitive = PrimitiveType.UInt64)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context || location.Session != Session ||
             !_cells.TryGetValue(location.Ordinal, out var cell) || cell.Primitive != primitive ||
             cell.Visibility != PortableEventVisibility.Public ||
@@ -296,7 +296,7 @@ public sealed partial class PortableTemporalCoordinator
     internal PortableMediumDesignation CommitTypedCreation(PortableTurnKey key, PortableActivationId activation,
         int pc, EntityDomain.CommonMedium domain, ulong initial, PrimitiveType primitive = PrimitiveType.UInt64)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         var authorityKey = (key.Context.Ordinal, domain.Binder, primitive);
         if (activation.Context != key.Context || ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public ||
             !PortableCallableTable.IsScalarSignatureType(primitive, 0, 1, false) ||
@@ -328,7 +328,7 @@ public sealed partial class PortableTemporalCoordinator
     internal void CommitTypedRetirement(PortableTurnKey key, PortableActivationId activation, int pc,
         PortableSharedLocationId location, PrimitiveType primitive = PrimitiveType.UInt64)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context || location.Session != Session ||
             !_cells.TryGetValue(location.Ordinal, out var cell) || cell.Primitive != primitive ||
             cell.Visibility != PortableEventVisibility.Public ||
@@ -403,7 +403,7 @@ public sealed partial class PortableTemporalCoordinator
         PortableActivationId activation, int pc, PortableRuntimeContextId peer, bool send, ulong payload,
         bool blocking = false, PrimitiveType payloadType = PrimitiveType.UInt64)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context || peer.Session != Session)
             throw new InvalidDataException("Foreign typed pipe endpoint.");
         var site = Identity.CurrentTypedInstruction(activation, pc);
@@ -449,7 +449,7 @@ public sealed partial class PortableTemporalCoordinator
         PortableTurnKey key, PortableActivationId activation, int pc, PortableRuntimeContextId peer,
         bool send, EntityDomain.CommonMedium binder, PortableMediumDesignation? payload, PrimitiveType primitive = PrimitiveType.UInt64)
     {
-        RequireCommitTurn(key);
+        RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context || peer.Session != Session ||
             ContextVisibility(key.Context.Ordinal) != PortableEventVisibility.Public)
             throw new InvalidDataException("Foreign or confidential designation pipe endpoint.");
