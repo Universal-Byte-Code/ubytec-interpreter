@@ -1528,6 +1528,47 @@ public sealed class PortableSelfHostedTemporalTests
                 Address(dispatchOperands), "1028", Address(dispatchArguments), "320", Address(dispatchEdges), "6", "64", Address(dispatchOutput)));
             Assert.Equal(1L, Marshal.ReadInt64(dispatchOutput, 8));
             Assert.Equal(1L, PolicyInvoke("TemporalAuthorityEmpty", Address(serialBank)));
+            // Two independent contexts, one deterministic commit order.
+            nint scheduledBank = Allocate(32 * 8), scheduledStates = Allocate(12 * 8),
+                scheduledFrames = Allocate(26 * 8), scheduledArenas = Allocate(56 * 8),
+                scheduledLoans = Allocate(64 * 8), scheduledOperands = Allocate(2056 * 8),
+                scheduledEvents = Allocate((128 * 12 + 1) * 8);
+            long Schedule(string fuel, string eventExtent) =>
+                PolicyInvoke("TemporalTypedSchedule", Address(receipt), Address(input), typed.Length.ToString(),
+                    Address(types), Address(functions), Address(sites), Address(authority), Address(policy), Address(inferred),
+                    Address(scheduledBank), "2", fuel, "2", "4", "4", Address(scheduledStates), "12",
+                    Address(scheduledFrames), "26", Address(scheduledArenas), "56", Address(scheduledLoans), "64",
+                    Address(scheduledOperands), "2056", Address(dispatchArguments), "320", Address(dispatchEdges), "6",
+                    Address(scheduledEvents), eventExtent);
+            Assert.Equal(1L, PolicyInvoke("TemporalTypedPolicyInitBank", Address(policy), Address(scheduledBank), "32", Address(modes), "1", "4"));
+            Marshal.WriteInt64(scheduledEvents, 128 * 12 * 8, 123456);
+            long eventCount = Schedule("64", "1536");
+            Assert.InRange(eventCount, 4L, 128L);
+            Assert.Equal(2L, Marshal.ReadInt64(scheduledStates));
+            Assert.Equal(2L, Marshal.ReadInt64(scheduledStates, 6 * 8));
+            Assert.Equal(1L, Marshal.ReadInt64(scheduledStates, 5 * 8));
+            Assert.Equal(1L, Marshal.ReadInt64(scheduledStates, 11 * 8));
+            long[] projection = new long[checked((int)eventCount * 12)];
+            Marshal.Copy(scheduledEvents, projection, 0, projection.Length);
+            for (int i = 0; i < eventCount; i++)
+            {
+                Assert.Equal(i + 1L, projection[i * 12 + 4]);
+                Assert.Equal(i % 2 + 1L, projection[i * 12 + 1]);
+                Assert.Equal(i / 2L, projection[i * 12]);
+            }
+            Assert.Equal(2, Enumerable.Range(0, (int)eventCount).Count(i => projection[i * 12 + 5] == 2));
+            Assert.Equal(2, Enumerable.Range(0, (int)eventCount).Count(i => projection[i * 12 + 5] == 4));
+            Assert.Equal(123456L, Marshal.ReadInt64(scheduledEvents, 128 * 12 * 8));
+            Assert.Equal(1L, PolicyInvoke("TemporalAuthorityEmpty", Address(scheduledBank)));
+            Assert.Equal(eventCount, Schedule("64", "1536"));
+            long[] repeated = new long[projection.Length];
+            Marshal.Copy(scheduledEvents, repeated, 0, repeated.Length);
+            Assert.Equal(projection, repeated);
+            Assert.Equal(6L, Schedule("1", "1536")); // admission, one instruction, fuel event
+            Assert.Equal(5L, Marshal.ReadInt64(scheduledStates));
+            Assert.Equal(5L, Marshal.ReadInt64(scheduledStates, 6 * 8));
+            Assert.Equal(0L, Schedule("64", "24")); // no room after root admission
+            Assert.Equal(1L, PolicyInvoke("TemporalAuthorityEmpty", Address(scheduledBank)));
             var use = Assert.Single(request.Uses);
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Pc = int.MaxValue }] }));
             Assert.Equal(0L, Rebind(request with { Uses = [use with { Argument = 1 }] }));

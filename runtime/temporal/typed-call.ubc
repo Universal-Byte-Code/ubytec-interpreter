@@ -204,6 +204,19 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
         return @child
     }
 
+    // Shared committed instruction boundary for serial and scheduled runs.
+    // Status 3 now denotes a successfully committed CALL.
+    func TemporalTypedCommitStep(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 directory,t_uint64 policy,t_uint64 effects,t_uint64 frames,t_uint64 arena,t_uint64 ledger,t_uint64 bank,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 edges,t_uint64 edgeExtent,t_uint64 output) -> t_uint64
+    {
+        t_uint64 status = TemporalTypedDispatchRoot(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @output)
+        if @status == 3
+            if !TemporalTypedDispatchCall(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @arguments, @argumentExtent, @edges, @edgeExtent)
+                return 0
+            end
+        end
+        return @status
+    }
+
     // Bounded serial runner for the contextual scalar designation profile.
     // One fuel unit per committed instruction including CALL and RETURN.
     // 1 completed, 2 trap, 0 denied/unsupported/fuel exhausted. No temporal
@@ -216,20 +229,14 @@ module (name:"temporal_typed_call",version:"0.1",author:"Ubytec")
         end
         while @fuel != 0
             --fuel
-            status = TemporalTypedDispatchRoot(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @output)
-            if @status == 3
-                if !TemporalTypedDispatchCall(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @arguments, @argumentExtent, @edges, @edgeExtent)
-                    return 0
+            status = TemporalTypedCommitStep(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @frames, @arena, @ledger, @bank, @operands, @operandExtent, @arguments, @argumentExtent, @edges, @edgeExtent, @output)
+            if @status == 4
+                if TemporalCellGet(@frames, 3) == 0
+                    return 1
                 end
             else
-                if @status == 4
-                    if TemporalCellGet(@frames, 3) == 0
-                        return 1
-                    end
-                else
-                    if @status != 1
-                        return @status
-                    end
+                if @status != 1 && @status != 3
+                    return @status
                 end
             end
         end
