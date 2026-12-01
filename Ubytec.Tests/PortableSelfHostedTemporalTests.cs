@@ -4574,7 +4574,8 @@ public sealed class PortableSelfHostedTemporalTests
                 hashScratch = Alloc(352), receipt = Alloc(18), run = Alloc(11),
                 frames = Alloc(64), arenas = Alloc(128), loans = Alloc(128), operands = Alloc(2056),
                 states = Alloc(22), scalarQueue = Alloc(64), effect = Alloc(24), events = Alloc(39 * 64),
-                continuation = Alloc(20), relocated = Alloc(39 * 64), window = Alloc(39 * 2);
+                continuation = Alloc(20), relocated = Alloc(39 * 64), window = Alloc(39 * 2),
+                dependencyScratch = Alloc(39 * 4);
             Marshal.Copy(bytes, 0, input, bytes.Length);
             Marshal.Copy(binding, 0, trusted, binding.Length);
             Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
@@ -4597,59 +4598,89 @@ public sealed class PortableSelfHostedTemporalTests
             int count;
             if (paged)
             {
-                Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(continuation), "20"));
-                long ContinuePage(int capacity) => Invoke("TemporalTypedScheduleMediumPaged", Address(run), "32",
-                    Address(states), "22", Address(scalarQueue), "64", "4", Address(effect), "24",
-                    Address(window), (39 * capacity).ToString(), Address(continuation), "20");
-                long Ack(ulong ordinal) => Invoke("TemporalTypedMediumPagedAcknowledge",
-                    Address(continuation), "20", ordinal.ToString());
-                Assert.Equal(5L, ContinuePage(2));
-                Assert.Equal(2L, Marshal.ReadInt64(continuation, 8));
-                Assert.Equal(2L, Marshal.ReadInt64(continuation, 18 * 8));
-                Assert.Equal(0L, ContinuePage(2)); // cannot execute before publication
-                long[] rows = new long[78];
-                Marshal.Copy(window, rows, 0, rows.Length);
-                Marshal.Copy(rows, 0, events, rows.Length);
-                Assert.Equal(0L, Ack(1));
-                Assert.Equal(1L, Ack(2));
-                int accepted = 2;
-                for (int attempts = 0; attempts < 64; attempts++)
+                string journalPath = Directory.CreateTempSubdirectory("ubytec-medium-paged-").FullName;
+                try
                 {
-                    long status = ContinuePage(1);
-                    if (status == 2) break;
-                    Assert.Equal(4L, status);
-                    Assert.Equal((long)accepted + 1, Marshal.ReadInt64(continuation, 8));
-                    Assert.Equal(0L, ContinuePage(1));
-                    string Dependency(int field)
+                    var blocks = new CachedJournalBlockStore(new FileJournalBlockStore(
+                        Path.Combine(journalPath, "blocks"), JournalStorageAccess.Mapped), 0);
+                    using var heads = new FileJournalHeadStore(Path.Combine(journalPath, "heads"), blocks,
+                        Guid.NewGuid(), 39, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                    using var writer = new PublicJournalWriter(heads, heads.Create(),
+                        journalPath, JournalStorageAccess.Mapped, 59);
+                    var bridge = new PublicMediumJournalBridge(writer);
+                    ulong[] ReadWindow(int rowCount)
                     {
-                        long ordinal = Marshal.ReadInt64(window, field * 8);
-                        if (ordinal == 0) return "0";
-                        Assert.InRange(ordinal, 1L, (long)accepted);
-                        return Address(events + checked((int)(ordinal - 1) * 39 * 8));
+                        long[] cells = new long[39 * rowCount];
+                        Marshal.Copy(window, cells, 0, cells.Length);
+                        return cells.Select(x => unchecked((ulong)x)).ToArray();
                     }
-                    string[] deps = new[] { 12, 14, 21, 22 }.Select(Dependency).ToArray();
-                    long Resolve(string[] evidence) => Invoke("TemporalTypedMediumPagedResolve",
-                        Address(continuation), "20", Address(window), evidence[0], evidence[1], evidence[2], evidence[3]);
-                    if (deps.Any(d => d != "0"))
+                    Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(continuation), "20"));
+                    long ContinuePage(int capacity) => Invoke("TemporalTypedScheduleMediumPaged", Address(run), "32",
+                        Address(states), "22", Address(scalarQueue), "64", "4", Address(effect), "24",
+                        Address(window), (39 * capacity).ToString(), Address(continuation), "20");
+                    long Ack(ulong ordinal) => Invoke("TemporalTypedMediumPagedAcknowledge",
+                        Address(continuation), "20", ordinal.ToString());
+                    Assert.Equal(5L, ContinuePage(2));
+                    Assert.Equal(2L, Marshal.ReadInt64(continuation, 8));
+                    Assert.Equal(2L, Marshal.ReadInt64(continuation, 18 * 8));
+                    Assert.Equal(0L, ContinuePage(2)); // cannot execute before publication
+                    Assert.Equal(0L, Ack(1));
+                    Assert.Equal(2UL, bridge.Publish(ReadWindow(2), 2).LastOrdinal);
+                    Assert.Equal(1L, Ack(2));
+                    int accepted = 2;
+                    for (int attempts = 0; attempts < 64; attempts++)
                     {
-                        long[] provisional = new long[39];
-                        Marshal.Copy(window, provisional, 0, 39);
-                        Assert.Equal(0L, Resolve(["0", "0", "0", "0"]));
-                        long[] unchanged = new long[39];
-                        Marshal.Copy(window, unchanged, 0, 39);
-                        Assert.Equal(provisional, unchanged);
+                        long status = ContinuePage(1);
+                        if (status == 2) break;
+                        Assert.Equal(4L, status);
+                        Assert.Equal((long)accepted + 1, Marshal.ReadInt64(continuation, 8));
+                        Assert.Equal(0L, ContinuePage(1));
+                        string Dependency(int field)
+                        {
+                            long ordinal = Marshal.ReadInt64(window, field * 8);
+                            if (ordinal == 0) return "0";
+                            Assert.InRange(ordinal, 1L, (long)accepted);
+                            ulong[] row = new ulong[39];
+                            Assert.True(bridge.TryReadDependency((ulong)ordinal, row));
+                            int slot = field switch { 12 => 0, 14 => 1, 21 => 2, _ => 3 };
+                            nint address = dependencyScratch + slot * 39 * 8;
+                            Marshal.Copy(row.Select(x => unchecked((long)x)).ToArray(), 0, address, 39);
+                            return Address(address);
+                        }
+                        string[] deps = new[] { 12, 14, 21, 22 }.Select(Dependency).ToArray();
+                        long Resolve(string[] evidence) => Invoke("TemporalTypedMediumPagedResolve",
+                            Address(continuation), "20", Address(window), evidence[0], evidence[1], evidence[2], evidence[3]);
+                        if (deps.Any(d => d != "0"))
+                        {
+                            long[] provisional = new long[39];
+                            Marshal.Copy(window, provisional, 0, 39);
+                            Assert.Equal(0L, Resolve(["0", "0", "0", "0"]));
+                            long[] unchanged = new long[39];
+                            Marshal.Copy(window, unchanged, 0, 39);
+                            Assert.Equal(provisional, unchanged);
+                        }
+                        Assert.Equal(5L, Resolve(deps));
+                        Assert.Equal(0L, ContinuePage(1));
+                        ulong ordinal = (ulong)accepted + 1;
+                        Assert.Equal(ordinal, bridge.Publish(ReadWindow(1), ordinal).LastOrdinal);
+                        accepted++;
+                        Assert.Equal(1L, Ack(ordinal));
                     }
-                    Assert.Equal(5L, Resolve(deps));
-                    Assert.Equal(0L, ContinuePage(1));
-                    long[] row = new long[39];
-                    Marshal.Copy(window, row, 0, 39);
-                    Marshal.Copy(row, 0, events + accepted * 39 * 8, 39);
-                    accepted++;
-                    Assert.Equal(1L, Ack((ulong)accepted));
+                    Assert.Equal(2L, Marshal.ReadInt64(continuation));
+                    count = accepted;
+                    Assert.Equal((long)count, Marshal.ReadInt64(continuation, 8));
+                    Assert.Equal((ulong)count, bridge.PublishedOrdinal);
+                    Assert.Equal(0, blocks.ResidentCount);
+                    // Only materialize the completed fixture for the existing
+                    // differential assertions; execution never used this array.
+                    for (int i = 1; i <= count; i++)
+                    {
+                        ulong[] row = new ulong[39];
+                        Assert.True(writer.TryRead((ulong)i, row));
+                        Marshal.Copy(row.Select(x => unchecked((long)x)).ToArray(), 0, events + (i - 1) * 39 * 8, 39);
+                    }
                 }
-                Assert.Equal(2L, Marshal.ReadInt64(continuation));
-                count = accepted;
-                Assert.Equal((long)count, Marshal.ReadInt64(continuation, 8));
+                finally { Directory.Delete(journalPath, recursive: true); }
             }
             else
             {

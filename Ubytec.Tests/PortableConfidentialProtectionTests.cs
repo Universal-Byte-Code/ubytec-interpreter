@@ -850,6 +850,59 @@ public class PortableConfidentialProtectionTests
     }
 
     [Fact]
+    public void PublicMediumBridgeRetriesExactWindowAcrossStorageFailureAndUncertainPublication()
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-medium-bridge-").FullName;
+        try
+        {
+            string headPath = Path.Combine(directory, "heads");
+            var backing = new CountingJournalStore(new FileJournalBlockStore(
+                Path.Combine(directory, "blocks"), JournalStorageAccess.Buffered));
+            var barrier = new RecordingJournalBarrier();
+            using var heads = new FileJournalHeadStore(headPath, backing, Guid.NewGuid(), 39,
+                RandomNumberGenerator.GetBytes(32), barrier);
+            using var writer = new PublicJournalWriter(heads, heads.Create(), directory,
+                JournalStorageAccess.Buffered, 47);
+            var bridge = new PublicMediumJournalBridge(writer);
+            ulong[] Row(ulong ordinal)
+            {
+                var row = Enumerable.Repeat(1UL, 39).ToArray();
+                row[3] = ordinal; row[4] = ordinal;
+                return row;
+            }
+            ulong[] roots = [.. Row(1), .. Row(2)];
+            backing.FailWrite = true;
+            Assert.Throws<IOException>(() => bridge.Publish(roots, 2));
+            backing.FailWrite = false;
+            Assert.Equal(1UL, writer.LastAccepted);
+            Assert.Equal(0UL, bridge.PublishedOrdinal);
+            ulong[] restored = new ulong[39];
+            Assert.False(bridge.TryReadDependency(1, restored));
+            ulong[] altered = roots.ToArray();
+            altered[38] = 77;
+            Assert.Throws<CryptographicException>(() => bridge.Publish(altered, 2));
+            Assert.Equal(2UL, bridge.Publish(roots, 2).LastOrdinal);
+            Assert.True(bridge.TryReadDependency(1, restored));
+            Assert.Equal(Row(1), restored);
+            string thirdHead = Path.Combine(headPath, "0000000000000003.head");
+            barrier.Observe = path =>
+            {
+                if (path == headPath && File.Exists(thirdHead)) throw new IOException("post-rename");
+            };
+            var uncertain = Assert.Throws<JournalPublicationUncertainException>(() => bridge.Publish(Row(3), 3));
+            Assert.Equal(2UL, bridge.PublishedOrdinal);
+            Assert.False(bridge.TryReadDependency(3, restored));
+            barrier.Observe = null;
+            Assert.Equal(uncertain.Checkpoint.Digest, bridge.Publish(Row(3), 3).Digest);
+            Assert.Equal(uncertain.Checkpoint.Digest, bridge.Publish(Row(3), 3).Digest);
+            Assert.True(bridge.TryReadDependency(3, restored));
+            Assert.Equal(Row(3), restored);
+            Assert.Throws<InvalidDataException>(() => bridge.Publish(Row(5), 5));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {
         var sender = new TestSender { FailSecond = true };
