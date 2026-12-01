@@ -2872,6 +2872,18 @@ public sealed class PortableSelfHostedTemporalTests
                 Assert.Equal(42L, Marshal.ReadInt64(states, 14 * 8));
                 Assert.Equal(1L, Marshal.ReadInt64(arenas, 3 * 8)); // only first identity issued
                 Assert.Equal(0L, Marshal.ReadInt64(arenas, 4 * 8)); // abort retires first binding
+                foreach (bool parallel in new[] { false, true })
+                {
+                    var managed = PortableTypedTemporal.Run([source, destination], [0, 1], fuel: 20,
+                        maxDepth: 1, maxStack: 64, pipes: edges, parallel: parallel, maxIndividuals: 1, maxLoans: 1);
+                    using var snapshot = managed.Snapshot;
+                    Assert.IsType<InvalidDataException>(managed.Results[0].Fault);
+                    Assert.Null(managed.Results[1].Fault);
+                    Assert.Equal(42L, managed.Results[1].Value!.Value.Bits);
+                    for (int context = 0; context < 2; context++)
+                        Assert.Equal((long)managed.Results[context].RemainingFuel,
+                            Marshal.ReadInt64(states, (context * 9 + 1) * 8));
+                }
             }
             else if (scenario == 6)
             {

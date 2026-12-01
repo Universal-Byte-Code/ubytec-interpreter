@@ -65,7 +65,7 @@ public sealed class PortableTypedReferenceTests
         Assert.Equal(2, iterations.Length);
         Assert.NotEqual(iterations[0], iterations[1]);
         Assert.Equal(iterations, result.Scopes.Where(s => s.Region == 2 && !s.Enter).Select(s => s.Scope).ToArray());
-        var temporal = PortableTypedTemporal.Run([root], [0]);
+        var temporal = PortableTypedTemporal.Run([root], [0], maxIndividuals: 2);
         using var trace = temporal.Snapshot;
         Assert.Null(temporal.Results[0].Fault);
         Assert.Equal(0L, temporal.Results[0].Value!.Value.Bits);
@@ -116,6 +116,43 @@ public sealed class PortableTypedReferenceTests
             using var exhaustedTrace = exhausted.Snapshot;
             Assert.All(exhausted.Results, r => Assert.IsType<InvalidDataException>(r.Fault));
         }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LocalBudgetsCountInitializedBindingsAndArgumentLoanRows(bool parallel)
+    {
+        // Both argument positions designate the same individual. The managed
+        // rights map merges aliases, but the native ABI needs two loan rows.
+        var root = new PortableTypedFunction([I()], 0, I(),
+            [Number(42), new(Op.Initialize, 0), new(Op.Designate, 0),
+             new(Op.Designate, 0), new(Op.Call, 1), new(Op.Return)]);
+        var read = new PortableTypedFunction([I(1), I(1)], 2, I(),
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Evaluate), new(Op.Return)]);
+        var independent = new PortableTypedFunction([], 0, I(), [Number(99), new(Op.Return)]);
+        PortableTypedFunction[] functions = [root, read, independent];
+        foreach (var (individuals, loans) in new[] { (2, 2), (3, 1) })
+        {
+            var limited = PortableTypedTemporal.Run(functions, [0, 2], fuel: 20, parallel: parallel,
+                maxIndividuals: individuals, maxLoans: loans);
+            using var snapshot = limited.Snapshot;
+            Assert.IsType<InvalidDataException>(limited.Results[0].Fault);
+            Assert.Equal(15, limited.Results[0].RemainingFuel);
+            Assert.Equal(1, limited.Results[0].Activations.Count(a => a.Kind == PortableLifecycleKind.Enter));
+            Assert.Null(limited.Results[1].Fault);
+            Assert.Equal(99L, limited.Results[1].Value!.Value.Bits);
+        }
+        var enough = PortableTypedTemporal.Run(functions, [0, 2], fuel: 20, parallel: parallel,
+            maxIndividuals: 3, maxLoans: 2);
+        using var enoughSnapshot = enough.Snapshot;
+        Assert.All(enough.Results, r => Assert.Null(r.Fault));
+        Assert.Equal(42L, enough.Results[0].Value!.Value.Bits);
+        Assert.Equal(2, enough.Results[0].Activations.Count(a => a.Kind == PortableLifecycleKind.Enter));
+        Assert.Throws<InvalidDataException>(() =>
+            PortableTypedTemporal.Run(functions, [0], maxIndividuals: 0));
+        Assert.Throws<InvalidDataException>(() =>
+            PortableTypedTemporal.Run(functions, [0], maxLoans: 0));
     }
 
     [Fact]

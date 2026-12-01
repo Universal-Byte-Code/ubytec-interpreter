@@ -57,9 +57,9 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null,
         IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null,
         IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
-        int maxMessages = 4096)
+        int maxMessages = 4096, int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue)
     {
-        if (maxMessages <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
+        if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
             functions.Count > PortableTypedFlow.MaxInstructions ||
             functions.Sum(f => (long)f.Code.Count) > PortableTypedFlow.MaxInstructions)
@@ -78,7 +78,8 @@ internal static class PortableTypedTemporal
         var eventBound = EventBound(roots.Length, fuel, maxDepth, admitted);
         using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length,
             maxMessages: maxMessages);
-        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes);
+        return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes,
+            maxIndividuals: maxIndividuals, maxLoans: maxLoans);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -148,9 +149,10 @@ internal static class PortableTypedTemporal
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(
         ReadOnlySpan<byte> image, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096,
         bool parallel = false, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
-        int maxMessages = 4096)
+        int maxMessages = 4096, int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue)
     {
-        if (maxMessages <= 0) throw new InvalidDataException("Invalid typed message budget.");
+        if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0)
+            throw new InvalidDataException("Invalid typed resource budget.");
         byte[] snapshot = image.ToArray();
         var plan = PortableTypedBinary.DecodeModule(snapshot, trustedAggregates);
         PortableNominalExecutionGate.RequireUnowned(plan.Functions, plan.AggregateContracts);
@@ -161,7 +163,8 @@ internal static class PortableTypedTemporal
             maxMessages: maxMessages);
         return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
             closedDigest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot)),
-            pipes: topology.Pipes, media: topology.Media?.Select(m => m.Runtime()).ToArray(), aggregateMedia: topology.AllAggregateMedia(), aggregateValuePipes: topology.AggregateValuePipes);
+            pipes: topology.Pipes, media: topology.Media?.Select(m => m.Runtime()).ToArray(), aggregateMedia: topology.AllAggregateMedia(), aggregateValuePipes: topology.AggregateValuePipes,
+            maxIndividuals: maxIndividuals, maxLoans: maxLoans);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunModules(
@@ -301,7 +304,8 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableTypedPipeGrant>? pipes = null, PortableTypedCommonMedium? medium = null,
         IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null,
         IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null, bool ownedAdmission = false,
-        PortableNominalRuntimeAuthority? runtimeAuthority = null)
+        PortableNominalRuntimeAuthority? runtimeAuthority = null,
+        int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -359,7 +363,7 @@ internal static class PortableTypedTemporal
             {
                 int index = admittedContexts++;
                 peers[index] = id;
-                return new Context(coordinator, dispatch, summaries, id, root, fuel, maxDepth, maxStack, peers, slots[index], aggregateSlots[index], runtimeAuthority);
+                return new Context(coordinator, dispatch, summaries, id, root, fuel, maxDepth, maxStack, peers, slots[index], aggregateSlots[index], runtimeAuthority, maxIndividuals, maxLoans);
             },
             state => state.Prepare(), (key, state, proposal) => state.Commit(key, proposal),
             state => state.Result(), parallel,
@@ -437,6 +441,7 @@ internal static class PortableTypedTemporal
         internal RuntimeEntityAuthority Authority = null!;
         internal PortableNominalRuntimeAuthority.Activation? CapabilityFrame;
         internal int? Reentry;
+        internal int LoanRows;
         internal PortableActivationId Live => Activation!.Value;
     }
 
@@ -460,11 +465,26 @@ internal static class PortableTypedTemporal
         int root, int initialFuel, int maxDepth, int maxStack, PortableRuntimeContextId[] peers,
         IReadOnlyDictionary<int, PortableTypedMediumSlot> sharedSlots,
         IReadOnlyDictionary<int, PortableAggregateDesignation> aggregateSlots,
-        PortableNominalRuntimeAuthority? runtimeAuthority)
+        PortableNominalRuntimeAuthority? runtimeAuthority, int maxIndividuals, int maxLoans)
     {
         private readonly RuntimeExecutionContext<Frame, Operand> execution = new();
         private RuntimeActivations<Frame> frames => execution.Frames;
         private readonly HashSet<Id> live = [];
+        // A lexical declaration reserves metadata, not an initialized
+        // individual row. Match the native arena's occupied-row budget.
+        private readonly HashSet<Id> initializedIndividuals = [];
+        private int loanRows;
+        private static int CountLoanRows(IReadOnlyList<Operand> arguments) =>
+            arguments.Count(a => a is Operand.Designation or Operand.ElementDesignation or Operand.SubtreeDesignation);
+
+        private void RequireLocalCapacity(int individuals, int loans)
+        {
+            if (individuals > maxIndividuals - initializedIndividuals.Count)
+                throw new InvalidDataException("Typed temporal individual capacity exhausted.");
+            if (loans > maxLoans - loanRows)
+                throw new InvalidDataException("Typed temporal loan capacity exhausted.");
+        }
+
         private readonly HashSet<PortableMediumDesignation> dynamicDesignations = [];
         private EntityBindingStorage<Id, RuntimeCellValue>? bank;
         private EntityBindingStorage<Id, RuntimeCellValue> Storage =>
@@ -806,6 +826,7 @@ internal static class PortableTypedTemporal
                             break;
                         }
                         case PortableTypedOperation.Initialize:
+                            RequireLocalCapacity(1, 0);
                             bindings.Initialize(frame.Owned[ins.Argument], RuntimeCellOperand.CanonicalizeTyped(Pop())); break;
                         case PortableTypedOperation.Store:
                         case PortableTypedOperation.StoreResult:
@@ -935,6 +956,9 @@ internal static class PortableTypedTemporal
                             int destination = dispatch.Resolve(dispatch.Sites[frame.Plan].Address.Module, ins.Argument);
                             var call = RuntimeCall<int, Operand>.FromStack(destination, stack,
                                 dispatch.Sites[destination].Function.ArgumentCount);
+                            // Each contextual designation argument occupies a
+                            // native loan row, even if rights merge by target.
+                            RequireLocalCapacity(call.Arguments.Count, CountLoanRows(call.Arguments));
                             return Proposal(new(RuntimeTurnKind.Call), pc: next,
                                 workspace: workspace.Seal(next), bindings: bindings, invocation: call,
                                 reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next));
@@ -1203,6 +1227,8 @@ internal static class PortableTypedTemporal
                                 coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc);
                             if (proposal.Metadata.Error is { } error) throw error;
                             proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            if (instruction.Operation == PortableTypedOperation.Initialize)
+                                initializedIndividuals.Add(frame.Owned[instruction.Argument]);
                             if (capabilityActive is bool active)
                                 frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, active ? 1UL : 0UL));
                             if (instruction.Operation == PortableTypedOperation.Pack)
@@ -1222,6 +1248,7 @@ internal static class PortableTypedTemporal
                             dispatch.Residences[address.Module].Instance, (uint)address.Function,
                             aborted ? PortableLifecycleKind.Abort : PortableLifecycleKind.Leave));
                         frame.Authority.Close();
+                        loanRows -= frame.LoanRows;
                         if (frame.CapabilityFrame is { } authorityFrame)
                             runtimeAuthority!.Close(authorityFrame);
                     },
@@ -1244,14 +1271,18 @@ internal static class PortableTypedTemporal
             PortableActivationId? caller = null, int? callerPc = null,
             PortableNominalRuntimeAuthority.Activation? callerCapability = null)
         {
+            int requiredLoans = CountLoanRows(call.Arguments);
+            RequireLocalCapacity(call.Arguments.Count, requiredLoans);
             var authorityFrame = runtimeAuthority?.Enter(call.Target, callerCapability, callerPc ?? -1);
             var address = dispatch.Sites[call.Target].Address;
             var instance = dispatch.Residences[address.Module].Instance;
             var frame = new Frame(call.Target, call.Arguments)
             {
                 Activation = coordinator.EnterTyped(key, instance, checked((uint)address.Function), caller, callerPc),
-                CapabilityFrame = authorityFrame
+                CapabilityFrame = authorityFrame,
+                LoanRows = requiredLoans
             };
+            loanRows += requiredLoans;
             activations.Add(new(coordinator.Events[^1].Id, frame.Live, instance, (uint)address.Function,
                 PortableLifecycleKind.Enter));
             frame.Authority = new RuntimeEntityAuthority(coordinator.Identity, frame.Live, live.Contains);
@@ -1272,6 +1303,7 @@ internal static class PortableTypedTemporal
                         frame.Owned.Remove(index);
                         frame.Authority.RetireOwned(id);
                         live.Remove(id);
+                        initializedIndividuals.Remove(id);
                         Storage.Retire(id);
                     }
                     // Consume the forced reentry exactly when the old
@@ -1304,7 +1336,10 @@ internal static class PortableTypedTemporal
                 if (frames.Count == 1) frame.Authority.AdmitSourceLoans(null, []);
                 else frame.Authority.AdmitVerifiedPathLoans(frames.Caller.Authority, loans, summaries[frame.Plan]);
                 for (int i = 0; i < args.Count; i++)
+                {
                     Storage.Initialize(frame.Owned[i], RuntimeCellOperand.CanonicalizeTyped(args[i]));
+                    initializedIndividuals.Add(frame.Owned[i]);
+                }
                 frame.CompleteEntry();
             }
         }
