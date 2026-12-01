@@ -1,0 +1,198 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+
+namespace Ubytec.Language.Portable;
+
+/// <summary>Derived public vector archive. The event journal is authoritative;
+/// the archive may lag and can be rebuilt. No independent execution or
+/// acknowledgement is authorized by an archive head. Exclusive trusted
+/// custody and independent anti-rollback pins are required.</summary>
+internal sealed class MediumJournalVectorArchive
+{
+    internal const int ArchiveWidth = 19; // dedicated directory identity, not a row codec
+    private const int SourceWidth = PublicMediumJournalBridge.Width;
+    private const int HeaderBytes = 44; // VJA0 + source generation + source head digest
+    private readonly FileJournalHeadStore source, archive;
+    private readonly JournalHeadCheckpoint sourcePin;
+    internal JournalHeadCheckpoint Checkpoint { get; private set; }
+
+    internal static FileJournalHeadStore OpenBound(string directory, IJournalBlockStore blocks,
+        FileJournalHeadStore source, Guid archiveJournal, string sourceGenesisDigest,
+        ReadOnlySpan<byte> masterKey, IJournalDirectoryBarrier? barrier = null)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        if (source.RowWidth != SourceWidth || archiveJournal == Guid.Empty ||
+            source.JournalId == archiveJournal || masterKey.Length != 32)
+            throw new ArgumentException("Invalid vector archive identity.");
+        var genesis = source.OpenCheckpoint(0, sourceGenesisDigest);
+        Span<byte> binding = stackalloc byte[64];
+        Span<byte> key = stackalloc byte[32];
+        try
+        {
+            source.JournalId.TryWriteBytes(binding[..16]);
+            archiveJournal.TryWriteBytes(binding[16..32]);
+            Convert.FromHexString(genesis.Digest).CopyTo(binding[32..]);
+            using var mac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, masterKey);
+            mac.AppendData("UBYTEC-MEDIUM-VECTOR-ARCHIVE-KEY-V0\0"u8);
+            mac.AppendData(binding);
+            if (!mac.TryGetHashAndReset(key, out int written) || written != 32)
+                throw new CryptographicException("Cannot derive vector archive key.");
+            return new(directory, blocks, archiveJournal, ArchiveWidth, key, barrier);
+        }
+        finally
+        {
+            CryptographicOperations.ZeroMemory(key);
+            CryptographicOperations.ZeroMemory(binding);
+        }
+    }
+
+    internal MediumJournalVectorArchive(FileJournalHeadStore source, JournalHeadCheckpoint sourcePin,
+        FileJournalHeadStore archive, JournalHeadCheckpoint archivePin)
+    {
+        if (source.RowWidth != SourceWidth || archive.RowWidth != ArchiveWidth ||
+            source.JournalId == archive.JournalId)
+            throw new ArgumentException("Invalid vector archive binding.");
+        this.source = source; this.archive = archive;
+        this.sourcePin = source.OpenCheckpoint(sourcePin.Generation, sourcePin.Digest);
+        Checkpoint = archive.OpenCheckpoint(archivePin.Generation, archivePin.Digest);
+        if (Checkpoint.LastOrdinal > this.sourcePin.LastOrdinal)
+            throw new InvalidDataException("Vector archive is ahead of its source.");
+        if (Checkpoint.LastOrdinal != 0)
+        {
+            // The final archived chunk records the exact source checkpoint
+            // under which it was derived. Verify ancestry, not just ordinal.
+            var range = archive.FindRange(Checkpoint, Checkpoint.LastOrdinal)
+                ?? throw new InvalidDataException("Missing vector archive frontier.");
+            var block = archive.ReadBlock(range.Block);
+            var (generation, digest) = Anchor(block);
+            var anchor = source.OpenCheckpoint(generation, digest);
+            if (anchor.LastOrdinal < range.Last || anchor.Generation > this.sourcePin.Generation)
+                throw new InvalidDataException("Invalid vector source anchor.");
+            while (anchor.Generation < this.sourcePin.Generation)
+                anchor = source.ReadNext(anchor)
+                    ?? throw new InvalidDataException("Source checkpoint ancestry is incomplete.");
+            if (anchor.Digest != this.sourcePin.Digest)
+                throw new CryptographicException("Vector archive source lineage mismatch.");
+        }
+    }
+
+    private static (ulong Generation, string Digest) Anchor(JournalStorageBlock block)
+    {
+        var bytes = block.Bytes;
+        if (block.Reference.Kind != JournalStorageKind.Public || bytes.Length <= HeaderBytes ||
+            !bytes[..4].SequenceEqual("VJA0"u8))
+            throw new InvalidDataException("Invalid vector archive block.");
+        return (BinaryPrimitives.ReadUInt64LittleEndian(bytes[4..12]), Convert.ToHexString(bytes[12..44]));
+    }
+
+    // Read one independently decodable UVS0 range, retaining only the
+    // requested vector and decoder's previous/current working values.
+    internal bool TryRead(ulong ordinal, out PortableVectorClock? clock)
+    {
+        clock = null;
+        if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal) return false;
+        var range = archive.FindRange(Checkpoint, ordinal)
+            ?? throw new InvalidDataException("Missing vector archive range.");
+        var block = archive.ReadBlock(range.Block);
+        _ = Anchor(block);
+        PortableVectorClock? found = null;
+        var payload = block.Bytes[HeaderBytes..];
+        // The block's digest has already been checked against the
+        // authenticated directory. This derived payload pin is local.
+        PortableVectorClock.Segment.Read(payload, source.JournalId, range.First,
+            range.Last - range.First + 1, SHA256.HashData(payload), (index, value) =>
+            { if (index == ordinal) found = value; });
+        clock = found ?? throw new InvalidDataException("Missing vector in admitted segment.");
+        return true;
+    }
+
+    private PortableVectorClock Project(ReadOnlySpan<ulong> row, ulong ordinal,
+        ulong first, List<PortableVectorClock> pending)
+    {
+        if (row[4] != ordinal || row[1] == 0 || row[2] == 0 || row[3] == 0 ||
+            (row[2] == 1 ? row[13] != 0 : row[13] == 0))
+            throw new InvalidDataException("Invalid source event identity.");
+        var parents = new List<PortableVectorClock>(5);
+        foreach (int field in new[] { 13, 12, 14, 21, 22 })
+        {
+            ulong edge = row[field];
+            if (edge == 0) continue;
+            if (edge >= ordinal) throw new InvalidDataException("Future vector dependency.");
+            PortableVectorClock parent;
+            if (edge >= first)
+                parent = pending[checked((int)(edge - first))];
+            else
+            {
+                if (!TryRead(edge, out var saved))
+                    throw new InvalidDataException("Missing committed vector dependency.");
+                parent = saved!;
+            }
+            if (field == 13 && parent.Counter(row[1]) != row[2] - 1)
+                throw new InvalidDataException("Inconsistent local vector predecessor.");
+            parents.Add(parent);
+        }
+        return PortableVectorClock.Commit(new(new(source.JournalId, row[1]), row[2]), parents);
+    }
+
+    // Only already durable PUBLIC event rows may be materialized by this
+    // managed implementation. Never fall back to a public projection of
+    // a secret range; causal metadata itself may be sensitive.
+    internal JournalHeadCheckpoint Extend(ulong through, int recordsPerChunk, int byteBudget)
+    {
+        if (through < Checkpoint.LastOrdinal || through > sourcePin.LastOrdinal ||
+            recordsPerChunk < 1 || byteBudget <= HeaderBytes + 22 ||
+            byteBudget > JournalStorageReference.MaximumBytes)
+            throw new ArgumentException("Invalid vector archive extension.");
+        if (archive.ReadNext(Checkpoint) is not null)
+            throw new InvalidOperationException("Reopen the latest archive head before retry.");
+        JournalRangeReference? sourceRange = null;
+        PublicJournalSegment.Reader? sourceReader = null;
+        Span<ulong> row = stackalloc ulong[SourceWidth];
+        while (Checkpoint.LastOrdinal < through)
+        {
+            ulong first = Checkpoint.LastOrdinal + 1;
+            var pending = new List<PortableVectorClock>();
+            byte[]? accepted = null;
+            ulong ordinal = first;
+            // Keep at most one configured batch of vectors. Re-encoding
+            // each candidate is deliberately a simple reference path;
+            // a native streaming writer can replace this quadratic work.
+            while (pending.Count < recordsPerChunk)
+            {
+                if (sourceRange is null || ordinal > sourceRange.Last)
+                {
+                    sourceRange = source.FindRange(sourcePin, ordinal)
+                        ?? throw new InvalidDataException("Missing source event range.");
+                    var block = source.ReadBlock(sourceRange.Block);
+                    if (block.Reference.Kind != JournalStorageKind.Public ||
+                        ConfidentialJournalRange.IsDescriptor(block))
+                        throw new InvalidOperationException("Confidential vector archive requires protected custody.");
+                    sourceReader = new PublicJournalSegment.Reader(block, SourceWidth, sourceRange.First,
+                        sourceRange.Last - sourceRange.First + 1);
+                }
+                if (!sourceReader!.TryRead(ordinal, row))
+                    throw new InvalidDataException("Missing source event row.");
+                pending.Add(Project(row, ordinal, first, pending));
+                byte[] candidate = PortableVectorClock.Segment.Encode(source.JournalId, first, pending);
+                if (candidate.Length > byteBudget - HeaderBytes)
+                {
+                    pending.RemoveAt(pending.Count - 1);
+                    if (pending.Count == 0)
+                        throw new InvalidOperationException("One vector exceeds this archive block budget; source remains authoritative.");
+                    break;
+                }
+                accepted = candidate;
+                if (ordinal == through) break;
+                ++ordinal;
+            }
+            byte[] framed = new byte[HeaderBytes + accepted!.Length];
+            "VJA0"u8.CopyTo(framed);
+            BinaryPrimitives.WriteUInt64LittleEndian(framed.AsSpan(4, 8), sourcePin.Generation);
+            Convert.FromHexString(sourcePin.Digest).CopyTo(framed, 12);
+            accepted.CopyTo(framed, HeaderBytes);
+            Checkpoint = archive.Append(Checkpoint, first, (ulong)pending.Count,
+                JournalStorageBlock.FromPublic(framed));
+        }
+        return Checkpoint;
+    }
+}

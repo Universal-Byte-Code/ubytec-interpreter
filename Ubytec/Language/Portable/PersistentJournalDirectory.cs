@@ -28,7 +28,7 @@ internal sealed class PersistentJournalDirectory
     internal PersistentJournalDirectory(IJournalBlockStore store, Guid journal, int width)
     {
         ArgumentNullException.ThrowIfNull(store);
-        if (journal == Guid.Empty || width is not (10 or 12 or 17 or 39))
+        if (journal == Guid.Empty || width is not (10 or 12 or 17 or 19 or 39))
             throw new InvalidDataException("Invalid journal directory identity.");
         this.store = store; this.journal = journal; this.width = width;
     }

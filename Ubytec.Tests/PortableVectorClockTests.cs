@@ -51,6 +51,73 @@ public sealed class PortableVectorClockTests
             }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void VectorArchiveExtendsPinnedPublicHistoryWithBoundedSegments(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-vector-archive-").FullName;
+        try
+        {
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            var blocks = new CachedJournalBlockStore(new FileJournalBlockStore(Path.Combine(directory, "blocks"), access), 0);
+            using var source = new FileJournalHeadStore(Path.Combine(directory, "source"), blocks,
+                Guid.NewGuid(), 39, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+            var genesis = source.Create();
+            var head = genesis;
+            // Two independent roots, then a local tick, followed by a
+            // receive that joins both branches, then another local tick.
+            ulong[][] rows = [new ulong[39], new ulong[39], new ulong[39], new ulong[39], new ulong[39]];
+            for (int i = 0; i < rows.Length; i++)
+            {
+                rows[i][1] = i is 0 or 2 ? 1UL : 2UL;
+                rows[i][2] = i < 2 ? 1UL : i == 4 ? 3UL : 2UL;
+                rows[i][3] = i < 2 ? 1UL : (ulong)i;
+                rows[i][4] = (ulong)i + 1;
+                rows[i][5] = i < 2 ? 8UL : 1UL;
+            }
+            rows[2][13] = 1; rows[3][13] = 2; rows[3][21] = 3; rows[4][13] = 4;
+            JournalHeadCheckpoint? prefix = null;
+            for (int i = 0; i < rows.Length; i++)
+            {
+                using var segment = new PublicJournalSegment(directory, access, 39, 59, (ulong)i + 1);
+                Assert.True(segment.TryAppend(rows[i]));
+                head = source.Append(head, (ulong)i + 1, 1, segment.Seal());
+                if (i == 2) prefix = head;
+            }
+            Guid archiveId = Guid.NewGuid();
+            byte[] master = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+            string archivePath = Path.Combine(directory, "vectors");
+            JournalHeadCheckpoint pin;
+            using (var heads = MediumJournalVectorArchive.OpenBound(archivePath, blocks, source, archiveId, genesis.Digest, master))
+            {
+                var store = new MediumJournalVectorArchive(source, prefix!, heads, heads.Create());
+                pin = store.Extend(3, 2, 256);
+                Assert.Equal(3UL, pin.LastOrdinal);
+                Assert.False(store.TryRead(4, out _));
+            }
+            using var reopened = MediumJournalVectorArchive.OpenBound(archivePath, blocks, source, archiveId, genesis.Digest, master);
+            var resumed = new MediumJournalVectorArchive(source, head, reopened, pin);
+            Assert.Equal(5UL, resumed.Extend(5, 2, 256).LastOrdinal);
+            var expected = new Dictionary<ulong, PortableVectorClock>();
+            foreach (var row in rows)
+            {
+                var clock = PortableVectorClock.Commit(new(new(source.JournalId, row[1]), row[2]),
+                    new[] { row[13], row[12], row[14], row[21], row[22] }.Where(x => x != 0).Select(x => expected[x]));
+                expected.Add(row[4], clock);
+                Assert.True(resumed.TryRead(row[4], out var actual));
+                Assert.Equal(CausalRelation.Equal, clock.Compare(actual!));
+            }
+            Assert.Equal(CausalRelation.Concurrent, expected[2].Compare(expected[3]));
+            Assert.Equal(CausalRelation.Before, expected[3].Compare(expected[4]));
+            Assert.Equal(0, blocks.ResidentCount);
+            Assert.Throws<InvalidDataException>(() => new MediumJournalVectorArchive(source, prefix!, reopened, resumed.Checkpoint));
+            Assert.Throws<InvalidOperationException>(() => new MediumJournalVectorArchive(source, head, reopened, pin).Extend(5, 2, 256));
+            Assert.Null(source.ReadNext(head));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void IndependentSegmentsAmortizeBaselineAndPreserveConcurrentTransitions()
     {
