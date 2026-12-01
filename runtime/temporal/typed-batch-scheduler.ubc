@@ -304,4 +304,27 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
         end
         return @commit
     }
+
+    // Exact replay of the private batch journal including all causal
+    // dependency fields. Replay rebuilds fresh frames and queue; no
+    // external effects or public trace are admitted. A mismatch invalidates
+    // the entire observed projection, not only the differing event.
+    func TemporalTypedScheduleBatchReplay(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 topology,t_uint64 relations,t_uint64 relationExtent,t_uint64 effects,t_uint64 fuel,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 states,t_uint64 stateExtent,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 pipeOutput,t_uint64 pipeOutputExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedExtent,t_uint64 expectedCount) -> t_uint64
+    {
+        if @expected == 0 || @events == 0 || @expected == @events || @expectedCount == 0 || @expectedCount > 1_000_000 || @expectedCount > @expectedExtent / 17 || @expectedCount > @eventExtent / 17
+            return 0
+        end
+        t_uint64 count = TemporalTypedScheduleBatch(@receipt, @bytes, @length, @types, @functions, @sites, @topology, @relations, @relationExtent, @effects, @fuel, @frameCapacity, @individualCapacity, @loanCapacity, @states, @stateExtent, @frames, @frameExtent, @arenas, @arenaExtent, @loans, @loanExtent, @operands, @operandExtent, @arguments, @argumentExtent, @queue, @queueExtent, @queueCapacity, @pipeOutput, @pipeOutputExtent, @events, @expectedCount * 17)
+        if @count != @expectedCount
+            return 0
+        end
+        t_uint64 i = 0
+        while @i < @count * 17
+            if TemporalCellGet(@events, @i) != TemporalCellGet(@expected, @i)
+                return 0
+            end
+            ++i
+        end
+        return @count
+    }
 }

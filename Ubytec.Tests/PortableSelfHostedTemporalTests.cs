@@ -2498,12 +2498,13 @@ public sealed class PortableSelfHostedTemporalTests
             nint batchStates = Alloc(19), batchFrames = Alloc(19), batchArenas = Alloc(21),
                 batchLoans = Alloc(23), batchOperands = Alloc(1029), batchArguments = Alloc(320),
                 batchQueue = Alloc(20), batchEvents = Alloc(17 * 32 + 1);
-            long Schedule(int eventCells = 17 * 32) => Invoke("TemporalTypedScheduleBatch", Address(receipt),
+            string[] ScheduleArgs(int eventCells = 17 * 32) => [Address(receipt),
                 Address(input), bytes.Length.ToString(), Address(types), Address(functions), Address(sites),
                 Address(topology), Address(relations), "3", Address(effects), "20", "1", "1", "1",
                 Address(batchStates), "18", Address(batchFrames), "18", Address(batchArenas), "20",
                 Address(batchLoans), "22", Address(batchOperands), "1028", Address(batchArguments), "320",
-                Address(batchQueue), "19", "2", Address(pipeOutput), "6", Address(batchEvents), eventCells.ToString());
+                Address(batchQueue), "19", "2", Address(pipeOutput), "6", Address(batchEvents), eventCells.ToString()];
+            long Schedule(int eventCells = 17 * 32) => Invoke("TemporalTypedScheduleBatch", ScheduleArgs(eventCells));
             Marshal.WriteInt64(batchEvents, 17 * 32 * 8, 123456);
             Marshal.WriteInt64(batchStates, 18 * 8, 123456);
             long count = Schedule();
@@ -2541,6 +2542,32 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Marshal.ReadInt64(batchFrames, 12 * 8));
             Assert.Equal(count, Schedule());
             Assert.Equal(events.SelectMany(e => e).ToArray(), Events().SelectMany(e => e).ToArray());
+            int expectedCells = checked((int)count * 17);
+            nint expected = Alloc(expectedCells + 1);
+            Marshal.Copy(events.SelectMany(e => e).ToArray(), 0, expected, expectedCells);
+            Marshal.WriteInt64(expected, expectedCells * 8, 123456);
+            long Replay(long expectedCount, int extent, nint expectedBuffer, int eventCells = 17 * 32) =>
+                Invoke("TemporalTypedScheduleBatchReplay", [.. ScheduleArgs(eventCells), Address(expectedBuffer),
+                    extent.ToString(), expectedCount.ToString()]);
+            Assert.Equal(count, Replay(count, expectedCells, expected));
+            // Corrupt every field in a communication event (including both
+            // dependencies), plus the final return value and event count.
+            int eventIndex = Array.FindIndex(events, e => e[5] == (nonblocking ? 11 : 10));
+            Assert.True(eventIndex >= 0);
+            for (int field = 0; field < 17; field++)
+            {
+                int offset = (eventIndex * 17 + field) * 8;
+                long original = Marshal.ReadInt64(expected, offset);
+                Marshal.WriteInt64(expected, offset, original ^ 1);
+                Assert.Equal(0L, Replay(count, expectedCells, expected));
+                Marshal.WriteInt64(expected, offset, original);
+            }
+            Assert.Equal(0L, Replay(count - 1, expectedCells, expected));
+            Assert.Equal(0L, Replay(count, expectedCells - 1, expected));
+            Assert.Equal(0L, Replay(count, expectedCells, expected, expectedCells - 1));
+            Assert.Equal(0L, Replay(count, expectedCells, batchEvents));
+            Assert.Equal(count, Replay(count, expectedCells, expected));
+            Assert.Equal(123456L, Marshal.ReadInt64(expected, expectedCells * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(batchEvents, 17 * 32 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(batchStates, 18 * 8));
             void RejectFlow(int offset, byte value)
@@ -2559,6 +2586,94 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(123456L, Marshal.ReadInt64(flow, 1024 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(origins, 1024 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(effects, 32 * 8));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Theory]
+    [InlineData(0)] // mutually waiting
+    [InlineData(1)] // source retires without sending
+    [InlineData(2)] // queued value survives source retirement
+    public void NativeTypedBatchClosedFrontierCancelsOrDeliversDeterministically(int scenario)
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        PortableTypedInstruction Push(ulong value) => new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: value);
+        var source = new PortableTypedFunction([], 0, integer, scenario switch
+        {
+            0 => [new(PortableTypedOperation.Receive, 1), new(PortableTypedOperation.Return)],
+            1 => [Push(0), new(PortableTypedOperation.Return)],
+            _ => [Push(73), new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)]
+        });
+        var destination = new PortableTypedFunction([], 0, integer, scenario == 2
+            ? [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 6),
+                new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)]
+            : [new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)]);
+        PortableTypedPipeGrant[] edges = scenario == 0 ? [new(0, 1), new(1, 0)] : [new(0, 1)];
+        byte[] bytes = PortableTypedBinary.EncodePayload(new PortableTypedBinaryPlan(-1, [source, destination],
+            Topology: new PortableTypedProcessTopology([new("Producer", 0), new("Consumer", 1)], edges)));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(128),
+                functions = Alloc(19), topology = Alloc(8), relations = Alloc(6), sites = Alloc(32),
+                work = Alloc(4), flow = Alloc(1024), origins = Alloc(1024), effects = Alloc(32),
+                digest = Alloc(4), scratch = Alloc(352), receipt = Alloc(1), states = Alloc(18),
+                frames = Alloc(18), arenas = Alloc(20), loans = Alloc(22), operands = Alloc(1028),
+                arguments = Alloc(320), queue = Alloc(19), output = Alloc(6), events = Alloc(17 * 32);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedAdmitBatch", Address(input), bytes.Length.ToString(), Address(digest),
+                Address(scratch), "352", Address(types), "128", Address(functions), "19", Address(topology), "8",
+                Address(relations), "6", Address(trusted), binding.Length.ToString(), Address(sites), "32",
+                Address(work), "4", Address(flow), "1024", Address(origins), "1024", Address(effects), "32", Address(receipt)));
+            long count = Invoke("TemporalTypedScheduleBatch", Address(receipt), Address(input), bytes.Length.ToString(),
+                Address(types), Address(functions), Address(sites), Address(topology), Address(relations), "6", Address(effects),
+                "20", "1", "1", "1", Address(states), "18", Address(frames), "18", Address(arenas), "20",
+                Address(loans), "22", Address(operands), "1028", Address(arguments), "320",
+                Address(queue), "19", "2", Address(output), "6", Address(events), (17 * 32).ToString());
+            Assert.Equal(scenario switch { 0 => 6L, 1 => 6L, _ => 14L }, count);
+            long[][] rows = Enumerable.Range(0, (int)count).Select(i =>
+            {
+                long[] row = new long[17];
+                Marshal.Copy(events + i * 17 * 8, row, 0, 17);
+                return row;
+            }).ToArray();
+            Assert.Equal(0L, Marshal.ReadInt64(frames, 3 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(frames, 12 * 8));
+            if (scenario == 0)
+            {
+                Assert.Equal(new long[] { 1, 2 }, rows.Where(r => r[5] == 14).Select(r => r[1]).ToArray());
+                Assert.Equal(7L, Marshal.ReadInt64(states));
+                Assert.Equal(7L, Marshal.ReadInt64(states, 9 * 8));
+            }
+            else if (scenario == 1)
+            {
+                var closed = Assert.Single(rows, r => r[5] == 13);
+                var wait = Assert.Single(rows, r => r[5] == 12);
+                Assert.Equal(wait[4], closed[16]);
+                Assert.Equal(7L, Marshal.ReadInt64(states, 9 * 8));
+            }
+            else
+            {
+                var retired = Assert.Single(rows, r => r[5] == 4 && r[1] == 1);
+                var receive = Assert.Single(rows, r => r[5] == 10);
+                Assert.True(retired[4] < receive[4]);
+                Assert.Equal(73L, receive[14]);
+                Assert.Equal(73L, Marshal.ReadInt64(states, 14 * 8));
+                Assert.DoesNotContain(rows, r => r[5] is 13 or 14);
+            }
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
