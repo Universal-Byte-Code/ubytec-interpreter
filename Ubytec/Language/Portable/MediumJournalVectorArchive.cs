@@ -115,9 +115,10 @@ internal sealed class MediumJournalVectorArchive
         if (row[4] != ordinal || row[1] == 0 || row[2] == 0 || row[3] == 0 ||
             (row[2] == 1 ? row[13] != 0 : row[13] == 0))
             throw new InvalidDataException("Invalid source event identity.");
-        var parents = new List<PortableVectorClock>(5);
-        foreach (int field in new[] { 13, 12, 14, 21, 22 })
+        var parents = new PortableVectorClock?[5];
+        for (int slot = 0; slot < parents.Length; slot++)
         {
+            int field = NativeMediumVectorProjector.EdgeFields[slot];
             ulong edge = row[field];
             if (edge == 0) continue;
             if (edge >= ordinal) throw new InvalidDataException("Future vector dependency.");
@@ -132,9 +133,12 @@ internal sealed class MediumJournalVectorArchive
             }
             if (field == 13 && parent.Counter(row[1]) != row[2] - 1)
                 throw new InvalidDataException("Inconsistent local vector predecessor.");
-            parents.Add(parent);
+            parents[slot] = parent;
         }
-        return PortableVectorClock.Commit(new(new(source.JournalId, row[1]), row[2]), parents);
+        if (native is not null)
+            return NativeMediumVectorProjector.Project(native, source.JournalId, row, parents);
+        return PortableVectorClock.Commit(new(new(source.JournalId, row[1]), row[2]),
+            parents.OfType<PortableVectorClock>());
     }
 
     // Only already durable PUBLIC event rows may be materialized by this

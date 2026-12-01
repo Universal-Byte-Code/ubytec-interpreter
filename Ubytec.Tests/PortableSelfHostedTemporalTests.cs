@@ -5318,6 +5318,50 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeHistoricalVectorProjectionPreservesAllFiveCausalEdges()
+    {
+        var runtime = NativeRuntime.Value;
+        ulong Invoke(string entry, ReadOnlySpan<ulong> args)
+        {
+            string body = string.Join("\n", args.ToArray().Select(arg => $"mov rax, 0x{arg:X16}\npush rax")) +
+                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[entry])}\nadd rsp, {args.Length * 8}\npush rax";
+            return unchecked((ulong)Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly)));
+        }
+        Guid session = Guid.NewGuid();
+        var zero = PortableVectorClock.Empty(session);
+        var local = zero.Tick(1);
+        var wait = zero.Tick(2);
+        var closed = zero.Tick(3);
+        var effectA = zero.Tick(ulong.MaxValue);
+        var effectB = zero.Tick(5);
+        PortableVectorClock?[] parents = [local, wait, closed, effectA, effectB];
+        ulong[] row = new ulong[39];
+        row[1] = 1; row[2] = 2; row[3] = 2; row[4] = 6;
+        int[] fields = [13, 12, 14, 21, 22];
+        for (int i = 0; i < fields.Length; i++) row[fields[i]] = (ulong)i + 1;
+        var expected = PortableVectorClock.Commit(new(new(session, 1), 2), parents.OfType<PortableVectorClock>());
+        var actual = NativeMediumVectorProjector.Project(Invoke, session, row, parents);
+        Assert.Equal(expected.Components.ToArray(), actual.Components.ToArray());
+        Assert.Equal(5, actual.Components.Length);
+        ulong[] original = row.ToArray();
+        // Missing and cross-session dependencies cannot be silently ignored.
+        parents[2] = null;
+        Assert.Throws<InvalidDataException>(() => NativeMediumVectorProjector.Project(Invoke, session, row, parents));
+        parents[2] = PortableVectorClock.Empty(Guid.NewGuid()).Tick(3);
+        Assert.Throws<InvalidDataException>(() => NativeMediumVectorProjector.Project(Invoke, session, row, parents));
+        parents[2] = closed;
+        // A remote dependency claiming an impossible future local tick.
+        parents[4] = effectB.Tick(1).Tick(1);
+        Assert.Throws<InvalidDataException>(() => NativeMediumVectorProjector.Project(Invoke, session, row, parents));
+        parents[4] = effectB;
+        Assert.Equal(original, row);
+        ulong[] root = new ulong[39];
+        root[1] = ulong.MaxValue; root[2] = 1; root[3] = 1; root[4] = 1;
+        Assert.Equal(effectA.Components.ToArray(),
+            NativeMediumVectorProjector.Project(Invoke, session, root, new PortableVectorClock?[5]).Components.ToArray());
+    }
+
+    [Fact]
     public void NativeVectorSegmentStreamsExactManagedRecords()
     {
         var runtime = NativeRuntime.Value;
