@@ -1,0 +1,79 @@
+using Ubytec.Language.Portable;
+using Xunit;
+
+namespace Ubytec.Tests;
+
+public sealed class PortableVectorClockTests
+{
+    [Fact]
+    public void SparseVectorMatchesIndependentDagReachability()
+    {
+        var session = Guid.NewGuid();
+        var random = new Random(617);
+        var events = new List<(ulong Context, int[] Parents, PortableVectorClock Clock)>();
+        var last = new Dictionary<ulong, int>();
+        var sequences = new Dictionary<ulong, ulong>();
+        for (int n = 0; n < 180; n++)
+        {
+            // Context zero and non-contiguous dynamic identity dimensions.
+            ulong context = (ulong)random.Next(0, 15) * 131;
+            var parents = new HashSet<int>();
+            if (last.TryGetValue(context, out int local)) parents.Add(local);
+            if (n > 0 && random.Next(3) != 0) parents.Add(random.Next(n));
+            if (n > 0 && random.Next(5) == 0) parents.Add(random.Next(n));
+            ulong sequence = sequences.GetValueOrDefault(context) + 1;
+            var clock = PortableVectorClock.Commit(new(new(session, context), sequence),
+                parents.Select(i => events[i].Clock));
+            events.Add((context, parents.ToArray(), clock));
+            sequences[context] = sequence; last[context] = n;
+            Assert.Equal(sequence, clock.Counter(context));
+            Assert.Equal(CausalRelation.Equal, clock.Compare(PortableVectorClock.Decode(clock.Encode(), session)));
+        }
+        bool Reaches(int from, int to)
+        {
+            var pending = new Stack<int>(); pending.Push(to);
+            var visited = new HashSet<int>();
+            while (pending.TryPop(out int current))
+            {
+                if (current == from) return true;
+                if (!visited.Add(current)) continue;
+                foreach (int parent in events[current].Parents) pending.Push(parent);
+            }
+            return false;
+        }
+        for (int i = 0; i < events.Count; i++)
+            for (int j = 0; j < events.Count; j++)
+            {
+                var expected = i == j ? CausalRelation.Equal : Reaches(i, j) ? CausalRelation.Before
+                    : Reaches(j, i) ? CausalRelation.After : CausalRelation.Concurrent;
+                Assert.Equal(expected, events[i].Clock.Compare(events[j].Clock));
+            }
+    }
+
+    [Fact]
+    public void CanonicalEncodingRejectsInvalidLanesAndIndependentOverflow()
+    {
+        var session = Guid.NewGuid();
+        var zero = PortableVectorClock.Empty(session);
+        var a = zero.Tick(0).Tick(ulong.MaxValue);
+        Assert.Equal(1UL, a.Counter(0));
+        Assert.Equal(1UL, a.Counter(ulong.MaxValue));
+        Assert.Equal(CausalRelation.Concurrent, zero.Tick(0).Compare(zero.Tick(1)));
+        Assert.Throws<InvalidOperationException>(() => a.Join(PortableVectorClock.Empty(Guid.NewGuid())));
+        Assert.Throws<InvalidDataException>(() => PortableVectorClock.Commit(new(new(session, 3), 2), []));
+        byte[] header = zero.Encode()[..20];
+        byte[] Frame(params byte[] body) => [.. header, .. body];
+        var max = PortableVectorClock.Decode(Frame(1, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 1), session);
+        Assert.Equal(ulong.MaxValue, max.Counter(0));
+        Assert.Throws<OverflowException>(() => max.Tick(0));
+        Assert.Equal(1UL, max.Tick(1).Counter(1));
+        foreach (byte[] bad in new[]
+        {
+            Frame(128, 0), Frame(1, 0, 0), Frame(2, 0, 1, 0, 2),
+            Frame(1, 0, 128, 0), Frame(0, 1), Frame(2, 0, 1),
+            Frame(1, 0, 255, 255, 255, 255, 255, 255, 255, 255, 255, 2)
+        }) Assert.Throws<InvalidDataException>(() => PortableVectorClock.Decode(bad, session));
+        Assert.Throws<InvalidDataException>(() => PortableVectorClock.Decode(a.Encode(), Guid.NewGuid()));
+        Assert.Equal(a.Encode(), PortableVectorClock.Decode(a.Encode(), session).Encode());
+    }
+}
