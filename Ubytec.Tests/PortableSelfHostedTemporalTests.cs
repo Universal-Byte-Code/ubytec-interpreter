@@ -5076,12 +5076,33 @@ public sealed class PortableSelfHostedTemporalTests
             var store = new FileJournalBlockStore(Path.Combine(directory, "blocks"), JournalStorageAccess.Buffered);
             using var heads = new FileJournalHeadStore(Path.Combine(directory, "heads"), store,
                 Guid.NewGuid(), 39, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-            var head = heads.Append(heads.Create(), 1, 2, block);
+            var predecessor = heads.Create();
+            long[] requestWords = new long[12];
+            Marshal.Copy(request, requestWords, 0, 12);
+            requestWords[4] ^= 1;
+            Assert.Throws<System.Security.Cryptography.CryptographicException>(() =>
+                NativePublicJournalProvider.Publish(heads, predecessor, image, requestWords));
+            Assert.Null(heads.ReadNext(predecessor));
+            requestWords[4] ^= 1;
+            var (head, evidence) = NativePublicJournalProvider.Publish(heads, predecessor, image, requestWords);
+            var retry = NativePublicJournalProvider.Publish(heads, predecessor, image, requestWords);
+            Assert.Equal(head, retry.Checkpoint);
+            Assert.Equal(evidence, retry.Receipt);
             var range = Assert.IsType<JournalRangeReference>(heads.FindRange(head, 2));
             Assert.Equal(block.Reference.Digest, range.Block.Digest);
-            long[] evidence = new long[12];
-            Marshal.Copy(request, evidence, 0, 12);
-            evidence[0] = 2;
+            Assert.Null(heads.ReadNext(head));
+            // A valid but different segment for the same predecessor is
+            // not permitted to recover the existing published successor.
+            Marshal.WriteInt64(window, 38 * 8, 18);
+            Assert.Equal(1L, Prepare());
+            byte[] changedImage = new byte[image.Length];
+            long[] changedRequest = new long[12];
+            Marshal.Copy(segment, changedImage, 0, changedImage.Length);
+            Marshal.Copy(request, changedRequest, 0, 12);
+            Assert.Throws<System.Security.Cryptography.CryptographicException>(() =>
+                NativePublicJournalProvider.Publish(heads, predecessor, changedImage, changedRequest));
+            Marshal.Copy(rows, 0, window, rows.Length);
+            Assert.Equal(1L, Prepare());
             evidence[4] ^= 1;
             Marshal.Copy(evidence, 0, receipt, 12);
             Assert.Equal(0L, Ack());
