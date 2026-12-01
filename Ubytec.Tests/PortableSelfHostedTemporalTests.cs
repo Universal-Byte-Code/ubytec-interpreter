@@ -3569,6 +3569,58 @@ public sealed class PortableSelfHostedTemporalTests
                 bytes.Length.ToString(), Address(types), Address(functions), Address(sites), "0",
                 Address(frames), Address(arenas), Address(loans), "0", Address(operands),
                 operandStride.ToString(), Address(stepOutput))); // legacy execution is closed
+            // Discard the private kernel fixture and prepare a fresh run.
+            Marshal.WriteInt64(run, 0);
+            Marshal.WriteInt64(receipt, 0);
+            RefreshDigest();
+            Assert.Equal(1L, Admit());
+            Assert.Equal(2L, Prepare());
+            nint effect = Alloc(25);
+            Marshal.WriteInt64(effect, 24 * 8, 123456);
+            Marshal.WriteInt64(effect, 0, 123456);
+            long Commit(int context, int clock, int ordinal, int extent = 24) =>
+                Invoke("TemporalTypedInternedCommitEffect", Address(run), context.ToString(), "0",
+                    clock.ToString(), ordinal.ToString(), Address(effect), extent.ToString());
+            long Step(int context) => Invoke("TemporalTypedInternedDispatch", Address(run),
+                context.ToString(), Address(stepOutput), "2");
+            Assert.Equal(0L, Commit(1, 1, 3, 23));
+            Assert.Equal(2L, Commit(2, 1, 3)); // empty designation receive
+            Assert.Equal(123456L, Marshal.ReadInt64(effect));
+            Assert.Equal(0L, Marshal.ReadInt64(frames, (frameStride + 7) * 8));
+            // READ, ADD, WRITE: exact previous-writer dependencies.
+            Assert.Equal(1L, Commit(1, 1, 3));
+            Assert.Equal(73L, Marshal.ReadInt64(effect, 4 * 8));
+            Assert.Equal(1L, Commit(1, 2, 4));
+            Assert.Equal(146L, Marshal.ReadInt64(effect, 4 * 8));
+            Assert.Equal(1L, Commit(1, 3, 5));
+            Assert.Equal(4L, Marshal.ReadInt64(effect, 6 * 8));
+            Assert.Equal(1L, Step(1)); // expected
+            Assert.Equal(1L, Step(1)); // replacement
+            Assert.Equal(1L, Commit(1, 6, 8)); // failed CAS: no write
+            Assert.Equal(0L, Marshal.ReadInt64(effect, 4 * 8));
+            Assert.Equal(5L, Marshal.ReadInt64(effect, 6 * 8));
+            Assert.Equal(1L, Step(1)); // drop boolean
+            Assert.Equal(1L, Commit(1, 8, 10)); // designate
+            Assert.Equal(1L, Commit(1, 9, 11)); // send
+            Assert.Equal(1L, Commit(2, 1, 12)); // receive exact destination binder
+            Assert.Equal(9L, Marshal.ReadInt64(effect, 8)); // designation delivery
+            Assert.Equal(11L, Marshal.ReadInt64(effect, 6 * 8));
+            Assert.Equal(11L, Marshal.ReadInt64(effect, 5 * 8)); // merge sender clock
+            Assert.Equal(1L, Commit(2, 11, 13)); // evaluate received identity
+            Assert.Equal(146L, Marshal.ReadInt64(effect, 4 * 8));
+            Assert.Equal(5L, Marshal.ReadInt64(effect, 6 * 8));
+            Assert.Equal(4L, Step(2));
+            Assert.Equal(146L, Marshal.ReadInt64(stepOutput, 8));
+            Assert.Equal(1L, Step(1)); // initial created value
+            Assert.Equal(1L, Commit(1, 11, 16)); // create
+            Assert.Equal(2L, Marshal.ReadInt64(effect, 4 * 8));
+            Assert.Equal(1L, Commit(1, 12, 17)); // retire
+            Assert.Equal(16L, Marshal.ReadInt64(effect, 6 * 8));
+            Assert.Equal(17L, Invoke("TemporalTypedDynamicRetirement", Address(dynamicTable), "2"));
+            Assert.Equal(1L, Step(1));
+            Assert.Equal(4L, Step(1));
+            Assert.Equal(0L, Marshal.ReadInt64(stepOutput, 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(effect, 24 * 8));
             Assert.Equal(0L, Invoke("TemporalTypedVerifyFlow", Address(input), bytes.Length.ToString(), Address(types),
                 Address(functions), Address(sites), Address(flow), "1031"));
             Assert.Equal(0L, Invoke("TemporalTypedReadBatchRoots", Address(input), bytes.Length.ToString(),
