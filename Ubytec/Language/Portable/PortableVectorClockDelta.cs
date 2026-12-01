@@ -23,6 +23,19 @@ internal sealed partial class PortableVectorClock
         if (targetOrdinal <= baselineOrdinal ||
             mode is not (CausalDeltaMode.Monotonic or CausalDeltaMode.Signed))
             throw new ArgumentException("Invalid causal delta identity.");
+        var writer = new ArrayBufferWriter<byte>();
+        "UVD0"u8.CopyTo(writer.GetSpan(4)); writer.Advance(4);
+        Session.TryWriteBytes(writer.GetSpan(16)); writer.Advance(16);
+        writer.GetSpan(1)[0] = (byte)mode; writer.Advance(1);
+        WriteVar(writer, baselineOrdinal);
+        WriteVar(writer, targetOrdinal);
+        SHA256.HashData(baseline.Encode(), writer.GetSpan(32)[..32]); writer.Advance(32);
+        WriteDeltaBody(writer, baseline, mode);
+        return writer.WrittenSpan.ToArray();
+    }
+
+    private void WriteDeltaBody(IBufferWriter<byte> writer, PortableVectorClock baseline, CausalDeltaMode mode)
+    {
         var changes = new List<(ulong Dimension, UInt128 Value)>();
         int i = 0, j = 0;
         while (i < baseline.lanes.Length || j < lanes.Length)
@@ -62,13 +75,6 @@ internal sealed partial class PortableVectorClock
             changes.Add((dimension, encoded));
         }
 
-        var writer = new ArrayBufferWriter<byte>();
-        "UVD0"u8.CopyTo(writer.GetSpan(4)); writer.Advance(4);
-        Session.TryWriteBytes(writer.GetSpan(16)); writer.Advance(16);
-        writer.GetSpan(1)[0] = (byte)mode; writer.Advance(1);
-        WriteVar(writer, baselineOrdinal);
-        WriteVar(writer, targetOrdinal);
-        SHA256.HashData(baseline.Encode(), writer.GetSpan(32)[..32]); writer.Advance(32);
         WriteVar(writer, (ulong)changes.Count);
         ulong previous = 0;
         foreach (var change in changes)
@@ -77,7 +83,6 @@ internal sealed partial class PortableVectorClock
             WriteDeltaVar(writer, change.Value);
             previous = change.Dimension;
         }
-        return writer.WrittenSpan.ToArray();
     }
 
     internal static PortableVectorClock DecodeDelta(ReadOnlySpan<byte> bytes,
@@ -98,6 +103,13 @@ internal sealed partial class PortableVectorClock
             SHA256.HashData(baseline.Encode())))
             throw new CryptographicException("Causal delta baseline content mismatch.");
         offset += 32;
+        return ReadDeltaBody(bytes[offset..], baseline, admittedMode);
+    }
+
+    private static PortableVectorClock ReadDeltaBody(ReadOnlySpan<byte> bytes,
+        PortableVectorClock baseline, CausalDeltaMode admittedMode)
+    {
+        int offset = 0;
         ulong count = ReadVar(bytes, ref offset);
         if (count > (ulong)(bytes.Length - offset) / 2)
             throw new InvalidDataException("Truncated causal delta.");

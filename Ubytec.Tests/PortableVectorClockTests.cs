@@ -52,6 +52,54 @@ public sealed class PortableVectorClockTests
     }
 
     [Fact]
+    public void IndependentSegmentsAmortizeBaselineAndPreserveConcurrentTransitions()
+    {
+        var session = Guid.NewGuid();
+        var zero = PortableVectorClock.Empty(session);
+        var dense = zero;
+        for (ulong i = 0; i < 128; i++) dense = dense.Tick(i);
+        var values = new List<PortableVectorClock> { dense };
+        for (int i = 0; i < 64; i++) values.Add(values[^1].Tick(0));
+        values.Add(zero.Tick(5)); // large backwards change: full wins
+        values.Add(zero.Tick(7)); // incomparable in global commit order
+        values.Add(dense);
+        values.Add(dense.Tick(0).Tick(1));
+        byte[] segment = PortableVectorClock.Segment.Encode(session, 100, values);
+        byte[] digest = System.Security.Cryptography.SHA256.HashData(segment);
+        int seen = 0;
+        PortableVectorClock.Segment.Read(segment, session, 100, (ulong)values.Count, digest, (ordinal, clock) =>
+        {
+            Assert.Equal(100UL + (ulong)seen, ordinal);
+            Assert.Equal(CausalRelation.Equal, values[seen++].Compare(clock));
+        });
+        Assert.Equal(values.Count, seen);
+        Assert.True(segment.Length < values.Sum(v => v.EncodeAdaptive().Length));
+        // A subsequent segment is independently decodable, with no
+        // prior segment, baseline map, or whole history resident.
+        var suffix = values.Skip(30).ToArray();
+        byte[] later = PortableVectorClock.Segment.Encode(session, 130, suffix);
+        int second = 0;
+        PortableVectorClock.Segment.Read(later, session, 130, (ulong)suffix.Length,
+            System.Security.Cryptography.SHA256.HashData(later), (_, clock) =>
+                Assert.Equal(CausalRelation.Equal, suffix[second++].Compare(clock)));
+        Assert.Equal(suffix.Length, second);
+        Assert.Throws<System.Security.Cryptography.CryptographicException>(() =>
+            PortableVectorClock.Segment.Read(segment, session, 100, (ulong)values.Count,
+                new byte[32], (_, _) => { }));
+        Assert.Throws<InvalidDataException>(() =>
+            PortableVectorClock.Segment.Read(segment, session, 101, (ulong)values.Count, digest, (_, _) => { }));
+        byte[] trailing = [.. segment, 0];
+        Assert.Throws<InvalidDataException>(() =>
+            PortableVectorClock.Segment.Read(trailing, session, 100, (ulong)values.Count,
+                System.Security.Cryptography.SHA256.HashData(trailing), (_, _) => { }));
+        byte[] truncated = segment[..^1];
+        Assert.Throws<InvalidDataException>(() =>
+            PortableVectorClock.Segment.Read(truncated, session, 100, (ulong)values.Count,
+                System.Security.Cryptography.SHA256.HashData(truncated), (_, _) => { }));
+        Assert.Throws<ArgumentException>(() => PortableVectorClock.Segment.Encode(session, ulong.MaxValue, values));
+    }
+
+    [Fact]
     public void DeltaRequiresExactBaselineAndPreservesUnsignedAndSignedExtremes()
     {
         var session = Guid.NewGuid();
