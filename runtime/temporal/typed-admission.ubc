@@ -132,7 +132,7 @@ module (name:"temporal_typed_admission",version:"0.1",author:"Ubytec")
             return 0
         end
         wireVersion = TemporalReadU32(@bytes, 0)
-        if @batch == 1
+        if @batch == 1 || @batch == 2
             if @wireVersion != 20
                 return 0
             end
@@ -149,7 +149,7 @@ module (name:"temporal_typed_admission",version:"0.1",author:"Ubytec")
         if @functionCount == 0 || @functionCount > 4096 || @typeCount == 0 || @typeCount > 8192
             return 0
         end
-        if (@batch == 1 && @entryIndex != 4294967295) || (@batch == 0 && @entryIndex >= @functionCount)
+        if (@batch != 0 && @entryIndex != 4294967295) || (@batch == 0 && @entryIndex >= @functionCount)
             return 0
         end
         if 5 + @typeCount * 4 > @extent
@@ -165,7 +165,11 @@ module (name:"temporal_typed_admission",version:"0.1",author:"Ubytec")
             if @size > @length - @cursor
                 return 0
             end
-            depthCode = TemporalTypedScalarType(@bytes + @cursor, @size)
+            if @batch == 2
+                depthCode = TemporalTypedDomainType(@bytes + @cursor, @size)
+            else
+                depthCode = TemporalTypedScalarType(@bytes + @cursor, @size)
+            end
             if @depthCode == 0
                 return 0
             end
@@ -175,7 +179,7 @@ module (name:"temporal_typed_admission",version:"0.1",author:"Ubytec")
             row = TemporalTypedTypeRow(@directory, @i)
             call TemporalCellSet(@row, 0, @cursor)
             call TemporalCellSet(@row, 1, @size)
-            call TemporalCellSet(@row, 2, TemporalAuthorityReadByte(@bytes, @cursor + @depthCode))
+            call TemporalCellSet(@row, 2, TemporalAuthorityReadByte(@bytes, @cursor + @size - 5))
             call TemporalCellSet(@row, 3, @depthCode - 1)
             previousOffset = @cursor
             previousSize = @size

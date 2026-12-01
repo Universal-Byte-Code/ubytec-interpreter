@@ -36,19 +36,26 @@ module (name:"temporal_typed_topology",version:"0.1",author:"Ubytec")
     // and root-reachable pipe authorization still require semantic proof.
     func TemporalTypedReadBatchRoots(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 topology,t_uint64 topologyExtent) -> t_uint64
     {
+        return TemporalTypedReadBatchRootsCore(@bytes, @length, @types, @typeExtent, @functions, @functionExtent, @topology, @topologyExtent, 1)
+    }
+
+    // Profile 2 extends structural type parsing only; it cannot issue
+    // the scalar batch receipt or use the legacy depth-based flow keys.
+    func TemporalTypedReadBatchRootsCore(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 topology,t_uint64 topologyExtent,t_uint64 profile) -> t_uint64
+    {
         local
         {
             t_uint64 count 0 t_uint64 cursor 0 t_uint64 i 0 t_uint64 j 0
             t_uint64 row 0 t_uint64 other 0 t_uint64 budget 100000 t_uint64 size 0
             t_uint64 roots 0 t_uint64 target 0
         }
-        if @topologyExtent < 2 || @functionExtent < 3
+        if @topologyExtent < 2 || @functionExtent < 3 || (@profile != 1 && @profile != 2)
             return 0
         end
         call TemporalCellSet(@topology, 0, 0)
         call TemporalCellSet(@topology, 1, 0)
         call TemporalCellSet(@functions, 0, 0)
-        if !TemporalTypedReadPrefixCore(@bytes, @length, @types, @typeExtent, 1)
+        if !TemporalTypedReadPrefixCore(@bytes, @length, @types, @typeExtent, @profile)
             return 0
         end
         count = TemporalCellGet(@types, 2)

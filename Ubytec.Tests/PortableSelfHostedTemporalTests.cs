@@ -3049,6 +3049,98 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void NativeTypedDomainTypesPreserveRecursiveBindersAndExactSuffixes()
+    {
+        var scalar = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        Guid from = Guid.Parse("01020304-0506-0708-090a-0b0c0d0e0f10");
+        Guid to = Guid.Parse("11121314-1516-1718-191a-1b1c1d1e1f20");
+        var a = new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(from);
+        var b = new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(to);
+        var entries = new[] { scalar, scalar.Designate(), scalar.Designate(a), scalar.Designate(b),
+            scalar.Designate(a).Designate(a), scalar.Designate(b).Designate(b), scalar.Designate(a).Designate() }
+            .Select(t => t.Encode()).OrderBy(t => Convert.ToHexString(t), StringComparer.Ordinal).ToArray();
+        int Index(PortableEntityTypeEntry entry) => Array.FindIndex(entries, e => e.SequenceEqual(entry.Encode()));
+        // Prefix-only fixture. The remaining minimum function bytes are
+        // opaque here; no function admission or receipt is requested.
+        using var stream = new MemoryStream();
+        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        {
+            writer.Write(20); writer.Write(-1); writer.Write(1); writer.Write(entries.Length);
+            foreach (byte[] entry in entries) { writer.Write(entry.Length); writer.Write(entry); }
+            writer.Write(new byte[22]);
+        }
+        byte[] bytes = stream.ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), types = Alloc(34), output = Alloc(5),
+                initial = Alloc(3), grants = Alloc(12), table = Alloc(23);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Prefix(int profile) => Invoke("TemporalTypedReadPrefixCore", Address(input), bytes.Length.ToString(),
+                Address(types), "33", profile.ToString());
+            Assert.Equal(0L, Prefix(1));
+            Marshal.WriteInt64(types, 33 * 8, 123456);
+            Marshal.WriteInt64(output, 4 * 8, 123456);
+            Assert.Equal(1L, Prefix(2));
+            int mixed = Index(scalar.Designate(a).Designate());
+            int nested = Index(scalar.Designate(a).Designate(a));
+            int peer = Index(scalar.Designate(b).Designate(b));
+            int single = Index(scalar.Designate(a));
+            int offset = checked((int)Marshal.ReadInt64(types, (5 + mixed * 4) * 8));
+            Assert.Equal(2L, Marshal.ReadInt64(types, (8 + mixed * 4) * 8));
+            Assert.Equal(10L, Marshal.ReadInt64(types, (7 + mixed * 4) * 8));
+            Assert.Equal(17L, Invoke("TemporalTypedDomainLayer", Address(input), Address(types),
+                mixed.ToString(), "1", Address(output), "4"));
+            Assert.Equal(2L, Marshal.ReadInt64(output));
+            byte[] fromBytes = from.ToByteArray(bigEndian: true), toBytes = to.ToByteArray(bigEndian: true);
+            long lo = BitConverter.ToInt64(fromBytes, 0), hi = BitConverter.ToInt64(fromBytes, 8);
+            Assert.Equal(lo, Marshal.ReadInt64(output, 8));
+            Assert.Equal(hi, Marshal.ReadInt64(output, 16));
+            Assert.Equal(offset + 18L, Marshal.ReadInt64(output, 24));
+            Assert.Equal(single + 1L, Invoke("TemporalTypedDomainSuffix", Address(input), Address(types), mixed.ToString()));
+            Assert.Equal(single + 1L, Invoke("TemporalTypedDomainSuffix", Address(input), Address(types), nested.ToString()));
+            Assert.Equal(0L, Invoke("TemporalTypedDomainSuffix", Address(input), Address(types), Index(scalar).ToString()));
+            Marshal.Copy(new long[] { 1, 10, 73 }, 0, initial, 3);
+            Marshal.Copy(new long[] { 1, 7, 1, 0, lo, hi, 2, 9, 1, 0,
+                BitConverter.ToInt64(toBytes, 0), BitConverter.ToInt64(toBytes, 8) }, 0, grants, 12);
+            Assert.Equal(1L, Invoke("TemporalTypedMediumInit", Address(table), "23", "2", "1",
+                Address(initial), "1", "3", Address(grants), "2", "12"));
+            long Compatible(int x, int y) => Invoke("TemporalTypedDomainCompatible", Address(input), Address(types),
+                x.ToString(), y.ToString(), Address(table), "0", "1", "2");
+            Assert.Equal(1L, Compatible(nested, peer));
+            Assert.Equal(0L, Compatible(mixed, peer)); // contextual outer layer
+            Assert.Equal(0L, Compatible(nested, nested)); // binder not admitted in destination
+            Assert.Equal(0L, Compatible(single, peer)); // unequal depth
+            byte[] descriptor = scalar.Designate(a).Encode();
+            nint raw = Alloc(2182);
+            Marshal.Copy(descriptor, 0, raw, descriptor.Length);
+            long Parse(int size) => Invoke("TemporalTypedDomainType", Address(raw), size.ToString());
+            Assert.Equal(2L, Parse(descriptor.Length));
+            Assert.Equal(0L, Parse(descriptor.Length - 1));
+            Marshal.Copy(new byte[16], 0, raw + 1, 16);
+            Assert.Equal(0L, Parse(descriptor.Length));
+            var max = scalar;
+            for (int i = 0; i < 128; i++) max = max.Designate(a);
+            byte[] deep = max.Encode();
+            Marshal.Copy(deep, 0, raw, deep.Length);
+            Assert.Equal(129L, Parse(deep.Length));
+            Assert.Equal(123456L, Marshal.ReadInt64(types, 33 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(output, 4 * 8));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 

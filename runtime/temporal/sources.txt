@@ -39,3 +39,4 @@ typed-media.ubc
 typed-medium-lifetime.ubc
 typed-designation-pipes.ubc
 typed-medium-wire.ubc
+typed-domain-types.ubc
