@@ -99,6 +99,77 @@ public class PortableConfidentialProtectionTests
     }
 
     [Fact]
+    public void SecretJournalBlocksBindDomainRangeAndPublicOrderWithoutExposingPayloadLength()
+    {
+        var journal = Guid.NewGuid();
+        var domain = Guid.NewGuid();
+        var context = Context();
+        byte[] order = SHA256.HashData("public order"u8);
+        byte[] payload = [0, 0, 0, 0, 17, 0, 255, 91];
+        const int blockBytes = 256;
+        var sender = new TestSender();
+        byte[] envelope = ConfidentialJournalProtection.Seal(payload, journal, domain, 101, 2, 39,
+            blockBytes, order, context, sender, ConfidentialPlaintextMemory.Managed);
+        byte[] shorter = ConfidentialJournalProtection.Seal([42], journal, domain, 101, 2, 39,
+            blockBytes, order, context, new TestSender(), ConfidentialPlaintextMemory.Managed);
+        Assert.Equal(envelope.Length, shorter.Length);
+        Assert.All(sender.Secrets, s => Assert.All(s, b => Assert.Equal((byte)0, b)));
+        byte[] pin = SHA256.HashData(envelope);
+        var device = new TestReceiver();
+        var authority = new TestReceiver();
+        ConfidentialJournalProtection.OpenedBlock Open(Guid j, Guid d, ulong first, ulong count,
+            int width, int extent, byte[] publicOrder, ConfidentialProtectionContext policy,
+            Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> authorize) =>
+            ConfidentialJournalProtection.Open(envelope, pin, j, d, first, count, width, extent,
+                publicOrder, policy, device, authority, authorize, ConfidentialPlaintextMemory.Managed);
+        void Reject(Guid j, Guid d, ulong first, ulong count, int width, int extent,
+            byte[] publicOrder, ConfidentialProtectionContext policy)
+        {
+            Assert.Throws<InvalidDataException>(() =>
+            {
+                using var denied = Open(j, d, first, count, width, extent, publicOrder, policy, (_, _) => true);
+            });
+            Assert.Empty(device.Requests);
+            Assert.Empty(authority.Requests);
+        }
+        Reject(Guid.NewGuid(), domain, 101, 2, 39, blockBytes, order, context);
+        Reject(journal, Guid.NewGuid(), 101, 2, 39, blockBytes, order, context);
+        Reject(journal, domain, 102, 2, 39, blockBytes, order, context);
+        Reject(journal, domain, 101, 3, 39, blockBytes, order, context);
+        Reject(journal, domain, 101, 2, 17, blockBytes, order, context);
+        Reject(journal, domain, 101, 2, 39, blockBytes + 1, order, context);
+        Reject(journal, domain, 101, 2, 39, blockBytes, SHA256.HashData("different order"u8), context);
+        Reject(journal, domain, 101, 2, 39, blockBytes, order, Context(ConfidentialProtectionProfile.SoftwareDual));
+        Assert.ThrowsAny<CryptographicException>(() =>
+        {
+            using var denied = Open(journal, domain, 101, 2, 39, blockBytes, order, context,
+                (request, _) => request.Role == ConfidentialRecipientRole.Device);
+        });
+        Assert.Empty(device.Requests);
+        Assert.Empty(authority.Requests);
+        var opened = Open(journal, domain, 101, 2, 39, blockBytes, order, context, (_, _) => true);
+        using (opened)
+        {
+            Assert.Equal(payload, opened.Payload.ToArray());
+            Assert.Single(device.Requests);
+            Assert.Single(authority.Requests);
+        }
+        Assert.Throws<ObjectDisposedException>(() => { _ = opened.Payload.Length; });
+
+        byte[] tampered = envelope.ToArray();
+        tampered[^1] ^= 1;
+        Assert.ThrowsAny<CryptographicException>(() =>
+        {
+            using var denied = ConfidentialJournalProtection.Open(tampered, pin, journal, domain, 101, 2, 39,
+                blockBytes, order, context, device, authority, (_, _) => true, ConfidentialPlaintextMemory.Managed);
+        });
+        Assert.Single(device.Requests);
+        Assert.Single(authority.Requests);
+        Assert.Throws<InvalidDataException>(() => ConfidentialJournalProtection.Seal(payload, journal, domain,
+            ulong.MaxValue, 2, 39, blockBytes, order, context, sender, ConfidentialPlaintextMemory.Managed));
+    }
+
+    [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {
         var sender = new TestSender { FailSecond = true };
