@@ -2654,6 +2654,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData(2)] // queued value survives source retirement
     [InlineData(3)] // initially runnable receive after source closure
     [InlineData(4)] // send after destination closure faults only sender
+    [InlineData(5)] // full admitted queue faults only sender
     public void NativeTypedBatchClosedFrontierCancelsOrDeliversDeterministically(int scenario)
     {
         var integer = new PortableEntityTypeEntry(
@@ -2666,11 +2667,13 @@ public sealed class PortableSelfHostedTemporalTests
             1 or 3 => [Push(0), new(PortableTypedOperation.Return)],
             4 => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 6),
                 Push(73), new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)],
+            5 => [Push(73), new(PortableTypedOperation.Send, 1), Push(99),
+                new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)],
             _ => [Push(73), new(PortableTypedOperation.Send, 1), Push(0), new(PortableTypedOperation.Return)]
         });
         var destination = new PortableTypedFunction([], 0, integer, scenario switch
         {
-            2 or 3 => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 6),
+            2 or 3 or 5 => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 6),
                 new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)],
             4 => [Push(42), new(PortableTypedOperation.Return)],
             _ => [new(PortableTypedOperation.Receive, 0), new(PortableTypedOperation.Return)]
@@ -2707,8 +2710,8 @@ public sealed class PortableSelfHostedTemporalTests
                 Address(types), Address(functions), Address(sites), Address(topology), Address(relations), "6", Address(effects),
                 "20", "1", "1", "1", Address(states), "18", Address(frames), "18", Address(arenas), "20",
                 Address(loans), "22", Address(operands), "1028", Address(arguments), "320",
-                Address(queue), "19", "2", Address(output), "6", Address(events), (17 * 32).ToString());
-            Assert.Equal(scenario switch { 0 or 1 => 6L, 2 => 14L, 3 => 11L, _ => 12L }, count);
+                Address(queue), "19", scenario == 5 ? "1" : "2", Address(output), "6", Address(events), (17 * 32).ToString());
+            Assert.Equal(scenario switch { 0 or 1 => 6L, 2 or 5 => 14L, 3 => 11L, _ => 12L }, count);
             long[][] rows = Enumerable.Range(0, (int)count).Select(i =>
             {
                 long[] row = new long[17];
@@ -2743,6 +2746,19 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Equal(0L, closed[16]);
                 }
                 Assert.Equal(7L, Marshal.ReadInt64(states, 9 * 8));
+            }
+            else if (scenario == 5)
+            {
+                var send = Assert.Single(rows, r => r[5] == 9);
+                var denied = Assert.Single(rows, r => r[5] == 6);
+                var receive = Assert.Single(rows, r => r[5] == 10);
+                Assert.Equal(1L, denied[1]);
+                Assert.Equal(73L, receive[14]);
+                Assert.Equal(send[4], receive[15]);
+                Assert.Equal(3L, Marshal.ReadInt64(states));
+                Assert.Equal(2L, Marshal.ReadInt64(states, 9 * 8));
+                Assert.Equal(73L, Marshal.ReadInt64(states, 14 * 8));
+                Assert.Equal(0L, Marshal.ReadInt64(queue, 3 * 8));
             }
             else if (scenario == 4)
             {
@@ -4168,6 +4184,7 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("late-closed-source")]
     [InlineData("no-read")]
     [InlineData("quota")]
+    [InlineData("full-inbox")]
     public void NativeMediumFaultsAndWaitClosureAgreeWithManaged(string scenario)
     {
         var integer = new PortableEntityTypeEntry(
@@ -4182,6 +4199,8 @@ public sealed class PortableSelfHostedTemporalTests
         PortableTypedInstruction Receive() => new(PortableTypedOperation.ReceiveDesignation, 0, LiteralType: b);
         PortableTypedInstruction[] producer = scenario switch
         {
+            "full-inbox" => [Designate(), new(PortableTypedOperation.SendDesignation, 1, LiteralType: a),
+                Designate(), new(PortableTypedOperation.SendDesignation, 1, LiteralType: a), Zero(), new(PortableTypedOperation.Return)],
             "retired-in-transit" => [Designate(), new(PortableTypedOperation.SendDesignation, 1, LiteralType: a),
                 Designate(), new(PortableTypedOperation.RetireDesignation, LiteralType: a), Zero(), new(PortableTypedOperation.Return)],
             "retired-send" => [Designate(), Designate(), new(PortableTypedOperation.RetireDesignation, LiteralType: a),
@@ -4200,7 +4219,7 @@ public sealed class PortableSelfHostedTemporalTests
         };
         PortableTypedInstruction[] consumer = scenario switch
         {
-            "retired-in-transit" or "late-closed-source" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
+            "retired-in-transit" or "late-closed-source" or "full-inbox" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
                 Receive(), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)],
             "abandoned-inbox" => [Zero(), new(PortableTypedOperation.Return)],
             "quota" or "retired-send" or "created-send-denied" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
@@ -4249,7 +4268,7 @@ public sealed class PortableSelfHostedTemporalTests
                 Address(topology), "16", Address(header), Address(names), "2304", Address(locations), "32",
                 Address(grants), "64", Address(authorities), "64", Address(relations), "64", Address(designations), "64",
                 Address(trusted), binding.Length.ToString(), Address(table), "128", Address(dynamicTable), "128",
-                Address(queue), "128", "4", "4", "4", Address(sites), "64", Address(pool), "512", "32",
+                Address(queue), "128", "4", "4", scenario == "full-inbox" ? "1" : "4", Address(sites), "64", Address(pool), "512", "32",
                 Address(scratch), "128", Address(work), "16", Address(flow), "2048", Address(origins), "4096",
                 Address(effects), "32", Address(receipt), "18"));
             Assert.Equal(2L, Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
@@ -4263,6 +4282,20 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Marshal.ReadInt64(scalarQueue, 3 * 8));
             long Event(int ordinal, int field) => Marshal.ReadInt64(events, ((ordinal - 1) * 39 + field) * 8);
             int[] OfKind(long kind) => Enumerable.Range(1, count).Where(n => Event(n, 5) == kind).ToArray();
+            if (scenario == "full-inbox")
+            {
+                // Native capacity is one; the managed public fixture uses
+                // its default larger capacity, so do not compare unlike budgets.
+                int sent = Assert.Single(OfKind(23));
+                int denied = Assert.Single(OfKind(6));
+                int delivered = Assert.Single(OfKind(24));
+                Assert.Equal(1L, Event(denied, 1));
+                Assert.Equal((long)sent, Event(delivered, 21));
+                Assert.Equal(3L, Marshal.ReadInt64(states));
+                Assert.Equal(2L, Marshal.ReadInt64(states, 11 * 8));
+                Assert.Equal(73L, Marshal.ReadInt64(states, 16 * 8));
+                return;
+            }
             foreach (bool parallel in new[] { false, true })
             {
                 var managed = PortableTypedTemporal.RunProcessModule(image, fuel: 32, maxDepth: 2, maxStack: 64, parallel: parallel);

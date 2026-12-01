@@ -9,7 +9,8 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
     // Event row: original twelve fields followed by peer, primitive,
     // payload, causal send or peer-terminal commit, causal wait commit.
     // Kinds 1..8 retain their previous meanings; 9 send,10 receive,
-    // 11 try-empty,12 wait,13 closed source,14 closed-batch deadlock,
+    // 6 includes an admitted queue quota fault; 11 try-empty,
+    // 12 wait,13 closed source,14 closed-batch deadlock,
     // 15 closed destination. Private, not wire journal.
     func TemporalTypedBatchEvent(t_uint64 events,t_uint64 index) -> t_uint64 => TemporalCellAddress(@events, @index * 17)
 
@@ -315,30 +316,35 @@ module (name:"temporal_typed_batch_scheduler",version:"0.1",author:"Ubytec")
                                     failed = 1
                                     break
                                 end
-                                if @status == 2
-                                    // Only an initially runnable receive can wait.
-                                    // A frozen ready waiter owns the sole incoming
-                                    // consumer for that endpoint pair.
-                                    if @waitCommit != 0
-                                        failed = 1
-                                        break
-                                    end
-                                    kind = 12
-                                    peer = TemporalReadU32(@bytes, @offset + 3) + 1
-                                    primitive = TemporalAuthorityReadByte(@bytes, @offset + 7)
-                                    call TemporalCellSet(@state, 0, 6)
-                                    call TemporalCellSet(@state, 6, @peer)
-                                    call TemporalCellSet(@state, 7, @commit + 1)
+                                if @status == 4
+                                    kind = 6
+                                    call TemporalCellSet(@state, 0, 3)
                                 else
-                                    kind = 8 + TemporalCellGet(@pipeOutput, 0)
-                                    peer = TemporalCellGet(@pipeOutput, 1)
-                                    primitive = TemporalCellGet(@pipeOutput, 2)
-                                    bits = TemporalCellGet(@pipeOutput, 3)
-                                    clock = TemporalCellGet(@pipeOutput, 4)
-                                    sendCommit = TemporalCellGet(@pipeOutput, 5)
-                                    call TemporalCellSet(@state, 0, 1)
-                                    call TemporalCellSet(@state, 6, 0)
-                                    call TemporalCellSet(@state, 7, 0)
+                                    if @status == 2
+                                        // Only an initially runnable receive can wait.
+                                        // A frozen ready waiter owns the sole incoming
+                                        // consumer for that endpoint pair.
+                                        if @waitCommit != 0
+                                            failed = 1
+                                            break
+                                        end
+                                        kind = 12
+                                        peer = TemporalReadU32(@bytes, @offset + 3) + 1
+                                        primitive = TemporalAuthorityReadByte(@bytes, @offset + 7)
+                                        call TemporalCellSet(@state, 0, 6)
+                                        call TemporalCellSet(@state, 6, @peer)
+                                        call TemporalCellSet(@state, 7, @commit + 1)
+                                    else
+                                        kind = 8 + TemporalCellGet(@pipeOutput, 0)
+                                        peer = TemporalCellGet(@pipeOutput, 1)
+                                        primitive = TemporalCellGet(@pipeOutput, 2)
+                                        bits = TemporalCellGet(@pipeOutput, 3)
+                                        clock = TemporalCellGet(@pipeOutput, 4)
+                                        sendCommit = TemporalCellGet(@pipeOutput, 5)
+                                        call TemporalCellSet(@state, 0, 1)
+                                        call TemporalCellSet(@state, 6, 0)
+                                        call TemporalCellSet(@state, 7, 0)
+                                    end
                                 end
                             end
                         else

@@ -85,14 +85,21 @@ module (name:"temporal_typed_pipes",version:"0.1",author:"Ubytec")
 
     // The clock and commit are the sender's committed event identity,
     // derived by the scheduler, not supplied by an executing guest.
-    func TemporalTypedPipeSend(t_uint64 queue,t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 bits,t_uint64 clock,t_uint64 commit) -> t_uint64
+    func TemporalTypedPipeSend(t_uint64 queue,t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 bits,t_uint64 clock,t_uint64 commit) -> t_uint64 => TemporalTypedPipeSendStatus(@queue, @relations, @count, @source, @destination, @primitive, @bits, @clock, @commit) == 1
+
+    // 0 structural/payload/commit denial, 1 committed, 2 admitted quota exhausted.
+    func TemporalTypedPipeSendStatus(t_uint64 queue,t_uint64 relations,t_uint64 count,t_uint64 source,t_uint64 destination,t_uint64 primitive,t_uint64 bits,t_uint64 clock,t_uint64 commit) -> t_uint64
     {
         if !TemporalTypedPipeAllowed(@queue, @relations, @count, @source, @destination, @primitive) || @clock == 0 || @commit == 0 || @commit <= TemporalCellGet(@queue, 4)
             return 0
         end
         t_uint64 index = TemporalCellGet(@queue, 3)
-        if @index >= TemporalCellGet(@queue, 2)
+        t_uint64 capacity = TemporalCellGet(@queue, 2)
+        if @capacity == 0 || @capacity > 1_000_000 || @index > @capacity
             return 0
+        end
+        if @index == @capacity
+            return 2
         end
         t_uint64 row = TemporalTypedPipeRow(@queue, @index)
         call TemporalCellSet(@row, 1, @source)
@@ -204,7 +211,8 @@ module (name:"temporal_typed_pipes",version:"0.1",author:"Ubytec")
     // Committed pipe instruction of a verified v20 batch. This is a
     // private dispatcher boundary, not a standalone guest admission API.
     // Read operation, peer and primitive from the actual current site.
-    // 0 invalidates the run, 1 committed, 2 blocking wait (no mutation).
+    // 0 invalidates the run, 1 committed, 2 blocking wait (no mutation),
+    // 4 admitted send quota exhausted (guest fault, no mutation).
     // Result: kind (1 send,2 delivery,3 try-empty), peer context,
     // primitive, payload, committed logical clock, causal send commit.
     // For sends the causal field is zero; waits produce no result row.
@@ -270,7 +278,11 @@ module (name:"temporal_typed_pipes",version:"0.1",author:"Ubytec")
                 return 0
             end
             bits = TemporalTypedCanonical(@primitive, TemporalCellGet(@values, @height))
-            if !TemporalTypedPipeSend(@queue, @relations, @count, @context, @peer, @primitive, @bits, @merged, @commit)
+            status = TemporalTypedPipeSendStatus(@queue, @relations, @count, @context, @peer, @primitive, @bits, @merged, @commit)
+            if @status == 2
+                return 4
+            end
+            if @status != 1
                 return 0
             end
             --height

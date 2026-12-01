@@ -97,7 +97,11 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
                     return 0
                 end
                 bits = TemporalTypedCanonical(@primitive, TemporalCellGet(@values, @height))
-                if !TemporalTypedPipeSend(@scalarQueue, @relations, @relationCount, @context, @peer, @primitive, @bits, @merged, @commit)
+                status = TemporalTypedPipeSendStatus(@scalarQueue, @relations, @relationCount, @context, @peer, @primitive, @bits, @merged, @commit)
+                if @status == 2
+                    return 4
+                end
+                if @status != 1
                     return 0
                 end
                 --height
@@ -302,12 +306,17 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
                             if @op == 520
                                 peer = @slot + 1
                                 // The site/edge has already been checked.
-                                // A denied payload is a guest-semantic fault;
-                                // a subsequent queue/clock failure is not.
+                                // Payload denial and an exhausted admitted
+                                // queue quota fault the guest. Structural
+                                // queue/clock failure invalidates the run.
                                 if !TemporalTypedDesignationPipePayload(@pipes, @context, @peer, @primitive, @lo, @hi, @identity)
                                     return 4
                                 end
-                                if !TemporalTypedDesignationPipeSend(@pipes, @context, @peer, @primitive, @lo, @hi, @identity, @merged, @commit)
+                                status = TemporalTypedDesignationPipeSendStatus(@pipes, @context, @peer, @primitive, @lo, @hi, @identity, @merged, @commit)
+                                if @status == 2
+                                    return 4
+                                end
+                                if @status != 1
                                     return 0
                                 end
                                 kind = 8
