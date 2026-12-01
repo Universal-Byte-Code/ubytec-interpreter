@@ -4485,17 +4485,27 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Theory]
-    [InlineData("retired-in-transit")]
-    [InlineData("retired-send")]
-    [InlineData("abandoned-inbox")]
-    [InlineData("created-send-denied")]
-    [InlineData("deadlock")]
-    [InlineData("closed-source")]
-    [InlineData("late-closed-source")]
-    [InlineData("no-read")]
-    [InlineData("quota")]
-    [InlineData("full-inbox")]
-    public void NativeMediumFaultsAndWaitClosureAgreeWithManaged(string scenario)
+    [InlineData("retired-in-transit", false)]
+    [InlineData("retired-in-transit", true)]
+    [InlineData("retired-send", false)]
+    [InlineData("retired-send", true)]
+    [InlineData("abandoned-inbox", false)]
+    [InlineData("abandoned-inbox", true)]
+    [InlineData("created-send-denied", false)]
+    [InlineData("created-send-denied", true)]
+    [InlineData("deadlock", false)]
+    [InlineData("deadlock", true)]
+    [InlineData("closed-source", false)]
+    [InlineData("closed-source", true)]
+    [InlineData("late-closed-source", false)]
+    [InlineData("late-closed-source", true)]
+    [InlineData("no-read", false)]
+    [InlineData("no-read", true)]
+    [InlineData("quota", false)]
+    [InlineData("quota", true)]
+    [InlineData("full-inbox", false)]
+    [InlineData("full-inbox", true)]
+    public void NativeMediumFaultsAndWaitClosureAgreeWithManaged(string scenario, bool paged)
     {
         var integer = new PortableEntityTypeEntry(
             Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
@@ -4564,7 +4574,7 @@ public sealed class PortableSelfHostedTemporalTests
                 hashScratch = Alloc(352), receipt = Alloc(18), run = Alloc(11),
                 frames = Alloc(64), arenas = Alloc(128), loans = Alloc(128), operands = Alloc(2056),
                 states = Alloc(22), scalarQueue = Alloc(64), effect = Alloc(24), events = Alloc(39 * 64),
-                continuation = Alloc(16), relocated = Alloc(39 * 64);
+                continuation = Alloc(20), relocated = Alloc(39 * 64), window = Alloc(39 * 2);
             Marshal.Copy(bytes, 0, input, bytes.Length);
             Marshal.Copy(binding, 0, trusted, binding.Length);
             Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
@@ -4584,36 +4594,96 @@ public sealed class PortableSelfHostedTemporalTests
                 Address(effects), "32", Address(receipt), "18"));
             Assert.Equal(2L, Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
                 "2", "4", "4", Address(frames), "64", Address(arenas), "128", Address(loans), "128", Address(operands), "2056"));
-            Assert.Equal(1L, Invoke("TemporalTypedMediumContinuationInit", Address(continuation), "16"));
-            long Continue(nint journal, int capacity, int budget) =>
-                Invoke("TemporalTypedScheduleMediumContinue", Address(run), "32",
-                    Address(states), "22", Address(scalarQueue), "64", "4", Address(effect), "24",
-                    Address(journal), (39 * capacity).ToString(), Address(continuation), "16", budget.ToString());
-            // Only the two initial root entries fit. Suspend before any guest effect.
-            Assert.Equal(1L, Continue(events, 2, 1));
-            Assert.Equal(2L, Marshal.ReadInt64(continuation, 8));
-            Assert.Equal(1L, Marshal.ReadInt64(continuation, 16));
-            Assert.Equal(0L, Marshal.ReadInt64(continuation, 32));
-            long[] prefix = new long[39 * 2];
-            Marshal.Copy(events, prefix, 0, prefix.Length);
-            Assert.Equal(1L, Continue(events, 2, 1)); // repeated backpressure is inert
-            Assert.Equal(2L, Marshal.ReadInt64(continuation, 8));
-            long[] unchanged = new long[prefix.Length];
-            Marshal.Copy(events, unchanged, 0, unchanged.Length);
-            Assert.Equal(prefix, unchanged);
-            Marshal.Copy(prefix, 0, relocated, prefix.Length);
-            events = relocated;
-            long status = 1;
-            int attempts = 0;
-            while (status == 1 && attempts++ < 64)
+            int count;
+            if (paged)
             {
-                long before = Marshal.ReadInt64(continuation, 8);
-                status = Continue(events, 64, 1);
-                long after = Marshal.ReadInt64(continuation, 8);
-                Assert.InRange(after - before, 0L, 1L);
+                Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(continuation), "20"));
+                long ContinuePage(int capacity) => Invoke("TemporalTypedScheduleMediumPaged", Address(run), "32",
+                    Address(states), "22", Address(scalarQueue), "64", "4", Address(effect), "24",
+                    Address(window), (39 * capacity).ToString(), Address(continuation), "20");
+                long Ack(ulong ordinal) => Invoke("TemporalTypedMediumPagedAcknowledge",
+                    Address(continuation), "20", ordinal.ToString());
+                Assert.Equal(5L, ContinuePage(2));
+                Assert.Equal(2L, Marshal.ReadInt64(continuation, 8));
+                Assert.Equal(2L, Marshal.ReadInt64(continuation, 18 * 8));
+                Assert.Equal(0L, ContinuePage(2)); // cannot execute before publication
+                long[] rows = new long[78];
+                Marshal.Copy(window, rows, 0, rows.Length);
+                Marshal.Copy(rows, 0, events, rows.Length);
+                Assert.Equal(0L, Ack(1));
+                Assert.Equal(1L, Ack(2));
+                int accepted = 2;
+                for (int attempts = 0; attempts < 64; attempts++)
+                {
+                    long status = ContinuePage(1);
+                    if (status == 2) break;
+                    Assert.Equal(4L, status);
+                    Assert.Equal((long)accepted + 1, Marshal.ReadInt64(continuation, 8));
+                    Assert.Equal(0L, ContinuePage(1));
+                    string Dependency(int field)
+                    {
+                        long ordinal = Marshal.ReadInt64(window, field * 8);
+                        if (ordinal == 0) return "0";
+                        Assert.InRange(ordinal, 1L, (long)accepted);
+                        return Address(events + checked((int)(ordinal - 1) * 39 * 8));
+                    }
+                    string[] deps = new[] { 12, 14, 21, 22 }.Select(Dependency).ToArray();
+                    long Resolve(string[] evidence) => Invoke("TemporalTypedMediumPagedResolve",
+                        Address(continuation), "20", Address(window), evidence[0], evidence[1], evidence[2], evidence[3]);
+                    if (deps.Any(d => d != "0"))
+                    {
+                        long[] provisional = new long[39];
+                        Marshal.Copy(window, provisional, 0, 39);
+                        Assert.Equal(0L, Resolve(["0", "0", "0", "0"]));
+                        long[] unchanged = new long[39];
+                        Marshal.Copy(window, unchanged, 0, 39);
+                        Assert.Equal(provisional, unchanged);
+                    }
+                    Assert.Equal(5L, Resolve(deps));
+                    Assert.Equal(0L, ContinuePage(1));
+                    long[] row = new long[39];
+                    Marshal.Copy(window, row, 0, 39);
+                    Marshal.Copy(row, 0, events + accepted * 39 * 8, 39);
+                    accepted++;
+                    Assert.Equal(1L, Ack((ulong)accepted));
+                }
+                Assert.Equal(2L, Marshal.ReadInt64(continuation));
+                count = accepted;
+                Assert.Equal((long)count, Marshal.ReadInt64(continuation, 8));
             }
-            Assert.Equal(2L, status);
-            int count = checked((int)Marshal.ReadInt64(continuation, 8));
+            else
+            {
+                Assert.Equal(1L, Invoke("TemporalTypedMediumContinuationInit", Address(continuation), "16"));
+                long Continue(nint journal, int capacity, int budget) =>
+                    Invoke("TemporalTypedScheduleMediumContinue", Address(run), "32",
+                        Address(states), "22", Address(scalarQueue), "64", "4", Address(effect), "24",
+                        Address(journal), (39 * capacity).ToString(), Address(continuation), "16", budget.ToString());
+                // Only the two initial root entries fit. Suspend before any guest effect.
+                Assert.Equal(1L, Continue(events, 2, 1));
+                Assert.Equal(2L, Marshal.ReadInt64(continuation, 8));
+                Assert.Equal(1L, Marshal.ReadInt64(continuation, 16));
+                Assert.Equal(0L, Marshal.ReadInt64(continuation, 32));
+                long[] prefix = new long[39 * 2];
+                Marshal.Copy(events, prefix, 0, prefix.Length);
+                Assert.Equal(1L, Continue(events, 2, 1)); // repeated backpressure is inert
+                Assert.Equal(2L, Marshal.ReadInt64(continuation, 8));
+                long[] unchanged = new long[prefix.Length];
+                Marshal.Copy(events, unchanged, 0, unchanged.Length);
+                Assert.Equal(prefix, unchanged);
+                Marshal.Copy(prefix, 0, relocated, prefix.Length);
+                events = relocated;
+                long status = 1;
+                int attempts = 0;
+                while (status == 1 && attempts++ < 64)
+                {
+                    long before = Marshal.ReadInt64(continuation, 8);
+                    status = Continue(events, 64, 1);
+                    long after = Marshal.ReadInt64(continuation, 8);
+                    Assert.InRange(after - before, 0L, 1L);
+                }
+                Assert.Equal(2L, status);
+                count = checked((int)Marshal.ReadInt64(continuation, 8));
+            }
             Assert.InRange(count, 1, 64);
             Assert.Equal(2L, Marshal.ReadInt64(run));
             Assert.Equal(0L, Marshal.ReadInt64(queue, 5 * 8));

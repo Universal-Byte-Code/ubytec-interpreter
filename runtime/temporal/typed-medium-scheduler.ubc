@@ -114,7 +114,12 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
 
     func TemporalTypedMediumWrite(t_uint64 events,t_uint64 count,t_uint64 round,t_uint64 context,t_uint64 state,t_uint64 kind,t_uint64 activation,t_uint64 fn,t_uint64 pc,t_uint64 clock,t_uint64 waitCommit,t_uint64 closedCommit,t_uint64 evidence) -> t_void
     {
-        t_uint64 row = TemporalTypedMediumEvent(@events, @count)
+        call TemporalTypedMediumWriteRow(TemporalTypedMediumEvent(@events, @count), @count, @round, @context, @state, @kind, @activation, @fn, @pc, @clock, @waitCommit, @closedCommit, @evidence)
+        return
+    }
+
+    func TemporalTypedMediumWriteRow(t_uint64 row,t_uint64 count,t_uint64 round,t_uint64 context,t_uint64 state,t_uint64 kind,t_uint64 activation,t_uint64 fn,t_uint64 pc,t_uint64 clock,t_uint64 waitCommit,t_uint64 closedCommit,t_uint64 evidence) -> t_void
+    {
         t_uint64 seq = TemporalCellGet(@state, 2) + 1
         call TemporalCellSet(@row, 0, @round)
         call TemporalCellSet(@row, 1, @context)
@@ -165,7 +170,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // consumed on completion; a zero result discards all projections.
     func TemporalTypedScheduleMedium(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent) -> t_uint64
     {
-        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, 0, 0, 0)
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, 0, 0, 0, 0)
     }
 
     // Shared logical message budget, independently of physical queue rows.
@@ -174,7 +179,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @messageBudget == 0
             return 0
         end
-        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, @messageBudget, 0, 0)
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, @messageBudget, 0, 0, 0)
     }
 
     // Exact row comparison includes zero padding, local and cross-context
@@ -235,7 +240,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 return 0
             end
         end
-        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @expectedCount * 39, @expected, @expectedCount, @messageBudget, 0, 0)
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @expectedCount * 39, @expected, @expectedCount, @messageBudget, 0, 0, 0)
     }
 
     // Trusted-host continuation (16 cells). Init zeroes the control only.
@@ -262,7 +267,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @control == 0 || @controlExtent != 16 || @turnBudget == 0
             return 0
         end
-        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, 0, @control, @turnBudget)
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @events, @eventExtent, 0, 0, 0, @control, @turnBudget, 0)
     }
 
     // Save the next unexecuted cursor. Round eligibility was frozen once,
@@ -277,7 +282,113 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return 1
     }
 
-    func TemporalTypedScheduleMediumCore(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedCount,t_uint64 messageBudget,t_uint64 control,t_uint64 turnBudget) -> t_uint64
+    // Paged continuation: 20 private cells. Unlike the prefix ABI, the
+    // output window is reused after each acknowledged batch. Initial roots
+    // need contexts rows; subsequent turns need only one row.
+    // 4 = private effect prepared, resolve causal clocks; 5 = complete
+    // rows ready for publication; 2 = finished after final acknowledgement.
+    func TemporalTypedMediumPagedInit(t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if @control == 0 || @extent != 20
+            return 0
+        end
+        if !TemporalTypedMediumContinuationInit(@control, 16)
+            return 0
+        end
+        call TemporalCellSet(@control, 16, 1)
+        call TemporalCellSet(@control, 17, 0)
+        call TemporalCellSet(@control, 18, 0)
+        call TemporalCellSet(@control, 19, 0)
+        return 1
+    }
+
+    func TemporalTypedScheduleMediumPaged(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 window,t_uint64 windowExtent,t_uint64 control,t_uint64 controlExtent) -> t_uint64
+    {
+        if @control == 0 || @controlExtent != 20 || TemporalCellGet(@control, 16) != 1
+            return 0
+        end
+        if TemporalCellGet(@control, 0) != 0 && TemporalCellGet(@control, 0) != 1
+            return 0
+        end
+        return TemporalTypedScheduleMediumCore(@run, @fuel, @states, @stateExtent, @queue, @queueExtent, @queueCapacity, @effect, @effectExtent, @window, @windowExtent, 0, 0, 0, @control, 1, 1)
+    }
+
+    // The host supplies only admitted exact dependency rows from the
+    // authenticated journal, not a guest assertion about their clocks.
+    // Zero dependency requires no row; nonzero edges must precede pending.
+    func TemporalTypedMediumPagedClock(t_uint64 dependency,t_uint64 row,t_uint64 pending,t_uint64 clock) -> t_uint64
+    {
+        if @dependency == 0
+            return @clock
+        end
+        if @row == 0 || @dependency >= @pending || TemporalCellGet(@row, 4) != @dependency
+            return 0
+        end
+        t_uint64 prior = TemporalCellGet(@row, 3)
+        if @prior == 0 || @prior == 0xFFFF_FFFF_FFFF_FFFF
+            return 0
+        end
+        if @prior + 1 > @clock
+            return @prior + 1
+        end
+        return @clock
+    }
+
+    // Resolve the four causal references without reexecuting the effect.
+    // On missing/wrong evidence leave the provisional row and state intact;
+    // a storage outage can therefore retry the exact pending request.
+    func TemporalTypedMediumPagedResolve(t_uint64 control,t_uint64 extent,t_uint64 row,t_uint64 waitRow,t_uint64 closedRow,t_uint64 firstRow,t_uint64 secondRow) -> t_uint64
+    {
+        if @control == 0 || @extent != 20 || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 4 || @row == 0 || TemporalCellGet(@control, 17) != @row
+            return 0
+        end
+        t_uint64 pending = TemporalCellGet(@control, 1)
+        t_uint64 context = TemporalCellGet(@row, 1)
+        if TemporalCellGet(@row, 4) != @pending || @context == 0 || @context > TemporalCellGet(@control, 15)
+            return 0
+        end
+        t_uint64 state = TemporalTypedMediumState(TemporalCellGet(@control, 6), @context - 1)
+        t_uint64 clock = TemporalCellGet(@row, 3)
+        if @clock == 0 || TemporalCellGet(@state, 10) != @pending || TemporalCellGet(@state, 3) != @clock
+            return 0
+        end
+        clock = TemporalTypedMediumPagedClock(TemporalCellGet(@row, 12), @waitRow, @pending, @clock)
+        if @clock == 0
+            return 0
+        end
+        clock = TemporalTypedMediumPagedClock(TemporalCellGet(@row, 14), @closedRow, @pending, @clock)
+        if @clock == 0
+            return 0
+        end
+        clock = TemporalTypedMediumPagedClock(TemporalCellGet(@row, 21), @firstRow, @pending, @clock)
+        if @clock == 0
+            return 0
+        end
+        clock = TemporalTypedMediumPagedClock(TemporalCellGet(@row, 22), @secondRow, @pending, @clock)
+        if @clock == 0
+            return 0
+        end
+        call TemporalCellSet(@row, 3, @clock)
+        call TemporalCellSet(@state, 3, @clock)
+        call TemporalCellSet(@control, 0, 5)
+        return 5
+    }
+
+    // Only the trusted host acknowledges after admitting the exact output
+    // batch to its journal. Until then no later effect may run. The host
+    // chooses the required durability boundary; this is not itself fsync.
+    func TemporalTypedMediumPagedAcknowledge(t_uint64 control,t_uint64 extent,t_uint64 lastOrdinal) -> t_uint64
+    {
+        if @control == 0 || @extent != 20 || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 0) != 5 || TemporalCellGet(@control, 1) != @lastOrdinal
+            return 0
+        end
+        call TemporalCellSet(@control, 17, 0)
+        call TemporalCellSet(@control, 18, 0)
+        call TemporalCellSet(@control, 0, 1)
+        return 1
+    }
+
+    func TemporalTypedScheduleMediumCore(t_uint64 run,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedCount,t_uint64 messageBudget,t_uint64 control,t_uint64 turnBudget,t_uint64 paged) -> t_uint64
     {
         local
         {
@@ -308,7 +419,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         dynamic = TemporalCellGet(@receipt, 13)
         pipes = TemporalCellGet(@receipt, 14)
         relationCount = TemporalCellGet(@receipt, 17)
-        if @contexts == 0 || @contexts > 128 || @contexts > @stateExtent / 11 || @contexts > @eventExtent / 39
+        if @contexts == 0 || @contexts > 128 || @contexts > @stateExtent / 11 || (@paged == 0 && @contexts > @eventExtent / 39) || @eventExtent / 39 == 0
             return 0
         end
         if @control == 0 && @eventExtent / 39 > 1_000_000
@@ -324,11 +435,20 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 round = TemporalCellGet(@control, 2)
                 live = TemporalCellGet(@control, 3)
                 i = TemporalCellGet(@control, 4)
-                if @count < @contexts || @count > @eventExtent / 39 || @live == 0 || @live > @contexts || @i >= @contexts || @round == 0
+                if @count < @contexts || @live > @contexts
                     return 0
                 end
-                if TemporalCellGet(TemporalTypedMediumEvent(@events, @count - 1), 4) != @count
-                    return 0
+                if @paged == 0
+                    if @count > @eventExtent / 39 || @live == 0 || @i >= @contexts || @round == 0
+                        return 0
+                    end
+                    if TemporalCellGet(TemporalTypedMediumEvent(@events, @count - 1), 4) != @count
+                        return 0
+                    end
+                else
+                    if @i > @contexts || (@round == 0 && (@i != 0 || @count != @contexts))
+                        return 0
+                    end
                 end
             else
                 if TemporalCellGet(@control, 0) != 0
@@ -337,6 +457,9 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             end
         end
         if @resumed == 0
+            if @contexts > @eventExtent / 39
+                return 0
+            end
             if TemporalCellGet(@dynamic, 3) != 0 || TemporalCellGet(@dynamic, 6) != 0 || TemporalCellGet(@dynamic, 7) != 0
                 return 0
             end
@@ -411,6 +534,17 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 call TemporalCellSet(@control, 14, @receipt)
                 call TemporalCellSet(@control, 15, @contexts)
             end
+            if @paged != 0
+                call TemporalTypedMediumSuspend(@control, @count, 0, @live, 0)
+                drop 0
+                call TemporalCellSet(@control, 17, @events)
+                call TemporalCellSet(@control, 18, @contexts)
+                call TemporalCellSet(@control, 0, 5)
+                return 5
+            end
+        end
+        if @paged != 0 && @round == 0
+            resumed = 0
         end
         while @live != 0 && @failed == 0
             if @resumed == 0
@@ -435,10 +569,10 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     ++i
                     continue
                 end
-                if @control != 0 && (@count >= @eventExtent / 39 || @turns >= @turnBudget)
+                if @paged == 0 && @control != 0 && (@count >= @eventExtent / 39 || @turns >= @turnBudget)
                     return TemporalTypedMediumSuspend(@control, @count, @round, @live, @i)
                 end
-                if @count >= @eventExtent / 39 || TemporalCellGet(@state, 3) == 0xFFFF_FFFF_FFFF_FFFF
+                if (@paged == 0 && @count >= @eventExtent / 39) || @count == 0xFFFF_FFFF_FFFF_FFFF || TemporalCellGet(@state, 3) == 0xFFFF_FFFF_FFFF_FFFF
                     failed = 1
                     break
                 end
@@ -462,7 +596,9 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     if @disposition == 2
                         peer = TemporalCellGet(@state, 6)
                         closedCommit = TemporalCellGet(TemporalTypedMediumState(@states, @peer - 1), 10)
-                        clock = TemporalTypedMediumDependencyClock(@events, @count, @closedCommit, @clock)
+                        if @paged == 0
+                            clock = TemporalTypedMediumDependencyClock(@events, @count, @closedCommit, @clock)
+                        end
                     end
                     call TemporalCellSet(@state, 0, 7)
                 else
@@ -506,7 +642,9 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                                     end
                                     if @status == 0
                                         closedCommit = TemporalCellGet(TemporalTypedMediumState(@states, @peer - 1), 10)
-                                        clock = TemporalTypedMediumDependencyClock(@events, @count, @closedCommit, @clock)
+                                        if @paged == 0
+                                            clock = TemporalTypedMediumDependencyClock(@events, @count, @closedCommit, @clock)
+                                        end
                                     end
                                 else
                                     status = 5
@@ -565,12 +703,16 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                                     else
                                         kind = 15 + TemporalCellGet(@effect, 1)
                                         clock = TemporalCellGet(@effect, 5)
-                                        clock = TemporalTypedMediumDependencyClock(@events, @count, TemporalCellGet(@effect, 6), @clock)
+                                        if @paged == 0
+                                            clock = TemporalTypedMediumDependencyClock(@events, @count, TemporalCellGet(@effect, 6), @clock)
+                                        end
                                         if @clock == 0
                                             failed = 1
                                             break
                                         end
-                                        clock = TemporalTypedMediumDependencyClock(@events, @count, TemporalCellGet(@effect, 7), @clock)
+                                        if @paged == 0
+                                            clock = TemporalTypedMediumDependencyClock(@events, @count, TemporalCellGet(@effect, 7), @clock)
+                                        end
                                         if @clock == 0
                                             failed = 1
                                             break
@@ -600,7 +742,9 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     failed = 1
                     break
                 end
-                clock = TemporalTypedMediumDependencyClock(@events, @count, @waitCommit, @clock)
+                if @paged == 0
+                    clock = TemporalTypedMediumDependencyClock(@events, @count, @waitCommit, @clock)
+                end
                 if @clock == 0
                     failed = 1
                     break
@@ -619,6 +763,15 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     if @kind != 4
                         call TemporalTypedMediumAbort(@run, @context)
                     end
+                end
+                if @paged != 0
+                    call TemporalTypedMediumWriteRow(@events, @count, @round, @context, @state, @kind, @activation, @fn, @pc, @clock, @waitCommit, @closedCommit, @evidence)
+                    call TemporalTypedMediumSuspend(@control, @count + 1, @round, @live, @i + 1)
+                    drop 0
+                    call TemporalCellSet(@control, 17, @events)
+                    call TemporalCellSet(@control, 18, 1)
+                    call TemporalCellSet(@control, 0, 4)
+                    return 4
                 end
                 call TemporalTypedMediumWrite(@events, @count, @round, @context, @state, @kind, @activation, @fn, @pc, @clock, @waitCommit, @closedCommit, @evidence)
                 if !TemporalTypedMediumReplayMatch(@events, @expected, @expectedCount, @count)
