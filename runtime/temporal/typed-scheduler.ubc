@@ -202,4 +202,28 @@ module (name:"temporal_typed_scheduler",version:"0.1",author:"Ubytec")
         end
         return @commit
     }
+
+    // Exact private replay against a previously captured projection.
+    // The expected and observed buffers must be trusted and disjoint,
+    // including from all other mutable scratch. Return the event count
+    // only on exact agreement; zero invalidates all observed run output.
+    // This is not a public journal, authentication or host-effect replay.
+    func TemporalTypedScheduleReplay(t_uint64 receipt,t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 directory,t_uint64 policy,t_uint64 effects,t_uint64 bank,t_uint64 contexts,t_uint64 fuel,t_uint64 frameCapacity,t_uint64 individualCapacity,t_uint64 loanCapacity,t_uint64 states,t_uint64 stateExtent,t_uint64 frames,t_uint64 frameExtent,t_uint64 arenas,t_uint64 arenaExtent,t_uint64 loans,t_uint64 loanExtent,t_uint64 operands,t_uint64 operandExtent,t_uint64 arguments,t_uint64 argumentExtent,t_uint64 edges,t_uint64 edgeExtent,t_uint64 events,t_uint64 eventExtent,t_uint64 expected,t_uint64 expectedExtent,t_uint64 expectedCount) -> t_uint64
+    {
+        if @expected == 0 || @events == 0 || @expected == @events || @expectedCount == 0 || @expectedCount > 1_000_000 || @expectedCount > @expectedExtent / 12 || @expectedCount > @eventExtent / 12
+            return 0
+        end
+        t_uint64 count = TemporalTypedSchedule(@receipt, @bytes, @length, @types, @functions, @sites, @directory, @policy, @effects, @bank, @contexts, @fuel, @frameCapacity, @individualCapacity, @loanCapacity, @states, @stateExtent, @frames, @frameExtent, @arenas, @arenaExtent, @loans, @loanExtent, @operands, @operandExtent, @arguments, @argumentExtent, @edges, @edgeExtent, @events, @expectedCount * 12)
+        if @count != @expectedCount
+            return 0
+        end
+        t_uint64 i = 0
+        while @i < @count * 12
+            if TemporalCellGet(@events, @i) != TemporalCellGet(@expected, @i)
+                return 0
+            end
+            ++i
+        end
+        return @count
+    }
 }

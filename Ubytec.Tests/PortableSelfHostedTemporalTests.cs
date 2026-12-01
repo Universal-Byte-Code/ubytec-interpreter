@@ -1564,6 +1564,35 @@ public sealed class PortableSelfHostedTemporalTests
             long[] repeated = new long[projection.Length];
             Marshal.Copy(scheduledEvents, repeated, 0, repeated.Length);
             Assert.Equal(projection, repeated);
+            // Exercise the autonomous replay boundary, not just host comparison.
+            nint expectedEvents = Allocate(projection.Length * 8);
+            Marshal.Copy(projection, 0, expectedEvents, projection.Length);
+            long Replay(string fuel, string count, string expectedExtent, nint expected) =>
+                PolicyInvoke("TemporalTypedScheduleReplay", Address(receipt), Address(input), typed.Length.ToString(),
+                    Address(types), Address(functions), Address(sites), Address(authority), Address(policy), Address(inferred),
+                    Address(scheduledBank), "2", fuel, "2", "4", "4", Address(scheduledStates), "12",
+                    Address(scheduledFrames), "26", Address(scheduledArenas), "56", Address(scheduledLoans), "64",
+                    Address(scheduledOperands), "2056", Address(dispatchArguments), "320", Address(dispatchEdges), "6",
+                    Address(scheduledEvents), "1536", Address(expected), expectedExtent, count);
+            string countText = eventCount.ToString(), extentText = projection.Length.ToString();
+            Assert.Equal(eventCount, Replay("64", countText, extentText, expectedEvents));
+            // Every field participates in equality, including identities and final value.
+            for (int field = 0; field < 12; field++)
+            {
+                int index = (checked((int)eventCount) - 1) * 12 + field;
+                Marshal.WriteInt64(expectedEvents, index * 8, projection[index] ^ 1L);
+                Assert.Equal(0L, Replay("64", countText, extentText, expectedEvents));
+                Marshal.WriteInt64(expectedEvents, index * 8, projection[index]);
+                Assert.Equal(1L, PolicyInvoke("TemporalAuthorityEmpty", Address(scheduledBank)));
+            }
+            Assert.Equal(0L, Replay("1", countText, extentText, expectedEvents));
+            Assert.Equal(0L, Replay("64", (eventCount - 1).ToString(), extentText, expectedEvents));
+            Assert.Equal(0L, Replay("64", countText, (projection.Length - 1).ToString(), expectedEvents));
+            Assert.Equal(0L, Replay("64", countText, extentText, scheduledEvents));
+            Assert.Equal(0L, Replay("64", "0", extentText, expectedEvents));
+            Assert.Equal(eventCount, Replay("64", countText, extentText, expectedEvents));
+            Assert.Equal(123456L, Marshal.ReadInt64(scheduledEvents, 128 * 12 * 8));
+            Assert.Equal(1L, PolicyInvoke("TemporalAuthorityEmpty", Address(scheduledBank)));
             Assert.Equal(6L, Schedule("1", "1536")); // admission, one instruction, fuel event
             Assert.Equal(5L, Marshal.ReadInt64(scheduledStates));
             Assert.Equal(5L, Marshal.ReadInt64(scheduledStates, 6 * 8));
