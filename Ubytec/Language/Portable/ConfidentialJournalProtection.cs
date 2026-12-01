@@ -20,7 +20,7 @@ internal static class ConfidentialJournalProtection
     {
         ArgumentNullException.ThrowIfNull(policy);
         if (journal == Guid.Empty || protectionDomain == Guid.Empty || first == 0 || count == 0 ||
-            count - 1 > ulong.MaxValue - first || width is not (10 or 12 or 17 or 39) ||
+            count - 1 > ulong.MaxValue - first || width is not (10 or 12 or 17 or 19 or 39) ||
             blockBytes <= LengthBytes || blockBytes > PortableConfidentialEnvelope.MaxPayloadBytes ||
             publicOrderDigest.Length != 32)
             throw new InvalidDataException("Invalid confidential journal block identity or extent.");

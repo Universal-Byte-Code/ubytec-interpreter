@@ -5317,6 +5317,86 @@ public sealed class PortableSelfHostedTemporalTests
         }
     }
 
+    // Deterministic test doubles, never production KEM providers.
+    private sealed class VectorTestSender : IConfidentialKemEncapsulator
+    {
+        public ConfidentialEncapsulation Encapsulate(ConfidentialRecipient recipient)
+        {
+            byte marker = recipient.ExportPublicKey()[0];
+            return new(Enumerable.Repeat(marker, 1088).ToArray(),
+                Enumerable.Repeat((byte)(marker + 10), 32).ToArray());
+        }
+    }
+
+    private sealed class VectorTestReceiver : IConfidentialKemDecapsulator
+    {
+        internal int Calls;
+        public byte[] Decapsulate(ConfidentialOpenAuthorization authorization, ReadOnlyMemory<byte> ciphertext)
+        {
+            Calls++;
+            byte marker = authorization.Recipient.ExportPublicKey()[0];
+            if (ciphertext.Span[0] != marker) throw new System.Security.Cryptography.CryptographicException();
+            return Enumerable.Repeat((byte)(marker + 10), 32).ToArray();
+        }
+    }
+
+    [Fact]
+    public void ProtectedNativeVectorsHideCodecAndLaneCountInFixedCiphertextExtent()
+    {
+        if (!OperatingSystem.IsLinux() && !OperatingSystem.IsWindows()) return;
+        var runtime = NativeRuntime.Value;
+        ulong Invoke(string entry, ReadOnlySpan<ulong> args)
+        {
+            string body = string.Join("\n", args.ToArray().Select(arg => $"mov rax, 0x{arg:X16}\npush rax")) +
+                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[entry])}\nadd rsp, {args.Length * 8}\npush rax";
+            return unchecked((ulong)Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly)));
+        }
+        var memory = ConfidentialPlaintextMemory.Guarded;
+        Guid source = Guid.NewGuid(), archive = Guid.NewGuid(), domain = Guid.NewGuid();
+        byte[] order = System.Security.Cryptography.SHA256.HashData("admitted source order"u8);
+        var policy = new ConfidentialProtectionContext(new byte[32], ConfidentialProtectionProfile.SoftwareDual,
+            new(Enumerable.Repeat((byte)1, 1184).ToArray()), new(Enumerable.Repeat((byte)2, 1184).ToArray()));
+        using var small = new ConfidentialVectorLanes(source, 128, memory);
+        small.WritableCells[0] = ulong.MaxValue; small.WritableCells[1] = ulong.MaxValue;
+        small.Seal(1);
+        using var dense = new ConfidentialVectorLanes(source, 128, memory);
+        for (int i = 0; i < 128; i++)
+        {
+            dense.WritableCells[i * 2] = (ulong)i;
+            dense.WritableCells[i * 2 + 1] = 1;
+        }
+        dense.Seal(128);
+        var sender = new VectorTestSender();
+        var a = ConfidentialVectorBlock.Seal(Invoke, small, archive, domain, 1, order, policy, sender);
+        var b = ConfidentialVectorBlock.Seal(Invoke, dense, archive, domain, 2, order, policy, sender);
+        Assert.Equal(JournalStorageKind.Confidential, a.Reference.Kind);
+        Assert.Equal(a.Bytes.Length, b.Bytes.Length);
+        Assert.NotEqual(a.Reference.Digest, b.Reference.Digest);
+        var device = new VectorTestReceiver();
+        var authority = new VectorTestReceiver();
+        using var opened = ConfidentialVectorBlock.Open(Invoke, a, a.Reference, source, archive, domain, 1,
+            128, order, policy, device, authority, (_, _) => true, memory);
+        Assert.Equal(1, opened.Count);
+        Assert.True(small.Cells.SequenceEqual(opened.Cells));
+        using var openedDense = ConfidentialVectorBlock.Open(Invoke, b, b.Reference, source, archive, domain, 2,
+            128, order, policy, device, authority, (_, _) => true, memory);
+        Assert.Equal(128, openedDense.Count);
+        Assert.True(dense.Cells.SequenceEqual(openedDense.Cells));
+        Assert.Throws<InvalidOperationException>(() => { _ = opened.WritableCells.Length; });
+        Assert.Throws<ArgumentException>(() => new ConfidentialVectorLanes(source, 128, ConfidentialPlaintextMemory.Managed));
+        int calls = device.Calls + authority.Calls;
+        Assert.ThrowsAny<System.Security.Cryptography.CryptographicException>(() =>
+            ConfidentialVectorBlock.Open(Invoke, a, a.Reference, source, archive, domain, 1, 128,
+                order, policy, device, authority, (_, _) => false, memory));
+        Assert.Equal(calls, device.Calls + authority.Calls);
+        Assert.ThrowsAny<Exception>(() => ConfidentialVectorBlock.Open(Invoke, a, a.Reference, source,
+            archive, domain, 2, 128, order, policy, device, authority, (_, _) => true, memory));
+        Assert.Equal(calls, device.Calls + authority.Calls);
+        Assert.ThrowsAny<Exception>(() => ConfidentialVectorBlock.Open(Invoke, a, a.Reference, Guid.NewGuid(),
+            archive, domain, 1, 128, order, policy, device, authority, (_, _) => true, memory));
+        Assert.Equal(calls, device.Calls + authority.Calls);
+    }
+
     [Fact]
     public void NativeHistoricalVectorProjectionPreservesAllFiveCausalEdges()
     {
