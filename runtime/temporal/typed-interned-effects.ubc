@@ -6,6 +6,8 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
     // Scheduler must merge dependency clocks and attach any wait event.
     // 0 denied, 1 committed, 2 blocking wait (unchanged), 3 invalidated
     // receive (FIFO consumed, PC unchanged, scheduler must fault).
+    // 4 semantic denial (no effect or PC mutation, scheduler faults only
+    // this context). Infrastructure/structural failures remain status 0.
     func TemporalTypedInternedEffectCells() -> t_uint64 => 24
 
     func TemporalTypedInternedCommitEffect(t_uint64 run,t_uint64 context,t_uint64 scalarQueue,t_uint64 clock,t_uint64 commit,t_uint64 output,t_uint64 extent) -> t_uint64
@@ -165,6 +167,9 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
                     if @arity == 2
                         expected = TemporalCellGet(@values, @height - 1)
                     end
+                    if TemporalTypedMediumResolve(@table, @context, @slot, @primitive, TemporalTypedMediumRequired(@operation)) == 0
+                        return 4
+                    end
                     if !TemporalTypedMediumCommit(@table, @context, @slot, @primitive, @operation, @operand, @expected, @commit, @detail, 13)
                         return 0
                     end
@@ -192,7 +197,7 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
                         operand = TemporalCellGet(@values, @height)
                     end
                     if !TemporalTypedInternedCommonResolved(@run, @context, @key, @identity, TemporalTypedMediumRequired(@operation))
-                        return 0
+                        return 4
                     end
                     typeRow = TemporalTypedInternRow(@pool, @key)
                     primitive = TemporalCellGet(@typeRow, 5)
@@ -257,6 +262,10 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
                             return 0
                         end
                         bits = TemporalCellGet(@values, @height)
+                        position = TemporalTypedDynamicFindAuthority(@dynamic, @context, @lo, @hi, @primitive, 1)
+                        if @position != 0 && TemporalCellGet(@position, 6) == 0
+                            return 4
+                        end
                         identity = TemporalTypedDynamicCreate(@dynamic, @context, @lo, @hi, @primitive, @bits, @commit, @detail, 13)
                         if @identity == 0
                             return 0
@@ -298,7 +307,7 @@ module (name:"temporal_typed_interned_effects",version:"0.1",author:"Ubytec")
                                 kind = 8
                             else
                                 if !TemporalTypedInternedCommonResolved(@run, @context, @key, @identity, 8)
-                                    return 0
+                                    return 4
                                 end
                                 if @identity <= TemporalCellGet(@table, 3)
                                     slot = TemporalTypedInternedCommonSlot(@run, @context, @key, @identity, 8)

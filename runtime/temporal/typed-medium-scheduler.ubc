@@ -372,60 +372,67 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                                     failed = 1
                                     break
                                 end
-                                evidence = @effect
-                                if @status == 2
-                                    if @waitCommit != 0 || (@op != 514 && @op != 521)
-                                        failed = 1
-                                        break
-                                    end
-                                    peer = TemporalReadU32(@bytes, @offset + 3) + 1
-                                    kind = 12
-                                    typeKey = 0
-                                    primitive = 0
-                                    if @op == 514
-                                        primitive = TemporalAuthorityReadByte(@bytes, @offset + 7)
-                                        typeKey = TemporalTypedInternScalar(@pool, @primitive, 0)
-                                    else
-                                        typeKey = TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, @offset + 7))
-                                        if TemporalTypedInternValid(@pool, @typeKey)
-                                            primitive = TemporalCellGet(TemporalTypedInternRow(@pool, @typeKey), 5)
-                                        end
-                                    end
-                                    if @typeKey == 0 || @peer == 0 || @peer > @contexts
-                                        failed = 1
-                                        break
-                                    end
-                                    j = 0
-                                    while @j < 24
-                                        call TemporalCellSet(@effect, @j, 0)
-                                        ++j
-                                    end
-                                    call TemporalCellSet(@effect, 0, @op)
-                                    call TemporalCellSet(@effect, 2, @peer)
-                                    call TemporalCellSet(@effect, 3, @primitive)
-                                    call TemporalCellSet(@effect, 5, @clock)
-                                    call TemporalCellSet(@effect, 8, @count + 1)
-                                    call TemporalCellSet(@effect, 9, @typeKey)
-                                    call TemporalCellSet(@state, 0, 6)
-                                    call TemporalCellSet(@state, 6, @peer)
-                                    call TemporalCellSet(@state, 7, @count + 1)
-                                    call TemporalCellSet(@state, 9, @op)
+                                if @status == 4
+                                    // Explicit guest-semantic denial: no effect
+                                    // record and no invalidation of other contexts.
+                                    kind = 6
+                                    call TemporalCellSet(@state, 0, 3)
                                 else
-                                    kind = 15 + TemporalCellGet(@effect, 1)
-                                    clock = TemporalCellGet(@effect, 5)
-                                    clock = TemporalTypedMediumDependencyClock(@events, @count, TemporalCellGet(@effect, 6), @clock)
-                                    if @clock == 0
-                                        failed = 1
-                                        break
-                                    end
-                                    clock = TemporalTypedMediumDependencyClock(@events, @count, TemporalCellGet(@effect, 7), @clock)
-                                    if @clock == 0
-                                        failed = 1
-                                        break
-                                    end
-                                    call TemporalCellSet(@state, 0, 1)
-                                    if @status == 3
-                                        call TemporalCellSet(@state, 0, 3)
+                                    evidence = @effect
+                                    if @status == 2
+                                        if @waitCommit != 0 || (@op != 514 && @op != 521)
+                                            failed = 1
+                                            break
+                                        end
+                                        peer = TemporalReadU32(@bytes, @offset + 3) + 1
+                                        kind = 12
+                                        typeKey = 0
+                                        primitive = 0
+                                        if @op == 514
+                                            primitive = TemporalAuthorityReadByte(@bytes, @offset + 7)
+                                            typeKey = TemporalTypedInternScalar(@pool, @primitive, 0)
+                                        else
+                                            typeKey = TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, @offset + 7))
+                                            if TemporalTypedInternValid(@pool, @typeKey)
+                                                primitive = TemporalCellGet(TemporalTypedInternRow(@pool, @typeKey), 5)
+                                            end
+                                        end
+                                        if @typeKey == 0 || @peer == 0 || @peer > @contexts
+                                            failed = 1
+                                            break
+                                        end
+                                        j = 0
+                                        while @j < 24
+                                            call TemporalCellSet(@effect, @j, 0)
+                                            ++j
+                                        end
+                                        call TemporalCellSet(@effect, 0, @op)
+                                        call TemporalCellSet(@effect, 2, @peer)
+                                        call TemporalCellSet(@effect, 3, @primitive)
+                                        call TemporalCellSet(@effect, 5, @clock)
+                                        call TemporalCellSet(@effect, 8, @count + 1)
+                                        call TemporalCellSet(@effect, 9, @typeKey)
+                                        call TemporalCellSet(@state, 0, 6)
+                                        call TemporalCellSet(@state, 6, @peer)
+                                        call TemporalCellSet(@state, 7, @count + 1)
+                                        call TemporalCellSet(@state, 9, @op)
+                                    else
+                                        kind = 15 + TemporalCellGet(@effect, 1)
+                                        clock = TemporalCellGet(@effect, 5)
+                                        clock = TemporalTypedMediumDependencyClock(@events, @count, TemporalCellGet(@effect, 6), @clock)
+                                        if @clock == 0
+                                            failed = 1
+                                            break
+                                        end
+                                        clock = TemporalTypedMediumDependencyClock(@events, @count, TemporalCellGet(@effect, 7), @clock)
+                                        if @clock == 0
+                                            failed = 1
+                                            break
+                                        end
+                                        call TemporalCellSet(@state, 0, 1)
+                                        if @status == 3
+                                            call TemporalCellSet(@state, 0, 3)
+                                        end
                                     end
                                 end
                             end

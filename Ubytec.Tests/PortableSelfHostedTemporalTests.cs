@@ -3603,7 +3603,7 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Commit(1, 8, 10)); // designate
             Assert.Equal(1L, Commit(1, 9, 11)); // send
             Assert.Equal(1L, Commit(2, 1, 12)); // receive exact destination binder
-            Assert.Equal(9L, Marshal.ReadInt64(effect, 8)); // designation delivery
+            Assert.Equal(9L, Marshal.ReadInt64(effect, 8 * 1)); // designation delivery kind (cell 1)
             Assert.Equal(11L, Marshal.ReadInt64(effect, 6 * 8));
             Assert.Equal(11L, Marshal.ReadInt64(effect, 5 * 8)); // merge sender clock
             Assert.Equal(1L, Commit(2, 11, 13)); // evaluate received identity
@@ -4003,6 +4003,151 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Marshal.ReadInt64(frames, 3 * 8));
             Assert.Equal(0L, Step());
             Assert.Equal(123456L, Marshal.ReadInt64(output, 16));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Theory]
+    [InlineData("retired-in-transit")]
+    [InlineData("deadlock")]
+    [InlineData("closed-source")]
+    [InlineData("no-read")]
+    [InlineData("quota")]
+    public void NativeMediumFaultsAndWaitClosureAgreeWithManaged(string scenario)
+    {
+        var integer = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        Guid from = Guid.Parse("01000000-0000-0000-0000-000000000000");
+        Guid to = Guid.Parse("02000000-0000-0000-0000-000000000000");
+        var a = integer.Designate(new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(from));
+        var b = integer.Designate(new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(to));
+        PortableTypedInstruction Zero() => new(PortableTypedOperation.Push, LiteralType: integer, LiteralBits: 0);
+        PortableTypedInstruction Designate() => new(PortableTypedOperation.SharedDesignate, 7, LiteralType: a);
+        PortableTypedInstruction Receive() => new(PortableTypedOperation.ReceiveDesignation, 0, LiteralType: b);
+        PortableTypedInstruction[] producer = scenario switch
+        {
+            "retired-in-transit" => [Designate(), new(PortableTypedOperation.SendDesignation, 1, LiteralType: a),
+                Designate(), new(PortableTypedOperation.RetireDesignation, LiteralType: a), Zero(), new(PortableTypedOperation.Return)],
+            "deadlock" => [new(PortableTypedOperation.ReceiveDesignation, 1, LiteralType: a),
+                new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)],
+            "closed-source" => [Zero(), new(PortableTypedOperation.Return)],
+            "quota" => [Zero(), new(PortableTypedOperation.CreateDesignation, LiteralType: a),
+                new(PortableTypedOperation.Stack, Opcode: 0x12), Zero(),
+                new(PortableTypedOperation.CreateDesignation, LiteralType: a),
+                new(PortableTypedOperation.RetireDesignation, LiteralType: a), Zero(), new(PortableTypedOperation.Return)],
+            _ => [Designate(), new(PortableTypedOperation.SendDesignation, 1, LiteralType: a),
+                Zero(), new(PortableTypedOperation.Return)]
+        };
+        PortableTypedInstruction[] consumer = scenario switch
+        {
+            "retired-in-transit" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
+                Receive(), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)],
+            "quota" => [.. Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 8),
+                Zero(), new(PortableTypedOperation.Return)],
+            _ => [Receive(), new(PortableTypedOperation.Evaluate), new(PortableTypedOperation.Return)]
+        };
+        var medium = new PortableTypedProcessMedium("M", [new("Value", 73)],
+            [new(0, 7, 0, PortableSharedRights.Read | PortableSharedRights.Retire, from),
+             new(1, 99, 0, scenario == "no-read" ? 0 : PortableSharedRights.Read, to)],
+            [new(0, from, PortableSharedRights.Retire, 1)]);
+        var plan = new PortableTypedBinaryPlan(-1,
+            [new PortableTypedFunction([], 0, integer, producer), new PortableTypedFunction([], 0, integer, consumer)],
+            Topology: new PortableTypedProcessTopology([new("Producer", 0), new("Consumer", 1)],
+                scenario == "deadlock" ? [new(0, 1, from, to), new(1, 0, to, from)] : [new(0, 1, from, to)], [medium]));
+        byte[] bytes = PortableTypedBinary.EncodePayload(plan);
+        byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
+            [new((ushort)PortableModuleSectionKind.SemanticAst, PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
+        byte[] image = PortableTypedBinary.EncodeModule(ast, plan);
+        Assert.Equal(bytes, PortableTypedBinary.EncodePayload(PortableTypedBinary.DecodeModule(image)));
+        byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), trusted = Alloc(binding.Length), types = Alloc(64),
+                functions = Alloc(64), topology = Alloc(16), header = Alloc(6), names = Alloc(2304),
+                locations = Alloc(32), grants = Alloc(64), authorities = Alloc(64), relations = Alloc(64),
+                designations = Alloc(64), table = Alloc(128), dynamicTable = Alloc(128), queue = Alloc(128),
+                sites = Alloc(64), pool = Alloc(512), scratch = Alloc(128), flow = Alloc(2048),
+                work = Alloc(16), origins = Alloc(4096), effects = Alloc(32), digest = Alloc(4),
+                hashScratch = Alloc(352), receipt = Alloc(18), run = Alloc(11),
+                frames = Alloc(64), arenas = Alloc(128), loans = Alloc(128), operands = Alloc(2056),
+                states = Alloc(22), scalarQueue = Alloc(64), effect = Alloc(24), events = Alloc(39 * 64);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            Marshal.Copy(binding, 0, trusted, binding.Length);
+            Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            Assert.Equal(1L, Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
+                Address(hashScratch), "352", Address(types), "64", Address(functions), "64",
+                Address(topology), "16", Address(header), Address(names), "2304", Address(locations), "32",
+                Address(grants), "64", Address(authorities), "64", Address(relations), "64", Address(designations), "64",
+                Address(trusted), binding.Length.ToString(), Address(table), "128", Address(dynamicTable), "128",
+                Address(queue), "128", "4", "4", "4", Address(sites), "64", Address(pool), "512", "32",
+                Address(scratch), "128", Address(work), "16", Address(flow), "2048", Address(origins), "4096",
+                Address(effects), "32", Address(receipt), "18"));
+            Assert.Equal(2L, Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
+                "2", "4", "4", Address(frames), "64", Address(arenas), "128", Address(loans), "128", Address(operands), "2056"));
+            int count = checked((int)Invoke("TemporalTypedScheduleMedium", Address(run), "32",
+                Address(states), "22", Address(scalarQueue), "64", "4", Address(effect), "24",
+                Address(events), (39 * 64).ToString()));
+            Assert.InRange(count, 1, 64);
+            Assert.Equal(2L, Marshal.ReadInt64(run));
+            long Event(int ordinal, int field) => Marshal.ReadInt64(events, ((ordinal - 1) * 39 + field) * 8);
+            int[] OfKind(long kind) => Enumerable.Range(1, count).Where(n => Event(n, 5) == kind).ToArray();
+            foreach (bool parallel in new[] { false, true })
+            {
+                var managed = PortableTypedTemporal.RunProcessModule(image, fuel: 32, maxDepth: 2, maxStack: 64, parallel: parallel);
+                using var snapshot = managed.Snapshot;
+                for (int context = 0; context < 2; context++)
+                {
+                    long phase = Marshal.ReadInt64(states, context * 11 * 8);
+                    Assert.Equal(managed.Results[context].Fault is not null, phase is 3 or 7);
+                    if (managed.Results[context].Fault is null)
+                    {
+                        Assert.Equal(2L, phase);
+                        Assert.Equal(managed.Results[context].Value!.Value.Bits, Marshal.ReadInt64(states, (context * 11 + 5) * 8));
+                    }
+                }
+                int Count(PortableTemporalEffectKind kind) => managed.Events.Count(e => e.Effect?.Kind == kind);
+                Assert.Equal(Count(PortableTemporalEffectKind.MessageSend), OfKind(23).Length);
+                Assert.Equal(Count(PortableTemporalEffectKind.MessageReceive), OfKind(24).Length);
+                Assert.Equal(Count(PortableTemporalEffectKind.MessageReceiveWait), OfKind(12).Length);
+                Assert.Equal(Count(PortableTemporalEffectKind.SharedCreate), OfKind(21).Length);
+                Assert.Equal(Count(PortableTemporalEffectKind.SharedRetire), OfKind(22).Length);
+                Assert.Equal(Count(PortableTemporalEffectKind.MessageReceiveInvalidated), OfKind(25).Length);
+                Assert.Equal(0, Count(PortableTemporalEffectKind.SharedRead));
+                if (scenario == "retired-in-transit")
+                {
+                    int invalid = Assert.Single(OfKind(25));
+                    Assert.Equal((long)Assert.Single(OfKind(23)), Event(invalid, 21));
+                    Assert.Equal((long)Assert.Single(OfKind(22)), Event(invalid, 22));
+                    Assert.True(Event(invalid, 3) > Event(checked((int)Event(invalid, 21)), 3));
+                    Assert.True(Event(invalid, 3) > Event(checked((int)Event(invalid, 22)), 3));
+                    var sent = Assert.Single(managed.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+                    var retired = Assert.Single(managed.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedRetire);
+                    var fault = Assert.Single(managed.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceiveInvalidated);
+                    Assert.Contains(sent.Id, fault.Effect!.Dependencies);
+                    Assert.Contains(retired.Id, fault.Effect.Dependencies);
+                }
+                if (scenario == "deadlock") Assert.Equal(2, OfKind(14).Length);
+                if (scenario == "closed-source")
+                {
+                    int closed = Assert.Single(OfKind(13));
+                    Assert.Equal((long)Assert.Single(OfKind(4)), Event(closed, 14));
+                }
+                if (scenario is "no-read" or "quota")
+                {
+                    Assert.Single(OfKind(6));
+                    Assert.Single(OfKind(4)); // unaffected context completes
+                }
+            }
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
