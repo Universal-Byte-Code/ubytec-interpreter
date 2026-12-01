@@ -22,6 +22,7 @@ internal sealed unsafe class NativeMediumJournalSession
     private readonly int windowRows;
     private NativeMediumJournalMode mode;
     private MediumJournalReplayDriver? recovery;
+    private bool rootRepairOnly;
 
     internal NativeMediumJournalSession(InvokeEntry invoke, NativeMediumJournalMode mode,
         nint run, ulong fuel, nint states, ulong stateExtent,
@@ -71,7 +72,7 @@ internal sealed unsafe class NativeMediumJournalSession
 
     internal ulong Advance()
     {
-        if (Snapshot().Status is not (0 or 1))
+        if (rootRepairOnly || Snapshot().Status is not (0 or 1))
             throw new InvalidOperationException("Native session is suspended.");
         return invoke("TemporalTypedScheduleMediumPaged", schedule);
     }
@@ -131,7 +132,7 @@ internal sealed unsafe class NativeMediumJournalSession
         Route() == 2 && Compare("TemporalTypedJournalProviderAcknowledgeSecret", expected, last);
 
     internal bool MatchReplay(ReadOnlySpan<ulong> expected, ulong last) =>
-        (mode is NativeMediumJournalMode.PublicReplay or NativeMediumJournalMode.ConfidentialReplay) &&
+        !rootRepairOnly && (mode is NativeMediumJournalMode.PublicReplay or NativeMediumJournalMode.ConfidentialReplay) &&
         Compare("TemporalTypedMediumPagedReplayMatch", expected, last);
 
     internal MediumJournalPublicationDriver Publish(PublicMediumJournalBridge bridge)
@@ -149,25 +150,48 @@ internal sealed unsafe class NativeMediumJournalSession
 
     internal MediumJournalReplayDriver Replay(PublicMediumJournalReplay cursor)
     {
-        if (mode != NativeMediumJournalMode.PublicReplay) throw new InvalidOperationException("Wrong native mode.");
+        if (mode != NativeMediumJournalMode.PublicReplay || rootRepairOnly) throw new InvalidOperationException("Wrong native mode.");
         return new(cursor, Snapshot, Advance, ReadEdges, Resolve, MatchReplay);
     }
 
     internal MediumJournalReplayDriver Replay(ConfidentialMediumJournalReplay cursor)
     {
-        if (mode != NativeMediumJournalMode.ConfidentialReplay) throw new InvalidOperationException("Wrong native mode.");
+        if (mode != NativeMediumJournalMode.ConfidentialReplay || rootRepairOnly) throw new InvalidOperationException("Wrong native mode.");
         return new(cursor, Snapshot, Advance, ReadEdges, Resolve, MatchReplay);
     }
+    // Repair uses a disposable, freshly admitted replay session solely to
+    // regenerate the initial public root window. It never executes a turn,
+    // acknowledges the window or promotes this session. Re-admit after
+    // success or failure; recover the latest durable head before retry.
+    internal JournalHeadCheckpoint RepairInitialRoots(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, string stagingDirectory, JournalStorageAccess access)
+    {
+        if (mode is not (NativeMediumJournalMode.PublicReplay or NativeMediumJournalMode.ConfidentialReplay) ||
+            rootRepairOnly || recovery is not null || Snapshot().Status != 0)
+            throw new InvalidOperationException("Root repair requires a fresh replay session.");
+        rootRepairOnly = true;
+        if (invoke("TemporalTypedScheduleMediumPaged", schedule) != 5)
+            throw new InvalidDataException("Cannot regenerate admitted root window.");
+        var state = Snapshot();
+        if (state.Status != 5 || Cell(2) != 0 || Cell(4) != 0 ||
+            state.Count != Cell(15) || state.LastOrdinal != state.Count)
+            throw new InvalidDataException("Only initial public roots may be repaired.");
+        // The entire initial root metadata must already be admitted public,
+        // including for confidential sessions. Never export execution rows.
+        var roots = new ReadOnlySpan<ulong>((void*)window, checked((int)state.Count * Width));
+        return MediumJournalRecovery.RepairInitialRoots(heads, pin, roots, stagingDirectory, access);
+    }
+
     internal MediumJournalReplayDriver Recover(PublicMediumJournalReplay cursor)
     {
-        if (mode != NativeMediumJournalMode.PublicReplay || recovery is not null || Snapshot().Status != 0)
+        if (mode != NativeMediumJournalMode.PublicReplay || rootRepairOnly || recovery is not null || Snapshot().Status != 0)
             throw new InvalidOperationException("Recovery requires a fresh replay session.");
         return recovery = new(cursor, Snapshot, Advance, ReadEdges, Resolve, MatchReplay, stopAtPrefix: true);
     }
 
     internal MediumJournalReplayDriver Recover(ConfidentialMediumJournalReplay cursor)
     {
-        if (mode != NativeMediumJournalMode.ConfidentialReplay || recovery is not null || Snapshot().Status != 0)
+        if (mode != NativeMediumJournalMode.ConfidentialReplay || rootRepairOnly || recovery is not null || Snapshot().Status != 0)
             throw new InvalidOperationException("Recovery requires a fresh confidential replay session.");
         return recovery = new(cursor, Snapshot, Advance, ReadEdges, Resolve, MatchReplay, stopAtPrefix: true);
     }

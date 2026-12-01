@@ -4704,10 +4704,43 @@ public sealed class PortableSelfHostedTemporalTests
                         PrepareRun();
                         using var secondHeads = new FileJournalHeadStore(Path.Combine(journalPath, "second-heads"),
                             blocks, Guid.NewGuid(), 39, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
-                        using var secondWriter = new PublicJournalWriter(secondHeads, secondHeads.Create(),
+                        // Model interruption during root rotation: only the
+                        // first initial root is reachable from a committed head.
+                        var empty = secondHeads.Create();
+                        ulong[] firstRoot = new ulong[39];
+                        Assert.True(writer.TryRead(1, firstRoot));
+                        JournalHeadCheckpoint partial;
+                        using (var first = new PublicJournalSegment(journalPath, JournalStorageAccess.Mapped, 39, 47, 1))
+                        {
+                            Assert.True(first.TryAppend(firstRoot));
+                            partial = secondHeads.Append(empty, 1, 1, first.Seal());
+                        }
+                        var repairSession = Session(NativeMediumJournalMode.PublicReplay);
+                        var repaired = repairSession.RepairInitialRoots(secondHeads, partial,
+                            journalPath, JournalStorageAccess.Mapped);
+                        Assert.Equal(2UL, repaired.LastOrdinal);
+                        Assert.Equal(partial.Generation + 1, repaired.Generation);
+                        Assert.Equal(5UL, repairSession.Snapshot().Status);
+                        Assert.Throws<InvalidOperationException>(() => repairSession.Advance());
+                        Assert.Throws<InvalidOperationException>(() =>
+                            repairSession.Recover(new PublicMediumJournalReplay(secondHeads, repaired)));
+                        // Reopening an already repaired root window is idempotent.
+                        PrepareRun();
+                        var again = Session(NativeMediumJournalMode.PublicReplay).RepairInitialRoots(secondHeads,
+                            repaired, journalPath, JournalStorageAccess.Buffered);
+                        Assert.Equal(repaired.Digest, again.Digest);
+                        Assert.Null(secondHeads.ReadNext(repaired));
+                        PrepareRun();
+                        using var secondWriter = new PublicJournalWriter(secondHeads, repaired,
                             journalPath, JournalStorageAccess.Mapped, 59);
                         var secondBridge = new PublicMediumJournalBridge(secondWriter);
-                        using var publication = Session(NativeMediumJournalMode.Public).Publish(secondBridge);
+                        var rootRecovery = Session(NativeMediumJournalMode.PublicReplay);
+                        var rootReplay = rootRecovery.Recover(new PublicMediumJournalReplay(secondHeads, repaired));
+                        MediumReplayProgress rootProgress = MediumReplayProgress.Advanced;
+                        for (int i = 0; i < 16 && rootProgress == MediumReplayProgress.Advanced; i++)
+                            rootProgress = rootReplay.Step();
+                        Assert.Equal(MediumReplayProgress.PrefixMatched, rootProgress);
+                        using var publication = rootRecovery.Resume(secondBridge);
                         MediumPublicationProgress recorded = MediumPublicationProgress.Advanced;
                         // Simulate process loss after a committed non-root turn.
                         for (int i = 0; i < 256 && publication.Acknowledged < 3; i++)

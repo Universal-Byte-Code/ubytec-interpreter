@@ -62,4 +62,59 @@ internal static class MediumJournalRecovery
             checkpoint = next;
         return checkpoint;
     }
+    /// <summary>Repair a partially committed initial public root window
+    /// using the exact regenerated rows from fresh trusted admission.
+    /// No guest effect may run until normal recovery has replayed the
+    /// repaired complete window. Exclusive writer custody is required.
+    /// </summary>
+    internal static JournalHeadCheckpoint RepairInitialRoots(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ReadOnlySpan<ulong> roots,
+        string stagingDirectory, JournalStorageAccess access)
+    {
+        ArgumentNullException.ThrowIfNull(heads);
+        ArgumentNullException.ThrowIfNull(pin);
+        const int width = PublicMediumJournalBridge.Width;
+        if (heads.RowWidth != width || roots.IsEmpty || roots.Length % width != 0 ||
+            roots.Length / width > 128 ||
+            access is not (JournalStorageAccess.Mapped or JournalStorageAccess.Buffered))
+            throw new InvalidDataException("Invalid admitted root repair window.");
+        int count = roots.Length / width;
+        var current = heads.OpenCheckpoint(pin.Generation, pin.Digest);
+        if (current.LastOrdinal != pin.LastOrdinal || current.LastOrdinal == 0 ||
+            current.LastOrdinal > (ulong)count || heads.ReadNext(current) is not null)
+            throw new InvalidOperationException("Root repair requires the latest nonempty initial prefix.");
+
+        // Validate every regenerated root before touching storage.
+        for (int i = 0; i < count; i++)
+        {
+            var row = roots.Slice(i * width, width);
+            ulong ordinal = (ulong)i + 1;
+            if (row[0] != 0 || row[1] != ordinal || row[2] != 1 ||
+                row[3] != 1 || row[4] != ordinal || row[5] != 8)
+                throw new InvalidDataException("Invalid regenerated public root.");
+        }
+        // Public replay verifies the exact authenticated ranges and rejects
+        // confidential descriptors, rather than trusting a redacted projection.
+        var prefix = new PublicMediumJournalReplay(heads, current);
+        int existing = checked((int)current.LastOrdinal);
+        ulong[] expected = new ulong[existing * width];
+        prefix.ReadExpected(expected);
+        if (!roots[..expected.Length].SequenceEqual(expected))
+            throw new CryptographicException("Regenerated roots differ from committed prefix.");
+        if (existing == count) return current;
+
+        // Publish the whole missing suffix in one immutable segment/head
+        // transition. The size is bounded by the admitted root window,
+        // not total history. A crash before rename leaves no new head;
+        // after rename the caller recovers and verifies the new head.
+        int missing = count - existing;
+        int extent = 6 + missing * (width + 1) + (missing + 15) / 16;
+        using var segment = new PublicJournalSegment(stagingDirectory, access,
+            width, extent, current.LastOrdinal + 1);
+        for (int i = existing; i < count; i++)
+            if (!segment.TryAppend(roots.Slice(i * width, width)))
+                throw new InvalidOperationException("Admitted root suffix does not fit.");
+        return heads.Append(current, current.LastOrdinal + 1, (ulong)missing, segment.Seal());
+    }
+
 }
