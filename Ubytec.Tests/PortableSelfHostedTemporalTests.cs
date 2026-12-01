@@ -3230,6 +3230,84 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void NativeTypedInternedFlowRejectsSameDepthDistinctBindersAtStore()
+    {
+        var scalar = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var a = scalar.Designate(new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(
+            Guid.Parse("01000000-0000-0000-0000-000000000000")));
+        var b = scalar.Designate(new Ubytec.Language.Syntax.TypeSystem.EntityDomain.CommonMedium(
+            Guid.Parse("02000000-0000-0000-0000-000000000000")));
+        // Structural-only function: two local bindings holding common
+        // designations. Deliberately omit their initialization; this is
+        // a type proof fixture, NOT an executable/provenance proof.
+        using var stream = new MemoryStream();
+        int bindingOffset;
+        using (var writer = new BinaryWriter(stream, System.Text.Encoding.UTF8, leaveOpen: true))
+        {
+            writer.Write(20); writer.Write(-1); writer.Write(1); writer.Write(3);
+            foreach (var t in new[] { scalar, a, b })
+            {
+                byte[] entry = t.Encode(); writer.Write(entry.Length); writer.Write(entry);
+            }
+            writer.Write(0); writer.Write(2); writer.Write(0);
+            bindingOffset = checked((int)stream.Position);
+            writer.Write(1); writer.Write(1);
+            writer.Write(6);
+            writer.Write(new byte[] { 255, 240, 0 }); writer.Write(0); // designate destination
+            writer.Write(new byte[] { 255, 240, 0 }); writer.Write(1); // designate source
+            writer.Write((byte)80); // evaluate source
+            writer.Write((byte)81); // store
+            writer.Write((byte)17); writer.Write(0); writer.Write(0UL); // push scalar
+            writer.Write((byte)9); // return
+            writer.Write(-1); writer.Write(-1); // lexical owners
+            writer.Write(0); writer.Write(new byte[6]); // no iterations; empty paths
+            writer.Write(0); writer.Write(0); writer.Write(1); // imports, exports, roots
+            writer.Write(4); writer.Write(System.Text.Encoding.ASCII.GetBytes("Root")); writer.Write(0);
+        }
+        byte[] bytes = stream.ToArray();
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
+        try
+        {
+            nint input = Alloc(bytes.Length), types = Alloc(17), functions = Alloc(11),
+                topology = Alloc(5), sites = Alloc(9), pool = Alloc(5 + 3 + 32 * 9),
+                scratch = Alloc(128), flow = Alloc(480);
+            Marshal.Copy(bytes, 0, input, bytes.Length);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Verify()
+            {
+                Assert.NotEqual(0L, Invoke("TemporalTypedReadBatchRootsCore", Address(input), bytes.Length.ToString(),
+                    Address(types), "17", Address(functions), "11", Address(topology), "5", "2"));
+                // Private structural test: the full trailer reader would
+                // publish this count only after validating all media.
+                Marshal.WriteInt64(functions, 1);
+                Assert.Equal(1L, Invoke("TemporalTypedBuildSites", Address(input), bytes.Length.ToString(),
+                    Address(types), Address(functions), Address(sites), "9"));
+                Assert.Equal(1L, Invoke("TemporalTypedInternInit", Address(pool), (5 + 3 + 32 * 9).ToString(),
+                    "32", Address(input), bytes.Length.ToString(), Address(types), Address(scratch), "128"));
+                return Invoke("TemporalTypedVerifyInternedFlow", Address(input), bytes.Length.ToString(),
+                    Address(types), Address(functions), Address(sites), Address(flow), "479", Address(pool));
+            }
+            Marshal.WriteInt64(flow, 479 * 8, 123456);
+            Assert.Equal(1L, Verify());
+            Marshal.WriteInt32(input, bindingOffset + 4, 2);
+            Assert.Equal(0L, Verify()); // A != B despite equal depth and primitive
+            Marshal.WriteInt32(input, bindingOffset + 4, 1);
+            Assert.Equal(1L, Verify());
+            Assert.Equal(123456L, Marshal.ReadInt64(flow, 479 * 8));
+        }
+        finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
