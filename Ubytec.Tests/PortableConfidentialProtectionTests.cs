@@ -509,6 +509,62 @@ public class PortableConfidentialProtectionTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void MediumRecoveryBindsRunIdentityAndReopensOnlyAuthenticatedSuccessors(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-bound-recovery-").FullName;
+        try
+        {
+            string headPath = Path.Combine(directory, "heads");
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            var blocks = new CachedJournalBlockStore(
+                new FileJournalBlockStore(Path.Combine(directory, "blocks"), access), 0);
+            Guid journal = Guid.NewGuid();
+            byte[] key = RandomNumberGenerator.GetBytes(32);
+            byte[] artifact = SHA256.HashData("admitted executable"u8);
+            byte[] runtime = SHA256.HashData("trusted runtime build"u8);
+            byte[] configuration = [1, 2, 0, 77, 255];
+            FileJournalHeadStore Open(byte[] a, byte[] r, byte[] c, bool secret) =>
+                MediumJournalRecovery.OpenBound(headPath, blocks, journal, key, a, r, c, secret);
+            JournalHeadCheckpoint zero, one, last;
+            using (var heads = Open(artifact, runtime, configuration, true))
+            {
+                zero = heads.Create();
+                one = heads.Append(zero, 1, 1, JournalStorageBlock.FromPublic([11]));
+                last = heads.Append(one, 2, 1, JournalStorageBlock.FromPublic([22]));
+            }
+            File.WriteAllBytes(Path.Combine(headPath, "abandoned.pending"), [1, 2, 3]);
+            using (var reopened = Open(artifact, runtime, configuration, true))
+            {
+                Assert.Equal(last.Digest, MediumJournalRecovery.RecoverLatest(reopened, 0, zero.Digest).Digest);
+                Assert.Equal(last.Digest, MediumJournalRecovery.RecoverLatest(reopened, 1, one.Digest).Digest);
+                Assert.Throws<CryptographicException>(() =>
+                    MediumJournalRecovery.RecoverLatest(reopened, 1, zero.Digest));
+            }
+            void Reject(byte[] a, byte[] r, byte[] c, bool secret)
+            {
+                using var wrong = Open(a, r, c, secret);
+                Assert.Throws<CryptographicException>(() =>
+                    MediumJournalRecovery.RecoverLatest(wrong, 0, zero.Digest));
+            }
+            Reject(SHA256.HashData("different program"u8), runtime, configuration, true);
+            Reject(artifact, SHA256.HashData("different runtime"u8), configuration, true);
+            Reject(artifact, runtime, [1, 2, 0, 78, 255], true);
+            Reject(artifact, runtime, configuration, false);
+            using var correct = Open(artifact, runtime, configuration, true);
+            string secondHead = Path.Combine(headPath, "0000000000000002.head");
+            byte[] damaged = File.ReadAllBytes(secondHead);
+            damaged[^1] ^= 1;
+            File.WriteAllBytes(secondHead, damaged);
+            Assert.Throws<CryptographicException>(() =>
+                MediumJournalRecovery.RecoverLatest(correct, 0, zero.Digest));
+            Assert.Equal(0, blocks.ResidentCount);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     private sealed class RecordingJournalBarrier : IJournalDirectoryBarrier
     {
         internal readonly List<string> Calls = [];
