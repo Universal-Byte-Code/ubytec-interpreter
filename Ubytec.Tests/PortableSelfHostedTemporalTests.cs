@@ -4975,6 +4975,103 @@ public sealed class PortableSelfHostedTemporalTests
         }
     }
 
+    [Fact]
+    public void NativeJournalCatalogPagesPreserveRangesAcrossRelocatedChunks()
+    {
+        const int width = 39, chunkExtent = 64, pageExtent = 12;
+        var runtime = NativeRuntime.Value;
+        var buffers = new List<nint>();
+        nint Alloc(int cells) { nint address = Marshal.AllocHGlobal(cells * 8); buffers.Add(address); return address; }
+        try
+        {
+            nint chunk = Alloc(chunkExtent), relocated = Alloc(chunkExtent), row = Alloc(width),
+                page = Alloc(pageExtent), next = Alloc(pageExtent), descriptor = Alloc(3);
+            long Invoke(string name, params string[] args)
+            {
+                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
+                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
+                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            }
+            long Init(nint catalog, ulong first) => Invoke("TemporalTypedJournalCatalogInit", Address(catalog),
+                pageExtent.ToString(), width.ToString(), first.ToString());
+            long Add(nint catalog) => Invoke("TemporalTypedJournalCatalogAppend", Address(catalog),
+                pageExtent.ToString(), Address(chunk), chunkExtent.ToString());
+            long Validate(nint catalog) => Invoke("TemporalTypedJournalCatalogValidate", Address(catalog), pageExtent.ToString());
+            long Seal(nint catalog) => Invoke("TemporalTypedJournalCatalogSeal", Address(catalog), pageExtent.ToString());
+            long Find(nint catalog, ulong ordinal) => Invoke("TemporalTypedJournalCatalogFind", Address(catalog),
+                pageExtent.ToString(), ordinal.ToString(), Address(descriptor), "3");
+            long Match(nint candidate) => Invoke("TemporalTypedJournalCatalogMatch", Address(descriptor),
+                Address(candidate), chunkExtent.ToString(), width.ToString());
+            long[] Snapshot(nint address, int cells)
+            {
+                var values = new long[cells];
+                Marshal.Copy(address, values, 0, cells);
+                return values;
+            }
+            void Build(ulong first, int count)
+            {
+                Assert.Equal(1L, Invoke("TemporalTypedJournalSegmentInit", Address(chunk),
+                    chunkExtent.ToString(), width.ToString(), first.ToString()));
+                for (int i = 0; i < count; i++)
+                {
+                    var cells = new long[width];
+                    cells[4] = unchecked((long)(first + (ulong)i));
+                    cells[38] = 123 + i;
+                    Marshal.Copy(cells, 0, row, width);
+                    Assert.Equal(1L, Invoke("TemporalTypedJournalSegmentAppend", Address(chunk),
+                        chunkExtent.ToString(), Address(row), width.ToString()));
+                }
+                Assert.Equal(1L, Invoke("TemporalTypedJournalSegmentSeal", Address(chunk), chunkExtent.ToString()));
+            }
+            Assert.Equal(1L, Init(page, 100));
+            Assert.Equal(0L, Seal(page)); // no empty catalog pages
+            Build(100, 2);
+            Marshal.Copy(Snapshot(chunk, chunkExtent), 0, relocated, chunkExtent);
+            Assert.Equal(1L, Add(page));
+            Assert.Equal(0L, Add(page)); // duplicate range
+            Build(103, 1);
+            Assert.Equal(0L, Add(page)); // gap
+            Build(102, 3);
+            Assert.Equal(1L, Add(page));
+            Assert.Equal(1L, Validate(page));
+            Assert.Equal(1L, Find(page, 101));
+            Assert.Equal(new long[] { 100, 2, chunkExtent }, Snapshot(descriptor, 3));
+            Assert.Equal(1L, Match(relocated)); // same bytes, different address
+            Assert.Equal(0L, Match(chunk)); // valid chunk, wrong range
+            Assert.Equal(1L, Find(page, 104));
+            Assert.Equal(new long[] { 102, 3, chunkExtent }, Snapshot(descriptor, 3));
+            Assert.Equal(1L, Match(chunk));
+            Assert.Equal(0L, Find(page, 99));
+            Assert.Equal(0L, Find(page, 105));
+            Assert.Equal(new long[] { 102, 3, chunkExtent }, Snapshot(descriptor, 3));
+
+            Build(105, 1);
+            long[] before = Snapshot(page, pageExtent);
+            Assert.Equal(2L, Add(page)); // catalog rotation, not event loss
+            Assert.Equal(before, Snapshot(page, pageExtent));
+            Assert.Equal(1L, Seal(page));
+            Assert.Equal(3L, Add(page));
+            Assert.Equal(1L, Init(next, 105));
+            Assert.Equal(1L, Add(next));
+            Assert.Equal(1L, Find(next, 105));
+            Assert.Equal(1L, Match(chunk));
+            Assert.Equal(1L, Seal(next));
+            Marshal.WriteInt64(page, 9 * 8, 103); // corrupt second range
+            Assert.Equal(0L, Validate(page));
+            Marshal.WriteInt64(page, 9 * 8, 102);
+            Assert.Equal(1L, Validate(page));
+
+            Assert.Equal(1L, Init(next, ulong.MaxValue));
+            Build(ulong.MaxValue, 1);
+            Assert.Equal(1L, Add(next));
+            Assert.Equal(1L, Find(next, ulong.MaxValue));
+            Assert.Equal(1L, Match(chunk));
+            Assert.Equal(0L, Add(next)); // no wrapped successor
+            Assert.Equal(1L, Seal(next));
+        }
+        finally { foreach (nint address in buffers) Marshal.FreeHGlobal(address); }
+    }
+
     private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
