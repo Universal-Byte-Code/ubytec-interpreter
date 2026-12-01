@@ -3275,7 +3275,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             nint input = Alloc(bytes.Length), types = Alloc(17), functions = Alloc(11),
                 topology = Alloc(5), sites = Alloc(9), pool = Alloc(5 + 3 + 32 * 9),
-                scratch = Alloc(128), flow = Alloc(480);
+                scratch = Alloc(128), flow = Alloc(480), origins = Alloc(1024), effects = Alloc(3);
             Marshal.Copy(bytes, 0, input, bytes.Length);
             long Invoke(string name, params string[] args)
             {
@@ -3299,6 +3299,9 @@ public sealed class PortableSelfHostedTemporalTests
             }
             Marshal.WriteInt64(flow, 479 * 8, 123456);
             Assert.Equal(1L, Verify());
+            Assert.Equal(0L, Invoke("TemporalTypedInferMediumEffects", Address(input), bytes.Length.ToString(),
+                Address(types), Address(functions), Address(sites), Address(flow), "479",
+                Address(origins), "1024", Address(effects), "3", Address(pool))); // uninitialized local
             Marshal.WriteInt32(input, bindingOffset + 4, 2);
             Assert.Equal(0L, Verify()); // A != B despite equal depth and primitive
             Marshal.WriteInt32(input, bindingOffset + 4, 1);
@@ -3346,7 +3349,7 @@ public sealed class PortableSelfHostedTemporalTests
                 locations = Alloc(3), grants = Alloc(12), authorities = Alloc(7), relations = Alloc(3),
                 designations = Alloc(8), table = Alloc(23), dynamicTable = Alloc(28), queue = Alloc(21),
                 sites = Alloc(21), pool = Alloc(5 + 3 + 32 * 9), scratch = Alloc(128), flow = Alloc(1032),
-                authorityWork = Alloc(5);
+                authorityWork = Alloc(5), origins = Alloc(2049), effects = Alloc(5);
             Marshal.Copy(bytes, 0, input, bytes.Length);
             Marshal.Copy(binding, 0, trusted, binding.Length);
             long Invoke(string name, params string[] args)
@@ -3376,8 +3379,14 @@ public sealed class PortableSelfHostedTemporalTests
             long Authority() => Invoke("TemporalTypedVerifyMediumRelations", Address(input), bytes.Length.ToString(),
                 Address(types), Address(functions), Address(sites), Address(topology), Address(relations),
                 Address(authorityWork), "4", Address(table), Address(dynamicTable), Address(queue));
+            long Provenance() => Invoke("TemporalTypedInferMediumEffects", Address(input), bytes.Length.ToString(),
+                Address(types), Address(functions), Address(sites), Address(flow), "1031", Address(origins), "2048",
+                Address(effects), "4", Address(pool));
             Marshal.WriteInt64(authorityWork, 4 * 8, 123456);
+            Marshal.WriteInt64(origins, 2048 * 8, 123456);
+            Marshal.WriteInt64(effects, 4 * 8, 123456);
             Assert.Equal(1L, Authority());
+            Assert.Equal(1L, Provenance());
             int send = Site(0, 8), receive = Site(1, 0), create = Site(0, 10), cas = Site(0, 5);
             // The same function is not authorized under another root.
             Marshal.WriteInt64(topology, 7 * 8, 0);
@@ -3396,6 +3405,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.WriteInt32(input, send + 7, peerType);
             Assert.Equal(0L, Verify()); // same-depth binder mismatch
             Assert.Equal(0L, Authority());
+            Assert.Equal(0L, Provenance());
             Marshal.WriteInt32(input, send + 7, original);
             Marshal.WriteInt32(input, create + 3, 0);
             Assert.Equal(0L, Read()); // creation expects a common designation descriptor
@@ -3405,6 +3415,9 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.WriteByte(input, cas + 2, 6);
             Assert.Equal(1L, Verify());
             Assert.Equal(1L, Authority());
+            Assert.Equal(1L, Provenance());
+            Assert.Equal(123456L, Marshal.ReadInt64(origins, 2048 * 8));
+            Assert.Equal(123456L, Marshal.ReadInt64(effects, 4 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(authorityWork, 4 * 8));
             Assert.Equal(0L, Invoke("TemporalTypedVerifyFlow", Address(input), bytes.Length.ToString(), Address(types),
                 Address(functions), Address(sites), Address(flow), "1031"));
