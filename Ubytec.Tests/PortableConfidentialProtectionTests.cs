@@ -570,6 +570,68 @@ public class PortableConfidentialProtectionTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PublicJournalActiveChunkMatchesAutonomousLayoutAndRotatesLosslessly(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-active-journal-").FullName;
+        try
+        {
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            const int width = 39, extent = 59;
+            using var chunk = new PublicJournalSegment(directory, access, width, extent, 100);
+            ulong[] Vector(ulong ordinal)
+            {
+                ulong[] row = new ulong[width];
+                row[4] = ordinal;
+                row[38] = ordinal ^ ulong.MaxValue;
+                return row;
+            }
+            for (ulong ordinal = 100; ordinal < 117; ordinal++)
+                Assert.True(chunk.TryAppend(Vector(ordinal)));
+            Assert.False(chunk.TryAppend(Vector(117)));
+            Assert.Equal(17, chunk.Count);
+            var block = chunk.Seal();
+            ulong Cell(int offset) => System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(
+                block.Bytes.Slice(offset * 8, 8));
+            Assert.Equal(new ulong[] { 2, 39, 100, 17, 57, 59 },
+                Enumerable.Range(0, 6).Select(Cell).ToArray());
+            Assert.Equal((1UL << 4) | (1UL << 38), Cell(6));
+            Assert.Equal(100UL, Cell(7));
+            Assert.Equal(100UL ^ ulong.MaxValue, Cell(8));
+            Assert.Equal(6UL, Cell(58));
+            Assert.Equal(54UL, Cell(57));
+            Assert.Throws<InvalidOperationException>(() => chunk.TryAppend(Vector(117)));
+            var reader = new PublicJournalSegment.Reader(block, width, 100, 17);
+            ulong[] restored = new ulong[width];
+            foreach (ulong ordinal in new ulong[] { 116, 100, 108, 115 })
+            {
+                Assert.True(reader.TryRead(ordinal, restored));
+                Assert.Equal(Vector(ordinal), restored);
+            }
+            Assert.False(reader.TryRead(117, restored));
+            Assert.Equal(Vector(115), restored);
+            using var next = new PublicJournalSegment(directory, access, width, extent, 117);
+            Assert.True(next.TryAppend(Vector(117)));
+            var second = next.Seal();
+            Assert.True(new PublicJournalSegment.Reader(second, width, 117, 1).TryRead(117, restored));
+            Assert.Equal(Vector(117), restored);
+            byte[] corrupt = block.Bytes.ToArray();
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(corrupt.AsSpan(57 * 8), 6);
+            Assert.Throws<InvalidDataException>(() => new PublicJournalSegment.Reader(
+                JournalStorageBlock.FromPublic(corrupt), width, 100, 17));
+            Assert.Throws<InvalidDataException>(() => new PublicJournalSegment.Reader(block, width, 101, 17));
+            using var terminal = new PublicJournalSegment(directory, access, width, extent, ulong.MaxValue);
+            Assert.True(terminal.TryAppend(Vector(ulong.MaxValue)));
+            Assert.Throws<InvalidDataException>(() => terminal.TryAppend(Vector(ulong.MaxValue)));
+            Assert.True(new PublicJournalSegment.Reader(terminal.Seal(), width, ulong.MaxValue, 1)
+                .TryRead(ulong.MaxValue, restored));
+            Assert.Equal(Vector(ulong.MaxValue), restored);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void FirstContributionIsClearedWhenSecondEncapsulationFails()
     {
