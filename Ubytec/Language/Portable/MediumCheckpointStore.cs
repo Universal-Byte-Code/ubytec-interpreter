@@ -747,6 +747,60 @@ internal sealed class MediumCheckpointStore : IDisposable
                 route.Policy.Digest != access.Policy.Digest || route.Memory != memory)))
             throw new UnauthorizedAccessException("Retained dependency publication policy differs.");
         _ = OpenComplete(pin);
+        return ComposeRetainedClockReader(pin, suffix);
+    }
+
+    // The target may be a later committed head. The source prefix is
+    // authenticated through metadata alone; its payloads may be gone.
+    internal JournalHeadCheckpoint RequireReplayAncestor(JournalHeadCheckpoint pin,
+        FileJournalHeadStore sourceHeads, JournalHeadCheckpoint target)
+    {
+        if (busy || sourceHeads.JournalId != source ||
+            sourceHeads.RowWidth != PublicMediumJournalBridge.Width ||
+            vectorPin.LastOrdinal != sourcePin.LastOrdinal ||
+            sourcePin.Generation > target.Generation || sourcePin.LastOrdinal > target.LastOrdinal)
+            throw new InvalidDataException("Invalid checkpoint replay ancestry.");
+        _ = OpenComplete(pin);
+        var current = sourceHeads.OpenCheckpoint(sourcePin.Generation, sourcePin.Digest);
+        if (!SamePin(current, sourcePin))
+            throw new InvalidDataException("Checkpoint replay source differs.");
+        while (current.Generation < target.Generation)
+            current = sourceHeads.ReadNext(current)
+                ?? throw new InvalidDataException("Checkpoint replay ancestry incomplete.");
+        if (!SamePin(current, target) || sourceHeads.ReadNext(current) is not null)
+            throw new InvalidOperationException("Checkpoint replay requires exact latest target.");
+        return sourcePin;
+    }
+
+    internal MediumJournalReplayDriver.ReadDependency BindReplayClockReader(
+        JournalHeadCheckpoint pin, FileJournalHeadStore sourceHeads, JournalHeadCheckpoint target,
+        ConfidentialMediumReplayAuthority? authority, MediumJournalReplayDriver.ReadDependency suffix,
+        out JournalHeadCheckpoint basis)
+    {
+        ArgumentNullException.ThrowIfNull(suffix);
+        if (!ReferenceEquals(access, authority))
+            throw new UnauthorizedAccessException("Checkpoint replay authority differs.");
+        basis = RequireReplayAncestor(pin, sourceHeads, target);
+        return ComposeRetainedClockReader(pin, suffix);
+    }
+
+    internal MediumJournalReplayDriver.ReadDependency BindDescendantClockReader(
+        JournalHeadCheckpoint pin, FileJournalHeadStore sourceHeads, Guid journal,
+        JournalHeadCheckpoint frontier, ConfidentialJournalRoute? route,
+        MediumJournalReplayDriver.ReadDependency suffix)
+    {
+        ArgumentNullException.ThrowIfNull(suffix);
+        if (journal != source || (access is null) != (route is null) ||
+            (access is not null && (route!.Domain != access.Domain ||
+                route.Policy.Digest != access.Policy.Digest || route.Memory != memory)))
+            throw new UnauthorizedAccessException("Checkpoint continuation policy differs.");
+        _ = RequireReplayAncestor(pin, sourceHeads, frontier);
+        return ComposeRetainedClockReader(pin, suffix);
+    }
+
+    private MediumJournalReplayDriver.ReadDependency ComposeRetainedClockReader(
+        JournalHeadCheckpoint pin, MediumJournalReplayDriver.ReadDependency suffix)
+    {
         return (ordinal, destination) =>
         {
             if (destination.Length != PublicMediumJournalBridge.Width)
