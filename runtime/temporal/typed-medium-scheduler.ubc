@@ -2877,6 +2877,79 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return 0
     }
 
+
+    // CALL creates exactly one loan per designation formal, in argument
+    // order, with the inferred read/write mask (including zero). Tokens
+    // for a single successful CALL are consecutive; active ancestor calls
+    // precede descendant calls, but retired calls may leave gaps between
+    // groups. Check the full multiset without conflating aliases.
+    // Current argument bindings may have been reassigned, even at PC zero
+    // after a backward branch. Original identities need causal evidence.
+    func TemporalTypedCheckpointLoanCallShape(t_uint64 receipt,t_uint64 frames,t_uint64 image,t_uint64 index,t_uint64 capacity) -> t_uint64
+    {
+        t_uint64 pool = TemporalCellGet(@receipt, 15)
+        t_uint64 functions = TemporalCellGet(@receipt, 8)
+        t_uint64 sites = TemporalCellGet(@receipt, 9)
+        t_uint64 effects = TemporalCellGet(@receipt, 16)
+        t_uint64 bytes = TemporalCellGet(@receipt, 1)
+        t_uint64 depth = TemporalCellGet(@frames, 3)
+        if @functions == 0 || @sites == 0 || @effects == 0 || @bytes == 0 || TemporalCellGet(@effects, 0) != TemporalCellGet(@functions, 0) || TemporalCellGet(@effects, 1) != 0
+            return 0
+        end
+        t_uint64 cursor 0
+        while @cursor < @capacity && TemporalTypedCheckpointIndexKey(@image, 7, @index, @cursor) == 0
+            ++cursor
+        end
+        t_uint64 level = 1
+        while @level < @depth
+            t_uint64 parent = TemporalTypedActivationRow(@frames, @level - 1)
+            t_uint64 child = TemporalTypedActivationRow(@frames, @level)
+            t_uint64 fn = TemporalCellGet(@child, 1)
+            t_uint64 pc = TemporalCellGet(@parent, 2)
+            if @fn >= TemporalCellGet(@functions, 0) || TemporalCellGet(@parent, 1) >= TemporalCellGet(@functions, 0) || @pc == 0
+                return 0
+            end
+            t_uint64 site = TemporalTypedSite(@functions, @sites, TemporalCellGet(@parent, 1), @pc - 1)
+            if @site == 0 || TemporalTypedIdentity(@bytes, TemporalCellGet(@receipt, 2), @site, 20) != 96 || TemporalReadU32(@bytes, @site + 1) != @fn
+                return 0
+            end
+            t_uint64 callee = TemporalTypedFunctionRow(@functions, @fn)
+            t_uint64 arity = TemporalCellGet(@callee, 0)
+            if @arity > 64
+                return 0
+            end
+            t_uint64 argument 0
+            t_uint64 previous 0
+            while @argument < @arity
+                t_uint64 key = TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, TemporalCellGet(@callee, 3) + @argument * 4))
+                if !TemporalTypedInternedCallType(@pool, @key, 0)
+                    return 0
+                end
+                t_uint64 content = TemporalTypedInternEvaluate(@pool, @key)
+                t_uint64 mask = TemporalTypedEffectGet(@effects, @fn, @argument) & 3
+                if @content != 0
+                    if @cursor >= @capacity
+                        return 0
+                    end
+                    t_uint64 row = TemporalTypedLoanRow(@image, TemporalCellGet(@index, @cursor))
+                    t_uint64 token = TemporalCellGet(@row, 0)
+                    if @token == 0 || (@previous != 0 && @token - @previous != 1) || TemporalCellGet(@row, 1) != TemporalCellGet(@child, 0) || TemporalCellGet(@row, 2) != TemporalCellGet(@parent, 0) || TemporalCellGet(@row, 4) != @content || TemporalCellGet(@row, 5) != @mask
+                        return 0
+                    end
+                    previous = @token
+                    ++cursor
+                else
+                    if @mask != 0
+                        return 0
+                    end
+                end
+                ++argument
+            end
+            ++level
+        end
+        return @cursor == @capacity
+    }
+
     func TemporalTypedMediumCheckpointLoanWorkCells(t_uint64 run,t_uint64 control,t_uint64 extent) -> t_uint64
     {
         if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
@@ -2978,6 +3051,9 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 end
             end
             ++i
+        end
+        if !TemporalTypedCheckpointLoanCallShape(@receipt, @frames, @image, @loanIndex, @capacity)
+            return 0
         end
         call TemporalTypedFlowCopy(@image, @destination, @cells)
         return 1

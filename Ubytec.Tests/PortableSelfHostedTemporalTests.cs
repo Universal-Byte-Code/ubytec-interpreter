@@ -4638,6 +4638,8 @@ public sealed class PortableSelfHostedTemporalTests
                 (7, 99), // missing individual
                 (6, 2),  // invalid caller
                 (9, 4),  // invalid mask
+                (9, 1),  // well-formed read grant, but not inferred by this CALL
+                (9, 2),  // well-formed write grant, but not inferred by this CALL
                 (11 + 6, 1) // dirty vacancy
             })
             {
@@ -4645,8 +4647,14 @@ public sealed class PortableSelfHostedTemporalTests
                 Assert.Equal(0L, StageLoans());
                 Marshal.Copy(expectedLoans, 0, savedLoans, 18);
             }
+            for (int j = 4; j < 11; j++) Marshal.WriteInt64(savedLoans, j * 8, 0);
+            Assert.Equal(0L, StageLoans()); // missing mandatory zero-mask forwarding loan
+            Marshal.Copy(expectedLoans, 0, savedLoans, 18);
             Marshal.Copy(expectedLoans, 4, savedLoans + 11 * 8, 7); // duplicate token
             Assert.Equal(0L, StageLoans());
+            Marshal.WriteInt64(savedLoans, 3 * 8, 2);
+            Marshal.WriteInt64(savedLoans, 11 * 8, 2);
+            Assert.Equal(0L, StageLoans()); // distinct, structurally valid but extra grant
             Marshal.Copy(ledger, actualLoans, 0, 18);
             Assert.Equal(expectedLoans, actualLoans);
             Assert.Equal(0L, Marshal.ReadInt64(run));
