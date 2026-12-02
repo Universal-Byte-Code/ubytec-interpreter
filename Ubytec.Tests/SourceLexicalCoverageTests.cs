@@ -61,7 +61,7 @@ public class SourceLexicalCoverageTests
             ["logical-and"] = "1 && 1", ["logical-or"] = "0 || 1",
             ["addition"] = "2 + 3", ["subtraction"] = "3 - 2", ["division"] = "6 / 2",
             ["multiplication"] = "2 * 3", ["exponentiation"] = "2 ^ 3", ["modulo"] = "7 % 3",
-            ["bitwise-and"] = "3 & 1", ["assign"] = "x = 3"
+            ["bitwise-and"] = "3 & 1", ["bitwise-or"] = "3 | 4", ["assign"] = "x = 3"
         };
         var processRelations = new Dictionary<string, string>(StringComparer.Ordinal)
         {
