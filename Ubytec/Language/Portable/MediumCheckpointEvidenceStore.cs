@@ -88,6 +88,8 @@ internal sealed class MediumCheckpointEvidenceStore : IDisposable
     }
 
     internal ulong PublicSlots => slots;
+    internal int LaneCapacity => (recordCells - MediumCheckpointCausalEvidence.HeaderCells -
+        MediumCheckpointCausalEvidence.EventCells) / 2;
     internal Guid JournalId => heads.JournalId;
 
     // Evidence pages are self-contained leaves, not source descriptors.
