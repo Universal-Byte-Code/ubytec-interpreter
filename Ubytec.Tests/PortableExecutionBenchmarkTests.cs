@@ -60,7 +60,7 @@ public sealed class PortableExecutionBenchmarkTests(ITestOutputHelper output)
             Assert.Null(run.Results[0].Fault);
             Assert.Equal(Managed(2048), run.Results[0].Value!.Value.Bits);
             Assert.Equal(warm.Events.Count, run.Events.Count);
-            Assert.True(baseline.Trace.SequenceEqual(snapshot.Trace));
+            Assert.True(PortableSnapshotTrace.ReplayEquals(baseline.Trace, snapshot.Trace));
             foreach (var row in profile.Rows())
                 output.WriteLine(FormattableString.Invariant(
                     $"phase_profile_{row.Name},{sample},{row.Calls},{row.Ticks * (1e9 / Stopwatch.Frequency):F0},{row.Bytes},{run.Events.Count}"));

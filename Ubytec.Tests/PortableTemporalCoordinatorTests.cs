@@ -192,6 +192,45 @@ public sealed class PortableTemporalCoordinatorTests
     }
 
     [Fact]
+    public void StructuralReplayPreservesLegacyNormalizationAndDependencyMultiplicity()
+    {
+        PortableSnapshotTrace Make(bool changed = false, bool reverse = false, bool secret = false)
+        {
+            Guid session = Guid.NewGuid();
+            var ctx = new PortableRuntimeContextId(session, 1);
+            using var ledger = new PortableEventPublication(session, 16, PortableEventDomain.Semantic);
+            var first = ledger.Publish(new PortableTemporalEffect(new(ctx, 1),
+                PortableTemporalEffectKind.Yield, 1, 42, []));
+            var second = ledger.Publish(new PortableTemporalEffect(new(ctx, 2),
+                PortableTemporalEffectKind.Yield, 2, 73, [first.Id]));
+            ledger.Publish(new PortableTemporalEffect(new(ctx, 3),
+                PortableTemporalEffectKind.Yield, 3, changed ? 100UL : 99UL,
+                reverse ? [second.Id, first.Id, first.Id] : [first.Id, second.Id, first.Id],
+                Typed: new(new(1, 2, 3, "artifact"), new(new(1, 2, 3, "artifact"), 4, "01"))),
+                secret ? PortableEventVisibility.Secret : PortableEventVisibility.Public);
+            return new PortableSnapshotTrace(ledger.Events);
+        }
+
+        using var baseline = Make();
+        using var equal = Make();
+        using var changed = Make(changed: true);
+        using var reordered = Make(reverse: true);
+        using var secret = Make(secret: true);
+        using var otherSecret = Make(secret: true);
+        foreach (var other in new[] { equal, changed, reordered, secret })
+            Assert.Equal(baseline.SequenceEqual(other), PortableSnapshotTrace.ReplayEquals(baseline, other));
+        Assert.True(PortableSnapshotTrace.ReplayEquals(baseline, equal));
+        Assert.False(PortableSnapshotTrace.ReplayEquals(baseline, changed));
+        Assert.False(PortableSnapshotTrace.ReplayEquals(baseline, reordered));
+        Assert.False(PortableSnapshotTrace.ReplayEquals(baseline, secret));
+        Assert.True(PortableSnapshotTrace.ReplayEquals(secret, otherSecret));
+        Assert.True(PortableSnapshotTrace.ReplayEquals(baseline, equal.ToArray()));
+        Assert.False(PortableSnapshotTrace.ReplayEquals(baseline, Array.Empty<string>()));
+        equal.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => PortableSnapshotTrace.ReplayEquals(baseline, equal));
+    }
+
+    [Fact]
     public void TypedSnapshotTraceOwnsFixedPrefixAndRetiresIndependentSecrets()
     {
         Guid session = Guid.NewGuid();

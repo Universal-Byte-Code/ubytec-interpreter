@@ -844,7 +844,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         using var actual = Capture();
         if (actual.Round != expected.Round || actual.ClockPolicy != expected.ClockPolicy ||
             !string.Equals(actual.NominalPolicyDigest, expected.NominalPolicyDigest, StringComparison.Ordinal) ||
-            !actual.Trace.SequenceEqual(expected.Trace) || !actual.Contexts.SequenceEqual(expected.Contexts) ||
+            !PortableSnapshotTrace.ReplayEquals(actual.Trace, expected.Trace) || !actual.Contexts.SequenceEqual(expected.Contexts) ||
             !actual.Journal.SequenceEqual(expected.Journal) || !actual.Observations.SequenceEqual(expected.Observations) ||
             !actual.Pending.SequenceEqual(expected.Pending) || !actual.Resources.SequenceEqual(expected.Resources))
             throw new InvalidDataException("Replay trace or final state mismatch.");

@@ -91,6 +91,74 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
             Dependencies = e.Effect?.Dependencies.Select(d => new[] { d.Context.Ordinal, d.Sequence }).ToArray()
         });
 
+    // Compare the same logical fields as the historical normalized trace.
+    // Session GUIDs on event IDs are deliberately not replay identities.
+    // Do not deduplicate effect edges: their original order and multiplicity
+    // are part of the trace, unlike the public structural projection.
+    private static bool SameId(PortableRuntimeEventId? a, PortableRuntimeEventId? b) =>
+        a is { } left ? b is { } right && left.Context.Ordinal == right.Context.Ordinal &&
+            left.Sequence == right.Sequence : b is null;
+
+    internal static bool SamePublicEvent(PortablePublishedEvent a, PortablePublishedEvent b)
+    {
+        if (a.CommitSequence != b.CommitSequence || a.LogicalTime != b.LogicalTime ||
+            !SameId(a.Id, b.Id) || a.Visibility != b.Visibility ||
+            a.Lifecycle?.Kind != b.Lifecycle?.Kind ||
+            (a.Lifecycle?.Activation.Ordinal ?? a.Instruction?.Activation.Ordinal) !=
+                (b.Lifecycle?.Activation.Ordinal ?? b.Instruction?.Activation.Ordinal) ||
+            (a.Lifecycle?.Instance.Ordinal ?? a.Instruction?.Instance.Ordinal) !=
+                (b.Lifecycle?.Instance.Ordinal ?? b.Instruction?.Instance.Ordinal) ||
+            (a.Lifecycle?.FunctionIndex ?? a.Instruction?.Occurrence.FunctionIndex) !=
+                (b.Lifecycle?.FunctionIndex ?? b.Instruction?.Occurrence.FunctionIndex) ||
+            a.Instruction?.Occurrence != b.Instruction?.Occurrence ||
+            a.Scalar != b.Scalar || !SameId(a.Dependency, b.Dependency))
+            return false;
+        var x = a.Effect;
+        var y = b.Effect;
+        if (x is null || y is null) return x is null && y is null;
+        if (x.Kind != y.Kind || x.Round != y.Round || x.Value != y.Value ||
+            x.Auxiliary != y.Auxiliary || x.Shared != y.Shared || x.Message != y.Message ||
+            x.Typed != y.Typed || x.DesignationMessage != y.DesignationMessage ||
+            x.ReferentType != y.ReferentType || x.Aggregate != y.Aggregate ||
+            x.AggregateMessage != y.AggregateMessage || x.AggregateValueMessage != y.AggregateValueMessage ||
+            x.Dependencies.Count != y.Dependencies.Count)
+            return false;
+        for (int i = 0; i < x.Dependencies.Count; ++i)
+            if (!SameId(x.Dependencies[i], y.Dependencies[i])) return false;
+        return true;
+    }
+
+    private Entry ReadEntry(int index)
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            return entries[index];
+        }
+    }
+
+    internal static bool ReplayEquals(IReadOnlyList<string> left, IReadOnlyList<string> right)
+    {
+        ArgumentNullException.ThrowIfNull(left);
+        ArgumentNullException.ThrowIfNull(right);
+        if (left.Count != right.Count) return false;
+        if (left is not PortableSnapshotTrace a || right is not PortableSnapshotTrace b)
+            return left.SequenceEqual(right, StringComparer.Ordinal);
+        for (int i = 0; i < a.Count; ++i)
+        {
+            var x = a.ReadEntry(i);
+            var y = b.ReadEntry(i);
+            if (x.Public is { } p && y.Public is { } q)
+            {
+                if (!SamePublicEvent(p, q)) return false;
+            }
+            else if (x.Public is not null || y.Public is not null ||
+                     !string.Equals(a[i], b[i], StringComparison.Ordinal))
+                return false;
+        }
+        return true;
+    }
+
     public IEnumerator<string> GetEnumerator()
     {
         for (int i = 0; i < Count; ++i) yield return this[i];
