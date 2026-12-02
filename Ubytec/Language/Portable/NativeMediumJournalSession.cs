@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 
 namespace Ubytec.Language.Portable;
 
@@ -315,6 +316,48 @@ internal sealed unsafe class NativeMediumJournalSession
             schedule[6], designationHeader, designationCapacity, typeCells);
     }
 
+
+    // Exact admitted wire identity, not merely the dimensions of the
+    // runtime's mutable state. Recheck the immutable bytes against the
+    // native admission receipt before copying the digest into a fixed
+    // guarded section. The receipt contains SHA-256 in cells 3..6.
+    // In a confidential checkpoint this section is encrypted with all
+    // other state; its digest never enters the public layout or marker.
+    private ConfidentialPlaintextBuffer CaptureAdmissionIdentity(ConfidentialPlaintextMemory memory)
+    {
+        if (rootRepairOnly || mode is not (NativeMediumJournalMode.Public or NativeMediumJournalMode.Confidential) ||
+            Snapshot().Status is not (0 or 1) ||
+            memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
+            throw new InvalidOperationException("Checkpoint admission identity requires a prepared or durable session.");
+        nint run = unchecked((nint)(nuint)schedule[0]);
+        nint receipt = unchecked((nint)Marshal.ReadInt64(run, 8));
+        if (Marshal.ReadInt64(run) != 1 || receipt == 0 || Marshal.ReadInt64(receipt) != 4)
+            throw new InvalidDataException("Missing native admission receipt.");
+        nint address = unchecked((nint)Marshal.ReadInt64(receipt, 8));
+        long length = Marshal.ReadInt64(receipt, 16);
+        // Same extent as TemporalTypedAdmitMediumBatch; no extra limit.
+        if (address == 0 || length is < 16 or > 16_777_216)
+            throw new InvalidDataException("Invalid admitted executable extent.");
+        var result = new ConfidentialPlaintextBuffer(32, memory);
+        try
+        {
+            SHA256.HashData(new ReadOnlySpan<byte>((void*)address, (int)length), result.Span);
+            if (!CryptographicOperations.FixedTimeEquals(result.ReadOnlySpan,
+                new ReadOnlySpan<byte>((void*)(receipt + 3 * sizeof(ulong)), 32)))
+                throw new InvalidDataException("Admitted executable bytes no longer match their receipt.");
+            result.SealReadOnly();
+            return result;
+        }
+        catch { result.Dispose(); throw; }
+    }
+
+    internal ConfidentialPlaintextBuffer CaptureCheckpointAdmission(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory)
+    {
+        using var boundary = CaptureCheckpointFrontier(heads, pin, memory);
+        return CaptureAdmissionIdentity(memory);
+    }
+
     // First restore components only. The candidate remains permanently
     // non-executable through all existing session APIs, even on success.
     // The remaining sections and causal proof must precede activation.
@@ -323,6 +366,7 @@ internal sealed unsafe class NativeMediumJournalSession
         ArgumentNullException.ThrowIfNull(store);
         var fresh = DescribeFreshCheckpointLayout();
         store.RequireRestoreLayout(fresh, mode == NativeMediumJournalMode.Confidential);
+        using var admission = CaptureAdmissionIdentity(store.RestoreMemory);
         ulong run = schedule[0];
         nint runAddress = unchecked((nint)(nuint)run);
         ulong receipt = unchecked((ulong)Marshal.ReadInt64(runAddress, 8));
@@ -355,25 +399,30 @@ internal sealed unsafe class NativeMediumJournalSession
                 ulong status;
                 switch (section.Kind)
                 {
-                    case MediumCheckpointSectionKind.Types when imported == 0:
+                    case MediumCheckpointSectionKind.Admission when imported == 0 && section.Index == 0:
+                        if (!CryptographicOperations.FixedTimeEquals(admission.ReadOnlySpan, bytes))
+                            throw new InvalidDataException("Checkpoint executable identity differs from fresh admission.");
+                        status = 1;
+                        break;
+                    case MediumCheckpointSectionKind.Types when imported == 1:
                         status = invoke("TemporalTypedInternCheckpointRebuild",
                             [pool, poolExtent, address, cells]);
                         break;
-                    case MediumCheckpointSectionKind.Frontier when imported == 1:
+                    case MediumCheckpointSectionKind.Frontier when imported == 2:
                         status = invoke("TemporalTypedMediumCheckpointStageFrontier",
                             [run, Address(control), 20, address, cells, store.SourceOrdinal,
                              schedule[1], schedule[2], schedule[3], schedule[4], schedule[5],
                              schedule[6], schedule[7], schedule[8]]);
                         break;
-                    case MediumCheckpointSectionKind.Contexts when imported == 2:
+                    case MediumCheckpointSectionKind.Contexts when imported == 3:
                         status = invoke("TemporalTypedMediumCheckpointStageContexts",
                             [run, Address(control), 20, address, cells]);
                         break;
-                    case MediumCheckpointSectionKind.Activations when imported == 3:
+                    case MediumCheckpointSectionKind.Activations when imported == 4:
                         status = invoke("TemporalTypedMediumCheckpointStageActivations",
                             [run, Address(control), 20, address, cells]);
                         break;
-                    case MediumCheckpointSectionKind.Operands when imported >= 4 &&
+                    case MediumCheckpointSectionKind.Operands when imported >= 5 &&
                         section.Index == nextOperand && nextOperand <= (ulong)fresh.Contexts:
                         status = invoke("TemporalTypedMediumCheckpointStageOperands",
                             [run, Address(control), 20, section.Index, address, cells]);
@@ -444,7 +493,7 @@ internal sealed unsafe class NativeMediumJournalSession
                             [run, Address(control), 20, section.Index, address, cells]);
                         if (status == 1) ++nextDesignationChunk;
                         break;
-                    case MediumCheckpointSectionKind.Frontier or MediumCheckpointSectionKind.Contexts
+                    case MediumCheckpointSectionKind.Admission or MediumCheckpointSectionKind.Frontier or MediumCheckpointSectionKind.Contexts
                         or MediumCheckpointSectionKind.Activations or MediumCheckpointSectionKind.Types
                         or MediumCheckpointSectionKind.Operands or MediumCheckpointSectionKind.Individuals
                         or MediumCheckpointSectionKind.Loans or MediumCheckpointSectionKind.SharedStatic
@@ -459,7 +508,7 @@ internal sealed unsafe class NativeMediumJournalSession
                 ++imported;
             }
         }, typesFirst: true);
-        if ((ulong)imported != 6UL + 3UL * (ulong)fresh.Contexts + scalarChunks + designationChunks || nextScalarChunk != scalarChunks || nextDesignationChunk != designationChunks || !staticRestored || !dynamicRestored || nextOperand != (ulong)fresh.Contexts + 1 ||
+        if ((ulong)imported != 7UL + 3UL * (ulong)fresh.Contexts + scalarChunks + designationChunks || nextScalarChunk != scalarChunks || nextDesignationChunk != designationChunks || !staticRestored || !dynamicRestored || nextOperand != (ulong)fresh.Contexts + 1 ||
             nextIndividual != (ulong)fresh.Contexts + 1 || nextLoan != (ulong)fresh.Contexts + 1 ||
             invoke("TemporalTypedMediumCheckpointStageResults", [run, Address(control), 20]) != 1)
             throw new InvalidDataException("Incomplete checkpoint scheduler/type/operand/individual/loan/shared-medium/transport staging or invalid terminal result.");
@@ -800,6 +849,7 @@ internal sealed unsafe class NativeMediumJournalSession
             var section = actual[i];
             using var buffer = section.Kind switch
             {
+                MediumCheckpointSectionKind.Admission => CaptureCheckpointAdmission(heads, pin, memory),
                 MediumCheckpointSectionKind.Frontier => CaptureCheckpointFrontier(heads, pin, memory),
                 MediumCheckpointSectionKind.Contexts => CaptureCheckpointContexts(heads, pin, memory),
                 MediumCheckpointSectionKind.Activations => CaptureCheckpointActivations(heads, pin, memory),

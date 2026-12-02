@@ -70,8 +70,8 @@ internal sealed class MediumCheckpointStore : IDisposable
         // source and vector payloads need not exist to reopen this store.
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(predecessor is null
-            ? "UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V5\0"u8
-            : "UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V6\0"u8);
+            ? "UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V7\0"u8
+            : "UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V8\0"u8);
         Span<byte> id = stackalloc byte[16];
         foreach (Guid value in new[] { source, checkpointId, evidence.JournalId })
         {
@@ -237,17 +237,23 @@ internal sealed class MediumCheckpointStore : IDisposable
     // no historical execution or native dispatch is authorized here.
     private void SeedHistory(MediumCheckpointStore previous, JournalHeadCheckpoint pin,
         MediumCheckpointTransportHistory history, NativeMediumJournalSession.CheckpointMediumHistory media,
-        MediumCheckpointContextHistory contexts, MediumCheckpointVectorHistory vectors)
+        MediumCheckpointContextHistory contexts, MediumCheckpointVectorHistory vectors,
+        ConfidentialPlaintextBuffer admission)
     {
         using var frontier = new ConfidentialPlaintextBuffer(11 * sizeof(ulong), memory);
-        bool hasFrontier = false, hasContexts = false;
+        bool hasAdmission = false, hasFrontier = false, hasContexts = false;
         previous.Visit(pin, (section, bytes) =>
         {
             var cells = MemoryMarshal.Cast<byte, ulong>(bytes);
             switch (section.Kind)
             {
+                case MediumCheckpointSectionKind.Admission:
+                    if (hasAdmission || !CryptographicOperations.FixedTimeEquals(bytes, admission.ReadOnlySpan))
+                        throw new InvalidDataException("Predecessor executable identity differs.");
+                    hasAdmission = true;
+                    break;
                 case MediumCheckpointSectionKind.Frontier:
-                    if (hasFrontier || cells.Length != 11 || cells[0] != previous.SourceOrdinal)
+                    if (!hasAdmission || hasFrontier || cells.Length != 11 || cells[0] != previous.SourceOrdinal)
                         throw new InvalidDataException("Invalid predecessor frontier.");
                     bytes.CopyTo(frontier.Span);
                     hasFrontier = true;
@@ -271,7 +277,7 @@ internal sealed class MediumCheckpointStore : IDisposable
                     break;
             }
         });
-        if (!hasFrontier || !hasContexts)
+        if (!hasAdmission || !hasFrontier || !hasContexts)
             throw new InvalidDataException("Incomplete predecessor frontier seed.");
         history.CompleteSeed();
         media.RequireCompleteSeed();
@@ -388,7 +394,8 @@ internal sealed class MediumCheckpointStore : IDisposable
             using var contexts = new MediumCheckpointContextHistory(layout.Contexts,
                 MemoryMarshal.Cast<byte, ulong>(frontier.ReadOnlySpan)[4], memory);
             using var vectors = new MediumCheckpointVectorHistory(layout.Contexts, memory, readVector);
-            if (previous is not null) SeedHistory(previous, previousPin!, history, media, contexts, vectors);
+            using var admission = session.CaptureCheckpointAdmission(sourceHeads, sourcePin, memory);
+            if (previous is not null) SeedHistory(previous, previousPin!, history, media, contexts, vectors, admission);
             VerifyHistory(sourceHeads, history, media, contexts, vectors, previous, previousPin, prefix);
             // Bind every persisted evidence event and vector to the
             // independently validated source and archive, before the
@@ -414,6 +421,9 @@ internal sealed class MediumCheckpointStore : IDisposable
                 if (index >= layout.Count || section != layout[index] ||
                     bytes.Length != checked(section.Cells * sizeof(ulong)))
                     throw new InvalidDataException("Unexpected checkpoint section.");
+                if (section.Kind == MediumCheckpointSectionKind.Admission &&
+                    !CryptographicOperations.FixedTimeEquals(bytes, admission.ReadOnlySpan))
+                    throw new InvalidDataException("Checkpoint executable identity changed during capture.");
                 if (section.Kind is MediumCheckpointSectionKind.Frontier or MediumCheckpointSectionKind.Contexts)
                     contexts.Compare(section, MemoryMarshal.Cast<byte, ulong>(bytes));
                 if (section.Kind is MediumCheckpointSectionKind.ScalarQueue or MediumCheckpointSectionKind.DesignationQueue)
@@ -437,7 +447,7 @@ internal sealed class MediumCheckpointStore : IDisposable
             evidence.SynchronizeComplete(evidencePin, barrier);
             RequireStateAuthority();
             byte[] marker = new byte[68];
-            (predecessor is null ? "MCP5"u8 : "MCP6"u8).CopyTo(marker);
+            (predecessor is null ? "MCP7"u8 : "MCP8"u8).CopyTo(marker);
             binding.CopyTo(marker, 4);
             Convert.FromHexString(current.Digest).CopyTo(marker, 36);
             return heads.Append(current, (ulong)layout.Count + 1, 1,
@@ -458,7 +468,7 @@ internal sealed class MediumCheckpointStore : IDisposable
             ?? throw new InvalidDataException("Missing checkpoint manifest.");
         var marker = heads.ReadBlock(range.Block);
         if (range.First != final || range.Last != final || marker.Reference.Kind != JournalStorageKind.Public ||
-            marker.Bytes.Length != 68 || !marker.Bytes[..4].SequenceEqual(predecessor is null ? "MCP5"u8 : "MCP6"u8) ||
+            marker.Bytes.Length != 68 || !marker.Bytes[..4].SequenceEqual(predecessor is null ? "MCP7"u8 : "MCP8"u8) ||
             !CryptographicOperations.FixedTimeEquals(marker.Bytes[4..36], binding))
             throw new InvalidDataException("Invalid checkpoint manifest binding.");
         var previous = heads.OpenCheckpoint(final - 1, Convert.ToHexString(marker.Bytes[36..]));
@@ -480,14 +490,17 @@ internal sealed class MediumCheckpointStore : IDisposable
         try
         {
             var current = OpenComplete(pin);
-            // Restore may read the authenticated type DAG first, so
-            // dependent sections are checked in a single pass without
-            // retaining their plaintext or opening each section twice.
-            if (typesFirst && layout[layout.Count - 1].Kind != MediumCheckpointSectionKind.Types)
-                throw new InvalidDataException("Missing terminal checkpoint type section.");
+
+            // Restore verifies executable identity before importing any
+            // type or state, then reads the exact type DAG ahead of its
+            // dependents. Each section is authenticated only once.
+            if (typesFirst && (layout[0].Kind != MediumCheckpointSectionKind.Admission ||
+                layout[layout.Count - 1].Kind != MediumCheckpointSectionKind.Types))
+                throw new InvalidDataException("Missing checkpoint admission or type section.");
             for (int position = 0; position < layout.Count; position++)
             {
-                int i = typesFirst ? (position == 0 ? layout.Count - 1 : position - 1) : position;
+                int i = !typesFirst || position == 0 ? position :
+                    position == 1 ? layout.Count - 1 : position - 1;
                 var section = layout[i];
                 ulong ordinal = (ulong)i + 1;
                 int length = checked(section.Cells * sizeof(ulong));

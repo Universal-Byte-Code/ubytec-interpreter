@@ -5344,6 +5344,8 @@ public sealed class PortableSelfHostedTemporalTests
                                 sectionBytes.Add(bytes.ToArray()); // public fixture
                             });
                         Assert.Equal(layout.Count, sectionBytes.Count);
+                        Assert.Equal(MediumCheckpointSectionKind.Admission, layout[0].Kind);
+                        Assert.Equal(System.Security.Cryptography.SHA256.HashData(bytes), sectionBytes[0]);
                         using var sparseEvidence = rootRecovery.CreateCheckpointEvidenceStore(
                             Path.Combine(journalPath, "sparse-evidence"), blocks, Guid.NewGuid(),
                             secondHeads, interrupted, recoveryVectors,
@@ -5612,6 +5614,17 @@ public sealed class PortableSelfHostedTemporalTests
                                 secondHeads.JournalId, interrupted, recoveryVectors.Checkpoint, sparseEvidence,
                                 sparsePin, layout, stagedCheckpointKey!, ConfidentialPlaintextMemory.Guarded,
                                 new LinuxJournalDirectoryBarrier());
+                            // Corruption of admitted bytes is rejected even
+                            // before locking/importing the fresh candidate.
+                            byte originalByte = Marshal.ReadByte(input, bytes.Length - 1);
+                            try
+                            {
+                                Marshal.WriteByte(input, bytes.Length - 1, (byte)(originalByte ^ 1));
+                                Assert.Throws<InvalidDataException>(() =>
+                                    freshStaging.StageCheckpointScheduler(checkpoint, stagedCheckpointPin));
+                                Assert.Equal(0UL, freshStaging.Snapshot().Status);
+                            }
+                            finally { Marshal.WriteByte(input, bytes.Length - 1, originalByte); }
                             freshStaging.StageCheckpointScheduler(checkpoint, stagedCheckpointPin);
                             Assert.Equal(0L, Marshal.ReadInt64(run)); // dispatch locked
                             Assert.Equal(3UL, freshStaging.Snapshot().Status);

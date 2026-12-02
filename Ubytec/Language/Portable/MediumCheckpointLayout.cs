@@ -7,7 +7,7 @@ internal enum MediumCheckpointSectionKind : uint
 {
     Frontier = 1, Contexts = 2, Activations = 3, Operands = 4,
     Individuals = 5, SharedStatic = 6, SharedDynamic = 7, Loans = 8,
-    ScalarQueue = 9, DesignationQueue = 10, Types = 11
+    ScalarQueue = 9, DesignationQueue = 10, Types = 11, Admission = 12
 }
 
 internal readonly record struct MediumCheckpointSection(MediumCheckpointSectionKind Kind,
@@ -52,6 +52,7 @@ internal sealed class MediumCheckpointLayout
                 throw new InvalidDataException("Invalid physical checkpoint section extent.");
             list.Add(new(kind, index, cells));
         }
+        Add(MediumCheckpointSectionKind.Admission, 0, 4);
         Add(MediumCheckpointSectionKind.Frontier, 0, 11);
         Add(MediumCheckpointSectionKind.Contexts, 0, checked(contexts * 11));
         Add(MediumCheckpointSectionKind.Activations, 0, activationCells);
@@ -85,7 +86,7 @@ internal sealed class MediumCheckpointLayout
     internal byte[] Digest()
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("UBYTEC-MEDIUM-CHECKPOINT-LAYOUT-V0\0"u8);
+        hash.AppendData("UBYTEC-MEDIUM-CHECKPOINT-LAYOUT-V1\0"u8);
         Span<byte> header = stackalloc byte[16];
         BinaryPrimitives.WriteInt32LittleEndian(header, Contexts);
         BinaryPrimitives.WriteInt32LittleEndian(header[4..], Count);
