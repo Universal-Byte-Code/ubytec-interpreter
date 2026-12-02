@@ -1,19 +1,20 @@
 using System.Collections;
 using System.Text.Json;
+using System.Security.Cryptography;
 
 namespace Ubytec.Language.Portable;
 
 /// <summary>Owned, fixed prefix of the committed semantic trace. Public
 /// events retain their immutable typed representation; the existing
 /// version-local JSON projection is produced only when explicitly read.
-/// Secret rows retain an independent encrypted normalized history, never
+/// Secret rows retain an independent encrypted binary history, never
 /// plaintext event objects. No key or lifetime is borrowed from the ledger.
 /// </summary>
 internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
 {
-    private readonly record struct Entry(PortablePublishedEvent? Public, int SecretIndex);
+    private readonly record struct Entry(PortablePublishedEvent? Public, PortableOrderedEvent? Order, PortableEncryptedEventPayload? Secret);
     private readonly Entry[] entries;
-    private readonly PortableProtectedSequence<string> secrets = new();
+    private AesGcm? cipher;
     private readonly object gate = new();
     private bool disposed;
 
@@ -27,21 +28,26 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
             {
                 var value = committed[i];
                 if (value.Visibility == PortableEventVisibility.Public)
-                    entries[i] = new(value, -1);
+                    entries[i] = new(value, null, null);
                 else if (value.Visibility == PortableEventVisibility.Secret)
                 {
-                    int ordinal = secrets.Count;
-                    secrets.Add(Format(value), true);
-                    entries[i] = new(null, ordinal);
+                    if (cipher is null)
+                    {
+                        Span<byte> key = stackalloc byte[32];
+                        try { RandomNumberGenerator.Fill(key); cipher = new AesGcm(key, 16); }
+                        finally { CryptographicOperations.ZeroMemory(key); }
+                    }
+                    var order = value.ProjectPublic();
+                    entries[i] = new(null, order, PortableEncryptedEventPayload.Seal(cipher, value, order, checked((ulong)i + 1)));
                 }
                 else throw new InvalidDataException("Unknown event visibility.");
             }
-            secrets.Seal();
         }
         catch
         {
             Array.Clear(entries);
-            secrets.Dispose();
+            cipher?.Dispose();
+            cipher = null;
             throw;
         }
     }
@@ -66,7 +72,7 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
                 var entry = entries[index];
-                return entry.Public is { } value ? Format(value) : secrets[entry.SecretIndex];
+                return Format(Open(entry));
             }
         }
     }
@@ -128,12 +134,14 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
         return true;
     }
 
-    private Entry ReadEntry(int index)
+    private PortablePublishedEvent Open(Entry entry) => entry.Public ?? entry.Secret!.Open(cipher!, entry.Order!);
+
+    private PortablePublishedEvent ReadEvent(int index)
     {
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            return entries[index];
+            return Open(entries[index]);
         }
     }
 
@@ -146,15 +154,7 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
             return left.SequenceEqual(right, StringComparer.Ordinal);
         for (int i = 0; i < a.Count; ++i)
         {
-            var x = a.ReadEntry(i);
-            var y = b.ReadEntry(i);
-            if (x.Public is { } p && y.Public is { } q)
-            {
-                if (!SamePublicEvent(p, q)) return false;
-            }
-            else if (x.Public is not null || y.Public is not null ||
-                     !string.Equals(a[i], b[i], StringComparison.Ordinal))
-                return false;
+            if (!SamePublicEvent(a.ReadEvent(i), b.ReadEvent(i))) return false;
         }
         return true;
     }
@@ -173,7 +173,8 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
             if (disposed) return;
             disposed = true;
             Array.Clear(entries);
-            secrets.Dispose();
+            cipher?.Dispose();
+            cipher = null;
         }
     }
 }

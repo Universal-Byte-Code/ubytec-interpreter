@@ -1,6 +1,5 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace Ubytec.Language.Portable;
 
@@ -14,7 +13,7 @@ internal sealed record PortableEncryptedEventPayload(byte[] Nonce, byte[] Cipher
     {
         if (order.Visibility != PortableEventVisibility.Secret || order.PublicEvent is not null)
             throw new CryptographicException("Expected secret event order.");
-        return JsonSerializer.SerializeToUtf8Bytes(order);
+        return PortableEventBinaryCodec.Associated(order);
     }
 
     internal static PortableEncryptedEventPayload Seal(AesGcm cipher, PortablePublishedEvent value,
@@ -24,7 +23,7 @@ internal sealed record PortableEncryptedEventPayload(byte[] Nonce, byte[] Cipher
             throw new CryptographicException("Invalid secret event record.");
         byte[] nonce = new byte[12];
         BinaryPrimitives.WriteUInt64LittleEndian(nonce.AsSpan(4), ordinal);
-        byte[] plain = JsonSerializer.SerializeToUtf8Bytes(value);
+        byte[] plain = PortableEventBinaryCodec.Encode(value);
         try
         {
             byte[] ciphertext = new byte[plain.Length], tag = new byte[16];
@@ -40,15 +39,12 @@ internal sealed record PortableEncryptedEventPayload(byte[] Nonce, byte[] Cipher
         try
         {
             cipher.Decrypt(Nonce, Ciphertext, Tag, plain, Associated(order));
-            var value = JsonSerializer.Deserialize<PortablePublishedEvent>(plain)
-                ?? throw new CryptographicException("Invalid encrypted event payload.");
+            var value = PortableEventBinaryCodec.Decode(plain);
             var projection = value.ProjectPublic();
             if (projection.Id != order.Id || projection.CommitSequence != order.CommitSequence ||
                 projection.LogicalTime != order.LogicalTime || projection.Visibility != order.Visibility ||
                 !projection.Dependencies.SequenceEqual(order.Dependencies))
                 throw new CryptographicException("Encrypted event order mismatch.");
-            if (value.Effect is { } effect)
-                value = value with { Effect = effect with { Dependencies = Array.AsReadOnly(effect.Dependencies.ToArray()) } };
             return value;
         }
         finally { CryptographicOperations.ZeroMemory(plain); }
