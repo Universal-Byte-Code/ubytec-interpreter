@@ -249,6 +249,24 @@ internal sealed class MediumCheckpointCatalog : IDisposable
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
+    // Durable ordering: recovery metadata must be published before the
+    // retirement head can name it. A failure before the retirement head
+    // leaves a harmless registered checkpoint, never an unreopenable intent.
+    internal JournalHeadCheckpoint PublishRetirement(MediumJournalRetirementLog retirement,
+        JournalHeadCheckpoint expected, FileJournalHeadStore sourceHeads, JournalHeadCheckpoint frontier,
+        MediumCheckpointStore checkpoint, JournalHeadCheckpoint manifest, MediumJournalRetention retention,
+        MediumCheckpointLayout layout, ConfidentialPlaintextMemory memory,
+        ConfidentialMediumReplayAuthority? authority = null,
+        Func<Guid, JournalHeadCheckpoint, bool>? authorizeState = null)
+    {
+        ArgumentNullException.ThrowIfNull(retirement);
+        ArgumentNullException.ThrowIfNull(sourceHeads);
+        if (retirement.SourceJournal != source || sourceHeads.JournalId != source)
+            throw new InvalidDataException("Catalog retirement source differs.");
+        Register(checkpoint, manifest, layout, memory, authority, authorizeState);
+        return retirement.Publish(expected, sourceHeads, frontier, checkpoint, manifest, retention);
+    }
+
     internal MediumCheckpointCatalogLease Resolve(MediumJournalRetirementRecord record,
         MediumCheckpointLayout layout, ConfidentialPlaintextMemory memory,
         ConfidentialMediumReplayAuthority? authority = null,
