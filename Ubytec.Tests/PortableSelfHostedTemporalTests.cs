@@ -5810,9 +5810,17 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads.JournalId, interrupted, recoveryVectors.Checkpoint, sparseEvidence,
                             sparsePin, layout, stagedCheckpointKey!, ConfidentialPlaintextMemory.Guarded,
                             new LinuxJournalDirectoryBarrier());
+                        if (retainedCheckpoint is not null)
+                        {
+                            // The full replay above remains the independent
+                            // oracle. Discard its native state and actually
+                            // restore a newly admitted candidate instead.
+                            PrepareRun();
+                            restarted = Session(NativeMediumJournalMode.Public);
+                        }
                         using var resumed = retainedCheckpoint is null
                             ? restarted.Resume(secondBridge)
-                            : restarted.Resume(secondBridge, retainedCheckpoint, stagedCheckpointPin!);
+                            : restarted.RestoreFromCheckpoint(secondBridge, retainedCheckpoint, stagedCheckpointPin!);
                         using (var replayedFrontier = restarted.CaptureCheckpointFrontier(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
                             Assert.True(capturedFrontier.ReadOnlySpan.SequenceEqual(replayedFrontier.ReadOnlySpan));
@@ -6087,7 +6095,9 @@ public sealed class PortableSelfHostedTemporalTests
                         for (int step = 0; step < 256 && protectedProgress == MediumReplayProgress.Advanced; ++step)
                             protectedProgress = protectedReplay.Step();
                         Assert.Equal(MediumReplayProgress.PrefixMatched, protectedProgress);
-                        using var protectedResume = protectedRestart.Resume(protectedBridge, protectedRoute,
+                        PrepareRun();
+                        protectedRestart = Session(NativeMediumJournalMode.Confidential);
+                        using var protectedResume = protectedRestart.RestoreFromCheckpoint(protectedBridge, protectedRoute,
                             protectedCheckpoint, protectedPin);
                         for (int step = 0; step < 256 && protectedResume.Acknowledged < 4; ++step)
                             Assert.Equal(MediumPublicationProgress.Advanced, protectedResume.Step());
