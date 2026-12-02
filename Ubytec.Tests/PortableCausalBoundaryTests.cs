@@ -40,6 +40,8 @@ public sealed class PortableCausalBoundaryTests(ITestOutputHelper output)
         Assert.Equal(1L, high.RegionCount);
         Assert.Equal(CausalRelation.Concurrent, low.Compare(high));
         var both = low.Join(high);
+        Assert.Equal(3L, both.RegionCount);
+        Assert.Equal(3L, low.Tick(ulong.MaxValue).RegionCount);
         Assert.Equal(1UL, both.Counter(0));
         Assert.Equal(1UL, both.Counter(ulong.MaxValue));
         Assert.Equal(0UL, both.Counter(1));
@@ -52,6 +54,34 @@ public sealed class PortableCausalBoundaryTests(ITestOutputHelper output)
         Assert.Equal(CausalRelation.Concurrent, low.Compare(adjacent));
         Assert.Equal(CausalRelation.Before, both.Compare(both.Join(adjacent)));
         Assert.Equal(0UL, high.Counter(ulong.MaxValue - 1));
+    }
+
+    [Fact]
+    public void CompressedRadixJoinMatchesSparseAcrossArbitraryRegions()
+    {
+        var session = Guid.NewGuid();
+        var rng = new Random(9001);
+        ulong[] dimensions = [.. Enumerable.Range(0, 32).Select(x => (ulong)x),
+            .. Enumerable.Range(0, 32).Select(x => ulong.MaxValue - (ulong)x),
+            1UL << 32, 1UL << 63, (1UL << 63) + 17];
+        var versions = new List<(PortableCausalBoundary Boundary, PortableVectorClock Sparse)>
+        {
+            (PortableCausalBoundary.Empty(session), PortableVectorClock.Empty(session))
+        };
+        for (int n = 0; n < 800; n++)
+        {
+            var a = versions[rng.Next(versions.Count)];
+            var b = versions[rng.Next(versions.Count)];
+            Assert.Equal(a.Sparse.Compare(b.Sparse), a.Boundary.Compare(b.Boundary));
+            ulong dimension = dimensions[rng.Next(dimensions.Length)];
+            var actual = a.Boundary.Join(b.Boundary).Tick(dimension);
+            var expected = a.Sparse.Join(b.Sparse).Tick(dimension);
+            foreach (ulong lane in dimensions) Assert.Equal(expected.Counter(lane), actual.Counter(lane));
+            Assert.Equal(expected.Counter(777), actual.Counter(777));
+            Assert.Equal(expected.Compare(a.Sparse), actual.Compare(a.Boundary));
+            Assert.Equal(expected.Compare(b.Sparse), actual.Compare(b.Boundary));
+            versions.Add((actual, expected));
+        }
     }
 
     [Fact]

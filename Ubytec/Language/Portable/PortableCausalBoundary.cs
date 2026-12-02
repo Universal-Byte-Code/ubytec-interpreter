@@ -2,37 +2,42 @@ using System.Numerics;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Experimental exact persistent causal surface, indexed by stable
-/// u64 context ordinal. A null node denotes an entirely zero region; a
-/// uniform nonzero node denotes every lane in its implicit dyadic interval.
-/// Immutable branches share unchanged regions across versions. No wire
-/// format, guest authority, or confidentiality boundary is implied.</summary>
+/// <summary>Exact persistent radix surface over stable u64 context ordinals.
+/// Each node occupies its own aligned dyadic extent. Zero regions are
+/// implicit; unary paths are absent; uniform adjacent halves collapse.
+/// This is a trusted reference index, not a wire or authority boundary.</summary>
 internal sealed class PortableCausalBoundary
 {
     private sealed class Node
     {
-        internal readonly ulong Min, Max;
+        internal readonly ulong Origin, Min, Max;
+        internal readonly int Height;
         internal readonly Node? Left, Right;
-        internal Node(ulong value) { Min = Max = value; }
-        internal Node(Node? left, Node? right)
+        internal bool Uniform => Left is null;
+
+        internal Node(ulong origin, int height, ulong value)
         {
-            Left = left; Right = right;
-            Min = Math.Min(Low(left), Low(right));
-            Max = Math.Max(High(left), High(right));
+            Origin = origin; Height = height; Min = Max = value;
+        }
+
+        internal Node(ulong origin, int height, Node left, Node right)
+        {
+            Origin = origin; Height = height; Left = left; Right = right;
+            // Each child may cover less than a full half. The skipped
+            // portion is zero, so a partially occupied half has min zero.
+            Min = left.Height == height - 1 && right.Height == height - 1
+                ? Math.Min(left.Min, right.Min) : 0;
+            Max = Math.Max(left.Max, right.Max);
         }
     }
 
     private readonly Node? root;
-    // Smallest enclosing dyadic interval of nonzero dimensions. Its height
-    // may be 64 (the entire u64 space); never shift by 64 in CLR arithmetic.
-    private readonly ulong origin;
-    private readonly int height;
     internal Guid Session { get; }
 
-    private PortableCausalBoundary(Guid session, Node? root, ulong origin = 0, int height = 0)
+    private PortableCausalBoundary(Guid session, Node? root)
     {
         if (session == Guid.Empty) throw new ArgumentException("Missing causal session.");
-        Session = session; this.root = root; this.origin = origin; this.height = height;
+        Session = session; this.root = root;
     }
 
     internal static PortableCausalBoundary Empty(Guid session) => new(session, null);
@@ -43,27 +48,30 @@ internal sealed class PortableCausalBoundary
     private static int EnclosingHeight(ulong a, ulong b) =>
         a == b ? 0 : BitOperations.Log2(a ^ b) + 1;
 
-    private static Node? Lift(Node? node, ulong start, int from, int to)
+    private static bool Contains(Node outer, Node inner) =>
+        outer.Height >= inner.Height && Align(inner.Origin, outer.Height) == outer.Origin;
+
+    private static bool InRight(ulong origin, int height) => ((origin >> (height - 1)) & 1) != 0;
+
+    // Children have disjoint extents. A single child is its own compressed
+    // path; two full uniform sibling halves can become one uniform region.
+    private static Node? Combine(Node? a, Node? b)
     {
-        if (node is null) return null;
-        for (int bit = from; bit < to; ++bit)
-            node = ((start >> bit) & 1) == 0 ? Branch(node, null) : Branch(null, node);
-        return node;
+        if (a is null) return b;
+        if (b is null) return a;
+        int height = EnclosingHeight(a.Origin, b.Origin);
+        ulong origin = Align(a.Origin, height);
+        if (a.Origin > b.Origin) (a, b) = (b, a);
+        if (a.Uniform && b.Uniform && a.Height == height - 1 &&
+            b.Height == height - 1 && a.Max == b.Max)
+            return new Node(origin, height, a.Max);
+        return new Node(origin, height, a, b);
     }
 
-    private int SharedHeight(PortableCausalBoundary other) =>
-        Math.Max(Math.Max(height, other.height), EnclosingHeight(origin, other.origin));
-
-    private static ulong Low(Node? node) => node?.Min ?? 0;
-    private static ulong High(Node? node) => node?.Max ?? 0;
-    private static bool Uniform(Node? node) => Low(node) == High(node);
-    private static Node? Left(Node? node) => Uniform(node) ? node : node!.Left;
-    private static Node? Right(Node? node) => Uniform(node) ? node : node!.Right;
-
-    private static Node? Branch(Node? left, Node? right)
+    private static Node Half(Node uniform, bool right)
     {
-        if (Uniform(left) && Uniform(right) && Low(left) == Low(right)) return left;
-        return new Node(left, right);
+        int bits = uniform.Height - 1;
+        return new Node(uniform.Origin | (right ? 1UL << bits : 0UL), bits, uniform.Max);
     }
 
     private void RequireSession(PortableCausalBoundary other)
@@ -74,11 +82,13 @@ internal sealed class PortableCausalBoundary
 
     internal ulong Counter(ulong dimension)
     {
-        if (root is null || Align(dimension, height) != origin) return 0;
-        Node? node = root;
-        for (int bit = height - 1; !Uniform(node); --bit)
-            node = ((dimension >> bit) & 1) == 0 ? node!.Left : node!.Right;
-        return Low(node);
+        var node = root;
+        while (node is not null && Align(dimension, node.Height) == node.Origin)
+        {
+            if (node.Uniform) return node.Max;
+            node = InRight(dimension, node.Height) ? node.Right : node.Left;
+        }
+        return 0;
     }
 
     internal bool Covers(PortableRuntimeEventId id)
@@ -88,95 +98,97 @@ internal sealed class PortableCausalBoundary
         return Counter(id.Context.Ordinal) >= id.Sequence;
     }
 
-    private static Node? Tick(Node? node, ulong dimension, int bit)
+    private static Node Tick(Node? node, ulong dimension)
     {
-        if (bit < 0) return new Node(checked(Low(node) + 1));
-        Node? left = Left(node), right = Right(node);
-        return ((dimension >> bit) & 1) == 0
-            ? Branch(Tick(left, dimension, bit - 1), right)
-            : Branch(left, Tick(right, dimension, bit - 1));
+        if (node is null) return new Node(dimension, 0, 1);
+        if (Align(dimension, node.Height) != node.Origin)
+            return Combine(node, new Node(dimension, 0, 1))!;
+        if (node.Height == 0) return new Node(dimension, 0, checked(node.Max + 1));
+        bool right = InRight(dimension, node.Height);
+        // Only a genuinely occupied uniform region must be split.
+        Node left = node.Uniform ? Half(node, false) : node.Left!;
+        Node other = node.Uniform ? Half(node, true) : node.Right!;
+        return (right ? Combine(left, Tick(other, dimension))
+            : Combine(Tick(left, dimension), other))!;
     }
 
-    internal PortableCausalBoundary Tick(ulong dimension)
-    {
-        if (root is null) return new(Session, new Node(1), dimension);
-        int nextHeight = Math.Max(height, EnclosingHeight(origin, dimension));
-        ulong nextOrigin = Align(origin, nextHeight);
-        var expanded = Lift(root, origin, height, nextHeight);
-        return new(Session, Tick(expanded, dimension, nextHeight - 1), nextOrigin, nextHeight);
-    }
+    internal PortableCausalBoundary Tick(ulong dimension) => new(Session, Tick(root, dimension));
 
-    // The extrema are exact. If one entire region dominates the other,
-    // component-wise maximum is already represented by that region.
     private static Node? Join(Node? a, Node? b)
     {
-        if (ReferenceEquals(a, b) || High(b) <= Low(a)) return a;
-        if (High(a) <= Low(b)) return b;
-        var left = Join(Left(a), Left(b));
-        var right = Join(Right(a), Right(b));
-        if (ReferenceEquals(left, Left(a)) && ReferenceEquals(right, Right(a))) return a;
-        if (ReferenceEquals(left, Left(b)) && ReferenceEquals(right, Right(b))) return b;
-        return Branch(left, right);
+        if (a is null) return b;
+        if (b is null || ReferenceEquals(a, b)) return a;
+        if (a.Height < b.Height) (a, b) = (b, a);
+        if (!Contains(a, b)) return Combine(a, b);
+        if (a.Min >= b.Max) return a;
+        bool equal = a.Height == b.Height;
+        if (equal && b.Min >= a.Max) return b;
+
+        Node al = a.Uniform ? Half(a, false) : a.Left!;
+        Node ar = a.Uniform ? Half(a, true) : a.Right!;
+        Node? left, right;
+        if (equal)
+        {
+            left = Join(al, b.Uniform ? Half(b, false) : b.Left);
+            right = Join(ar, b.Uniform ? Half(b, true) : b.Right);
+        }
+        else if (InRight(b.Origin, a.Height))
+        {
+            left = al; right = Join(ar, b);
+        }
+        else
+        {
+            left = Join(al, b); right = ar;
+        }
+
+        if (ReferenceEquals(left, al) && ReferenceEquals(right, ar)) return a;
+        if (equal && !b.Uniform && ReferenceEquals(left, b.Left) && ReferenceEquals(right, b.Right)) return b;
+        return Combine(left, right);
     }
 
     internal PortableCausalBoundary Join(PortableCausalBoundary other)
     {
         RequireSession(other);
-        if (root is null) return other;
-        if (other.root is null || ReferenceEquals(this, other)) return this;
-        int bits = SharedHeight(other);
-        var a = Lift(root, origin, height, bits);
-        var b = Lift(other.root, other.origin, other.height, bits);
-        var merged = Join(a, b);
-        return ReferenceEquals(merged, a) ? this : ReferenceEquals(merged, b) ? other
-            : new(Session, merged, Align(origin, bits), bits);
+        var merged = Join(root, other.root);
+        return ReferenceEquals(merged, root) ? this : ReferenceEquals(merged, other.root) ? other : new(Session, merged);
     }
 
-    // Virtual zero padding: an occupied dyadic subregion can be compared
-    // inside a larger interval without allocating any alignment nodes.
-    private readonly record struct Slice(Node? Node, ulong Origin, int Height)
+    // Compare actual compressed extents directly. No alignment nodes,
+    // virtual empty-level descent, or full-vector materialization.
+    private static void Compare(Node? a, Node? b, ref bool less, ref bool greater)
     {
-        internal ulong MinAt(int extent) => Height < extent ? 0 : Low(Node);
-        internal ulong Max => High(Node);
-
-        internal Slice Child(ulong start, int extent)
+        if (ReferenceEquals(a, b) || less && greater) return;
+        if (a is null) { less = true; return; }
+        if (b is null) { greater = true; return; }
+        if (a.Height < b.Height) { Compare(b, a, ref greater, ref less); return; }
+        if (!Contains(a, b)) { less = greater = true; return; }
+        if (a.Height != b.Height)
         {
-            if (Node is null) return default;
-            if (Height < extent)
-                return Align(Origin, extent) == start ? this : default;
-            if (Height == extent) return this;
-            var child = ((start >> extent) & 1) == 0 ? Left(Node) : Right(Node);
-            return new(child, start, extent);
+            // A contains a nonempty region outside B.
+            greater = true;
+            if (a.Uniform) { less |= a.Max < b.Max; return; }
+            Compare(InRight(b.Origin, a.Height) ? a.Right : a.Left, b, ref less, ref greater);
+            return;
         }
-    }
-
-    private static void Compare(Slice a, Slice b, ulong start, int bits,
-        ref bool less, ref bool greater)
-    {
-        if (less && greater) return;
-        if (ReferenceEquals(a.Node, b.Node) && a.Origin == b.Origin && a.Height == b.Height) return;
-        ulong amin = a.MinAt(bits), amax = a.Max, bmin = b.MinAt(bits), bmax = b.Max;
-        if (amax <= bmin) { less |= amin < bmax; return; }
-        if (bmax <= amin) { greater |= bmin < amax; return; }
-        int childBits = bits - 1;
-        ulong right = start | (1UL << childBits);
-        Compare(a.Child(start, childBits), b.Child(start, childBits), start, childBits, ref less, ref greater);
-        Compare(a.Child(right, childBits), b.Child(right, childBits), right, childBits, ref less, ref greater);
+        if (a.Max <= b.Min) { less |= a.Min < b.Max; return; }
+        if (b.Max <= a.Min) { greater |= b.Min < a.Max; return; }
+        if (a.Uniform)
+        {
+            less |= a.Max < b.Max; greater |= a.Max > b.Min; return;
+        }
+        if (b.Uniform)
+        {
+            less |= a.Min < b.Max; greater |= a.Max > b.Max; return;
+        }
+        Compare(a.Left, b.Left, ref less, ref greater);
+        Compare(a.Right, b.Right, ref less, ref greater);
     }
 
     internal CausalRelation Compare(PortableCausalBoundary other)
     {
         RequireSession(other);
-        if (root is null) return other.root is null ? CausalRelation.Equal : CausalRelation.Before;
-        if (other.root is null) return CausalRelation.After;
-        if (ReferenceEquals(this, other)) return CausalRelation.Equal;
-        // Disjoint nonempty dyadic support ranges imply concurrency.
-        if (height >= other.height ? Align(other.origin, height) != origin
-            : Align(origin, other.height) != other.origin) return CausalRelation.Concurrent;
-        int bits = SharedHeight(other);
         bool less = false, greater = false;
-        Compare(new(root, origin, height), new(other.root, other.origin, other.height),
-            Align(origin, bits), bits, ref less, ref greater);
+        Compare(root, other.root, ref less, ref greater);
         return less && greater ? CausalRelation.Concurrent : less ? CausalRelation.Before
             : greater ? CausalRelation.After : CausalRelation.Equal;
     }
@@ -199,9 +211,7 @@ internal sealed class PortableCausalBoundary
         return joined.Tick(id.Context.Ordinal);
     }
 
-    // Diagnostic tree size, counting logical nodes (not cumulative allocations
-    // or distinct objects across versions). Uniform regions count as one.
     internal long RegionCount => Count(root);
-    private static long Count(Node? node) => node is null ? 0 : Uniform(node) ? 1
+    private static long Count(Node? node) => node is null ? 0 : node.Uniform ? 1
         : checked(1 + Count(node.Left) + Count(node.Right));
 }
