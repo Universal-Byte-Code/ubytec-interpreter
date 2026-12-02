@@ -5512,8 +5512,9 @@ public sealed class PortableSelfHostedTemporalTests
                                 using var maintenanceVectorHeads = MediumJournalVectorArchive.OpenBound(
                                     Path.Combine(journalPath, "maintenance-vectors"), blocks, secondHeads,
                                     Guid.NewGuid(), empty.Digest, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), barrier);
+                                var maintenanceVectorGenesis = maintenanceVectorHeads.Create();
                                 var maintenanceVectors = new MediumJournalVectorArchive(secondHeads, interrupted,
-                                    maintenanceVectorHeads, maintenanceVectorHeads.Create());
+                                    maintenanceVectorHeads, maintenanceVectorGenesis);
                                 Assert.Null(MediumJournalCheckpointMaintenance.CaptureIfDue(rootRecovery, secondHeads,
                                     interrupted, maintenanceVectors, catalog, maintenanceLog, maintenanceGenesis,
                                     cadence, MediumJournalRetention.Full, ConfidentialPlaintextMemory.Guarded, 4, 4096));
@@ -5637,11 +5638,21 @@ public sealed class PortableSelfHostedTemporalTests
                                     4, 4096, barrier, _ => throw new Exception("Invalid minimum must not persist."),
                                     journalPath, native: CallEntry);
                                 Assert.Throws<InvalidDataException>(() => mismatchedMinimum.TryMaintain());
+                                string minimumDirectory = Path.Combine(journalPath, "independent-minimum-test");
+                                byte[] minimumKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+                                var initialMinima = new MediumJournalMaintenancePins(empty,
+                                    maintenanceVectorGenesis, maintenanceGenesis);
+                                using var minimumStore = new FileMediumJournalMinimumStore(minimumDirectory,
+                                    secondHeads, maintenanceVectorHeads, maintenanceLog, minimumKey, barrier);
+                                Assert.Throws<FileNotFoundException>(() => minimumStore.Load());
+                                minimumStore.Initialize(initialMinima);
+                                Assert.Throws<IOException>(() => minimumStore.Initialize(initialMinima));
+                                Assert.Equal(maintenanceGenesis.Digest, minimumStore.Load().Retirement.Digest);
                                 int persistedTuples = 0, coordinatedSweeps = 0;
                                 bool failPinCommit = true;
                                 var coordinator = MediumJournalMaintenanceCoordinator.Public(rootRecovery,
                                     publication, secondHeads, maintenanceVectorHeads, catalog, maintenanceLog,
-                                    new MediumJournalMaintenancePins(empty, maintenanceVectors.Checkpoint, maintenanceGenesis),
+                                    minimumStore.Load(),
                                     cadence, MediumJournalRetention.RecoveryOnly, ConfidentialPlaintextMemory.Guarded,
                                     4, 4096, barrier, pins =>
                                     {
@@ -5651,6 +5662,7 @@ public sealed class PortableSelfHostedTemporalTests
                                         Assert.Equal(maintenanceVectors.Checkpoint.Digest, pins.Vector.Digest);
                                         Assert.Throws<InvalidOperationException>(() => publication.Step());
                                         if (failPinCommit) throw new IOException("External tuple not committed.");
+                                        minimumStore.Commit(pins);
                                     }, journalPath, sweep: true, externalRoots: _ => ++coordinatedSweeps,
                                     native: CallEntry);
                                 Assert.Throws<IOException>(() => coordinator.TryMaintain());
@@ -5666,6 +5678,32 @@ public sealed class PortableSelfHostedTemporalTests
                                 Assert.True(coordinator.TryMaintain(retrySweep: true));
                                 Assert.Equal(3, persistedTuples);
                                 Assert.Equal(2, coordinatedSweeps);
+                                using (var reopenedMinima = new FileMediumJournalMinimumStore(minimumDirectory,
+                                    secondHeads, maintenanceVectorHeads, maintenanceLog, minimumKey, barrier))
+                                {
+                                    var reopened = reopenedMinima.Load();
+                                    Assert.Equal(interrupted.Digest, reopened.Source.Digest);
+                                    Assert.Equal(maintenanceVectors.Checkpoint.Digest, reopened.Vector.Digest);
+                                    Assert.Equal(maintenance.RetirementHead.Digest, reopened.Retirement.Digest);
+                                    Assert.Throws<InvalidDataException>(() => reopenedMinima.Commit(initialMinima));
+                                    reopenedMinima.Commit(reopened); // idempotent
+                                }
+                                using (var wrongMinimumKey = new FileMediumJournalMinimumStore(minimumDirectory,
+                                    secondHeads, maintenanceVectorHeads, maintenanceLog,
+                                    System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), barrier))
+                                    Assert.Throws<System.Security.Cryptography.CryptographicException>(() => wrongMinimumKey.Load());
+                                string minimumFile = Path.Combine(minimumDirectory, "minima.mjp");
+                                byte[] minimumBytes = File.ReadAllBytes(minimumFile);
+                                byte[] tamperedMinimum = (byte[])minimumBytes.Clone();
+                                tamperedMinimum[64] ^= 1;
+                                File.WriteAllBytes(minimumFile, tamperedMinimum);
+                                try
+                                {
+                                    Assert.Throws<System.Security.Cryptography.CryptographicException>(() => minimumStore.Load());
+                                    Assert.Throws<System.Security.Cryptography.CryptographicException>(() =>
+                                        minimumStore.Commit(coordinator.Minima));
+                                }
+                                finally { File.WriteAllBytes(minimumFile, minimumBytes); }
                                 Assert.Equal(sweepState, rootRecovery.Snapshot());
                                 Assert.True(secondWriter.TryRead(3, new ulong[39]));
                                 // Independent leases do not collapse into one
