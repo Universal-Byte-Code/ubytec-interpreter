@@ -151,6 +151,18 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                         for (int i = 0; i < queries.Length; i++)
                             values[i] = recovered!.ReadCounter(queries[i], 1);
                     });
+                    if (meta && hierarchical && geometry && !segmented)
+                    {
+                        recovered!.Dispose();
+                        recovered = MediumJournalBoundaryArchive.Open(pagedPath, access,
+                            source, sourcePin, pagedId, genesis.Digest, new byte[32], pagedMinimum,
+                            enableReadModelCache: false);
+                        Measure(backend, "point_queries_uncached_model", null, () =>
+                        {
+                            for (int i = 0; i < queries.Length; ++i)
+                                Assert.Equal(values[i], recovered.ReadCounter(queries[i], 1));
+                        });
+                    }
                 }
                 finally { recovered?.Dispose(); }
             }
