@@ -85,7 +85,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         ulong count = range.Last - range.First + 1;
         if (bytes.Length < HeaderBytes)
             throw new InvalidDataException("Invalid boundary root table.");
-        if (bytes[..4].SequenceEqual("VBP5"u8)) ValidateClusterTable(bytes, count);
+        if (bytes[..4].SequenceEqual("VBP6"u8)) ValidateHierarchyTable(bytes, count);
+        else if (bytes[..4].SequenceEqual("VBP5"u8)) ValidateClusterTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP4"u8)) ValidateMetaTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP2"u8) || bytes[..4].SequenceEqual("VBP3"u8)) ValidateDeltaRootTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP1"u8)) ValidatePackedRoots(bytes, count);
@@ -132,6 +133,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         return heads.ReadPublic(range.Block, bytes =>
         {
             _ = DecodeAnchor(bytes, range);
+            if (bytes[..4].SequenceEqual("VBP6"u8))
+                return ReadHierarchyRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBP5"u8))
                 return ReadClusterRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBP4"u8))
@@ -164,8 +167,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         // Authenticate the anchor path even if the patch overrides it.
         ulong baseline = PortableCausalBoundary.ReadClassifiedPublicPageCounter(pages, source.JournalId,
             recipe.Basis, dimension);
-        return recipe.Patches is { } patches && PortableCausalBoundary.TryPatchedCounter(patches, dimension, out ulong counter)
-            ? (recipe.Monotone ? Math.Max(baseline, counter) : counter) : baseline;
+        return recipe.Counter(baseline, dimension);
     }
 
     // Batch size is a working-set policy, not a history/event quota.

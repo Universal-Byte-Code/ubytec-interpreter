@@ -53,10 +53,23 @@ internal sealed partial class MediumJournalBoundaryArchive
     }
 
     private sealed record RootRecipe(PortableCausalBoundary.PublicPagePin Basis,
-        PortableCausalBoundary.RegionPatch[]? Patches, bool Monotone = false)
+        PortableCausalBoundary.RegionPatch[]? Patches, bool Monotone = false,
+        PortableCausalBoundary.RegionPatch[]? CommonPatches = null)
     {
-        internal PortableCausalBoundary Apply(PortableCausalBoundary baseline) =>
-            Patches is null ? baseline : Monotone ? baseline.ApplyMetaDelta(Patches) : baseline.ApplyRegionDelta(Patches);
+        internal PortableCausalBoundary Apply(PortableCausalBoundary baseline)
+        {
+            if (CommonPatches is { } common) baseline = baseline.ApplyMetaDelta(common);
+            return Patches is null ? baseline : Monotone ? baseline.ApplyMetaDelta(Patches) : baseline.ApplyRegionDelta(Patches);
+        }
+
+        internal ulong Counter(ulong baseline, ulong dimension)
+        {
+            if (CommonPatches is { } common &&
+                PortableCausalBoundary.TryPatchedCounter(common, dimension, out ulong value))
+                baseline = Math.Max(baseline, value);
+            return Patches is { } patches && PortableCausalBoundary.TryPatchedCounter(patches, dimension, out ulong counter)
+                ? (Monotone ? Math.Max(baseline, counter) : counter) : baseline;
+        }
     }
 
     private byte[] EncodeRootTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
@@ -83,7 +96,11 @@ internal sealed partial class MediumJournalBoundaryArchive
         {
             var meta = PlanMetaRoot(roots, deltas, writer.EstimateUnstoredRegions);
             if (PlanClusterRoots(roots, deltas, writer.EstimateUnstoredRegions, meta) is { } clustered)
+            {
+                if (PlanHierarchy(clustered, writer.EstimateUnstoredRegions) is { } hierarchy)
+                    return EncodeHierarchyTable(anchor, hierarchy);
                 return EncodeClusterTable(anchor, clustered);
+            }
             if (meta is not null) return EncodeMetaTable(anchor, meta);
         }
 
