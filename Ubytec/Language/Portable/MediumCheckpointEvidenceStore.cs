@@ -293,6 +293,96 @@ internal sealed class MediumCheckpointEvidenceStore : IDisposable
         finally { busy = false; }
     }
 
+
+    // Pull one authenticated page at a time while the independently
+    // captured root stream pushes its expected records. No resident list
+    // of roots, no per-root scan, no digest of private root membership.
+    // Validate the entire padded tail and completion page before success.
+    internal void VerifyOrderedRoots(JournalHeadCheckpoint pin,
+        Action<NativeMediumJournalSession.CheckpointCausalRootVisitor> enumerate,
+        MediumCheckpointCausalEvidence.Visitor verify)
+    {
+        ArgumentNullException.ThrowIfNull(enumerate);
+        ArgumentNullException.ThrowIfNull(verify);
+        if (busy) throw new InvalidOperationException("Reentrant checkpoint root verification.");
+        busy = true;
+        try
+        {
+            var current = OpenComplete(pin);
+            using var owner = new ConfidentialPlaintextBuffer(pageBytes, memory);
+            ulong page = 0, seen = 0;
+            int offset = pageBytes;
+            bool emptySeen = false, accepting = true;
+            bool Next(out int recordOffset)
+            {
+                recordOffset = 0;
+                for (;;)
+                {
+                    if (offset == pageBytes)
+                    {
+                        if (page == current.LastOrdinal) return false;
+                        ++page;
+                        var range = heads.FindRange(current, page)
+                            ?? throw new InvalidDataException("Missing checkpoint root evidence page.");
+                        if (range.First != page || range.Last != page)
+                            throw new InvalidDataException("Invalid checkpoint root evidence page identity.");
+                        var block = heads.ReadBlock(range.Block);
+                        if (access is null)
+                        {
+                            if (block.Reference.Kind != JournalStorageKind.Public || block.Bytes.Length != pageBytes)
+                                throw new InvalidDataException("Invalid public root evidence page.");
+                            block.Bytes.CopyTo(owner.Span);
+                        }
+                        else
+                        {
+                            if (block.Reference.Kind != JournalStorageKind.Confidential)
+                                throw new InvalidDataException("Invalid confidential root evidence page.");
+                            using var opened = ConfidentialJournalProtection.Open(block.Bytes,
+                                Convert.FromHexString(range.Block.Digest), heads.JournalId, access.Domain,
+                                page, 1, Width, pageBytes + ConfidentialJournalProtection.LengthBytes, binding, access.Policy,
+                                access.Device, access.Authority, access.AuthorizeOpen, memory);
+                            if (opened.Payload.Length != pageBytes)
+                                throw new InvalidDataException("Invalid protected root evidence page extent.");
+                            opened.Payload.CopyTo(owner.Span);
+                        }
+                        offset = 0;
+                    }
+                    int at = offset;
+                    offset += recordCells * sizeof(ulong);
+                    var record = MemoryMarshal.Cast<byte, ulong>(
+                        owner.ReadOnlySpan.Slice(at, recordCells * sizeof(ulong)));
+                    if (!Validate(record)) { emptySeen = true; continue; }
+                    if (emptySeen || page > pages ||
+                        (page - 1) * RecordsPerPage + (ulong)(at / (recordCells * sizeof(ulong))) >= slots ||
+                        ++seen > slots)
+                        throw new InvalidDataException("Unexpected populated checkpoint root evidence slot.");
+                    if (access is not null && !access.AuthorizeOrdinal(record[0]))
+                        throw new UnauthorizedAccessException("Checkpoint root ordinal denied.");
+                    recordOffset = at;
+                    return true;
+                }
+            }
+            try
+            {
+                enumerate(root =>
+                {
+                    if (!accepting || root.Length != 3 || root[0] == 0 || !Next(out int at))
+                        throw new InvalidDataException("Missing checkpoint causal root evidence.");
+                    var record = MemoryMarshal.Cast<byte, ulong>(
+                        owner.ReadOnlySpan.Slice(at, recordCells * sizeof(ulong)));
+                    if (record[0] != root[0] || record[2] != root[2] ||
+                        (root[1] != 0 && record[1] != root[1]))
+                        throw new InvalidDataException("Checkpoint causal root evidence order or identity differs.");
+                    verify(record);
+                });
+            }
+            finally { accepting = false; }
+            if (Next(out _))
+                throw new InvalidDataException("Surplus checkpoint causal root evidence.");
+        }
+        finally { busy = false; }
+    }
+
     // Full page scan in V0: no historical payloads or source archive
     // needed. For confidential reads, do not stop at the matched page.
     // No claim of ORAM or constant-time behaviour. All duplicates must

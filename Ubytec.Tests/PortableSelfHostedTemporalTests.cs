@@ -5364,6 +5364,32 @@ public sealed class PortableSelfHostedTemporalTests
                             Assert.True(row.SequenceEqual(evidenceBefore[orderedEvidence++]));
                         });
                         Assert.Equal(evidenceBefore.Count, orderedEvidence);
+                        void EmitRoots(NativeMediumJournalSession.CheckpointCausalRootVisitor emit)
+                        {
+                            foreach (var root in causalRoots)
+                                emit(new ulong[] { root.Ordinal, root.Clock, root.Role });
+                        }
+                        int verifiedRoots = 0;
+                        sparseEvidence.VerifyOrderedRoots(sparsePin, EmitRoots, row =>
+                        {
+                            Assert.True(row.SequenceEqual(evidenceBefore[verifiedRoots++]));
+                        });
+                        Assert.Equal(causalRoots.Count, verifiedRoots);
+                        Assert.Throws<InvalidDataException>(() =>
+                            sparseEvidence.VerifyOrderedRoots(sparsePin, _ => { }, _ => { }));
+                        Assert.Throws<InvalidDataException>(() =>
+                            sparseEvidence.VerifyOrderedRoots(sparsePin, emit =>
+                            {
+                                EmitRoots(emit);
+                                var root = causalRoots[0];
+                                emit(new ulong[] { root.Ordinal, root.Clock, root.Role });
+                            }, _ => { }));
+                        Assert.Throws<InvalidDataException>(() =>
+                            sparseEvidence.VerifyOrderedRoots(sparsePin, emit =>
+                            {
+                                var root = causalRoots[0];
+                                emit(new ulong[] { root.Ordinal, root.Clock, root.Role == 1 ? 2UL : 1UL });
+                            }, _ => { }));
                         JournalHeadCheckpoint? stagedCheckpointPin = null;
                         Guid stagedCheckpointId = Guid.Empty;
                         byte[]? stagedCheckpointKey = null;
@@ -5395,6 +5421,30 @@ public sealed class PortableSelfHostedTemporalTests
                                 Assert.True(bytes.SequenceEqual(sectionBytes[restoredSection++]));
                             });
                             Assert.Equal(layout.Count, restoredSection);
+                            // Retained dependency lookup does not receive
+                            // either the source store or the vector archive.
+                            ulong[] retainedEvent = new ulong[39], retainedVector = new ulong[2];
+                            foreach (var expected in evidenceBefore)
+                            {
+                                Assert.True(reopenedCheckpoint.TryReadRetainedDependency(checkpointPin, expected[0], retainedEvent));
+                                Assert.True(MediumCheckpointCausalEvidence.Event(expected).SequenceEqual(retainedEvent));
+                                Assert.True(reopenedCheckpoint.TryReadRetainedVector(checkpointPin, expected[0], retainedVector));
+                                ulong[] dense = new ulong[2];
+                                MediumCheckpointVectorHistory.Decode(MediumCheckpointCausalEvidence.Vector(expected),
+                                    (int)expected[5], dense);
+                                Assert.Equal(dense, retainedVector);
+                            }
+                            // The old first context genesis has been
+                            // superseded by event 3 and is not retained.
+                            Assert.DoesNotContain(causalRoots, root => root.Ordinal == 1);
+                            Assert.False(reopenedCheckpoint.TryReadRetainedDependency(checkpointPin, 1, retainedEvent));
+                            Assert.All(retainedEvent, cell => Assert.Equal(0UL, cell));
+                            Assert.False(reopenedCheckpoint.TryReadRetainedVector(checkpointPin, 1, retainedVector));
+                            Assert.All(retainedVector, cell => Assert.Equal(0UL, cell));
+                            Assert.Throws<InvalidOperationException>(() =>
+                                reopenedCheckpoint.TryReadRetainedDependency(checkpointPin, interrupted.LastOrdinal + 1, retainedEvent));
+                            Assert.Throws<InvalidDataException>(() => reopenedCheckpoint.TryReadRetainedDependency(
+                                checkpointPin with { LastOrdinal = checkpointPin.LastOrdinal - 1 }, 3, retainedEvent));
                             Assert.Throws<InvalidDataException>(() => reopenedCheckpoint.OpenComplete(
                                 checkpointPin with { LastOrdinal = checkpointPin.LastOrdinal - 1 }));
                         }

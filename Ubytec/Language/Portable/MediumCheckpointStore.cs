@@ -57,7 +57,7 @@ internal sealed class MediumCheckpointStore : IDisposable
         // Bind only public admission metadata and authenticated pins. The
         // source and vector payloads need not exist to reopen this store.
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V4\0"u8);
+        hash.AppendData("UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V5\0"u8);
         Span<byte> id = stackalloc byte[16];
         foreach (Guid value in new[] { source, checkpointId, evidence.JournalId })
         {
@@ -276,11 +276,12 @@ internal sealed class MediumCheckpointStore : IDisposable
             VerifyHistory(sourceHeads, history, media, contexts, vectors);
             // Bind every persisted evidence event and vector to the
             // independently validated source and archive, before the
-            // manifest is reachable. The restore gate still checks
-            // exact ordered root coverage against staged state.
+            // manifest is reachable. Match exact ordered root coverage
+            // against the independently captured native state as well.
             using (var original = new ConfidentialPlaintextBuffer(PublicMediumJournalBridge.Width * sizeof(ulong), memory))
             {
-                evidence.VisitOrdered(evidencePin, record =>
+                evidence.VerifyOrderedRoots(evidencePin,
+                    emit => session.VisitCheckpointCausalRoots(sourceHeads, sourcePin, memory, emit), record =>
                 {
                     var row = MemoryMarshal.Cast<byte, ulong>(original.Span);
                     ReadHistoryEvent(sourceHeads, record[0], row);
@@ -320,7 +321,7 @@ internal sealed class MediumCheckpointStore : IDisposable
             evidence.SynchronizeComplete(evidencePin, barrier);
             RequireStateAuthority();
             byte[] marker = new byte[68];
-            "MCP4"u8.CopyTo(marker);
+            "MCP5"u8.CopyTo(marker);
             binding.CopyTo(marker, 4);
             Convert.FromHexString(current.Digest).CopyTo(marker, 36);
             return heads.Append(current, (ulong)layout.Count + 1, 1,
@@ -341,7 +342,7 @@ internal sealed class MediumCheckpointStore : IDisposable
             ?? throw new InvalidDataException("Missing checkpoint manifest.");
         var marker = heads.ReadBlock(range.Block);
         if (range.First != final || range.Last != final || marker.Reference.Kind != JournalStorageKind.Public ||
-            marker.Bytes.Length != 68 || !marker.Bytes[..4].SequenceEqual("MCP4"u8) ||
+            marker.Bytes.Length != 68 || !marker.Bytes[..4].SequenceEqual("MCP5"u8) ||
             !CryptographicOperations.FixedTimeEquals(marker.Bytes[4..36], binding))
             throw new InvalidDataException("Invalid checkpoint manifest binding.");
         var previous = heads.OpenCheckpoint(final - 1, Convert.ToHexString(marker.Bytes[36..]));
@@ -422,6 +423,57 @@ internal sealed class MediumCheckpointStore : IDisposable
         }
         finally { busy = false; }
     }
+
+
+    // A compacted prefix must never silently consult the deleted source
+    // journal or accept an ordinal-only claim to a different checkpoint.
+    // These are trusted host dependency readers, not guest capabilities
+    // and not permission to promote or physically delete the prefix.
+    private bool ReadRetained(JournalHeadCheckpoint pin, ulong ordinal,
+        Span<ulong> destination, bool vector)
+    {
+        int extent = vector ? layout.Contexts : MediumCheckpointCausalEvidence.EventCells;
+        if (destination.Length != extent)
+            throw new ArgumentException("Invalid retained dependency destination extent.");
+        destination.Clear();
+        if (ordinal == 0 || ordinal > sourcePin.LastOrdinal || busy)
+            throw new InvalidOperationException("Retained dependency outside the admitted prefix.");
+        busy = true;
+        try
+        {
+            _ = OpenComplete(pin);
+            RequireStateAuthority();
+            using var selected = new ConfidentialPlaintextBuffer(extent * sizeof(ulong), memory);
+            selected.Span.Clear();
+            bool found = evidence.TryVisit(evidencePin, ordinal, record =>
+            {
+                var cells = MemoryMarshal.Cast<byte, ulong>(selected.Span);
+                if (vector)
+                    MediumCheckpointVectorHistory.Decode(MediumCheckpointCausalEvidence.Vector(record),
+                        checked((int)record[5]), cells);
+                else
+                    MediumCheckpointCausalEvidence.Event(record).CopyTo(cells);
+            });
+            RequireStateAuthority();
+            if (!found) return false;
+            MemoryMarshal.Cast<byte, ulong>(selected.ReadOnlySpan).CopyTo(destination);
+            // Do not return plaintext success if guarded retirement fails.
+            selected.Dispose();
+            return true;
+        }
+        catch
+        {
+            destination.Clear();
+            throw;
+        }
+        finally { busy = false; }
+    }
+
+    internal bool TryReadRetainedDependency(JournalHeadCheckpoint pin, ulong ordinal, Span<ulong> destination) =>
+        ReadRetained(pin, ordinal, destination, vector: false);
+
+    internal bool TryReadRetainedVector(JournalHeadCheckpoint pin, ulong ordinal, Span<ulong> destination) =>
+        ReadRetained(pin, ordinal, destination, vector: true);
 
     public void Dispose()
     {
