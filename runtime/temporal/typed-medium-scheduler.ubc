@@ -1711,4 +1711,212 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return 1
     }
+
+    // Queue checkpoint section 0 = scalar, 1 = designation. Chunk 0
+    // contains the header and immutable edges; later chunks contain at
+    // most 65536 message rows, padded to the admitted capacity rather
+    // than private occupancy. An absent designation transport is [0].
+    func TemporalTypedMediumCheckpointQueueCells(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 section,t_uint64 chunk) -> t_uint64
+    {
+        if @section > 1 || @chunk > 16 || !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@control, 14)
+        t_uint64 run = TemporalCellGet(@control, 5)
+        if TemporalCellGet(@run, 0) != 1 || TemporalCellGet(@run, 1) != @receipt || TemporalCellGet(@receipt, 0) != 4 || TemporalCellGet(@run, 2) != TemporalCellGet(@control, 15)
+            return 0
+        end
+        t_uint64 queue = TemporalCellGet(@control, 7)
+        t_uint64 capacity = 0
+        t_uint64 width = 7
+        t_uint64 header = 5
+        if @section == 0
+            capacity = TemporalCellGet(@queue, 2)
+            if TemporalCellGet(@queue, 0) != 1 || TemporalCellGet(@queue, 1) != TemporalCellGet(@control, 15) || @capacity != TemporalCellGet(@control, 12) || TemporalTypedPipeCells(@capacity) == 0 || TemporalTypedPipeCells(@capacity) > TemporalCellGet(@control, 11) || TemporalCellGet(@queue, 3) > @capacity || TemporalCellGet(@queue, 4) > @ordinal
+                return 0
+            end
+        else
+            queue = TemporalCellGet(@receipt, 14)
+            if @queue == 0
+                return @chunk == 0
+            end
+            capacity = TemporalCellGet(@queue, 4)
+            t_uint64 edges = TemporalCellGet(@queue, 3)
+            if TemporalCellGet(@queue, 0) != 1 || TemporalCellGet(@queue, 1) != TemporalCellGet(@receipt, 12) || TemporalCellGet(@queue, 2) != TemporalCellGet(@receipt, 13) || TemporalTypedDesignationPipeCells(@edges, @capacity) == 0 || TemporalCellGet(@queue, 5) > @capacity || TemporalCellGet(@queue, 6) > @ordinal
+                return 0
+            end
+            width = 5
+            header = 7 + @edges * 9
+        end
+        if @chunk == 0
+            return @header
+        end
+        t_uint64 first = (@chunk - 1) * 65536
+        if @first >= @capacity
+            return 0
+        end
+        t_uint64 rows = @capacity - @first
+        if @rows > 65536
+            rows = 65536
+        end
+        return @rows * @width
+    }
+
+    // Only the requested public-capacity page is visited. A checkpoint
+    // manifest must collect every page under one exclusive durable pin.
+    // Send order is defined by the exact commit, not physical row order.
+    func TemporalTypedMediumCheckpointQueue(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 section,t_uint64 chunk,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if @outputExtent == 0 || TemporalTypedMediumCheckpointQueueCells(@control, @extent, @ordinal, @section, @chunk) != @outputExtent || !TemporalTypedMediumCheckpointOutput(@control, @output, @outputExtent)
+            return 0
+        end
+        t_uint64 run = TemporalCellGet(@control, 5)
+        t_uint64 receipt = TemporalCellGet(@control, 14)
+        t_uint64 contexts = TemporalCellGet(@control, 15)
+        t_uint64 table = TemporalCellGet(@receipt, 12)
+        t_uint64 dynamic = TemporalCellGet(@receipt, 13)
+        t_uint64 pipes = TemporalCellGet(@receipt, 14)
+        t_uint64 states = TemporalCellGet(@control, 6)
+        t_uint64 staticCells = TemporalTypedMediumCheckpointSharedCells(@control, @extent, @ordinal, 0)
+        t_uint64 dynamicCells = TemporalTypedMediumCheckpointSharedCells(@control, @extent, @ordinal, 1)
+        if @staticCells == 0 || @dynamicCells == 0 || !TemporalTypedJournalDisjoint(@output, @outputExtent, @table, @staticCells) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @dynamic, @dynamicCells) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @run, 11) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @receipt, 18)
+            return 0
+        end
+        if @pipes != 0
+            t_uint64 pipeCells = TemporalTypedDesignationPipeCells(TemporalCellGet(@pipes, 3), TemporalCellGet(@pipes, 4))
+            if @pipeCells == 0 || !TemporalTypedJournalDisjoint(@output, @outputExtent, @pipes, @pipeCells)
+                return 0
+            end
+        end
+        t_uint64 k = 0
+        while @k < 4
+            t_uint64 stride = TemporalCellGet(@run, 4 + @k * 2)
+            if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, TemporalCellGet(@run, 3 + @k * 2), @stride * @contexts)
+                return 0
+            end
+            ++k
+        end
+        if @section == 1 && @pipes == 0
+            call TemporalCellSet(@output, 0, 0)
+            return 1
+        end
+        t_uint64 queue = TemporalCellGet(@control, 7)
+        t_uint64 width = 7
+        t_uint64 pending = TemporalCellGet(@queue, 3)
+        t_uint64 watermark = TemporalCellGet(@queue, 4)
+        t_uint64 edges = 0
+        if @section == 1
+            queue = @pipes
+            width = 5
+            pending = TemporalCellGet(@queue, 5)
+            watermark = TemporalCellGet(@queue, 6)
+            edges = TemporalCellGet(@queue, 3)
+        end
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 source 0 t_uint64 destination 0
+            t_uint64 primitive 0 t_uint64 edge 0 t_uint64 identity 0 t_uint64 individual 0
+            t_uint64 sent 0 t_uint64 retirement 0 t_uint64 clock 0 t_uint64 phase 0
+            t_uint64 first 0 t_uint64 limit 0 t_uint64 j 0 t_uint64 target 0
+        }
+        if @chunk == 0
+            // The immutable edge projection remains tied to fresh
+            // admission; the two native table addresses are not data.
+            while @i < @edges
+                edge = TemporalTypedDesignationPipeEdge(@queue, @i)
+                source = TemporalCellGet(@edge, 0)
+                destination = TemporalCellGet(@edge, 1)
+                primitive = TemporalCellGet(@edge, 2)
+                if @source == 0 || @source > @contexts || @destination == 0 || @destination > @contexts || @source == @destination || !TemporalTypedFlowPredicate(@primitive) || TemporalCellGet(@edge, 3) > 1 || TemporalCellGet(@edge, 8) == 0 || TemporalCellGet(@edge, 8) > TemporalCellGet(@table, 2)
+                    return 0
+                end
+                ++i
+            end
+            i = 0
+            while @i < @outputExtent
+                if @section == 1 && (@i == 1 || @i == 2)
+                    call TemporalCellSet(@output, @i, 0)
+                else
+                    call TemporalCellSet(@output, @i, TemporalCellGet(@queue, @i))
+                end
+                ++i
+            end
+            return 1
+        end
+        first = (@chunk - 1) * 65536
+        limit = @first + @outputExtent / @width
+        i = @first
+        // Check the entire selected page before writing any output.
+        while @i < @limit && @i < @pending
+            if @section == 0
+                row = TemporalTypedPipeRow(@queue, @i)
+                source = TemporalCellGet(@row, 1)
+                destination = TemporalCellGet(@row, 2)
+                primitive = TemporalCellGet(@row, 3)
+                clock = TemporalCellGet(@row, 5)
+                sent = TemporalCellGet(@row, 6)
+                if !TemporalTypedPipeAllowed(@queue, TemporalCellGet(@receipt, 11), TemporalCellGet(@receipt, 17), @source, @destination, @primitive) || TemporalTypedCanonical(@primitive, TemporalCellGet(@row, 4)) != TemporalCellGet(@row, 4)
+                    return 0
+                end
+            else
+                row = TemporalTypedDesignationPipeRow(@queue, @i)
+                edge = TemporalCellGet(@row, 1)
+                identity = TemporalCellGet(@row, 2)
+                clock = TemporalCellGet(@row, 3)
+                sent = TemporalCellGet(@row, 4)
+                if @edge == 0 || @edge > @edges || @identity == 0
+                    return 0
+                end
+                edge = TemporalTypedDesignationPipeEdge(@queue, @edge - 1)
+                destination = TemporalCellGet(@edge, 1)
+                primitive = TemporalCellGet(@edge, 2)
+                if @identity <= TemporalCellGet(@table, 3)
+                    individual = TemporalTypedMediumLocation(@table, @identity)
+                    retirement = TemporalTypedMediumRetirement(@table, @identity)
+                else
+                    if TemporalCellGet(@edge, 3) != 1
+                        return 0
+                    end
+                    individual = TemporalTypedDynamicFind(@dynamic, @identity)
+                    retirement = TemporalTypedDynamicRetirement(@dynamic, @identity)
+                end
+                if @individual == 0 || TemporalCellGet(@individual, 1) != TemporalCellGet(@edge, 8) || TemporalCellGet(@individual, 2) != @primitive || (TemporalCellGet(@individual, 0) != @identity && TemporalCellGet(@individual, 0) != 0)
+                    return 0
+                end
+                // A tombstone is valid pending work if retirement
+                // followed the send. Never drop it or resolve it anew.
+                if (TemporalCellGet(@individual, 0) == 0 && (@retirement <= @sent || @retirement > @ordinal)) || (TemporalCellGet(@individual, 0) != 0 && @retirement != 0)
+                    return 0
+                end
+            end
+            if TemporalCellGet(@row, 0) != 1 || @destination == 0 || @destination > @contexts || @clock == 0 || @sent == 0 || @sent > @watermark
+                return 0
+            end
+            phase = TemporalCellGet(TemporalTypedMediumState(@states, @destination - 1), 0)
+            if @phase != 1 && @phase != 6
+                return 0
+            end
+            ++i
+        end
+        i = @first
+        while @i < @limit
+            target = TemporalCellAddress(@output, (@i - @first) * @width)
+            j = 0
+            while @j < @width
+                if @i >= @pending
+                    call TemporalCellSet(@target, @j, 0)
+                else
+                    if @section == 0
+                        row = TemporalTypedPipeRow(@queue, @i)
+                    else
+                        row = TemporalTypedDesignationPipeRow(@queue, @i)
+                    end
+                    call TemporalCellSet(@target, @j, TemporalCellGet(@row, @j))
+                end
+                ++j
+            end
+            ++i
+        end
+        return 1
+    }
 }

@@ -4763,7 +4763,50 @@ public sealed class PortableSelfHostedTemporalTests
                         for (int j = 0; j < dynamicCells; j++)
                             if (j != 1) Assert.Equal(Marshal.ReadInt64(dynamicTable, j * 8), Marshal.ReadInt64(dynamicCapture, j * 8));
                     }
+                    nint queueCapture = Alloc(64);
+                    bool capturedPendingDesignation = false, capturedRetiredDesignation = false;
+                    void CheckQueueCapture(ulong ordinal)
+                    {
+                        for (int section = 0; section <= 1; section++)
+                        {
+                            nint original = section == 0 ? scalarQueue : queue;
+                            int header = section == 0 ? 5 : 7 + checked((int)Marshal.ReadInt64(queue, 3 * 8)) * 9;
+                            int width = section == 0 ? 7 : 5;
+                            int capacity = checked((int)Marshal.ReadInt64(original, (section == 0 ? 2 : 4) * 8));
+                            int pending = checked((int)Marshal.ReadInt64(original, (section == 0 ? 3 : 5) * 8));
+                            long Capture(int chunk, int cells) => Invoke("TemporalTypedMediumCheckpointQueue", Address(continuation), "20",
+                                ordinal.ToString(), section.ToString(), chunk.ToString(), Address(queueCapture), cells.ToString());
+                            Assert.Equal((long)header, Invoke("TemporalTypedMediumCheckpointQueueCells", Address(continuation), "20",
+                                ordinal.ToString(), section.ToString(), "0"));
+                            Assert.Equal(1L, Capture(0, header));
+                            for (int j = 0; j < header; j++)
+                                Assert.Equal(section == 1 && (j is 1 or 2) ? 0L : Marshal.ReadInt64(original, j * 8),
+                                    Marshal.ReadInt64(queueCapture, j * 8));
+                            Assert.Equal(1L, Capture(1, capacity * width));
+                            for (int j = 0; j < capacity * width; j++)
+                                Assert.Equal(j < pending * width ? Marshal.ReadInt64(original, (header + j) * 8) : 0L,
+                                    Marshal.ReadInt64(queueCapture, j * 8));
+                            Assert.Equal(0L, Capture(2, width));
+                            if (section == 1 && pending != 0)
+                            {
+                                capturedPendingDesignation = true;
+                                if (Marshal.ReadInt64(table, 5 * 8) == 0)
+                                    capturedRetiredDesignation = true;
+                                int sentOffset = (header + 4) * 8;
+                                long savedSent = Marshal.ReadInt64(original, sentOffset);
+                                try
+                                {
+                                    Marshal.WriteInt64(original, sentOffset, checked((long)ordinal + 1));
+                                    Marshal.WriteInt64(queueCapture, 0, 987654);
+                                    Assert.Equal(0L, Capture(1, capacity * width));
+                                    Assert.Equal(987654L, Marshal.ReadInt64(queueCapture));
+                                }
+                                finally { Marshal.WriteInt64(original, sentOffset, savedSent); }
+                            }
+                        }
+                    }
                     CheckSharedCapture(2);
+                    CheckQueueCapture(2);
                     for (int attempts = 0; attempts < 64; attempts++)
                     {
                         long status = ContinuePage(1);
@@ -4803,6 +4846,12 @@ public sealed class PortableSelfHostedTemporalTests
                         accepted++;
                         Assert.Equal(1L, Ack(ordinal));
                         CheckSharedCapture(ordinal);
+                        CheckQueueCapture(ordinal);
+                    }
+                    if (scenario == "retired-in-transit")
+                    {
+                        Assert.True(capturedPendingDesignation);
+                        Assert.True(capturedRetiredDesignation);
                     }
                     Assert.Equal(2L, Marshal.ReadInt64(continuation));
                     count = accepted;
@@ -4994,6 +5043,14 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
                         using var capturedOtherOperands = rootRecovery.CaptureCheckpointOperands(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2);
+                        using var capturedScalarHeader = rootRecovery.CaptureCheckpointQueueChunk(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, false, 0);
+                        using var capturedScalarRows = rootRecovery.CaptureCheckpointQueueChunk(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, false, 1);
+                        using var capturedDesignationHeader = rootRecovery.CaptureCheckpointQueueChunk(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, true, 0);
+                        using var capturedDesignationRows = rootRecovery.CaptureCheckpointQueueChunk(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, true, 1);
                         using var capturedLoans = rootRecovery.CaptureCheckpointLoans(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
                         using var capturedOtherLoans = rootRecovery.CaptureCheckpointLoans(
@@ -5100,6 +5157,18 @@ public sealed class PortableSelfHostedTemporalTests
                         using (var replayedOtherIndividuals = restarted.CaptureCheckpointIndividuals(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2))
                             Assert.True(capturedOtherIndividuals.ReadOnlySpan.SequenceEqual(replayedOtherIndividuals.ReadOnlySpan));
+                        using (var replayedScalarHeader = restarted.CaptureCheckpointQueueChunk(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, false, 0))
+                            Assert.True(capturedScalarHeader.ReadOnlySpan.SequenceEqual(replayedScalarHeader.ReadOnlySpan));
+                        using (var replayedScalarRows = restarted.CaptureCheckpointQueueChunk(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, false, 1))
+                            Assert.True(capturedScalarRows.ReadOnlySpan.SequenceEqual(replayedScalarRows.ReadOnlySpan));
+                        using (var replayedDesignationHeader = restarted.CaptureCheckpointQueueChunk(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, true, 0))
+                            Assert.True(capturedDesignationHeader.ReadOnlySpan.SequenceEqual(replayedDesignationHeader.ReadOnlySpan));
+                        using (var replayedDesignationRows = restarted.CaptureCheckpointQueueChunk(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, true, 1))
+                            Assert.True(capturedDesignationRows.ReadOnlySpan.SequenceEqual(replayedDesignationRows.ReadOnlySpan));
                         using (var replayedLoans = restarted.CaptureCheckpointLoans(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1))
                             Assert.True(capturedLoans.ReadOnlySpan.SequenceEqual(replayedLoans.ReadOnlySpan));

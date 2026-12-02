@@ -107,6 +107,12 @@ internal sealed unsafe class NativeMediumJournalSession
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, ulong context) =>
         CaptureCheckpointPart(heads, pin, memory, 7, context);
 
+    // Chunk zero is the header (and admitted edges); subsequent chunks
+    // hold capacity-sized pages, including canonical vacant rows.
+    internal ConfidentialPlaintextBuffer CaptureCheckpointQueueChunk(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, bool designations, ulong chunk) =>
+        CaptureCheckpointPart(heads, pin, memory, designations ? 9 : 8, chunk);
+
     private ConfidentialPlaintextBuffer CaptureCheckpointPart(FileJournalHeadStore heads,
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, int part, ulong context = 0)
     {
@@ -183,6 +189,15 @@ internal sealed unsafe class NativeMediumJournalSession
                 throw new InvalidDataException("Invalid checkpoint loan stride.");
             return checked((int)stride);
         }
+        int QueueCells()
+        {
+            if (context > 16) throw new ArgumentOutOfRangeException(nameof(context));
+            ulong count = invoke("TemporalTypedMediumCheckpointQueueCells",
+                [Address(control), 20, admitted.LastOrdinal, (ulong)(part - 8), context]);
+            if (count == 0 || count > 458752)
+                throw new InvalidDataException("Invalid checkpoint queue chunk extent.");
+            return checked((int)count);
+        }
         var (entry, cells) = part switch
         {
             0 => ("TemporalTypedMediumCheckpointFrontier", CheckpointFrontierCells),
@@ -192,6 +207,7 @@ internal sealed unsafe class NativeMediumJournalSession
             4 => ("TemporalTypedMediumCheckpointIndividuals", IndividualCells()),
             5 or 6 => ("TemporalTypedMediumCheckpointShared", SharedCells()),
             7 => ("TemporalTypedMediumCheckpointLoans", LoanCells()),
+            8 or 9 => ("TemporalTypedMediumCheckpointQueue", QueueCells()),
             _ => throw new ArgumentOutOfRangeException(nameof(part))
         };
         var result = new ConfidentialPlaintextBuffer(cells * sizeof(ulong), memory);
@@ -199,9 +215,12 @@ internal sealed unsafe class NativeMediumJournalSession
         {
             fixed (byte* destination = result.Span)
             {
-                ulong status = part is 3 or 4 or 5 or 6 or 7
-                    ? invoke(entry, [Address(control), 20, admitted.LastOrdinal, context, Address((nint)destination), (ulong)cells])
-                    : invoke(entry, [Address(control), 20, admitted.LastOrdinal, Address((nint)destination), (ulong)cells]);
+                ulong status = part switch
+                {
+                    8 or 9 => invoke(entry, [Address(control), 20, admitted.LastOrdinal, (ulong)(part - 8), context, Address((nint)destination), (ulong)cells]),
+                    3 or 4 or 5 or 6 or 7 => invoke(entry, [Address(control), 20, admitted.LastOrdinal, context, Address((nint)destination), (ulong)cells]),
+                    _ => invoke(entry, [Address(control), 20, admitted.LastOrdinal, Address((nint)destination), (ulong)cells])
+                };
                 if (status != 1)
                     throw new InvalidDataException("Native checkpoint component capture failed.");
             }
