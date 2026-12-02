@@ -63,7 +63,7 @@ internal sealed partial class MediumJournalBoundaryArchive
 
     internal sealed class SelectionStatistics
     {
-        private readonly SelectionSample[] stages = new SelectionSample[Enum.GetValues<SelectionStage>().Length];
+        private readonly SelectionSample[] stages = new SelectionSample[System.Enum.GetValues<SelectionStage>().Length];
         private readonly Dictionary<string, SelectedFormat> formats = new(StringComparer.Ordinal);
         internal long ExtractedRows { get; private set; }
         internal long ExtractedTransforms { get; private set; }

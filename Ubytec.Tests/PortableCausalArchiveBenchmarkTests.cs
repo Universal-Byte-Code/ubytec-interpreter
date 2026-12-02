@@ -131,7 +131,7 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                     Assert.Equal((long)count, selection.Formats.Values.Sum(f => f.Rows));
                     foreach (var (format, value) in selection.Formats)
                         output.WriteLine($"selected,{backend},{format},{value.Tables},{value.Rows},{value.Bytes}");
-                    foreach (var stage in Enum.GetValues<MediumJournalBoundaryArchive.SelectionStage>())
+                    foreach (var stage in System.Enum.GetValues<MediumJournalBoundaryArchive.SelectionStage>())
                     {
                         var value = selection.Stage(stage);
                         if (value.Attempts == 0) continue;
