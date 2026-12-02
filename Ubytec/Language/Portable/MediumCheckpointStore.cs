@@ -101,6 +101,7 @@ internal sealed class MediumCheckpointStore : IDisposable
         a.Root.Kind == b.Root.Kind && a.Root.Length == b.Root.Length && a.Root.Digest == b.Root.Digest;
 
     internal ulong SourceOrdinal => sourcePin.LastOrdinal;
+    internal ConfidentialPlaintextMemory RestoreMemory => memory;
 
     internal void RequireRestoreLayout(MediumCheckpointLayout fresh, bool confidential)
     {

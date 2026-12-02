@@ -5284,6 +5284,20 @@ public sealed class PortableSelfHostedTemporalTests
                             byte[] restoredOtherOperands = new byte[capturedOtherOperands.ReadOnlySpan.Length];
                             Marshal.Copy(operands + restoredOperands.Length, restoredOtherOperands, 0, restoredOtherOperands.Length);
                             Assert.True(capturedOtherOperands.ReadOnlySpan.SequenceEqual(restoredOtherOperands));
+                            freshStaging.ValidateStagedCheckpointFlow(ConfidentialPlaintextMemory.Guarded);
+                            // A plausible height within the 64-slot bound
+                            // is still invalid if it contradicts the exact
+                            // abstract stack at the current admitted PC.
+                            long actualHeight = Marshal.ReadInt64(frames, 8 * 8);
+                            try
+                            {
+                                Marshal.WriteInt64(frames, 8 * 8, actualHeight == 0 ? 1 : actualHeight - 1);
+                                Assert.Throws<InvalidDataException>(() => freshStaging.ValidateStagedCheckpointFlow(
+                                    ConfidentialPlaintextMemory.Guarded));
+                            }
+                            finally { Marshal.WriteInt64(frames, 8 * 8, actualHeight); }
+                            freshStaging.ValidateStagedCheckpointFlow(ConfidentialPlaintextMemory.Guarded);
+                            Assert.Equal(0L, Marshal.ReadInt64(run));
 
                             // Native preflight must not partially overwrite
                             // the staged section on a malformed image.

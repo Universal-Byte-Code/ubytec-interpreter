@@ -387,6 +387,38 @@ internal sealed unsafe class NativeMediumJournalSession
         if (imported != 4 + fresh.Contexts || nextOperand != (ulong)fresh.Contexts + 1 ||
             invoke("TemporalTypedMediumCheckpointStageResults", [run, Address(control), 20]) != 1)
             throw new InvalidDataException("Incomplete checkpoint scheduler/type/operand staging or invalid terminal result.");
+        ValidateStagedCheckpointFlow(store.RestoreMemory);
+    }
+
+    // Trusted staging-only validation. Scratch extents depend on public
+    // admitted function and type capacities; neither allocation scales
+    // with the number of historical events or private active frames.
+    internal void ValidateStagedCheckpointFlow(ConfidentialPlaintextMemory memory)
+    {
+        if (Snapshot().Status != 3 ||
+            memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
+            throw new InvalidOperationException("Checkpoint flow validation requires locked guarded staging.");
+        ulong run = schedule[0];
+        ulong workCells = invoke("TemporalTypedMediumCheckpointFlowCells", [run, Address(control), 20]);
+        if (workCells == 0 || workCells > 4096 * 69 + 65)
+            throw new InvalidDataException("Invalid checkpoint flow scratch extent.");
+        nint runAddress = unchecked((nint)(nuint)run);
+        nint receipt = unchecked((nint)Marshal.ReadInt64(runAddress, 8));
+        nint pool = unchecked((nint)Marshal.ReadInt64(receipt, 15 * 8));
+        if (pool == 0)
+            throw new InvalidDataException("Missing checkpoint type pool.");
+        ulong capacity = unchecked((ulong)Marshal.ReadInt64(pool, 8));
+        ulong wire = unchecked((ulong)Marshal.ReadInt64(pool, 3 * 8));
+        ulong poolCells = invoke("TemporalTypedInternCells", [capacity, wire]);
+        if (poolCells == 0 || poolCells > 5 + 8192 + 65536 * 9)
+            throw new InvalidDataException("Invalid checkpoint flow interner scratch extent.");
+        using var work = new ConfidentialPlaintextBuffer(checked((int)workCells * sizeof(ulong)), memory);
+        using var clone = new ConfidentialPlaintextBuffer(checked((int)poolCells * sizeof(ulong)), memory);
+        fixed (byte* workAddress = work.Span, cloneAddress = clone.Span)
+            if (invoke("TemporalTypedMediumCheckpointStageFlow",
+                [run, Address(control), 20, Address((nint)workAddress), workCells,
+                 Address((nint)cloneAddress), poolCells]) != 1)
+                throw new InvalidDataException("Restored stack differs from admitted static flow.");
     }
 
     internal MediumCheckpointLayout DescribeCheckpointLayout(FileJournalHeadStore heads,

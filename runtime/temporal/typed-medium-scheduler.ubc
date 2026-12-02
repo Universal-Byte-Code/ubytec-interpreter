@@ -2431,4 +2431,173 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         call TemporalTypedFlowCopy(@image, @destination, @cells)
         return 1
     }
+
+    // Public scratch extent from immutable admitted functions, not from
+    // private active frame count or an untrusted checkpoint PC.
+    func TemporalTypedMediumCheckpointFlowCells(t_uint64 run,t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
+            return 0
+        end
+        t_uint64 functions = TemporalCellGet(TemporalCellGet(@run, 1), 8)
+        if @functions == 0 || TemporalCellGet(@functions, 0) == 0
+            return 0
+        end
+        t_uint64 fn = 0
+        t_uint64 needed = 0
+        while @fn < TemporalCellGet(@functions, 0)
+            t_uint64 cells = TemporalTypedFlowCells(TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 4))
+            if @cells == 0
+                return 0
+            end
+            if @cells > @needed
+                needed = @cells
+            end
+            ++fn
+        end
+        return @needed
+    }
+
+    // Recompute exact abstract stack types at reachable PCs. Only the
+    // scratch clone of the interner can be touched by the flow checker;
+    // a missing type is a mismatch, not permission to extend the image.
+    // The original candidate's frames, operands, scopes and type DAG
+    // remain untouched on success or failure.
+    func TemporalTypedMediumCheckpointStageFlow(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 work,t_uint64 workExtent,t_uint64 scratchPool,t_uint64 scratchExtent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedMediumCheckpointFlowCells(@run, @control, @extent)
+        if @needed == 0 || @workExtent != @needed || !TemporalTypedMediumCheckpointOutput(@control, @work, @workExtent) || !TemporalTypedMediumCheckpointOutput(@control, @scratchPool, @scratchExtent)
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        t_uint64 pool = TemporalCellGet(@receipt, 15)
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1
+            return 0
+        end
+        t_uint64 poolCells = TemporalTypedInternCells(TemporalCellGet(@pool, 1), TemporalCellGet(@pool, 3))
+        if @poolCells == 0 || @scratchExtent != @poolCells || !TemporalTypedJournalDisjoint(@work, @workExtent, @scratchPool, @scratchExtent) || !TemporalTypedJournalDisjoint(@work, @workExtent, @pool, @poolCells) || !TemporalTypedJournalDisjoint(@scratchPool, @scratchExtent, @pool, @poolCells) || !TemporalTypedJournalDisjoint(@work, @workExtent, @run, 11) || !TemporalTypedJournalDisjoint(@scratchPool, @scratchExtent, @run, 11) || !TemporalTypedJournalDisjoint(@work, @workExtent, @receipt, 18) || !TemporalTypedJournalDisjoint(@scratchPool, @scratchExtent, @receipt, 18)
+            return 0
+        end
+        t_uint64 k = 0
+        while @k < 4
+            t_uint64 base = TemporalCellGet(@run, 3 + @k * 2)
+            t_uint64 stride = TemporalCellGet(@run, 4 + @k * 2)
+            if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@work, @workExtent, @base, @stride * @contexts) || !TemporalTypedJournalDisjoint(@scratchPool, @scratchExtent, @base, @stride * @contexts)
+                return 0
+            end
+            ++k
+        end
+        t_uint64 bytes = TemporalCellGet(@receipt, 1)
+        t_uint64 length = TemporalCellGet(@receipt, 2)
+        t_uint64 types = TemporalCellGet(@receipt, 7)
+        t_uint64 functions = TemporalCellGet(@receipt, 8)
+        t_uint64 sites = TemporalCellGet(@receipt, 9)
+        t_uint64 count = TemporalCellGet(@pool, 2)
+        if @bytes == 0 || @types == 0 || @sites == 0 || @count == 0 || @count > TemporalCellGet(@pool, 1)
+            return 0
+        end
+        call TemporalTypedFlowCopy(@pool, @scratchPool, @poolCells)
+        local
+        {
+            t_uint64 context 1 t_uint64 frames 0 t_uint64 operands 0 t_uint64 depth 0
+            t_uint64 level 0 t_uint64 frame 0 t_uint64 fn 0 t_uint64 pc 0
+            t_uint64 height 0 t_uint64 expected 0 t_uint64 row 0 t_uint64 offset 0
+            t_uint64 child 0 t_uint64 arity 0 t_uint64 keys 0 t_uint64 i 0
+            t_uint64 scope 0 t_uint64 region 0 t_uint64 header 0 t_uint64 mark 0
+            t_uint64 inputs 0 t_uint64 headerHeight 0 t_uint64 cachedFn 0
+        }
+        // Cache only the most recent abstract function in reusable work.
+        // No per-history storage, no allocation based on active depth.
+        cachedFn = 0xFFFF_FFFF_FFFF_FFFF
+        while @context <= @contexts
+            frames = TemporalCellAddress(TemporalCellGet(@run, 3), (@context - 1) * TemporalCellGet(@run, 4))
+            operands = TemporalCellAddress(TemporalCellGet(@run, 9), (@context - 1) * TemporalCellGet(@run, 10))
+            depth = TemporalCellGet(@frames, 3)
+            if TemporalCellGet(@frames, 0) != 1 || TemporalCellGet(@frames, 1) != @context || @depth > TemporalCellGet(@frames, 2) || TemporalTypedActivationCells(TemporalCellGet(@frames, 2)) != TemporalCellGet(@run, 4) || TemporalTypedOperandCells(TemporalCellGet(@frames, 2)) != TemporalCellGet(@run, 10)
+                return 0
+            end
+            level = 1
+            while @level <= @depth
+                frame = TemporalTypedActivationRow(@frames, @level - 1)
+                fn = TemporalCellGet(@frame, 1)
+                pc = TemporalCellGet(@frame, 2)
+                height = TemporalCellGet(@frame, 3)
+                if @fn >= TemporalCellGet(@functions, 0) || @pc >= TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 4) || @height > 64
+                    return 0
+                end
+                arity = 0
+                if @level < @depth
+                    // Caller saved PC follows CALL but its arguments
+                    // have been consumed and its result is not present.
+                    if @pc == 0
+                        return 0
+                    end
+                    --pc
+                    offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+                    child = TemporalCellGet(TemporalTypedActivationRow(@frames, @level), 1)
+                    if @child >= TemporalCellGet(@functions, 0) || @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 96 || TemporalReadU32(@bytes, @offset + 1) != @child
+                        return 0
+                    end
+                    arity = TemporalCellGet(TemporalTypedFunctionRow(@functions, @child), 0)
+                end
+                if @cachedFn != @fn
+                    if !TemporalTypedFlowFunctionCore(@bytes, @length, @types, @functions, @sites, @fn, @work, @workExtent, @scratchPool) || TemporalCellGet(@scratchPool, 2) != @count
+                        return 0
+                    end
+                    cachedFn = @fn
+                end
+                row = TemporalTypedFlowRow(@work, @pc)
+                expected = TemporalCellGet(@row, 0)
+                if @expected == 0 || @expected > 65 || @arity >= @expected || @expected - 1 - @arity != @height
+                    return 0
+                end
+                keys = TemporalTypedOperandKeys(@operands, @level)
+                i = 1
+                while @i <= @height
+                    if TemporalCellGet(@keys, @i) != TemporalCellGet(@row, @i)
+                        return 0
+                    end
+                    ++i
+                end
+                scope = TemporalTypedOperandScope(@operands, @level)
+                if TemporalCellGet(@scope, 0) != TemporalCellGet(@frame, 0) || TemporalCellGet(@scope, 1) > 127
+                    return 0
+                end
+                i = 0
+                while @i < TemporalCellGet(@scope, 1)
+                    region = TemporalCellGet(TemporalTypedScopeRow(@scope, @i), 0)
+                    mark = TemporalTypedBlockMark(@scope, @i)
+                    if @region >= TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 4)
+                        return 0
+                    end
+                    if TemporalTypedLexicalBlock(@bytes, @length, @types, @functions, @sites, @fn, @region)
+                        header = TemporalTypedSite(@functions, @sites, @fn, @region - 1)
+                        headerHeight = TemporalCellGet(TemporalTypedFlowRow(@work, @region - 1), 0)
+                        inputs = TemporalReadU32(@bytes, @header + 1)
+                        if @headerHeight == 0 || @headerHeight > 65
+                            return 0
+                        end
+                        if @inputs == 4294967295
+                            if @mark != @headerHeight
+                                return 0
+                            end
+                        else
+                            if @inputs >= @headerHeight || @mark != @headerHeight - @inputs + 128 || @headerHeight - @inputs - 1 > @height
+                                return 0
+                            end
+                        end
+                    else
+                        if @mark != 0
+                            return 0
+                        end
+                    end
+                    ++i
+                end
+                ++level
+            end
+            ++context
+        end
+        return 1
+    }
 }
