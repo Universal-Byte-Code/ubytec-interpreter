@@ -108,6 +108,38 @@ internal sealed class PersistentJournalDirectory
         return peak;
     }
 
+    // Enumerate complete leaves only, in ordinal order. Traversal keeps
+    // at most one path of the authenticated forest (64 levels), not a
+    // collection proportional to the historical number of segments.
+    // The visitor is observational: it must not delete or mutate storage.
+    internal void VisitCompleteRanges(JournalStorageReference rootPin, ulong through,
+        Action<JournalRangeReference> visit)
+    {
+        ArgumentNullException.ThrowIfNull(visit);
+        var root = ReadRoot(rootPin);
+        ulong last = root.Peaks.Length == 0 ? 0 : root.Peaks[^1].Last;
+        if (through > last)
+            throw new ArgumentOutOfRangeException(nameof(through));
+        foreach (var peak in root.Peaks)
+        {
+            if (peak.First > through) break;
+            Walk(peak);
+        }
+
+        void Walk(JournalRangeReference range)
+        {
+            if (range.First > through) return;
+            if (range.Level == 0)
+            {
+                if (range.Last <= through) visit(range);
+                return;
+            }
+            var (left, right) = ReadNode(range);
+            Walk(left);
+            Walk(right);
+        }
+    }
+
     private JournalStorageBlock ReadVerified(JournalStorageReference reference)
     {
         var block = store.Read(reference);
