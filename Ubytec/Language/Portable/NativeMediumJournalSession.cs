@@ -1239,4 +1239,34 @@ internal sealed unsafe class NativeMediumJournalSession
             AcknowledgePublic, AcknowledgeSecret, ordinal);
     }
 
+
+    // Independent full-prefix replay is still mandatory. Bind the
+    // retained reader before changing native mode, and keep the supplied
+    // checkpoint/evidence stores alive for the publication driver's life.
+    internal MediumJournalPublicationDriver Resume(PublicMediumJournalBridge bridge,
+        MediumCheckpointStore checkpoint, JournalHeadCheckpoint checkpointPin)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        var frontier = bridge.CleanCheckpoint;
+        var dependency = checkpoint.BindRetainedClockReader(checkpointPin, bridge.JournalId,
+            frontier, null, bridge.TryReadDependency);
+        ulong ordinal = Promote(frontier, NativeMediumJournalMode.PublicReplay);
+        return new(bridge, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
+            AcknowledgePublic, ordinal, dependency);
+    }
+
+    internal MediumJournalPublicationDriver Resume(MixedMediumJournalBridge bridge, ConfidentialJournalRoute route,
+        MediumCheckpointStore checkpoint, JournalHeadCheckpoint checkpointPin)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        ArgumentNullException.ThrowIfNull(route);
+        if (route.Memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
+            throw new InvalidOperationException("Confidential recovery requires protected memory.");
+        var frontier = bridge.CleanCheckpoint;
+        var dependency = checkpoint.BindRetainedClockReader(checkpointPin, bridge.JournalId,
+            frontier, route, bridge.TryReadDependency);
+        ulong ordinal = Promote(frontier, NativeMediumJournalMode.ConfidentialReplay);
+        return new(bridge, route, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
+            AcknowledgePublic, AcknowledgeSecret, ordinal, dependency);
+    }
 }

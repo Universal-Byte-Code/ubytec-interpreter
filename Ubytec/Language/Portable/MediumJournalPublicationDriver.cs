@@ -31,21 +31,24 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
     internal MediumJournalPublicationDriver(PublicMediumJournalBridge bridge,
         Func<MediumReplayState> state, Func<ulong> advance, Func<ulong> route,
         MediumJournalReplayDriver.ReadEdges edges, MediumJournalReplayDriver.ResolveEdges resolve,
-        ReadWindow read, PublicMediumJournalReplay.CompareWindow acknowledge, ulong recoveredOrdinal = 0)
-        : this(bridge, null, null, state, advance, route, edges, resolve, read, acknowledge, acknowledge, recoveredOrdinal) { }
+        ReadWindow read, PublicMediumJournalReplay.CompareWindow acknowledge, ulong recoveredOrdinal = 0,
+        MediumJournalReplayDriver.ReadDependency? retainedDependency = null)
+        : this(bridge, null, null, state, advance, route, edges, resolve, read, acknowledge, acknowledge, recoveredOrdinal, retainedDependency) { }
 
     internal MediumJournalPublicationDriver(MixedMediumJournalBridge bridge, ConfidentialJournalRoute secret,
         Func<MediumReplayState> state, Func<ulong> advance, Func<ulong> route,
         MediumJournalReplayDriver.ReadEdges edges, MediumJournalReplayDriver.ResolveEdges resolve,
         ReadWindow read, PublicMediumJournalReplay.CompareWindow acknowledgePublic,
-        PublicMediumJournalReplay.CompareWindow acknowledgeSecret, ulong recoveredOrdinal = 0)
-        : this(null, bridge, secret, state, advance, route, edges, resolve, read, acknowledgePublic, acknowledgeSecret, recoveredOrdinal) { }
+        PublicMediumJournalReplay.CompareWindow acknowledgeSecret, ulong recoveredOrdinal = 0,
+        MediumJournalReplayDriver.ReadDependency? retainedDependency = null)
+        : this(null, bridge, secret, state, advance, route, edges, resolve, read, acknowledgePublic, acknowledgeSecret, recoveredOrdinal, retainedDependency) { }
 
     private MediumJournalPublicationDriver(PublicMediumJournalBridge? clear, MixedMediumJournalBridge? mixed,
         ConfidentialJournalRoute? secret, Func<MediumReplayState> state, Func<ulong> advance, Func<ulong> route,
         MediumJournalReplayDriver.ReadEdges edges, MediumJournalReplayDriver.ResolveEdges resolve,
         ReadWindow read, PublicMediumJournalReplay.CompareWindow acknowledgePublic,
-        PublicMediumJournalReplay.CompareWindow acknowledgeSecret, ulong recoveredOrdinal)
+        PublicMediumJournalReplay.CompareWindow acknowledgeSecret, ulong recoveredOrdinal,
+        MediumJournalReplayDriver.ReadDependency? retainedDependency)
     {
         if ((clear is null) == (mixed is null) || (mixed is null) != (secret is null))
             throw new ArgumentException("Exactly one admitted publication mode is required.");
@@ -60,7 +63,11 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
         this.read = read ?? throw new ArgumentNullException(nameof(read));
         this.acknowledgePublic = acknowledgePublic ?? throw new ArgumentNullException(nameof(acknowledgePublic));
         this.acknowledgeSecret = acknowledgeSecret ?? throw new ArgumentNullException(nameof(acknowledgeSecret));
-        dependency = clear is not null ? clear.TryReadDependency : mixed!.TryReadDependency;
+        if (retainedDependency is not null && recoveredOrdinal == 0)
+            throw new InvalidOperationException("Retained dependencies require a recovered prefix.");
+        MediumJournalReplayDriver.ReadDependency publishedDependency =
+            clear is not null ? clear.TryReadDependency : mixed!.TryReadDependency;
+        dependency = retainedDependency ?? publishedDependency;
         if ((clear?.CleanCheckpoint ?? mixed!.CleanCheckpoint).LastOrdinal != recoveredOrdinal)
             throw new InvalidOperationException("Publication frontier differs from the admitted continuation.");
         var initial = state();

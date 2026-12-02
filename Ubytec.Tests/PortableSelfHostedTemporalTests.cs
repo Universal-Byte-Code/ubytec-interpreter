@@ -5752,7 +5752,14 @@ public sealed class PortableSelfHostedTemporalTests
                         Assert.Equal(3UL, prefix.Matched);
                         Assert.Null(secondHeads.ReadNext(interrupted));
                         Assert.Throws<InvalidOperationException>(() => prefix.Step());
-                        using var resumed = restarted.Resume(secondBridge);
+                        using var retainedCheckpoint = stagedCheckpointPin is null ? null : new MediumCheckpointStore(
+                            Path.Combine(journalPath, "semantic-checkpoint"), blocks, stagedCheckpointId,
+                            secondHeads.JournalId, interrupted, recoveryVectors.Checkpoint, sparseEvidence,
+                            sparsePin, layout, stagedCheckpointKey!, ConfidentialPlaintextMemory.Guarded,
+                            new LinuxJournalDirectoryBarrier());
+                        using var resumed = retainedCheckpoint is null
+                            ? restarted.Resume(secondBridge)
+                            : restarted.Resume(secondBridge, retainedCheckpoint, stagedCheckpointPin!);
                         using (var replayedFrontier = restarted.CaptureCheckpointFrontier(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
                             Assert.True(capturedFrontier.ReadOnlySpan.SequenceEqual(replayedFrontier.ReadOnlySpan));
