@@ -100,8 +100,11 @@ internal static class MediumJournalCheckpointMaintenance
         archive.RequireRetainedPrefix(previous, previousPin);
         _ = session.DescribeCheckpointLayout(source, frontier, memory);
         archive.Extend(frontier.LastOrdinal, recordsPerChunk, byteBudget, native, nativeAccess, stagingDirectory);
-        return Capture(session, source, frontier, archive, catalog, retirement, expected, retention,
+        var publication = Capture(session, source, frontier, archive, catalog, retirement, expected, retention,
             memory, previous, previousPin);
+        // A tail threshold may fall inside a segment. A registered
+        // checkpoint without a new intent is not an active retirement anchor.
+        return Same(publication.RetirementHead, expected) ? null : publication;
     }
 
     internal static MediumCheckpointPublication? CaptureIfDue(
@@ -123,8 +126,9 @@ internal static class MediumJournalCheckpointMaintenance
         archive.RequireRetainedPrefix(previous, previousPin);
         _ = session.DescribeCheckpointLayout(source, frontier, memory);
         archive.Extend(frontier.LastOrdinal, sender);
-        return Capture(session, source, frontier, archive, catalog, retirement, expected, retention,
+        var publication = Capture(session, source, frontier, archive, catalog, retirement, expected, retention,
             memory, authority, sender, authorizeState, previous, previousPin);
+        return Same(publication.RetirementHead, expected) ? null : publication;
     }
 
     internal static MediumCheckpointPublication Capture(

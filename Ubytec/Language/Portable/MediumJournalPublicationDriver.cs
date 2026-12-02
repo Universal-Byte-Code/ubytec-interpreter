@@ -23,6 +23,13 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
     private readonly MediumJournalReplayDriver.ReadDependency publishedDependency;
     private MediumJournalReplayDriver.ReadDependency dependency;
     private ulong reboundOrdinal;
+    private MediumCheckpointCatalogLease? ownedCheckpoint;
+    private JournalHeadCheckpoint? ownedManifest;
+
+    // Borrowed only for synchronous host maintenance; never dispose or
+    // retain across a rebind or driver disposal.
+    internal (MediumCheckpointStore Checkpoint, JournalHeadCheckpoint Manifest)? ActiveRetainedCheckpoint =>
+        ownedCheckpoint is null ? null : (ownedCheckpoint.Checkpoint, ownedManifest!);
     private readonly ReadWindow read;
     private readonly PublicMediumJournalReplay.CompareWindow acknowledgePublic, acknowledgeSecret;
     private ConfidentialPlaintextBuffer? pending;
@@ -79,51 +86,101 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
         Acknowledged = recoveredOrdinal;
     }
 
-    // Switch the active resolver without restoring or advancing the guest.
-    // The host retains the checkpoint (and its evidence store) until the
-    // next successful rebind or driver disposal. This is not sweep authority:
-    // exclusive provider ownership, durable pins and complete liveness
-    // accounting remain separate obligations.
+    // The legacy overload borrows a host-owned checkpoint. A successful
+    // change releases any former catalog-owned lease; failure changes
+    // neither the resolver nor its ownership.
     internal void RebindRetainedDependencies(FileJournalHeadStore source,
         MediumJournalRetirementLog retirement, JournalHeadCheckpoint intent,
         MediumCheckpointStore checkpoint)
     {
-        ArgumentNullException.ThrowIfNull(source);
-        ArgumentNullException.ThrowIfNull(retirement);
         ArgumentNullException.ThrowIfNull(checkpoint);
-        if (terminal || busy || pending is not null)
-            throw new InvalidOperationException("Publication is not at an idle boundary.");
-        busy = true;
+        BeginRebind();
         try
         {
-            var current = state();
-            var frontier = clear?.CleanCheckpoint ?? mixed!.CleanCheckpoint;
-            Guid journal = clear?.JournalId ?? mixed!.JournalId;
-            if (current.Status != 1 || current.Count != 0 ||
-                current.LastOrdinal != Acknowledged || frontier.LastOrdinal != Acknowledged ||
-                Acknowledged <= reboundOrdinal || source.JournalId != journal ||
-                retirement.SourceJournal != journal)
-                throw new InvalidOperationException("Dependency rebind requires the exact acknowledged frontier.");
+            if (ReferenceEquals(ownedCheckpoint?.Checkpoint, checkpoint))
+                throw new InvalidOperationException("Cannot borrow the driver's own checkpoint.");
+            RebindCore(source, retirement, intent, checkpoint);
+            ReplaceOwned(null, null);
+        }
+        finally { busy = false; }
+    }
+
+    // Catalog resolution and validation occur under the same exclusive
+    // driver guard as the swap. The caller supplies independent admission
+    // and current authority, not a layout reconstructed from the record.
+    internal void RebindRetainedDependencies(FileJournalHeadStore source,
+        MediumJournalRetirementLog retirement, JournalHeadCheckpoint intent,
+        MediumCheckpointCatalog catalog, MediumCheckpointLayout layout,
+        ConfidentialPlaintextMemory memory, ConfidentialMediumReplayAuthority? authority = null,
+        Func<Guid, JournalHeadCheckpoint, bool>? authorizeState = null)
+    {
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(retirement);
+        BeginRebind();
+        MediumCheckpointCatalogLease? candidate = null;
+        try
+        {
             if (!Same(intent, retirement.RecoverLatest(intent)))
                 throw new InvalidOperationException("Dependency rebind retirement head is stale.");
             var record = retirement.Read(intent)
                 ?? throw new InvalidOperationException("Dependency rebind requires a published retirement intent.");
-            if (!Same(record.Source, frontier))
-                throw new InvalidDataException("Dependency rebind checkpoint is not the current publication frontier.");
-            checkpoint.RequireRetirementAnchor(journal, frontier, record.CheckpointId, record.Manifest);
-            _ = checkpoint.RequireReplayAncestor(record.Manifest, source, frontier);
-            // Compose with the original published reader, never with the
-            // previous checkpoint delegate. The new retained prefix is
-            // authoritative even if older journal payloads still exist.
-            var replacement = checkpoint.BindRetainedClockReader(record.Manifest, journal,
-                frontier, secret, publishedDependency);
-            if (state() != current || !Same(frontier, clear?.CleanCheckpoint ?? mixed!.CleanCheckpoint) ||
-                !Same(intent, retirement.RecoverLatest(intent)) || source.ReadNext(frontier) is not null)
-                throw new InvalidOperationException("Publication or retirement frontier advanced during rebind.");
-            dependency = replacement;
-            reboundOrdinal = Acknowledged;
+            candidate = catalog.Resolve(record, layout, memory, authority, authorizeState);
+            RebindCore(source, retirement, intent, candidate.Checkpoint);
+            var accepted = candidate;
+            candidate = null;
+            ReplaceOwned(accepted, record.Manifest);
         }
-        finally { busy = false; }
+        finally
+        {
+            try { candidate?.Dispose(); }
+            finally { busy = false; }
+        }
+    }
+
+    private void BeginRebind()
+    {
+        if (terminal || busy || pending is not null)
+            throw new InvalidOperationException("Publication is not at an idle boundary.");
+        busy = true;
+    }
+
+    private void ReplaceOwned(MediumCheckpointCatalogLease? next, JournalHeadCheckpoint? manifest)
+    {
+        var old = ownedCheckpoint;
+        ownedCheckpoint = next;
+        ownedManifest = manifest;
+        old?.Dispose();
+    }
+
+    private void RebindCore(FileJournalHeadStore source, MediumJournalRetirementLog retirement,
+        JournalHeadCheckpoint intent, MediumCheckpointStore checkpoint)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(retirement);
+        var current = state();
+        var frontier = clear?.CleanCheckpoint ?? mixed!.CleanCheckpoint;
+        Guid journal = clear?.JournalId ?? mixed!.JournalId;
+        if (current.Status != 1 || current.Count != 0 ||
+            current.LastOrdinal != Acknowledged || frontier.LastOrdinal != Acknowledged ||
+            Acknowledged <= reboundOrdinal || source.JournalId != journal ||
+            retirement.SourceJournal != journal)
+            throw new InvalidOperationException("Dependency rebind requires the exact acknowledged frontier.");
+        if (!Same(intent, retirement.RecoverLatest(intent)))
+            throw new InvalidOperationException("Dependency rebind retirement head is stale.");
+        var record = retirement.Read(intent)
+            ?? throw new InvalidOperationException("Dependency rebind requires a published retirement intent.");
+        if (!Same(record.Source, frontier))
+            throw new InvalidDataException("Dependency rebind checkpoint is not the current publication frontier.");
+        checkpoint.RequireRetirementAnchor(journal, frontier, record.CheckpointId, record.Manifest);
+        _ = checkpoint.RequireReplayAncestor(record.Manifest, source, frontier);
+        // Never chain resolvers or fall back to retired prefix payloads.
+        var replacement = checkpoint.BindRetainedClockReader(record.Manifest, journal,
+            frontier, secret, publishedDependency);
+        if (state() != current || !Same(frontier, clear?.CleanCheckpoint ?? mixed!.CleanCheckpoint) ||
+            !Same(intent, retirement.RecoverLatest(intent)) || source.ReadNext(frontier) is not null)
+            throw new InvalidOperationException("Publication or retirement frontier advanced during rebind.");
+        dependency = replacement;
+        reboundOrdinal = Acknowledged;
     }
 
     private static bool Same(JournalHeadCheckpoint a, JournalHeadCheckpoint b) =>
@@ -228,6 +285,9 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
     {
         if (busy) throw new InvalidOperationException("Cannot dispose an active publication step.");
         terminal = true;
-        var retired = pending; pending = null; retired?.Dispose();
+        var retired = pending; pending = null;
+        dependency = publishedDependency;
+        try { retired?.Dispose(); }
+        finally { ReplaceOwned(null, null); }
     }
 }

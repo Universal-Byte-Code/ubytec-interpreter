@@ -5531,6 +5531,11 @@ public sealed class PortableSelfHostedTemporalTests
                                 using var maintenanceLease = catalog.Resolve(maintenanceLog.Read(maintenance.RetirementHead)!,
                                     layout, ConfidentialPlaintextMemory.Guarded);
                                 Assert.Equal(interrupted.LastOrdinal, maintenanceLease.Checkpoint.SourceOrdinal);
+                                publication.RebindRetainedDependencies(secondHeads, maintenanceLog,
+                                    maintenance.RetirementHead, catalog, layout, ConfidentialPlaintextMemory.Guarded);
+                                var ownedPublic = publication.ActiveRetainedCheckpoint!.Value;
+                                Assert.NotSame(maintenanceLease.Checkpoint, ownedPublic.Checkpoint);
+                                Assert.Equal(maintenance.Manifest, ownedPublic.Manifest);
                                 Assert.False(MediumJournalCheckpointMaintenance.IsDue(rootRecovery, maintenanceLog,
                                     maintenance.RetirementHead, cadence, MediumJournalRetention.RecoveryOnly));
                             }
@@ -6503,6 +6508,11 @@ public sealed class PortableSelfHostedTemporalTests
                             protectedRestart = Session(NativeMediumJournalMode.Confidential);
                             using var protectedResume = protectedRestart.RestoreFromCheckpoint(protectedBridge, protectedRoute,
                                 protectedCheckpoint, protectedPin);
+                            protectedResume.RebindRetainedDependencies(protectedHeads, protectedMaintenanceLog,
+                                protectedMaintenance.RetirementHead, protectedCatalog, protectedLayout,
+                                protectedMemory, protectedAccess, (_, _) => allowState);
+                            var oldOwned = protectedResume.ActiveRetainedCheckpoint!.Value;
+                            Assert.Equal(protectedMaintenance.Manifest, oldOwned.Manifest);
                             for (int step = 0; step < 256 && protectedResume.Acknowledged < 4; ++step)
                                 Assert.Equal(MediumPublicationProgress.Advanced, protectedResume.Step());
                             Assert.Equal(4UL, protectedResume.Acknowledged);
@@ -6566,12 +6576,37 @@ public sealed class PortableSelfHostedTemporalTests
                                 ++comparedProtectedSections;
                             });
                             Assert.Equal(protectedNextLayout.Count, comparedProtectedSections);
+                            var nextMaintenanceVectors = new ConfidentialMediumVectorArchive(protectedHeads,
+                                protectedNext, protectedMaintenanceVectorHeads, protectedMaintenanceVectors.Checkpoint,
+                                protectedAccess, CallEntry, 2, recordsPerSegment: 4);
+                            nextMaintenanceVectors.UseRetainedPrefix(oldOwned.Checkpoint, oldOwned.Manifest);
+                            var nextMaintenance = MediumJournalCheckpointMaintenance.CaptureIfDue(protectedRestart,
+                                protectedHeads, protectedNext, nextMaintenanceVectors, protectedCatalog, protectedMaintenanceLog,
+                                protectedMaintenance.RetirementHead, new MediumJournalCheckpointCadence(1),
+                                MediumJournalRetention.RecoveryOnly, protectedMemory, protectedAccess, protectedSender,
+                                (_, _) => allowState, oldOwned.Checkpoint, oldOwned.Manifest)!.Value;
+                            allowState = false;
+                            Assert.Throws<UnauthorizedAccessException>(() => protectedResume.RebindRetainedDependencies(
+                                protectedHeads, protectedMaintenanceLog, nextMaintenance.RetirementHead, protectedCatalog,
+                                protectedNextLayout, protectedMemory, protectedAccess, (_, _) => allowState));
+                            Assert.Same(oldOwned.Checkpoint, protectedResume.ActiveRetainedCheckpoint!.Value.Checkpoint);
+                            allowState = true;
+                            Assert.Equal(oldOwned.Manifest, oldOwned.Checkpoint.OpenComplete(oldOwned.Manifest));
+                            protectedResume.RebindRetainedDependencies(protectedHeads, protectedMaintenanceLog,
+                                nextMaintenance.RetirementHead, protectedCatalog, protectedNextLayout,
+                                protectedMemory, protectedAccess, (_, _) => allowState);
+                            var newOwned = protectedResume.ActiveRetainedCheckpoint!.Value;
+                            Assert.Equal(nextMaintenance.Manifest, newOwned.Manifest);
+                            Assert.NotSame(oldOwned.Checkpoint, newOwned.Checkpoint);
+                            Assert.Throws<ObjectDisposedException>(() => oldOwned.Checkpoint.OpenComplete(oldOwned.Manifest));
                             recorded = MediumPublicationProgress.Advanced;
                             for (int step = 0; step < 256 && recorded == MediumPublicationProgress.Advanced; ++step)
                                 recorded = protectedResume.Step();
                             Assert.Equal(MediumPublicationProgress.Complete, recorded);
                             Assert.Equal((ulong)count, protectedResume.Acknowledged);
                             protectedResume.Dispose();
+                            Assert.Null(protectedResume.ActiveRetainedCheckpoint);
+                            Assert.Throws<ObjectDisposedException>(() => newOwned.Checkpoint.OpenComplete(newOwned.Manifest));
                             var protectedTarget = protectedWriter.Published;
                             var secretRange = protectedHeads.FindRange(protectedPrefix, 3)!;
                             var secretDescriptor = ConfidentialJournalRange.Decode(protectedHeads.ReadBlock(secretRange.Block),
