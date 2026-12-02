@@ -14,7 +14,7 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
     private const int MarkBatchSize = 4096;
     private readonly ulong[]? batchPages;
     private readonly JournalStorageReference[]? batchReferences;
-    private int batchCount;
+    private int batchCount, inventoryDepth;
     private readonly JournalRetirementCandidateFilter? candidates;
     private readonly Coverage?[] coverage = new Coverage?[4096];
     private readonly record struct TraversalKey(FileJournalHeadStore Heads, bool Medium,
@@ -65,9 +65,9 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (sealedIndex || failed) throw new InvalidOperationException("Live reference index is closed or failed.");
-        ArgumentNullException.ThrowIfNull(reference);
         try
         {
+            ArgumentNullException.ThrowIfNull(reference);
             if (batchReferences is null)
             {
                 MarkCandidate(reference);
@@ -112,14 +112,15 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
     internal void MarkHead(FileJournalHeadStore heads, JournalHeadCheckpoint pin, ulong after,
         Action<JournalRangeReference, Action<JournalStorageReference>> markAuxiliary)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
-        if (sealedIndex) throw new InvalidOperationException("Live reference index is sealed.");
-        ArgumentNullException.ThrowIfNull(heads);
-        ArgumentNullException.ThrowIfNull(markAuxiliary);
-        heads.VisitLiveReferences(pin, after, Mark, range =>
+        Inventory(() =>
         {
-            Mark(range.Block);
-            markAuxiliary(range, Mark);
+            ArgumentNullException.ThrowIfNull(heads);
+            ArgumentNullException.ThrowIfNull(markAuxiliary);
+            heads.VisitLiveReferences(pin, after, Mark, range =>
+            {
+                Mark(range.Block);
+                markAuxiliary(range, Mark);
+            });
         });
     }
 
@@ -127,24 +128,28 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
     // Generic host callbacks must always be visited.
     internal void MarkMediumHead(FileJournalHeadStore heads, JournalHeadCheckpoint pin, ulong after)
     {
-        ArgumentNullException.ThrowIfNull(heads);
-        if (heads.RowWidth != PublicMediumJournalBridge.Width)
-            throw new InvalidDataException("Expected medium journal inventory.");
-        MarkTypedHead(heads, pin, after, true);
+        Inventory(() =>
+        {
+            ArgumentNullException.ThrowIfNull(heads);
+            if (heads.RowWidth != PublicMediumJournalBridge.Width)
+                throw new InvalidDataException("Expected medium journal inventory.");
+            MarkTypedHead(heads, pin, after, true);
+        });
     }
 
     internal void MarkSelfContainedHead(FileJournalHeadStore heads, JournalHeadCheckpoint pin)
     {
-        ArgumentNullException.ThrowIfNull(heads);
-        if (heads.RowWidth == PublicMediumJournalBridge.Width)
-            throw new InvalidDataException("Medium journal requires format-aware inventory.");
-        MarkTypedHead(heads, pin, 0, false);
+        Inventory(() =>
+        {
+            ArgumentNullException.ThrowIfNull(heads);
+            if (heads.RowWidth == PublicMediumJournalBridge.Width)
+                throw new InvalidDataException("Medium journal requires format-aware inventory.");
+            MarkTypedHead(heads, pin, 0, false);
+        });
     }
 
     private void MarkTypedHead(FileJournalHeadStore heads, JournalHeadCheckpoint pin, ulong after, bool medium)
     {
-        ObjectDisposedException.ThrowIf(disposed, this);
-        if (sealedIndex) throw new InvalidOperationException("Live reference index is sealed.");
         // Bounded direct-mapped memo. A collision or eviction can
         // only trigger another traversal, never establish coverage.
         TraversalKey Key(JournalRangeReference range) => new(heads, medium,
@@ -190,10 +195,28 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
         heads.VisitLiveReferences(pin, after, Mark, Leaf, Retired, AlreadyComplete, Complete);
     }
 
+    // Bracket an entire root enumeration, including trusted host callbacks.
+    // Nested typed inventories are allowed; publishing partial coverage is not.
+    internal void Inventory(Action enumerate)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (sealedIndex || failed)
+            throw new InvalidOperationException("Live reference inventory is closed or failed.");
+        try
+        {
+            ArgumentNullException.ThrowIfNull(enumerate);
+            inventoryDepth = checked(inventoryDepth + 1);
+            try { enumerate(); }
+            finally { --inventoryDepth; }
+        }
+        catch { failed = true; throw; }
+    }
+
     internal void Seal()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        if (failed) throw new InvalidOperationException("Live reference inventory failed.");
+        if (failed || inventoryDepth != 0)
+            throw new InvalidOperationException("Live reference inventory is active or failed.");
         try
         {
             FlushMarks();
@@ -207,7 +230,7 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
     internal bool Contains(JournalStorageReference reference)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        if (!sealedIndex) throw new InvalidOperationException("Live reference inventory is incomplete.");
+        if (!sealedIndex || failed) throw new InvalidOperationException("Live reference inventory is incomplete.");
         string path = Marker(reference);
         // File.Exists suppresses access and I/O errors; do not treat these
         // as proof of absence. Only a genuinely absent marker is negative.

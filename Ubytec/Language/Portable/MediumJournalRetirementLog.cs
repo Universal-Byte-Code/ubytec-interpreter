@@ -374,19 +374,22 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         // candidate-sized, paged filter avoids unrelated marker writes.
         using var filter = MediumJournalRetirementQueue.FilterStage(staged, scratchDirectory, filterOptions);
         using var live = new JournalLiveReferenceIndex(scratchDirectory, filter);
-        sourceHeads.Custody?.MarkRegisteredRoots(live);
-        markAllOtherLive(live);
-        checkpoint.MarkRetirementAnchorLive(record.Manifest, live);
-        // Preserve the historical source roots used for retry, including
-        // intermediate roots needed by authenticated successor traversal.
-        // No retired payload is marked merely because its identity is
-        // present in an old root.
-        VisitHistory(intent, sourceHeads, (_, _) => { }, markSourceRoot: live.Mark);
-        // One typed pass preserves routing metadata, prefix descriptors
-        // and live suffix payloads. Overlapping registered roots reuse
-        // completed coverage within this scratch inventory.
-        live.MarkMediumHead(sourceHeads, record.Source, record.Through);
-        live.MarkSelfContainedHead(heads, intent);
+        live.Inventory(() =>
+        {
+            sourceHeads.Custody?.MarkRegisteredRoots(live);
+            markAllOtherLive(live);
+            checkpoint.MarkRetirementAnchorLive(record.Manifest, live);
+            // Preserve the historical source roots used for retry, including
+            // intermediate roots needed by authenticated successor traversal.
+            // No retired payload is marked merely because its identity is
+            // present in an old root.
+            VisitHistory(intent, sourceHeads, (_, _) => { }, markSourceRoot: live.Mark);
+            // One typed pass preserves routing metadata, prefix descriptors
+            // and live suffix payloads. Overlapping registered roots reuse
+            // completed coverage within this scratch inventory.
+            live.MarkMediumHead(sourceHeads, record.Source, record.Through);
+            live.MarkSelfContainedHead(heads, intent);
+        });
         live.Seal();
         // Rechecking clean heads is not a concurrency lock; exclusive
         // provider custody is a mandatory host precondition.
