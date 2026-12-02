@@ -90,6 +90,10 @@ internal sealed class MediumCheckpointEvidenceStore : IDisposable
     internal ulong PublicSlots => slots;
     internal Guid JournalId => heads.JournalId;
 
+    // Evidence pages are self-contained leaves, not source descriptors.
+    internal void MarkLiveReferences(JournalHeadCheckpoint pin, JournalLiveReferenceIndex live) =>
+        live.MarkHead(heads, pin, 0, (_, _) => { });
+
     private static bool SamePin(JournalHeadCheckpoint a, JournalHeadCheckpoint b) =>
         a.Generation == b.Generation && a.LastOrdinal == b.LastOrdinal && a.Digest == b.Digest &&
         a.Root.Kind == b.Root.Kind && a.Root.Length == b.Root.Length && a.Root.Digest == b.Root.Digest;
