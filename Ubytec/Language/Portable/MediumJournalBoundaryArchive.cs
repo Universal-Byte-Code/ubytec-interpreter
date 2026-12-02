@@ -198,8 +198,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         var record = bytes.Slice(checked(HeaderBytes + (int)index * PinBytes), PinBytes);
         int length = BinaryPrimitives.ReadInt32LittleEndian(record);
         int slot = BinaryPrimitives.ReadInt32LittleEndian(record[4..]);
-        return new RootRead(new RootRecipe(new PortableCausalBoundary.PublicPagePin(new JournalStorageReference(
-            JournalStorageKind.Public, length, Convert.ToHexString(record[8..])), slot), null));
+        return new RootRecipe(new PortableCausalBoundary.PublicPagePin(new JournalStorageReference(
+            JournalStorageKind.Public, length, Convert.ToHexString(record[8..])), slot), null);
     }
 
     internal PortableCausalBoundary Read(ulong ordinal)
