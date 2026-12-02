@@ -56,6 +56,35 @@ public sealed class PortableCausalBoundaryJournalIntegrationTests
             }
             Assert.False(archive.TryRead(count + 1, out _));
             Assert.Equal(0, blocks.ResidentCount);
+
+            string pagedPath = Path.Combine(directory, "paged");
+            Guid archiveId = Guid.NewGuid();
+            JournalHeadCheckpoint pagedMinimum;
+            using (var paged = MediumJournalBoundaryArchive.Open(pagedPath, JournalStorageAccess.Buffered,
+                source, sourcePin, archiveId, genesis.Digest, new byte[32]))
+            {
+                pagedMinimum = paged.Checkpoint;
+                Assert.Equal(48UL, paged.Extend(48, recordsPerChunk, 4096).LastOrdinal);
+            }
+            using (var paged = MediumJournalBoundaryArchive.Open(pagedPath, JournalStorageAccess.Buffered,
+                source, sourcePin, archiveId, genesis.Digest, new byte[32], pagedMinimum))
+            {
+                Assert.Equal(48UL, paged.Checkpoint.LastOrdinal);
+                Assert.Equal(count, paged.Extend(count, recordsPerChunk, 4096).LastOrdinal);
+            }
+            using (var paged = MediumJournalBoundaryArchive.Open(pagedPath, JournalStorageAccess.Buffered,
+                source, sourcePin, archiveId, genesis.Digest, new byte[32], pagedMinimum))
+            {
+                Assert.Equal(count, paged.Checkpoint.LastOrdinal);
+                for (ulong ordinal = 1; ordinal <= count; ordinal++)
+                {
+                    var oracle = expected[(int)ordinal - 1];
+                    Assert.Equal(oracle.Encode(), paged.Read(ordinal).ToVector().Encode());
+                    Assert.Equal(oracle.Counter(1), paged.ReadCounter(ordinal, 1));
+                    Assert.Equal(oracle.Counter(64), paged.ReadCounter(ordinal, 64));
+                    Assert.Equal(0UL, paged.ReadCounter(ordinal, ulong.MaxValue));
+                }
+            }
         }
         finally { Directory.Delete(directory, recursive: true); }
     }
