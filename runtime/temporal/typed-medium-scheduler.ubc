@@ -931,9 +931,9 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // private output. No restore, serialization or retention proof here.
     // Cells: ordinal, round, live, cursor, fuel, state extent, queue extent,
     // queue capacity, effect extent, context count, confidentiality policy.
-    func TemporalTypedMediumCheckpointFrontier(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    func TemporalTypedMediumCheckpointBoundary(t_uint64 control,t_uint64 extent,t_uint64 ordinal) -> t_uint64
     {
-        if @control == 0 || @extent != 20 || @outputExtent != 11 || !TemporalTypedJournalDisjoint(@control, 20, @output, 11)
+        if @control == 0 || @extent != 20
             return 0
         end
         if TemporalCellGet(@control, 0) != 1 || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 17) != 0 || TemporalCellGet(@control, 18) != 0 || TemporalCellGet(@control, 19) > 1 || @ordinal == 0 || TemporalCellGet(@control, 1) != @ordinal
@@ -953,9 +953,27 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if TemporalCellGet(@control, 5) == 0 || TemporalCellGet(@control, 6) == 0 || TemporalCellGet(@control, 7) == 0 || TemporalCellGet(@control, 8) == 0 || TemporalCellGet(@control, 14) == 0
             return 0
         end
-        if !TemporalTypedJournalDisjoint(@output, 11, TemporalCellGet(@control, 6), TemporalCellGet(@control, 10)) || !TemporalTypedJournalDisjoint(@output, 11, TemporalCellGet(@control, 7), TemporalCellGet(@control, 11)) || !TemporalTypedJournalDisjoint(@output, 11, TemporalCellGet(@control, 8), TemporalCellGet(@control, 13))
+        return 1
+    }
+
+    func TemporalTypedMediumCheckpointOutput(t_uint64 control,t_uint64 output,t_uint64 cells) -> t_uint64
+    {
+        if !TemporalTypedJournalDisjoint(@control, 20, @output, @cells) || !TemporalTypedJournalDisjoint(@output, @cells, TemporalCellGet(@control, 6), TemporalCellGet(@control, 10)) || !TemporalTypedJournalDisjoint(@output, @cells, TemporalCellGet(@control, 7), TemporalCellGet(@control, 11)) || !TemporalTypedJournalDisjoint(@output, @cells, TemporalCellGet(@control, 8), TemporalCellGet(@control, 13))
             return 0
         end
+        return 1
+    }
+
+    func TemporalTypedMediumCheckpointFrontier(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if @outputExtent != 11 || !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal) || !TemporalTypedMediumCheckpointOutput(@control, @output, @outputExtent)
+            return 0
+        end
+        t_uint64 contexts = TemporalCellGet(@control, 15)
+        t_uint64 round = TemporalCellGet(@control, 2)
+        t_uint64 live = TemporalCellGet(@control, 3)
+        t_uint64 cursor = TemporalCellGet(@control, 4)
+        t_uint64 fuel = TemporalCellGet(@control, 9)
         call TemporalCellSet(@output, 0, @ordinal)
         call TemporalCellSet(@output, 1, @round)
         call TemporalCellSet(@output, 2, @live)
@@ -968,6 +986,66 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         call TemporalCellSet(@output, 9, @contexts)
         call TemporalCellSet(@output, 10, TemporalCellGet(@control, 19))
+        return 1
+    }
+
+    // Exact context rows ordered by admitted context ordinal. All eleven
+    // cells are logical values; result type keys refer to the admitted
+    // type pool, not native pointers. Keep frozen round dispositions even
+    // for contexts already processed in the current round.
+    // Validate the entire source before writing any destination cell.
+    func TemporalTypedMediumCheckpointContexts(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
+            return 0
+        end
+        t_uint64 contexts = TemporalCellGet(@control, 15)
+        t_uint64 states = TemporalCellGet(@control, 6)
+        if @outputExtent != @contexts * 11 || !TemporalTypedMediumCheckpointOutput(@control, @output, @outputExtent)
+            return 0
+        end
+        local
+        {
+            t_uint64 i 0 t_uint64 state 0 t_uint64 phase 0 t_uint64 sequence 0
+            t_uint64 clock 0 t_uint64 last 0 t_uint64 peer 0 t_uint64 waitCommit 0
+            t_uint64 op 0 t_uint64 live 0 t_uint64 remaining 0
+        }
+        remaining = @ordinal
+        while @i < @contexts
+            state = TemporalTypedMediumState(@states, @i)
+            phase = TemporalCellGet(@state, 0)
+            sequence = TemporalCellGet(@state, 2)
+            clock = TemporalCellGet(@state, 3)
+            last = TemporalCellGet(@state, 10)
+            peer = TemporalCellGet(@state, 6)
+            waitCommit = TemporalCellGet(@state, 7)
+            op = TemporalCellGet(@state, 9)
+            if (@phase != 1 && @phase != 2 && @phase != 3 && @phase != 5 && @phase != 6 && @phase != 7) || @sequence == 0 || @sequence > @remaining || @clock < @sequence || @last < @sequence || @last > @ordinal || TemporalCellGet(@state, 1) > TemporalCellGet(@control, 9) || TemporalCellGet(@state, 8) > 3
+                return 0
+            end
+            if @phase == 6
+                if @peer == 0 || @peer > @contexts || @waitCommit != @last || (@op != 514 && @op != 521)
+                    return 0
+                end
+            else
+                if @peer != 0 || @waitCommit != 0 || @op != 0
+                    return 0
+                end
+            end
+            if @phase == 1 || @phase == 6
+                ++live
+            end
+            remaining = @remaining - @sequence
+            ++i
+        end
+        if @remaining != 0 || @live != TemporalCellGet(@control, 3)
+            return 0
+        end
+        i = 0
+        while @i < @outputExtent
+            call TemporalCellSet(@output, @i, TemporalCellGet(@states, @i))
+            ++i
+        end
         return 1
     }
 }

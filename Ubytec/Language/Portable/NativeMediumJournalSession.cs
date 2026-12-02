@@ -76,7 +76,15 @@ internal sealed unsafe class NativeMediumJournalSession
     // pruning receipt. Exclusive trusted session ownership is required.
     // No address or pending effect is copied to the output.
     internal ConfidentialPlaintextBuffer CaptureCheckpointFrontier(FileJournalHeadStore heads,
-        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory)
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory) =>
+        CaptureCheckpointPart(heads, pin, memory, contexts: false);
+
+    internal ConfidentialPlaintextBuffer CaptureCheckpointContexts(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory) =>
+        CaptureCheckpointPart(heads, pin, memory, contexts: true);
+
+    private ConfidentialPlaintextBuffer CaptureCheckpointPart(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, bool contexts)
     {
         ArgumentNullException.ThrowIfNull(heads);
         ArgumentNullException.ThrowIfNull(pin);
@@ -103,13 +111,18 @@ internal sealed unsafe class NativeMediumJournalSession
             if (Cell(5 + i) != schedule[scheduleIndex])
                 throw new InvalidDataException("Checkpoint continuation binding changed.");
         }
-        var result = new ConfidentialPlaintextBuffer(CheckpointFrontierCells * sizeof(ulong), memory);
+        ulong contextCount = Cell(15);
+        if (contextCount is 0 or > 128 || contextCount > schedule[3] / 11)
+            throw new InvalidDataException("Invalid checkpoint context extent.");
+        int cells = contexts ? checked((int)contextCount * 11) : CheckpointFrontierCells;
+        string entry = contexts ? "TemporalTypedMediumCheckpointContexts" : "TemporalTypedMediumCheckpointFrontier";
+        var result = new ConfidentialPlaintextBuffer(cells * sizeof(ulong), memory);
         try
         {
             fixed (byte* destination = result.Span)
-                if (invoke("TemporalTypedMediumCheckpointFrontier",
-                    [Address(control), 20, admitted.LastOrdinal, Address((nint)destination), CheckpointFrontierCells]) != 1)
-                    throw new InvalidDataException("Native checkpoint frontier capture failed.");
+                if (invoke(entry,
+                    [Address(control), 20, admitted.LastOrdinal, Address((nint)destination), (ulong)cells]) != 1)
+                    throw new InvalidDataException("Native checkpoint component capture failed.");
             result.SealReadOnly();
             return result;
         }

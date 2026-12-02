@@ -4842,6 +4842,20 @@ public sealed class PortableSelfHostedTemporalTests
                             Assert.Equal(2UL, cells[9]);
                             Assert.Equal(0UL, cells[10]);
                         }
+                        using (var initialContexts = rootRecovery.CaptureCheckpointContexts(
+                            secondHeads, repaired, ConfidentialPlaintextMemory.Guarded))
+                        {
+                            var cells = MemoryMarshal.Cast<byte, ulong>(initialContexts.ReadOnlySpan);
+                            Assert.Equal(22, cells.Length);
+                            for (int i = 0; i < 2; i++)
+                            {
+                                Assert.Equal(1UL, cells[i * 11]);
+                                Assert.Equal(32UL, cells[i * 11 + 1]);
+                                Assert.Equal(1UL, cells[i * 11 + 2]);
+                                Assert.Equal(1UL, cells[i * 11 + 3]);
+                                Assert.Equal((ulong)i + 1, cells[i * 11 + 10]);
+                            }
+                        }
                         MediumPublicationProgress recorded = MediumPublicationProgress.Advanced;
                         // Simulate process loss after a committed non-root turn.
                         for (int i = 0; i < 256 && publication.Acknowledged < 3; i++)
@@ -4856,6 +4870,18 @@ public sealed class PortableSelfHostedTemporalTests
                         using var capturedFrontier = rootRecovery.CaptureCheckpointFrontier(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
                         Assert.Equal(3UL, MemoryMarshal.Cast<byte, ulong>(capturedFrontier.ReadOnlySpan)[0]);
+                        using var capturedContexts = rootRecovery.CaptureCheckpointContexts(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
+                        // Corrupt a logical sequence temporarily: the native
+                        // preflight must deny it rather than export a snapshot.
+                        long savedSequence = Marshal.ReadInt64(states, 2 * 8);
+                        try
+                        {
+                            Marshal.WriteInt64(states, 2 * 8, 0);
+                            Assert.Throws<InvalidDataException>(() => rootRecovery.CaptureCheckpointContexts(
+                                secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded));
+                        }
+                        finally { Marshal.WriteInt64(states, 2 * 8, savedSequence); }
                         publication.Dispose();
                         PrepareRun();
                         var restarted = Session(NativeMediumJournalMode.PublicReplay);
@@ -4872,6 +4898,9 @@ public sealed class PortableSelfHostedTemporalTests
                         using (var replayedFrontier = restarted.CaptureCheckpointFrontier(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
                             Assert.True(capturedFrontier.ReadOnlySpan.SequenceEqual(replayedFrontier.ReadOnlySpan));
+                        using (var replayedContexts = restarted.CaptureCheckpointContexts(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
+                            Assert.True(capturedContexts.ReadOnlySpan.SequenceEqual(replayedContexts.ReadOnlySpan));
                         Assert.Equal(3UL, resumed.Acknowledged);
                         recorded = MediumPublicationProgress.Advanced;
                         for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)
