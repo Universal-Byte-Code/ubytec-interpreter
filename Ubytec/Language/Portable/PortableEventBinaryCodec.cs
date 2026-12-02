@@ -219,6 +219,85 @@ internal static class PortableEventBinaryCodec
         w.U64(value.Sequence);
     }
 
+    // Protected sequences are closed over explicit runtime schemas.
+    // Unknown secret types fail closed rather than invoking a serializer.
+    internal static byte[] EncodeProtected<T>(T value)
+    {
+        var counter = new Writer(null);
+        WriteProtected(counter, value);
+        byte[] bytes = new byte[counter.Position];
+        try
+        {
+            var writer = new Writer(bytes);
+            WriteProtected(writer, value);
+            if (writer.Position != bytes.Length) throw new InvalidDataException("Protected row extent changed.");
+            return bytes;
+        }
+        catch { CryptographicOperations.ZeroMemory(bytes); throw; }
+    }
+
+    private static void WriteProtected<T>(Writer w, T value)
+    {
+        switch (value)
+        {
+            case string text:
+                w.String(text);
+                break;
+            case PortableJournalEntry row:
+                w.U64(row.Ordinal);
+                w.U64(row.Round);
+                w.U64((ulong)row.Kind);
+                w.U64(row.Value);
+                break;
+            case PortableScalarBoundary row:
+                w.U64(row.Round);
+                w.U64((ulong)row.Kind);
+                WritePortablePublishedEvent(w, row.Event);
+                w.U64(row.Fuel);
+                w.Bool(row.Occurrence.HasValue);
+                if (row.Occurrence is { } occurrence) WritePortableInstructionOccurrence(w, occurrence);
+                WriteOptionalU64(w, row.Result);
+                break;
+            case PortableSnapshotContext row:
+                WriteSnapshotContext(w, row);
+                break;
+            default:
+                throw new NotSupportedException("No binary codec for protected history type.");
+        }
+    }
+
+    internal static T DecodeProtected<T>(byte[] bytes)
+    {
+        var r = new Reader(bytes);
+        object value;
+        if (typeof(T) == typeof(string))
+            value = r.String() ?? throw new InvalidDataException("Null protected string.");
+        else if (typeof(T) == typeof(PortableJournalEntry))
+            value = new PortableJournalEntry(r.U64(), r.U64(), (PortableAdmissionKind)r.U64(), r.U64());
+        else if (typeof(T) == typeof(PortableScalarBoundary))
+            value = new PortableScalarBoundary(r.U64(), (PortableScalarBoundaryKind)r.U64(),
+                ReadPortablePublishedEvent(r), r.U64(),
+                r.Bool() ? ReadPortableInstructionOccurrence(r) : (PortableInstructionOccurrence?)null,
+                r.Bool() ? r.U64() : (ulong?)null);
+        else if (typeof(T) == typeof(PortableSnapshotContext))
+            value = new PortableSnapshotContext(r.U64(),
+                r.String() ?? throw new InvalidDataException("Null context status."), r.Bool(), r.Bool(),
+                r.Bool() ? r.U64() : (ulong?)null, (PortableEventVisibility)r.U64());
+        else throw new NotSupportedException("No binary codec for protected history type.");
+        if (r.Remaining != 0) throw new InvalidDataException("Trailing protected row bytes.");
+        return (T)value;
+    }
+
+    internal static void WriteSnapshotContext(Writer w, PortableSnapshotContext row)
+    {
+        w.U64(row.Ordinal);
+        w.String(row.Status);
+        w.Bool(row.Clock);
+        w.Bool(row.Timer);
+        WriteOptionalU64(w, row.Deadline);
+        w.U64((ulong)row.Visibility);
+    }
+
     private static void WritePortableRuntimeContextId(Writer w, PortableRuntimeContextId v)
     {
         w.Guid(v.Session);

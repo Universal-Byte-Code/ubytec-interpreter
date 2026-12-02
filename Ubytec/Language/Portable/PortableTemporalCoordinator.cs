@@ -802,21 +802,17 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         RequireBoundary();
         PortableSnapshotTrace? trace = null;
         PortableProtectedSequence<PortableJournalEntry>? journal = null, pending = null;
-        PortableProtectedSequence<string>? contexts = null;
+        PortableSnapshotContexts? contexts = null;
         try
         {
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.CaptureTrace))
             trace = new PortableSnapshotTrace(Events);
-        contexts = new PortableProtectedSequence<string>();
+        contexts = new PortableSnapshotContexts();
         foreach (var pair in _contexts)
         {
             ulong? deadline = _timers.TryGetValue(pair.Key, out var timer) ? timer.Deadline : null;
-            bool secret = pair.Value.Visibility == PortableEventVisibility.Secret;
-            contexts.Add(secret
-                ? JsonSerializer.Serialize(new { Ordinal = pair.Key, pair.Value.Status, pair.Value.Clock,
-                    pair.Value.Timer, Deadline = deadline, pair.Value.Visibility })
-                : JsonSerializer.Serialize(new { Ordinal = pair.Key, pair.Value.Status, pair.Value.Clock,
-                    pair.Value.Timer, Deadline = deadline }), secret);
+            contexts.Add(new(pair.Key, pair.Value.Status, pair.Value.Clock,
+                pair.Value.Timer, deadline, pair.Value.Visibility));
         }
         contexts.Seal();
         string policy = JsonSerializer.Serialize(new { ClockDomain.Source, ClockDomain.ResolutionNanoseconds, ClockDomain.ExcludesSuspend });
@@ -844,7 +840,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         using var actual = Capture();
         if (actual.Round != expected.Round || actual.ClockPolicy != expected.ClockPolicy ||
             !string.Equals(actual.NominalPolicyDigest, expected.NominalPolicyDigest, StringComparison.Ordinal) ||
-            !PortableSnapshotTrace.ReplayEquals(actual.Trace, expected.Trace) || !actual.Contexts.SequenceEqual(expected.Contexts) ||
+            !PortableSnapshotTrace.ReplayEquals(actual.Trace, expected.Trace) || !PortableSnapshotContexts.ReplayEquals(actual.Contexts, expected.Contexts) ||
             !actual.Journal.SequenceEqual(expected.Journal) || !actual.Observations.SequenceEqual(expected.Observations) ||
             !actual.Pending.SequenceEqual(expected.Pending) || !actual.Resources.SequenceEqual(expected.Resources))
             throw new InvalidDataException("Replay trace or final state mismatch.");

@@ -1,7 +1,6 @@
 using System.Buffers.Binary;
 using System.Collections;
 using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace Ubytec.Language.Portable;
 
@@ -12,7 +11,7 @@ namespace Ubytec.Language.Portable;
 /// </summary>
 internal sealed class PortableProtectedSequence<T> : IReadOnlyList<T>, IDisposable
 {
-    private sealed record Entry(T Clear, byte[]? Ciphertext, byte[]? Tag, ulong Nonce);
+    private readonly record struct Entry(T Clear, byte[]? Ciphertext, byte[]? Tag, ulong Nonce);
     private readonly List<Entry> entries = new();
     private readonly object gate = new();
     private AesGcm? cipher;
@@ -57,7 +56,7 @@ internal sealed class PortableProtectedSequence<T> : IReadOnlyList<T>, IDisposab
             BinaryPrimitives.WriteUInt64LittleEndian(nonce[4..], ordinal);
             Span<byte> associated = stackalloc byte[8];
             BinaryPrimitives.WriteUInt64LittleEndian(associated, (ulong)entries.Count);
-            byte[] plain = JsonSerializer.SerializeToUtf8Bytes(value);
+            byte[] plain = PortableEventBinaryCodec.EncodeProtected(value);
             try
             {
                 byte[] encrypted = new byte[plain.Length], tag = new byte[16];
@@ -107,8 +106,7 @@ internal sealed class PortableProtectedSequence<T> : IReadOnlyList<T>, IDisposab
                 try
                 {
                     cipher!.Decrypt(nonce, e.Ciphertext, e.Tag!, plain, associated);
-                    var decoded = JsonSerializer.Deserialize<T>(plain);
-                    return decoded is null ? throw new CryptographicException("Invalid protected history entry.") : decoded;
+                    return PortableEventBinaryCodec.DecodeProtected<T>(plain);
                 }
                 finally { CryptographicOperations.ZeroMemory(plain); }
             }

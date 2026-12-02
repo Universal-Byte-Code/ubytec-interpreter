@@ -231,6 +231,38 @@ public sealed class PortableTemporalCoordinatorTests
     }
 
     [Fact]
+    public void ContextSnapshotAndProtectedJournalUseBinaryRows()
+    {
+        using var a = new PortableSnapshotContexts();
+        using var b = new PortableSnapshotContexts();
+        var publicRow = new PortableSnapshotContext(1, "Live", true, false, null, PortableEventVisibility.Public);
+        var secretRow = new PortableSnapshotContext(2, "Live", false, true, 73, PortableEventVisibility.Secret);
+        a.Add(publicRow);
+        a.Add(secretRow);
+        b.Add(publicRow);
+        b.Add(secretRow);
+        a.Seal();
+        b.Seal();
+        Assert.Equal(publicRow, a.Read(0));
+        Assert.Equal(secretRow, a.Read(1));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(a, b));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(a, b.ToArray()));
+        Assert.Equal("{\"Ordinal\":1,\"Status\":\"Live\",\"Clock\":true,\"Timer\":false,\"Deadline\":null}", a[0]);
+        Assert.Contains("\"Visibility\":1", a[1]);
+        using var journal = new PortableProtectedSequence<PortableJournalEntry>();
+        var entry = new PortableJournalEntry(1, 2, PortableAdmissionKind.RevokeConfidential, 3);
+        journal.Add(entry, true);
+        journal.Seal();
+        Assert.Equal(entry, journal[0]);
+        using var strings = new PortableProtectedSequence<string>();
+        strings.Add("a\uD800b", true);
+        strings.Seal();
+        Assert.Equal("a\uD800b", strings[0]);
+        a.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => a.Read(1));
+    }
+
+    [Fact]
     public void TypedSnapshotTraceOwnsFixedPrefixAndRetiresIndependentSecrets()
     {
         Guid session = Guid.NewGuid();
