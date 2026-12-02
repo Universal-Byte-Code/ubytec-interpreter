@@ -464,7 +464,7 @@ internal sealed partial class ManagedReferenceProgram
                 }
                 case "^":
                     Expression(node.Operands[0]); Expression(node.Operands[1]); Emit(Op.Power); break;
-                case "+" or "-" or "*" or "/" or "%" or "&" or "<<" or "<<<" or ">>" or ">>>" or
+                case "+" or "-" or "*" or "/" or "%" or "&" or "|" or "<<" or "<<<" or ">>" or ">>>" or
                     "<" or "<=" or ">" or ">=":
                     Expression(node.Operands[0]); Expression(node.Operands[1]);
                     Emit(Op.Scalar, opcode: ScalarExpressions.BinaryOpcode(node.Operator,
