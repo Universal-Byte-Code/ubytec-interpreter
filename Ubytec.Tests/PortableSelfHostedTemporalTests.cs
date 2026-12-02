@@ -4657,6 +4657,32 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0L, StageLoans()); // distinct, structurally valid but extra grant
             Marshal.Copy(ledger, actualLoans, 0, 18);
             Assert.Equal(expectedLoans, actualLoans);
+            long originCells = Invoke("TemporalTypedMediumCheckpointOriginCells", Address(run), Address(control), "20");
+            long flowCells = Invoke("TemporalTypedMediumCheckpointFlowCells", Address(run), Address(control), "20");
+            long poolCells = Invoke("TemporalTypedInternCells", Marshal.ReadInt64(pool, 8).ToString(), Marshal.ReadInt64(pool, 24).ToString());
+            nint originWork = Alloc((int)originCells), originFlow = Alloc((int)flowCells), originPool = Alloc((int)poolCells);
+            long ProveOrigins() => Invoke("TemporalTypedMediumCheckpointStageOrigins", Address(run), Address(control),
+                "20", Address(originFlow), flowCells.ToString(), Address(originPool), poolCells.ToString(),
+                Address(originWork), originCells.ToString());
+            Assert.Equal(1L, ProveOrigins());
+            try
+            {
+                Marshal.WriteInt64(arena, 15 * 8, 999); // wrong designation in child argument
+                Assert.Equal(0L, ProveOrigins());
+                Marshal.Copy(expectedIndividuals, 0, arena, 28);
+                for (int j = 4; j < 10; j++) Marshal.WriteInt64(arena, j * 8, 0);
+                Assert.Equal(0L, ProveOrigins()); // missing statically initialized binding
+                Marshal.Copy(expectedIndividuals, 0, arena, 28);
+                Marshal.WriteInt64(arena, 3 * 8, 3);
+                Marshal.WriteInt64(arena, 16 * 8, 3);
+                Marshal.WriteInt64(arena, 17 * 8, 2);
+                Marshal.WriteInt64(arena, 19 * 8, 1);
+                Marshal.WriteInt64(arena, 20 * 8, scalar);
+                Marshal.WriteInt64(arena, 21 * 8, 42);
+                Assert.Equal(0L, ProveOrigins()); // valid shape but never initialized binding
+            }
+            finally { Marshal.Copy(expectedIndividuals, 0, arena, 28); }
+            Assert.Equal(1L, ProveOrigins());
             Assert.Equal(0L, Marshal.ReadInt64(run));
             Assert.Equal(3L, Marshal.ReadInt64(control));
         }

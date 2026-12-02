@@ -422,6 +422,7 @@ internal sealed unsafe class NativeMediumJournalSession
             invoke("TemporalTypedMediumCheckpointStageResults", [run, Address(control), 20]) != 1)
             throw new InvalidDataException("Incomplete checkpoint scheduler/type/operand/individual/loan staging or invalid terminal result.");
         ValidateStagedCheckpointFlow(store.RestoreMemory);
+        ValidateStagedCheckpointOrigins(store.RestoreMemory);
     }
 
     // Trusted staging-only validation. Scratch extents depend on public
@@ -453,6 +454,36 @@ internal sealed unsafe class NativeMediumJournalSession
                 [run, Address(control), 20, Address((nint)workAddress), workCells,
                  Address((nint)cloneAddress), poolCells]) != 1)
                 throw new InvalidDataException("Restored stack differs from admitted static flow.");
+    }
+
+
+    internal void ValidateStagedCheckpointOrigins(ConfidentialPlaintextMemory memory)
+    {
+        if (Snapshot().Status != 3 ||
+            memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
+            throw new InvalidOperationException("Checkpoint origin validation requires locked guarded staging.");
+        ulong run = schedule[0];
+        ulong flowCells = invoke("TemporalTypedMediumCheckpointFlowCells", [run, Address(control), 20]);
+        ulong originCells = invoke("TemporalTypedMediumCheckpointOriginCells", [run, Address(control), 20]);
+        if (flowCells == 0 || flowCells > 4096 * 69 + 65 ||
+            originCells == 0 || originCells > 2_000_000 + 4096 + 64 + 65536)
+            throw new InvalidDataException("Invalid checkpoint provenance scratch extent.");
+        nint receipt = unchecked((nint)Marshal.ReadInt64(unchecked((nint)(nuint)run), 8));
+        nint pool = unchecked((nint)Marshal.ReadInt64(receipt, 15 * 8));
+        if (pool == 0)
+            throw new InvalidDataException("Missing checkpoint type pool.");
+        ulong poolCells = invoke("TemporalTypedInternCells",
+            [unchecked((ulong)Marshal.ReadInt64(pool, 8)), unchecked((ulong)Marshal.ReadInt64(pool, 24))]);
+        if (poolCells == 0 || poolCells > 5 + 8192 + 65536 * 9)
+            throw new InvalidDataException("Invalid checkpoint provenance interner extent.");
+        using var flow = new ConfidentialPlaintextBuffer(checked((int)flowCells * sizeof(ulong)), memory);
+        using var clone = new ConfidentialPlaintextBuffer(checked((int)poolCells * sizeof(ulong)), memory);
+        using var work = new ConfidentialPlaintextBuffer(checked((int)originCells * sizeof(ulong)), memory);
+        fixed (byte* flowAddress = flow.Span, cloneAddress = clone.Span, workAddress = work.Span)
+            if (invoke("TemporalTypedMediumCheckpointStageOrigins",
+                [run, Address(control), 20, Address((nint)flowAddress), flowCells,
+                 Address((nint)cloneAddress), poolCells, Address((nint)workAddress), originCells]) != 1)
+                throw new InvalidDataException("Restored initialization or designation origin differs from admitted provenance.");
     }
 
     internal MediumCheckpointLayout DescribeCheckpointLayout(FileJournalHeadStore heads,

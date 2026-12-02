@@ -3058,4 +3058,259 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         call TemporalTypedFlowCopy(@image, @destination, @cells)
         return 1
     }
+
+    // Public admitted capacities only: reusable per-function provenance,
+    // a private copy of the inferred effects, binding/argument maps for
+    // one activation, and a sorted index of the context's loan ledger.
+    func TemporalTypedMediumCheckpointOriginCells(t_uint64 run,t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
+            return 0
+        end
+        t_uint64 functions = TemporalCellGet(TemporalCellGet(@run, 1), 8)
+        t_uint64 stride = TemporalCellGet(@run, 8)
+        if @functions == 0 || @stride < 11 || @stride > 458756 || (@stride - 4) % 7 != 0
+            return 0
+        end
+        t_uint64 effects = TemporalTypedEffectCells(@functions)
+        if @effects == 0
+            return 0
+        end
+        t_uint64 fn 0
+        t_uint64 needed 0
+        while @fn < TemporalCellGet(@functions, 0)
+            t_uint64 row = TemporalTypedFunctionRow(@functions, @fn)
+            t_uint64 cells = TemporalTypedProvenanceCells(TemporalCellGet(@row, 4), TemporalCellGet(@row, 1))
+            if @cells == 0
+                return 0
+            end
+            if @cells > @needed
+                needed = @cells
+            end
+            ++fn
+        end
+        return @needed + @effects + 4096 + 64 + (@stride - 4) / 7
+    }
+
+    // An abstract origin set permits only the named live binding or
+    // the original incoming formal's loan, not any same-typed identity.
+    // Common-medium identity membership is checked after media restore.
+    func TemporalTypedCheckpointOriginMatches(t_uint64 pool,t_uint64 key,t_uint64 bits,t_uint64 origins,t_uint64 bindings,t_uint64 loans,t_uint64 bindingCount,t_uint64 arity) -> t_uint64
+    {
+        if !TemporalTypedInternValid(@pool, @key) || @origins == 0
+            return 0
+        end
+        t_uint64 typeRow = TemporalTypedInternRow(@pool, @key)
+        t_uint64 tag = TemporalCellGet(@typeRow, 0)
+        if @tag == 0
+            return @origins == 1 && TemporalCellGet(@typeRow, 5) != 0
+        end
+        if @tag == 2
+            return @origins == 8195 && @bits != 0
+        end
+        t_uint64 content = TemporalCellGet(@typeRow, 3)
+        if @tag != 1 || @bits == 0 || !TemporalTypedInternValid(@pool, @content)
+            return 0
+        end
+        while @origins != 0
+            t_uint64 origin = @origins & 16383
+            if TemporalTypedOriginLocal(@origin)
+                t_uint64 i = @origin - 2
+                if @i < @bindingCount
+                    t_uint64 individual = TemporalCellGet(@bindings, @i)
+                    if @individual != 0 && TemporalCellGet(@individual, 0) == @bits && TemporalCellGet(@individual, 4) == @content
+                        return 1
+                    end
+                end
+            else
+                if TemporalTypedOriginLoan(@origin)
+                    t_uint64 i = @origin - 4098
+                    if @i < @arity
+                        t_uint64 loan = TemporalCellGet(@loans, @i)
+                        if @loan != 0 && TemporalCellGet(@loan, 3) == @bits && TemporalCellGet(@loan, 4) == @content
+                            return 1
+                        end
+                    end
+                end
+            end
+            origins = @origins >>> 14
+        end
+        return 0
+    }
+
+    // Run after all local arenas and ledgers and exact stack flow have
+    // been staged. This is a read-only may-origin proof, not a replay:
+    // branch unions do not identify which historical branch was taken.
+    func TemporalTypedMediumCheckpointStageOrigins(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 flow,t_uint64 flowExtent,t_uint64 scratchPool,t_uint64 poolExtent,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedMediumCheckpointOriginCells(@run, @control, @extent)
+        if @needed == 0 || @workExtent != @needed || @flowExtent != TemporalTypedMediumCheckpointFlowCells(@run, @control, @extent)
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        t_uint64 pool = TemporalCellGet(@receipt, 15)
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        t_uint64 functions = TemporalCellGet(@receipt, 8)
+        t_uint64 effects = TemporalCellGet(@receipt, 16)
+        t_uint64 effectCells = TemporalTypedEffectCells(@functions)
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || @poolExtent != TemporalTypedInternCells(TemporalCellGet(@pool, 1), TemporalCellGet(@pool, 3)) || @effects == 0 || TemporalCellGet(@effects, 0) != TemporalCellGet(@functions, 0) || TemporalCellGet(@effects, 1) != 0
+            return 0
+        end
+        if !TemporalTypedMediumCheckpointOutput(@control, @work, @workExtent) || !TemporalTypedMediumCheckpointOutput(@control, @flow, @flowExtent) || !TemporalTypedMediumCheckpointOutput(@control, @scratchPool, @poolExtent) || !TemporalTypedJournalDisjoint(@work, @workExtent, @flow, @flowExtent) || !TemporalTypedJournalDisjoint(@work, @workExtent, @scratchPool, @poolExtent) || !TemporalTypedJournalDisjoint(@flow, @flowExtent, @scratchPool, @poolExtent)
+            return 0
+        end
+        // All scratch is caller-owned disjoint guarded storage. Check
+        // against the candidate and immutable effect/type tables.
+        t_uint64 k 0
+        while @k < 3
+            t_uint64 address = @work
+            t_uint64 cells = @workExtent
+            if @k == 1
+                address = @flow
+                cells = @flowExtent
+            end
+            if @k == 2
+                address = @scratchPool
+                cells = @poolExtent
+            end
+            if !TemporalTypedJournalDisjoint(@address, @cells, @run, 11) || !TemporalTypedJournalDisjoint(@address, @cells, @receipt, 18) || !TemporalTypedJournalDisjoint(@address, @cells, @pool, @poolExtent) || !TemporalTypedJournalDisjoint(@address, @cells, @effects, @effectCells)
+                return 0
+            end
+            t_uint64 j 0
+            while @j < 4
+                t_uint64 stride = TemporalCellGet(@run, 4 + @j * 2)
+                if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@address, @cells, TemporalCellGet(@run, 3 + @j * 2), @stride * @contexts)
+                    return 0
+                end
+                ++j
+            end
+            ++k
+        end
+        t_uint64 loanCapacity = (TemporalCellGet(@run, 8) - 4) / 7
+        t_uint64 originExtent = @workExtent - @effectCells - 4096 - 64 - @loanCapacity
+        t_uint64 effectCopy = TemporalCellAddress(@work, @originExtent)
+        t_uint64 bindingMap = TemporalCellAddress(@effectCopy, @effectCells)
+        t_uint64 loanMap = TemporalCellAddress(@bindingMap, 4096)
+        t_uint64 index = TemporalCellAddress(@loanMap, 64)
+        call TemporalTypedFlowCopy(@pool, @scratchPool, @poolExtent)
+        call TemporalTypedFlowCopy(@effects, @effectCopy, @effectCells)
+        t_uint64 typeCount = TemporalCellGet(@pool, 2)
+        t_uint64 bytes = TemporalCellGet(@receipt, 1)
+        t_uint64 length = TemporalCellGet(@receipt, 2)
+        t_uint64 types = TemporalCellGet(@receipt, 7)
+        t_uint64 sites = TemporalCellGet(@receipt, 9)
+        t_uint64 cachedFn = 0xFFFF_FFFF_FFFF_FFFF
+        t_uint64 context = 1
+        while @context <= @contexts
+            t_uint64 frames = TemporalCellAddress(TemporalCellGet(@run, 3), (@context - 1) * TemporalCellGet(@run, 4))
+            t_uint64 arena = TemporalCellAddress(TemporalCellGet(@run, 5), (@context - 1) * TemporalCellGet(@run, 6))
+            t_uint64 ledger = TemporalCellAddress(TemporalCellGet(@run, 7), (@context - 1) * TemporalCellGet(@run, 8))
+            t_uint64 operands = TemporalCellAddress(TemporalCellGet(@run, 9), (@context - 1) * TemporalCellGet(@run, 10))
+            if !TemporalTypedIndividualContext(@arena, @context) || TemporalTypedIndividualCells(TemporalCellGet(@arena, 2)) != TemporalCellGet(@run, 6) || !TemporalTypedLoanContext(@ledger, @context) || TemporalCellGet(@ledger, 2) != @loanCapacity || !TemporalTypedCheckpointIndexBuild(@ledger, 7, @index, @loanCapacity)
+                return 0
+            end
+            t_uint64 cursor 0
+            while @cursor < @loanCapacity && TemporalTypedCheckpointIndexKey(@ledger, 7, @index, @cursor) == 0
+                ++cursor
+            end
+            t_uint64 depth = TemporalCellGet(@frames, 3)
+            t_uint64 level = 1
+            while @level <= @depth
+                t_uint64 frame = TemporalTypedActivationRow(@frames, @level - 1)
+                t_uint64 activation = TemporalCellGet(@frame, 0)
+                t_uint64 fn = TemporalCellGet(@frame, 1)
+                t_uint64 pc = TemporalCellGet(@frame, 2)
+                t_uint64 height = TemporalCellGet(@frame, 3)
+                if @fn >= TemporalCellGet(@functions, 0) || @height > 64
+                    return 0
+                end
+                t_uint64 fnRow = TemporalTypedFunctionRow(@functions, @fn)
+                t_uint64 bindings = TemporalCellGet(@fnRow, 1)
+                t_uint64 arity = TemporalCellGet(@fnRow, 0)
+                if @bindings > 4096 || @arity > 64 || @arity > @bindings || @pc >= TemporalCellGet(@fnRow, 4)
+                    return 0
+                end
+                if @level < @depth
+                    if @pc == 0
+                        return 0
+                    end
+                    --pc
+                end
+                if @cachedFn != @fn
+                    if !TemporalTypedProvenanceFunctionCore(@bytes, @length, @types, @functions, @sites, @fn, @flow, @flowExtent, @work, @originExtent, @effectCopy, @scratchPool) || TemporalCellGet(@scratchPool, 2) != @typeCount || TemporalCellGet(@effectCopy, 1) != 0
+                        return 0
+                    end
+                    cachedFn = @fn
+                end
+                t_uint64 originState = TemporalTypedOriginRow(@work, 65 + @bindings, @pc)
+                if TemporalCellGet(@originState, 0) == 0 || @height >= TemporalCellGet(@originState, 0)
+                    return 0
+                end
+                t_uint64 i 0
+                while @i < @bindings
+                    call TemporalCellSet(@bindingMap, @i, 0)
+                    ++i
+                end
+                i = 0
+                while @i < TemporalCellGet(@arena, 2)
+                    t_uint64 individual = TemporalTypedIndividualRow(@arena, @i)
+                    if TemporalCellGet(@individual, 0) != 0 && TemporalCellGet(@individual, 1) == @activation
+                        t_uint64 binding = TemporalCellGet(@individual, 3)
+                        if @binding >= @bindings || TemporalCellGet(@bindingMap, @binding) != 0
+                            return 0
+                        end
+                        call TemporalCellSet(@bindingMap, @binding, @individual)
+                    end
+                    ++i
+                end
+                i = 0
+                while @i < @arity
+                    call TemporalCellSet(@loanMap, @i, 0)
+                    t_uint64 key = TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, TemporalCellGet(@fnRow, 3) + @i * 4))
+                    if !TemporalTypedInternedCallType(@pool, @key, 0)
+                        return 0
+                    end
+                    if TemporalTypedInternEvaluate(@pool, @key) != 0
+                        if @level == 1 || @cursor >= @loanCapacity
+                            return 0
+                        end
+                        t_uint64 loan = TemporalTypedLoanRow(@ledger, TemporalCellGet(@index, @cursor))
+                        if TemporalCellGet(@loan, 1) != @activation || TemporalCellGet(@loan, 4) != TemporalTypedInternEvaluate(@pool, @key)
+                            return 0
+                        end
+                        call TemporalCellSet(@loanMap, @i, @loan)
+                        ++cursor
+                    end
+                    ++i
+                end
+                i = 0
+                while @i < @bindings
+                    t_uint64 individual = TemporalCellGet(@bindingMap, @i)
+                    t_uint64 origins = TemporalCellGet(@originState, 65 + @i)
+                    if (@individual == 0) != (@origins == 0)
+                        return 0
+                    end
+                    if @individual != 0 && !TemporalTypedCheckpointOriginMatches(@pool, TemporalCellGet(@individual, 4), TemporalCellGet(@individual, 5), @origins, @bindingMap, @loanMap, @bindings, @arity)
+                        return 0
+                    end
+                    ++i
+                end
+                t_uint64 keys = TemporalTypedOperandKeys(@operands, @level)
+                t_uint64 values = TemporalTypedOperandBits(@operands, @level)
+                i = 1
+                while @i <= @height
+                    if !TemporalTypedCheckpointOriginMatches(@pool, TemporalCellGet(@keys, @i), TemporalCellGet(@values, @i), TemporalCellGet(@originState, @i), @bindingMap, @loanMap, @bindings, @arity)
+                        return 0
+                    end
+                    ++i
+                end
+                ++level
+            end
+            if @cursor != @loanCapacity
+                return 0
+            end
+            ++context
+        end
+        return 1
+    }
 }
