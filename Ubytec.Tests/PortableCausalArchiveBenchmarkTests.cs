@@ -1,0 +1,124 @@
+using System.Diagnostics;
+using System.Globalization;
+using Ubytec.Language.Portable;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace Ubytec.Tests;
+
+public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output)
+{
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void PublicArchiveComparison(bool mapped, bool churn)
+    {
+        int count = int.Parse(Environment.GetEnvironmentVariable("UBYTEC_CAUSAL_ARCHIVE_EVENTS") ?? "64",
+            CultureInfo.InvariantCulture);
+        Assert.True(count >= 2);
+        var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+        string directory = Directory.CreateTempSubdirectory("ubytec-causal-bench-").FullName;
+        try
+        {
+            var blocks = new FileJournalBlockStore(Path.Combine(directory, "source-blocks"), access);
+            using var source = new FileJournalHeadStore(Path.Combine(directory, "source"), blocks,
+                Guid.NewGuid(), 39, new byte[32]);
+            var genesis = source.Create();
+            using var journal = new PublicJournalWriter(source, genesis, directory, access, 4096);
+            for (int i = 1; i <= count; i++)
+            {
+                ulong ordinal = (ulong)i;
+                var row = new ulong[39];
+                row[1] = churn ? ordinal : 1;
+                row[2] = churn ? 1UL : ordinal;
+                row[3] = ordinal; row[4] = ordinal; row[5] = 8;
+                if (i > 1) row[churn ? 12 : 13] = ordinal - 1;
+                journal.Append(row);
+            }
+            var sourcePin = journal.Flush();
+            const int records = 64, budget = 65536;
+            var queries = Enumerable.Range(0, Math.Min(count, 64))
+                .Select(i => 1UL + (ulong)i * ((ulong)count - 1) / (ulong)(Math.Min(count, 64) - 1)).ToArray();
+            output.WriteLine($"pattern={(churn ? "churn" : "local")}; access={access}; events={count}; chunk_records={records}; byte_budget={budget}; queries={queries.Length}");
+            output.WriteLine("backend,phase,elapsed_ns,thread_allocated_bytes,rss_after_bytes,files,logical_file_bytes");
+            void Measure(string backend, string phase, string? files, Action action)
+            {
+                using var process = Process.GetCurrentProcess();
+                long allocated = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                action();
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+                process.Refresh();
+                string[] inventory = files is null ? [] : Directory.GetFiles(files, "*", SearchOption.AllDirectories);
+                long disk = inventory.Sum(file => new FileInfo(file).Length);
+                output.WriteLine(FormattableString.Invariant(
+                    $"{backend},{phase},{elapsed * 1e9 / Stopwatch.Frequency:F0},{bytes},{process.WorkingSet64},{inventory.Length},{disk}"));
+            }
+            string legacyPath = Path.Combine(directory, "legacy");
+            string pagedPath = Path.Combine(directory, "paged");
+            Guid legacyId = Guid.NewGuid(), pagedId = Guid.NewGuid();
+            var legacyBlocks = new FileJournalBlockStore(Path.Combine(legacyPath, "blocks"), access);
+            JournalHeadCheckpoint? legacyMinimum = null, pagedMinimum = null;
+            var legacyValues = new ulong[queries.Length];
+            var pagedValues = new ulong[queries.Length];
+
+            void Legacy()
+            {
+                using (var heads = MediumJournalVectorArchive.OpenBound(Path.Combine(legacyPath, "heads"),
+                    legacyBlocks, source, legacyId, genesis.Digest, new byte[32]))
+                {
+                    legacyMinimum = heads.Create();
+                    var archive = new MediumJournalVectorArchive(source, sourcePin, heads, legacyMinimum);
+                    Measure("UVS0", "extend", legacyPath, () =>
+                        Assert.Equal((ulong)count, archive.Extend((ulong)count, records, budget).LastOrdinal));
+                }
+                using var reopened = MediumJournalVectorArchive.OpenBound(Path.Combine(legacyPath, "heads"),
+                    legacyBlocks, source, legacyId, genesis.Digest, new byte[32]);
+                MediumJournalVectorArchive? recovered = null;
+                Measure("UVS0", "recover", null, () =>
+                    recovered = MediumJournalVectorArchive.Recover(source, sourcePin, reopened, legacyMinimum!));
+                Measure("UVS0", "point_queries", null, () =>
+                {
+                    for (int i = 0; i < queries.Length; i++)
+                    {
+                        Assert.True(recovered!.TryRead(queries[i], out var saved));
+                        legacyValues[i] = saved!.Counter(1);
+                    }
+                });
+            }
+
+            void Paged()
+            {
+                using (var archive = MediumJournalBoundaryArchive.Open(pagedPath, access,
+                    source, sourcePin, pagedId, genesis.Digest, new byte[32]))
+                {
+                    pagedMinimum = archive.Checkpoint;
+                    Measure("UCP0", "extend", pagedPath, () =>
+                        Assert.Equal((ulong)count, archive.Extend((ulong)count, records, budget).LastOrdinal));
+                }
+                MediumJournalBoundaryArchive? recovered = null;
+                try
+                {
+                    Measure("UCP0", "recover", null, () =>
+                        recovered = MediumJournalBoundaryArchive.Open(pagedPath, access,
+                            source, sourcePin, pagedId, genesis.Digest, new byte[32], pagedMinimum));
+                    Measure("UCP0", "point_queries", null, () =>
+                    {
+                        for (int i = 0; i < queries.Length; i++)
+                            pagedValues[i] = recovered!.ReadCounter(queries[i], 1);
+                    });
+                }
+                finally { recovered?.Dispose(); }
+            }
+            // Alternate order between workloads. No CI speed threshold.
+            if (churn) { Paged(); Legacy(); }
+            else { Legacy(); Paged(); }
+            Assert.Equal(legacyValues, pagedValues);
+            for (int i = 0; i < queries.Length; i++)
+                Assert.Equal(churn ? 1UL : queries[i], pagedValues[i]);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+}

@@ -10,6 +10,7 @@ on:
     paths:
       - 'benchmarks/**'
       - 'Ubytec.Tests/PortableExecutionBenchmarkTests.cs'
+      - 'Ubytec.Tests/PortableCausalArchiveBenchmarkTests.cs'
       - 'Ubytec/Language/Portable/**'
       - 'Ubytec/Language/Operations/**'
       - '.github/workflows/performance.yml'
@@ -71,6 +72,11 @@ jobs:
         env:
           UBYTEC_BOUNDARY_BENCH_EVENTS: '4096'
         run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableCausalBoundaryTests.BoundaryBenchmark --logger "console;verbosity=detailed" --logger "trx;LogFileName=boundaries.trx" --results-directory artifacts/boundaries
+      - name: Paged causal archive versus legacy vector archive
+        if: always()
+        env:
+          UBYTEC_CAUSAL_ARCHIVE_EVENTS: '512'
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableCausalArchiveBenchmarkTests --logger "console;verbosity=detailed" --logger "trx;LogFileName=causal-archive.trx" --results-directory artifacts/causal-archive
       - name: Allocator comparison
         if: always()
         run: python3 prototypes/isolation/run_arena_benchmark.py --output artifacts/arena
