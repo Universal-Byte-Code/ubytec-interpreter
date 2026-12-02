@@ -1,0 +1,62 @@
+using Ubytec.Language.Portable;
+using Xunit;
+
+namespace Ubytec.Tests;
+
+public sealed class PortableCausalBoundaryJournalIntegrationTests
+{
+    [Theory]
+    [InlineData(1)]
+    [InlineData(17)]
+    [InlineData(128)]
+    public void ManagedArchiveMatchesSparseOracleAcrossChunkAndRecoveryBoundaries(int recordsPerChunk)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-causal-integration-").FullName;
+        try
+        {
+            var blocks = new CachedJournalBlockStore(
+                new FileJournalBlockStore(Path.Combine(directory, "blocks"), JournalStorageAccess.Buffered), 0);
+            using var source = new FileJournalHeadStore(Path.Combine(directory, "source"), blocks,
+                Guid.NewGuid(), 39, new byte[32]);
+            var genesis = source.Create();
+            using var writer = new PublicJournalWriter(source, genesis, directory,
+                JournalStorageAccess.Buffered, 256);
+            var expected = new List<PortableVectorClock>();
+            var last = new Dictionary<ulong, ulong>();
+            const ulong count = 96;
+            for (ulong ordinal = 1; ordinal <= count; ordinal++)
+            {
+                ulong dimension = ordinal <= 64 ? ordinal : ordinal - 64;
+                ulong local = last.GetValueOrDefault(dimension);
+                ulong sequence = local == 0 ? 1 : expected[(int)local - 1].Counter(dimension) + 1;
+                ulong message = ordinal == 1 ? 0 : ordinal - 1;
+                ulong other = ordinal > 3 ? ordinal - 3 : 0;
+                var row = new ulong[39];
+                row[1] = dimension; row[2] = sequence; row[3] = ordinal; row[4] = ordinal;
+                row[5] = 8; row[13] = local; row[12] = message; row[14] = other;
+                writer.Append(row);
+                expected.Add(PortableVectorClock.Commit(new(new(source.JournalId, dimension), sequence),
+                    new[] { local, message, other }.Where(edge => edge != 0)
+                        .Select(edge => expected[(int)edge - 1])));
+                last[dimension] = ordinal;
+            }
+            var sourcePin = writer.Flush();
+            using var heads = MediumJournalVectorArchive.OpenBound(Path.Combine(directory, "vectors"),
+                blocks, source, Guid.NewGuid(), genesis.Digest, new byte[32]);
+            var minimum = heads.Create();
+            var archive = new MediumJournalVectorArchive(source, sourcePin, heads, minimum);
+            Assert.Equal(48UL, archive.Extend(48, recordsPerChunk, 4096).LastOrdinal);
+            archive = MediumJournalVectorArchive.Recover(source, sourcePin, heads, minimum);
+            Assert.Equal(count, archive.Extend(count, recordsPerChunk, 4096).LastOrdinal);
+            archive = MediumJournalVectorArchive.Recover(source, sourcePin, heads, minimum);
+            for (ulong ordinal = 1; ordinal <= count; ordinal++)
+            {
+                Assert.True(archive.TryRead(ordinal, out var saved));
+                Assert.Equal(expected[(int)ordinal - 1].Encode(), saved!.Encode());
+            }
+            Assert.False(archive.TryRead(count + 1, out _));
+            Assert.Equal(0, blocks.ResidentCount);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+}
