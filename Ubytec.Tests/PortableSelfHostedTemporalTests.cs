@@ -4428,6 +4428,34 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(table.ToInt64(), actualDynamic[1]);
             actualDynamic[1] = 0;
             Assert.Equal(savedDynamic, actualDynamic);
+            long CheckpointCommon(int context, string key, long identity) =>
+                Invoke("TemporalTypedMediumCheckpointCommonResolved", Address(run), Address(checkpointControl),
+                    "20", context.ToString(), key, identity.ToString());
+            // The common designation retains identity after retirement,
+            // not permission to read content or execute the candidate.
+            Assert.Equal(1L, CheckpointCommon(1, fromType, 1));
+            Assert.Equal(1L, CheckpointCommon(2, toType, 1));
+            Assert.Equal(0L, CheckpointCommon(2, fromType, 1));
+            Assert.Equal(0L, CheckpointCommon(1, toType, 1));
+            Assert.Equal(1L, CheckpointCommon(1, fromType, 2)); // retired dynamic identity
+            Assert.Equal(0L, CheckpointCommon(2, toType, 2)); // never delivered
+            Assert.Equal(0L, CheckpointCommon(1, fromType, 3)); // never issued
+            Assert.Equal(0L, CheckpointCommon(1, fromType, 0));
+            Assert.Equal(0L, CheckpointCommon(1, scalarType, 1));
+            Assert.Equal(0L, CheckpointCommon(3, fromType, 1));
+            Assert.Equal(0L, Common(1, fromType, 1, 0)); // normal entry remains locked
+            Assert.Equal(0L, Common(1, fromType, 2, 0));
+            // Exercise the common-origin arm of the frame proof directly.
+            long CommonOrigin(int context, string key, long bits, int origin) =>
+                Invoke("TemporalTypedCheckpointOriginMatches", Address(receipt), context.ToString(), key,
+                    bits.ToString(), origin.ToString(), "0", "0", "0", "0");
+            Assert.Equal(1L, CommonOrigin(1, fromType, 2, 8195));
+            Assert.Equal(0L, CommonOrigin(2, toType, 2, 8195));
+            Assert.Equal(0L, CommonOrigin(1, fromType, 2, 1));
+            Assert.Equal(0L, CommonOrigin(1, fromType, 999, 8195));
+            Marshal.Copy(dynamicTable, actualDynamic, 0, 28);
+            actualDynamic[1] = 0;
+            Assert.Equal(savedDynamic, actualDynamic); // proof read-only
             Assert.Equal(0L, Marshal.ReadInt64(run));
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }

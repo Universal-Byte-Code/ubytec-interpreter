@@ -3092,11 +3092,23 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return @needed + @effects + 4096 + 64 + (@stride - 4) / 7
     }
 
-    // An abstract origin set permits only the named live binding or
-    // the original incoming formal's loan, not any same-typed identity.
-    // Common-medium identity membership is checked after media restore.
-    func TemporalTypedCheckpointOriginMatches(t_uint64 pool,t_uint64 key,t_uint64 bits,t_uint64 origins,t_uint64 bindings,t_uint64 loans,t_uint64 bindingCount,t_uint64 arity) -> t_uint64
+    // Locked staging uses historical resolution only. A retired
+    // individual remains identifiable, but this proves no access right.
+    func TemporalTypedMediumCheckpointCommonResolved(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 context,t_uint64 key,t_uint64 identity) -> t_uint64
     {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent) || @context == 0 || @context > TemporalCellGet(@run, 2)
+            return 0
+        end
+        return TemporalTypedInternedCommonResolvedCore(TemporalCellGet(@run, 1), @context, @key, @identity, 0)
+    }
+
+    // An abstract origin set permits only the named live binding or
+    // original incoming formal's loan, not any same-typed identity.
+    // A common origin must resolve under this context's exact binder
+    // in the staged static/dynamic projection, including tombstones.
+    func TemporalTypedCheckpointOriginMatches(t_uint64 receipt,t_uint64 context,t_uint64 key,t_uint64 bits,t_uint64 origins,t_uint64 bindings,t_uint64 loans,t_uint64 bindingCount,t_uint64 arity) -> t_uint64
+    {
+        t_uint64 pool = TemporalCellGet(@receipt, 15)
         if !TemporalTypedInternValid(@pool, @key) || @origins == 0
             return 0
         end
@@ -3106,7 +3118,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             return @origins == 1 && TemporalCellGet(@typeRow, 5) != 0
         end
         if @tag == 2
-            return @origins == 8195 && @bits != 0
+            return @origins == 8195 && TemporalTypedInternedCommonResolvedCore(@receipt, @context, @key, @bits, 0)
         end
         t_uint64 content = TemporalCellGet(@typeRow, 3)
         if @tag != 1 || @bits == 0 || !TemporalTypedInternValid(@pool, @content)
@@ -3290,7 +3302,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     if (@individual == 0) != (@origins == 0)
                         return 0
                     end
-                    if @individual != 0 && !TemporalTypedCheckpointOriginMatches(@pool, TemporalCellGet(@individual, 4), TemporalCellGet(@individual, 5), @origins, @bindingMap, @loanMap, @bindings, @arity)
+                    if @individual != 0 && !TemporalTypedCheckpointOriginMatches(@receipt, @context, TemporalCellGet(@individual, 4), TemporalCellGet(@individual, 5), @origins, @bindingMap, @loanMap, @bindings, @arity)
                         return 0
                     end
                     ++i
@@ -3299,7 +3311,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 t_uint64 values = TemporalTypedOperandBits(@operands, @level)
                 i = 1
                 while @i <= @height
-                    if !TemporalTypedCheckpointOriginMatches(@pool, TemporalCellGet(@keys, @i), TemporalCellGet(@values, @i), TemporalCellGet(@originState, @i), @bindingMap, @loanMap, @bindings, @arity)
+                    if !TemporalTypedCheckpointOriginMatches(@receipt, @context, TemporalCellGet(@keys, @i), TemporalCellGet(@values, @i), TemporalCellGet(@originState, @i), @bindingMap, @loanMap, @bindings, @arity)
                         return 0
                     end
                     ++i
