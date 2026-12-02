@@ -287,6 +287,7 @@ internal sealed class MediumJournalRetirementLog : IDisposable
 
         using var live = new JournalLiveReferenceIndex(scratchDirectory);
         markAllOtherLive(live);
+        checkpoint.MarkRetirementAnchorLive(record.Manifest, live);
         // Automatically protect the source suffix, all its routing nodes,
         // and auxiliary objects in still-live confidential ranges.
         live.MarkHead(sourceHeads, record.Source, record.Through, (range, mark) =>
