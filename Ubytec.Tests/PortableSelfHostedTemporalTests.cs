@@ -4907,8 +4907,9 @@ public sealed class PortableSelfHostedTemporalTests
                 string journalPath = Directory.CreateTempSubdirectory("ubytec-medium-paged-").FullName;
                 try
                 {
-                    var blocks = new CustodiedJournalBlockStore(new CachedJournalBlockStore(new FileJournalBlockStore(
-                        Path.Combine(journalPath, "blocks"), JournalStorageAccess.Mapped), 0));
+                    var blockCache = new CachedJournalBlockStore(new FileJournalBlockStore(
+                        Path.Combine(journalPath, "blocks"), JournalStorageAccess.Mapped), 0);
+                    var blocks = new CustodiedJournalBlockStore(blockCache);
                     using var heads = new FileJournalHeadStore(Path.Combine(journalPath, "heads"), blocks,
                         Guid.NewGuid(), 39, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
                     var sourceGenesis = heads.Create();
@@ -5105,7 +5106,7 @@ public sealed class PortableSelfHostedTemporalTests
                     count = accepted;
                     Assert.Equal((long)count, Marshal.ReadInt64(continuation, 8));
                     Assert.Equal((ulong)count, bridge.PublishedOrdinal);
-                    Assert.Equal(0, blocks.ResidentCount);
+                    Assert.Equal(0, blockCache.ResidentCount);
                     // Re-admit the identical artifact and initial state, then
                     // actually replay from the pinned file-backed history.
                     // Neither the native window nor the replay cursor holds
@@ -5143,7 +5144,7 @@ public sealed class PortableSelfHostedTemporalTests
                             Assert.True(vectorStore.TryRead(ordinal, out var managedSaved));
                             Assert.Equal(managedSaved!.Components.ToArray(), saved.Components.ToArray());
                         }
-                        Assert.Equal(0, blocks.ResidentCount);
+                        Assert.Equal(0, blockCache.ResidentCount);
                     }
                     var replay = new PublicMediumJournalReplay(heads, pinned);
                     var driver = Session(NativeMediumJournalMode.PublicReplay).Replay(replay);
@@ -5153,7 +5154,7 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Equal(MediumReplayProgress.Complete, progress);
                     Assert.Equal((ulong)count, driver.Matched);
                     Assert.Null(heads.ReadNext(pinned));
-                    Assert.Equal(0, blocks.ResidentCount);
+                    Assert.Equal(0, blockCache.ResidentCount);
                     Assert.Throws<InvalidOperationException>(() => driver.Step());
                     // Exercise the common publication driver through the
                     // same concrete native binding, not a mock scheduler.
@@ -5535,7 +5536,7 @@ public sealed class PortableSelfHostedTemporalTests
                                     maintenance.RetirementHead, catalog, layout, ConfidentialPlaintextMemory.Guarded);
                                 var ownedPublic = publication.ActiveRetainedCheckpoint!.Value;
                                 Assert.NotSame(maintenanceLease.Checkpoint, ownedPublic.Checkpoint);
-                                Assert.Equal(maintenance.Manifest, ownedPublic.Manifest);
+                                Assert.Equal(maintenance.Manifest.Digest, ownedPublic.Manifest.Digest);
                                 var sweepState = rootRecovery.Snapshot();
                                 bool inventoryCalled = false;
                                 Assert.Throws<InvalidOperationException>(() => publication.SweepActiveRetainedPrefix(
@@ -5557,8 +5558,8 @@ public sealed class PortableSelfHostedTemporalTests
                                     maintenance.RetirementHead, journalPath, barrier,
                                     (sourcePin, intentPin) =>
                                     {
-                                        Assert.Equal(interrupted, sourcePin);
-                                        Assert.Equal(maintenance.RetirementHead, intentPin);
+                                        Assert.Equal(interrupted.Digest, sourcePin.Digest);
+                                        Assert.Equal(maintenance.RetirementHead.Digest, intentPin.Digest);
                                         Assert.Throws<InvalidOperationException>(() => publication.Step());
                                         pinsPersisted = true; // fixture for external custody
                                     },
@@ -6558,7 +6559,7 @@ public sealed class PortableSelfHostedTemporalTests
                                 protectedMaintenance.RetirementHead, protectedCatalog, protectedLayout,
                                 protectedMemory, protectedAccess, (_, _) => allowState);
                             var oldOwned = protectedResume.ActiveRetainedCheckpoint!.Value;
-                            Assert.Equal(protectedMaintenance.Manifest, oldOwned.Manifest);
+                            Assert.Equal(protectedMaintenance.Manifest.Digest, oldOwned.Manifest.Digest);
                             for (int step = 0; step < 256 && protectedResume.Acknowledged < 4; ++step)
                                 Assert.Equal(MediumPublicationProgress.Advanced, protectedResume.Step());
                             Assert.Equal(4UL, protectedResume.Acknowledged);
@@ -6637,12 +6638,12 @@ public sealed class PortableSelfHostedTemporalTests
                                 protectedNextLayout, protectedMemory, protectedAccess, (_, _) => allowState));
                             Assert.Same(oldOwned.Checkpoint, protectedResume.ActiveRetainedCheckpoint!.Value.Checkpoint);
                             allowState = true;
-                            Assert.Equal(oldOwned.Manifest, oldOwned.Checkpoint.OpenComplete(oldOwned.Manifest));
+                            Assert.Equal(oldOwned.Manifest.Digest, oldOwned.Checkpoint.OpenComplete(oldOwned.Manifest).Digest);
                             protectedResume.RebindRetainedDependencies(protectedHeads, protectedMaintenanceLog,
                                 nextMaintenance.RetirementHead, protectedCatalog, protectedNextLayout,
                                 protectedMemory, protectedAccess, (_, _) => allowState);
                             var newOwned = protectedResume.ActiveRetainedCheckpoint!.Value;
-                            Assert.Equal(nextMaintenance.Manifest, newOwned.Manifest);
+                            Assert.Equal(nextMaintenance.Manifest.Digest, newOwned.Manifest.Digest);
                             Assert.NotSame(oldOwned.Checkpoint, newOwned.Checkpoint);
                             Assert.Throws<ObjectDisposedException>(() => oldOwned.Checkpoint.OpenComplete(oldOwned.Manifest));
                             recorded = MediumPublicationProgress.Advanced;
