@@ -80,6 +80,53 @@ internal static class MediumJournalCheckpointMaintenance
             record?.Through ?? 0, retention);
     }
 
+    // Opportunistic maintenance: a caller may defer this without changing
+    // guest execution. Archive progress can survive a failed attempt, but
+    // only successful Capture publishes a retirement intent. Reopen from a
+    // trusted archive minimum after an uncertain append.
+    internal static MediumCheckpointPublication? CaptureIfDue(
+        NativeMediumJournalSession session, FileJournalHeadStore source, JournalHeadCheckpoint frontier,
+        MediumJournalVectorArchive archive, MediumCheckpointCatalog catalog,
+        MediumJournalRetirementLog retirement, JournalHeadCheckpoint expected,
+        MediumJournalCheckpointCadence cadence, MediumJournalRetention retention,
+        ConfidentialPlaintextMemory memory, int recordsPerChunk, int byteBudget,
+        MediumCheckpointStore? previous = null, JournalHeadCheckpoint? previousPin = null,
+        NativeMediumJournalSession.InvokeEntry? native = null,
+        JournalStorageAccess nativeAccess = JournalStorageAccess.Buffered, string? stagingDirectory = null)
+    {
+        if (!IsDue(session, retirement, expected, cadence, retention)) return null;
+        _ = RequireBoundary(session, source, frontier, retirement, expected, previous, previousPin, false);
+        archive.RequireCheckpointSource(source, frontier);
+        archive.RequireRetainedPrefix(previous, previousPin);
+        _ = session.DescribeCheckpointLayout(source, frontier, memory);
+        archive.Extend(frontier.LastOrdinal, recordsPerChunk, byteBudget, native, nativeAccess, stagingDirectory);
+        return Capture(session, source, frontier, archive, catalog, retirement, expected, retention,
+            memory, previous, previousPin);
+    }
+
+    internal static MediumCheckpointPublication? CaptureIfDue(
+        NativeMediumJournalSession session, FileJournalHeadStore source, JournalHeadCheckpoint frontier,
+        ConfidentialMediumVectorArchive archive, MediumCheckpointCatalog catalog,
+        MediumJournalRetirementLog retirement, JournalHeadCheckpoint expected,
+        MediumJournalCheckpointCadence cadence, MediumJournalRetention retention,
+        ConfidentialPlaintextMemory memory, ConfidentialMediumReplayAuthority authority,
+        IConfidentialKemEncapsulator sender, Func<Guid, JournalHeadCheckpoint, bool> authorizeState,
+        MediumCheckpointStore? previous = null, JournalHeadCheckpoint? previousPin = null)
+    {
+        if (!IsDue(session, retirement, expected, cadence, retention)) return null;
+        ArgumentNullException.ThrowIfNull(authority);
+        ArgumentNullException.ThrowIfNull(sender);
+        ArgumentNullException.ThrowIfNull(authorizeState);
+        _ = RequireBoundary(session, source, frontier, retirement, expected, previous, previousPin, true);
+        archive.RequireCheckpointSource(source, frontier, memory);
+        archive.RequireEvidenceAuthority(authority);
+        archive.RequireRetainedPrefix(previous, previousPin);
+        _ = session.DescribeCheckpointLayout(source, frontier, memory);
+        archive.Extend(frontier.LastOrdinal, sender);
+        return Capture(session, source, frontier, archive, catalog, retirement, expected, retention,
+            memory, authority, sender, authorizeState, previous, previousPin);
+    }
+
     internal static MediumCheckpointPublication Capture(
         NativeMediumJournalSession session, FileJournalHeadStore source, JournalHeadCheckpoint frontier,
         MediumJournalVectorArchive archive, MediumCheckpointCatalog catalog,

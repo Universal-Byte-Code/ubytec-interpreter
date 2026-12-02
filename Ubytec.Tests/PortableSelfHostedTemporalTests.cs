@@ -5508,9 +5508,25 @@ public sealed class PortableSelfHostedTemporalTests
                                 var maintenanceGenesis = maintenanceLog.Create();
                                 Assert.True(MediumJournalCheckpointMaintenance.IsDue(rootRecovery, maintenanceLog,
                                     maintenanceGenesis, cadence, MediumJournalRetention.RecoveryOnly));
-                                var maintenance = MediumJournalCheckpointMaintenance.Capture(rootRecovery, secondHeads,
-                                    interrupted, recoveryVectors, catalog, maintenanceLog, maintenanceGenesis,
-                                    MediumJournalRetention.RecoveryOnly, ConfidentialPlaintextMemory.Guarded);
+                                using var maintenanceVectorHeads = MediumJournalVectorArchive.OpenBound(
+                                    Path.Combine(journalPath, "maintenance-vectors"), blocks, secondHeads,
+                                    Guid.NewGuid(), empty.Digest, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), barrier);
+                                var maintenanceVectors = new MediumJournalVectorArchive(secondHeads, interrupted,
+                                    maintenanceVectorHeads, maintenanceVectorHeads.Create());
+                                Assert.Null(MediumJournalCheckpointMaintenance.CaptureIfDue(rootRecovery, secondHeads,
+                                    interrupted, maintenanceVectors, catalog, maintenanceLog, maintenanceGenesis,
+                                    cadence, MediumJournalRetention.Full, ConfidentialPlaintextMemory.Guarded, 4, 4096));
+                                Assert.Equal(0UL, maintenanceVectors.Checkpoint.LastOrdinal);
+                                Assert.Throws<ArgumentException>(() => MediumJournalCheckpointMaintenance.CaptureIfDue(
+                                    rootRecovery, secondHeads, interrupted, maintenanceVectors, catalog, maintenanceLog,
+                                    maintenanceGenesis, cadence, MediumJournalRetention.RecoveryOnly,
+                                    ConfidentialPlaintextMemory.Guarded, 4, 0));
+                                Assert.Null(maintenanceLog.Read(maintenanceGenesis));
+                                var maintenance = MediumJournalCheckpointMaintenance.CaptureIfDue(rootRecovery, secondHeads,
+                                    interrupted, maintenanceVectors, catalog, maintenanceLog, maintenanceGenesis,
+                                    cadence, MediumJournalRetention.RecoveryOnly, ConfidentialPlaintextMemory.Guarded, 4, 4096,
+                                    native: CallEntry)!.Value;
+                                Assert.Equal(interrupted.LastOrdinal, maintenanceVectors.Checkpoint.LastOrdinal);
                                 Assert.Equal(maintenance.CheckpointId, maintenanceLog.Read(maintenance.RetirementHead)!.CheckpointId);
                                 using var maintenanceLease = catalog.Resolve(maintenanceLog.Read(maintenance.RetirementHead)!,
                                     layout, ConfidentialPlaintextMemory.Guarded);
@@ -6390,10 +6406,27 @@ public sealed class PortableSelfHostedTemporalTests
                                 protectedHeads.JournalId, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32),
                                 protectedBarrier);
                             var protectedMaintenanceGenesis = protectedMaintenanceLog.Create();
-                            var protectedMaintenance = MediumJournalCheckpointMaintenance.Capture(protectedSession,
-                                protectedHeads, protectedPrefix, protectedVectors, protectedCatalog,
-                                protectedMaintenanceLog, protectedMaintenanceGenesis, MediumJournalRetention.RecoveryOnly,
-                                protectedMemory, protectedAccess, protectedSender, (_, _) => allowState);
+                            using var protectedMaintenanceVectorHeads = ConfidentialMediumVectorArchive.OpenBound(
+                                Path.Combine(journalPath, "protected-maintenance-vectors"), blocks, protectedHeads, Guid.NewGuid(),
+                                protectedGenesis.Digest, protectedDomain, protectedPolicy, 2,
+                                System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), protectedBarrier, recordsPerSegment: 4);
+                            var protectedMaintenanceVectors = new ConfidentialMediumVectorArchive(protectedHeads, protectedPrefix,
+                                protectedMaintenanceVectorHeads, protectedMaintenanceVectorHeads.Create(),
+                                protectedAccess, CallEntry, 2, recordsPerSegment: 4);
+                            var protectedCadence = new MediumJournalCheckpointCadence(2);
+                            allowOrdinal = false;
+                            Assert.Throws<UnauthorizedAccessException>(() => MediumJournalCheckpointMaintenance.CaptureIfDue(
+                                protectedSession, protectedHeads, protectedPrefix, protectedMaintenanceVectors, protectedCatalog,
+                                protectedMaintenanceLog, protectedMaintenanceGenesis, protectedCadence,
+                                MediumJournalRetention.RecoveryOnly, protectedMemory, protectedAccess, protectedSender, (_, _) => allowState));
+                            Assert.Equal(0UL, protectedMaintenanceVectors.Checkpoint.LastOrdinal);
+                            Assert.Null(protectedMaintenanceLog.Read(protectedMaintenanceGenesis));
+                            allowOrdinal = true;
+                            var protectedMaintenance = MediumJournalCheckpointMaintenance.CaptureIfDue(protectedSession,
+                                protectedHeads, protectedPrefix, protectedMaintenanceVectors, protectedCatalog,
+                                protectedMaintenanceLog, protectedMaintenanceGenesis, protectedCadence, MediumJournalRetention.RecoveryOnly,
+                                protectedMemory, protectedAccess, protectedSender, (_, _) => allowState)!.Value;
+                            Assert.Equal(protectedPrefix.LastOrdinal, protectedMaintenanceVectors.Checkpoint.LastOrdinal);
                             var protectedMaintenanceRecord = protectedMaintenanceLog.Read(protectedMaintenance.RetirementHead)!;
                             using var protectedMaintenanceLease = protectedCatalog.Resolve(protectedMaintenanceRecord,
                                 protectedLayout, protectedMemory, protectedAccess, (_, _) => allowState);
