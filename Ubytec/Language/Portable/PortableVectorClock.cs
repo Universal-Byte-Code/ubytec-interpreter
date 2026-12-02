@@ -39,17 +39,24 @@ internal sealed partial class PortableVectorClock
         return new(session, owned);
     }
 
-    internal ulong Counter(ulong dimension)
+    // Exact match or complemented insertion index; ordinals span all u64.
+    private int Find(ulong dimension)
     {
         int lo = 0, hi = lanes.Length - 1;
         while (lo <= hi)
         {
             int mid = lo + (hi - lo) / 2;
-            if (lanes[mid].Dimension == dimension) return lanes[mid].Counter;
+            if (lanes[mid].Dimension == dimension) return mid;
             if (lanes[mid].Dimension < dimension) lo = mid + 1;
             else hi = mid - 1;
         }
-        return 0;
+        return ~lo;
+    }
+
+    internal ulong Counter(ulong dimension)
+    {
+        int index = Find(dimension);
+        return index >= 0 ? lanes[index].Counter : 0;
     }
 
     private void RequireSession(PortableVectorClock other)
@@ -59,47 +66,78 @@ internal sealed partial class PortableVectorClock
     }
 
     // Only the emitting context advances. No carry between lanes.
+    // Allocate the final extent exactly once; retain every prior vector.
     internal PortableVectorClock Tick(ulong dimension)
     {
-        var next = new List<CausalComponent>(lanes.Length);
-        bool inserted = false;
-        foreach (var lane in lanes)
+        int index = Find(dimension);
+        if (index >= 0)
         {
-            if (!inserted && dimension <= lane.Dimension)
-            {
-                next.Add(new(dimension, dimension == lane.Dimension ? checked(lane.Counter + 1) : 1));
-                inserted = true;
-                if (dimension == lane.Dimension) continue;
-            }
-            next.Add(lane);
+            ulong counter = checked(lanes[index].Counter + 1);
+            var next = (CausalComponent[])lanes.Clone();
+            next[index] = new(dimension, counter);
+            return new(Session, next);
         }
-        if (!inserted) next.Add(new(dimension, 1));
-        return new(Session, next.ToArray());
+        index = ~index;
+        var inserted = new CausalComponent[checked(lanes.Length + 1)];
+        lanes.AsSpan(0, index).CopyTo(inserted);
+        inserted[index] = new(dimension, 1);
+        lanes.AsSpan(index).CopyTo(inserted.AsSpan(index + 1));
+        return new(Session, inserted);
     }
 
     internal PortableVectorClock Join(PortableVectorClock other)
     {
         RequireSession(other);
-        var merged = new List<CausalComponent>();
-        int i = 0, j = 0;
+        if (ReferenceEquals(this, other) || other.lanes.Length == 0) return this;
+        if (lanes.Length == 0) return other;
+
+        // A dominated predecessor contributes no new knowledge. Return the
+        // immutable dominating input instead of allocating a redundant vector.
+        // Count the exact union extent during the same ordered scan.
+        bool less = false, greater = false;
+        int i = 0, j = 0, count = 0;
         while (i < lanes.Length || j < other.lanes.Length)
         {
+            count = checked(count + 1);
             if (j == other.lanes.Length || i < lanes.Length && lanes[i].Dimension < other.lanes[j].Dimension)
-                merged.Add(lanes[i++]);
+            { greater = true; i++; }
             else if (i == lanes.Length || other.lanes[j].Dimension < lanes[i].Dimension)
-                merged.Add(other.lanes[j++]);
+            { less = true; j++; }
             else
             {
-                merged.Add(new(lanes[i].Dimension, Math.Max(lanes[i].Counter, other.lanes[j].Counter)));
+                less |= lanes[i].Counter < other.lanes[j].Counter;
+                greater |= lanes[i].Counter > other.lanes[j].Counter;
                 i++; j++;
             }
         }
-        return new(Session, merged.ToArray());
+        if (!less) return this;
+        if (!greater) return other;
+
+        var merged = new CausalComponent[count];
+        i = 0; j = 0;
+        int k = 0;
+        while (i < lanes.Length && j < other.lanes.Length)
+        {
+            if (lanes[i].Dimension < other.lanes[j].Dimension)
+                merged[k++] = lanes[i++];
+            else if (other.lanes[j].Dimension < lanes[i].Dimension)
+                merged[k++] = other.lanes[j++];
+            else
+            {
+                merged[k++] = new(lanes[i].Dimension, Math.Max(lanes[i].Counter, other.lanes[j].Counter));
+                i++; j++;
+            }
+        }
+        lanes.AsSpan(i).CopyTo(merged.AsSpan(k));
+        k += lanes.Length - i;
+        other.lanes.AsSpan(j).CopyTo(merged.AsSpan(k));
+        return new(Session, merged);
     }
 
     internal CausalRelation Compare(PortableVectorClock other)
     {
         RequireSession(other);
+        if (ReferenceEquals(this, other)) return CausalRelation.Equal;
         bool less = false, greater = false;
         int i = 0, j = 0;
         while (i < lanes.Length || j < other.lanes.Length)
@@ -125,8 +163,16 @@ internal sealed partial class PortableVectorClock
     internal static PortableVectorClock Commit(PortableRuntimeEventId id,
         IEnumerable<PortableVectorClock> predecessors)
     {
-        var value = Empty(id.Context.Session);
-        foreach (var predecessor in predecessors) value = value.Join(predecessor);
+        if (id.Context.Session == Guid.Empty) throw new ArgumentException("Missing causal session.");
+        PortableVectorClock? joined = null;
+        foreach (var predecessor in predecessors)
+        {
+            ArgumentNullException.ThrowIfNull(predecessor);
+            if (predecessor.Session != id.Context.Session)
+                throw new InvalidOperationException("Incompatible causal sessions.");
+            joined = joined is null ? predecessor : joined.Join(predecessor);
+        }
+        var value = joined ?? Empty(id.Context.Session);
         if (id.Sequence == 0 || value.Counter(id.Context.Ordinal) != id.Sequence - 1)
             throw new InvalidDataException("Missing, future or inconsistent local predecessor.");
         return value.Tick(id.Context.Ordinal);

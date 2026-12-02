@@ -6,6 +6,39 @@ namespace Ubytec.Tests;
 public sealed class PortableVectorClockTests
 {
     [Fact]
+    public void ImmutableJoinReusesDominatingInputsAndTicksPreserveEveryPriorLane()
+    {
+        Guid session = Guid.NewGuid();
+        var empty = PortableVectorClock.Empty(session);
+        var a = empty.Tick(ulong.MaxValue).Tick(0);
+        var b = a.Tick(0).Tick(42);
+        Assert.Same(a, empty.Join(a));
+        Assert.Same(a, a.Join(empty));
+        Assert.Same(a, a.Join(a));
+        Assert.Same(b, a.Join(b));
+        Assert.Same(b, b.Join(a));
+        Assert.Equal(1UL, a.Counter(0));
+        Assert.Equal(0UL, a.Counter(42));
+        Assert.Equal(2UL, b.Counter(0));
+        Assert.Equal(1UL, b.Counter(42));
+        Assert.Equal(1UL, b.Counter(ulong.MaxValue));
+        var independent = empty.Tick(17).Tick(ulong.MaxValue).Tick(ulong.MaxValue);
+        var merged = b.Join(independent);
+        Assert.Equal(CausalRelation.Concurrent, b.Compare(independent));
+        Assert.Equal(new CausalComponent[] { new(0, 2), new(17, 1), new(42, 1), new(ulong.MaxValue, 2) },
+            merged.Components.ToArray());
+        Assert.Equal(merged.Encode(), independent.Join(b).Encode());
+        Assert.Equal(0UL, b.Counter(17));
+        Assert.Equal(1UL, b.Counter(ulong.MaxValue));
+        Assert.Throws<InvalidOperationException>(() => empty.Join(PortableVectorClock.Empty(Guid.NewGuid())));
+        Assert.Throws<InvalidOperationException>(() => PortableVectorClock.Commit(
+            new(new(session, 0), 1), [PortableVectorClock.Empty(Guid.NewGuid())]));
+        var max = PortableVectorClock.FromNativePublicCells(session, [0, ulong.MaxValue]);
+        Assert.Throws<OverflowException>(() => max.Tick(0));
+        Assert.Equal(ulong.MaxValue, max.Counter(0));
+    }
+
+    [Fact]
     public void SparseVectorMatchesIndependentDagReachability()
     {
         var session = Guid.NewGuid();
