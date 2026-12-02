@@ -10,6 +10,9 @@ namespace Ubytec.Language.Portable;
 /// evidence head. No private section digest is made public in secret mode.
 /// Only trusted exclusive custody can create a checkpoint. Opening it
 /// does not validate semantic restorability or authorize pruning.</summary>
+internal sealed record MediumCheckpointPredecessor(Guid CheckpointId,
+    JournalHeadCheckpoint ManifestPin, ulong SourceOrdinal);
+
 internal sealed class MediumCheckpointStore : IDisposable
 {
     private const int Width = 19;
@@ -23,6 +26,7 @@ internal sealed class MediumCheckpointStore : IDisposable
     private readonly ConfidentialMediumReplayAuthority? access;
     private readonly Func<Guid, JournalHeadCheckpoint, bool>? authorizeState;
     private readonly byte[] binding;
+    private readonly MediumCheckpointPredecessor? predecessor;
     private bool busy;
 
     internal MediumCheckpointStore(string directory, IJournalBlockStore blocks,
@@ -31,7 +35,8 @@ internal sealed class MediumCheckpointStore : IDisposable
         JournalHeadCheckpoint evidencePin, MediumCheckpointLayout layout,
         ReadOnlySpan<byte> masterKey, ConfidentialPlaintextMemory memory,
         IJournalDirectoryBarrier barrier, ConfidentialMediumReplayAuthority? access = null,
-        Func<Guid, JournalHeadCheckpoint, bool>? authorizeState = null)
+        Func<Guid, JournalHeadCheckpoint, bool>? authorizeState = null,
+        MediumCheckpointPredecessor? predecessor = null)
     {
         ArgumentNullException.ThrowIfNull(evidence);
         ArgumentNullException.ThrowIfNull(layout);
@@ -46,6 +51,13 @@ internal sealed class MediumCheckpointStore : IDisposable
             (access is null) != (authorizeState is null) ||
             (access is not null && (access.Domain == Guid.Empty || access.Memory != memory)))
             throw new ArgumentException("Invalid semantic checkpoint storage binding.");
+        if (predecessor is not null &&
+            (predecessor.CheckpointId == Guid.Empty || predecessor.CheckpointId == checkpointId ||
+             predecessor.CheckpointId == source || predecessor.CheckpointId == evidence.JournalId ||
+             predecessor.ManifestPin is null || predecessor.ManifestPin.LastOrdinal == 0 ||
+             predecessor.SourceOrdinal == 0 || predecessor.SourceOrdinal >= sourcePin.LastOrdinal))
+            throw new ArgumentException("Invalid checkpoint predecessor binding.");
+        this.predecessor = predecessor;
         evidence.RequireBinding(source, sourcePin, vectorPin, access is not null, memory);
         evidence.RequireCheckpointAuthority(access);
         if (evidence.PublicSlots != layout.EvidenceSlots)
@@ -57,7 +69,9 @@ internal sealed class MediumCheckpointStore : IDisposable
         // Bind only public admission metadata and authenticated pins. The
         // source and vector payloads need not exist to reopen this store.
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V5\0"u8);
+        hash.AppendData(predecessor is null
+            ? "UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V5\0"u8
+            : "UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V6\0"u8);
         Span<byte> id = stackalloc byte[16];
         foreach (Guid value in new[] { source, checkpointId, evidence.JournalId })
         {
@@ -67,6 +81,15 @@ internal sealed class MediumCheckpointStore : IDisposable
         AppendPin(hash, sourcePin);
         AppendPin(hash, vectorPin);
         AppendPin(hash, evidencePin);
+        if (predecessor is not null)
+        {
+            predecessor.CheckpointId.TryWriteBytes(id);
+            hash.AppendData(id);
+            AppendPin(hash, predecessor.ManifestPin);
+            Span<byte> ordinal = stackalloc byte[8];
+            BinaryPrimitives.WriteUInt64LittleEndian(ordinal, predecessor.SourceOrdinal);
+            hash.AppendData(ordinal);
+        }
         hash.AppendData(layout.Digest());
         hash.AppendData(new byte[] { access is null ? (byte)0 : (byte)1 });
         if (access is not null)
@@ -102,6 +125,34 @@ internal sealed class MediumCheckpointStore : IDisposable
         a.Root.Kind == b.Root.Kind && a.Root.Length == b.Root.Length && a.Root.Digest == b.Root.Digest;
 
     internal ulong SourceOrdinal => sourcePin.LastOrdinal;
+
+    // This descriptor is public authenticated lineage metadata, not an
+    // execution receipt. A reopened successor needs the descriptor but
+    // does not need to reopen or keep the predecessor's private sections.
+    internal MediumCheckpointPredecessor DescribePredecessor(JournalHeadCheckpoint pin)
+    {
+        if (busy) throw new InvalidOperationException("Checkpoint predecessor busy.");
+        _ = OpenComplete(pin);
+        return new(heads.JournalId, pin, SourceOrdinal);
+    }
+
+    private ulong RequirePredecessor(MediumCheckpointStore? previous, JournalHeadCheckpoint? pin)
+    {
+        if (predecessor is null)
+        {
+            if (previous is not null || pin is not null)
+                throw new InvalidDataException("Full checkpoint has no predecessor binding.");
+            return 0;
+        }
+        if (previous is null || pin is null || ReferenceEquals(previous, this) ||
+            previous.heads.JournalId != predecessor.CheckpointId ||
+            !SamePin(pin, predecessor.ManifestPin) || previous.SourceOrdinal != predecessor.SourceOrdinal ||
+            previous.source != source || !ReferenceEquals(previous.access, access) || previous.memory != memory ||
+            !CryptographicOperations.FixedTimeEquals(previous.layout.Digest(), layout.Digest()))
+            throw new InvalidDataException("Incremental checkpoint predecessor differs from its manifest binding.");
+        _ = previous.OpenComplete(pin);
+        return predecessor.SourceOrdinal;
+    }
     internal ConfidentialPlaintextMemory RestoreMemory => memory;
 
     internal void RequireRestoreLayout(MediumCheckpointLayout fresh, bool confidential)
@@ -170,21 +221,79 @@ internal sealed class MediumCheckpointStore : IDisposable
             throw new InvalidDataException("Checkpoint history source ordinal differs.");
     }
 
-    private void VerifyHistory(FileJournalHeadStore sourceHeads,
+    private void ReadHistoryOrRetained(FileJournalHeadStore sourceHeads, ulong ordinal,
+        Span<ulong> destination, MediumCheckpointStore? previous, JournalHeadCheckpoint? previousPin)
+    {
+        if (previous is not null && ordinal <= previous.SourceOrdinal)
+        {
+            if (!previous.TryReadRetainedDependency(previousPin!, ordinal, destination))
+                throw new InvalidDataException("Missing retained causal event in predecessor.");
+        }
+        else ReadHistoryEvent(sourceHeads, ordinal, destination);
+    }
+
+    // Only the independently authenticated previous manifest seeds the
+    // projections. Its complete state is streamed in canonical order;
+    // no historical execution or native dispatch is authorized here.
+    private void SeedHistory(MediumCheckpointStore previous, JournalHeadCheckpoint pin,
         MediumCheckpointTransportHistory history, NativeMediumJournalSession.CheckpointMediumHistory media,
         MediumCheckpointContextHistory contexts, MediumCheckpointVectorHistory vectors)
+    {
+        using var frontier = new ConfidentialPlaintextBuffer(11 * sizeof(ulong), memory);
+        bool hasFrontier = false, hasContexts = false;
+        previous.Visit(pin, (section, bytes) =>
+        {
+            var cells = MemoryMarshal.Cast<byte, ulong>(bytes);
+            switch (section.Kind)
+            {
+                case MediumCheckpointSectionKind.Frontier:
+                    if (hasFrontier || cells.Length != 11 || cells[0] != previous.SourceOrdinal)
+                        throw new InvalidDataException("Invalid predecessor frontier.");
+                    bytes.CopyTo(frontier.Span);
+                    hasFrontier = true;
+                    break;
+                case MediumCheckpointSectionKind.Contexts:
+                    if (!hasFrontier || hasContexts)
+                        throw new InvalidDataException("Invalid predecessor context order.");
+                    contexts.Seed(MemoryMarshal.Cast<byte, ulong>(frontier.ReadOnlySpan), cells);
+                    history.BeginSeed(previous.SourceOrdinal, cells);
+                    hasContexts = true;
+                    break;
+                case MediumCheckpointSectionKind.SharedStatic:
+                case MediumCheckpointSectionKind.SharedDynamic:
+                    if (!hasContexts) throw new InvalidDataException("Missing predecessor context seed.");
+                    media.SeedSection(section, bytes, previous.SourceOrdinal);
+                    break;
+                case MediumCheckpointSectionKind.ScalarQueue:
+                case MediumCheckpointSectionKind.DesignationQueue:
+                    if (!hasContexts) throw new InvalidDataException("Missing predecessor context seed.");
+                    history.SeedSection(section, cells);
+                    break;
+            }
+        });
+        if (!hasFrontier || !hasContexts)
+            throw new InvalidDataException("Incomplete predecessor frontier seed.");
+        history.CompleteSeed();
+        media.RequireCompleteSeed();
+        vectors.Seed(previous.SourceOrdinal);
+    }
+
+    private void VerifyHistory(FileJournalHeadStore sourceHeads,
+        MediumCheckpointTransportHistory history, NativeMediumJournalSession.CheckpointMediumHistory media,
+        MediumCheckpointContextHistory contexts, MediumCheckpointVectorHistory vectors,
+        MediumCheckpointStore? previous, JournalHeadCheckpoint? previousPin, ulong prefix)
     {
         using var owner = new ConfidentialPlaintextBuffer(PublicMediumJournalBridge.Width * sizeof(ulong), memory);
         using var dependency = new ConfidentialPlaintextBuffer(PublicMediumJournalBridge.Width * sizeof(ulong), memory);
         ulong ReadClock(ulong ordinal)
         {
             var parent = MemoryMarshal.Cast<byte, ulong>(dependency.Span);
-            ReadHistoryEvent(sourceHeads, ordinal, parent);
+            ReadHistoryOrRetained(sourceHeads, ordinal, parent, previous, previousPin);
             ulong clock = parent[3];
             parent.Clear();
             return clock;
         }
-        for (ulong ordinal = 1; ; ++ordinal)
+        for (ulong ordinal = checked(prefix + 1); ; ++ordinal)
         {
             var row = MemoryMarshal.Cast<byte, ulong>(owner.Span);
             ReadHistoryEvent(sourceHeads, ordinal, row);
@@ -203,11 +312,13 @@ internal sealed class MediumCheckpointStore : IDisposable
     // a partial head cannot pass OpenComplete. A final rename with an
     // uncertain barrier can be recovered using its exact external pin.
     internal JournalHeadCheckpoint Build(FileJournalHeadStore sourceHeads,
-        NativeMediumJournalSession session, MediumJournalVectorArchive archive)
+        NativeMediumJournalSession session, MediumJournalVectorArchive archive,
+        MediumCheckpointStore? previous = null, JournalHeadCheckpoint? previousPin = null)
     {
         ArgumentNullException.ThrowIfNull(archive);
         if (access is not null) throw new UnauthorizedAccessException("Public archive cannot verify a confidential checkpoint.");
         archive.RequireCheckpointSource(sourceHeads, sourcePin);
+        archive.RequireRetainedPrefix(previous, previousPin);
         if (!SamePin(archive.Checkpoint, vectorPin) || vectorPin.LastOrdinal != sourcePin.LastOrdinal)
             throw new InvalidDataException("Checkpoint requires the exact complete vector prefix.");
         void Read(ulong ordinal, Span<ulong> destination)
@@ -225,16 +336,18 @@ internal sealed class MediumCheckpointStore : IDisposable
                 previous = lane.Dimension;
             }
         }
-        return BuildCore(sourceHeads, session, Read, null);
+        return BuildCore(sourceHeads, session, Read, null, previous, previousPin);
     }
 
     internal JournalHeadCheckpoint Build(FileJournalHeadStore sourceHeads,
-        NativeMediumJournalSession session, ConfidentialMediumVectorArchive archive, IConfidentialKemEncapsulator sender)
+        NativeMediumJournalSession session, ConfidentialMediumVectorArchive archive, IConfidentialKemEncapsulator sender,
+        MediumCheckpointStore? previous = null, JournalHeadCheckpoint? previousPin = null)
     {
         ArgumentNullException.ThrowIfNull(archive);
         if (access is null) throw new UnauthorizedAccessException("Protected archive requires confidential checkpoint authority.");
         archive.RequireCheckpointSource(sourceHeads, sourcePin, memory);
         archive.RequireEvidenceAuthority(access);
+        archive.RequireRetainedPrefix(previous, previousPin);
         if (!SamePin(archive.Checkpoint, vectorPin) || vectorPin.LastOrdinal != sourcePin.LastOrdinal)
             throw new InvalidDataException("Checkpoint requires the exact complete protected vector prefix.");
         void Read(ulong ordinal, Span<ulong> destination)
@@ -245,12 +358,13 @@ internal sealed class MediumCheckpointStore : IDisposable
             if (clock.Session != source) throw new InvalidDataException("Protected vector session differs.");
             MediumCheckpointVectorHistory.Decode(clock.Cells, clock.Count, destination);
         }
-        return BuildCore(sourceHeads, session, Read, sender);
+        return BuildCore(sourceHeads, session, Read, sender, previous, previousPin);
     }
 
     private JournalHeadCheckpoint BuildCore(FileJournalHeadStore sourceHeads,
         NativeMediumJournalSession session, MediumCheckpointVectorHistory.ReadVector readVector,
-        IConfidentialKemEncapsulator? sender)
+        IConfidentialKemEncapsulator? sender, MediumCheckpointStore? previous,
+        JournalHeadCheckpoint? previousPin)
     {
         ArgumentNullException.ThrowIfNull(sourceHeads);
         ArgumentNullException.ThrowIfNull(session);
@@ -261,6 +375,7 @@ internal sealed class MediumCheckpointStore : IDisposable
         {
             RequireStateAuthority();
             session.RequireCheckpointVisibility(access is not null);
+            ulong prefix = RequirePredecessor(previous, previousPin);
             sourceHeads.SynchronizeCheckpoint(sourcePin, barrier);
             evidence.SynchronizeComplete(evidencePin, barrier);
             using var scalarHeader = session.CaptureCheckpointQueueChunk(sourceHeads, sourcePin, memory, false, 0);
@@ -273,7 +388,8 @@ internal sealed class MediumCheckpointStore : IDisposable
             using var contexts = new MediumCheckpointContextHistory(layout.Contexts,
                 MemoryMarshal.Cast<byte, ulong>(frontier.ReadOnlySpan)[4], memory);
             using var vectors = new MediumCheckpointVectorHistory(layout.Contexts, memory, readVector);
-            VerifyHistory(sourceHeads, history, media, contexts, vectors);
+            if (previous is not null) SeedHistory(previous, previousPin!, history, media, contexts, vectors);
+            VerifyHistory(sourceHeads, history, media, contexts, vectors, previous, previousPin, prefix);
             // Bind every persisted evidence event and vector to the
             // independently validated source and archive, before the
             // manifest is reachable. Match exact ordered root coverage
@@ -284,7 +400,7 @@ internal sealed class MediumCheckpointStore : IDisposable
                     emit => session.VisitCheckpointCausalRoots(sourceHeads, sourcePin, memory, emit), record =>
                 {
                     var row = MemoryMarshal.Cast<byte, ulong>(original.Span);
-                    ReadHistoryEvent(sourceHeads, record[0], row);
+                    ReadHistoryOrRetained(sourceHeads, record[0], row, previous, previousPin);
                     if (!row.SequenceEqual(MediumCheckpointCausalEvidence.Event(record)))
                         throw new InvalidDataException("Checkpoint evidence differs from its authenticated source event.");
                     vectors.VerifyEvidence(record);
@@ -321,7 +437,7 @@ internal sealed class MediumCheckpointStore : IDisposable
             evidence.SynchronizeComplete(evidencePin, barrier);
             RequireStateAuthority();
             byte[] marker = new byte[68];
-            "MCP5"u8.CopyTo(marker);
+            (predecessor is null ? "MCP5"u8 : "MCP6"u8).CopyTo(marker);
             binding.CopyTo(marker, 4);
             Convert.FromHexString(current.Digest).CopyTo(marker, 36);
             return heads.Append(current, (ulong)layout.Count + 1, 1,
@@ -342,7 +458,7 @@ internal sealed class MediumCheckpointStore : IDisposable
             ?? throw new InvalidDataException("Missing checkpoint manifest.");
         var marker = heads.ReadBlock(range.Block);
         if (range.First != final || range.Last != final || marker.Reference.Kind != JournalStorageKind.Public ||
-            marker.Bytes.Length != 68 || !marker.Bytes[..4].SequenceEqual("MCP5"u8) ||
+            marker.Bytes.Length != 68 || !marker.Bytes[..4].SequenceEqual(predecessor is null ? "MCP5"u8 : "MCP6"u8) ||
             !CryptographicOperations.FixedTimeEquals(marker.Bytes[4..36], binding))
             throw new InvalidDataException("Invalid checkpoint manifest binding.");
         var previous = heads.OpenCheckpoint(final - 1, Convert.ToHexString(marker.Bytes[36..]));
