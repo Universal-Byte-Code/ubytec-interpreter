@@ -2086,6 +2086,18 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return 1
     }
 
+    // Activate a completely validated checkpoint into comparison-only
+    // mode. The publication policy stored in its image is unchanged
+    // during staging; no guest turn executes between these transitions.
+    func TemporalTypedMediumCheckpointActivateReplay(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 policy) -> t_uint64
+    {
+        if TemporalTypedMediumCheckpointActivate(@run, @control, @extent, @ordinal, @policy) != 1
+            return 0
+        end
+        call TemporalCellSet(@control, 19, @policy + 2)
+        return 1
+    }
+
     // Validate all rows, including conservation of the committed local
     // sequences and distinct last events, before importing any state.
     // Result types are checked separately after the exact type DAG rebuild.
