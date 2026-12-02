@@ -5419,6 +5419,24 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
                         using var capturedDynamic = rootRecovery.CaptureCheckpointSharedDynamic(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
+                        using (var history = rootRecovery.CreateCheckpointMediumHistory(secondHeads, interrupted,
+                            ConfidentialPlaintextMemory.Guarded))
+                        {
+                            ulong[] eventRow = new ulong[39]; // public fixture
+                            for (ulong ordinal = 1; ordinal <= interrupted.LastOrdinal; ++ordinal)
+                            {
+                                Assert.True(secondWriter.TryRead(ordinal, eventRow));
+                                history.Apply(eventRow);
+                            }
+                            history.Compare(new(MediumCheckpointSectionKind.SharedStatic, 0, capturedStatic.ReadOnlySpan.Length / 8),
+                                capturedStatic.ReadOnlySpan);
+                            history.Compare(new(MediumCheckpointSectionKind.SharedDynamic, 0, capturedDynamic.ReadOnlySpan.Length / 8),
+                                capturedDynamic.ReadOnlySpan);
+                            byte[] wrong = capturedStatic.ReadOnlySpan.ToArray();
+                            wrong[8 * 8] ^= 1;
+                            Assert.Throws<InvalidDataException>(() => history.Compare(
+                                new(MediumCheckpointSectionKind.SharedStatic, 0, wrong.Length / 8), wrong));
+                        }
                         Assert.Equal(0UL, MemoryMarshal.Cast<byte, ulong>(capturedDynamic.ReadOnlySpan)[1]);
                         using var capturedIndividuals = rootRecovery.CaptureCheckpointIndividuals(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);

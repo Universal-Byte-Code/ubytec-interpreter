@@ -820,6 +820,87 @@ internal sealed unsafe class NativeMediumJournalSession
         using var finalBoundary = CaptureCheckpointFrontier(heads, pin, memory);
     }
 
+
+    // Independent historical shared medium projection. The original
+    // admitted bytes remain immutable; no live table is modified.
+    internal sealed class CheckpointMediumHistory : IDisposable
+    {
+        private readonly InvokeEntry invoke;
+        private readonly ulong receipt;
+        private readonly ConfidentialPlaintextBuffer table, dynamicTable, work;
+        private const int InitCells = 69894;
+
+        internal CheckpointMediumHistory(InvokeEntry invoke, ulong receipt,
+            int staticCells, int dynamicCells, ConfidentialPlaintextMemory memory)
+        {
+            this.invoke = invoke; this.receipt = receipt;
+            table = new(checked(staticCells * sizeof(ulong)), memory);
+            try
+            {
+                dynamicTable = new(checked(dynamicCells * sizeof(ulong)), memory);
+                try { work = new(InitCells * sizeof(ulong), memory); }
+                catch { dynamicTable.Dispose(); throw; }
+            }
+            catch { table.Dispose(); throw; }
+            try
+            {
+                fixed (byte* a = table.Span)
+                fixed (byte* b = dynamicTable.Span)
+                fixed (byte* scratch = work.Span)
+                    if (invoke("TemporalTypedMediumHistoryInit", [receipt,
+                        Address((nint)a), (ulong)staticCells, Address((nint)b), (ulong)dynamicCells,
+                        Address((nint)scratch), InitCells]) != 1)
+                        throw new InvalidDataException("Could not reconstruct admitted shared medium genesis.");
+                work.Span.Clear();
+            }
+            catch { Dispose(); throw; }
+        }
+
+        internal void Apply(ReadOnlySpan<ulong> row)
+        {
+            fixed (byte* a = table.Span)
+            fixed (byte* b = dynamicTable.Span)
+            fixed (byte* scratch = work.Span)
+            fixed (ulong* input = row)
+                if (invoke("TemporalTypedMediumHistoryApply", [receipt, Address((nint)a),
+                    Address((nint)b), Address((nint)input), Address((nint)scratch), 13]) != 1)
+                    throw new InvalidDataException("Shared medium history differs from authenticated event.");
+        }
+
+        internal void Compare(MediumCheckpointSection section, ReadOnlySpan<byte> bytes)
+        {
+            bool equal = section.Kind == MediumCheckpointSectionKind.SharedStatic
+                ? bytes.SequenceEqual(table.ReadOnlySpan)
+                : section.Kind == MediumCheckpointSectionKind.SharedDynamic &&
+                    bytes.Length == dynamicTable.ReadOnlySpan.Length &&
+                    bytes[..8].SequenceEqual(dynamicTable.ReadOnlySpan[..8]) &&
+                    BinaryIsZero(bytes[8..16]) &&
+                    bytes[16..].SequenceEqual(dynamicTable.ReadOnlySpan[16..]);
+            if (!equal) throw new InvalidDataException("Captured shared medium differs from reconstructed history.");
+        }
+
+        private static bool BinaryIsZero(ReadOnlySpan<byte> bytes)
+        {
+            foreach (byte value in bytes) if (value != 0) return false;
+            return true;
+        }
+
+        public void Dispose()
+        {
+            try { work.Dispose(); }
+            finally { try { dynamicTable.Dispose(); } finally { table.Dispose(); } }
+        }
+    }
+
+    internal CheckpointMediumHistory CreateCheckpointMediumHistory(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory)
+    {
+        using var a = CaptureCheckpointSharedStatic(heads, pin, memory);
+        using var b = CaptureCheckpointSharedDynamic(heads, pin, memory);
+        return new(invoke, Cell(14), a.ReadOnlySpan.Length / sizeof(ulong),
+            b.ReadOnlySpan.Length / sizeof(ulong), memory);
+    }
+
     // Capacity-derived policy; callers need not guess the number of roots.
     // The archive capacity determines the encrypted evidence lane extent.
     internal MediumCheckpointEvidenceStore CreateCheckpointEvidenceStore(string directory,

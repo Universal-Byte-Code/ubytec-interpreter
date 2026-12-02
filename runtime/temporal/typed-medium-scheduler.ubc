@@ -4041,4 +4041,259 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return TemporalTypedCheckpointIdentityUnique(@work, @scalarCount + @designationCount)
     }
+
+    // Reconstruct independent genesis tables from the immutable, already
+    // admitted wire trailer. The last process directory row locates the
+    // trailer, and the admitted registry offset locates the binding.
+    // No saved runtime value or depleted quota is used as initial data.
+    func TemporalTypedMediumHistoryInit(t_uint64 receipt,t_uint64 table,t_uint64 tableExtent,t_uint64 dynamic,t_uint64 dynamicExtent,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        if @receipt == 0 || TemporalCellGet(@receipt, 0) != 4 || @workExtent != 69894 || @work == 0 || @table == 0 || @dynamic == 0
+            return 0
+        end
+        t_uint64 oldTable = TemporalCellGet(@receipt, 12)
+        t_uint64 oldDynamic = TemporalCellGet(@receipt, 13)
+        t_uint64 topology = TemporalCellGet(@receipt, 10)
+        t_uint64 functions = TemporalCellGet(@receipt, 8)
+        t_uint64 bytes = TemporalCellGet(@receipt, 1)
+        t_uint64 length = TemporalCellGet(@receipt, 2)
+        t_uint64 contexts = TemporalCellGet(@topology, 0)
+        if @contexts == 0 || @contexts > 128 || @tableExtent != TemporalTypedMediumCells(TemporalCellGet(@oldTable, 3), TemporalCellGet(@oldTable, 4)) || @dynamicExtent != TemporalTypedDynamicCells(TemporalCellGet(@oldDynamic, 2), TemporalCellGet(@oldDynamic, 4), TemporalCellGet(@oldDynamic, 5))
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@table, @tableExtent, @dynamic, @dynamicExtent) || !TemporalTypedJournalDisjoint(@work, @workExtent, @table, @tableExtent) || !TemporalTypedJournalDisjoint(@work, @workExtent, @dynamic, @dynamicExtent) || !TemporalTypedJournalDisjoint(@table, @tableExtent, @oldTable, @tableExtent) || !TemporalTypedJournalDisjoint(@dynamic, @dynamicExtent, @oldDynamic, @dynamicExtent)
+            return 0
+        end
+        t_uint64 root = TemporalTypedProcessRow(@topology, @contexts - 1)
+        t_uint64 cursor = TemporalCellGet(@root, 0) + TemporalCellGet(@root, 1) + 4
+        t_uint64 binding = TemporalCellGet(@functions, 2)
+        if @cursor >= @binding || @binding >= @length
+            return 0
+        end
+        t_uint64 names = TemporalCellAddress(@work, 6)
+        t_uint64 locations = TemporalCellAddress(@names, 2304)
+        t_uint64 grants = TemporalCellAddress(@locations, 3072)
+        t_uint64 authorities = TemporalCellAddress(@grants, 24576)
+        t_uint64 relations = TemporalCellAddress(@authorities, 28672)
+        t_uint64 designations = TemporalCellAddress(@relations, 3072)
+        if TemporalTypedReadMediumTrailer(@bytes, @length, @cursor, @contexts, @work, @names, 2304, @locations, 3072, @grants, 24576, @authorities, 28672, @relations, 3072, @designations, 8192, @bytes + @binding, @length - @binding) != @binding
+            return 0
+        end
+        if TemporalCellGet(@work, 1) != TemporalCellGet(@oldTable, 3) || TemporalCellGet(@work, 2) != TemporalCellGet(@oldTable, 4) || TemporalCellGet(@work, 3) != TemporalCellGet(@oldDynamic, 4)
+            return 0
+        end
+        if !TemporalTypedMediumInit(@table, @tableExtent, @contexts, TemporalCellGet(@work, 0), @locations, TemporalCellGet(@work, 1), 3072, @grants, TemporalCellGet(@work, 2), 24576)
+            return 0
+        end
+        return TemporalTypedDynamicInit(@dynamic, @dynamicExtent, @table, TemporalCellGet(@oldDynamic, 2), @authorities, TemporalCellGet(@work, 3), 28672, TemporalCellGet(@oldDynamic, 5))
+    }
+
+    // Exact common type descriptor carried by creation/retirement and
+    // designation transport. Ordinary read/write effects report their
+    // scalar result type instead; for those, require a historical grant
+    // for the emitter and identity (and exact legacy slot if encoded).
+    func TemporalTypedMediumHistoryGrant(t_uint64 table,t_uint64 dynamic,t_uint64 context,t_uint64 identity,t_uint64 primitive,t_uint64 rights) -> t_uint64
+    {
+        t_uint64 i 0
+        if @identity <= TemporalCellGet(@table, 3)
+            while @i < TemporalCellGet(@table, 4)
+                t_uint64 grant = TemporalTypedMediumGrant(@table, @i)
+                if TemporalCellGet(@grant, 0) == @context && TemporalCellGet(@grant, 2) == @identity && TemporalTypedMediumResolve(@table, @context, TemporalCellGet(@grant, 1), @primitive, @rights) == @identity
+                    return 1
+                end
+                ++i
+            end
+        else
+            while @i < TemporalCellGet(@dynamic, 6)
+                t_uint64 grant = TemporalTypedDynamicResolution(@dynamic, @i)
+                if TemporalCellGet(@grant, 0) == @context && TemporalCellGet(@grant, 1) == @identity && TemporalTypedDynamicResolve(@dynamic, @context, TemporalCellGet(@grant, 2), TemporalCellGet(@grant, 3), @identity, @primitive, @rights) == @identity
+                    return 1
+                end
+                ++i
+            end
+        end
+        return 0
+    }
+
+    // Apply shared effects to the disposable historical tables using
+    // the same transition kernels as execution. On mismatch discard
+    // the entire projection; do not roll back a partially applied row.
+    func TemporalTypedMediumHistoryApply(t_uint64 receipt,t_uint64 table,t_uint64 dynamic,t_uint64 event,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        if @receipt == 0 || TemporalCellGet(@receipt, 0) != 4 || @event == 0 || @work == 0 || @workExtent < 13 || @table == 0 || @dynamic == 0 || TemporalCellGet(@dynamic, 1) != @table
+            return 0
+        end
+        t_uint64 kind = TemporalCellGet(@event, 5)
+        if @kind < 19 || @kind > 25
+            return 1
+        end
+        t_uint64 op = TemporalCellGet(@event, 15)
+        t_uint64 context = TemporalCellGet(@event, 1)
+        t_uint64 commit = TemporalCellGet(@event, 4)
+        t_uint64 primitive = TemporalCellGet(@event, 18)
+        t_uint64 bits = TemporalCellGet(@event, 19)
+        t_uint64 detail = TemporalCellAddress(@event, 26)
+        t_uint64 count = TemporalCellGet(@event, 25)
+        t_uint64 identity = @bits
+        t_uint64 initial = TemporalCellGet(@table, 3)
+        if @context == 0 || @context > TemporalCellGet(@table, 1) || @commit == 0 || TemporalCellGet(@event, 16) != @kind - 15 || TemporalCellGet(@event, 23) != @commit
+            return 0
+        end
+        t_uint64 pool = TemporalCellGet(@receipt, 15)
+        t_uint64 fn = TemporalCellGet(@event, 7)
+        t_uint64 pc = TemporalCellGet(@event, 8)
+        t_uint64 functions = TemporalCellGet(@receipt, 8)
+        t_uint64 bytes = TemporalCellGet(@receipt, 1)
+        t_uint64 length = TemporalCellGet(@receipt, 2)
+        if @fn >= TemporalCellGet(@functions, 0) || @pc >= TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 4)
+            return 0
+        end
+        t_uint64 offset = TemporalTypedSite(@functions, TemporalCellGet(@receipt, 9), @fn, @pc)
+        if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != @op
+            return 0
+        end
+        t_uint64 row 0
+        t_uint64 slot 0
+        if @kind == 19
+            identity = TemporalCellGet(@detail, 0)
+            if @identity == 0 || @count != 13
+                return 0
+            end
+            t_uint64 operation 0
+            if @op >= 515 && @op <= 518
+                operation = @op - 514
+                slot = TemporalReadU32(@bytes, @offset + 3)
+                if @primitive != 10 || TemporalTypedMediumResolve(@table, @context, @slot, @primitive, TemporalTypedMediumRequired(@operation)) != @identity
+                    return 0
+                end
+            else
+                if @op == 80
+                    operation = 1
+                else
+                    if @op != 81 && @op != 257
+                        return 0
+                    end
+                    operation = 2
+                end
+                if !TemporalTypedMediumHistoryGrant(@table, @dynamic, @context, @identity, @primitive, TemporalTypedMediumRequired(@operation))
+                    return 0
+                end
+            end
+            if @identity <= @initial
+                row = TemporalTypedMediumLocation(@table, @identity)
+            else
+                row = TemporalTypedDynamicFind(@dynamic, @identity)
+            end
+            if !TemporalTypedMediumCommitRow(@row, @identity, @primitive, @operation, TemporalCellGet(@detail, 7), TemporalCellGet(@detail, 8), @commit, @work, @workExtent) || @bits != TemporalCellGet(@work, 12) || TemporalCellGet(@event, 21) != TemporalCellGet(@work, 10)
+                return 0
+            end
+        else
+            t_uint64 key = TemporalCellGet(@event, 24)
+            if !TemporalTypedOriginCommonType(@pool, @key)
+                return 0
+            end
+            t_uint64 typeRow = TemporalTypedInternRow(@pool, @key)
+            t_uint64 lo = TemporalCellGet(@typeRow, 1)
+            t_uint64 hi = TemporalCellGet(@typeRow, 2)
+            if TemporalCellGet(@typeRow, 5) != @primitive
+                return 0
+            end
+            // Common instruction sites encode the exact nominal type.
+            t_uint64 position = @offset + 3
+            if @op >= 519 && @op <= 521
+                slot = TemporalReadU32(@bytes, @position)
+                position = @position + 4
+            end
+            if @op < 519 || @op > 523 || TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, @position)) != @key
+                return 0
+            end
+            if @kind == 20
+                return @op == 519 && @count == 0 && @identity != 0 && TemporalTypedMediumResolve(@table, @context, @slot, @primitive, 0) == @identity
+            end
+            if @kind == 21
+                if @op != 523 || @count != 5 || TemporalTypedDynamicCreate(@dynamic, @context, @lo, @hi, @primitive, TemporalCellGet(@detail, 3), @commit, @work, @workExtent) != @identity || @identity == 0
+                    return 0
+                end
+            else
+                if @kind == 22
+                    if @op != 522 || @count != 6 || @identity == 0
+                        return 0
+                    end
+                    if @identity <= @initial
+                        slot = TemporalTypedInternedCommonSlotCore(@table, @pool, @context, @key, @identity, 8)
+                        if @slot == 0 || !TemporalTypedMediumRetire(@table, @context, @slot - 1, @primitive, @lo, @hi, @commit, @work, @workExtent)
+                            return 0
+                        end
+                    else
+                        if !TemporalTypedDynamicRetire(@dynamic, @context, @lo, @hi, @identity, @primitive, @commit, @work, @workExtent)
+                            return 0
+                        end
+                    end
+                    if TemporalCellGet(@event, 21) != TemporalCellGet(@work, 4)
+                        return 0
+                    end
+                else
+                    t_uint64 pipes = TemporalCellGet(@receipt, 14)
+                    t_uint64 peer = TemporalCellGet(@event, 17)
+                    if @peer != @slot + 1 || @identity == 0
+                        return 0
+                    end
+                    t_uint64 edgeOrdinal 0
+                    if @kind == 23
+                        if @op != 520 || @count != 0
+                            return 0
+                        end
+                        edgeOrdinal = TemporalTypedDesignationPipeFind(@pipes, @context, @peer, @primitive, @lo, @hi, 1)
+                    else
+                        if @op != 521 || @count != 8
+                            return 0
+                        end
+                        edgeOrdinal = TemporalTypedDesignationPipeFind(@pipes, @peer, @context, @primitive, @lo, @hi, 0)
+                    end
+                    if @edgeOrdinal == 0
+                        return 0
+                    end
+                    t_uint64 edge = TemporalTypedDesignationPipeEdge(@pipes, @edgeOrdinal - 1)
+                    t_uint64 source = TemporalCellGet(@edge, 0)
+                    t_uint64 destination = TemporalCellGet(@edge, 1)
+                    t_uint64 fromLo = TemporalCellGet(@edge, 4)
+                    t_uint64 fromHi = TemporalCellGet(@edge, 5)
+                    t_uint64 toLo = TemporalCellGet(@edge, 6)
+                    t_uint64 toHi = TemporalCellGet(@edge, 7)
+                    t_uint64 retirement 0
+                    if @identity <= @initial
+                        retirement = TemporalTypedMediumRetirement(@table, @identity)
+                        if @kind != 25 && !TemporalTypedMediumTransfer(@table, @source, @destination, @fromLo, @fromHi, @toLo, @toHi, @identity, @primitive)
+                            return 0
+                        end
+                    else
+                        if TemporalCellGet(@edge, 3) != 1 || TemporalTypedDynamicResolve(@dynamic, @source, @fromLo, @fromHi, @identity, @primitive, 0) != @identity
+                            return 0
+                        end
+                        row = TemporalTypedDynamicFind(@dynamic, @identity)
+                        t_uint64 authority = TemporalTypedDynamicFindAuthority(@dynamic, @destination, @toLo, @toHi, @primitive, 0)
+                        if @row == 0 || @authority == 0 || TemporalCellGet(@row, 1) != TemporalCellGet(@edge, 8) || TemporalCellGet(@authority, 1) != TemporalCellGet(@edge, 8)
+                            return 0
+                        end
+                        retirement = TemporalTypedDynamicRetirement(@dynamic, @identity)
+                        if @kind == 24 && !TemporalTypedDynamicReceive(@dynamic, @source, @destination, @fromLo, @fromHi, @toLo, @toHi, @identity, @primitive)
+                            return 0
+                        end
+                    end
+                    if @kind == 25
+                        return @retirement != 0 && @retirement == TemporalCellGet(@event, 22) && @retirement > TemporalCellGet(@event, 21) && @retirement < @commit
+                    end
+                    return @retirement == 0 && TemporalCellGet(@event, 22) == 0
+                end
+            end
+        end
+        t_uint64 i 0
+        while @i < @count
+            if TemporalCellGet(@work, @i) != TemporalCellGet(@detail, @i)
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
 }
