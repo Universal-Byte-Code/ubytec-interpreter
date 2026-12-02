@@ -22,6 +22,14 @@ internal sealed partial class MediumJournalBoundaryArchive
                 Runs(roots, i, analysis) is not { } row) return null;
             rows[i] = row;
         }
+        return FitPeriodicRows(anchor, rows);
+    }
+
+    private static byte[]? FitPeriodicRows(ReadOnlySpan<byte> anchor,
+        PortableCausalBoundary.UniformInterval[][] rows)
+    {
+        int n = rows.Length;
+        if (anchor.Length != HeaderBytes || n < 6 || n > PeriodSearchRows) return null;
         byte[]? best = null;
         for (int period = 2; period <= Math.Min(PeriodLimit, n / 3); ++period)
         {

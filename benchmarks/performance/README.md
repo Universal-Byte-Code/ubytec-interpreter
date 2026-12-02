@@ -230,3 +230,7 @@ Symbolic projection now validates all original hot-parent edges, deduplicates or
 #### Allocation-aware symbolic operations
 
 The immutable symbolic working state now has an inline empty/single-interval variant and an array-backed multi-run variant. Hot joins use bounded stack scratch rather than temporary lists and reuse existing operands on dominance. Hot ticks use a specialized ordered singleton overlay with adjacent normalization, including direct O(1) boundary extensions and singleton increments. Exceeding the run budget selects radix fallback; no wire format or default projection policy changes. The existing seven-sample benchmark measures the new implementation without I/O. Differential tests cover adjacent merging, gaps, unsigned endpoints, overflow and budget fallback.
+
+#### Publication-boundary adaptive symbolic re-entry
+
+Reuse exact VBP7, VBP8 and VBPB models selected at a completed publication to re-enter symbolic projection for missing hot states. No per-event probing of irregular radix trees, no changes to default policy, and no reconstruction from approximate models. Complete dense symbolic batches can emit existing affine strips or periodic wire models directly when their size beats the existing conservative lower bound; otherwise the ordinary selector runs. The periodic fitter shares its exact row validation and wire encoder with the radix path. Telemetry counts re-entered rows separately. Reopen test covers a full radix batch followed by direct symbolic publication.

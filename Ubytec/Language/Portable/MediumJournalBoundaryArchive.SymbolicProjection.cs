@@ -8,6 +8,27 @@ internal sealed partial class MediumJournalBoundaryArchive
     private readonly record struct SymbolicParent(PortableSymbolicCausalBoundary State, PortableRuntimeEventId Id);
     internal long SymbolicRows { get; private set; }
     internal long SymbolicTables { get; private set; }
+    internal long SymbolicReentries { get; private set; }
+
+    // Re-enter only at a publication boundary with a selected exact
+    // dense geometry model. This provides a natural hysteresis window:
+    // do not repeatedly extract runs from an irregular radix tree.
+    private void ReenterSymbolicBatch(byte[] table, PortableSymbolicCausalBoundary?[] roots)
+    {
+        if (!table.AsSpan(0, 4).SequenceEqual("VBP7"u8) &&
+            !table.AsSpan(0, 4).SequenceEqual("VBP8"u8) &&
+            !table.AsSpan(0, 4).SequenceEqual("VBPB"u8)) return;
+        var model = DecodeGeometryModel(table, (ulong)roots.Length);
+        for (int i = 0; i < roots.Length; ++i)
+        {
+            if (roots[i] is not null) continue;
+            var recipe = model.Recipe((ulong)i);
+            roots[i] = recipe.Geometry is { } single
+                ? PortableSymbolicCausalBoundary.Create(source.JournalId, 1, 0, [single])
+                : PortableSymbolicCausalBoundary.Create(source.JournalId, 1, 0, recipe.Strips!);
+            ++SymbolicReentries;
+        }
+    }
 
     private static PortableSymbolicCausalBoundary? TryProjectSymbolically(PortableRuntimeEventId id,
         ulong first, ReadOnlySpan<ulong> edges, ReadOnlySpan<int> fields,
@@ -92,32 +113,59 @@ internal sealed partial class MediumJournalBoundaryArchive
     private static byte[]? TryEncodeSymbolicBatch(ReadOnlySpan<byte> anchor,
         PortableSymbolicCausalBoundary?[] roots)
     {
-        // Direct VBP7 emission for a complete exact affine batch.
-        // All other cases materialize and reuse the existing selector.
-        if (roots.Length == 0 || roots[0] is not { Stride: 1 } first || first.Runs.Length > 1)
-            return null;
-        var a = first.Runs.Length == 0 ? PortableCausalBoundary.UniformInterval.Empty : first.Runs[0];
-        var b = a;
-        if (roots.Length > 1)
-        {
-            if (roots[1] is not { Stride: 1 } second || second.Runs.Length > 1) return null;
-            b = second.Runs.Length == 0 ? PortableCausalBoundary.UniformInterval.Empty : second.Runs[0];
-        }
-        var model = new AffineSurface((Int128)a.Start, (Int128)a.End, a.Counter,
-            (Int128)b.Start - (Int128)a.Start, (Int128)b.End - (Int128)a.End,
-            (Int128)b.Counter - a.Counter);
-        for (int i = 0; i < roots.Length; ++i)
-        {
-            if (roots[i] is not { Stride: 1 } state || state.Session != first.Session ||
-                state.Runs.Length > 1) return null;
-            var actual = state.Runs.Length == 0 ? PortableCausalBoundary.UniformInterval.Empty : state.Runs[0];
-            try { if (model.Row((ulong)i) != actual) return null; }
-            catch (InvalidDataException) { return null; }
-        }
-        var table = EncodeAffineTable(anchor, model);
+        if (roots.Length == 0 || roots[0] is not { Stride: 1 } first) return null;
+        foreach (var state in roots)
+            if (state is null || state.Stride != 1 || state.Session != first.Session)
+                return null;
+
         long lower = Math.Min(HeaderBytes + (long)roots.Length * PinBytes,
             PackedRootHeader + RootDictionaryRecord + ((long)roots.Length * 6 + 7) / 8);
         lower = Math.Min(lower, HeaderBytes + FullRootRecord + (long)roots.Length * 4);
-        return table.Length < lower ? table : null;
+
+        // Preserve the cheap single-interval path, then try constant
+        // strip topology and periodic affine phases directly on runs.
+        int n = first.Runs.Length;
+        if (n <= StripLimit && (roots.Length >= 2 || n <= 1))
+        {
+            var a = first.Runs;
+            var b = roots.Length > 1 ? roots[1]!.Runs : a;
+            if (a.Length == b.Length)
+            {
+                var models = new AffineSurface[Math.Max(1, n)];
+                if (n == 0) models[0] = new(0, 0, 0, 0, 0, 0);
+                for (int j = 0; j < n; ++j)
+                    models[j] = new((Int128)a[j].Start, (Int128)a[j].End, a[j].Counter,
+                        (Int128)b[j].Start - (Int128)a[j].Start,
+                        (Int128)b[j].End - (Int128)a[j].End,
+                        (Int128)b[j].Counter - a[j].Counter);
+                bool exact = true;
+                try
+                {
+                    for (int i = 0; i < roots.Length && exact; ++i)
+                    {
+                        var actual = roots[i]!.Runs;
+                        if (actual.Length != n) { exact = false; break; }
+                        for (int j = 0; j < n; ++j)
+                            if (models[j].Row((ulong)i) != actual[j]) { exact = false; break; }
+                    }
+                }
+                catch (InvalidDataException) { exact = false; }
+                if (exact)
+                {
+                    var table = n <= 1 ? EncodeAffineTable(anchor, models[0]) : EncodeStripTable(anchor, models);
+                    if (table.Length < lower) return table;
+                }
+            }
+        }
+        if (roots.Length < 6 || roots.Length > PeriodSearchRows) return null;
+        var rows = new PortableCausalBoundary.UniformInterval[roots.Length][];
+        for (int i = 0; i < rows.Length; ++i)
+        {
+            var runs = roots[i]!.Runs;
+            if (runs.Length > StripLimit) return null;
+            rows[i] = runs.ToArray();
+        }
+        var periodic = FitPeriodicRows(anchor, rows);
+        return periodic is not null && periodic.Length < lower ? periodic : null;
     }
 }

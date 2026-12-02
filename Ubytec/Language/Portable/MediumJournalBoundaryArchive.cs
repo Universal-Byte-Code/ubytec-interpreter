@@ -392,6 +392,11 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                 Checkpoint = heads.Append(Checkpoint, first, (ulong)count, JournalStorageBlock.FromPublic(table));
                 EndSelection(SelectionStage.Publish, probe, table.Length);
                 Selection?.Published(table, count);
+                // The selected model is exact for every row. Recover
+                // symbolic states only after a successful publication,
+                // never by speculative repeated radix extraction.
+                if (symbolicPending is not null && symbolicTable is null)
+                    ReenterSymbolicBatch(table, symbolicPending);
                 previous.Clear();
                 symbolicPrevious.Clear();
                 for (int i = 0; i < count; ++i)

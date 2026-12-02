@@ -6,6 +6,49 @@ namespace Ubytec.Tests;
 public sealed class PortableCausalBoundarySymbolicProjectionTests
 {
     [Fact]
+    public void ReopenedAffineBatchCanReenterSymbolicProjection()
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-symbolic-reentry-").FullName;
+        try
+        {
+            var blocks = new FileJournalBlockStore(Path.Combine(directory, "source-blocks"), JournalStorageAccess.Buffered);
+            using var source = new FileJournalHeadStore(Path.Combine(directory, "source"), blocks,
+                Guid.NewGuid(), 39, new byte[32]);
+            var genesis = source.Create();
+            using var journal = new PublicJournalWriter(source, genesis, directory, JournalStorageAccess.Buffered, 256);
+            for (ulong i = 1; i <= 192; ++i)
+            {
+                var row = new ulong[39];
+                row[1] = i; row[2] = 1; row[3] = i; row[4] = i; row[5] = 8; row[12] = i - 1;
+                journal.Append(row);
+            }
+            var pin = journal.Flush();
+            string path = Path.Combine(directory, "archive");
+            Guid id = Guid.NewGuid();
+            JournalHeadCheckpoint minimum;
+            using (var archive = MediumJournalBoundaryArchive.Open(path, JournalStorageAccess.Buffered,
+                source, pin, id, genesis.Digest, new byte[32], enableSymbolicProjection: true))
+            {
+                minimum = archive.Checkpoint;
+                archive.Extend(64, 64, 4096);
+            }
+            using var reopened = MediumJournalBoundaryArchive.Open(path, JournalStorageAccess.Buffered,
+                source, pin, id, genesis.Digest, new byte[32], minimum, enableSymbolicProjection: true);
+            Assert.Equal(192UL, reopened.Extend(192, 64, 4096).LastOrdinal);
+            Assert.Equal(64L, reopened.SymbolicReentries);
+            Assert.Equal(64L, reopened.SymbolicRows);
+            Assert.Equal(1L, reopened.SymbolicTables);
+            for (ulong i = 65; i <= 192; ++i)
+            {
+                Assert.Equal(1UL, reopened.ReadCounter(i, 1));
+                Assert.Equal(1UL, reopened.ReadCounter(i, i));
+                Assert.Equal(0UL, reopened.ReadCounter(i, i + 1));
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public void ConcurrentParentsAndDominatedEdgesRemainSymbolic()
     {
         string directory = Directory.CreateTempSubdirectory("ubytec-symbolic-fan-").FullName;
