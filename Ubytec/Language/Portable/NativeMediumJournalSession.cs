@@ -1431,7 +1431,63 @@ internal sealed unsafe class NativeMediumJournalSession
     }
 
 
-    // Independent full-prefix replay is still mandatory. Bind the
+    // Direct restoration trusts the authenticated, publication-bound
+    // checkpoint produced by this runtime under exclusive host custody.
+    // Structural and causal staging checks are not independent replay
+    // of arbitrary historical instructions. No guest or untrusted
+    // checkpoint signer is authorized to call this host boundary.
+    // All checks and activation occur in one synchronous operation:
+    // no separately reusable staging receipt and no intervening caller.
+    private ulong ActivateCheckpoint(MediumCheckpointStore checkpoint, JournalHeadCheckpoint pin,
+        JournalHeadCheckpoint frontier, Func<JournalHeadCheckpoint> cleanFrontier,
+        NativeMediumJournalMode expected)
+    {
+        if (mode != expected || publicationFrontier is not null || rootRepairOnly ||
+            recovery is not null || Snapshot().Status != 0)
+            throw new InvalidOperationException("Checkpoint activation requires a fresh prepared session.");
+        StageCheckpointScheduler(checkpoint, pin);
+        // Recheck the manifest authority and exact writer head after the
+        // complete import, immediately before changing the native markers.
+        _ = checkpoint.OpenComplete(pin);
+        var staged = Snapshot();
+        if (!SameCheckpoint(frontier, cleanFrontier()) || staged.Status != 3 ||
+            staged.LastOrdinal != frontier.LastOrdinal || staged.Count != 0 ||
+            invoke("TemporalTypedMediumCheckpointActivate",
+                [schedule[0], Address(control), 20, frontier.LastOrdinal, (ulong)mode]) != 1)
+            throw new InvalidOperationException("Checkpoint activation frontier differs from the validated state.");
+        return frontier.LastOrdinal;
+    }
+
+    internal MediumJournalPublicationDriver RestoreFromCheckpoint(PublicMediumJournalBridge bridge,
+        MediumCheckpointStore checkpoint, JournalHeadCheckpoint pin)
+    {
+        ArgumentNullException.ThrowIfNull(bridge);
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        var frontier = bridge.CleanCheckpoint;
+        var dependency = checkpoint.BindRetainedClockReader(pin, bridge.JournalId,
+            frontier, null, bridge.TryReadDependency);
+        ulong ordinal = ActivateCheckpoint(checkpoint, pin, frontier, () => bridge.CleanCheckpoint,
+            NativeMediumJournalMode.Public);
+        return BindPublication(new(bridge, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
+            AcknowledgePublic, ordinal, dependency), bridge.JournalId, () => bridge.CleanCheckpoint);
+    }
+
+    internal MediumJournalPublicationDriver RestoreFromCheckpoint(MixedMediumJournalBridge bridge,
+        ConfidentialJournalRoute route, MediumCheckpointStore checkpoint, JournalHeadCheckpoint pin)
+    {
+        ArgumentNullException.ThrowIfNull(bridge);
+        ArgumentNullException.ThrowIfNull(route);
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        var frontier = bridge.CleanCheckpoint;
+        var dependency = checkpoint.BindRetainedClockReader(pin, bridge.JournalId,
+            frontier, route, bridge.TryReadDependency);
+        ulong ordinal = ActivateCheckpoint(checkpoint, pin, frontier, () => bridge.CleanCheckpoint,
+            NativeMediumJournalMode.Confidential);
+        return BindPublication(new(bridge, route, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
+            AcknowledgePublic, AcknowledgeSecret, ordinal, dependency), bridge.JournalId, () => bridge.CleanCheckpoint);
+    }
+
+    // The full-prefix replay alternative remains available. Bind the
     // retained reader before changing native mode, and keep the supplied
     // checkpoint/evidence stores alive for the publication driver's life.
     internal MediumJournalPublicationDriver Resume(PublicMediumJournalBridge bridge,
