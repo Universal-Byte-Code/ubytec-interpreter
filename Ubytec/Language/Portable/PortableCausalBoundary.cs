@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace Ubytec.Language.Portable;
 
 /// <summary>Experimental exact persistent causal surface, indexed by stable
@@ -21,15 +23,36 @@ internal sealed class PortableCausalBoundary
     }
 
     private readonly Node? root;
+    // Smallest enclosing dyadic interval of nonzero dimensions. Its height
+    // may be 64 (the entire u64 space); never shift by 64 in CLR arithmetic.
+    private readonly ulong origin;
+    private readonly int height;
     internal Guid Session { get; }
 
-    private PortableCausalBoundary(Guid session, Node? root)
+    private PortableCausalBoundary(Guid session, Node? root, ulong origin = 0, int height = 0)
     {
         if (session == Guid.Empty) throw new ArgumentException("Missing causal session.");
-        Session = session; this.root = root;
+        Session = session; this.root = root; this.origin = origin; this.height = height;
     }
 
     internal static PortableCausalBoundary Empty(Guid session) => new(session, null);
+
+    private static ulong Align(ulong dimension, int bits) =>
+        bits == 64 ? 0 : dimension & (ulong.MaxValue << bits);
+
+    private static int EnclosingHeight(ulong a, ulong b) =>
+        a == b ? 0 : BitOperations.Log2(a ^ b) + 1;
+
+    private static Node? Lift(Node? node, ulong start, int from, int to)
+    {
+        if (node is null) return null;
+        for (int bit = from; bit < to; ++bit)
+            node = ((start >> bit) & 1) == 0 ? Branch(node, null) : Branch(null, node);
+        return node;
+    }
+
+    private int SharedHeight(PortableCausalBoundary other) =>
+        Math.Max(Math.Max(height, other.height), EnclosingHeight(origin, other.origin));
 
     private static ulong Low(Node? node) => node?.Min ?? 0;
     private static ulong High(Node? node) => node?.Max ?? 0;
@@ -51,8 +74,9 @@ internal sealed class PortableCausalBoundary
 
     internal ulong Counter(ulong dimension)
     {
+        if (root is null || Align(dimension, height) != origin) return 0;
         Node? node = root;
-        for (int bit = 63; !Uniform(node); --bit)
+        for (int bit = height - 1; !Uniform(node); --bit)
             node = ((dimension >> bit) & 1) == 0 ? node!.Left : node!.Right;
         return Low(node);
     }
@@ -73,7 +97,14 @@ internal sealed class PortableCausalBoundary
             : Branch(left, Tick(right, dimension, bit - 1));
     }
 
-    internal PortableCausalBoundary Tick(ulong dimension) => new(Session, Tick(root, dimension, 63));
+    internal PortableCausalBoundary Tick(ulong dimension)
+    {
+        if (root is null) return new(Session, new Node(1), dimension);
+        int nextHeight = Math.Max(height, EnclosingHeight(origin, dimension));
+        ulong nextOrigin = Align(origin, nextHeight);
+        var expanded = Lift(root, origin, height, nextHeight);
+        return new(Session, Tick(expanded, dimension, nextHeight - 1), nextOrigin, nextHeight);
+    }
 
     // The extrema are exact. If one entire region dominates the other,
     // component-wise maximum is already represented by that region.
@@ -91,8 +122,14 @@ internal sealed class PortableCausalBoundary
     internal PortableCausalBoundary Join(PortableCausalBoundary other)
     {
         RequireSession(other);
-        var merged = Join(root, other.root);
-        return ReferenceEquals(merged, root) ? this : ReferenceEquals(merged, other.root) ? other : new(Session, merged);
+        if (root is null) return other;
+        if (other.root is null || ReferenceEquals(this, other)) return this;
+        int bits = SharedHeight(other);
+        var a = Lift(root, origin, height, bits);
+        var b = Lift(other.root, other.origin, other.height, bits);
+        var merged = Join(a, b);
+        return ReferenceEquals(merged, a) ? this : ReferenceEquals(merged, b) ? other
+            : new(Session, merged, Align(origin, bits), bits);
     }
 
     private static void Compare(Node? a, Node? b, ref bool less, ref bool greater)
@@ -107,8 +144,16 @@ internal sealed class PortableCausalBoundary
     internal CausalRelation Compare(PortableCausalBoundary other)
     {
         RequireSession(other);
+        if (root is null) return other.root is null ? CausalRelation.Equal : CausalRelation.Before;
+        if (other.root is null) return CausalRelation.After;
+        if (ReferenceEquals(this, other)) return CausalRelation.Equal;
+        // Disjoint nonempty dyadic support ranges imply concurrency.
+        if (height >= other.height ? Align(other.origin, height) != origin
+            : Align(origin, other.height) != other.origin) return CausalRelation.Concurrent;
+        int bits = SharedHeight(other);
         bool less = false, greater = false;
-        Compare(root, other.root, ref less, ref greater);
+        Compare(Lift(root, origin, height, bits), Lift(other.root, other.origin, other.height, bits),
+            ref less, ref greater);
         return less && greater ? CausalRelation.Concurrent : less ? CausalRelation.Before
             : greater ? CausalRelation.After : CausalRelation.Equal;
     }
@@ -116,8 +161,16 @@ internal sealed class PortableCausalBoundary
     internal static PortableCausalBoundary Commit(PortableRuntimeEventId id,
         IEnumerable<PortableCausalBoundary> predecessors)
     {
-        var joined = Empty(id.Context.Session);
-        foreach (var predecessor in predecessors) joined = joined.Join(predecessor);
+        if (id.Context.Session == Guid.Empty) throw new ArgumentException("Missing causal session.");
+        PortableCausalBoundary? combined = null;
+        foreach (var predecessor in predecessors)
+        {
+            ArgumentNullException.ThrowIfNull(predecessor);
+            if (predecessor.Session != id.Context.Session)
+                throw new InvalidOperationException("Incompatible causal sessions.");
+            combined = combined is null ? predecessor : combined.Join(predecessor);
+        }
+        var joined = combined ?? Empty(id.Context.Session);
         if (id.Sequence == 0 || joined.Counter(id.Context.Ordinal) != id.Sequence - 1)
             throw new InvalidDataException("Missing, future or inconsistent local predecessor.");
         return joined.Tick(id.Context.Ordinal);

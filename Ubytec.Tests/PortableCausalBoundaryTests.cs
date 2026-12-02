@@ -15,7 +15,7 @@ public sealed class PortableCausalBoundaryTests(ITestOutputHelper output)
         var zero = PortableCausalBoundary.Empty(session);
         var full = zero;
         for (ulong i = 0; i < 4096; ++i) full = full.Tick(i);
-        Assert.True(full.RegionCount <= 53);
+        Assert.Equal(1L, full.RegionCount);
         var changed = full.Tick(2048).Tick(ulong.MaxValue);
         Assert.Equal(1UL, full.Counter(2048));
         Assert.Equal(2UL, changed.Counter(2048));
@@ -28,6 +28,30 @@ public sealed class PortableCausalBoundaryTests(ITestOutputHelper output)
         Assert.False(full.Covers(new(new(session, 2048), 2)));
         Assert.Throws<InvalidOperationException>(() => full.Join(PortableCausalBoundary.Empty(Guid.NewGuid())));
         Assert.Throws<InvalidDataException>(() => PortableCausalBoundary.Commit(new(new(session, 0), 2), []));
+    }
+
+    [Fact]
+    public void AdaptiveOriginHandlesSeparatedAndNestedUnsignedRegions()
+    {
+        var session = Guid.NewGuid();
+        var zero = PortableCausalBoundary.Empty(session);
+        var low = zero.Tick(0);
+        var high = zero.Tick(ulong.MaxValue);
+        Assert.Equal(1L, high.RegionCount);
+        Assert.Equal(CausalRelation.Concurrent, low.Compare(high));
+        var both = low.Join(high);
+        Assert.Equal(1UL, both.Counter(0));
+        Assert.Equal(1UL, both.Counter(ulong.MaxValue));
+        Assert.Equal(0UL, both.Counter(1));
+        Assert.Equal(0UL, both.Counter(ulong.MaxValue - 1));
+        Assert.Equal(CausalRelation.Before, high.Compare(both));
+        Assert.Equal(CausalRelation.Equal, both.Compare(high.Join(low)));
+        var adjacent = high.Tick(ulong.MaxValue - 1);
+        Assert.Equal(1L, adjacent.RegionCount);
+        Assert.Equal(CausalRelation.Before, high.Compare(adjacent));
+        Assert.Equal(CausalRelation.Concurrent, low.Compare(adjacent));
+        Assert.Equal(CausalRelation.Before, both.Compare(both.Join(adjacent)));
+        Assert.Equal(0UL, high.Counter(ulong.MaxValue - 1));
     }
 
     [Fact]
