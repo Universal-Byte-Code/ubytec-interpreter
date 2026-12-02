@@ -5488,6 +5488,7 @@ public sealed class PortableSelfHostedTemporalTests
                                     interrupted, reopenedCheckpoint, checkpointPin, MediumJournalRetention.Full));
                                 firstRetirement = retirement.Publish(retirementGenesis, secondHeads,
                                     interrupted, reopenedCheckpoint, checkpointPin, MediumJournalRetention.Tail(1));
+                                Assert.Throws<InvalidOperationException>(() => fullPlan.Begin(rootRecovery));
                                 var firstRecord = retirement.Read(firstRetirement)!;
                                 Assert.Equal(0UL, firstRecord.PreviousThrough);
                                 Assert.Equal(2UL, firstRecord.Through);
@@ -6294,8 +6295,19 @@ public sealed class PortableSelfHostedTemporalTests
                                 }));
                             Assert.Equal(1, secretPayloads);
                             Assert.Equal(1, projections);
+                            using var protectedRetirement = new MediumJournalRetirementLog(
+                                Path.Combine(journalPath, "protected-retirement"), blocks, Guid.NewGuid(),
+                                protectedHeads.JournalId, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32),
+                                protectedBarrier);
+                            var protectedRetirementGenesis = protectedRetirement.Create();
+                            var protectedIntent = protectedRetirement.Publish(protectedRetirementGenesis,
+                                protectedHeads, protectedPrefix, protectedCheckpoint, protectedPin,
+                                MediumJournalRetention.RecoveryOnly);
                             // A state grant and a per-event grant are independent.
                             allowState = false;
+                            Assert.Throws<UnauthorizedAccessException>(() => MediumJournalRestartPlan.Select(
+                                protectedHeads, protectedGenesis, protectedRetirement, protectedRetirementGenesis,
+                                _ => protectedCheckpoint, protectedAccess));
                             Assert.Throws<UnauthorizedAccessException>(() =>
                                 protectedCheckpoint.Visit(protectedPin, (_, _) => throw new InvalidOperationException("Denied state exposed.")));
                             allowState = true;
@@ -6398,10 +6410,15 @@ public sealed class PortableSelfHostedTemporalTests
                             File.Move(cipherPath, cipherHidden);
                             try
                             {
+                                var plan = MediumJournalRestartPlan.Select(protectedHeads, protectedGenesis,
+                                    protectedRetirement, protectedRetirementGenesis, _ => protectedCheckpoint, protectedAccess);
+                                Assert.Equal(protectedIntent.Digest, plan.RetirementHead.Digest);
+                                Assert.Equal(protectedTarget.Digest, plan.Target.Digest);
+                                Assert.Equal(NativeMediumJournalMode.Confidential, plan.AdmissionMode);
+                                Assert.Equal(protectedPrefix.LastOrdinal, plan.RetiredThrough);
                                 PrepareRun();
-                                var suffixRecovery = Session(NativeMediumJournalMode.Confidential);
-                                var suffixReplay = suffixRecovery.RecoverFromCheckpoint(protectedHeads, protectedTarget,
-                                    protectedCheckpoint, protectedPin, protectedAccess);
+                                var suffixRecovery = Session(plan.AdmissionMode);
+                                var suffixReplay = plan.Begin(suffixRecovery);
                                 Assert.Equal(protectedPrefix.LastOrdinal, suffixReplay.Matched);
                                 MediumReplayProgress progress = MediumReplayProgress.Advanced;
                                 for (int step = 0; step < 256 && progress == MediumReplayProgress.Advanced; ++step)
