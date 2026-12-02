@@ -229,4 +229,172 @@ module (name:"temporal_typed_type_intern",version:"0.1",author:"Ubytec")
         call TemporalTypedFlowCopy(TemporalTypedInternRow(@pool, @identity), @output, 7)
         return 1
     }
+
+    // Canonical checkpoint: header (marker, capacity, count, wire count),
+    // exact wire IDs and seven-cell nodes in ID order, padded through
+    // admitted capacity. Hash buckets are accelerators, not persisted state.
+    func TemporalTypedInternCheckpointCells(t_uint64 capacity,t_uint64 wireCount) -> t_uint64
+    {
+        if TemporalTypedInternCells(@capacity, @wireCount) == 0 || @wireCount == 0
+            return 0
+        end
+        return 4 + @wireCount + @capacity * 7
+    }
+
+    func TemporalTypedInternCheckpointRow(t_uint64 image,t_uint64 identity) -> t_uint64 => TemporalCellAddress(@image, 4 + TemporalCellGet(@image, 3) + (@identity - 1) * 7)
+
+    // Validate a structural node with its strictly earlier content
+    // row, or zero for a terminal. No hash or pointer identity is used.
+    func TemporalTypedInternCheckpointNodeValid(t_uint64 row,t_uint64 identity,t_uint64 contentRow) -> t_uint64
+    {
+        t_uint64 tag = TemporalCellGet(@row, 0)
+        t_uint64 lo = TemporalCellGet(@row, 1)
+        t_uint64 hi = TemporalCellGet(@row, 2)
+        t_uint64 content = TemporalCellGet(@row, 3)
+        t_uint64 depth = TemporalCellGet(@row, 4)
+        t_uint64 primitive = TemporalCellGet(@row, 5)
+        t_uint64 flags = TemporalCellGet(@row, 6)
+        if @tag > 2 || @primitive > 11 || (@flags & 1536) != @flags
+            return 0
+        end
+        if @tag == 0
+            return @lo == 0 && @hi == 0 && @content == 0 && @depth == 0 && (@primitive != 0 || @flags == 0)
+        end
+        if @content == 0 || @content >= @identity || @contentRow == 0 || @depth == 0 || @depth > 128 || @primitive == 0 || (@tag == 1 && (@lo != 0 || @hi != 0)) || (@tag == 2 && @lo == 0 && @hi == 0)
+            return 0
+        end
+        return TemporalCellGet(@contentRow, 4) + 1 == @depth && TemporalCellGet(@contentRow, 5) == @primitive && TemporalCellGet(@contentRow, 6) == @flags
+    }
+
+    // Trusted private live pool; no mutation or re-interning on capture.
+    // Validate the entire logical DAG before touching the destination.
+    func TemporalTypedInternCheckpointCapture(t_uint64 pool,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1
+            return 0
+        end
+        t_uint64 capacity = TemporalCellGet(@pool, 1)
+        t_uint64 count = TemporalCellGet(@pool, 2)
+        t_uint64 wire = TemporalCellGet(@pool, 3)
+        t_uint64 needed = TemporalTypedInternCheckpointCells(@capacity, @wire)
+        if @needed == 0 || @needed != @outputExtent || @count == 0 || @count > @capacity || !TemporalTypedJournalDisjoint(@pool, TemporalTypedInternCells(@capacity, @wire), @output, @outputExtent)
+            return 0
+        end
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 content 0 t_uint64 parent 0
+            t_uint64 destination 0 t_uint64 j 0
+        }
+        while @i < @wire
+            if !TemporalTypedInternValid(@pool, TemporalCellGet(@pool, 4 + @i))
+                return 0
+            end
+            ++i
+        end
+        i = 1
+        while @i <= @count
+            row = TemporalTypedInternRow(@pool, @i)
+            content = TemporalCellGet(@row, 3)
+            parent = 0
+            if @content != 0 && @content < @i
+                parent = TemporalTypedInternRow(@pool, @content)
+            end
+            if !TemporalTypedInternCheckpointNodeValid(@row, @i, @parent)
+                return 0
+            end
+            ++i
+        end
+        call TemporalTypedFlowCopy(@pool, @output, 4 + @wire)
+        i = 1
+        while @i <= @capacity
+            destination = TemporalTypedInternCheckpointRow(@output, @i)
+            if @i <= @count
+                call TemporalTypedFlowCopy(TemporalTypedInternRow(@pool, @i), @destination, 7)
+            else
+                j = 0
+                while @j < 7
+                    call TemporalCellSet(@destination, @j, 0)
+                    ++j
+                end
+            end
+            ++i
+        end
+        return 1
+    }
+
+    // Restore into a freshly independently admitted, unpublished staging
+    // pool (never a live continuation). Exact immutable wire mapping and
+    // every existing admitted node must match. Additional nodes are
+    // interned in ID order so duplicates/collisions cannot renumber types.
+    // If insertion fails, invalidate staging; caller discards the entire
+    // candidate run. This grants no authority to operate on an individual.
+    func TemporalTypedInternCheckpointRebuild(t_uint64 pool,t_uint64 extent,t_uint64 image,t_uint64 imageExtent) -> t_uint64
+    {
+        if @pool == 0 || @extent < 4 || @image == 0 || @imageExtent < 4 || TemporalCellGet(@pool, 0) != 1 || TemporalCellGet(@image, 0) != 1
+            return 0
+        end
+        t_uint64 capacity = TemporalCellGet(@pool, 1)
+        t_uint64 wire = TemporalCellGet(@pool, 3)
+        t_uint64 prefix = TemporalCellGet(@pool, 2)
+        t_uint64 count = TemporalCellGet(@image, 2)
+        t_uint64 needed = TemporalTypedInternCheckpointCells(@capacity, @wire)
+        if @needed == 0 || @imageExtent != @needed || TemporalTypedInternCells(@capacity, @wire) > @extent || TemporalCellGet(@image, 1) != @capacity || TemporalCellGet(@image, 3) != @wire || @prefix == 0 || @count < @prefix || @count > @capacity || !TemporalTypedJournalDisjoint(@pool, @extent, @image, @imageExtent)
+            return 0
+        end
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 row 0 t_uint64 previous 0
+            t_uint64 content 0 t_uint64 parent 0 t_uint64 rebuilt 0
+        }
+        while @i < @wire
+            if TemporalCellGet(@image, 4 + @i) != TemporalCellGet(@pool, 4 + @i) || !TemporalTypedInternValid(@pool, TemporalCellGet(@pool, 4 + @i))
+                return 0
+            end
+            ++i
+        end
+        i = 1
+        while @i <= @capacity
+            row = TemporalTypedInternCheckpointRow(@image, @i)
+            if @i <= @count
+                content = TemporalCellGet(@row, 3)
+                parent = 0
+                if @content != 0 && @content < @i
+                    parent = TemporalTypedInternCheckpointRow(@image, @content)
+                end
+                if !TemporalTypedInternCheckpointNodeValid(@row, @i, @parent)
+                    return 0
+                end
+                if @i <= @prefix
+                    previous = TemporalTypedInternRow(@pool, @i)
+                    j = 0
+                    while @j < 7
+                        if TemporalCellGet(@row, @j) != TemporalCellGet(@previous, @j)
+                            return 0
+                        end
+                        ++j
+                    end
+                end
+            else
+                j = 0
+                while @j < 7
+                    if TemporalCellGet(@row, @j) != 0
+                        return 0
+                    end
+                    ++j
+                end
+            end
+            ++i
+        end
+        i = @prefix + 1
+        while @i <= @count
+            row = TemporalTypedInternCheckpointRow(@image, @i)
+            rebuilt = TemporalTypedInternNode(@pool, TemporalCellGet(@row, 0), TemporalCellGet(@row, 1), TemporalCellGet(@row, 2), TemporalCellGet(@row, 3), TemporalCellGet(@row, 5), TemporalCellGet(@row, 6))
+            if @rebuilt != @i
+                call TemporalCellSet(@pool, 0, 0)
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
 }

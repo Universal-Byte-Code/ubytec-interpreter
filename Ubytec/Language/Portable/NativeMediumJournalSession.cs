@@ -113,6 +113,10 @@ internal sealed unsafe class NativeMediumJournalSession
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, bool designations, ulong chunk) =>
         CaptureCheckpointPart(heads, pin, memory, designations ? 9 : 8, chunk);
 
+    internal ConfidentialPlaintextBuffer CaptureCheckpointTypes(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory) =>
+        CaptureCheckpointPart(heads, pin, memory, 10);
+
     private ConfidentialPlaintextBuffer CaptureCheckpointPart(FileJournalHeadStore heads,
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, int part, ulong context = 0)
     {
@@ -198,6 +202,14 @@ internal sealed unsafe class NativeMediumJournalSession
                 throw new InvalidDataException("Invalid checkpoint queue chunk extent.");
             return checked((int)count);
         }
+        int TypeCells()
+        {
+            ulong count = invoke("TemporalTypedMediumCheckpointTypesCells",
+                [Address(control), 20, admitted.LastOrdinal]);
+            if (count == 0 || count > 466948)
+                throw new InvalidDataException("Invalid checkpoint type extent.");
+            return checked((int)count);
+        }
         var (entry, cells) = part switch
         {
             0 => ("TemporalTypedMediumCheckpointFrontier", CheckpointFrontierCells),
@@ -208,6 +220,7 @@ internal sealed unsafe class NativeMediumJournalSession
             5 or 6 => ("TemporalTypedMediumCheckpointShared", SharedCells()),
             7 => ("TemporalTypedMediumCheckpointLoans", LoanCells()),
             8 or 9 => ("TemporalTypedMediumCheckpointQueue", QueueCells()),
+            10 => ("TemporalTypedMediumCheckpointTypes", TypeCells()),
             _ => throw new ArgumentOutOfRangeException(nameof(part))
         };
         var result = new ConfidentialPlaintextBuffer(cells * sizeof(ulong), memory);

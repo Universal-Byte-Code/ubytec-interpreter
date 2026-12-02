@@ -1919,4 +1919,36 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return 1
     }
+
+    func TemporalTypedMediumCheckpointTypesCells(t_uint64 control,t_uint64 extent,t_uint64 ordinal) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
+            return 0
+        end
+        t_uint64 run = TemporalCellGet(@control, 5)
+        t_uint64 receipt = TemporalCellGet(@control, 14)
+        if TemporalCellGet(@run, 0) != 1 || TemporalCellGet(@run, 1) != @receipt || TemporalCellGet(@receipt, 0) != 4 || TemporalCellGet(@run, 2) != TemporalCellGet(@control, 15)
+            return 0
+        end
+        t_uint64 pool = TemporalTypedInternedPool(@run)
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1
+            return 0
+        end
+        return TemporalTypedInternCheckpointCells(TemporalCellGet(@pool, 1), TemporalCellGet(@pool, 3))
+    }
+
+    func TemporalTypedMediumCheckpointTypes(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if @outputExtent == 0 || TemporalTypedMediumCheckpointTypesCells(@control, @extent, @ordinal) != @outputExtent || !TemporalTypedMediumCheckpointOutput(@control, @output, @outputExtent)
+            return 0
+        end
+        // Trusted host supplies a separate guarded allocation; neither
+        // the live pool nor the continuation may alias the destination.
+        t_uint64 run = TemporalCellGet(@control, 5)
+        t_uint64 receipt = TemporalCellGet(@control, 14)
+        if !TemporalTypedJournalDisjoint(@output, @outputExtent, @run, 11) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @receipt, 18)
+            return 0
+        end
+        return TemporalTypedInternCheckpointCapture(TemporalTypedInternedPool(@run), @output, @outputExtent)
+    }
 }

@@ -3684,6 +3684,37 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(123456L, Marshal.ReadInt64(pool, extent * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(scratch, 128 * 8));
             Assert.Equal(123456L, Marshal.ReadInt64(output, 7 * 8));
+            const int imageCells = 4 + 1 + capacity * 7;
+            nint checkpoint = Alloc(imageCells + 1), rebuiltPool = Alloc(extent + 1);
+            Marshal.WriteInt64(checkpoint, imageCells * 8, 123456);
+            Assert.Equal(1L, Invoke("TemporalTypedInternCheckpointCapture", Address(pool), Address(checkpoint), imageCells.ToString()));
+            Assert.Equal(123456L, Marshal.ReadInt64(checkpoint, imageCells * 8));
+            long Reinit() => Invoke("TemporalTypedInternInit", Address(rebuiltPool), extent.ToString(), capacity.ToString(),
+                Address(input), bytes.Length.ToString(), Address(types), Address(scratch), "128");
+            long Rebuild() => Invoke("TemporalTypedInternCheckpointRebuild", Address(rebuiltPool), extent.ToString(),
+                Address(checkpoint), imageCells.ToString());
+            Assert.Equal(1L, Reinit());
+            // Wrong wire mapping must not alter fresh admission.
+            Marshal.WriteInt64(checkpoint, 4 * 8, ordinary);
+            Assert.Equal(0L, Rebuild());
+            Assert.Equal(3L, Marshal.ReadInt64(rebuiltPool, 2 * 8));
+            Marshal.WriteInt64(checkpoint, 4 * 8, nested);
+            // A duplicate node in the suffix cannot acquire a fresh ID.
+            long[] lastNode = new long[7], duplicateNode = new long[7];
+            Marshal.Copy(checkpoint + (5 + 7 * 7) * 8, lastNode, 0, 7);
+            Marshal.Copy(checkpoint + 5 * 8, duplicateNode, 0, 7);
+            Marshal.Copy(duplicateNode, 0, checkpoint + (5 + 7 * 7) * 8, 7);
+            Assert.Equal(0L, Rebuild());
+            Assert.Equal(0L, Marshal.ReadInt64(rebuiltPool)); // discard staging
+            Marshal.Copy(lastNode, 0, checkpoint + (5 + 7 * 7) * 8, 7);
+            Assert.Equal(1L, Reinit());
+            Assert.Equal(1L, Rebuild());
+            nint recaptured = Alloc(imageCells);
+            Assert.Equal(1L, Invoke("TemporalTypedInternCheckpointCapture", Address(rebuiltPool), Address(recaptured), imageCells.ToString()));
+            for (int j = 0; j < imageCells; j++)
+                Assert.Equal(Marshal.ReadInt64(checkpoint, j * 8), Marshal.ReadInt64(recaptured, j * 8));
+            Assert.Equal(other, Invoke("TemporalTypedInternDesignate", Address(rebuiltPool), ordinary.ToString(), "2", "18", "0"));
+            Assert.Equal(0L, Invoke("TemporalTypedInternScalar", Address(rebuiltPool), "2", "0"));
             Assert.Equal(1L, Init());
             Assert.Equal(nested, Wire()); // deterministic fresh import
         }
@@ -5043,6 +5074,8 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
                         using var capturedOtherOperands = rootRecovery.CaptureCheckpointOperands(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2);
+                        using var capturedTypes = rootRecovery.CaptureCheckpointTypes(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
                         using var capturedScalarHeader = rootRecovery.CaptureCheckpointQueueChunk(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, false, 0);
                         using var capturedScalarRows = rootRecovery.CaptureCheckpointQueueChunk(
@@ -5157,6 +5190,9 @@ public sealed class PortableSelfHostedTemporalTests
                         using (var replayedOtherIndividuals = restarted.CaptureCheckpointIndividuals(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2))
                             Assert.True(capturedOtherIndividuals.ReadOnlySpan.SequenceEqual(replayedOtherIndividuals.ReadOnlySpan));
+                        using (var replayedTypes = restarted.CaptureCheckpointTypes(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
+                            Assert.True(capturedTypes.ReadOnlySpan.SequenceEqual(replayedTypes.ReadOnlySpan));
                         using (var replayedScalarHeader = restarted.CaptureCheckpointQueueChunk(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, false, 0))
                             Assert.True(capturedScalarHeader.ReadOnlySpan.SequenceEqual(replayedScalarHeader.ReadOnlySpan));
