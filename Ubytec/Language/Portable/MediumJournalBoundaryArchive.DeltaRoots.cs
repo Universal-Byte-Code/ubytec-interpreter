@@ -80,7 +80,8 @@ internal sealed partial class MediumJournalBoundaryArchive
         {
             byte[]? encoded = FitAffineSurface(roots) is { } geometry
                 ? EncodeAffineTable(anchor, geometry)
-                : FitAffineStrips(roots) is { } strips ? EncodeStripTable(anchor, strips) : null;
+                : FitAffineStrips(roots) is { } strips ? EncodeStripTable(anchor, strips)
+                : FitPiecewiseTable(anchor, roots);
             // Conservative table lower bound; geometric encodings need
             // no extra pages. No speculative physical writes.
             long lower = Math.Min(HeaderBytes + (long)roots.Length * PinBytes,
