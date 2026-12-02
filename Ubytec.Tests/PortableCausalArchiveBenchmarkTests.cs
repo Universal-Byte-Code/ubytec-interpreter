@@ -57,12 +57,12 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                     $"{backend},{phase},{elapsed * 1e9 / Stopwatch.Frequency:F0},{bytes},{process.WorkingSet64},{inventory.Length},{disk}"));
             }
             string legacyPath = Path.Combine(directory, "legacy");
-            string pagedPath = Path.Combine(directory, "paged");
-            Guid legacyId = Guid.NewGuid(), pagedId = Guid.NewGuid();
+            Guid legacyId = Guid.NewGuid();
             var legacyBlocks = new FileJournalBlockStore(Path.Combine(legacyPath, "blocks"), access);
-            JournalHeadCheckpoint? legacyMinimum = null, pagedMinimum = null;
+            JournalHeadCheckpoint? legacyMinimum = null;
             var legacyValues = new ulong[queries.Length];
             var pagedValues = new ulong[queries.Length];
+            var segmentedValues = new ulong[queries.Length];
 
             void Legacy()
             {
@@ -89,33 +89,38 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                 });
             }
 
-            void Paged()
+            void Paged(bool segmented, ulong[] values)
             {
+                string backend = segmented ? "UCP-segmented" : "UCP-loose";
+                string pagedPath = Path.Combine(directory, backend);
+                Guid pagedId = Guid.NewGuid();
+                JournalHeadCheckpoint pagedMinimum;
                 using (var archive = MediumJournalBoundaryArchive.Open(pagedPath, access,
-                    source, sourcePin, pagedId, genesis.Digest, new byte[32]))
+                    source, sourcePin, pagedId, genesis.Digest, new byte[32], segmentedPages: segmented))
                 {
                     pagedMinimum = archive.Checkpoint;
-                    Measure("UCP0", "extend", pagedPath, () =>
+                    Measure(backend, "extend", pagedPath, () =>
                         Assert.Equal((ulong)count, archive.Extend((ulong)count, records, budget).LastOrdinal));
                 }
                 MediumJournalBoundaryArchive? recovered = null;
                 try
                 {
-                    Measure("UCP0", "recover", null, () =>
+                    Measure(backend, "recover", null, () =>
                         recovered = MediumJournalBoundaryArchive.Open(pagedPath, access,
                             source, sourcePin, pagedId, genesis.Digest, new byte[32], pagedMinimum));
-                    Measure("UCP0", "point_queries", null, () =>
+                    Measure(backend, "point_queries", null, () =>
                     {
                         for (int i = 0; i < queries.Length; i++)
-                            pagedValues[i] = recovered!.ReadCounter(queries[i], 1);
+                            values[i] = recovered!.ReadCounter(queries[i], 1);
                     });
                 }
                 finally { recovered?.Dispose(); }
             }
             // Alternate order between workloads. No CI speed threshold.
-            if (churn) { Paged(); Legacy(); }
-            else { Legacy(); Paged(); }
+            if (churn) { Paged(true, segmentedValues); Paged(false, pagedValues); Legacy(); }
+            else { Legacy(); Paged(false, pagedValues); Paged(true, segmentedValues); }
             Assert.Equal(legacyValues, pagedValues);
+            Assert.Equal(legacyValues, segmentedValues);
             for (int i = 0; i < queries.Length; i++)
                 Assert.Equal(churn ? 1UL : queries[i], pagedValues[i]);
         }
