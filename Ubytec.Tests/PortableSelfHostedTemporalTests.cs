@@ -4828,7 +4828,20 @@ public sealed class PortableSelfHostedTemporalTests
                         for (int i = 0; i < 16 && rootProgress == MediumReplayProgress.Advanced; i++)
                             rootProgress = rootReplay.Step();
                         Assert.Equal(MediumReplayProgress.PrefixMatched, rootProgress);
+                        Assert.Throws<InvalidOperationException>(() => rootRecovery.CaptureCheckpointFrontier(
+                            secondHeads, repaired, ConfidentialPlaintextMemory.Guarded));
                         using var publication = rootRecovery.Resume(secondBridge);
+                        using (var initialFrontier = rootRecovery.CaptureCheckpointFrontier(
+                            secondHeads, repaired, ConfidentialPlaintextMemory.Guarded))
+                        {
+                            var cells = MemoryMarshal.Cast<byte, ulong>(initialFrontier.ReadOnlySpan);
+                            Assert.Equal(2UL, cells[0]);
+                            Assert.Equal(0UL, cells[1]);
+                            Assert.Equal(2UL, cells[2]);
+                            Assert.Equal(0UL, cells[3]);
+                            Assert.Equal(2UL, cells[9]);
+                            Assert.Equal(0UL, cells[10]);
+                        }
                         MediumPublicationProgress recorded = MediumPublicationProgress.Advanced;
                         // Simulate process loss after a committed non-root turn.
                         for (int i = 0; i < 256 && publication.Acknowledged < 3; i++)
@@ -4838,6 +4851,11 @@ public sealed class PortableSelfHostedTemporalTests
                         }
                         Assert.Equal(3UL, publication.Acknowledged);
                         var interrupted = secondWriter.Published;
+                        Assert.Throws<InvalidOperationException>(() => rootRecovery.CaptureCheckpointFrontier(
+                            secondHeads, repaired, ConfidentialPlaintextMemory.Guarded));
+                        using var capturedFrontier = rootRecovery.CaptureCheckpointFrontier(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
+                        Assert.Equal(3UL, MemoryMarshal.Cast<byte, ulong>(capturedFrontier.ReadOnlySpan)[0]);
                         publication.Dispose();
                         PrepareRun();
                         var restarted = Session(NativeMediumJournalMode.PublicReplay);
@@ -4851,6 +4869,9 @@ public sealed class PortableSelfHostedTemporalTests
                         Assert.Null(secondHeads.ReadNext(interrupted));
                         Assert.Throws<InvalidOperationException>(() => prefix.Step());
                         using var resumed = restarted.Resume(secondBridge);
+                        using (var replayedFrontier = restarted.CaptureCheckpointFrontier(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
+                            Assert.True(capturedFrontier.ReadOnlySpan.SequenceEqual(replayedFrontier.ReadOnlySpan));
                         Assert.Equal(3UL, resumed.Acknowledged);
                         recorded = MediumPublicationProgress.Advanced;
                         for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)

@@ -70,6 +70,52 @@ internal sealed unsafe class NativeMediumJournalSession
         return state;
     }
 
+    internal const int CheckpointFrontierCells = 11;
+
+    // Partial semantic capture only: not a restorable checkpoint or a
+    // pruning receipt. Exclusive trusted session ownership is required.
+    // No address or pending effect is copied to the output.
+    internal ConfidentialPlaintextBuffer CaptureCheckpointFrontier(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory)
+    {
+        ArgumentNullException.ThrowIfNull(heads);
+        ArgumentNullException.ThrowIfNull(pin);
+        if (rootRepairOnly || mode is not (NativeMediumJournalMode.Public or NativeMediumJournalMode.Confidential) ||
+            heads.RowWidth != Width || memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
+            throw new InvalidOperationException("Checkpoint capture requires an admitted publication session and guarded memory.");
+        var state = Snapshot();
+        if (state.Status != 1 || state.LastOrdinal == 0 || state.LastOrdinal != pin.LastOrdinal ||
+            state.Count != 0)
+            throw new InvalidOperationException("Checkpoint capture requires an acknowledged durable boundary.");
+        var admitted = heads.OpenCheckpoint(pin.Generation, pin.Digest);
+        if (admitted.LastOrdinal != state.LastOrdinal || heads.ReadNext(admitted) is not null)
+            throw new InvalidOperationException("Checkpoint capture requires the latest admitted journal head.");
+        // Verify the live continuation still belongs to this exact
+        // host binding. Addresses are used only for validation.
+        for (int i = 0; i < 9; i++)
+        {
+            // Control 5..13: run, states, queue, effect, fuel, extents.
+            int scheduleIndex = i switch
+            {
+                0 => 0, 1 => 2, 2 => 4, 3 => 7, 4 => 1,
+                5 => 3, 6 => 5, 7 => 6, _ => 8
+            };
+            if (Cell(5 + i) != schedule[scheduleIndex])
+                throw new InvalidDataException("Checkpoint continuation binding changed.");
+        }
+        var result = new ConfidentialPlaintextBuffer(CheckpointFrontierCells * sizeof(ulong), memory);
+        try
+        {
+            fixed (byte* destination = result.Span)
+                if (invoke("TemporalTypedMediumCheckpointFrontier",
+                    [Address(control), 20, admitted.LastOrdinal, Address((nint)destination), CheckpointFrontierCells]) != 1)
+                    throw new InvalidDataException("Native checkpoint frontier capture failed.");
+            result.SealReadOnly();
+            return result;
+        }
+        catch { result.Dispose(); throw; }
+    }
+
     internal ulong Advance()
     {
         if (rootRepairOnly || Snapshot().Status is not (0 or 1))

@@ -924,4 +924,50 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return @count
     }
+
+    // First semantic checkpoint component: pointer-free scheduler frontier.
+    // Only the acknowledged publication mode is eligible. The trusted host
+    // independently pins the exact durable journal head and owns disjoint
+    // private output. No restore, serialization or retention proof here.
+    // Cells: ordinal, round, live, cursor, fuel, state extent, queue extent,
+    // queue capacity, effect extent, context count, confidentiality policy.
+    func TemporalTypedMediumCheckpointFrontier(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if @control == 0 || @extent != 20 || @outputExtent != 11 || !TemporalTypedJournalDisjoint(@control, 20, @output, 11)
+            return 0
+        end
+        if TemporalCellGet(@control, 0) != 1 || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 17) != 0 || TemporalCellGet(@control, 18) != 0 || TemporalCellGet(@control, 19) > 1 || @ordinal == 0 || TemporalCellGet(@control, 1) != @ordinal
+            return 0
+        end
+        t_uint64 contexts = TemporalCellGet(@control, 15)
+        t_uint64 round = TemporalCellGet(@control, 2)
+        t_uint64 live = TemporalCellGet(@control, 3)
+        t_uint64 cursor = TemporalCellGet(@control, 4)
+        t_uint64 fuel = TemporalCellGet(@control, 9)
+        if @contexts == 0 || @contexts > 128 || @ordinal < @contexts || @live > @contexts || @cursor > @contexts || @fuel == 0 || @fuel > 1_000_000 || @contexts > TemporalCellGet(@control, 10) / 11 || TemporalCellGet(@control, 13) < 24
+            return 0
+        end
+        if @round == 0 && (@cursor != 0 || @ordinal != @contexts || @live != @contexts)
+            return 0
+        end
+        if TemporalCellGet(@control, 5) == 0 || TemporalCellGet(@control, 6) == 0 || TemporalCellGet(@control, 7) == 0 || TemporalCellGet(@control, 8) == 0 || TemporalCellGet(@control, 14) == 0
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@output, 11, TemporalCellGet(@control, 6), TemporalCellGet(@control, 10)) || !TemporalTypedJournalDisjoint(@output, 11, TemporalCellGet(@control, 7), TemporalCellGet(@control, 11)) || !TemporalTypedJournalDisjoint(@output, 11, TemporalCellGet(@control, 8), TemporalCellGet(@control, 13))
+            return 0
+        end
+        call TemporalCellSet(@output, 0, @ordinal)
+        call TemporalCellSet(@output, 1, @round)
+        call TemporalCellSet(@output, 2, @live)
+        call TemporalCellSet(@output, 3, @cursor)
+        call TemporalCellSet(@output, 4, @fuel)
+        t_uint64 i = 0
+        while @i < 4
+            call TemporalCellSet(@output, 5 + @i, TemporalCellGet(@control, 10 + @i))
+            ++i
+        end
+        call TemporalCellSet(@output, 9, @contexts)
+        call TemporalCellSet(@output, 10, TemporalCellGet(@control, 19))
+        return 1
+    }
 }
