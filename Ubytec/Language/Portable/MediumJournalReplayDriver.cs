@@ -27,21 +27,25 @@ internal sealed class MediumJournalReplayDriver
     private readonly bool stopAtPrefix;
     internal bool PrefixMatched { get; private set; }
     internal JournalHeadCheckpoint Checkpoint => clear?.Checkpoint ?? secret!.Checkpoint;
+    internal Guid JournalId => clear?.JournalId ?? secret!.JournalId;
 
     internal MediumJournalReplayDriver(PublicMediumJournalReplay cursor,
         Func<MediumReplayState> state, Func<ulong> advance, ReadEdges edges,
-        ResolveEdges resolve, PublicMediumJournalReplay.CompareWindow compare, bool stopAtPrefix = false)
-        : this(cursor, null, state, advance, edges, resolve, compare, stopAtPrefix) { }
+        ResolveEdges resolve, PublicMediumJournalReplay.CompareWindow compare, bool stopAtPrefix = false,
+        ulong initialMatched = 0, ReadDependency? retainedDependency = null)
+        : this(cursor, null, state, advance, edges, resolve, compare, stopAtPrefix, initialMatched, retainedDependency) { }
 
     internal MediumJournalReplayDriver(ConfidentialMediumJournalReplay cursor,
         Func<MediumReplayState> state, Func<ulong> advance, ReadEdges edges,
-        ResolveEdges resolve, PublicMediumJournalReplay.CompareWindow compare, bool stopAtPrefix = false)
-        : this(null, cursor, state, advance, edges, resolve, compare, stopAtPrefix) { }
+        ResolveEdges resolve, PublicMediumJournalReplay.CompareWindow compare, bool stopAtPrefix = false,
+        ulong initialMatched = 0, ReadDependency? retainedDependency = null)
+        : this(null, cursor, state, advance, edges, resolve, compare, stopAtPrefix, initialMatched, retainedDependency) { }
 
     private MediumJournalReplayDriver(PublicMediumJournalReplay? clear,
         ConfidentialMediumJournalReplay? secret, Func<MediumReplayState> state,
         Func<ulong> advance, ReadEdges edges, ResolveEdges resolve,
-        PublicMediumJournalReplay.CompareWindow compare, bool stopAtPrefix)
+        PublicMediumJournalReplay.CompareWindow compare, bool stopAtPrefix,
+        ulong initialMatched, ReadDependency? retainedDependency)
     {
         if ((clear is null) == (secret is null))
             throw new ArgumentException("Exactly one admitted replay cursor is required.");
@@ -52,8 +56,11 @@ internal sealed class MediumJournalReplayDriver
         ArgumentNullException.ThrowIfNull(compare);
         this.clear = clear; this.secret = secret; this.state = state; this.stopAtPrefix = stopAtPrefix;
         this.advance = advance; this.edges = edges; this.resolve = resolve; this.compare = compare;
-        dependency = clear is not null ? clear.TryReadDependency : secret!.TryReadDependency;
-        if (Matched != 0) throw new InvalidOperationException("Replay driver requires a fresh cursor.");
+        dependency = retainedDependency ?? (clear is not null ? clear.TryReadDependency : secret!.TryReadDependency);
+        var initial = state();
+        if (Matched != initialMatched || initial.LastOrdinal != initialMatched || initial.Count != 0 ||
+            (initialMatched == 0 ? initial.Status != 0 : initial.Status != 1 || retainedDependency is null || !stopAtPrefix))
+            throw new InvalidOperationException("Replay driver requires an exact fresh or restored cursor.");
     }
 
     internal ulong Matched => clear?.Matched ?? secret!.Matched;
