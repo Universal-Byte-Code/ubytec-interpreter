@@ -20,6 +20,18 @@ internal sealed class ConfidentialMediumVectorArchive
     private bool busy;
     internal JournalHeadCheckpoint Checkpoint { get; private set; }
     internal int LaneCapacity => capacity;
+    private MediumCheckpointStore? retained;
+    private JournalHeadCheckpoint? retainedPin;
+    private ulong retainedThrough;
+
+    internal void UseRetainedPrefix(MediumCheckpointStore checkpoint, JournalHeadCheckpoint pin)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        if (busy || retained is not null)
+            throw new InvalidOperationException("Protected vector prefix already bound or archive busy.");
+        ulong through = checkpoint.BindVectorPrefix(pin, source, sourcePin, archive, Checkpoint, access, capacity);
+        retained = checkpoint; retainedPin = pin; retainedThrough = through;
+    }
 
     internal void RequireEvidenceAuthority(ConfidentialMediumReplayAuthority expected)
     {
@@ -166,6 +178,8 @@ internal sealed class ConfidentialMediumVectorArchive
         if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal)
             throw new InvalidDataException("Missing committed confidential vector.");
         Authorize(ordinal);
+        if (retained is not null && ordinal <= retainedThrough)
+            return retained.ReadRetainedProtectedClock(retainedPin!, ordinal, access, capacity);
         var range = archive.FindRange(Checkpoint, ordinal)
             ?? throw new InvalidDataException("Missing confidential vector range.");
         if (segmentRecords != 1)
@@ -211,7 +225,12 @@ internal sealed class ConfidentialMediumVectorArchive
         try
         {
             Authorize(ordinal);
-            ReadSource(SourceRange(ordinal), ordinal, destination);
+            if (retained is not null && ordinal <= retainedThrough)
+            {
+                if (!retained.TryReadRetainedDependency(retainedPin!, ordinal, destination))
+                    throw new InvalidDataException("Missing retained protected event dependency.");
+            }
+            else ReadSource(SourceRange(ordinal), ordinal, destination);
         }
         catch
         {
@@ -276,7 +295,8 @@ internal sealed class ConfidentialMediumVectorArchive
                 if (edge == 0 || parents[i] is not null) continue;
                 // The exact committed range is resolved under the same
                 // authenticated archive pin; no range supplied by the guest.
-                if (segmentRecords != 1 && edge <= Checkpoint.LastOrdinal)
+                if (segmentRecords != 1 && edge <= Checkpoint.LastOrdinal &&
+                    (retained is null || edge > retainedThrough))
                 {
                     var range = archive.FindRange(Checkpoint, edge)
                         ?? throw new InvalidDataException("Missing confidential vector range.");

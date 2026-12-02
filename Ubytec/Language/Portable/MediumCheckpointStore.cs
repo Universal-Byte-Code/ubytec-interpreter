@@ -561,6 +561,88 @@ internal sealed class MediumCheckpointStore : IDisposable
         };
     }
 
+
+    // The old source and vector heads must be authenticated ancestors of
+    // the exact heads admitted by the extending archive. This only uses
+    // directory lineage, not historical event or vector payloads.
+    internal ulong BindVectorPrefix(JournalHeadCheckpoint pin,
+        FileJournalHeadStore sourceHeads, JournalHeadCheckpoint sourceFrontier,
+        FileJournalHeadStore vectorHeads, JournalHeadCheckpoint vectorFrontier,
+        ConfidentialMediumReplayAuthority? authority, int protectedCapacity = 0)
+    {
+        if (busy || sourceHeads.JournalId != source || !ReferenceEquals(access, authority) ||
+            (authority is not null && protectedCapacity < layout.Contexts))
+            throw new UnauthorizedAccessException("Retained vector prefix authority differs.");
+        _ = OpenComplete(pin);
+        static void RequireAncestor(FileJournalHeadStore store, JournalHeadCheckpoint basis,
+            JournalHeadCheckpoint frontier)
+        {
+            if (basis.Generation > frontier.Generation || basis.LastOrdinal > frontier.LastOrdinal)
+                throw new InvalidDataException("Retained prefix exceeds extending head.");
+            var current = store.OpenCheckpoint(basis.Generation, basis.Digest);
+            if (!SamePin(current, basis))
+                throw new InvalidDataException("Retained prefix head differs.");
+            while (current.Generation < frontier.Generation)
+                current = store.ReadNext(current)
+                    ?? throw new InvalidDataException("Retained prefix ancestry is incomplete.");
+            if (!SamePin(current, frontier))
+                throw new InvalidDataException("Retained prefix ancestry differs.");
+        }
+        RequireAncestor(sourceHeads, sourcePin, sourceFrontier);
+        RequireAncestor(vectorHeads, vectorPin, vectorFrontier);
+        if (vectorPin.LastOrdinal != sourcePin.LastOrdinal)
+            throw new InvalidDataException("Incomplete retained vector prefix.");
+        RequireStateAuthority();
+        return sourcePin.LastOrdinal;
+    }
+
+    internal PortableVectorClock ReadRetainedPublicClock(JournalHeadCheckpoint pin, ulong ordinal)
+    {
+        if (access is not null)
+            throw new UnauthorizedAccessException("Cannot export protected checkpoint vector.");
+        using var owner = new ConfidentialPlaintextBuffer(layout.Contexts * sizeof(ulong), memory);
+        var dense = MemoryMarshal.Cast<byte, ulong>(owner.Span);
+        if (!TryReadRetainedVector(pin, ordinal, dense))
+            throw new InvalidDataException("Missing retained public vector dependency.");
+        Span<ulong> sparse = stackalloc ulong[layout.Contexts * 2];
+        int count = 0;
+        for (int i = 0; i < dense.Length; ++i)
+            if (dense[i] != 0)
+            {
+                sparse[count++] = (ulong)i + 1;
+                sparse[count++] = dense[i];
+            }
+        return PortableVectorClock.FromNativePublicCells(source, sparse[..count]);
+    }
+
+    internal ConfidentialVectorLanes ReadRetainedProtectedClock(JournalHeadCheckpoint pin,
+        ulong ordinal, ConfidentialMediumReplayAuthority authority, int capacity)
+    {
+        if (access is null || !ReferenceEquals(access, authority) || capacity < layout.Contexts)
+            throw new UnauthorizedAccessException("Cannot borrow checkpoint vector under a different authority.");
+        using var owner = new ConfidentialPlaintextBuffer(layout.Contexts * sizeof(ulong), memory);
+        var dense = MemoryMarshal.Cast<byte, ulong>(owner.Span);
+        if (!TryReadRetainedVector(pin, ordinal, dense))
+            throw new InvalidDataException("Missing retained protected vector dependency.");
+        var result = new ConfidentialVectorLanes(source, capacity, memory);
+        try
+        {
+            var sparse = result.WritableCells;
+            int count = 0;
+            for (int i = 0; i < dense.Length; ++i)
+                if (dense[i] != 0)
+                {
+                    sparse[count * 2] = (ulong)i + 1;
+                    sparse[count * 2 + 1] = dense[i];
+                    ++count;
+                }
+            result.Seal(count);
+            owner.Dispose();
+            return result;
+        }
+        catch { result.Dispose(); throw; }
+    }
+
     public void Dispose()
     {
         if (busy) throw new InvalidOperationException("Cannot dispose active checkpoint storage.");

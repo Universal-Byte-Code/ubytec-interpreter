@@ -15,6 +15,19 @@ internal sealed class MediumJournalVectorArchive
     private readonly FileJournalHeadStore source, archive;
     private readonly JournalHeadCheckpoint sourcePin;
     internal JournalHeadCheckpoint Checkpoint { get; private set; }
+    private MediumCheckpointStore? retained;
+    private JournalHeadCheckpoint? retainedPin;
+    private ulong retainedThrough;
+
+    // Attach once before extending. Missing older vectors must fail
+    // closed even when the original archive blocks still exist.
+    internal void UseRetainedPrefix(MediumCheckpointStore checkpoint, JournalHeadCheckpoint pin)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        if (retained is not null) throw new InvalidOperationException("Vector prefix already bound.");
+        ulong through = checkpoint.BindVectorPrefix(pin, source, sourcePin, archive, Checkpoint, null);
+        retained = checkpoint; retainedPin = pin; retainedThrough = through;
+    }
 
     internal static FileJournalHeadStore OpenBound(string directory, IJournalBlockStore blocks,
         FileJournalHeadStore source, Guid archiveJournal, string sourceGenesisDigest,
@@ -106,6 +119,11 @@ internal sealed class MediumJournalVectorArchive
     {
         clock = null;
         if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal) return false;
+        if (retained is not null && ordinal <= retainedThrough)
+        {
+            clock = retained.ReadRetainedPublicClock(retainedPin!, ordinal);
+            return true;
+        }
         var range = archive.FindRange(Checkpoint, ordinal)
             ?? throw new InvalidDataException("Missing vector archive range.");
         clock = archive.ReadPublic(range.Block, bytes =>
