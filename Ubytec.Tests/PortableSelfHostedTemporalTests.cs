@@ -5414,6 +5414,9 @@ public sealed class PortableSelfHostedTemporalTests
                         JournalHeadCheckpoint? stagedCheckpointPin = null;
                         Guid stagedCheckpointId = Guid.Empty;
                         byte[]? stagedCheckpointKey = null;
+                        Guid restartRetirementId = Guid.Empty;
+                        byte[]? restartRetirementKey = null;
+                        JournalHeadCheckpoint? restartRetirementGenesis = null;
                         // Strict persistence path is currently provided by
                         // the Linux directory barrier. Do not silently use
                         // process-only durability on Windows.
@@ -5472,7 +5475,15 @@ public sealed class PortableSelfHostedTemporalTests
                                 blocks, retirementId, secondHeads.JournalId, retirementKey, barrier))
                             {
                                 retirementGenesis = retirement.Create();
+                                restartRetirementId = retirementId;
+                                restartRetirementKey = retirementKey;
+                                restartRetirementGenesis = retirementGenesis;
                                 Assert.Null(retirement.Read(retirementGenesis));
+                                var fullPlan = MediumJournalRestartPlan.Select(secondHeads, empty, retirement,
+                                    retirementGenesis, _ => throw new InvalidOperationException("No checkpoint expected."));
+                                Assert.Equal(NativeMediumJournalMode.PublicReplay, fullPlan.AdmissionMode);
+                                Assert.Equal(0UL, fullPlan.ReplayFrom);
+                                Assert.Equal(interrupted.Digest, fullPlan.Target.Digest);
                                 Assert.Equal(retirementGenesis, retirement.Publish(retirementGenesis, secondHeads,
                                     interrupted, reopenedCheckpoint, checkpointPin, MediumJournalRetention.Full));
                                 firstRetirement = retirement.Publish(retirementGenesis, secondHeads,
@@ -5545,6 +5556,19 @@ public sealed class PortableSelfHostedTemporalTests
                                 Assert.Equal(1UL, secondRecord.CandidateCount);
                                 Assert.NotEqual(retirement.Read(firstRetirement)!.CandidateDigest, secondRecord.CandidateDigest);
                                 Assert.Equal(secondRetirement.Digest, retirement.RecoverLatest(retirementGenesis).Digest);
+                                Assert.Throws<InvalidDataException>(() => MediumJournalRestartPlan.Select(secondHeads,
+                                    empty, retirement, retirementGenesis, _ => null));
+                                var selection = MediumJournalRestartPlan.Select(secondHeads, empty, retirement,
+                                    retirementGenesis, record =>
+                                    {
+                                        Assert.Equal(checkpointId, record.CheckpointId);
+                                        Assert.Equal(checkpointPin.Digest, record.Manifest.Digest);
+                                        return reopenedCheckpoint;
+                                    });
+                                Assert.Equal(secondRetirement.Digest, selection.RetirementHead.Digest);
+                                Assert.Equal(3UL, selection.RetiredThrough);
+                                Assert.Equal(3UL, selection.ReplayFrom);
+                                Assert.Equal(NativeMediumJournalMode.Public, selection.AdmissionMode);
                                 Assert.Throws<InvalidDataException>(() =>
                                     retirement.Read(secondRetirement with { LastOrdinal = 1 }));
                                 Assert.Equal(secondRetirement, retirement.Publish(secondRetirement, secondHeads,
@@ -6170,10 +6194,22 @@ public sealed class PortableSelfHostedTemporalTests
                             File.Move(originalPath, hiddenPath);
                             try
                             {
+                                using var restartLog = new MediumJournalRetirementLog(
+                                    Path.Combine(journalPath, "retirement-intents"), blocks, restartRetirementId,
+                                    secondHeads.JournalId, restartRetirementKey!, new LinuxJournalDirectoryBarrier());
+                                var restartPlan = MediumJournalRestartPlan.Select(secondHeads, empty, restartLog,
+                                    restartRetirementGenesis!, record =>
+                                    {
+                                        Assert.Equal(stagedCheckpointId, record.CheckpointId);
+                                        Assert.Equal(stagedCheckpointPin!.Digest, record.Manifest.Digest);
+                                        return retainedCheckpoint;
+                                    });
+                                Assert.Equal(target.Digest, restartPlan.Target.Digest);
+                                Assert.Equal(interrupted.LastOrdinal, restartPlan.ReplayFrom);
                                 PrepareRun();
-                                var suffixRecovery = Session(NativeMediumJournalMode.Public);
-                                var suffixReplay = suffixRecovery.RecoverFromCheckpoint(secondHeads, target,
-                                    retainedCheckpoint, stagedCheckpointPin!);
+                                var suffixRecovery = Session(restartPlan.AdmissionMode);
+                                var suffixReplay = restartPlan.Begin(suffixRecovery);
+                                Assert.Throws<InvalidOperationException>(() => restartPlan.Begin(suffixRecovery));
                                 Assert.Equal(interrupted.LastOrdinal, suffixReplay.Matched);
                                 Assert.Throws<InvalidOperationException>(() => suffixRecovery.Resume(secondBridge));
                                 MediumReplayProgress progress = MediumReplayProgress.Advanced;
