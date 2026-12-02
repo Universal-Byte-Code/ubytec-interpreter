@@ -10,6 +10,47 @@ internal sealed partial class MediumJournalBoundaryArchive
     // assignments against that group's anchor, never against another delta.
     private const int RootGroup = 8, FullRootRecord = 36, OffsetBytes = 4;
     private const byte FullRoot = 0, DeltaRoot = 1;
+    // VBP3 encodes a backward distance to a FULL root in the same table.
+    // The search horizon and candidate count bound encoding work, not
+    // history size. Decoding always follows exactly one anchor reference.
+    private const int AnchorHorizon = 32, AnchorCandidates = 4;
+    internal sealed record RootDeltaChoice(int Distance, byte[] Payload, int PatchCount);
+
+    internal static RootDeltaChoice?[] PlanRootDeltas(PortableCausalBoundary[] roots)
+    {
+        var choices = new RootDeltaChoice?[roots.Length];
+        // Ring of recent full roots, newest first. Delta roots never enter
+        // this ring, so a decoder cannot encounter a chain of patches.
+        var anchors = new int[AnchorCandidates];
+        int available = 0;
+        for (int i = 0; i < roots.Length; ++i)
+        {
+            RootDeltaChoice? best = null;
+            for (int j = 0; j < available; ++j)
+            {
+                int distance = i - anchors[j];
+                if (distance > AnchorHorizon) break;
+                if (roots[i].TryRegionDelta(roots[anchors[j]]) is not { } changes) continue;
+                byte[] payload = PortableCausalBoundary.EncodeRegionDelta(changes);
+                if (payload.Length + 2 >= FullRootRecord) continue;
+                // Prefer fewer bytes, then fewer region applications,
+                // then the most recent anchor (stable deterministic ties).
+                if (best is null || payload.Length < best.Payload.Length ||
+                    (payload.Length == best.Payload.Length && changes.Length < best.PatchCount))
+                    best = new(distance, payload, changes.Length);
+                if (payload.Length == 1) break; // exact equality
+            }
+            choices[i] = best;
+            if (best is null)
+            {
+                for (int j = Math.Min(available, AnchorCandidates - 1); j > 0; --j)
+                    anchors[j] = anchors[j - 1];
+                anchors[0] = i;
+                available = Math.Min(available + 1, AnchorCandidates);
+            }
+        }
+        return choices;
+    }
 
     private sealed record RootRecipe(PortableCausalBoundary.PublicPagePin Basis,
         PortableCausalBoundary.RegionPatch[]? Patches)
@@ -20,26 +61,22 @@ internal sealed partial class MediumJournalBoundaryArchive
 
     private byte[] EncodeRootTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
     {
-        var deltas = new byte[]?[roots.Length];
+        var deltas = PlanRootDeltas(roots);
         var full = new List<PortableCausalBoundary>();
         int deltaCount = 0;
         int recordBytes = 0;
         for (int i = 0; i < roots.Length; ++i)
         {
-            if (i % RootGroup != 0 &&
-                roots[i].TryRegionDelta(roots[i - i % RootGroup]) is { } changes)
+            if (deltas[i] is { } choice)
             {
-                byte[] encoded = PortableCausalBoundary.EncodeRegionDelta(changes);
-                if (encoded.Length + 1 < FullRootRecord)
-                {
-                    deltas[i] = encoded;
-                    ++deltaCount;
-                    recordBytes = checked(recordBytes + encoded.Length + 1);
-                    continue;
-                }
+                ++deltaCount;
+                recordBytes = checked(recordBytes + choice.Payload.Length + 2);
             }
-            full.Add(roots[i]);
-            recordBytes = checked(recordBytes + FullRootRecord);
+            else
+            {
+                full.Add(roots[i]);
+                recordBytes = checked(recordBytes + FullRootRecord);
+            }
         }
 
         // Crucially, do not persist the full trees of roots represented
@@ -63,7 +100,7 @@ internal sealed partial class MediumJournalBoundaryArchive
 
         var table = new byte[checked(HeaderBytes + roots.Length * OffsetBytes + recordBytes)];
         anchor.CopyTo(table);
-        "VBP2"u8.CopyTo(table);
+        "VBP3"u8.CopyTo(table);
         int start = HeaderBytes + roots.Length * OffsetBytes, offset = 0, fullIndex = 0;
         for (int i = 0; i < roots.Length; ++i)
         {
@@ -71,8 +108,9 @@ internal sealed partial class MediumJournalBoundaryArchive
             if (deltas[i] is { } delta)
             {
                 table[start + offset++] = DeltaRoot;
-                delta.CopyTo(table.AsSpan(start + offset));
-                offset += delta.Length;
+                table[start + offset++] = checked((byte)delta.Distance);
+                delta.Payload.CopyTo(table.AsSpan(start + offset));
+                offset += delta.Payload.Length;
             }
             else
             {
@@ -132,9 +170,25 @@ internal sealed partial class MediumJournalBoundaryArchive
     {
         var record = DeltaRootRecord(bytes, count, index);
         if (record[0] == FullRoot) return new(ReadFullRoot(record), null);
-        if (record[0] != DeltaRoot || index % RootGroup == 0 || record.Length >= FullRootRecord)
+        if (record[0] != DeltaRoot || record.Length >= FullRootRecord)
             throw new InvalidDataException("Invalid causal root delta.");
-        var basis = ReadFullRoot(DeltaRootRecord(bytes, count, index - index % RootGroup));
-        return new(basis, PortableCausalBoundary.DecodeRegionDelta(record[1..]));
+        ulong distance;
+        int payload;
+        if (bytes[..4].SequenceEqual("VBP3"u8))
+        {
+            if (record.Length < 3 || record[1] == 0 || record[1] > AnchorHorizon ||
+                (ulong)record[1] > index)
+                throw new InvalidDataException("Invalid causal delta anchor distance.");
+            distance = record[1];
+            payload = 2;
+        }
+        else
+        {
+            distance = index % RootGroup;
+            if (distance == 0) throw new InvalidDataException("Missing fixed group anchor.");
+            payload = 1;
+        }
+        var basis = ReadFullRoot(DeltaRootRecord(bytes, count, index - distance));
+        return new(basis, PortableCausalBoundary.DecodeRegionDelta(record[payload..]));
     }
 }

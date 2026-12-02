@@ -52,6 +52,36 @@ public sealed class PortableCausalBoundaryRootDeltaTests
     }
 
     [Fact]
+    public void AdaptiveAnchorsNeverDependOnAnotherDelta()
+    {
+        var session = Guid.NewGuid();
+        var roots = new PortableCausalBoundary[100];
+        var current = PortableCausalBoundary.Empty(session);
+        for (int i = 0; i < roots.Length; ++i)
+            roots[i] = current = current.Tick(1);
+        var plan = MediumJournalBoundaryArchive.PlanRootDeltas(roots);
+        Assert.Null(plan[0]);
+        Assert.NotNull(plan[32]);
+        Assert.Null(plan[33]);
+        Assert.True(plan.Count(p => p is null) < roots.Length / 8);
+        for (int i = 0; i < roots.Length; ++i)
+        {
+            if (plan[i] is not { } delta) continue;
+            Assert.InRange(delta.Distance, 1, 32);
+            Assert.Null(plan[i - delta.Distance]);
+            Assert.Equal(roots[i].ToVector().Encode(), roots[i - delta.Distance]
+                .ApplyRegionDelta(PortableCausalBoundary.DecodeRegionDelta(delta.Payload)).ToVector().Encode());
+        }
+        // A radically different root must not be forced into a delta.
+        var unrelated = PortableCausalBoundary.Empty(session);
+        for (ulong i = 0; i < 128; ++i) unrelated = unrelated.Tick(i * 2 + 128);
+        var mixed = MediumJournalBoundaryArchive.PlanRootDeltas([roots[0], unrelated, roots[1]]);
+        Assert.Null(mixed[1]);
+        Assert.NotNull(mixed[2]);
+        Assert.Equal(2, mixed[2]!.Distance);
+    }
+
+    [Fact]
     public void EntireU64ExtentCanBeOverwrittenWithoutMaterialization()
     {
         var basis = PortableCausalBoundary.Empty(Guid.NewGuid()).Tick(ulong.MaxValue);
