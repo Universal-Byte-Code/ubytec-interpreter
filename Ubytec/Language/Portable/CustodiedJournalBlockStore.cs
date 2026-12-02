@@ -129,17 +129,7 @@ internal sealed class CustodiedJournalBlockStore : IJournalBlockStore
         ArgumentNullException.ThrowIfNull(pin);
         if (heads.RowWidth != PublicMediumJournalBridge.Width)
             throw new InvalidDataException("Expected a medium source journal.");
-        return RegisterRoot(live => live.MarkHead(heads, pin, 0, (range, mark) =>
-        {
-            var block = heads.ReadBlock(range.Block);
-            if (ConfidentialJournalRange.IsDescriptor(block))
-            {
-                var descriptor = ConfidentialJournalRange.Decode(block, heads.JournalId, heads.RowWidth,
-                    range.First, range.Last - range.First + 1);
-                mark(descriptor.Projection);
-                mark(descriptor.Ciphertext);
-            }
-        }));
+        return RegisterRoot(live => live.MarkMediumHead(heads, pin, 0));
     }
 
     // Vector sidecar and other self-contained leaf formats only. Do not
@@ -150,7 +140,7 @@ internal sealed class CustodiedJournalBlockStore : IJournalBlockStore
         ArgumentNullException.ThrowIfNull(pin);
         if (heads.RowWidth == PublicMediumJournalBridge.Width)
             throw new InvalidDataException("Medium sources require format-aware registration.");
-        return RegisterRoot(live => live.MarkHead(heads, pin, 0, (_, _) => { }));
+        return RegisterRoot(live => live.MarkSelfContainedHead(heads, pin));
     }
 
     // A lineage may be needed for anti-rollback traversal even when its

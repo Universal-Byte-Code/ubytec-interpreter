@@ -100,7 +100,7 @@ internal sealed class MediumCheckpointEvidenceStore : IDisposable
     }
 
     internal void MarkLiveReferences(JournalHeadCheckpoint pin, JournalLiveReferenceIndex live) =>
-        live.MarkHead(heads, pin, 0, (_, _) => { });
+        live.MarkSelfContainedHead(heads, pin);
 
     private static bool SamePin(JournalHeadCheckpoint a, JournalHeadCheckpoint b) =>
         a.Generation == b.Generation && a.LastOrdinal == b.LastOrdinal && a.Digest == b.Digest &&

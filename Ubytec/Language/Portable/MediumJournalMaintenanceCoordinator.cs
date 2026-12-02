@@ -165,7 +165,7 @@ internal sealed class MediumJournalMaintenanceCoordinator
                     // The coordinator owns this vector pin's liveness for
                     // the duration of the sweep. Other consumers are
                     // covered by registered roots and the external hook.
-                    live.MarkHead(vectors, vector, 0, (_, _) => { });
+                    live.MarkSelfContainedHead(vectors, vector);
                     externalRoots!(live);
                 });
             swept = intent; // only after the entire sweep succeeds

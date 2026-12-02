@@ -106,7 +106,10 @@ internal sealed class FileJournalHeadStore : IDisposable
     // The host must also retain every auxiliary reference reachable from
     // format-specific leaves. This method does not authorize deletion.
     internal void VisitLiveReferences(JournalHeadCheckpoint expected, ulong after,
-        Action<JournalStorageReference> metadata, Action<JournalRangeReference> leaf)
+        Action<JournalStorageReference> metadata, Action<JournalRangeReference> leaf,
+        Action<JournalRangeReference>? retiredLeaf = null,
+        Func<JournalRangeReference, bool, bool>? alreadyComplete = null,
+        Action<JournalRangeReference, bool>? complete = null)
     {
         ArgumentNullException.ThrowIfNull(expected);
         using var custody = EnterProviderOperation();
@@ -118,7 +121,7 @@ internal sealed class FileJournalHeadStore : IDisposable
                 current.Root.Kind != expected.Root.Kind || current.Root.Length != expected.Root.Length ||
                 current.Root.Digest != expected.Root.Digest)
                 throw new InvalidDataException("Journal inventory pin differs.");
-            index.VisitLiveReferences(current.Root, after, metadata, leaf);
+            index.VisitLiveReferences(current.Root, after, metadata, leaf, retiredLeaf, alreadyComplete, complete);
         }
     }
 

@@ -151,10 +151,15 @@ internal sealed class PersistentJournalDirectory
     // retention floor. Earlier leaf identities remain in routing nodes,
     // but their payloads need not exist. Metadata is never retired here.
     internal void VisitLiveReferences(JournalStorageReference rootPin, ulong after,
-        Action<JournalStorageReference> metadata, Action<JournalRangeReference> leaf)
+        Action<JournalStorageReference> metadata, Action<JournalRangeReference> leaf,
+        Action<JournalRangeReference>? retiredLeaf = null,
+        Func<JournalRangeReference, bool, bool>? alreadyComplete = null,
+        Action<JournalRangeReference, bool>? complete = null)
     {
         ArgumentNullException.ThrowIfNull(metadata);
         ArgumentNullException.ThrowIfNull(leaf);
+        if ((alreadyComplete is null) != (complete is null))
+            throw new ArgumentException("Incomplete journal traversal memo.");
         var root = ReadRoot(rootPin);
         ulong last = root.Peaks.Length == 0 ? 0 : root.Peaks[^1].Last;
         if (after > last || (after != 0 && Find(rootPin, after)?.Last != after))
@@ -164,15 +169,23 @@ internal sealed class PersistentJournalDirectory
 
         void Walk(JournalRangeReference range)
         {
+            bool full = range.First > after;
+            bool uniform = full || range.Last <= after;
+            if (uniform && alreadyComplete?.Invoke(range, full) == true) return;
             if (range.Level == 0)
             {
                 if (range.Last > after) leaf(range);
-                return;
+                else retiredLeaf?.Invoke(range);
             }
-            var (left, right) = ReadNode(range);
-            metadata(range.Block);
-            Walk(left);
-            Walk(right);
+            else
+            {
+                var (left, right) = ReadNode(range);
+                metadata(range.Block);
+                Walk(left);
+                Walk(right);
+            }
+            // Only completed uniform subtrees can be reused.
+            if (uniform) complete?.Invoke(range, full);
         }
     }
 

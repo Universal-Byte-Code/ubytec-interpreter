@@ -559,7 +559,7 @@ internal sealed class MediumCheckpointStore : IDisposable
     internal void MarkRetirementAnchorLive(JournalHeadCheckpoint pin, JournalLiveReferenceIndex live)
     {
         _ = OpenComplete(pin);
-        live.MarkHead(heads, pin, 0, (_, _) => { });
+        live.MarkSelfContainedHead(heads, pin);
         evidence.MarkLiveReferences(evidencePin, live);
         // OpenComplete independently reads the immediately previous root.
         var marker = heads.FindRange(pin, pin.LastOrdinal)

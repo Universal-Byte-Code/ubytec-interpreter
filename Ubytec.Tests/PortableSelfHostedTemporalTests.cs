@@ -5839,9 +5839,24 @@ public sealed class PortableSelfHostedTemporalTests
                                 }
                                 using (var liveIndex = new JournalLiveReferenceIndex(journalPath))
                                 {
-                                    liveIndex.MarkHead(secondHeads, interrupted, 2, (_, _) => { });
+                                    liveIndex.MarkMediumHead(secondHeads, interrupted, 2);
+                                    liveIndex.MarkMediumHead(secondHeads, interrupted, 2);
+                                    Assert.True(liveIndex.ReusedSubtrees > 0);
                                     liveIndex.Seal();
                                     Assert.False(liveIndex.Contains(retiredPayload));
+                                }
+                                // Metadata-only coverage never certifies a
+                                // subsequent stronger full-history root.
+                                using (var liveIndex = new JournalLiveReferenceIndex(journalPath))
+                                {
+                                    liveIndex.MarkMediumHead(secondHeads, interrupted, 2);
+                                    liveIndex.MarkMediumHead(secondHeads, interrupted, 0);
+                                    ulong beforeReuse = liveIndex.ReusedSubtrees;
+                                    liveIndex.MarkMediumHead(secondHeads, interrupted, 2);
+                                    Assert.True(liveIndex.ReusedSubtrees > beforeReuse);
+                                    liveIndex.Seal();
+                                    Assert.True(liveIndex.Contains(retiredPayload));
+                                    Assert.True(liveIndex.Contains(lastRange.Block));
                                 }
                                 var secondRecord = retirement.Read(secondRetirement)!;
                                 Assert.Equal(2UL, secondRecord.PreviousThrough);

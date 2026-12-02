@@ -379,25 +379,11 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         // No retired payload is marked merely because its identity is
         // present in an old root.
         VisitHistory(intent, sourceHeads, (_, _) => { }, markSourceRoot: live.Mark);
-        // Automatically protect the source suffix, all its routing nodes,
-        // and auxiliary objects in still-live confidential ranges.
-        live.MarkHead(sourceHeads, record.Source, record.Through, (range, mark) =>
-        {
-            var block = sourceHeads.ReadBlock(range.Block);
-            if (ConfidentialJournalRange.IsDescriptor(block))
-            {
-                var descriptor = ConfidentialJournalRange.Decode(block, source,
-                    PublicMediumJournalBridge.Width, range.First, range.Last - range.First + 1);
-                mark(descriptor.Projection);
-                mark(descriptor.Ciphertext);
-            }
-        });
-        // Preserve confidential descriptors even for the pruned prefix.
-        sourceHeads.VisitCompleteRanges(record.Source, record.Through, range =>
-        {
-            if (range.Block.Length == 164) live.Mark(range.Block);
-        });
-        live.MarkHead(heads, intent, 0, (_, _) => { });
+        // One typed pass preserves routing metadata, prefix descriptors
+        // and live suffix payloads. Overlapping registered roots reuse
+        // completed coverage within this scratch inventory.
+        live.MarkMediumHead(sourceHeads, record.Source, record.Through);
+        live.MarkSelfContainedHead(heads, intent);
         live.Seal();
         // Rechecking clean heads is not a concurrency lock; exclusive
         // provider custody is a mandatory host precondition.

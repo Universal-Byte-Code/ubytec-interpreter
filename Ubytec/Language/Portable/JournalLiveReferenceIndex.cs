@@ -11,6 +11,8 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
 {
     private readonly string directory;
     private bool sealedIndex, disposed;
+    private readonly Dictionary<(FileJournalHeadStore, bool), string> traversalScopes = new();
+    internal ulong ReusedSubtrees { get; private set; }
 
     internal JournalLiveReferenceIndex(string stagingDirectory)
     {
@@ -70,6 +72,88 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
             Mark(range.Block);
             markAuxiliary(range, Mark);
         });
+    }
+
+    // Typed policies are memoized only in this fresh scratch inventory.
+    // Generic host callbacks must always be visited.
+    internal void MarkMediumHead(FileJournalHeadStore heads, JournalHeadCheckpoint pin, ulong after)
+    {
+        ArgumentNullException.ThrowIfNull(heads);
+        if (heads.RowWidth != PublicMediumJournalBridge.Width)
+            throw new InvalidDataException("Expected medium journal inventory.");
+        MarkTypedHead(heads, pin, after, true);
+    }
+
+    internal void MarkSelfContainedHead(FileJournalHeadStore heads, JournalHeadCheckpoint pin)
+    {
+        ArgumentNullException.ThrowIfNull(heads);
+        if (heads.RowWidth == PublicMediumJournalBridge.Width)
+            throw new InvalidDataException("Medium journal requires format-aware inventory.");
+        MarkTypedHead(heads, pin, 0, false);
+    }
+
+    private void MarkTypedHead(FileJournalHeadStore heads, JournalHeadCheckpoint pin, ulong after, bool medium)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (sealedIndex) throw new InvalidOperationException("Live reference index is sealed.");
+        var key = (heads, medium);
+        if (!traversalScopes.TryGetValue(key, out string? scope))
+        {
+            scope = Guid.NewGuid().ToString("N");
+            traversalScopes.Add(key, scope);
+        }
+
+        string Certificate(JournalRangeReference range, bool full) => Path.Combine(directory,
+            range.Block.Digest[..2], FormattableString.Invariant(
+                $"walk-{scope}-{range.Block.Digest}-{range.First:X16}-{range.Last:X16}-{range.Level:X2}-{(int)range.Block.Kind:X2}-{range.Block.Length:X8}-{(full ? 'F' : 'M')}"));
+
+        bool Exists(string path)
+        {
+            try
+            {
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+                if (stream.Length != 0) throw new InvalidDataException("Invalid traversal certificate.");
+                return true;
+            }
+            catch (FileNotFoundException failure) when (string.Equals(failure.FileName, path, StringComparison.Ordinal))
+            { return false; }
+        }
+
+        bool AlreadyComplete(JournalRangeReference range, bool full)
+        {
+            bool found = Exists(Certificate(range, true)) ||
+                (!full && Exists(Certificate(range, false)));
+            if (found) ReusedSubtrees = checked(ReusedSubtrees + 1);
+            return found;
+        }
+
+        void Complete(JournalRangeReference range, bool full)
+        {
+            using var stream = new FileStream(Certificate(range, full), FileMode.OpenOrCreate,
+                FileAccess.Write, FileShare.None);
+            if (stream.Length != 0) throw new InvalidDataException("Invalid traversal certificate.");
+        }
+
+        void Leaf(JournalRangeReference range)
+        {
+            Mark(range.Block);
+            if (!medium) return;
+            var block = heads.ReadBlock(range.Block);
+            if (!ConfidentialJournalRange.IsDescriptor(block)) return;
+            var descriptor = ConfidentialJournalRange.Decode(block, heads.JournalId, heads.RowWidth,
+                range.First, range.Last - range.First + 1);
+            Mark(descriptor.Projection);
+            Mark(descriptor.Ciphertext);
+        }
+
+        void Retired(JournalRangeReference range)
+        {
+            // Retain descriptors for future candidate reconstruction,
+            // not their retired projection or ciphertext.
+            if (medium && range.Block.Length == 164) Mark(range.Block);
+        }
+
+        heads.VisitLiveReferences(pin, after, Mark, Leaf, Retired, AlreadyComplete, Complete);
     }
 
     internal void Seal()
