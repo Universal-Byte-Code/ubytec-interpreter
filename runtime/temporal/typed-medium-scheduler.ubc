@@ -2064,6 +2064,28 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return TemporalCellGet(@control, 5) == @run && TemporalCellGet(@control, 14) == TemporalCellGet(@run, 1) && TemporalCellGet(@control, 15) == TemporalCellGet(@run, 2) && TemporalCellGet(@control, 1) >= TemporalCellGet(@run, 2)
     }
 
+    // Trusted host only: the managed admission path has authenticated
+    // the publication-bound manifest, imported all sections and completed
+    // all staging proofs. This primitive is not a guest capability and
+    // does not independently attest those host-side proofs.
+    // Rebind no pointer and perform no guest instruction here.
+    func TemporalTypedMediumCheckpointActivate(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 policy) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent) || @ordinal == 0 || TemporalCellGet(@control, 1) != @ordinal || @policy > 1 || TemporalCellGet(@control, 19) != @policy
+            return 0
+        end
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        if TemporalCellGet(@control, 3) > @contexts || TemporalCellGet(@control, 4) > @contexts || TemporalCellGet(@control, 6) == 0 || TemporalCellGet(@control, 7) == 0 || TemporalCellGet(@control, 8) == 0
+            return 0
+        end
+        if !TemporalTypedMediumCheckpointStageResults(@run, @control, @extent)
+            return 0
+        end
+        call TemporalCellSet(@run, 0, 1)
+        call TemporalCellSet(@control, 0, 1)
+        return 1
+    }
+
     // Validate all rows, including conservation of the committed local
     // sequences and distinct last events, before importing any state.
     // Result types are checked separately after the exact type DAG rebuild.
