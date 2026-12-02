@@ -15,18 +15,19 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
     private readonly IJournalBlockStore pages;
     private readonly SegmentedCausalPageStore? segments;
     private readonly PortableCausalBoundary.PublicPageWriter writer;
-    private readonly bool enableMetaRoots, enableHierarchy;
+    private readonly bool enableMetaRoots, enableHierarchy, enableGeometry;
     private bool faulted;
     private JournalHeadCheckpoint? verifiedSourceAnchor;
     internal JournalHeadCheckpoint Checkpoint { get; private set; }
 
     private MediumJournalBoundaryArchive(FileJournalHeadStore source, JournalHeadCheckpoint sourcePin,
-        FileJournalHeadStore heads, IJournalBlockStore pages, JournalHeadCheckpoint checkpoint, bool enableMetaRoots, bool enableHierarchy)
+        FileJournalHeadStore heads, IJournalBlockStore pages, JournalHeadCheckpoint checkpoint, bool enableMetaRoots, bool enableHierarchy, bool enableGeometry)
     {
         this.source = source; this.sourcePin = sourcePin; this.heads = heads; this.pages = pages;
         Checkpoint = checkpoint;
         this.enableMetaRoots = enableMetaRoots;
         this.enableHierarchy = enableHierarchy;
+        this.enableGeometry = enableGeometry;
         segments = pages as SegmentedCausalPageStore;
         writer = new(pages, source.JournalId, compact: true);
         RequireAnchor(checkpoint);
@@ -38,7 +39,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
     internal static MediumJournalBoundaryArchive Open(string directory, JournalStorageAccess access,
         FileJournalHeadStore source, JournalHeadCheckpoint sourcePin, Guid archiveId,
         string sourceGenesisDigest, ReadOnlySpan<byte> masterKey, JournalHeadCheckpoint? minimum = null,
-        IJournalDirectoryBarrier? barrier = null, bool segmentedPages = false, bool enableMetaRoots = true, bool enableHierarchy = true)
+        IJournalDirectoryBarrier? barrier = null, bool segmentedPages = false, bool enableMetaRoots = true, bool enableHierarchy = true, bool enableGeometry = true)
     {
         if (source.RowWidth != PublicMediumJournalBridge.Width || archiveId == Guid.Empty ||
             archiveId == source.JournalId || masterKey.Length != 32)
@@ -68,7 +69,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
             var current = minimum is null ? heads.Create() :
                 heads.OpenCheckpoint(minimum.Generation, minimum.Digest);
             // Recover only from the independently pinned minimum.
-            var result = new MediumJournalBoundaryArchive(source, admitted, heads, pages, current, enableMetaRoots, enableHierarchy);
+            var result = new MediumJournalBoundaryArchive(source, admitted, heads, pages, current, enableMetaRoots, enableHierarchy, enableGeometry);
             while (heads.ReadNext(result.Checkpoint) is { } next)
             {
                 result.RequireAnchor(next);
@@ -86,7 +87,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         ulong count = range.Last - range.First + 1;
         if (bytes.Length < HeaderBytes)
             throw new InvalidDataException("Invalid boundary root table.");
-        if (bytes[..4].SequenceEqual("VBP6"u8)) ValidateHierarchyTable(bytes, count);
+        if (bytes[..4].SequenceEqual("VBP7"u8)) _ = DecodeAffineTable(bytes, count);
+        else if (bytes[..4].SequenceEqual("VBP6"u8)) ValidateHierarchyTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP5"u8)) ValidateClusterTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP4"u8)) ValidateMetaTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP2"u8) || bytes[..4].SequenceEqual("VBP3"u8)) ValidateDeltaRootTable(bytes, count);
@@ -134,6 +136,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         return heads.ReadPublic(range.Block, bytes =>
         {
             _ = DecodeAnchor(bytes, range);
+            if (bytes[..4].SequenceEqual("VBP7"u8))
+                return ReadAffineRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBP6"u8))
                 return ReadHierarchyRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBP5"u8))
@@ -157,7 +161,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal)
             throw new ArgumentOutOfRangeException(nameof(ordinal));
         var recipe = ReadRoot(ordinal);
-        return recipe.Apply(PortableCausalBoundary.RestoreClassifiedPublicPages(pages, source.JournalId, recipe.Basis));
+        if (recipe.Geometry is { } geometry) return PortableCausalBoundary.FromUniformInterval(source.JournalId, geometry);
+        return recipe.Apply(PortableCausalBoundary.RestoreClassifiedPublicPages(pages, source.JournalId, recipe.Basis!));
     }
 
     internal ulong ReadCounter(ulong ordinal, ulong dimension)
@@ -165,9 +170,10 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal)
             throw new ArgumentOutOfRangeException(nameof(ordinal));
         var recipe = ReadRoot(ordinal);
+        if (recipe.Geometry is { } geometry) return GeometricCounter(geometry, dimension);
         // Authenticate the anchor path even if the patch overrides it.
         ulong baseline = PortableCausalBoundary.ReadClassifiedPublicPageCounter(pages, source.JournalId,
-            recipe.Basis, dimension);
+            recipe.Basis!, dimension);
         return recipe.Counter(baseline, dimension);
     }
 
@@ -232,7 +238,9 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                         else
                         {
                             var recipe = ReadRoot(edge);
-                            parent = new(recipe.Apply(writer.RestoreClassifiedPublic(recipe.Basis)));
+                            parent = new(recipe.Geometry is { } geometry
+                                ? PortableCausalBoundary.FromUniformInterval(source.JournalId, geometry)
+                                : recipe.Apply(writer.RestoreClassifiedPublic(recipe.Basis!)));
                         }
                         if (field == 13 && parent.Boundary.Counter(row[1]) != row[2] - 1)
                             throw new InvalidDataException("Inconsistent local boundary predecessor.");

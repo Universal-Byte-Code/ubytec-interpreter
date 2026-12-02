@@ -52,9 +52,10 @@ internal sealed partial class MediumJournalBoundaryArchive
         return choices;
     }
 
-    private sealed record RootRecipe(PortableCausalBoundary.PublicPagePin Basis,
+    private sealed record RootRecipe(PortableCausalBoundary.PublicPagePin? Basis,
         PortableCausalBoundary.RegionPatch[]? Patches, bool Monotone = false,
-        PortableCausalBoundary.RegionPatch[]? CommonPatches = null)
+        PortableCausalBoundary.RegionPatch[]? CommonPatches = null,
+        PortableCausalBoundary.UniformInterval? Geometry = null)
     {
         internal PortableCausalBoundary Apply(PortableCausalBoundary baseline)
         {
@@ -74,6 +75,19 @@ internal sealed partial class MediumJournalBoundaryArchive
 
     private byte[] EncodeRootTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
     {
+        if (enableGeometry && FitAffineSurface(roots) is { } geometry)
+        {
+            byte[] encoded = EncodeAffineTable(anchor, geometry);
+            // Even the best VBP1 dictionary/lanes need at least this
+            // many bytes. Geometry has no extra page storage. This
+            // conservative bound avoids displacing smaller full tables.
+            long lower = Math.Min(HeaderBytes + (long)roots.Length * PinBytes,
+                PackedRootHeader + RootDictionaryRecord + ((long)roots.Length * 6 + 7) / 8);
+            // Meta tables and direct deltas have at least one full pin
+            // and nonnegative per-event overhead; this bound covers them.
+            lower = Math.Min(lower, HeaderBytes + FullRootRecord + (long)roots.Length * 4);
+            if (encoded.Length < lower) return encoded;
+        }
         var deltas = PlanRootDeltas(roots);
         var full = new List<PortableCausalBoundary>();
         int deltaCount = 0;
