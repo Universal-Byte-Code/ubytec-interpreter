@@ -5469,8 +5469,9 @@ public sealed class PortableSelfHostedTemporalTests
                                 var catalogManifest = catalogCheckpoint.Build(secondHeads, rootRecovery, recoveryVectors);
                                 catalog.Register(catalogCheckpoint, catalogManifest, layout, ConfidentialPlaintextMemory.Guarded);
                                 catalog.Register(catalogCheckpoint, catalogManifest, layout, ConfidentialPlaintextMemory.Guarded);
-                                catalogIntent = catalogRetirement.Publish(catalogGenesis, secondHeads, interrupted,
-                                    catalogCheckpoint, catalogManifest, MediumJournalRetention.RecoveryOnly);
+                                catalogIntent = catalog.PublishRetirement(catalogRetirement, catalogGenesis, secondHeads,
+                                    interrupted, catalogCheckpoint, catalogManifest, MediumJournalRetention.RecoveryOnly,
+                                    layout, ConfidentialPlaintextMemory.Guarded);
                             }
                             using (var catalog = new MediumCheckpointCatalog(catalogPath, blocks, secondHeads.JournalId,
                                 catalogKey, barrier))
