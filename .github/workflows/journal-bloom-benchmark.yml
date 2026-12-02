@@ -17,8 +17,6 @@ concurrency:
 
 jobs:
   population:
-    # TEMPORARY: pause PR 55 while Actions is unreliable; remove before final validation.
-    if: github.event_name != 'pull_request' || github.head_ref != 'integration/p1-p2-temporal-v0'
     strategy:
       fail-fast: false
       matrix:
