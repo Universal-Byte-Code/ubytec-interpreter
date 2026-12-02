@@ -9,13 +9,15 @@ namespace Ubytec.Tests;
 public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output)
 {
     [Theory]
-    [InlineData(false, false, false)]
-    [InlineData(false, true, false)]
-    [InlineData(true, false, false)]
-    [InlineData(true, true, false)]
-    [InlineData(false, true, true)]
-    [InlineData(true, true, true)]
-    public void PublicArchiveComparison(bool mapped, bool churn, bool fanout)
+    [InlineData(false, false, false, false)]
+    [InlineData(false, true, false, false)]
+    [InlineData(true, false, false, false)]
+    [InlineData(true, true, false, false)]
+    [InlineData(false, true, true, false)]
+    [InlineData(true, true, true, false)]
+    [InlineData(false, true, true, true)]
+    [InlineData(true, true, true, true)]
+    public void PublicArchiveComparison(bool mapped, bool churn, bool fanout, bool hierarchy)
     {
         int count = int.Parse(Environment.GetEnvironmentVariable("UBYTEC_CAUSAL_ARCHIVE_EVENTS") ?? "64",
             CultureInfo.InvariantCulture);
@@ -38,15 +40,29 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                 row[2] = churn ? 1UL : ordinal;
                 row[3] = ordinal; row[4] = ordinal; row[5] = 8;
                 if (i > 1)
-                    row[churn ? 12 : 13] = fanout && i > warmup && (i - warmup - 1) % 5 == 0
-                        ? (ulong)warmup : ordinal - 1;
+                {
+                    ulong parent = ordinal - 1;
+                    if (hierarchy)
+                    {
+                        // Three four-event cluster bases share the initial
+                        // history. Interleave five-event branch chains.
+                        int baseEnd = warmup + 12;
+                        if (i > warmup && i <= baseEnd && (i - warmup - 1) % 4 == 0)
+                            parent = (ulong)warmup;
+                        else if (i > baseEnd && (i - baseEnd - 1) % 5 == 0)
+                            parent = (ulong)(warmup + 4 * (1 + ((i - baseEnd - 1) / 5) % 3));
+                    }
+                    else if (fanout && i > warmup && (i - warmup - 1) % 5 == 0)
+                        parent = (ulong)warmup;
+                    row[churn ? 12 : 13] = parent;
+                }
                 journal.Append(row);
             }
             var sourcePin = journal.Flush();
             const int records = 64, budget = 65536;
             var queries = Enumerable.Range(0, Math.Min(count, 64))
                 .Select(i => 1UL + (ulong)i * ((ulong)count - 1) / (ulong)(Math.Min(count, 64) - 1)).ToArray();
-            output.WriteLine($"pattern={(fanout ? "fanout" : churn ? "churn" : "local")}; access={access}; events={count}; chunk_records={records}; byte_budget={budget}; queries={queries.Length}");
+            output.WriteLine($"pattern={(hierarchy ? "hierarchy" : fanout ? "fanout" : churn ? "churn" : "local")}; access={access}; events={count}; chunk_records={records}; byte_budget={budget}; queries={queries.Length}");
             output.WriteLine("backend,phase,elapsed_ns,thread_allocated_bytes,rss_after_bytes,files,logical_file_bytes");
             void Measure(string backend, string phase, string? files, Action action)
             {
@@ -69,6 +85,7 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
             var pagedValues = new ulong[queries.Length];
             var segmentedValues = new ulong[queries.Length];
             var directValues = new ulong[queries.Length];
+            var flatValues = new ulong[queries.Length];
 
             void Legacy()
             {
@@ -95,14 +112,14 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                 });
             }
 
-            void Paged(bool segmented, ulong[] values, bool meta = true)
+            void Paged(bool segmented, ulong[] values, bool meta = true, bool hierarchical = true)
             {
-                string backend = !meta ? "UCP-direct" : segmented ? "UCP-segmented" : "UCP-loose";
+                string backend = !meta ? "UCP-direct" : !hierarchical ? "UCP-flat" : segmented ? "UCP-segmented" : "UCP-loose";
                 string pagedPath = Path.Combine(directory, backend);
                 Guid pagedId = Guid.NewGuid();
                 JournalHeadCheckpoint pagedMinimum;
                 using (var archive = MediumJournalBoundaryArchive.Open(pagedPath, access,
-                    source, sourcePin, pagedId, genesis.Digest, new byte[32], segmentedPages: segmented, enableMetaRoots: meta))
+                    source, sourcePin, pagedId, genesis.Digest, new byte[32], segmentedPages: segmented, enableMetaRoots: meta, enableHierarchy: hierarchical))
                 {
                     pagedMinimum = archive.Checkpoint;
                     Measure(backend, "extend", pagedPath, () =>
@@ -128,6 +145,11 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
             Assert.Equal(legacyValues, pagedValues);
             Assert.Equal(legacyValues, segmentedValues);
             Assert.Equal(legacyValues, directValues);
+            if (hierarchy)
+            {
+                Paged(false, flatValues, true, false);
+                Assert.Equal(legacyValues, flatValues);
+            }
             for (int i = 0; i < queries.Length; i++)
                 Assert.Equal(churn ? 1UL : queries[i], pagedValues[i]);
         }

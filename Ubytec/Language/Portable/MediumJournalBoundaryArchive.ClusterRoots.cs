@@ -42,8 +42,17 @@ internal sealed partial class MediumJournalBoundaryArchive
                 var common = cluster.Basis.Meet(roots[i]);
                 var encoded = new byte[cluster.Members.Count + 1][];
                 int bytes = 0;
+                int first = 0;
+                if (ReferenceEquals(common, cluster.Basis))
+                {
+                    // The common base did not change: every admitted
+                    // overlay is already exact. Only encode the new root.
+                    cluster.Payloads.CopyTo(encoded, 0);
+                    bytes = cluster.PayloadBytes;
+                    first = cluster.Members.Count;
+                }
                 bool valid = true;
-                for (int j = 0; j < encoded.Length; ++j)
+                for (int j = first; j < encoded.Length; ++j)
                 {
                     int ordinal = j == cluster.Members.Count ? i : cluster.Members[j];
                     if (roots[ordinal].TryRegionDelta(common) is not { } changes ||

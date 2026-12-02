@@ -97,7 +97,7 @@ internal sealed partial class MediumJournalBoundaryArchive
             var meta = PlanMetaRoot(roots, deltas, writer.EstimateUnstoredRegions);
             if (PlanClusterRoots(roots, deltas, writer.EstimateUnstoredRegions, meta) is { } clustered)
             {
-                if (PlanHierarchy(clustered, writer.EstimateUnstoredRegions) is { } hierarchy)
+                if (enableHierarchy && PlanHierarchy(clustered, writer.EstimateUnstoredRegions) is { } hierarchy)
                     return EncodeHierarchyTable(anchor, hierarchy);
                 return EncodeClusterTable(anchor, clustered);
             }

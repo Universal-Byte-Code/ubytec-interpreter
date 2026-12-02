@@ -11,6 +11,8 @@ on:
       - 'benchmarks/**'
       - 'Ubytec.Tests/PortableExecutionBenchmarkTests.cs'
       - 'Ubytec.Tests/PortableCausalArchiveBenchmarkTests.cs'
+      - 'Ubytec.Tests/PortableCausalBoundary*.cs'
+      - 'Ubytec.Tests/SegmentedCausalPageStoreTests.cs'
       - 'Ubytec/Language/Portable/**'
       - 'Ubytec/Language/Operations/**'
       - '.github/workflows/performance.yml'
@@ -51,6 +53,8 @@ jobs:
           dotnet-version: 9.0.x
       - run: sudo apt-get update && sudo apt-get install -y nasm gcc clang time
       - run: dotnet build Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false
+      - name: Causal representation correctness and recovery
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~PortableCausalBoundary|FullyQualifiedName~SegmentedCausalPageStoreTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=causal-correctness.trx" --results-directory artifacts/causal-archive
       - name: Managed JIT, typed and temporal execution comparison
         env:
           UBYTEC_EXEC_BENCH: '1'

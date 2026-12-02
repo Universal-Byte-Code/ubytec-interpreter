@@ -15,17 +15,18 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
     private readonly IJournalBlockStore pages;
     private readonly SegmentedCausalPageStore? segments;
     private readonly PortableCausalBoundary.PublicPageWriter writer;
-    private readonly bool enableMetaRoots;
+    private readonly bool enableMetaRoots, enableHierarchy;
     private bool faulted;
     private JournalHeadCheckpoint? verifiedSourceAnchor;
     internal JournalHeadCheckpoint Checkpoint { get; private set; }
 
     private MediumJournalBoundaryArchive(FileJournalHeadStore source, JournalHeadCheckpoint sourcePin,
-        FileJournalHeadStore heads, IJournalBlockStore pages, JournalHeadCheckpoint checkpoint, bool enableMetaRoots)
+        FileJournalHeadStore heads, IJournalBlockStore pages, JournalHeadCheckpoint checkpoint, bool enableMetaRoots, bool enableHierarchy)
     {
         this.source = source; this.sourcePin = sourcePin; this.heads = heads; this.pages = pages;
         Checkpoint = checkpoint;
         this.enableMetaRoots = enableMetaRoots;
+        this.enableHierarchy = enableHierarchy;
         segments = pages as SegmentedCausalPageStore;
         writer = new(pages, source.JournalId, compact: true);
         RequireAnchor(checkpoint);
@@ -37,7 +38,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
     internal static MediumJournalBoundaryArchive Open(string directory, JournalStorageAccess access,
         FileJournalHeadStore source, JournalHeadCheckpoint sourcePin, Guid archiveId,
         string sourceGenesisDigest, ReadOnlySpan<byte> masterKey, JournalHeadCheckpoint? minimum = null,
-        IJournalDirectoryBarrier? barrier = null, bool segmentedPages = false, bool enableMetaRoots = true)
+        IJournalDirectoryBarrier? barrier = null, bool segmentedPages = false, bool enableMetaRoots = true, bool enableHierarchy = true)
     {
         if (source.RowWidth != PublicMediumJournalBridge.Width || archiveId == Guid.Empty ||
             archiveId == source.JournalId || masterKey.Length != 32)
@@ -67,7 +68,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
             var current = minimum is null ? heads.Create() :
                 heads.OpenCheckpoint(minimum.Generation, minimum.Digest);
             // Recover only from the independently pinned minimum.
-            var result = new MediumJournalBoundaryArchive(source, admitted, heads, pages, current, enableMetaRoots);
+            var result = new MediumJournalBoundaryArchive(source, admitted, heads, pages, current, enableMetaRoots, enableHierarchy);
             while (heads.ReadNext(result.Checkpoint) is { } next)
             {
                 result.RequireAnchor(next);
