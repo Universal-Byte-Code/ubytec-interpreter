@@ -2910,7 +2910,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         return 0
     }
 
-
     // CALL creates exactly one loan per designation formal, in argument
     // order, with the inferred read/write mask (including zero). Tokens
     // for a single successful CALL are consecutive; active ancestor calls
@@ -3169,9 +3168,9 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 end
             else
                 if TemporalTypedOriginLoan(@origin)
-                    t_uint64 i = @origin - 4098
-                    if @i < @arity
-                        t_uint64 loan = TemporalCellGet(@loans, @i)
+                    t_uint64 loanIndex = @origin - 4098
+                    if @loanIndex < @arity
+                        t_uint64 loan = TemporalCellGet(@loans, @loanIndex)
                         if @loan != 0 && TemporalCellGet(@loan, 3) == @bits && TemporalCellGet(@loan, 4) == @content
                             return 1
                         end
@@ -3330,12 +3329,12 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 end
                 i = 0
                 while @i < @bindings
-                    t_uint64 individual = TemporalCellGet(@bindingMap, @i)
+                    t_uint64 boundIndividual = TemporalCellGet(@bindingMap, @i)
                     t_uint64 origins = TemporalCellGet(@originState, 65 + @i)
-                    if (@individual == 0) != (@origins == 0)
+                    if (@boundIndividual == 0) != (@origins == 0)
                         return 0
                     end
-                    if @individual != 0 && !TemporalTypedCheckpointOriginMatches(@receipt, @context, TemporalCellGet(@individual, 4), TemporalCellGet(@individual, 5), @origins, @bindingMap, @loanMap, @bindings, @arity)
+                    if @boundIndividual != 0 && !TemporalTypedCheckpointOriginMatches(@receipt, @context, TemporalCellGet(@boundIndividual, 4), TemporalCellGet(@boundIndividual, 5), @origins, @bindingMap, @loanMap, @bindings, @arity)
                         return 0
                     end
                     ++i
@@ -3459,12 +3458,12 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         // write. Keep admitted medium/type/grant cells untouched.
         i = 1
         while @i <= @locations
-            t_uint64 row = TemporalTypedMediumLocation(@image, @i)
+            t_uint64 sourceLocation = TemporalTypedMediumLocation(@image, @i)
             t_uint64 destination = TemporalTypedMediumLocation(@table, @i)
-            call TemporalCellSet(@destination, 0, TemporalCellGet(@row, 0))
-            call TemporalCellSet(@destination, 3, TemporalCellGet(@row, 3))
-            call TemporalCellSet(@destination, 4, TemporalCellGet(@row, 4))
-            call TemporalCellSet(@destination, 5, TemporalCellGet(@row, 5))
+            call TemporalCellSet(@destination, 0, TemporalCellGet(@sourceLocation, 0))
+            call TemporalCellSet(@destination, 3, TemporalCellGet(@sourceLocation, 3))
+            call TemporalCellSet(@destination, 4, TemporalCellGet(@sourceLocation, 4))
+            call TemporalCellSet(@destination, 5, TemporalCellGet(@sourceLocation, 5))
             ++i
         end
         return 1
@@ -3577,12 +3576,12 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     end
                 end
             else
-                t_uint64 j 0
-                while @j < 7
-                    if TemporalCellGet(@row, @j) != 0
+                t_uint64 emptyLocationCell 0
+                while @emptyLocationCell < 7
+                    if TemporalCellGet(@row, @emptyLocationCell) != 0
                         return 0
                     end
-                    ++j
+                    ++emptyLocationCell
                 end
             end
             ++i
@@ -3605,15 +3604,15 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         i = 0
         while @i < @authorities
             t_uint64 fresh = TemporalTypedDynamicAuthority(@dynamic, @i)
-            t_uint64 row = TemporalTypedDynamicAuthority(@image, @i)
-            t_uint64 j 0
-            while @j < 8
-                if @j != 6 && TemporalCellGet(@row, @j) != TemporalCellGet(@fresh, @j)
+            t_uint64 authorityRow = TemporalTypedDynamicAuthority(@image, @i)
+            t_uint64 authorityCell 0
+            while @authorityCell < 8
+                if @authorityCell != 6 && TemporalCellGet(@authorityRow, @authorityCell) != TemporalCellGet(@fresh, @authorityCell)
                     return 0
                 end
-                ++j
+                ++authorityCell
             end
-            if TemporalCellGet(@row, 6) > TemporalCellGet(@fresh, 6)
+            if TemporalCellGet(@authorityRow, 6) > TemporalCellGet(@fresh, 6)
                 return 0
             end
             ++i
@@ -3628,17 +3627,17 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         t_uint64 created 0
         i = 0
         while @i < @resolutions
-            t_uint64 row = TemporalTypedDynamicResolution(@image, @i)
+            t_uint64 resolutionRow = TemporalTypedDynamicResolution(@image, @i)
             if @i < @resolved
-                t_uint64 context = TemporalCellGet(@row, 0)
-                t_uint64 identity = TemporalCellGet(@row, 1)
-                t_uint64 lo = TemporalCellGet(@row, 2)
-                t_uint64 hi = TemporalCellGet(@row, 3)
-                t_uint64 rights = TemporalCellGet(@row, 4)
-                if @context == 0 || @context > @contexts || @identity <= @initial || @identity - @initial > @issued || (@lo == 0 && @hi == 0) || @rights > 15
+                t_uint64 context = TemporalCellGet(@resolutionRow, 0)
+                t_uint64 resolvedIdentity = TemporalCellGet(@resolutionRow, 1)
+                t_uint64 lo = TemporalCellGet(@resolutionRow, 2)
+                t_uint64 hi = TemporalCellGet(@resolutionRow, 3)
+                t_uint64 rights = TemporalCellGet(@resolutionRow, 4)
+                if @context == 0 || @context > @contexts || @resolvedIdentity <= @initial || @resolvedIdentity - @initial > @issued || (@lo == 0 && @hi == 0) || @rights > 15
                     return 0
                 end
-                t_uint64 slot = @identity - @initial - 1
+                t_uint64 slot = @resolvedIdentity - @initial - 1
                 t_uint64 location = TemporalTypedDynamicLocation(@image, @slot)
                 t_uint64 mode 0
                 if @slot == @created
@@ -3651,21 +3650,21 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 end
                 // Canonical authority index ignores creator/receiver mode
                 // for duplicate resolution detection: the same binder may
-                // have both roles, but may resolve an identity only once.
+                // have both roles, but may resolve an resolvedIdentity only once.
                 t_uint64 canonical 0
                 t_uint64 matched 0
-                t_uint64 j 0
-                while @j < @authorities
-                    t_uint64 grant = TemporalTypedDynamicAuthority(@dynamic, @j)
+                t_uint64 authorityIndex 0
+                while @authorityIndex < @authorities
+                    t_uint64 grant = TemporalTypedDynamicAuthority(@dynamic, @authorityIndex)
                     if TemporalCellGet(@grant, 0) == @context && TemporalCellGet(@grant, 1) == TemporalCellGet(@location, 1) && TemporalCellGet(@grant, 2) == TemporalCellGet(@location, 2) && TemporalCellGet(@grant, 4) == @lo && TemporalCellGet(@grant, 5) == @hi
                         if @canonical == 0
-                            canonical = @j + 1
+                            canonical = @authorityIndex + 1
                         end
                         if TemporalCellGet(@grant, 7) == @mode && TemporalCellGet(@grant, 3) == @rights
-                            matched = @j + 1
+                            matched = @authorityIndex + 1
                         end
                     end
-                    ++j
+                    ++authorityIndex
                 end
                 if @matched == 0 || @canonical == 0
                     return 0
@@ -3680,12 +3679,12 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                 call TemporalCellSet(@work, @slot, TemporalCellGet(@work, @slot) | @rights)
                 call TemporalCellSet(@keys, @i, @slot * 4096 + @canonical)
             else
-                t_uint64 j 0
-                while @j < 5
-                    if TemporalCellGet(@row, @j) != 0
+                t_uint64 emptyResolutionCell 0
+                while @emptyResolutionCell < 5
+                    if TemporalCellGet(@resolutionRow, @emptyResolutionCell) != 0
                         return 0
                     end
-                    ++j
+                    ++emptyResolutionCell
                 end
             end
             ++i
@@ -3702,12 +3701,12 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         i = 0
         while @i < @issued
-            t_uint64 row = TemporalTypedDynamicLocation(@image, @i)
+            t_uint64 issuedLocation = TemporalTypedDynamicLocation(@image, @i)
             t_uint64 required 0
-            if TemporalCellGet(@row, 4) != 0
+            if TemporalCellGet(@issuedLocation, 4) != 0
                 required = 2
             end
-            if TemporalCellGet(@row, 0) == 0
+            if TemporalCellGet(@issuedLocation, 0) == 0
                 required = @required | 8
             end
             if (TemporalCellGet(@work, @i) & @required) != @required
@@ -3994,10 +3993,10 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @cells != @rows * 5
             return 0
         end
-        t_uint64 i 0
-        while @i < @rows
-            t_uint64 row = TemporalCellAddress(@image, @i * 5)
-            if @first + @i < TemporalCellGet(@pipes, 5)
+        t_uint64 rowIndex 0
+        while @rowIndex < @rows
+            t_uint64 row = TemporalCellAddress(@image, @rowIndex * 5)
+            if @first + @rowIndex < TemporalCellGet(@pipes, 5)
                 t_uint64 edgeOrdinal = TemporalCellGet(@row, 1)
                 if TemporalCellGet(@row, 0) != 1 || @edgeOrdinal == 0 || @edgeOrdinal > @edges
                     return 0
@@ -4016,7 +4015,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
                     ++j
                 end
             end
-            ++i
+            ++rowIndex
         end
         call TemporalTypedFlowCopy(@image, TemporalTypedDesignationPipeRow(@pipes, @first), @cells)
         return 1
@@ -4064,12 +4063,12 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         i = 0
         while @i < @designationCount
-            t_uint64 row = TemporalTypedDesignationPipeRow(@pipes, @i)
-            t_uint64 sent = TemporalCellGet(@row, 4)
-            if TemporalCellGet(@row, 0) != 1 || @sent == 0 || @sent > @designationWatermark || @sent == @scalarWatermark
+            t_uint64 designationRow = TemporalTypedDesignationPipeRow(@pipes, @i)
+            t_uint64 designationSent = TemporalCellGet(@designationRow, 4)
+            if TemporalCellGet(@designationRow, 0) != 1 || @designationSent == 0 || @designationSent > @designationWatermark || @designationSent == @scalarWatermark
                 return 0
             end
-            call TemporalCellSet(@work, @scalarCount + @i, @sent)
+            call TemporalCellSet(@work, @scalarCount + @i, @designationSent)
             ++i
         end
         return TemporalTypedCheckpointIdentityUnique(@work, @scalarCount + @designationCount)
@@ -4138,8 +4137,8 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             end
         else
             while @i < TemporalCellGet(@dynamic, 6)
-                t_uint64 grant = TemporalTypedDynamicResolution(@dynamic, @i)
-                if TemporalCellGet(@grant, 0) == @context && TemporalCellGet(@grant, 1) == @identity && TemporalTypedDynamicResolve(@dynamic, @context, TemporalCellGet(@grant, 2), TemporalCellGet(@grant, 3), @identity, @primitive, @rights) == @identity
+                t_uint64 dynamicGrant = TemporalTypedDynamicResolution(@dynamic, @i)
+                if TemporalCellGet(@dynamicGrant, 0) == @context && TemporalCellGet(@dynamicGrant, 1) == @identity && TemporalTypedDynamicResolve(@dynamic, @context, TemporalCellGet(@dynamicGrant, 2), TemporalCellGet(@dynamicGrant, 3), @identity, @primitive, @rights) == @identity
                     return 1
                 end
                 ++i
