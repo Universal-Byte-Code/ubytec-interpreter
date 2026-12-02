@@ -181,6 +181,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         PortableTemporalEffect? effect = null, PortableScalarEventData? scalar = null,
         PortableObservedScopeEvent? scope = null, PortableEventVisibility visibility = PortableEventVisibility.Public)
     {
+        using var publicationProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Publish);
         RequireCapacity();
         if (visibility is not (PortableEventVisibility.Public or PortableEventVisibility.Secret))
             throw new InvalidDataException("Unknown event visibility.");

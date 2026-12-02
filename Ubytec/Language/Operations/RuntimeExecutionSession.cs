@@ -21,6 +21,7 @@ internal static class RuntimeExecutionSession
         Action<IReadOnlyList<PortableRuntimeContextId>>? admitResources = null,
         Func<bool>? resolveQuiescence = null)
     {
+        using var sessionProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Session);
         if (entries.Count == 0 || coordinator.LiveCount != 0)
             throw new InvalidOperationException("Session requires a fresh coordinator and at least one entry.");
         // Admission order is also the external result order. Repeated entry
@@ -51,6 +52,7 @@ internal static class RuntimeExecutionSession
         IReadOnlyList<TResult>? results = null;
         try
         {
+            using var resultProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.ResultProjection);
             results = collectResults is null
                 ? Array.AsReadOnly(states.Select(result).ToArray())
                 : collectResults(states.Length, i => result(states[i]));

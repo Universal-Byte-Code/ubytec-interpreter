@@ -23,6 +23,50 @@ public sealed class PortableExecutionBenchmarkTests(ITestOutputHelper output)
             Run(count, 7, 2);
     }
 
+    [Fact]
+    public void SerialPhaseAllocationProfile()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_EXEC_PROFILE") != "1") return;
+        const string source = """
+            process A = Main
+            module (name:"profile",version:"0.1",author:"Ubytec")
+            {
+                func Main() -> t_uint64
+                {
+                    t_uint64 i 0
+                    t_uint64 x 123
+                    while @i < 2048UL
+                        x = (@x * 33UL + @i) & 1048575UL
+                        ++i
+                    end
+                    return @x
+                }
+            }
+            """;
+        var batch = PortableTypedProcessSource.Compile(source);
+        var plan = PortableTypedBinary.DecodeModule(batch.Image);
+        int entry = batch.Entries[0];
+        const int fuel = 2048 * 48 + 256;
+        var warm = PortableTypedTemporal.Run(plan.Functions, [entry], fuel: fuel);
+        using var baseline = warm.Snapshot;
+        Assert.Null(warm.Results[0].Fault);
+        output.WriteLine("phase,sample,calls,elapsed_ns,thread_allocated_bytes,events");
+        for (int sample = 0; sample < 3; sample++)
+        {
+            using var profile = new PortableExecutionPhaseProfile();
+            var run = PortableTypedTemporal.Run(plan.Functions, [entry], fuel: fuel);
+            using var snapshot = run.Snapshot;
+            profile.Dispose();
+            Assert.Null(run.Results[0].Fault);
+            Assert.Equal(Managed(2048), run.Results[0].Value!.Value.Bits);
+            Assert.Equal(warm.Events.Count, run.Events.Count);
+            Assert.True(baseline.Trace.SequenceEqual(snapshot.Trace));
+            foreach (var row in profile.Rows())
+                output.WriteLine(FormattableString.Invariant(
+                    $"phase_profile_{row.Name},{sample},{row.Calls},{row.Ticks * (1e9 / Stopwatch.Frequency):F0},{row.Bytes},{run.Events.Count}"));
+        }
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static long Managed(int count)
     {

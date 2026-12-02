@@ -719,6 +719,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     private PortableRoundState RunCore<T>(Func<PortableTurnKey, T> prepare, Action<PortableTurnKey, T> commit, bool parallel,
         Action<PortableTurnKey, T>? validate = null)
     {
+        using var roundProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Round);
         ArgumentNullException.ThrowIfNull(prepare);
         RequireBoundary();
         if (_live.Count == 0)
@@ -739,7 +740,9 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 Admit(_admissions.ReadNext());
                 _admissions.CommitNext();
             }
-            var frontier = _live.Where(c => !_timers.ContainsKey(c) && TypedCanProgress(c)).Select(c => new PortableTurnKey(Round, Id(c))).ToArray();
+            PortableTurnKey[] frontier;
+            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Frontier))
+                frontier = _live.Where(c => !_timers.ContainsKey(c) && TypedCanProgress(c)).Select(c => new PortableTurnKey(Round, Id(c))).ToArray();
             var arrivals = new ConcurrentQueue<(PortableTurnKey Key, T Proposal)>();
             void Prepare(int i)
             {
@@ -747,11 +750,18 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 var proposal = prepare(key);
                 arrivals.Enqueue((key, proposal));
             }
-            if (parallel) Parallel.For(0, frontier.Length, Prepare);
-            else for (int i = 0; i < frontier.Length; i++) Prepare(i);
-            var ordered = PortableTurnFrontier.OrderCore(frontier, arrivals.ToArray(), item => item.Key);
+            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Prepare))
+            {
+                if (parallel) Parallel.For(0, frontier.Length, Prepare);
+                else for (int i = 0; i < frontier.Length; i++) Prepare(i);
+            }
+            IReadOnlyList<(PortableTurnKey Key, T Proposal)> ordered;
+            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Order))
+                ordered = PortableTurnFrontier.OrderCore(frontier, arrivals.ToArray(), item => item.Key);
             // Validate all worker identities before committing any primary turn.
-            foreach (var item in ordered) validate?.Invoke(item.Key, item.Proposal);
+            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Validate))
+                foreach (var item in ordered) validate?.Invoke(item.Key, item.Proposal);
+            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Commit))
             foreach (var item in ordered)
             {
                 _committing = item.Key;
@@ -772,12 +782,14 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     /// <summary>Full trusted-host replay snapshot; not a public projection.</summary>
     public PortableTemporalSnapshot Capture()
     {
+        using var captureProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Capture);
         RequireBoundary();
         var trace = new PortableProtectedSequence<string>();
         PortableProtectedSequence<PortableJournalEntry>? journal = null, pending = null;
         PortableProtectedSequence<string>? contexts = null;
         try
         {
+        using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.CaptureTrace))
         foreach (var e in Events)
             trace.Add(JsonSerializer.Serialize(new
         {
