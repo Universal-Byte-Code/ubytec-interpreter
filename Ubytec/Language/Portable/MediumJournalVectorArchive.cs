@@ -82,6 +82,15 @@ internal sealed class MediumJournalVectorArchive
         }
     }
 
+    // Require the very same source store and independently admitted
+    // checkpoint; ordinal equality alone is not a lineage proof.
+    internal void RequireCheckpointSource(FileJournalHeadStore expected, JournalHeadCheckpoint pin)
+    {
+        if (!ReferenceEquals(source, expected) || sourcePin.Generation != pin.Generation ||
+            sourcePin.Digest != pin.Digest || sourcePin.LastOrdinal != pin.LastOrdinal)
+            throw new InvalidDataException("Vector archive is bound to another checkpoint source.");
+    }
+
     private static (ulong Generation, string Digest) Anchor(ReadOnlySpan<byte> bytes)
     {
         if (bytes.Length <= HeaderBytes ||

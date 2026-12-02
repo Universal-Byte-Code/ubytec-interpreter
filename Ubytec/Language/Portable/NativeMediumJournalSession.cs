@@ -204,6 +204,33 @@ internal sealed unsafe class NativeMediumJournalSession
         using var finalBoundary = CaptureCheckpointFrontier(heads, pin, memory);
     }
 
+    internal void VisitCheckpointCausalEvidence(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory,
+        MediumJournalVectorArchive archive, MediumCheckpointCausalEvidence.Visitor visit)
+    {
+        ArgumentNullException.ThrowIfNull(archive);
+        ArgumentNullException.ThrowIfNull(visit);
+        if (mode != NativeMediumJournalMode.Public)
+            throw new UnauthorizedAccessException("Public causal evidence requires a public session.");
+        archive.RequireCheckpointSource(heads, pin);
+        int capacity = checked((int)Cell(15));
+        VisitCheckpointCausalRoots(heads, pin, memory, root =>
+            MediumCheckpointCausalEvidence.VisitPublic(heads, pin, archive, root, capacity, memory, visit, invoke));
+    }
+
+    internal void VisitCheckpointCausalEvidence(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory,
+        ConfidentialMediumVectorArchive archive, MediumCheckpointCausalEvidence.Visitor visit)
+    {
+        ArgumentNullException.ThrowIfNull(archive);
+        ArgumentNullException.ThrowIfNull(visit);
+        if (mode != NativeMediumJournalMode.Confidential)
+            throw new UnauthorizedAccessException("Protected causal evidence requires a confidential session.");
+        archive.RequireCheckpointSource(heads, pin, memory);
+        VisitCheckpointCausalRoots(heads, pin, memory, root =>
+            MediumCheckpointCausalEvidence.VisitConfidential(heads, pin, archive, root, memory, visit));
+    }
+
     private ConfidentialPlaintextBuffer CaptureCheckpointPart(FileJournalHeadStore heads,
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, int part, ulong context = 0)
     {

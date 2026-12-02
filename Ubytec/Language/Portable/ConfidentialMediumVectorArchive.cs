@@ -109,6 +109,17 @@ internal sealed class ConfidentialMediumVectorArchive
             throw new InvalidDataException("Confidential vector archive exceeds source pin.");
     }
 
+    internal void RequireCheckpointSource(FileJournalHeadStore expected, JournalHeadCheckpoint pin,
+        ConfidentialPlaintextMemory memory)
+    {
+        if (!ReferenceEquals(source, expected) || sourcePin.Generation != pin.Generation ||
+            sourcePin.Digest != pin.Digest || sourcePin.LastOrdinal != pin.LastOrdinal)
+            throw new InvalidDataException("Confidential vector archive is bound to another checkpoint source.");
+        if (memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked) ||
+            memory != access.Memory)
+            throw new InvalidOperationException("Checkpoint evidence requires the admitted protected memory policy.");
+    }
+
     private JournalRangeReference SourceRange(ulong ordinal) =>
         source.FindRange(sourcePin, ordinal) ?? throw new InvalidDataException("Missing authenticated source range.");
 

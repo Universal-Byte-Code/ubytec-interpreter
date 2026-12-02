@@ -5089,6 +5089,28 @@ public sealed class PortableSelfHostedTemporalTests
                             });
                         Assert.Equal(2, causalRoots.Count(r => r.Role == 1));
                         Assert.Contains(causalRoots, r => r.Ordinal == 3 && r.Role == 1);
+                        using var recoveryVectorHeads = MediumJournalVectorArchive.OpenBound(
+                            Path.Combine(journalPath, "recovery-vector-heads"), blocks, secondHeads,
+                            Guid.NewGuid(), empty.Digest, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                        var recoveryVectors = new MediumJournalVectorArchive(secondHeads, interrupted,
+                            recoveryVectorHeads, recoveryVectorHeads.Create());
+                        int visited = 0;
+                        Assert.Throws<InvalidDataException>(() => rootRecovery.VisitCheckpointCausalEvidence(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, recoveryVectors, _ => visited++));
+                        Assert.Equal(0, visited);
+                        recoveryVectors.Extend(interrupted.LastOrdinal, 4, 4096, CallEntry);
+                        var evidenceBefore = new List<ulong[]>();
+                        rootRecovery.VisitCheckpointCausalEvidence(secondHeads, interrupted,
+                            ConfidentialPlaintextMemory.Guarded, recoveryVectors, evidence =>
+                            {
+                                Assert.Equal(causalRoots[evidenceBefore.Count].Ordinal, evidence[0]);
+                                Assert.Equal(causalRoots[evidenceBefore.Count].Role, evidence[2]);
+                                Assert.True(recoveryVectors.TryRead(evidence[0], out var expectedVector));
+                                Assert.Equal((ulong)expectedVector!.Components.Length, evidence[5]);
+                                Assert.Equal(10, evidence.Length); // two public context lanes
+                                evidenceBefore.Add(evidence.ToArray());
+                            });
+                        Assert.Equal(causalRoots.Count, evidenceBefore.Count);
                         using var capturedTypes = rootRecovery.CaptureCheckpointTypes(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
                         using var capturedScalarHeader = rootRecovery.CaptureCheckpointQueueChunk(
@@ -5210,6 +5232,11 @@ public sealed class PortableSelfHostedTemporalTests
                             ConfidentialPlaintextMemory.Guarded, root =>
                                 replayedRoots.Add((root[0], root[1], root[2])));
                         Assert.Equal(causalRoots.ToArray(), replayedRoots.ToArray());
+                        int evidenceIndex = 0;
+                        restarted.VisitCheckpointCausalEvidence(secondHeads, interrupted,
+                            ConfidentialPlaintextMemory.Guarded, recoveryVectors, evidence =>
+                                Assert.True(evidence.SequenceEqual(evidenceBefore[evidenceIndex++])));
+                        Assert.Equal(evidenceBefore.Count, evidenceIndex);
                         using (var replayedTypes = restarted.CaptureCheckpointTypes(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
                             Assert.True(capturedTypes.ReadOnlySpan.SequenceEqual(replayedTypes.ReadOnlySpan));
@@ -5796,8 +5823,30 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1, vector.Count);
             Assert.Equal(1UL, vector.Cells[0]);
             Assert.Equal(2UL, vector.Cells[1]);
+            int evidenceVisits = 0;
+            MediumCheckpointCausalEvidence.VisitConfidential(source, last, resumed,
+                new ulong[] { 2, 2, 1 }, memory, evidence =>
+                {
+                    Assert.Equal(22, evidence.Length);
+                    Assert.Equal(2UL, evidence[0]);
+                    Assert.Equal(2UL, evidence[1]);
+                    Assert.Equal(1UL, evidence[3]);
+                    Assert.Equal(2UL, evidence[4]);
+                    Assert.Equal(1UL, evidence[5]);
+                    Assert.True(evidence[6..].SequenceEqual(vector.Cells));
+                    evidenceVisits++;
+                });
+            Assert.Equal(1, evidenceVisits);
+            Assert.Throws<InvalidDataException>(() => MediumCheckpointCausalEvidence.VisitConfidential(
+                source, first, resumed, new ulong[] { 1, 1, 1 }, memory, _ => evidenceVisits++));
+            Assert.Throws<InvalidDataException>(() => MediumCheckpointCausalEvidence.VisitConfidential(
+                source, last, resumed, new ulong[] { 2, 99, 1 }, memory, _ => evidenceVisits++));
             permit = false;
             int calls = device.Calls + authority.Calls;
+            Assert.Throws<UnauthorizedAccessException>(() => MediumCheckpointCausalEvidence.VisitConfidential(
+                source, last, resumed, new ulong[] { 2, 2, 1 }, memory, _ => evidenceVisits++));
+            Assert.Equal(1, evidenceVisits);
+            Assert.Equal(calls, device.Calls + authority.Calls);
             Assert.Throws<UnauthorizedAccessException>(() => resumed.Read(1));
             Assert.Equal(calls, device.Calls + authority.Calls);
             permit = true;
