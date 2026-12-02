@@ -6236,10 +6236,49 @@ public sealed class PortableSelfHostedTemporalTests
                             reopenedIncremental.VisitRestoreEvidence(nextPin, record =>
                                 Assert.True(record.SequenceEqual(expectedRoots[rootIndex++])));
                             Assert.Equal(expectedRoots.Count, rootIndex);
+                            // The actual running driver is still at event 4.
+                            // Switch from the event-3 checkpoint to this
+                            // authenticated successor without restoring native state.
+                            using var liveRetirement = new MediumJournalRetirementLog(
+                                Path.Combine(journalPath, "live-rebind-retirement"), blocks, Guid.NewGuid(),
+                                secondHeads.JournalId, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), barrier);
+                            var liveGenesis = liveRetirement.Create();
+                            var liveIntent = liveRetirement.Publish(liveGenesis, secondHeads, nextSource,
+                                reopenedIncremental, nextPin, MediumJournalRetention.RecoveryOnly);
+                            var beforeRebind = restarted.Snapshot();
+                            Assert.Throws<InvalidOperationException>(() => resumed.RebindRetainedDependencies(
+                                secondHeads, liveRetirement, liveGenesis, reopenedIncremental));
+                            Assert.Throws<InvalidDataException>(() => resumed.RebindRetainedDependencies(
+                                secondHeads, liveRetirement, liveIntent, retainedCheckpoint));
+                            resumed.RebindRetainedDependencies(secondHeads, liveRetirement, liveIntent, reopenedIncremental);
+                            Assert.Equal(beforeRebind, restarted.Snapshot());
+                            Assert.Equal(4UL, resumed.Acknowledged);
+                            Assert.Throws<InvalidOperationException>(() => resumed.RebindRetainedDependencies(
+                                secondHeads, liveRetirement, liveIntent, reopenedIncremental));
+                            // Complete while the new evidence store is alive.
+                            // Hide the event-4 source payload; the retained
+                            // resolver must not depend on the old journal.
+                            var oldPayload = secondHeads.FindRange(nextSource, 4)!.Block;
+                            string oldFile = Path.Combine(journalPath, "blocks", oldPayload.Digest + ".block");
+                            string hiddenFile = oldFile + ".live-rebind";
+                            File.Move(oldFile, hiddenFile);
+                            try
+                            {
+                                recorded = MediumPublicationProgress.Advanced;
+                                for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)
+                                    recorded = resumed.Step();
+                                Assert.Equal(MediumPublicationProgress.Complete, recorded);
+                            }
+                            finally { File.Move(hiddenFile, oldFile); }
+                            Assert.Throws<InvalidOperationException>(() => resumed.RebindRetainedDependencies(
+                                secondHeads, liveRetirement, liveIntent, reopenedIncremental));
                         }
-                        recorded = MediumPublicationProgress.Advanced;
-                        for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)
-                            recorded = resumed.Step();
+                        else
+                        {
+                            recorded = MediumPublicationProgress.Advanced;
+                            for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)
+                                recorded = resumed.Step();
+                        }
                         Assert.Equal(MediumPublicationProgress.Complete, recorded);
                         Assert.Equal((ulong)count, resumed.Acknowledged);
                         if (retainedCheckpoint is not null)
