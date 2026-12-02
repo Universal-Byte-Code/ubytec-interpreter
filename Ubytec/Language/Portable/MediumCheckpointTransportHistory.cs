@@ -96,6 +96,21 @@ internal sealed class MediumCheckpointTransportHistory : IDisposable
         return selected;
     }
 
+    // The scheduler freezes eligibility at the start of a round. A
+    // pending designation counts even if its referent has retired.
+    internal bool Pending(ulong source, ulong destination, ulong op)
+    {
+        if (op == 514)
+            return ScalarHead(MemoryMarshal.Cast<byte, ulong>(scalar.ReadOnlySpan), source, destination) >= 0;
+        if (op != 521) throw new InvalidDataException("Invalid checkpoint wait opcode.");
+        var contracts = MemoryMarshal.Cast<byte, ulong>(edges.ReadOnlySpan);
+        var rows = MemoryMarshal.Cast<byte, ulong>(designation.ReadOnlySpan);
+        for (int i = 0; i < edgeCount; ++i)
+            if (contracts[i * 9] == source && contracts[i * 9 + 1] == destination)
+                return DesignationHead(rows, i + 1) >= 0;
+        throw new InvalidDataException("Missing admitted checkpoint wait edge.");
+    }
+
     // Consume every event once, in exact global ordinal order.
     internal void Apply(ReadOnlySpan<ulong> row)
     {

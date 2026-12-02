@@ -6138,6 +6138,41 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void CheckpointContextHistoryChecksExactLocalPredecessorAndLamportClock()
+    {
+        using var transport = new MediumCheckpointTransportHistory(2, 2, new ulong[] { 0 },
+            ConfidentialPlaintextMemory.Guarded);
+        using var history = new MediumCheckpointContextHistory(2, 8, ConfidentialPlaintextMemory.Guarded);
+        ulong[] Row(ulong ordinal, ulong context, ulong sequence, ulong clock, ulong kind,
+            ulong round, ulong prior, ulong fuel)
+        {
+            var row = new ulong[39];
+            row[0] = round; row[1] = context; row[2] = sequence; row[3] = clock;
+            row[4] = ordinal; row[5] = kind; row[6] = 1; row[8] = kind == 8 ? uint.MaxValue : 0;
+            row[9] = fuel; row[13] = prior;
+            return row;
+        }
+        void Apply(ulong[] row)
+        {
+            history.Apply(row, transport, ordinal => ordinal is 1 or 2 ? 1UL : throw new InvalidDataException());
+            transport.Apply(row);
+        }
+        Apply(Row(1, 1, 1, 1, 8, 0, 0, 8));
+        Apply(Row(2, 2, 1, 1, 8, 0, 0, 8));
+        Apply(Row(3, 1, 2, 2, 1, 1, 1, 7));
+        Apply(Row(4, 2, 2, 2, 1, 1, 2, 7));
+        history.Compare(new(MediumCheckpointSectionKind.Contexts, 0, 22),
+            new ulong[] { 1, 7, 2, 2, 0, 0, 0, 0, 1, 0, 3,
+                          1, 7, 2, 2, 0, 0, 0, 0, 1, 0, 4 });
+        history.Compare(new(MediumCheckpointSectionKind.Frontier, 0, 11),
+            new ulong[] { 4, 1, 2, 2, 8, 22, 19, 2, 24, 2, 0 });
+        Assert.Throws<InvalidDataException>(() => history.Apply(Row(5, 1, 3, 3, 1, 2, 2, 6), transport, _ => 1));
+        // Rejected predecessor precedes the freeze, so no projection
+        // mutation occurred. All later-stage failures discard the set.
+        Assert.Throws<InvalidDataException>(() => history.Apply(Row(5, 1, 3, 4, 1, 2, 3, 6), transport, _ => 1));
+    }
+
+    [Fact]
     public void CheckpointTransportHistoryRejectsConsumedOrReorderedMessages()
     {
         using var history = new MediumCheckpointTransportHistory(2, 2, new ulong[] { 0 },
