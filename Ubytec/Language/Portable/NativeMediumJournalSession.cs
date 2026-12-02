@@ -29,6 +29,7 @@ internal sealed unsafe class NativeMediumJournalSession
     private bool rootRepairOnly;
     private Guid publicationJournal;
     private Func<JournalHeadCheckpoint>? publicationFrontier;
+    private MediumJournalPublicationDriver? publicationDriver;
 
     private static bool SameCheckpoint(JournalHeadCheckpoint a, JournalHeadCheckpoint b) =>
         a.Generation == b.Generation && a.LastOrdinal == b.LastOrdinal && a.Digest == b.Digest &&
@@ -46,7 +47,14 @@ internal sealed unsafe class NativeMediumJournalSession
         }
         publicationJournal = journal;
         publicationFrontier = cleanFrontier;
+        publicationDriver = driver;
         return driver;
+    }
+
+    internal void RequirePublicationDriver(MediumJournalPublicationDriver driver)
+    {
+        if (!ReferenceEquals(publicationDriver, driver))
+            throw new InvalidOperationException("Maintenance requires the native session's bound publication driver.");
     }
 
     internal NativeMediumJournalSession(InvokeEntry invoke, NativeMediumJournalMode mode,

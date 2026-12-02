@@ -119,6 +119,15 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
         ArgumentNullException.ThrowIfNull(catalog);
         ArgumentNullException.ThrowIfNull(retirement);
         BeginRebind();
+        try { RebindOwnedCore(source, retirement, intent, catalog, layout, memory, authority, authorizeState); }
+        finally { busy = false; }
+    }
+
+    private void RebindOwnedCore(FileJournalHeadStore source, MediumJournalRetirementLog retirement,
+        JournalHeadCheckpoint intent, MediumCheckpointCatalog catalog, MediumCheckpointLayout layout,
+        ConfidentialPlaintextMemory memory, ConfidentialMediumReplayAuthority? authority,
+        Func<Guid, JournalHeadCheckpoint, bool>? authorizeState, bool allowAncestor = false)
+    {
         MediumCheckpointCatalogLease? candidate = null;
         try
         {
@@ -127,16 +136,12 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
             var record = retirement.Read(intent)
                 ?? throw new InvalidOperationException("Dependency rebind requires a published retirement intent.");
             candidate = catalog.Resolve(record, layout, memory, authority, authorizeState);
-            RebindCore(source, retirement, intent, candidate.Checkpoint);
+            RebindCore(source, retirement, intent, candidate.Checkpoint, allowAncestor);
             var accepted = candidate;
             candidate = null;
             ReplaceOwned(accepted, record.Manifest, retirement.JournalId, intent);
         }
-        finally
-        {
-            try { candidate?.Dispose(); }
-            finally { busy = false; }
-        }
+        finally { candidate?.Dispose(); }
     }
 
     private void BeginRebind()
@@ -158,7 +163,7 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
     }
 
     private void RebindCore(FileJournalHeadStore source, MediumJournalRetirementLog retirement,
-        JournalHeadCheckpoint intent, MediumCheckpointStore checkpoint)
+        JournalHeadCheckpoint intent, MediumCheckpointStore checkpoint, bool allowAncestor = false)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(retirement);
@@ -167,25 +172,138 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
         Guid journal = clear?.JournalId ?? mixed!.JournalId;
         if (current.Status != 1 || current.Count != 0 ||
             current.LastOrdinal != Acknowledged || frontier.LastOrdinal != Acknowledged ||
-            Acknowledged <= reboundOrdinal || source.JournalId != journal ||
+            source.JournalId != journal ||
             retirement.SourceJournal != journal)
             throw new InvalidOperationException("Dependency rebind requires the exact acknowledged frontier.");
         if (!Same(intent, retirement.RecoverLatest(intent)))
             throw new InvalidOperationException("Dependency rebind retirement head is stale.");
         var record = retirement.Read(intent)
             ?? throw new InvalidOperationException("Dependency rebind requires a published retirement intent.");
-        if (!Same(record.Source, frontier))
-            throw new InvalidDataException("Dependency rebind checkpoint is not the current publication frontier.");
-        checkpoint.RequireRetirementAnchor(journal, frontier, record.CheckpointId, record.Manifest);
-        _ = checkpoint.RequireReplayAncestor(record.Manifest, source, frontier);
-        // Never chain resolvers or fall back to retired prefix payloads.
-        var replacement = checkpoint.BindRetainedClockReader(record.Manifest, journal,
+        if ((!allowAncestor && !Same(record.Source, frontier)) ||
+            record.Source.LastOrdinal < reboundOrdinal ||
+            (record.Source.LastOrdinal == reboundOrdinal && (!allowAncestor || ownedCheckpoint is not null)))
+            throw new InvalidOperationException("Dependency rebind checkpoint does not advance the admitted prefix.");
+        checkpoint.RequireRetirementAnchor(journal, record.Source, record.CheckpointId, record.Manifest);
+        // Exact or authenticated ancestor; the latter is used only by
+        // periodic maintenance to recover a published but unadopted intent.
+        var replacement = checkpoint.BindDescendantClockReader(record.Manifest, source, journal,
             frontier, secret, publishedDependency);
         if (state() != current || !Same(frontier, clear?.CleanCheckpoint ?? mixed!.CleanCheckpoint) ||
             !Same(intent, retirement.RecoverLatest(intent)) || source.ReadNext(frontier) is not null)
             throw new InvalidOperationException("Publication or retirement frontier advanced during rebind.");
         dependency = replacement;
-        reboundOrdinal = Acknowledged;
+        reboundOrdinal = record.Source.LastOrdinal;
+    }
+
+    // One opt-in maintenance tick at the exact acknowledged boundary.
+    // The independently pinned minima are supplied by the host; uncertain
+    // appends are recovered on the next tick, never overwritten. Capture
+    // failures do not mutate the native continuation or mark Step failed.
+    internal JournalHeadCheckpoint MaintainIfDue(NativeMediumJournalSession session,
+        FileJournalHeadStore source, FileJournalHeadStore vectorHeads, JournalHeadCheckpoint vectorMinimum,
+        MediumCheckpointCatalog catalog, MediumJournalRetirementLog retirement, JournalHeadCheckpoint retirementMinimum,
+        MediumJournalCheckpointCadence cadence, MediumJournalRetention retention, ConfidentialPlaintextMemory memory,
+        int recordsPerChunk, int byteBudget, NativeMediumJournalSession.InvokeEntry? native = null,
+        JournalStorageAccess nativeAccess = JournalStorageAccess.Buffered, string? stagingDirectory = null)
+        => MaintainCore(session, source, vectorHeads, catalog, retirement, retirementMinimum, cadence, retention,
+            memory, null, null, (frontier, expected, previous, pin) =>
+            {
+                var vectors = MediumJournalVectorArchive.Recover(source, frontier, vectorHeads, vectorMinimum);
+                if (previous is not null) vectors.UseRetainedPrefix(previous, pin!);
+                return MediumJournalCheckpointMaintenance.CaptureIfDue(session, source, frontier, vectors,
+                    catalog, retirement, expected, cadence, retention, memory, recordsPerChunk, byteBudget,
+                    previous, pin, native, nativeAccess, stagingDirectory);
+            });
+
+    internal JournalHeadCheckpoint MaintainIfDue(NativeMediumJournalSession session,
+        FileJournalHeadStore source, FileJournalHeadStore vectorHeads, JournalHeadCheckpoint vectorMinimum,
+        MediumCheckpointCatalog catalog, MediumJournalRetirementLog retirement, JournalHeadCheckpoint retirementMinimum,
+        MediumJournalCheckpointCadence cadence, MediumJournalRetention retention, ConfidentialPlaintextMemory memory,
+        ConfidentialMediumReplayAuthority authority, NativeMediumJournalSession.InvokeEntry native,
+        int publicCapacity, IConfidentialKemEncapsulator sender,
+        Func<Guid, JournalHeadCheckpoint, bool> authorizeState, int recordsPerSegment = 1)
+    {
+        ArgumentNullException.ThrowIfNull(authority);
+        ArgumentNullException.ThrowIfNull(sender);
+        ArgumentNullException.ThrowIfNull(authorizeState);
+        return MaintainCore(session, source, vectorHeads, catalog, retirement, retirementMinimum, cadence, retention,
+            memory, authority, authorizeState, (frontier, expected, previous, pin) =>
+            {
+                // Recover authenticated vector metadata first; bind the
+                // retained prefix before attempting any historical reads.
+                var vectorPin = MediumJournalRecovery.RecoverDerivedLatest(source, frontier, vectorHeads, vectorMinimum);
+                var vectors = new ConfidentialMediumVectorArchive(source, frontier, vectorHeads, vectorPin,
+                    authority, native, publicCapacity, recordsPerSegment);
+                if (previous is not null) vectors.UseRetainedPrefix(previous, pin!);
+                return MediumJournalCheckpointMaintenance.CaptureIfDue(session, source, frontier, vectors,
+                    catalog, retirement, expected, cadence, retention, memory, authority, sender, authorizeState,
+                    previous, pin);
+            });
+    }
+
+    private delegate MediumCheckpointPublication? CaptureDue(JournalHeadCheckpoint frontier,
+        JournalHeadCheckpoint expected, MediumCheckpointStore? previous, JournalHeadCheckpoint? pin);
+
+    private JournalHeadCheckpoint MaintainCore(NativeMediumJournalSession session,
+        FileJournalHeadStore source, FileJournalHeadStore vectorHeads, MediumCheckpointCatalog catalog,
+        MediumJournalRetirementLog retirement, JournalHeadCheckpoint minimum, MediumJournalCheckpointCadence cadence,
+        MediumJournalRetention retention, ConfidentialPlaintextMemory memory, ConfidentialMediumReplayAuthority? authority,
+        Func<Guid, JournalHeadCheckpoint, bool>? authorizeState, CaptureDue capture)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(vectorHeads);
+        ArgumentNullException.ThrowIfNull(catalog);
+        ArgumentNullException.ThrowIfNull(retirement);
+        session.RequirePublicationDriver(this);
+        if (terminal || busy) throw new InvalidOperationException("Publication driver is not active.");
+        var current = state();
+        if (current.Status != 1 || pending is not null) return minimum;
+        BeginRebind();
+        try
+        {
+            using var provider = source.EnterProviderOperation(mutation: true);
+            session.RequireCheckpointVisibility(authority is not null);
+            var frontier = clear?.CleanCheckpoint ?? mixed!.CleanCheckpoint;
+            Guid journal = clear?.JournalId ?? mixed!.JournalId;
+            if (source.JournalId != journal || retirement.SourceJournal != journal ||
+                current.LastOrdinal != Acknowledged || current.Count != 0 ||
+                frontier.LastOrdinal != Acknowledged || source.ReadNext(frontier) is not null ||
+                (ownedCheckpoint is not null && ownedRetirementJournal != retirement.JournalId))
+                throw new InvalidOperationException("Periodic maintenance source or active retirement log differs.");
+            if (source.Custody is { } custody)
+            {
+                retirement.RequireCustody(custody);
+                if (!ReferenceEquals(vectorHeads.Custody, custody))
+                    throw new InvalidOperationException("Vector archive does not share provider custody.");
+            }
+            var latest = retirement.RecoverLatest(minimum);
+            var record = retirement.Read(latest);
+            MediumCheckpointLayout? layout = null;
+            MediumCheckpointLayout Layout() => layout ??= session.DescribeCheckpointLayout(source, frontier, memory);
+            if (record is not null && (ownedRetirementHead is null || !Same(latest, ownedRetirementHead)))
+                RebindOwnedCore(source, retirement, latest, catalog, Layout(), memory, authority, authorizeState,
+                    allowAncestor: true);
+            if (!cadence.IsDue(Acknowledged, record?.Source.LastOrdinal ?? 0, record?.Through ?? 0, retention))
+                return latest;
+            var publication = capture(frontier, latest, ownedCheckpoint?.Checkpoint, ownedManifest);
+            if (publication is null) return latest;
+            RebindOwnedCore(source, retirement, publication.Value.RetirementHead, catalog, Layout(), memory,
+                authority, authorizeState);
+            return publication.Value.RetirementHead;
+        }
+        finally { busy = false; }
+    }
+
+    // Explicit opt-in scheduling: maintenance precedes guest dispatch only
+    // at a clean boundary. A maintenance exception means no guest step
+    // was attempted; the host can retry or use plain Step to defer it.
+    internal MediumPublicationProgress StepWithMaintenance(Action maintain)
+    {
+        ArgumentNullException.ThrowIfNull(maintain);
+        if (terminal || busy) throw new InvalidOperationException("Publication driver is not active.");
+        if (state().Status == 1 && pending is null) maintain();
+        return Step();
     }
 
     // Opt-in synchronous physical maintenance. The caller must exclusively
@@ -238,6 +356,7 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
                 ?? throw new InvalidDataException("Missing active retirement intent.");
             if (!Same(record.Source, frontier) || ownedManifest is null || !Same(record.Manifest, ownedManifest))
                 throw new InvalidDataException("Sweep anchor differs from active dependencies.");
+            active.Checkpoint.RequireCustody(custody);
             active.Checkpoint.RequireRetirementAnchor(journal, frontier, record.CheckpointId, record.Manifest);
             _ = active.Checkpoint.RequireReplayAncestor(record.Manifest, source, frontier);
             // Do not invoke the deletion primitive if trusted minimum-pin

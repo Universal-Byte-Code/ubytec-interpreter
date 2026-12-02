@@ -5523,17 +5523,31 @@ public sealed class PortableSelfHostedTemporalTests
                                     maintenanceGenesis, cadence, MediumJournalRetention.RecoveryOnly,
                                     ConfidentialPlaintextMemory.Guarded, 4, 0));
                                 Assert.Null(maintenanceLog.Read(maintenanceGenesis));
-                                var maintenance = MediumJournalCheckpointMaintenance.CaptureIfDue(rootRecovery, secondHeads,
-                                    interrupted, maintenanceVectors, catalog, maintenanceLog, maintenanceGenesis,
-                                    cadence, MediumJournalRetention.RecoveryOnly, ConfidentialPlaintextMemory.Guarded, 4, 4096,
-                                    native: CallEntry)!.Value;
+                                var maintenanceHead = publication.MaintainIfDue(rootRecovery, secondHeads,
+                                    maintenanceVectorHeads, maintenanceVectors.Checkpoint, catalog, maintenanceLog,
+                                    maintenanceGenesis, cadence, MediumJournalRetention.RecoveryOnly,
+                                    ConfidentialPlaintextMemory.Guarded, 4, 4096, native: CallEntry);
+                                var maintenanceRecord = maintenanceLog.Read(maintenanceHead)!;
+                                var maintenance = new MediumCheckpointPublication(maintenanceRecord.CheckpointId,
+                                    maintenanceRecord.Manifest, maintenanceHead);
+                                maintenanceVectors = MediumJournalVectorArchive.Recover(secondHeads, interrupted,
+                                    maintenanceVectorHeads, maintenanceVectors.Checkpoint);
                                 Assert.Equal(interrupted.LastOrdinal, maintenanceVectors.Checkpoint.LastOrdinal);
                                 Assert.Equal(maintenance.CheckpointId, maintenanceLog.Read(maintenance.RetirementHead)!.CheckpointId);
                                 using var maintenanceLease = catalog.Resolve(maintenanceLog.Read(maintenance.RetirementHead)!,
                                     layout, ConfidentialPlaintextMemory.Guarded);
                                 Assert.Equal(interrupted.LastOrdinal, maintenanceLease.Checkpoint.SourceOrdinal);
-                                publication.RebindRetainedDependencies(secondHeads, maintenanceLog,
-                                    maintenance.RetirementHead, catalog, layout, ConfidentialPlaintextMemory.Guarded);
+                                // Adopt the already published intent through
+                                // the periodic driver path without recapture.
+                                var recoveredMaintenance = publication.MaintainIfDue(rootRecovery, secondHeads,
+                                    maintenanceVectorHeads, maintenanceVectors.Checkpoint, catalog, maintenanceLog,
+                                    maintenanceGenesis, cadence, MediumJournalRetention.RecoveryOnly,
+                                    ConfidentialPlaintextMemory.Guarded, 4, 4096, native: CallEntry);
+                                Assert.Equal(maintenance.RetirementHead.Digest, recoveredMaintenance.Digest);
+                                Assert.Equal(maintenance.RetirementHead.Digest, publication.MaintainIfDue(rootRecovery,
+                                    secondHeads, maintenanceVectorHeads, maintenanceVectors.Checkpoint, catalog,
+                                    maintenanceLog, maintenanceGenesis, cadence, MediumJournalRetention.Full,
+                                    ConfidentialPlaintextMemory.Guarded, 4, 4096).Digest);
                                 var ownedPublic = publication.ActiveRetainedCheckpoint!.Value;
                                 Assert.NotSame(maintenanceLease.Checkpoint, ownedPublic.Checkpoint);
                                 Assert.Equal(maintenance.Manifest.Digest, ownedPublic.Manifest.Digest);
@@ -6712,9 +6726,13 @@ public sealed class PortableSelfHostedTemporalTests
                             Assert.Same(oldOwned.Checkpoint, protectedResume.ActiveRetainedCheckpoint!.Value.Checkpoint);
                             allowState = true;
                             Assert.Equal(oldOwned.Manifest.Digest, oldOwned.Checkpoint.OpenComplete(oldOwned.Manifest).Digest);
-                            protectedResume.RebindRetainedDependencies(protectedHeads, protectedMaintenanceLog,
-                                nextMaintenance.RetirementHead, protectedCatalog, protectedNextLayout,
-                                protectedMemory, protectedAccess, (_, _) => allowState);
+                            var adopted = protectedResume.MaintainIfDue(protectedRestart, protectedHeads,
+                                protectedMaintenanceVectorHeads, protectedMaintenanceVectors.Checkpoint,
+                                protectedCatalog, protectedMaintenanceLog, protectedMaintenance.RetirementHead,
+                                new MediumJournalCheckpointCadence(1), MediumJournalRetention.RecoveryOnly,
+                                protectedMemory, protectedAccess, CallEntry, 2, protectedSender, (_, _) => allowState,
+                                recordsPerSegment: 4);
+                            Assert.Equal(nextMaintenance.RetirementHead.Digest, adopted.Digest);
                             var newOwned = protectedResume.ActiveRetainedCheckpoint!.Value;
                             Assert.Equal(nextMaintenance.Manifest.Digest, newOwned.Manifest.Digest);
                             Assert.NotSame(oldOwned.Checkpoint, newOwned.Checkpoint);
