@@ -5074,6 +5074,21 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
                         using var capturedOtherOperands = rootRecovery.CaptureCheckpointOperands(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2);
+                        // Public fixture only: compare direct roots to the
+                        // exact pinned source rows. Production consumers
+                        // must not export confidential root membership.
+                        var causalRoots = new List<(ulong Ordinal, ulong Clock, ulong Role)>();
+                        rootRecovery.VisitCheckpointCausalRoots(secondHeads, interrupted,
+                            ConfidentialPlaintextMemory.Guarded, root =>
+                            {
+                                ulong[] evidence = new ulong[39];
+                                Assert.True(secondWriter.TryRead(root[0], evidence));
+                                Assert.Equal(root[0], evidence[4]);
+                                if (root[1] != 0) Assert.Equal(root[1], evidence[3]);
+                                causalRoots.Add((root[0], root[1], root[2]));
+                            });
+                        Assert.Equal(2, causalRoots.Count(r => r.Role == 1));
+                        Assert.Contains(causalRoots, r => r.Ordinal == 3 && r.Role == 1);
                         using var capturedTypes = rootRecovery.CaptureCheckpointTypes(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
                         using var capturedScalarHeader = rootRecovery.CaptureCheckpointQueueChunk(
@@ -5190,6 +5205,11 @@ public sealed class PortableSelfHostedTemporalTests
                         using (var replayedOtherIndividuals = restarted.CaptureCheckpointIndividuals(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2))
                             Assert.True(capturedOtherIndividuals.ReadOnlySpan.SequenceEqual(replayedOtherIndividuals.ReadOnlySpan));
+                        var replayedRoots = new List<(ulong Ordinal, ulong Clock, ulong Role)>();
+                        restarted.VisitCheckpointCausalRoots(secondHeads, interrupted,
+                            ConfidentialPlaintextMemory.Guarded, root =>
+                                replayedRoots.Add((root[0], root[1], root[2])));
+                        Assert.Equal(causalRoots.ToArray(), replayedRoots.ToArray());
                         using (var replayedTypes = restarted.CaptureCheckpointTypes(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
                             Assert.True(capturedTypes.ReadOnlySpan.SequenceEqual(replayedTypes.ReadOnlySpan));

@@ -117,6 +117,93 @@ internal sealed unsafe class NativeMediumJournalSession
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory) =>
         CaptureCheckpointPart(heads, pin, memory, 10);
 
+    // Direct roots of the future causal graph. The role and membership
+    // are private even when the ordinal/clock projection is public.
+    internal enum CheckpointCausalRole : ulong
+    {
+        ContextLast = 1, Wait = 2, StaticWriterOrRetirement = 3,
+        DynamicWriter = 4, DynamicRetirement = 5, ScalarSend = 6, DesignationSend = 7
+    }
+
+    // Borrow one guarded triple (ordinal, expected clock or zero, role).
+    // Trusted synchronous non-reentrant consumer only. Repeated roots are
+    // intentional; no history-sized managed set or private export.
+    internal delegate void CheckpointCausalRootVisitor(ReadOnlySpan<ulong> root);
+
+    internal void VisitCheckpointCausalRoots(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, CheckpointCausalRootVisitor visit)
+    {
+        ArgumentNullException.ThrowIfNull(visit);
+        using var scratch = new ConfidentialPlaintextBuffer(3 * sizeof(ulong), memory);
+        void Emit(ulong ordinal, ulong clock, CheckpointCausalRole role)
+        {
+            if (ordinal == 0) return;
+            if (ordinal > pin.LastOrdinal)
+                throw new InvalidDataException("Causal root exceeds checkpoint frontier.");
+            var cells = MemoryMarshal.Cast<byte, ulong>(scratch.Span);
+            cells[0] = ordinal; cells[1] = clock; cells[2] = (ulong)role;
+            visit(cells);
+            cells.Clear();
+        }
+        // Every last-local event is retained, including closed contexts
+        // that may become the source of a later closed-peer dependency.
+        using (var contexts = CaptureCheckpointContexts(heads, pin, memory))
+        {
+            var cells = MemoryMarshal.Cast<byte, ulong>(contexts.ReadOnlySpan);
+            for (int i = 0; i < cells.Length; i += 11)
+            {
+                Emit(cells[i + 10], cells[i + 3], CheckpointCausalRole.ContextLast);
+                Emit(cells[i + 7], cells[i + 3], CheckpointCausalRole.Wait);
+            }
+        }
+        using (var medium = CaptureCheckpointSharedStatic(heads, pin, memory))
+        {
+            var cells = MemoryMarshal.Cast<byte, ulong>(medium.ReadOnlySpan);
+            int locations = checked((int)cells[3]);
+            for (int i = 0; i < locations; i++)
+                Emit(cells[5 + i * 6 + 5], 0, CheckpointCausalRole.StaticWriterOrRetirement);
+        }
+        using (var medium = CaptureCheckpointSharedDynamic(heads, pin, memory))
+        {
+            var cells = MemoryMarshal.Cast<byte, ulong>(medium.ReadOnlySpan);
+            int issued = checked((int)cells[3]);
+            for (int i = 0; i < issued; i++)
+            {
+                int row = 8 + i * 7;
+                Emit(cells[row + 5], 0, CheckpointCausalRole.DynamicWriter);
+                Emit(cells[row + 6], 0, CheckpointCausalRole.DynamicRetirement);
+            }
+        }
+        // Queue watermarks and the lifetime watermark are numeric
+        // monotonicity checks, not references read from historical rows.
+        // Visit all capacity pages, one guarded lease at a time.
+        for (int section = 0; section <= 1; section++)
+        {
+            bool designation = section == 1;
+            ulong capacity;
+            using (var header = CaptureCheckpointQueueChunk(heads, pin, memory, designation, 0))
+            {
+                var cells = MemoryMarshal.Cast<byte, ulong>(header.ReadOnlySpan);
+                if (designation && cells.Length == 1 && cells[0] == 0) continue;
+                capacity = cells[designation ? 4 : 2];
+            }
+            ulong pages = (capacity + 65535) / 65536;
+            int width = designation ? 5 : 7;
+            for (ulong page = 1; page <= pages; page++)
+            {
+                using var buffer = CaptureCheckpointQueueChunk(heads, pin, memory, designation, page);
+                var cells = MemoryMarshal.Cast<byte, ulong>(buffer.ReadOnlySpan);
+                for (int i = 0; i < cells.Length; i += width)
+                    if (cells[i] == 1)
+                        Emit(cells[i + width - 1], cells[i + width - 2],
+                            designation ? CheckpointCausalRole.DesignationSend : CheckpointCausalRole.ScalarSend);
+            }
+        }
+        // Detect a changed boundary before a caller accepts the complete
+        // enumeration. Consumers must discard provisional work on error.
+        using var finalBoundary = CaptureCheckpointFrontier(heads, pin, memory);
+    }
+
     private ConfidentialPlaintextBuffer CaptureCheckpointPart(FileJournalHeadStore heads,
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, int part, ulong context = 0)
     {
