@@ -258,6 +258,22 @@ internal sealed class MediumCheckpointStore : IDisposable
         finally { busy = false; }
     }
 
+    // The evidence head is fixed by the authenticated manifest binding.
+    // Never accept a separately supplied evidence pin at restore.
+    internal void VisitRestoreEvidence(JournalHeadCheckpoint pin, MediumCheckpointCausalEvidence.Visitor visit)
+    {
+        if (busy) throw new InvalidOperationException("Reentrant checkpoint evidence read.");
+        busy = true;
+        try
+        {
+            _ = OpenComplete(pin);
+            RequireStateAuthority();
+            evidence.VisitOrdered(evidencePin, visit);
+            RequireStateAuthority();
+        }
+        finally { busy = false; }
+    }
+
     public void Dispose()
     {
         if (busy) throw new InvalidOperationException("Cannot dispose active checkpoint storage.");

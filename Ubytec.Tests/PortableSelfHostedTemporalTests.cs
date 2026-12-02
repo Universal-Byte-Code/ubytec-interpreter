@@ -5355,6 +5355,12 @@ public sealed class PortableSelfHostedTemporalTests
                                 Assert.True(row[..2].SequenceEqual(expected.AsSpan(0, 2)));
                                 Assert.True(row[3..].SequenceEqual(expected.AsSpan(3)));
                             }));
+                        int orderedEvidence = 0;
+                        sparseEvidence.VisitOrdered(sparsePin, row =>
+                        {
+                            Assert.True(row.SequenceEqual(evidenceBefore[orderedEvidence++]));
+                        });
+                        Assert.Equal(evidenceBefore.Count, orderedEvidence);
                         JournalHeadCheckpoint? stagedCheckpointPin = null;
                         Guid stagedCheckpointId = Guid.Empty;
                         byte[]? stagedCheckpointKey = null;
@@ -5486,6 +5492,18 @@ public sealed class PortableSelfHostedTemporalTests
                             Assert.Equal(0L, Marshal.ReadInt64(run)); // dispatch locked
                             Assert.Equal(3UL, freshStaging.Snapshot().Status);
                             Assert.Equal(interrupted.LastOrdinal, freshStaging.Snapshot().LastOrdinal);
+                            freshStaging.ValidateStagedCheckpointEvidence(checkpoint, stagedCheckpointPin);
+                            // The same authenticated root evidence cannot
+                            // validate a different emitting sequence/clock.
+                            long savedClock = Marshal.ReadInt64(states, 3 * 8);
+                            try
+                            {
+                                Marshal.WriteInt64(states, 3 * 8, savedClock + 1);
+                                Assert.Throws<InvalidDataException>(() =>
+                                    freshStaging.ValidateStagedCheckpointEvidence(checkpoint, stagedCheckpointPin));
+                            }
+                            finally { Marshal.WriteInt64(states, 3 * 8, savedClock); }
+                            freshStaging.ValidateStagedCheckpointEvidence(checkpoint, stagedCheckpointPin);
                             var frontierCells = MemoryMarshal.Cast<byte, ulong>(capturedFrontier.ReadOnlySpan);
                             for (int j = 1; j <= 4; j++)
                                 Assert.Equal(frontierCells[j - 1], unchecked((ulong)Marshal.ReadInt64(continuation, j * 8)));

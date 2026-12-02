@@ -222,6 +222,70 @@ internal sealed class MediumCheckpointEvidenceStore : IDisposable
         return actual;
     }
 
+
+    // Ordered dense evidence stream, including validation of every
+    // vacant slot and the completion page. One page lease at a time.
+    // The consumer must discard provisional state on ANY failure.
+    internal void VisitOrdered(JournalHeadCheckpoint pin, MediumCheckpointCausalEvidence.Visitor visit)
+    {
+        ArgumentNullException.ThrowIfNull(visit);
+        if (busy) throw new InvalidOperationException("Reentrant sparse evidence read.");
+        busy = true;
+        try
+        {
+            var current = OpenComplete(pin);
+            ulong seen = 0;
+            bool emptySeen = false;
+            void Scan(ReadOnlySpan<byte> bytes, ulong page)
+            {
+                if (bytes.Length != pageBytes)
+                    throw new InvalidDataException("Invalid sparse evidence page extent.");
+                var cells = MemoryMarshal.Cast<byte, ulong>(bytes);
+                for (int i = 0; i < cells.Length; i += recordCells)
+                {
+                    var row = cells.Slice(i, recordCells);
+                    if (!Validate(row)) { emptySeen = true; continue; }
+                    if (emptySeen || page > pages ||
+                        (page - 1) * RecordsPerPage + (ulong)(i / recordCells) >= slots || ++seen > slots)
+                        throw new InvalidDataException("Unexpected populated sparse evidence slot.");
+                    if (access is not null && !access.AuthorizeOrdinal(row[0]))
+                        throw new UnauthorizedAccessException("Checkpoint evidence ordinal denied.");
+                    visit(row);
+                }
+            }
+            for (ulong page = 1; page <= current.LastOrdinal; page++)
+            {
+                var range = heads.FindRange(current, page)
+                    ?? throw new InvalidDataException("Missing sparse evidence page.");
+                if (range.First != page || range.Last != page)
+                    throw new InvalidDataException("Invalid sparse evidence page identity.");
+                var block = heads.ReadBlock(range.Block);
+                if (access is null)
+                {
+                    if (block.Reference.Kind != JournalStorageKind.Public)
+                        throw new InvalidDataException("Invalid public evidence page kind.");
+                    using var owner = new ConfidentialPlaintextBuffer(pageBytes, memory);
+                    if (block.Bytes.Length != pageBytes)
+                        throw new InvalidDataException("Invalid public evidence page extent.");
+                    block.Bytes.CopyTo(owner.Span);
+                    owner.SealReadOnly();
+                    Scan(owner.ReadOnlySpan, page);
+                }
+                else
+                {
+                    if (block.Reference.Kind != JournalStorageKind.Confidential)
+                        throw new InvalidDataException("Invalid confidential evidence page kind.");
+                    using var opened = ConfidentialJournalProtection.Open(block.Bytes,
+                        Convert.FromHexString(range.Block.Digest), heads.JournalId, access.Domain,
+                        page, 1, Width, pageBytes + ConfidentialJournalProtection.LengthBytes, binding, access.Policy,
+                        access.Device, access.Authority, access.AuthorizeOpen, memory);
+                    Scan(opened.Payload, page);
+                }
+            }
+        }
+        finally { busy = false; }
+    }
+
     // Full page scan in V0: no historical payloads or source archive
     // needed. For confidential reads, do not stop at the matched page.
     // No claim of ORAM or constant-time behaviour. All duplicates must

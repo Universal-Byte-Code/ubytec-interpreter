@@ -477,6 +477,144 @@ internal sealed unsafe class NativeMediumJournalSession
         }
         ValidateStagedCheckpointFlow(store.RestoreMemory);
         ValidateStagedCheckpointOrigins(store.RestoreMemory);
+        ValidateStagedCheckpointEvidence(store, pin);
+    }
+
+
+    // Match the exact ordered root stream to the locked native state.
+    // The evidence format contains clocks, not operation payloads:
+    // this is a frontier/vector consistency gate, not a proof of
+    // historical sends, retirements, writes or complete causal closure.
+    internal void ValidateStagedCheckpointEvidence(MediumCheckpointStore store, JournalHeadCheckpoint pin)
+    {
+        if (Snapshot().Status != 3 || Snapshot().LastOrdinal != store.SourceOrdinal)
+            throw new InvalidOperationException("Checkpoint evidence requires the locked source frontier.");
+        static ulong Read(nint address, int cell) => unchecked((ulong)Marshal.ReadInt64(address, checked(cell * 8)));
+        static nint Ptr(ulong value) => unchecked((nint)(nuint)value);
+        int contexts = checked((int)Cell(15));
+        nint states = Ptr(Cell(6)), scalar = Ptr(Cell(7));
+        nint receipt = Ptr(Cell(14));
+        nint table = Ptr(Read(receipt, 12)), dynamicTable = Ptr(Read(receipt, 13)), pipes = Ptr(Read(receipt, 14));
+        if (contexts is < 1 or > 128 || states == 0 || scalar == 0 || table == 0 || dynamicTable == 0)
+            throw new InvalidDataException("Missing staged causal state.");
+        int locations = checked((int)Read(table, 3));
+        int issued = checked((int)Read(dynamicTable, 3));
+        int scalarCount = checked((int)Read(scalar, 3));
+        int designationCount = pipes == 0 ? 0 : checked((int)Read(pipes, 5));
+        int edgeCount = pipes == 0 ? 0 : checked((int)Read(pipes, 3));
+        if (locations is < 1 or > 1024 || issued < 0 || issued > 16384 ||
+            (ulong)scalarCount > Cell(12) || designationCount < 0 || designationCount > 1_000_000 ||
+            edgeCount < 0 || edgeCount > 1024)
+            throw new InvalidDataException("Invalid staged causal root extent.");
+        using var root = new ConfidentialPlaintextBuffer(5 * sizeof(ulong), store.RestoreMemory);
+        using var frontier = new ConfidentialPlaintextBuffer(checked(contexts * contexts * sizeof(ulong)), store.RestoreMemory);
+        frontier.Span.Clear();
+        int section = 0, index = 0, part = 0, established = 0;
+        // Exact same order as VisitCheckpointCausalRoots; zero references
+        // are omitted. Only the current root and public-size frontier
+        // matrix are retained in guarded storage, not a managed root list.
+        bool Next(Span<ulong> result)
+        {
+            result.Clear();
+            while (section < 5)
+            {
+                if (section == 0 && index < contexts)
+                {
+                    int offset = index * 11;
+                    result[0] = Read(states, offset + (part == 0 ? 10 : 7));
+                    result[1] = Read(states, offset + 3);
+                    result[2] = part == 0 ? (ulong)CheckpointCausalRole.ContextLast : (ulong)CheckpointCausalRole.Wait;
+                    result[3] = (ulong)index + 1;
+                    result[4] = Read(states, offset + 2);
+                    if (++part == 2) { part = 0; ++index; }
+                }
+                else if (section == 1 && index < locations)
+                {
+                    result[0] = Read(table, 5 + index++ * 6 + 5);
+                    result[2] = (ulong)CheckpointCausalRole.StaticWriterOrRetirement;
+                }
+                else if (section == 2 && index < issued)
+                {
+                    result[0] = Read(dynamicTable, 8 + index * 7 + (part == 0 ? 5 : 6));
+                    result[2] = part == 0 ? (ulong)CheckpointCausalRole.DynamicWriter : (ulong)CheckpointCausalRole.DynamicRetirement;
+                    if (++part == 2) { part = 0; ++index; }
+                }
+                else if (section == 3 && index < scalarCount)
+                {
+                    int offset = 5 + index++ * 7;
+                    result[0] = Read(scalar, offset + 6);
+                    result[1] = Read(scalar, offset + 5);
+                    result[2] = (ulong)CheckpointCausalRole.ScalarSend;
+                    result[3] = Read(scalar, offset + 1);
+                }
+                else if (section == 4 && index < designationCount)
+                {
+                    int offset = 7 + edgeCount * 9 + index++ * 5;
+                    result[0] = Read(pipes, offset + 4);
+                    result[1] = Read(pipes, offset + 3);
+                    result[2] = (ulong)CheckpointCausalRole.DesignationSend;
+                    ulong edge = Read(pipes, offset + 1);
+                    if (edge == 0 || edge > (ulong)edgeCount)
+                        throw new InvalidDataException("Invalid staged causal designation edge.");
+                    result[3] = Read(pipes, 7 + checked((int)(edge - 1)) * 9);
+                }
+                else { ++section; index = part = 0; continue; }
+                if (result[0] != 0) return true;
+                result.Clear();
+            }
+            return false;
+        }
+        store.VisitRestoreEvidence(pin, evidence =>
+        {
+            var expected = MemoryMarshal.Cast<byte, ulong>(root.Span);
+            if (!Next(expected) || evidence[0] != expected[0] || evidence[2] != expected[2] ||
+                (expected[1] != 0 && evidence[1] != expected[1]) ||
+                (expected[3] != 0 && evidence[3] != expected[3]) ||
+                (expected[4] != 0 && evidence[4] != expected[4]) ||
+                evidence[3] == 0 || evidence[3] > (ulong)contexts ||
+                evidence[1] > evidence[0] || evidence[4] > evidence[1])
+                throw new InvalidDataException("Checkpoint evidence differs from the staged causal root.");
+            int emitter = checked((int)evidence[3] - 1);
+            int state = emitter * 11;
+            if (evidence[0] > Read(states, state + 10) ||
+                evidence[1] > Read(states, state + 3) || evidence[4] > Read(states, state + 2))
+                throw new InvalidDataException("Checkpoint evidence exceeds the emitter frontier.");
+            bool isLast = evidence[2] == (ulong)CheckpointCausalRole.ContextLast;
+            if (isLast ? emitter != established : emitter >= established)
+                throw new InvalidDataException("Unexpected checkpoint causal frontier order.");
+            var matrix = MemoryMarshal.Cast<byte, ulong>(frontier.Span);
+            var vector = matrix.Slice(emitter * contexts, contexts);
+            bool sameEvent = evidence[0] == Read(states, state + 10);
+            if (sameEvent && (evidence[1] != Read(states, state + 3) || evidence[4] != Read(states, state + 2)))
+                throw new InvalidDataException("Conflicting last-event evidence.");
+            int laneCount = checked((int)evidence[5]);
+            if (laneCount > contexts)
+                throw new InvalidDataException("Checkpoint vector exceeds admitted contexts.");
+            int nonzero = 0;
+            if (!isLast && sameEvent)
+                foreach (ulong counter in vector) if (counter != 0) ++nonzero;
+            if (!isLast && sameEvent && laneCount != nonzero)
+                throw new InvalidDataException("Conflicting last-event vector extent.");
+            for (int lane = 0; lane < laneCount; lane++)
+            {
+                ulong dimension = evidence[6 + lane * 2], counter = evidence[7 + lane * 2];
+                if (dimension == 0 || dimension > (ulong)contexts || counter > evidence[1])
+                    throw new InvalidDataException("Checkpoint vector lane outside its causal frontier.");
+                int column = checked((int)dimension - 1);
+                if (counter > Read(states, column * 11 + 2))
+                    throw new InvalidDataException("Checkpoint vector refers to a future local event.");
+                if (isLast) vector[column] = counter;
+                else if (counter > vector[column] || (sameEvent && counter != vector[column]))
+                    throw new InvalidDataException("Checkpoint root is not dominated by the emitter's last vector.");
+            }
+            if (isLast) ++established;
+            expected.Clear();
+        });
+        if (established != contexts || Next(MemoryMarshal.Cast<byte, ulong>(root.Span)))
+            throw new InvalidDataException("Missing checkpoint causal evidence.");
+        // The last vector of each context must itself be dominated by
+        // the restored global per-context sequence frontier (checked
+        // above). Keep the candidate locked; no retention receipt here.
     }
 
     // Trusted staging-only validation. Scratch extents depend on public
