@@ -2600,4 +2600,204 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return 1
     }
+
+    // One identity cell per arena slot, plus a 4096-binding bitmap
+    // per admitted activation slot. Neither issued identity nor actual
+    // occupancy determines the extent.
+    func TemporalTypedMediumCheckpointIndividualWorkCells(t_uint64 run,t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
+            return 0
+        end
+        t_uint64 arenaStride = TemporalCellGet(@run, 6)
+        t_uint64 frameStride = TemporalCellGet(@run, 4)
+        if @arenaStride < 10 || @arenaStride > 393220 || (@arenaStride - 4) % 6 != 0 || @frameStride < 9 || @frameStride > 517 || (@frameStride - 5) % 4 != 0
+            return 0
+        end
+        return (@arenaStride - 4) / 6 + (@frameStride - 5) / 4 * 64
+    }
+
+    // In-place unsigned max-heap repair, over private scratch only.
+    func TemporalTypedCheckpointIdentitySift(t_uint64 work,t_uint64 root,t_uint64 count) -> t_void
+    {
+        local
+        {
+            t_uint64 child 0 t_uint64 value 0
+        }
+        while @root < @count / 2
+            child = @root * 2 + 1
+            if @child + 1 < @count && TemporalCellGet(@work, @child + 1) > TemporalCellGet(@work, @child)
+                ++child
+            end
+            value = TemporalCellGet(@work, @root)
+            if @value >= TemporalCellGet(@work, @child)
+                break
+            end
+            call TemporalCellSet(@work, @root, TemporalCellGet(@work, @child))
+            call TemporalCellSet(@work, @child, @value)
+            root = @child
+        end
+        return
+    }
+
+    // Deterministic O(capacity log capacity), including adversarial
+    // uint64 identities. Vacant zero slots are not duplicate identities.
+    func TemporalTypedCheckpointIdentityUnique(t_uint64 work,t_uint64 count) -> t_uint64
+    {
+        t_uint64 i = @count / 2
+        while @i != 0
+            --i
+            call TemporalTypedCheckpointIdentitySift(@work, @i, @count)
+        end
+        i = @count
+        while @i > 1
+            --i
+            t_uint64 value = TemporalCellGet(@work, @i)
+            call TemporalCellSet(@work, @i, TemporalCellGet(@work, 0))
+            call TemporalCellSet(@work, 0, @value)
+            call TemporalTypedCheckpointIdentitySift(@work, 0, @i)
+        end
+        i = 1
+        while @i < @count
+            t_uint64 identity = TemporalCellGet(@work, @i)
+            if @identity != 0 && @identity == TemporalCellGet(@work, @i - 1)
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
+
+    // Import logical identities, not new individuals. No allocator call
+    // and no dereference. The candidate remains non-executable; content
+    // provenance and loan authority are checked by subsequent stages.
+    func TemporalTypedMediumCheckpointStageIndividuals(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 context,t_uint64 image,t_uint64 cells,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedMediumCheckpointIndividualWorkCells(@run, @control, @extent)
+        if @needed == 0 || @workExtent != @needed
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        t_uint64 stride = TemporalCellGet(@run, 6)
+        t_uint64 capacity = (@stride - 4) / 6
+        if @context == 0 || @context > @contexts || @cells != @stride || TemporalTypedIndividualCells(@capacity) != @stride || !TemporalTypedMediumCheckpointOutput(@control, @image, @cells) || !TemporalTypedMediumCheckpointOutput(@control, @work, @workExtent) || !TemporalTypedJournalDisjoint(@image, @cells, @work, @workExtent) || !TemporalTypedJournalDisjoint(@image, @cells, @run, 11) || !TemporalTypedJournalDisjoint(@work, @workExtent, @run, 11) || !TemporalTypedJournalDisjoint(@image, @cells, @receipt, 18) || !TemporalTypedJournalDisjoint(@work, @workExtent, @receipt, 18)
+            return 0
+        end
+        t_uint64 k = 0
+        while @k < 4
+            t_uint64 storage = TemporalCellGet(@run, 3 + @k * 2)
+            t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
+            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, @storage, @storageStride * @contexts) || !TemporalTypedJournalDisjoint(@work, @workExtent, @storage, @storageStride * @contexts)
+                return 0
+            end
+            ++k
+        end
+        t_uint64 frames = TemporalCellAddress(TemporalCellGet(@run, 3), (@context - 1) * TemporalCellGet(@run, 4))
+        t_uint64 operands = TemporalCellAddress(TemporalCellGet(@run, 9), (@context - 1) * TemporalCellGet(@run, 10))
+        t_uint64 destination = TemporalCellAddress(TemporalCellGet(@run, 5), (@context - 1) * @stride)
+        t_uint64 pool = TemporalCellGet(@receipt, 15)
+        t_uint64 functions = TemporalCellGet(@receipt, 8)
+        t_uint64 bytes = TemporalCellGet(@receipt, 1)
+        t_uint64 frameCapacity = TemporalCellGet(@frames, 2)
+        t_uint64 depth = TemporalCellGet(@frames, 3)
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || @functions == 0 || @bytes == 0 || !TemporalTypedIndividualContext(@image, @context) || TemporalCellGet(@image, 2) != @capacity || TemporalCellGet(@frames, 0) != 1 || TemporalCellGet(@frames, 1) != @context || TemporalTypedActivationCells(@frameCapacity) != TemporalCellGet(@run, 4) || TemporalTypedOperandCells(@frameCapacity) != TemporalCellGet(@run, 10) || @depth > @frameCapacity || @workExtent != @capacity + @frameCapacity * 64
+            return 0
+        end
+        t_uint64 issued = TemporalCellGet(@image, 3)
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 row 0 t_uint64 identity 0
+            t_uint64 owner 0 t_uint64 level 0 t_uint64 frame 0 t_uint64 fn 0
+            t_uint64 fnRow 0 t_uint64 bindingIndex 0 t_uint64 key 0 t_uint64 scope 0
+            t_uint64 region 0 t_uint64 primitive 0 t_uint64 word 0 t_uint64 bit 0
+            t_uint64 seen 0
+        }
+        while @i < @workExtent
+            call TemporalCellSet(@work, @i, 0)
+            ++i
+        end
+        i = 0
+        while @i < @capacity
+            row = TemporalTypedIndividualRow(@image, @i)
+            identity = TemporalCellGet(@row, 0)
+            call TemporalCellSet(@work, @i, @identity)
+            if @identity == 0
+                j = 1
+                while @j < 6
+                    if TemporalCellGet(@row, @j) != 0
+                        return 0
+                    end
+                    ++j
+                end
+            else
+                owner = TemporalCellGet(@row, 1)
+                bindingIndex = TemporalCellGet(@row, 3)
+                key = TemporalCellGet(@row, 4)
+                if @identity > @issued || @owner == 0 || @bindingIndex >= 4096 || !TemporalTypedInternValid(@pool, @key) || TemporalTypedFlowVoid(@pool, @key)
+                    return 0
+                end
+                level = 1
+                while @level <= @depth
+                    frame = TemporalTypedActivationRow(@frames, @level - 1)
+                    if TemporalCellGet(@frame, 0) == @owner
+                        break
+                    end
+                    ++level
+                end
+                if @level > @depth
+                    return 0
+                end
+                fn = TemporalCellGet(@frame, 1)
+                if @fn >= TemporalCellGet(@functions, 0)
+                    return 0
+                end
+                fnRow = TemporalTypedFunctionRow(@functions, @fn)
+                if @bindingIndex >= TemporalCellGet(@fnRow, 1) || @key != TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, TemporalCellGet(@fnRow, 3) + @bindingIndex * 4))
+                    return 0
+                end
+                scope = TemporalTypedOperandScope(@operands, @level)
+                region = TemporalTypedScopeResolve(@scope, @owner, TemporalReadU32(@bytes, TemporalCellGet(@fnRow, 6) + @bindingIndex * 4))
+                if @region == 0 || @region - 1 != TemporalCellGet(@row, 2)
+                    return 0
+                end
+                primitive = TemporalTypedInternedStoragePrimitive(@pool, @key)
+                if @primitive != 0 && TemporalTypedCanonical(@primitive, TemporalCellGet(@row, 5)) != TemporalCellGet(@row, 5)
+                    return 0
+                end
+                // The live allocator prohibits duplicate (activation,
+                // binding) even when a physical arena slot differs.
+                word = @capacity + (@level - 1) * 64 + @bindingIndex / 64
+                bit = 1 << (@bindingIndex % 64)
+                seen = TemporalCellGet(@work, @word)
+                if (@seen & @bit) != 0
+                    return 0
+                end
+                call TemporalCellSet(@work, @word, @seen | @bit)
+            end
+            ++i
+        end
+        if !TemporalTypedCheckpointIdentityUnique(@work, @capacity)
+            return 0
+        end
+        // Every active function has all admitted argument bindings.
+        // Ordinary local bindings may legitimately be uninitialized.
+        level = 1
+        while @level <= @depth
+            frame = TemporalTypedActivationRow(@frames, @level - 1)
+            fnRow = TemporalTypedFunctionRow(@functions, TemporalCellGet(@frame, 1))
+            j = 0
+            while @j < TemporalCellGet(@fnRow, 0)
+                word = @capacity + (@level - 1) * 64 + @j / 64
+                bit = 1 << (@j % 64)
+                if (TemporalCellGet(@work, @word) & @bit) == 0
+                    return 0
+                end
+                ++j
+            end
+            ++level
+        end
+        call TemporalTypedFlowCopy(@image, @destination, @cells)
+        return 1
+    }
 }

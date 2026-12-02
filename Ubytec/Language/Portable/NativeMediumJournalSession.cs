@@ -338,7 +338,7 @@ internal sealed unsafe class NativeMediumJournalSession
         // The native run and continuation are already invalid for normal
         // execution. Any exception requires discarding the candidate.
         int imported = 0;
-        ulong nextOperand = 1;
+        ulong nextOperand = 1, nextIndividual = 1;
         store.Visit(pin, (section, bytes) =>
         {
             fixed (byte* image = bytes)
@@ -372,21 +372,38 @@ internal sealed unsafe class NativeMediumJournalSession
                             [run, Address(control), 20, section.Index, address, cells]);
                         if (status == 1) ++nextOperand;
                         break;
+                    case MediumCheckpointSectionKind.Individuals when section.Index == nextIndividual &&
+                        nextIndividual < nextOperand && nextIndividual <= (ulong)fresh.Contexts:
+                        ulong workCells = invoke("TemporalTypedMediumCheckpointIndividualWorkCells",
+                            [run, Address(control), 20]);
+                        if (workCells == 0 || workCells > 65536 + 128 * 64)
+                            throw new InvalidDataException("Invalid checkpoint individual scratch extent.");
+                        using (var work = new ConfidentialPlaintextBuffer(
+                            checked((int)workCells * sizeof(ulong)), store.RestoreMemory))
+                        {
+                            fixed (byte* scratch = work.Span)
+                                status = invoke("TemporalTypedMediumCheckpointStageIndividuals",
+                                    [run, Address(control), 20, section.Index, address, cells,
+                                     Address((nint)scratch), workCells]);
+                        }
+                        if (status == 1) ++nextIndividual;
+                        break;
                     case MediumCheckpointSectionKind.Frontier or MediumCheckpointSectionKind.Contexts
                         or MediumCheckpointSectionKind.Activations or MediumCheckpointSectionKind.Types
-                        or MediumCheckpointSectionKind.Operands:
+                        or MediumCheckpointSectionKind.Operands or MediumCheckpointSectionKind.Individuals:
                         throw new InvalidDataException("Unexpected checkpoint staging order.");
                     default:
                         return; // authenticated read, not restored yet
                 }
                 if (status != 1)
-                    throw new InvalidDataException("Native checkpoint scheduler/type/operand staging failed.");
+                    throw new InvalidDataException("Native checkpoint scheduler/type/operand/individual staging failed.");
                 ++imported;
             }
         }, typesFirst: true);
-        if (imported != 4 + fresh.Contexts || nextOperand != (ulong)fresh.Contexts + 1 ||
+        if (imported != 4 + 2 * fresh.Contexts || nextOperand != (ulong)fresh.Contexts + 1 ||
+            nextIndividual != (ulong)fresh.Contexts + 1 ||
             invoke("TemporalTypedMediumCheckpointStageResults", [run, Address(control), 20]) != 1)
-            throw new InvalidDataException("Incomplete checkpoint scheduler/type/operand staging or invalid terminal result.");
+            throw new InvalidDataException("Incomplete checkpoint scheduler/type/operand/individual staging or invalid terminal result.");
         ValidateStagedCheckpointFlow(store.RestoreMemory);
     }
 

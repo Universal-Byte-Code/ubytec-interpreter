@@ -4524,6 +4524,8 @@ public sealed class PortableSelfHostedTemporalTests
                 Address(window), "39", Address(control), "20");
             long Capture(long ordinal) => Invoke("TemporalTypedMediumCheckpointLoans", Address(control),
                 "20", ordinal.ToString(), "1", Address(capture), "18");
+            nint savedFrontier = Alloc(11), savedContexts = Alloc(11), savedFrames = Alloc(13),
+                savedOperands = Alloc(1028), savedIndividuals = Alloc(28);
             Assert.Equal(5L, Paged());
             Assert.Equal(0L, Capture(1));
             Assert.Equal(1L, Invoke("TemporalTypedMediumPagedAcknowledge", Address(control), "20", "1"));
@@ -4548,6 +4550,18 @@ public sealed class PortableSelfHostedTemporalTests
                         "20", ordinal.ToString(), "1", Address(individuals), "28"));
                     Assert.Equal(1L, Marshal.ReadInt64(individuals, 4 * 8));
                     Assert.Equal(42L, Marshal.ReadInt64(individuals, 9 * 8));
+                    foreach (var item in new (string Name, nint Destination, int Cells, bool Local)[]
+                    {
+                        ("Frontier", savedFrontier, 11, false), ("Contexts", savedContexts, 11, false),
+                        ("Activations", savedFrames, 13, false), ("Operands", savedOperands, 1028, true),
+                        ("Individuals", savedIndividuals, 28, true)
+                    })
+                    {
+                        string[] args = item.Local
+                            ? [Address(control), "20", "5", "1", Address(item.Destination), item.Cells.ToString()]
+                            : [Address(control), "20", "5", Address(item.Destination), item.Cells.ToString()];
+                        Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpoint" + item.Name, args));
+                    }
                     long savedParent = Marshal.ReadInt64(ledger, 10 * 8);
                     try
                     {
@@ -4565,6 +4579,51 @@ public sealed class PortableSelfHostedTemporalTests
                 }
             }
             Assert.Equal(2L, Paged());
+
+            // Restore the real nonempty arena at the suspended CALL,
+            // into a fresh locked admission; no guest code runs.
+            Assert.Equal(1L, Admit());
+            Assert.Equal(1L, Prepare());
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpointStageBegin", Address(run), Address(control), "20", "0"));
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpointStageFrontier", Address(run), Address(control),
+                "20", Address(savedFrontier), "11", "5", "32", Address(state), "11", Address(scalarQueue), "12",
+                "1", Address(effect), "24"));
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpointStageContexts", Address(run), Address(control),
+                "20", Address(savedContexts), "11"));
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpointStageActivations", Address(run), Address(control),
+                "20", Address(savedFrames), "13"));
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpointStageOperands", Address(run), Address(control),
+                "20", "1", Address(savedOperands), "1028"));
+            long workCells = Invoke("TemporalTypedMediumCheckpointIndividualWorkCells", Address(run), Address(control), "20");
+            Assert.Equal(132L, workCells);
+            nint individualWork = Alloc((int)workCells);
+            long StageIndividuals() => Invoke("TemporalTypedMediumCheckpointStageIndividuals", Address(run), Address(control),
+                "20", "1", Address(savedIndividuals), "28", Address(individualWork), workCells.ToString());
+            Assert.Equal(1L, StageIndividuals());
+            long[] expectedIndividuals = new long[28], actualIndividuals = new long[28];
+            Marshal.Copy(savedIndividuals, expectedIndividuals, 0, 28);
+            Marshal.Copy(arena, actualIndividuals, 0, 28);
+            Assert.Equal(expectedIndividuals, actualIndividuals);
+            Assert.Equal(2L, expectedIndividuals[3]);
+            // Same identity, distinct valid bindings.
+            Marshal.WriteInt64(savedIndividuals, 10 * 8, expectedIndividuals[4]);
+            Assert.Equal(0L, StageIndividuals());
+            Marshal.Copy(expectedIndividuals, 0, savedIndividuals, 28);
+            // New identity, same owner and binding (a duplicate grant).
+            Marshal.Copy(expectedIndividuals, 4, savedIndividuals + 10 * 8, 6);
+            Marshal.WriteInt64(savedIndividuals, 10 * 8, 2);
+            Assert.Equal(0L, StageIndividuals());
+            Marshal.Copy(expectedIndividuals, 0, savedIndividuals, 28);
+            Marshal.WriteInt64(savedIndividuals, 6 * 8, 99);
+            Assert.Equal(0L, StageIndividuals());
+            Marshal.Copy(expectedIndividuals, 0, savedIndividuals, 28);
+            Marshal.WriteInt64(savedIndividuals, 16 * 8 + 5 * 8, 99); // dirty vacant slot
+            Assert.Equal(0L, StageIndividuals());
+            Marshal.Copy(arena, actualIndividuals, 0, 28);
+            Assert.Equal(expectedIndividuals, actualIndividuals);
+            Assert.Equal(0L, Marshal.ReadInt64(run));
+            Assert.Equal(3L, Marshal.ReadInt64(control));
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
@@ -5284,6 +5343,12 @@ public sealed class PortableSelfHostedTemporalTests
                             byte[] restoredOtherOperands = new byte[capturedOtherOperands.ReadOnlySpan.Length];
                             Marshal.Copy(operands + restoredOperands.Length, restoredOtherOperands, 0, restoredOtherOperands.Length);
                             Assert.True(capturedOtherOperands.ReadOnlySpan.SequenceEqual(restoredOtherOperands));
+                            byte[] restoredIndividuals = new byte[capturedIndividuals.ReadOnlySpan.Length];
+                            Marshal.Copy(arenas, restoredIndividuals, 0, restoredIndividuals.Length);
+                            Assert.True(capturedIndividuals.ReadOnlySpan.SequenceEqual(restoredIndividuals));
+                            byte[] restoredOtherIndividuals = new byte[capturedOtherIndividuals.ReadOnlySpan.Length];
+                            Marshal.Copy(arenas + restoredIndividuals.Length, restoredOtherIndividuals, 0, restoredOtherIndividuals.Length);
+                            Assert.True(capturedOtherIndividuals.ReadOnlySpan.SequenceEqual(restoredOtherIndividuals));
                             freshStaging.ValidateStagedCheckpointFlow(ConfidentialPlaintextMemory.Guarded);
                             // A plausible height within the 64-slot bound
                             // is still invalid if it contradicts the exact
