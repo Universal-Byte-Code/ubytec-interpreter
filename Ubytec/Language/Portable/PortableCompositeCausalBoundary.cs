@@ -71,7 +71,25 @@ internal readonly struct PortableCompositeCausalBoundary
             }
             work[used++] = next;
         }
-        if (used > ComponentBudget) return null;
+        // Only pay for a collective proof when the cheap pairwise
+        // reduction would otherwise force materialization. Remove one
+        // at a time: simultaneous removal of redundant generators is
+        // not sound. Budget exhaustion keeps the ordinary exact fallback.
+        if (used > ComponentBudget)
+        {
+            int budget = PortableCollectiveCausalCoverage.ProofBudget;
+            for (int i = 0; i < used && used > ComponentBudget && budget > 0;)
+            {
+                if (PortableCollectiveCausalCoverage.Prove(work[i], work.AsSpan(0, used), i, ref budget)
+                    == CollectiveCoverageResult.Covered)
+                {
+                    --used;
+                    Array.Copy(work, i + 1, work, i, used - i);
+                }
+                else ++i;
+            }
+            if (used > ComponentBudget) return null;
+        }
         return used == 1 ? new PortableCompositeCausalBoundary(work[0])
             : new PortableCompositeCausalBoundary(work.AsSpan(0, used).ToArray());
     }

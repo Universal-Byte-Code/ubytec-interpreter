@@ -51,3 +51,7 @@ Independent Python arithmetic oracle (not C# throughput): 10,000 randomized cove
 - Merlet, Nowak, Sergeev, Weak CSR expansions and transience bounds in max-plus algebra: https://arxiv.org/abs/1310.2475
 
 Validation note: baseline performance workflow passed all 101 focused causal tests and both benchmark jobs. The separate full .NET workflow 46993848852 failed on Linux and Windows in native/self-hosted and confidential execution tests; root cause not diagnosed by this research. Do not equate focused correctness with full PR readiness.
+
+## P0 implementation
+
+Finite CRT intersection is now implemented with UInt128 products, Int128 extended Euclid and canonical singleton collapse. Collective proof filters runs by counter and counts a union of disjoint-within-component progression groups using recursive inclusion-exclusion. It runs only when pairwise fusion would exceed the eight-component policy; one shared 4096-step budget across candidate removals, sequential deletion, Unknown preserves exact radix fallback. Tests exercise full-domain parity, holes, insufficient counters, large LCM, randomized CRT and coverage, and a nine-to-eight component rescue. No persisted format or default runtime policy change. Focused CI and coverage-specific performance measurements are still required.
