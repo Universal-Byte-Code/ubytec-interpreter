@@ -5521,6 +5521,15 @@ public sealed class PortableSelfHostedTemporalTests
                                 (restoredScalarRows.Length / 8).ToString()));
                             Marshal.Copy(scalarQueue + restoredScalarHeader.Length, restoredScalarRows, 0, restoredScalarRows.Length);
                             Assert.True(capturedScalarRows.ReadOnlySpan.SequenceEqual(restoredScalarRows));
+                            byte[] restoredDesignationHeader = new byte[capturedDesignationHeader.ReadOnlySpan.Length];
+                            Marshal.Copy(queue, restoredDesignationHeader, 0, restoredDesignationHeader.Length);
+                            Assert.Equal(table.ToInt64(), BinaryPrimitives.ReadInt64LittleEndian(restoredDesignationHeader.AsSpan(8, 8)));
+                            Assert.Equal(dynamicTable.ToInt64(), BinaryPrimitives.ReadInt64LittleEndian(restoredDesignationHeader.AsSpan(16, 8)));
+                            restoredDesignationHeader.AsSpan(8, 16).Clear();
+                            Assert.True(capturedDesignationHeader.ReadOnlySpan.SequenceEqual(restoredDesignationHeader));
+                            byte[] restoredDesignationRows = new byte[capturedDesignationRows.ReadOnlySpan.Length];
+                            Marshal.Copy(queue + restoredDesignationHeader.Length, restoredDesignationRows, 0, restoredDesignationRows.Length);
+                            Assert.True(capturedDesignationRows.ReadOnlySpan.SequenceEqual(restoredDesignationRows));
                             byte[] restoredDynamic = new byte[capturedDynamic.ReadOnlySpan.Length];
                             Marshal.Copy(dynamicTable, restoredDynamic, 0, restoredDynamic.Length);
                             Assert.Equal(table.ToInt64(), BinaryPrimitives.ReadInt64LittleEndian(restoredDynamic.AsSpan(8, 8)));
@@ -6011,6 +6020,64 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(reversed, 0, scalarRows, 14);
             Assert.Equal(1L, StageScalar(1, scalarRows, 14));
             Assert.Equal(1L, ProveScalar());
+            Assert.Equal(0L, Marshal.ReadInt64(run));
+            // The other transport shares the same commit identity space.
+            // Use an admitted static edge and a synthetic pending frontier.
+            Marshal.WriteInt64(states, 22 * 8, 1);
+            nint designationHeader = Alloc(16), designationRows = Alloc(10), transportWork = Alloc(4);
+            long[] headerImage = new long[16];
+            Marshal.Copy(queue, headerImage, 0, 16);
+            headerImage[1] = headerImage[2] = 0;
+            headerImage[5] = 1;
+            headerImage[6] = 7;
+            Marshal.Copy(headerImage, 0, designationHeader, 16);
+            long StageDesignation(int chunk, nint address, int cells) =>
+                Invoke("TemporalTypedMediumCheckpointStageDesignationQueue", Address(run), Address(checkpointControl),
+                    "20", chunk.ToString(), Address(address), cells.ToString());
+            long ProveTransport() => Invoke("TemporalTypedMediumCheckpointTransportProof", Address(run),
+                Address(checkpointControl), "20", Address(transportWork), "4");
+            Marshal.WriteInt64(designationHeader, 8, table.ToInt64());
+            Assert.Equal(0L, StageDesignation(0, designationHeader, 16));
+            Marshal.Copy(headerImage, 0, designationHeader, 16);
+            Marshal.WriteInt64(designationHeader, 15 * 8, 999);
+            Assert.Equal(0L, StageDesignation(0, designationHeader, 16));
+            Marshal.Copy(headerImage, 0, designationHeader, 16);
+            Assert.Equal(1L, StageDesignation(0, designationHeader, 16));
+            long[] pendingDesignation = [1, 1, 1, 4, 7, 0, 0, 0, 0, 0];
+            Marshal.Copy(pendingDesignation, 0, designationRows, 10);
+            Assert.Equal(1L, StageDesignation(1, designationRows, 10));
+            Assert.Equal(1L, ProveTransport());
+            foreach (var mutation in new (int Cell, long Value)[] { (1, 2), (2, 999), (3, 6), (4, 8), (7, 1) })
+            {
+                Marshal.Copy(pendingDesignation, 0, designationRows, 10);
+                Marshal.WriteInt64(designationRows, mutation.Cell * 8, mutation.Value);
+                Assert.Equal(0L, StageDesignation(1, designationRows, 10));
+                long[] actual = new long[10];
+                Marshal.Copy(queue + 16 * 8, actual, 0, 10);
+                Assert.Equal(pendingDesignation, actual);
+            }
+            Marshal.Copy(pendingDesignation, 0, designationRows, 10);
+            Marshal.WriteInt64(designationRows, 4 * 8, 5);
+            Assert.Equal(1L, StageDesignation(1, designationRows, 10));
+            Assert.Equal(0L, ProveTransport()); // duplicate across transports
+            Marshal.Copy(pendingDesignation, 0, designationRows, 10);
+            Assert.Equal(1L, StageDesignation(1, designationRows, 10));
+            Assert.Equal(1L, ProveTransport());
+            // Synthetic retired-in-transit row isolates historical payload
+            // validation; the full restore proves retirement rights earlier.
+            Marshal.WriteInt64(table, 5 * 8, 0);
+            Marshal.WriteInt64(table, 8 * 8, 0);
+            Marshal.WriteInt64(table, 10 * 8, 6);
+            Assert.Equal(0L, StageDesignation(1, designationRows, 10)); // retired before send
+            Marshal.WriteInt64(table, 10 * 8, 9);
+            Assert.Equal(1L, StageDesignation(1, designationRows, 10)); // retired after send
+            Assert.Equal(3L, Invoke("TemporalTypedDesignationPipeReceive", Address(queue), "1", "3", "10",
+                headerImage[13].ToString(), headerImage[14].ToString(), "5", "10", Address(effect), "24"));
+            Assert.Equal(7L, Marshal.ReadInt64(effect, 6 * 8));
+            Assert.Equal(9L, Marshal.ReadInt64(effect, 7 * 8));
+            Assert.Equal(0L, Marshal.ReadInt64(queue, 5 * 8));
+            Assert.Equal(7L, Marshal.ReadInt64(queue, 6 * 8));
+            Assert.Equal(1L, ProveTransport());
             Assert.Equal(0L, Marshal.ReadInt64(run));
             // Exercise the private receive kernel only, not the locked
             // scheduler: earliest commit is delivered first after restore.

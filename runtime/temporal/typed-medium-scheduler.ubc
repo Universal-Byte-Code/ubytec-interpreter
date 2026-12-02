@@ -3844,4 +3844,201 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return TemporalTypedCheckpointIdentityUnique(@work, @pending)
     }
+
+    // Historical transport admission does not require the referent to
+    // remain live. Static endpoints must both have exact resolutions;
+    // a dynamic destination requires an admitted receiving grant, not
+    // a resolution prematurely instantiated by checkpoint restoration.
+    func TemporalTypedMediumCheckpointDesignationPayload(t_uint64 pipes,t_uint64 edge,t_uint64 identity,t_uint64 sent,t_uint64 ordinal) -> t_uint64
+    {
+        t_uint64 table = TemporalCellGet(@pipes, 1)
+        t_uint64 dynamic = TemporalCellGet(@pipes, 2)
+        t_uint64 source = TemporalCellGet(@edge, 0)
+        t_uint64 destination = TemporalCellGet(@edge, 1)
+        t_uint64 primitive = TemporalCellGet(@edge, 2)
+        t_uint64 medium = TemporalCellGet(@edge, 8)
+        t_uint64 row 0
+        t_uint64 retirement 0
+        if @identity == 0
+            return 0
+        end
+        if @identity <= TemporalCellGet(@table, 3)
+            row = TemporalTypedMediumLocation(@table, @identity)
+            retirement = TemporalTypedMediumRetirement(@table, @identity)
+            t_uint64 i 0
+            t_uint64 fromFound 0
+            t_uint64 toFound 0
+            while @i < TemporalCellGet(@table, 4)
+                t_uint64 grant = TemporalTypedMediumGrant(@table, @i)
+                if TemporalCellGet(@grant, 2) == @identity
+                    if TemporalCellGet(@grant, 0) == @source && TemporalCellGet(@grant, 4) == TemporalCellGet(@edge, 4) && TemporalCellGet(@grant, 5) == TemporalCellGet(@edge, 5)
+                        fromFound = 1
+                    end
+                    if TemporalCellGet(@grant, 0) == @destination && TemporalCellGet(@grant, 4) == TemporalCellGet(@edge, 6) && TemporalCellGet(@grant, 5) == TemporalCellGet(@edge, 7)
+                        toFound = 1
+                    end
+                end
+                ++i
+            end
+            if !@fromFound || !@toFound
+                return 0
+            end
+        else
+            if TemporalCellGet(@edge, 3) != 1 || @dynamic == 0 || TemporalTypedDynamicResolve(@dynamic, @source, TemporalCellGet(@edge, 4), TemporalCellGet(@edge, 5), @identity, @primitive, 0) != @identity
+                return 0
+            end
+            row = TemporalTypedDynamicFind(@dynamic, @identity)
+            retirement = TemporalTypedDynamicRetirement(@dynamic, @identity)
+            t_uint64 authority = TemporalTypedDynamicFindAuthority(@dynamic, @destination, TemporalCellGet(@edge, 6), TemporalCellGet(@edge, 7), @primitive, 0)
+            if @authority == 0 || TemporalCellGet(@authority, 1) != @medium || @row == 0
+                return 0
+            end
+            // At version zero the writer is the creation commit itself.
+            // After writes, exact creation evidence is a later causal gate.
+            if TemporalCellGet(@row, 4) == 0 && TemporalCellGet(@row, 5) >= @sent
+                return 0
+            end
+        end
+        if @row == 0 || TemporalCellGet(@row, 1) != @medium || TemporalCellGet(@row, 2) != @primitive
+            return 0
+        end
+        if TemporalCellGet(@row, 0) == 0
+            return @retirement > @sent && @retirement <= @ordinal
+        end
+        return TemporalCellGet(@row, 0) == @identity && @retirement == 0
+    }
+
+    // Only the pending count and send watermark are mutable header cells.
+    // Rebind no pointer from the image and import no edge authority.
+    func TemporalTypedMediumCheckpointStageDesignationQueue(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 chunk,t_uint64 image,t_uint64 cells) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent) || !TemporalTypedMediumCheckpointTransportBuffer(@run, @control, @image, @cells) || @chunk > 16
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        t_uint64 pipes = TemporalCellGet(@receipt, 14)
+        if @pipes == 0
+            return @chunk == 0 && @cells == 1 && TemporalCellGet(@image, 0) == 0
+        end
+        t_uint64 edges = TemporalCellGet(@pipes, 3)
+        t_uint64 capacity = TemporalCellGet(@pipes, 4)
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        t_uint64 ordinal = TemporalCellGet(@control, 1)
+        if TemporalCellGet(@pipes, 0) != 1 || TemporalCellGet(@pipes, 1) != TemporalCellGet(@receipt, 12) || TemporalCellGet(@pipes, 2) != TemporalCellGet(@receipt, 13) || TemporalTypedDesignationPipeCells(@edges, @capacity) == 0
+            return 0
+        end
+        if @chunk == 0
+            if @cells != 7 + @edges * 9 || TemporalCellGet(@image, 0) != 1 || TemporalCellGet(@image, 1) != 0 || TemporalCellGet(@image, 2) != 0 || TemporalCellGet(@image, 3) != @edges || TemporalCellGet(@image, 4) != @capacity
+                return 0
+            end
+            t_uint64 pending = TemporalCellGet(@image, 5)
+            t_uint64 watermark = TemporalCellGet(@image, 6)
+            if @pending > @capacity || @watermark > @ordinal || (@watermark != 0 && @watermark <= @contexts) || @pending > @watermark || (@watermark != 0 && @pending > @watermark - @contexts)
+                return 0
+            end
+            t_uint64 i = 7
+            while @i < @cells
+                if TemporalCellGet(@image, @i) != TemporalCellGet(@pipes, @i)
+                    return 0
+                end
+                ++i
+            end
+            call TemporalCellSet(@pipes, 5, @pending)
+            call TemporalCellSet(@pipes, 6, @watermark)
+            return 1
+        end
+        if TemporalCellGet(@pipes, 5) > @capacity
+            return 0
+        end
+        t_uint64 first = (@chunk - 1) * 65536
+        if @first >= @capacity
+            return 0
+        end
+        t_uint64 rows = @capacity - @first
+        if @rows > 65536
+            rows = 65536
+        end
+        if @cells != @rows * 5
+            return 0
+        end
+        t_uint64 i 0
+        while @i < @rows
+            t_uint64 row = TemporalCellAddress(@image, @i * 5)
+            if @first + @i < TemporalCellGet(@pipes, 5)
+                t_uint64 edgeOrdinal = TemporalCellGet(@row, 1)
+                if TemporalCellGet(@row, 0) != 1 || @edgeOrdinal == 0 || @edgeOrdinal > @edges
+                    return 0
+                end
+                t_uint64 edge = TemporalTypedDesignationPipeEdge(@pipes, @edgeOrdinal - 1)
+                t_uint64 sent = TemporalCellGet(@row, 4)
+                if !TemporalTypedMediumCheckpointTransportSend(@control, TemporalCellGet(@edge, 0), TemporalCellGet(@edge, 1), TemporalCellGet(@row, 3), @sent, TemporalCellGet(@pipes, 6)) || !TemporalTypedMediumCheckpointDesignationPayload(@pipes, @edge, TemporalCellGet(@row, 2), @sent, @ordinal)
+                    return 0
+                end
+            else
+                t_uint64 j 0
+                while @j < 5
+                    if TemporalCellGet(@row, @j) != 0
+                        return 0
+                    end
+                    ++j
+                end
+            end
+            ++i
+        end
+        call TemporalTypedFlowCopy(@image, TemporalTypedDesignationPipeRow(@pipes, @first), @cells)
+        return 1
+    }
+
+    // One globally unique committed event cannot be a send on both
+    // transports, even if the latest send on one was already consumed.
+    // A single guarded sort covers both dense pending prefixes.
+    func TemporalTypedMediumCheckpointTransportProof(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
+            return 0
+        end
+        t_uint64 scalar = TemporalCellGet(@control, 7)
+        t_uint64 pipes = TemporalCellGet(TemporalCellGet(@run, 1), 14)
+        t_uint64 scalarCapacity = TemporalCellGet(@control, 12)
+        t_uint64 designationCapacity 0
+        t_uint64 designationCount 0
+        t_uint64 designationWatermark 0
+        if @pipes != 0
+            designationCapacity = TemporalCellGet(@pipes, 4)
+            designationCount = TemporalCellGet(@pipes, 5)
+            designationWatermark = TemporalCellGet(@pipes, 6)
+            if TemporalCellGet(@pipes, 0) != 1 || TemporalTypedDesignationPipeCells(TemporalCellGet(@pipes, 3), @designationCapacity) == 0 || @designationCount > @designationCapacity
+                return 0
+            end
+        end
+        if @workExtent != @scalarCapacity + @designationCapacity || TemporalTypedPipeCells(@scalarCapacity) == 0 || !TemporalTypedMediumCheckpointTransportBuffer(@run, @control, @work, @workExtent)
+            return 0
+        end
+        t_uint64 scalarCount = TemporalCellGet(@scalar, 3)
+        t_uint64 scalarWatermark = TemporalCellGet(@scalar, 4)
+        if TemporalCellGet(@scalar, 0) != 1 || TemporalCellGet(@scalar, 2) != @scalarCapacity || @scalarCount > @scalarCapacity || (@scalarWatermark != 0 && @scalarWatermark == @designationWatermark)
+            return 0
+        end
+        t_uint64 i 0
+        while @i < @scalarCount
+            t_uint64 row = TemporalTypedPipeRow(@scalar, @i)
+            t_uint64 sent = TemporalCellGet(@row, 6)
+            if TemporalCellGet(@row, 0) != 1 || @sent == 0 || @sent > @scalarWatermark || @sent == @designationWatermark
+                return 0
+            end
+            call TemporalCellSet(@work, @i, @sent)
+            ++i
+        end
+        i = 0
+        while @i < @designationCount
+            t_uint64 row = TemporalTypedDesignationPipeRow(@pipes, @i)
+            t_uint64 sent = TemporalCellGet(@row, 4)
+            if TemporalCellGet(@row, 0) != 1 || @sent == 0 || @sent > @designationWatermark || @sent == @scalarWatermark
+                return 0
+            end
+            call TemporalCellSet(@work, @scalarCount + @i, @sent)
+            ++i
+        end
+        return TemporalTypedCheckpointIdentityUnique(@work, @scalarCount + @designationCount)
+    }
 }

@@ -342,6 +342,10 @@ internal sealed unsafe class NativeMediumJournalSession
         bool staticRestored = false, dynamicRestored = false;
         ulong nextScalarChunk = 0;
         ulong scalarChunks = 1 + (schedule[6] + 65535) / 65536;
+        nint designationQueue = unchecked((nint)Marshal.ReadInt64(receiptAddress, 14 * 8));
+        ulong designationCapacity = designationQueue == 0 ? 0 : unchecked((ulong)Marshal.ReadInt64(designationQueue, 4 * 8));
+        ulong nextDesignationChunk = 0;
+        ulong designationChunks = 1 + (designationCapacity + 65535) / 65536;
         store.Visit(pin, (section, bytes) =>
         {
             fixed (byte* image = bytes)
@@ -434,34 +438,42 @@ internal sealed unsafe class NativeMediumJournalSession
                             [run, Address(control), 20, section.Index, address, cells]);
                         if (status == 1) ++nextScalarChunk;
                         break;
+                    case MediumCheckpointSectionKind.DesignationQueue when nextScalarChunk == scalarChunks &&
+                        section.Index == nextDesignationChunk && nextDesignationChunk < designationChunks:
+                        status = invoke("TemporalTypedMediumCheckpointStageDesignationQueue",
+                            [run, Address(control), 20, section.Index, address, cells]);
+                        if (status == 1) ++nextDesignationChunk;
+                        break;
                     case MediumCheckpointSectionKind.Frontier or MediumCheckpointSectionKind.Contexts
                         or MediumCheckpointSectionKind.Activations or MediumCheckpointSectionKind.Types
                         or MediumCheckpointSectionKind.Operands or MediumCheckpointSectionKind.Individuals
                         or MediumCheckpointSectionKind.Loans or MediumCheckpointSectionKind.SharedStatic
-                        or MediumCheckpointSectionKind.SharedDynamic or MediumCheckpointSectionKind.ScalarQueue:
+                        or MediumCheckpointSectionKind.SharedDynamic or MediumCheckpointSectionKind.ScalarQueue
+                        or MediumCheckpointSectionKind.DesignationQueue:
                         throw new InvalidDataException("Unexpected checkpoint staging order.");
                     default:
                         return; // authenticated read, not restored yet
                 }
                 if (status != 1)
-                    throw new InvalidDataException("Native checkpoint scheduler/type/operand/individual/loan/shared-medium/scalar-queue staging failed.");
+                    throw new InvalidDataException("Native checkpoint scheduler/type/operand/individual/loan/shared-medium/transport staging failed.");
                 ++imported;
             }
         }, typesFirst: true);
-        if ((ulong)imported != 6UL + 3UL * (ulong)fresh.Contexts + scalarChunks || nextScalarChunk != scalarChunks || !staticRestored || !dynamicRestored || nextOperand != (ulong)fresh.Contexts + 1 ||
+        if ((ulong)imported != 6UL + 3UL * (ulong)fresh.Contexts + scalarChunks + designationChunks || nextScalarChunk != scalarChunks || nextDesignationChunk != designationChunks || !staticRestored || !dynamicRestored || nextOperand != (ulong)fresh.Contexts + 1 ||
             nextIndividual != (ulong)fresh.Contexts + 1 || nextLoan != (ulong)fresh.Contexts + 1 ||
             invoke("TemporalTypedMediumCheckpointStageResults", [run, Address(control), 20]) != 1)
-            throw new InvalidDataException("Incomplete checkpoint scheduler/type/operand/individual/loan/shared-medium/scalar-queue staging or invalid terminal result.");
+            throw new InvalidDataException("Incomplete checkpoint scheduler/type/operand/individual/loan/shared-medium/transport staging or invalid terminal result.");
         ulong scalarCapacity = schedule[6];
-        if (scalarCapacity == 0 || scalarCapacity > 1_000_000)
-            throw new InvalidDataException("Invalid checkpoint scalar queue scratch extent.");
+        if (scalarCapacity == 0 || scalarCapacity > 1_000_000 || designationCapacity > 1_000_000)
+            throw new InvalidDataException("Invalid checkpoint transport scratch extent.");
+        ulong transportCells = checked(scalarCapacity + designationCapacity);
         using (var work = new ConfidentialPlaintextBuffer(
-            checked((int)scalarCapacity * sizeof(ulong)), store.RestoreMemory))
+            checked((int)transportCells * sizeof(ulong)), store.RestoreMemory))
         {
             fixed (byte* scratch = work.Span)
-                if (invoke("TemporalTypedMediumCheckpointScalarQueueProof",
-                    [run, Address(control), 20, Address((nint)scratch), scalarCapacity]) != 1)
-                    throw new InvalidDataException("Duplicate or invalid checkpoint scalar send identity.");
+                if (invoke("TemporalTypedMediumCheckpointTransportProof",
+                    [run, Address(control), 20, Address((nint)scratch), transportCells]) != 1)
+                    throw new InvalidDataException("Duplicate or invalid checkpoint transport send identity.");
         }
         ValidateStagedCheckpointFlow(store.RestoreMemory);
         ValidateStagedCheckpointOrigins(store.RestoreMemory);
