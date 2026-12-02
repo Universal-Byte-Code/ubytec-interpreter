@@ -15,7 +15,7 @@ internal static class ScalarExpressions
 {
     // TextMate may split an operator or @ reference into multiple scopes.
     // Rejoin the original adjacent token text, preserving columns and source provenance.
-    private static readonly Regex Lexeme = new(@"\G\s*(?<value>" + ScalarLiterals.IntegerPattern + "|" + ScalarLiterals.CharacterPattern + @"|[A-Za-z_]\w*|<<<|>>>|<<|>>|==|!=|<=|>=|&&|\|\||\+\+|--|[(),.@\[\]+*/%&!<>=^-])",
+    private static readonly Regex Lexeme = new(@"\G\s*(?<value>" + ScalarLiterals.IntegerPattern + "|" + ScalarLiterals.CharacterPattern + @"|[A-Za-z_]\w*|<<<|>>>|<<|>>|==|!=|<=|>=|&&|\|\||\+\+|--|[(),.@\[\]+*/%&|!<>=^-])",
         RegexOptions.CultureInvariant);
     private readonly record struct Part(string Text, int Start, int End);
 
@@ -233,11 +233,11 @@ internal static class ScalarExpressions
             {
                 // Member/index selectors bind tighter than evaluation, which
                 // binds tighter than postfix mutation and arithmetic.
-                left = Node("evaluate", null, start, Read(11, depth + 1));
+                left = Node("evaluate", null, start, Read(EvaluationPrecedence, depth + 1));
             }
             else if (first is "+" or "-" or "!" or "++" or "--")
             {
-                var operand = Read(10, depth + 1);
+                var operand = Read(PrefixPrecedence, depth + 1);
                 // Preserve the legacy representation of signed decimal literals.
                 left = first == "-" && operand.Operator == "value" &&
                     operand.Value is { } v && ScalarLiterals.IsInteger(v) && !v.StartsWith('-') && !v.StartsWith('+')
@@ -282,7 +282,7 @@ internal static class ScalarExpressions
                     left = Node("index", null, start, left, index);
                     continue;
                 }
-                if (minimum <= 10 && left.Operator is ("call" or "method-call") && HasDelegationSuffix())
+                if (minimum <= PrefixPrecedence && left.Operator is ("call" or "method-call") && HasDelegationSuffix())
                 {
                     cursor++;
                     var operands = new List<ScalarExpressionFragment> { left };
@@ -306,7 +306,7 @@ internal static class ScalarExpressions
                     left = Node("delegate-call", null, start, [.. operands]);
                     continue;
                 }
-                if (minimum <= 10 &&
+                if (minimum <= PrefixPrecedence &&
                     (left.Operator is "evaluate" or "authority-apply" or "call" or "method-call" or
                         "this" or "symbol" or "member" or "index" || first == "(") &&
                     HasAuthoritySuffix())
@@ -319,7 +319,7 @@ internal static class ScalarExpressions
                 }
                 if (Peek() is "++" or "--")
                 {
-                    if (minimum > 10) break;
+                    if (minimum > PrefixPrecedence) break;
                     string postfix = parts[cursor++].Text;
                     left = Node("post" + postfix, null, start, left);
                     continue;
@@ -344,12 +344,16 @@ internal static class ScalarExpressions
         return root;
     }
 
+    // Bitwise OR is eager and binds below AND, but above logical AND.
+    // Preserve all existing relative precedences, including exponentiation.
+    private const int PrefixPrecedence = 11;
+    private const int EvaluationPrecedence = PrefixPrecedence + 1;
     private static int? Precedence(string op) => op switch
     {
-        "=" => 0, "||" => 1, "&&" => 2, "&" => 3, "==" or "!=" => 4,
-        "<" or "<=" or ">" or ">=" => 5,
-        "<<" or ">>" or "<<<" or ">>>" => 6,
-        "+" or "-" => 7, "*" or "/" or "%" => 8, "^" => 9, _ => null
+        "=" => 0, "||" => 1, "&&" => 2, "|" => 3, "&" => 4, "==" or "!=" => 5,
+        "<" or "<=" or ">" or ">=" => 6,
+        "<<" or ">>" or "<<<" or ">>>" => 7,
+        "+" or "-" => 8, "*" or "/" or "%" => 9, "^" => 10, _ => null
     };
 
     // Preserve the original comparison/AND/OR fragment shape for existing
@@ -646,6 +650,7 @@ internal static class ScalarExpressions
                 "/" => unsigned() ? ArithmeticOperations.UDIV.OP : ArithmeticOperations.DIV.OP,
                 "%" => unsigned() ? ArithmeticOperations.UMOD.OP : ArithmeticOperations.MOD.OP,
                 "&" => BitwiseOperations.AND.OP,
+                "|" => BitwiseOperations.OR.OP,
                 "<<" or "<<<" => BitwiseOperations.SHL.OP,
                 ">>" => BitwiseOperations.SHR.OP, ">>>" => BitwiseOperations.LSHR.OP,
                 "==" => ComparisonOperations.EQ.OP, "!=" => ComparisonOperations.NEQ.OP,
