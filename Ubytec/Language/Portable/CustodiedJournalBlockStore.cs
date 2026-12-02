@@ -12,6 +12,8 @@ internal sealed class CustodiedJournalBlockStore : IJournalBlockStore
     private readonly IJournalBlockStore backing;
     private readonly object gate = new();
     private int operations, sweepThread;
+    private ulong sweepGeneration;
+    internal ulong SweepGeneration { get { lock (gate) return sweepGeneration; } }
     private readonly HashSet<RootLease> roots = new();
 
     internal CustodiedJournalBlockStore(IJournalBlockStore backing)
@@ -66,6 +68,7 @@ internal sealed class CustodiedJournalBlockStore : IJournalBlockStore
             if (sweepThread != 0 || operations != 0)
                 throw new InvalidOperationException("Journal provider has active custody; defer maintenance.");
             var scope = new Scope(this, true);
+            sweepGeneration = checked(sweepGeneration + 1);
             sweepThread = Environment.CurrentManagedThreadId;
             return scope;
         }
@@ -180,6 +183,17 @@ internal sealed class CustodiedJournalBlockStore : IJournalBlockStore
         ArgumentNullException.ThrowIfNull(manifest);
         checkpoint.RequireCustody(this);
         return RegisterRoot(live => checkpoint.MarkRetirementAnchorLive(manifest, live));
+    }
+
+    // A UCP0 root pins the reachable slots, not every outgoing edge
+    // of every co-resident record. Hold the publication operation scope
+    // from first write until this lease or a durable root is established.
+    internal IDisposable RegisterPublicCausalPagePin(Guid session, PortableCausalBoundary.PublicPagePin pin)
+    {
+        ArgumentNullException.ThrowIfNull(pin);
+        if (session == Guid.Empty || pin.Page.Kind != JournalStorageKind.Public)
+            throw new InvalidDataException("Invalid causal page root.");
+        return RegisterRoot(live => PortableCausalBoundary.MarkClassifiedPublicPages(this, session, pin, live));
     }
 
     // Explicit auxiliary references outside an authenticated head tree.

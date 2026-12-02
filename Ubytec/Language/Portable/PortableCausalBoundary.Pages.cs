@@ -17,8 +17,9 @@ internal sealed partial class PortableCausalBoundary
     /// classified-public surfaces; not an authority or secret codec.
     /// The weak identity index avoids revisiting unchanged live subtrees
     /// without retaining their history. This does not claim cross-process
-    /// region deduplication. No existing journal sweep may retire these pages.
-    /// The caller must durably authenticate and pin returned roots.</summary>
+    /// region deduplication. For retirement use format-aware registered pins
+    /// under shared custody; raw stores must remain append-only. The caller
+    /// must durably authenticate and pin returned roots before releasing custody.</summary>
     internal sealed class PublicPageWriter(IJournalBlockStore store, Guid session)
     {
         private sealed class Location(int slot)
@@ -32,6 +33,24 @@ internal sealed partial class PortableCausalBoundary
         private readonly byte[] staging = new byte[PageHeader + RegionsPerPage * PageRecord];
         private readonly List<Location> pending = new(RegionsPerPage);
         private bool failed;
+        private ulong observedSweep;
+
+        private IDisposable? EnterWrite()
+        {
+            if (store is not CustodiedJournalBlockStore custody) return null;
+            var scope = custody.EnterOperation(mutation: true);
+            try
+            {
+                ulong generation = custody.SweepGeneration;
+                if (observedSweep != generation)
+                {
+                    known.Clear(); // a previous page may have been retired
+                    observedSweep = generation;
+                }
+                return scope;
+            }
+            catch { scope.Dispose(); throw; }
+        }
 
         internal PublicPagePin StoreClassifiedPublic(PortableCausalBoundary boundary)
         {
@@ -39,6 +58,7 @@ internal sealed partial class PortableCausalBoundary
             if (session == Guid.Empty || boundary.Session != session)
                 throw new InvalidOperationException("Incompatible causal archive session.");
             if (failed) throw new InvalidOperationException("Archive writer faulted; reopen it.");
+            using var operation = EnterWrite();
             try
             {
                 var location = Write(boundary.root);
@@ -62,6 +82,7 @@ internal sealed partial class PortableCausalBoundary
                     throw new InvalidOperationException("Incompatible causal archive session.");
             }
             var locations = new Location[boundaries.Length];
+            using var operation = EnterWrite();
             try
             {
                 for (int i = 0; i < boundaries.Length; ++i) locations[i] = Write(boundaries[i].root);
