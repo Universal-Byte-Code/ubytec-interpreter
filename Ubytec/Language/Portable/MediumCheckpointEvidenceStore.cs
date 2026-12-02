@@ -46,7 +46,7 @@ internal sealed class MediumCheckpointEvidenceStore : IDisposable
             ArgumentNullException.ThrowIfNull(access.Device);
             ArgumentNullException.ThrowIfNull(access.Authority);
         }
-        recordCells = checked(MediumCheckpointCausalEvidence.HeaderCells + laneCapacity * 2);
+        recordCells = checked(MediumCheckpointCausalEvidence.HeaderCells + laneCapacity * 2 + MediumCheckpointCausalEvidence.EventCells);
         pageBytes = checked(recordCells * sizeof(ulong) * RecordsPerPage);
         if (pageBytes > PortableConfidentialEnvelope.MaxPayloadBytes - ConfidentialJournalProtection.LengthBytes)
             throw new ArgumentOutOfRangeException(nameof(laneCapacity), "Use a smaller physical evidence page profile.");
@@ -68,7 +68,7 @@ internal sealed class MediumCheckpointEvidenceStore : IDisposable
         BinaryPrimitives.WriteUInt64LittleEndian(fields[132..140], slots);
         fields[140] = access is null ? (byte)0 : (byte)1;
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("UBYTEC-CHECKPOINT-EVIDENCE-V0\0"u8);
+        hash.AppendData("UBYTEC-CHECKPOINT-EVIDENCE-V1\0"u8);
         hash.AppendData(fields);
         if (access is not null)
         {
@@ -127,10 +127,17 @@ internal sealed class MediumCheckpointEvidenceStore : IDisposable
         ulong count = record[5], previous = 0;
         if (record[0] > sourcePin.LastOrdinal || record[0] > vectorPin.LastOrdinal ||
             record[1] == 0 || record[2] is < 1 or > 7 || record[3] == 0 ||
-            record[4] == 0 || count == 0 || count > (ulong)(recordCells - 6) / 2)
+            record[4] == 0 || count == 0 || count > (ulong)MediumCheckpointCausalEvidence.Vector(record).Length / 2)
             throw new InvalidDataException("Invalid sparse evidence header.");
+        var eventRow = MediumCheckpointCausalEvidence.Event(record);
+        if (eventRow[4] != record[0] || eventRow[3] != record[1] ||
+            eventRow[1] != record[3] || eventRow[2] != record[4] || eventRow[5] == 0)
+            throw new InvalidDataException("Checkpoint evidence event identity differs.");
+        foreach (int field in NativeMediumVectorProjector.EdgeFields)
+            if (eventRow[field] >= eventRow[4])
+                throw new InvalidDataException("Checkpoint event has a future dependency.");
         bool local = false;
-        for (int i = 6; i < record.Length; i += 2)
+        for (int i = 6; i < record.Length - MediumCheckpointCausalEvidence.EventCells; i += 2)
         {
             if ((ulong)((i - 6) / 2) >= count)
             {

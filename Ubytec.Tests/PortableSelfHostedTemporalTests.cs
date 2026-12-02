@@ -5324,7 +5324,10 @@ public sealed class PortableSelfHostedTemporalTests
                                 Assert.Equal(causalRoots[evidenceBefore.Count].Role, evidence[2]);
                                 Assert.True(recoveryVectors.TryRead(evidence[0], out var expectedVector));
                                 Assert.Equal((ulong)expectedVector!.Components.Length, evidence[5]);
-                                Assert.Equal(10, evidence.Length); // two public context lanes
+                                Assert.Equal(10 + MediumCheckpointCausalEvidence.EventCells, evidence.Length); // two public context lanes
+                                ulong[] authenticatedEvent = new ulong[39];
+                                Assert.True(secondWriter.TryRead(evidence[0], authenticatedEvent));
+                                Assert.True(MediumCheckpointCausalEvidence.Event(evidence).SequenceEqual(authenticatedEvent));
                                 evidenceBefore.Add(evidence.ToArray());
                             });
                         Assert.Equal(causalRoots.Count, evidenceBefore.Count);
@@ -5493,6 +5496,14 @@ public sealed class PortableSelfHostedTemporalTests
                             Assert.Equal(3UL, freshStaging.Snapshot().Status);
                             Assert.Equal(interrupted.LastOrdinal, freshStaging.Snapshot().LastOrdinal);
                             freshStaging.ValidateStagedCheckpointEvidence(checkpoint, stagedCheckpointPin);
+                            long savedFuel = Marshal.ReadInt64(states, 8);
+                            try
+                            {
+                                Marshal.WriteInt64(states, 8, savedFuel + 1);
+                                Assert.Throws<InvalidDataException>(() =>
+                                    freshStaging.ValidateStagedCheckpointEvidence(checkpoint, stagedCheckpointPin));
+                            }
+                            finally { Marshal.WriteInt64(states, 8, savedFuel); }
                             // The same authenticated root evidence cannot
                             // validate a different emitting sequence/clock.
                             long savedClock = Marshal.ReadInt64(states, 3 * 8);
@@ -6388,13 +6399,14 @@ public sealed class PortableSelfHostedTemporalTests
             MediumCheckpointCausalEvidence.VisitConfidential(source, last, resumed,
                 new ulong[] { 2, 2, 1 }, memory, evidence =>
                 {
-                    Assert.Equal(22, evidence.Length);
+                    Assert.Equal(22 + MediumCheckpointCausalEvidence.EventCells, evidence.Length);
+                    Assert.Equal(1UL, MediumCheckpointCausalEvidence.Event(evidence)[5]); // not the redacted projection
                     Assert.Equal(2UL, evidence[0]);
                     Assert.Equal(2UL, evidence[1]);
                     Assert.Equal(1UL, evidence[3]);
                     Assert.Equal(2UL, evidence[4]);
                     Assert.Equal(1UL, evidence[5]);
-                    Assert.True(evidence[6..].SequenceEqual(vector.Cells));
+                    Assert.True(MediumCheckpointCausalEvidence.Vector(evidence).SequenceEqual(vector.Cells));
                     evidenceVisits++;
                 });
             Assert.Equal(1, evidenceVisits);
@@ -6413,7 +6425,7 @@ public sealed class PortableSelfHostedTemporalTests
             int sparseVisits = 0;
             Assert.True(sparseRead.TryVisit(sparsePin, 2, evidence =>
             {
-                Assert.True(evidence[6..].SequenceEqual(vector.Cells));
+                Assert.True(MediumCheckpointCausalEvidence.Vector(evidence).SequenceEqual(vector.Cells));
                 sparseVisits++;
             }));
             Assert.False(sparseRead.TryVisit(sparsePin, 1, _ => sparseVisits++));

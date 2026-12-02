@@ -482,9 +482,9 @@ internal sealed unsafe class NativeMediumJournalSession
 
 
     // Match the exact ordered root stream to the locked native state.
-    // The evidence format contains clocks, not operation payloads:
-    // this is a frontier/vector consistency gate, not a proof of
-    // historical sends, retirements, writes or complete causal closure.
+    // Verify direct event payloads as well as vector frontier consistency.
+    // Non-consumption, exact creation/delivery history and full closure
+    // still require additional proof before execution or pruning.
     internal void ValidateStagedCheckpointEvidence(MediumCheckpointStore store, JournalHeadCheckpoint pin)
     {
         if (Snapshot().Status != 3 || Snapshot().LastOrdinal != store.SourceOrdinal)
@@ -506,7 +506,7 @@ internal sealed unsafe class NativeMediumJournalSession
             (ulong)scalarCount > Cell(12) || designationCount < 0 || designationCount > 1_000_000 ||
             edgeCount < 0 || edgeCount > 1024)
             throw new InvalidDataException("Invalid staged causal root extent.");
-        using var root = new ConfidentialPlaintextBuffer(5 * sizeof(ulong), store.RestoreMemory);
+        using var root = new ConfidentialPlaintextBuffer(6 * sizeof(ulong), store.RestoreMemory);
         using var frontier = new ConfidentialPlaintextBuffer(checked(contexts * contexts * sizeof(ulong)), store.RestoreMemory);
         frontier.Span.Clear();
         int section = 0, index = 0, part = 0, established = 0;
@@ -526,22 +526,26 @@ internal sealed unsafe class NativeMediumJournalSession
                     result[2] = part == 0 ? (ulong)CheckpointCausalRole.ContextLast : (ulong)CheckpointCausalRole.Wait;
                     result[3] = (ulong)index + 1;
                     result[4] = Read(states, offset + 2);
+                    result[5] = (ulong)offset;
                     if (++part == 2) { part = 0; ++index; }
                 }
                 else if (section == 1 && index < locations)
                 {
-                    result[0] = Read(table, 5 + index++ * 6 + 5);
+                    result[5] = (ulong)(5 + index++ * 6);
+                    result[0] = Read(table, checked((int)result[5] + 5));
                     result[2] = (ulong)CheckpointCausalRole.StaticWriterOrRetirement;
                 }
                 else if (section == 2 && index < issued)
                 {
-                    result[0] = Read(dynamicTable, 8 + index * 7 + (part == 0 ? 5 : 6));
+                    result[5] = (ulong)(8 + index * 7);
+                    result[0] = Read(dynamicTable, checked((int)result[5] + (part == 0 ? 5 : 6)));
                     result[2] = part == 0 ? (ulong)CheckpointCausalRole.DynamicWriter : (ulong)CheckpointCausalRole.DynamicRetirement;
                     if (++part == 2) { part = 0; ++index; }
                 }
                 else if (section == 3 && index < scalarCount)
                 {
                     int offset = 5 + index++ * 7;
+                    result[5] = (ulong)offset;
                     result[0] = Read(scalar, offset + 6);
                     result[1] = Read(scalar, offset + 5);
                     result[2] = (ulong)CheckpointCausalRole.ScalarSend;
@@ -550,6 +554,7 @@ internal sealed unsafe class NativeMediumJournalSession
                 else if (section == 4 && index < designationCount)
                 {
                     int offset = 7 + edgeCount * 9 + index++ * 5;
+                    result[5] = (ulong)offset;
                     result[0] = Read(pipes, offset + 4);
                     result[1] = Read(pipes, offset + 3);
                     result[2] = (ulong)CheckpointCausalRole.DesignationSend;
@@ -574,6 +579,56 @@ internal sealed unsafe class NativeMediumJournalSession
                 evidence[3] == 0 || evidence[3] > (ulong)contexts ||
                 evidence[1] > evidence[0] || evidence[4] > evidence[1])
                 throw new InvalidDataException("Checkpoint evidence differs from the staged causal root.");
+
+            var row = MediumCheckpointCausalEvidence.Event(evidence);
+            int offset = checked((int)expected[5]);
+            static bool MatchesWrite(ReadOnlySpan<ulong> row, nint address, int location, ulong identity)
+            {
+                return row[5] == 19 && row[16] == 4 && row[25] == 13 &&
+                    row[26] == identity && row[27] == Read(address, location + 1) &&
+                    row[28] == Read(address, location + 2) && row[35] == 1 &&
+                    row[32] == Read(address, location + 4) &&
+                    (Read(address, location) == 0 || row[30] == Read(address, location + 3)) &&
+                    row[37] == row[4];
+            }
+            static bool MatchesRetirement(ReadOnlySpan<ulong> row, nint address, int location, ulong identity, bool dynamicLocation)
+            {
+                return row[5] == 22 && row[16] == 7 && row[25] == 6 &&
+                    row[26] == identity && row[27] == Read(address, location + 1) &&
+                    row[28] == Read(address, location + 2) && row[29] == Read(address, location + 4) &&
+                    (!dynamicLocation || row[30] == Read(address, location + 5)) && row[31] == row[4];
+            }
+
+            bool semantic = (CheckpointCausalRole)evidence[2] switch
+            {
+                CheckpointCausalRole.ContextLast => row[9] == Read(states, offset + 1) &&
+                    (Read(states, offset) != 2 || (row[5] == 4 &&
+                        row[10] == Read(states, offset + 4) && row[11] == Read(states, offset + 5))) &&
+                    (Read(states, offset) != 6 || row[5] == 12),
+                CheckpointCausalRole.Wait => row[5] == 12,
+                CheckpointCausalRole.StaticWriterOrRetirement => Read(table, offset) == 0
+                    ? MatchesRetirement(row, table, offset, (ulong)((offset - 5) / 6 + 1), false)
+                    : MatchesWrite(row, table, offset, (ulong)((offset - 5) / 6 + 1)),
+                CheckpointCausalRole.DynamicWriter => Read(dynamicTable, offset + 4) == 0
+                    ? row[5] == 21 && row[16] == 6 && row[25] == 5 &&
+                        row[26] == (ulong)locations + (ulong)((offset - 8) / 7 + 1) &&
+                        row[27] == Read(dynamicTable, offset + 1) && row[28] == Read(dynamicTable, offset + 2) &&
+                        (Read(dynamicTable, offset) == 0 || row[29] == Read(dynamicTable, offset + 3)) &&
+                        row[30] == row[4]
+                    : MatchesWrite(row, dynamicTable, offset, (ulong)locations + (ulong)((offset - 8) / 7 + 1)),
+                CheckpointCausalRole.DynamicRetirement => MatchesRetirement(row, dynamicTable, offset,
+                    (ulong)locations + (ulong)((offset - 8) / 7 + 1), true),
+                CheckpointCausalRole.ScalarSend => row[5] == 16 && row[16] == 1 &&
+                    row[17] == Read(scalar, offset + 2) && row[18] == Read(scalar, offset + 3) &&
+                    row[19] == Read(scalar, offset + 4) && row[23] == row[4],
+                CheckpointCausalRole.DesignationSend => row[5] == 23 && row[16] == 8 &&
+                    row[17] == Read(pipes, 7 + checked((int)(Read(pipes, offset + 1) - 1)) * 9 + 1) &&
+                    row[18] == Read(pipes, 7 + checked((int)(Read(pipes, offset + 1) - 1)) * 9 + 2) &&
+                    row[19] == Read(pipes, offset + 2) && row[23] == row[4],
+                _ => false
+            };
+            if (!semantic)
+                throw new InvalidDataException("Checkpoint causal root differs from its authenticated event payload.");
             int emitter = checked((int)evidence[3] - 1);
             int state = emitter * 11;
             if (evidence[0] > Read(states, state + 10) ||

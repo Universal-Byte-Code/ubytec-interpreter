@@ -4,14 +4,19 @@ namespace Ubytec.Language.Portable;
 
 /// <summary>Provisional, guarded causal evidence for a semantic checkpoint.
 /// Each record contains ordinal, scalar clock, role, emitting context,
-/// local sequence, private lane count, then fixed-capacity vector pairs.
+/// local sequence, private lane count, fixed-capacity vector pairs,
+/// then the complete authenticated source event in guarded custody.
 /// This is not a storage format or a retention receipt. A trusted consumer
 /// must stage every record and abandon the staging set if any read fails.
 /// The source journal and both independent pins remain authoritative.</summary>
 internal static class MediumCheckpointCausalEvidence
 {
     internal const int HeaderCells = 6;
-    private const int Width = PublicMediumJournalBridge.Width;
+    internal const int EventCells = PublicMediumJournalBridge.Width;
+    private const int Width = EventCells;
+
+    internal static ReadOnlySpan<ulong> Event(ReadOnlySpan<ulong> evidence) => evidence[^EventCells..];
+    internal static ReadOnlySpan<ulong> Vector(ReadOnlySpan<ulong> evidence) => evidence[HeaderCells..^EventCells];
     internal delegate void Visitor(ReadOnlySpan<ulong> evidence);
 
     private static void ValidateRoot(JournalHeadCheckpoint pin, ReadOnlySpan<ulong> root)
@@ -71,7 +76,7 @@ internal static class MediumCheckpointCausalEvidence
             clock.Session != source.JournalId || clock.Components.Length > capacity ||
             clock.Counter(row[1]) != row[2])
             throw new InvalidDataException("Missing or inconsistent checkpoint vector.");
-        using var owner = new ConfidentialPlaintextBuffer((HeaderCells + capacity * 2) * sizeof(ulong), memory);
+        using var owner = new ConfidentialPlaintextBuffer((HeaderCells + capacity * 2 + EventCells) * sizeof(ulong), memory);
         var cells = MemoryMarshal.Cast<byte, ulong>(owner.Span);
         cells.Clear();
         FillHeader(cells, root, row, clock.Components.Length);
@@ -81,6 +86,7 @@ internal static class MediumCheckpointCausalEvidence
             cells[i++] = lane.Dimension;
             cells[i++] = lane.Counter;
         }
+        row.CopyTo(cells[^EventCells..]);
         owner.SealReadOnly();
         visit(MemoryMarshal.Cast<byte, ulong>(owner.ReadOnlySpan));
     }
@@ -92,12 +98,15 @@ internal static class MediumCheckpointCausalEvidence
         ArgumentNullException.ThrowIfNull(visit);
         archive.RequireCheckpointSource(source, pin, memory);
         ValidateRoot(pin, root);
-        // Authorize and authenticate the encrypted vector BEFORE issuing any
-        // evidence. No public vector fallback; no secret event decryption.
+        // Authorize both vector and full event under the existing pinned
+        // source authority. Never substitute the redacted projection.
         using var clock = archive.Read(root[0]);
         using var projection = new ConfidentialPlaintextBuffer(Width * sizeof(ulong), memory);
         var row = MemoryMarshal.Cast<byte, ulong>(projection.Span);
-        ReadProjection(source, pin, root, true, row);
+        archive.ReadCheckpointEvent(root[0], row);
+        if (row[4] != root[0] || row[1] == 0 || row[2] == 0 ||
+            (root[1] != 0 && row[3] != root[1]))
+            throw new InvalidDataException("Protected checkpoint event differs from its causal root.");
         var lanes = clock.Cells;
         if (clock.Session != source.JournalId)
             throw new InvalidDataException("Checkpoint vector session differs.");
@@ -108,10 +117,12 @@ internal static class MediumCheckpointCausalEvidence
         if (!found)
             throw new InvalidDataException("Checkpoint vector local sequence differs.");
         using var owner = new ConfidentialPlaintextBuffer(
-            checked((HeaderCells + clock.Capacity * 2) * sizeof(ulong)), memory);
+            checked((HeaderCells + clock.Capacity * 2 + EventCells) * sizeof(ulong)), memory);
         var cells = MemoryMarshal.Cast<byte, ulong>(owner.Span);
+        cells.Clear();
         FillHeader(cells, root, row, clock.Count);
-        lanes.CopyTo(cells[HeaderCells..]);
+        lanes.CopyTo(cells[HeaderCells..^EventCells]);
+        row.CopyTo(cells[^EventCells..]);
         owner.SealReadOnly();
         visit(MemoryMarshal.Cast<byte, ulong>(owner.ReadOnlySpan));
     }

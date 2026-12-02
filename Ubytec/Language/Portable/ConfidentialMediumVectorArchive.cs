@@ -201,6 +201,26 @@ internal sealed class ConfidentialMediumVectorArchive
         finally { busy = false; }
     }
 
+    // Trusted checkpoint capture only. The existing source pin, domain,
+    // ordinal grant and dual-KEM open policy remain mandatory.
+    internal void ReadCheckpointEvent(ulong ordinal, Span<ulong> destination)
+    {
+        if (busy || ordinal == 0 || ordinal > Checkpoint.LastOrdinal || destination.Length != Width)
+            throw new InvalidOperationException("Invalid checkpoint source event read.");
+        busy = true;
+        try
+        {
+            Authorize(ordinal);
+            ReadSource(SourceRange(ordinal), ordinal, destination);
+        }
+        catch
+        {
+            destination.Clear();
+            throw;
+        }
+        finally { busy = false; }
+    }
+
     private void ReadSource(JournalRangeReference range, ulong ordinal, Span<ulong> destination)
     {
         var block = source.ReadBlock(range.Block);
