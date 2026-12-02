@@ -62,6 +62,9 @@ internal sealed class MediumJournalRetirementLog : IDisposable
                 BinaryPrimitives.ReadInt32LittleEndian(bytes[20..]), Convert.ToHexString(bytes[56..88])),
             Convert.ToHexString(bytes[24..56]));
 
+    internal Guid SourceJournal => source;
+    internal Guid JournalId => heads.JournalId;
+
     internal JournalHeadCheckpoint Create() => heads.Create();
 
     // Read metadata without opening the historical source payloads.
