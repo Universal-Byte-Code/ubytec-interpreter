@@ -204,7 +204,8 @@ internal sealed class MediumCheckpointStore : IDisposable
 
     // Staging-only visitor. A failed read or authorization requires
     // discarding ALL staged sections; no execution during this callback.
-    internal void Visit(JournalHeadCheckpoint pin, NativeMediumJournalSession.CheckpointSectionVisitor visit)
+    internal void Visit(JournalHeadCheckpoint pin, NativeMediumJournalSession.CheckpointSectionVisitor visit,
+        bool typesFirst = false)
     {
         ArgumentNullException.ThrowIfNull(visit);
         if (busy) throw new InvalidOperationException("Reentrant checkpoint read.");
@@ -212,8 +213,14 @@ internal sealed class MediumCheckpointStore : IDisposable
         try
         {
             var current = OpenComplete(pin);
-            for (int i = 0; i < layout.Count; i++)
+            // Restore may read the authenticated type DAG first, so
+            // dependent sections are checked in a single pass without
+            // retaining their plaintext or opening each section twice.
+            if (typesFirst && layout[layout.Count - 1].Kind != MediumCheckpointSectionKind.Types)
+                throw new InvalidDataException("Missing terminal checkpoint type section.");
+            for (int position = 0; position < layout.Count; position++)
             {
+                int i = typesFirst ? (position == 0 ? layout.Count - 1 : position - 1) : position;
                 var section = layout[i];
                 ulong ordinal = (ulong)i + 1;
                 int length = checked(section.Cells * sizeof(ulong));

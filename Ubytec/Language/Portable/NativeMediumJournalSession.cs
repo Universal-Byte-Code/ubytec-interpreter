@@ -338,6 +338,7 @@ internal sealed unsafe class NativeMediumJournalSession
         // The native run and continuation are already invalid for normal
         // execution. Any exception requires discarding the candidate.
         int imported = 0;
+        ulong nextOperand = 1;
         store.Visit(pin, (section, bytes) =>
         {
             fixed (byte* image = bytes)
@@ -347,39 +348,45 @@ internal sealed unsafe class NativeMediumJournalSession
                 ulong status;
                 switch (section.Kind)
                 {
-                    case MediumCheckpointSectionKind.Frontier when imported == 0:
+                    case MediumCheckpointSectionKind.Types when imported == 0:
+                        status = invoke("TemporalTypedInternCheckpointRebuild",
+                            [pool, poolExtent, address, cells]);
+                        break;
+                    case MediumCheckpointSectionKind.Frontier when imported == 1:
                         status = invoke("TemporalTypedMediumCheckpointStageFrontier",
                             [run, Address(control), 20, address, cells, store.SourceOrdinal,
                              schedule[1], schedule[2], schedule[3], schedule[4], schedule[5],
                              schedule[6], schedule[7], schedule[8]]);
                         break;
-                    case MediumCheckpointSectionKind.Contexts when imported == 1:
+                    case MediumCheckpointSectionKind.Contexts when imported == 2:
                         status = invoke("TemporalTypedMediumCheckpointStageContexts",
                             [run, Address(control), 20, address, cells]);
                         break;
-                    case MediumCheckpointSectionKind.Activations when imported == 2:
+                    case MediumCheckpointSectionKind.Activations when imported == 3:
                         status = invoke("TemporalTypedMediumCheckpointStageActivations",
                             [run, Address(control), 20, address, cells]);
                         break;
-                    case MediumCheckpointSectionKind.Types when imported == 3:
-                        status = invoke("TemporalTypedInternCheckpointRebuild",
-                            [pool, poolExtent, address, cells]);
-                        if (status == 1)
-                            status = invoke("TemporalTypedMediumCheckpointStageResults",
-                                [run, Address(control), 20]);
+                    case MediumCheckpointSectionKind.Operands when imported >= 4 &&
+                        section.Index == nextOperand && nextOperand <= (ulong)fresh.Contexts:
+                        status = invoke("TemporalTypedMediumCheckpointStageOperands",
+                            [run, Address(control), 20, section.Index, address, cells]);
+                        if (status == 1) ++nextOperand;
                         break;
                     case MediumCheckpointSectionKind.Frontier or MediumCheckpointSectionKind.Contexts
-                        or MediumCheckpointSectionKind.Activations or MediumCheckpointSectionKind.Types:
+                        or MediumCheckpointSectionKind.Activations or MediumCheckpointSectionKind.Types
+                        or MediumCheckpointSectionKind.Operands:
                         throw new InvalidDataException("Unexpected checkpoint staging order.");
                     default:
                         return; // authenticated read, not restored yet
                 }
                 if (status != 1)
-                    throw new InvalidDataException("Native checkpoint scheduler/type staging failed.");
+                    throw new InvalidDataException("Native checkpoint scheduler/type/operand staging failed.");
                 ++imported;
             }
-        });
-        if (imported != 4) throw new InvalidDataException("Missing checkpoint scheduler/type section.");
+        }, typesFirst: true);
+        if (imported != 4 + fresh.Contexts || nextOperand != (ulong)fresh.Contexts + 1 ||
+            invoke("TemporalTypedMediumCheckpointStageResults", [run, Address(control), 20]) != 1)
+            throw new InvalidDataException("Incomplete checkpoint scheduler/type/operand staging or invalid terminal result.");
     }
 
     internal MediumCheckpointLayout DescribeCheckpointLayout(FileJournalHeadStore heads,

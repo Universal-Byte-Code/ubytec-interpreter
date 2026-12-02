@@ -5278,6 +5278,12 @@ public sealed class PortableSelfHostedTemporalTests
                             byte[] restoredFrames = new byte[capturedActivations.ReadOnlySpan.Length];
                             Marshal.Copy(frames, restoredFrames, 0, restoredFrames.Length);
                             Assert.True(capturedActivations.ReadOnlySpan.SequenceEqual(restoredFrames));
+                            byte[] restoredOperands = new byte[capturedOperands.ReadOnlySpan.Length];
+                            Marshal.Copy(operands, restoredOperands, 0, restoredOperands.Length);
+                            Assert.True(capturedOperands.ReadOnlySpan.SequenceEqual(restoredOperands));
+                            byte[] restoredOtherOperands = new byte[capturedOtherOperands.ReadOnlySpan.Length];
+                            Marshal.Copy(operands + restoredOperands.Length, restoredOtherOperands, 0, restoredOtherOperands.Length);
+                            Assert.True(capturedOtherOperands.ReadOnlySpan.SequenceEqual(restoredOtherOperands));
 
                             // Native preflight must not partially overwrite
                             // the staged section on a malformed image.
@@ -5297,6 +5303,20 @@ public sealed class PortableSelfHostedTemporalTests
                                 (restoredFrames.Length / 8).ToString()));
                             Marshal.Copy(frames, restoredFrames, 0, restoredFrames.Length);
                             Assert.True(capturedActivations.ReadOnlySpan.SequenceEqual(restoredFrames));
+                            nint invalidOperands = Alloc(restoredOperands.Length / 8);
+                            Marshal.Copy(restoredOperands, 0, invalidOperands, restoredOperands.Length);
+                            Marshal.WriteInt64(invalidOperands, 0, 1); // reserved stack cell
+                            long StageOperands(int context, int count) =>
+                                Invoke("TemporalTypedMediumCheckpointStageOperands", Address(run), Address(continuation),
+                                    "20", context.ToString(), Address(invalidOperands), count.ToString());
+                            Assert.Equal(0L, StageOperands(1, restoredOperands.Length / 8));
+                            Marshal.Copy(restoredOperands, 0, invalidOperands, restoredOperands.Length);
+                            Marshal.WriteInt64(invalidOperands, 130 * 8, long.MaxValue); // wrong scope owner
+                            Assert.Equal(0L, StageOperands(1, restoredOperands.Length / 8));
+                            Assert.Equal(0L, StageOperands(3, restoredOperands.Length / 8));
+                            Assert.Equal(0L, StageOperands(1, restoredOperands.Length / 8 - 1));
+                            Marshal.Copy(operands, restoredOperands, 0, restoredOperands.Length);
+                            Assert.True(capturedOperands.ReadOnlySpan.SequenceEqual(restoredOperands));
                             Assert.Throws<InvalidOperationException>(() => freshStaging.Advance());
                             Assert.Throws<InvalidOperationException>(() => freshStaging.StageCheckpointScheduler(checkpoint, stagedCheckpointPin));
                             // Re-capture the rebuilt exact pool directly;
