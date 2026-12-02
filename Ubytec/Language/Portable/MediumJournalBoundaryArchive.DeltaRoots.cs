@@ -82,6 +82,14 @@ internal sealed partial class MediumJournalBoundaryArchive
                 ? EncodeAffineTable(anchor, geometry)
                 : FitAffineStrips(roots) is { } strips ? EncodeStripTable(anchor, strips)
                 : FitPiecewiseTable(anchor, roots);
+            // Exact whole-table fits already have no exception overhead.
+            // Compare residuals against piecewise only if those fits fail.
+            if (encoded is null || encoded.AsSpan(0, 4).SequenceEqual("VBP9"u8))
+            {
+                var residual = FitResidualTable(anchor, roots);
+                if (residual is not null && (encoded is null || residual.Length < encoded.Length))
+                    encoded = residual;
+            }
             // Conservative table lower bound; geometric encodings need
             // no extra pages. No speculative physical writes.
             long lower = Math.Min(HeaderBytes + (long)roots.Length * PinBytes,
