@@ -5445,6 +5445,55 @@ public sealed class PortableSelfHostedTemporalTests
                                 Assert.True(bytes.SequenceEqual(sectionBytes[restoredSection++]));
                             });
                             Assert.Equal(layout.Count, restoredSection);
+                            // The durable catalog owns deterministic paths and
+                            // keys. Reopen without retaining the original
+                            // checkpoint/evidence objects or per-object keys.
+                            string catalogPath = Path.Combine(journalPath, "checkpoint-catalog");
+                            byte[] catalogKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+                            Guid catalogCheckpointId = Guid.NewGuid(), catalogEvidenceId = Guid.NewGuid();
+                            using var catalogRetirement = new MediumJournalRetirementLog(
+                                Path.Combine(journalPath, "catalog-retirement"), blocks, Guid.NewGuid(),
+                                secondHeads.JournalId, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), barrier);
+                            var catalogGenesis = catalogRetirement.Create();
+                            JournalHeadCheckpoint catalogIntent;
+                            using (var catalog = new MediumCheckpointCatalog(catalogPath, blocks, secondHeads.JournalId,
+                                catalogKey, barrier))
+                            using (var catalogEvidence = catalog.OpenEvidence(catalogEvidenceId, interrupted,
+                                recoveryVectors.Checkpoint, layout.Contexts, layout, ConfidentialPlaintextMemory.Guarded))
+                            {
+                                var catalogEvidencePin = rootRecovery.BuildCheckpointCausalEvidence(secondHeads,
+                                    interrupted, ConfidentialPlaintextMemory.Guarded, recoveryVectors, catalogEvidence);
+                                using var catalogCheckpoint = catalog.OpenCheckpoint(catalogCheckpointId,
+                                    interrupted, recoveryVectors.Checkpoint, catalogEvidence, catalogEvidencePin, layout,
+                                    ConfidentialPlaintextMemory.Guarded);
+                                var catalogManifest = catalogCheckpoint.Build(secondHeads, rootRecovery, recoveryVectors);
+                                catalog.Register(catalogCheckpoint, catalogManifest, layout, ConfidentialPlaintextMemory.Guarded);
+                                catalog.Register(catalogCheckpoint, catalogManifest, layout, ConfidentialPlaintextMemory.Guarded);
+                                catalogIntent = catalogRetirement.Publish(catalogGenesis, secondHeads, interrupted,
+                                    catalogCheckpoint, catalogManifest, MediumJournalRetention.RecoveryOnly);
+                            }
+                            using (var catalog = new MediumCheckpointCatalog(catalogPath, blocks, secondHeads.JournalId,
+                                catalogKey, barrier))
+                            {
+                                var record = catalogRetirement.Read(catalogIntent)!;
+                                Assert.Equal(catalogCheckpointId, record.CheckpointId);
+                                var descriptor = catalog.Read(catalogCheckpointId);
+                                Assert.Equal(catalogEvidenceId, descriptor.EvidenceId);
+                                Assert.Equal(interrupted.Digest, descriptor.Source.Digest);
+                                Assert.Equal(layout.Contexts, descriptor.LaneCapacity);
+                                Assert.Throws<InvalidDataException>(() => catalog.Resolve(record with
+                                    { Manifest = record.Manifest with { LastOrdinal = 1 } }, layout,
+                                    ConfidentialPlaintextMemory.Guarded));
+                                using var lease = catalog.Resolve(record, layout, ConfidentialPlaintextMemory.Guarded);
+                                var catalogPlan = MediumJournalRestartPlan.Select(secondHeads, empty, catalogRetirement,
+                                    catalogGenesis, _ => lease.Checkpoint);
+                                Assert.Equal(interrupted.LastOrdinal, catalogPlan.ReplayFrom);
+                                Assert.Equal(catalogCheckpointId, catalogPlan.CheckpointId);
+                            }
+                            using (var wrongCatalog = new MediumCheckpointCatalog(catalogPath, blocks, secondHeads.JournalId,
+                                System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), barrier))
+                                Assert.Throws<System.Security.Cryptography.CryptographicException>(() =>
+                                    wrongCatalog.Read(catalogCheckpointId));
                             int retirementCandidates = 0;
                             void Candidate(JournalRangeReference range, JournalStorageReference payload)
                             {
