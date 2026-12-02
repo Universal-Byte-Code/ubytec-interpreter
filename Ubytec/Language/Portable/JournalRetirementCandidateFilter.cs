@@ -26,13 +26,18 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
         internal readonly byte[] Bytes = bytes;
         internal bool Dirty;
     }
-    private bool sealedFilter, disposed;
+    private bool sealedFilter, disposed, buildFailed;
     internal ulong BitCount { get; }
     internal int HashCount { get; }
     internal bool IsMapped => view is not null;
     internal ulong PageReads { get; private set; }
     internal ulong PageWrites { get; private set; }
     internal bool IsBlocked => BitCount > PageBytes * 8UL;
+    internal ulong PageCount => IsBlocked ? BitCount / (PageBytes * 8UL) : 1;
+    internal bool NeedsPartitionedBuild => IsFileBacked && PageCount > buildPages;
+    private readonly ulong buildPages;
+    internal ulong PartitionPasses { get; private set; }
+    internal ulong PartitionRecords { get; private set; }
     internal bool IsFileBacked => file is not null;
     // Mean-load approximation. Block occupancy variation and repeated
     // probes can shift the measured rate; the exact index remains authoritative.
@@ -48,6 +53,7 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
             options.MemoryBudgetBytes < PageBytes ||
             options.Access is not (JournalStorageAccess.Buffered or JournalStorageAccess.Mapped))
             throw new ArgumentOutOfRangeException(nameof(options));
+        buildPages = (ulong)(options.MemoryBudgetBytes / PageBytes);
         double ln2 = Math.Log(2);
         double requestedBits = Math.Ceiling(Math.Max(1L, expectedCount) *
             -Math.Log(options.FalsePositiveRate) / (ln2 * ln2));
@@ -169,19 +175,27 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
         }
     }
 
-    private bool Probe(JournalStorageReference reference, bool set)
+    private (ulong Page, ulong Seed) Locate(JournalStorageReference reference)
     {
         ArgumentNullException.ThrowIfNull(reference);
-        if (BitCount == 0) return true;
         ulong lane = ulong.Parse(reference.Digest.AsSpan(0, 16), NumberStyles.AllowHexSpecifier,
             CultureInfo.InvariantCulture);
         ulong seed = ulong.Parse(reference.Digest.AsSpan(16, 16), NumberStyles.AllowHexSpecifier,
             CultureInfo.InvariantCulture);
-        // Select a single page using an independent digest lane; derive
-        // all bit positions within that page. A lookup or insertion
-        // requires at most one buffered page load, regardless of k.
+        return (lane % PageCount, seed);
+    }
+
+    private bool Probe(JournalStorageReference reference, bool set)
+    {
+        if (BitCount == 0) return true;
+        var (page, seed) = Locate(reference);
+        return ProbeSeed(page, seed, set);
+    }
+
+    private bool ProbeSeed(ulong number, ulong seed, bool set)
+    {
         ulong pageBits = IsBlocked ? PageBytes * 8UL : BitCount;
-        ulong start = IsBlocked ? lane % (BitCount / pageBits) * pageBits : 0;
+        ulong start = number * pageBits;
         Page? page = pages is null ? null : GetPage((long)(start >> 3));
         for (int i = 0; i < HashCount; ++i)
         {
@@ -205,6 +219,101 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
         return true;
     }
 
+    // Bulk construction for a file-backed image larger than the cache.
+    // Partition recursively by contiguous page intervals. Each terminal
+    // interval fits the configured page cache and has no direct-map
+    // collisions, so each touched page needs at most one cache load.
+    // Scratch entries contain only the selected page and probe seed.
+    // Fanout, open streams and their buffers are bounded independently
+    // of candidate count. No guest quota is imposed.
+    internal void AddAll(IEnumerable<JournalStorageReference> references, string scratchDirectory)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (sealedFilter || buildFailed) throw new InvalidOperationException("Candidate filter cannot be built.");
+        ArgumentNullException.ThrowIfNull(references);
+        if (!NeedsPartitionedBuild)
+        {
+            foreach (var reference in references) Add(reference);
+            return;
+        }
+        string work = Path.Combine(scratchDirectory, "bloom-partitions-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(work);
+        try { Partition(references.Select(Locate), 0, PageCount, work); }
+        catch { buildFailed = true; throw; }
+        finally { Directory.Delete(work, recursive: true); }
+    }
+
+    private void Partition(IEnumerable<(ulong Page, ulong Seed)> entries,
+        ulong first, ulong count, string work)
+    {
+        if (count <= buildPages)
+        {
+            foreach (var (page, seed) in entries)
+            {
+                if (page < first || page - first >= count)
+                    throw new InvalidDataException("Bloom partition page outside its range.");
+                _ = ProbeSeed(page, seed, true);
+            }
+            return;
+        }
+
+        const int Fanout = 16;
+        ulong span = 1 + (count - 1) / Fanout;
+        int buckets = (int)(1 + (count - 1) / span);
+        var streams = new FileStream?[buckets];
+        var names = new string?[buckets];
+        PartitionPasses = checked(PartitionPasses + 1);
+        try
+        {
+            Span<byte> record = stackalloc byte[16];
+            foreach (var (page, seed) in entries)
+            {
+                if (page < first || page - first >= count)
+                    throw new InvalidDataException("Bloom partition page outside its range.");
+                int bucket = (int)((page - first) / span);
+                if (streams[bucket] is null)
+                {
+                    string name = Path.Combine(work, Guid.NewGuid().ToString("N") + ".part");
+                    names[bucket] = name;
+                    streams[bucket] = new FileStream(name, FileMode.CreateNew,
+                        FileAccess.Write, FileShare.None, 4096, FileOptions.SequentialScan);
+                }
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(record, page);
+                System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(record[8..], seed);
+                streams[bucket]!.Write(record);
+                PartitionRecords = checked(PartitionRecords + 1);
+            }
+        }
+        finally
+        {
+            foreach (var stream in streams) stream?.Dispose();
+        }
+        // Close all writers before opening descendants. Parent partitions
+        // are deleted as soon as their input is consumed.
+        for (int bucket = 0; bucket < buckets; ++bucket)
+        {
+            if (names[bucket] is not { } name) continue;
+            ulong offset = (ulong)bucket * span;
+            Partition(ReadPartition(name), first + offset, Math.Min(span, count - offset), work);
+            File.Delete(name);
+        }
+    }
+
+    private static IEnumerable<(ulong Page, ulong Seed)> ReadPartition(string path)
+    {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read,
+            FileShare.Read, 4096, FileOptions.SequentialScan);
+        if (stream.Length % 16 != 0)
+            throw new InvalidDataException("Invalid Bloom partition extent.");
+        byte[] record = new byte[16];
+        while (stream.Position < stream.Length)
+        {
+            stream.ReadExactly(record);
+            yield return (System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(record),
+                System.Buffers.Binary.BinaryPrimitives.ReadUInt64LittleEndian(record.AsSpan(8)));
+        }
+    }
+
     internal void Add(JournalStorageReference reference)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -215,6 +324,7 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
     internal void Seal()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
+        if (buildFailed) throw new InvalidOperationException("Candidate filter build failed.");
         if (pages is not null)
             foreach (var page in pages)
                 if (page is not null) WritePage(page);

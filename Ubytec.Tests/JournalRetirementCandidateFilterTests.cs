@@ -79,6 +79,62 @@ public sealed class JournalRetirementCandidateFilterTests
         finally { Directory.Delete(path, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PartitionedBuildMatchesDirectInsertionAndBoundsBufferedLoads(bool mapped)
+    {
+        const int count = 40_000;
+        string path = Path.Combine(Path.GetTempPath(), "ubytec-filter-partition-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        try
+        {
+            var options = new JournalRetirementFilterOptions(0.001, 4096,
+                mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered);
+            using var partitioned = new JournalRetirementCandidateFilter(count, path, options);
+            using var direct = new JournalRetirementCandidateFilter(count, path, options);
+            Assert.True(partitioned.NeedsPartitionedBuild);
+            JournalStorageReference At(int i) =>
+                JournalStorageBlock.FromPublic(BitConverter.GetBytes(i)).Reference;
+            partitioned.AddAll(Enumerable.Range(0, count).Select(At), path);
+            Assert.True(partitioned.PartitionPasses > 0);
+            Assert.True(partitioned.PartitionRecords >= (ulong)count);
+            Assert.InRange(partitioned.PageReads, 0UL, partitioned.PageCount);
+            partitioned.Seal();
+            for (int i = 0; i < count; ++i) direct.Add(At(i));
+            direct.Seal();
+            for (int i = 0; i < count * 2; ++i)
+            {
+                bool actual = partitioned.MayContain(At(i));
+                Assert.Equal(direct.MayContain(At(i)), actual);
+                if (i < count) Assert.True(actual);
+            }
+            Assert.Empty(Directory.EnumerateDirectories(path, "bloom-partitions-*"));
+        }
+        finally { Directory.Delete(path, recursive: true); }
+    }
+
+    [Fact]
+    public void FailedPartitionCannotBeSealed()
+    {
+        string path = Path.Combine(Path.GetTempPath(), "ubytec-filter-failed-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        try
+        {
+            using var filter = new JournalRetirementCandidateFilter(40_000, path,
+                new(0.001, 4096, JournalStorageAccess.Buffered));
+            IEnumerable<JournalStorageReference> Interrupted()
+            {
+                yield return JournalStorageBlock.FromPublic("first"u8).Reference;
+                throw new IOException("Synthetic interrupted stage.");
+            }
+            Assert.Throws<IOException>(() => filter.AddAll(Interrupted(), path));
+            Assert.Throws<InvalidOperationException>(() => filter.Seal());
+            Assert.Empty(Directory.EnumerateDirectories(path, "bloom-partitions-*"));
+        }
+        finally { Directory.Delete(path, recursive: true); }
+    }
+
     [Fact]
     public void EmptyAndSmallFiltersRemainConservative()
     {

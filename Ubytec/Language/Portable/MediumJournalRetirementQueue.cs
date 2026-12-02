@@ -120,13 +120,17 @@ internal sealed class MediumJournalRetirementQueue
         var filter = new JournalRetirementCandidateFilter(staged.Length / ReferenceBytes, scratchDirectory, options);
         try
         {
-            staged.Position = 0;
-            while (staged.Position < staged.Length)
-                filter.Add(ReadReference(staged));
+            filter.AddAll(ReadStage(), scratchDirectory);
             filter.Seal();
             return filter;
         }
         catch { filter.Dispose(); throw; }
+
+        IEnumerable<JournalStorageReference> ReadStage()
+        {
+            staged.Position = 0;
+            while (staged.Position < staged.Length) yield return ReadReference(staged);
+        }
     }
 
     // The stage contains only authenticated old pending entries and newly
