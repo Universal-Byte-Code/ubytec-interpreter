@@ -6380,8 +6380,30 @@ public sealed class PortableSelfHostedTemporalTests
                             var protectedIntent = protectedRetirement.Publish(protectedRetirementGenesis,
                                 protectedHeads, protectedPrefix, protectedCheckpoint, protectedPin,
                                 MediumJournalRetention.RecoveryOnly);
+                            // Catalog-backed confidential maintenance must
+                            // preserve authority and guarded custody at reopen.
+                            using var protectedCatalog = new MediumCheckpointCatalog(
+                                Path.Combine(journalPath, "protected-catalog"), blocks, protectedHeads.JournalId,
+                                System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), protectedBarrier);
+                            using var protectedMaintenanceLog = new MediumJournalRetirementLog(
+                                Path.Combine(journalPath, "protected-maintenance-log"), blocks, Guid.NewGuid(),
+                                protectedHeads.JournalId, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32),
+                                protectedBarrier);
+                            var protectedMaintenanceGenesis = protectedMaintenanceLog.Create();
+                            var protectedMaintenance = MediumJournalCheckpointMaintenance.Capture(protectedSession,
+                                protectedHeads, protectedPrefix, protectedVectors, protectedCatalog,
+                                protectedMaintenanceLog, protectedMaintenanceGenesis, MediumJournalRetention.RecoveryOnly,
+                                protectedMemory, protectedAccess, protectedSender, (_, _) => allowState);
+                            var protectedMaintenanceRecord = protectedMaintenanceLog.Read(protectedMaintenance.RetirementHead)!;
+                            using var protectedMaintenanceLease = protectedCatalog.Resolve(protectedMaintenanceRecord,
+                                protectedLayout, protectedMemory, protectedAccess, (_, _) => allowState);
+                            Assert.Equal(protectedPrefix.LastOrdinal, protectedMaintenanceLease.Checkpoint.SourceOrdinal);
+                            Assert.Throws<InvalidDataException>(() => protectedCatalog.Resolve(protectedMaintenanceRecord,
+                                protectedLayout, protectedMemory));
                             // A state grant and a per-event grant are independent.
                             allowState = false;
+                            Assert.Throws<UnauthorizedAccessException>(() => protectedCatalog.Resolve(protectedMaintenanceRecord,
+                                protectedLayout, protectedMemory, protectedAccess, (_, _) => allowState));
                             Assert.Throws<UnauthorizedAccessException>(() => MediumJournalRestartPlan.Select(
                                 protectedHeads, protectedGenesis, protectedRetirement, protectedRetirementGenesis,
                                 _ => protectedCheckpoint, protectedAccess));
