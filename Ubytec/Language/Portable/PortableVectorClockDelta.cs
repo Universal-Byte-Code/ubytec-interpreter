@@ -69,8 +69,7 @@ internal sealed partial class PortableVectorClock
             {
                 // ZigZag of the exact signed difference of two uint64
                 // values can require 65 bits, not just 64.
-                encoded = after > before ? (UInt128)(after - before) * 2
-                    : (UInt128)(before - after) * 2 - 1;
+                encoded = EncodeSignedDifference(before, after);
             }
             changes.Add((dimension, encoded));
         }
@@ -131,17 +130,27 @@ internal sealed partial class PortableVectorClock
             ulong before = 0;
             if (baselineIndex < baseline.lanes.Length && baseline.lanes[baselineIndex].Dimension == dimension)
                 before = baseline.lanes[baselineIndex++].Counter;
-            UInt128 magnitude = admittedMode == CausalDeltaMode.Monotonic ? encoded :
-                (encoded + (encoded & 1)) / 2;
-            bool negative = admittedMode == CausalDeltaMode.Signed && (encoded & 1) != 0;
-            if (negative ? magnitude > before : magnitude > ulong.MaxValue - before)
-                throw new InvalidDataException("Causal delta exceeds independent lane range.");
-            ulong after = negative ? before - (ulong)magnitude : before + (ulong)magnitude;
+            ulong after = ApplyDifference(before, encoded, admittedMode);
             if (after != 0) result.Add(new(dimension, after));
         }
         while (baselineIndex < baseline.lanes.Length) result.Add(baseline.lanes[baselineIndex++]);
         if (offset != bytes.Length) throw new InvalidDataException("Trailing causal delta bytes.");
         return new(baseline.Session, result.ToArray());
+    }
+
+    internal static UInt128 EncodeSignedDifference(ulong before, ulong after) =>
+        after >= before ? (UInt128)(after - before) * 2 : (UInt128)(before - after) * 2 - 1;
+
+    internal static ulong ApplyDifference(ulong before, UInt128 encoded, CausalDeltaMode mode)
+    {
+        if (mode is not (CausalDeltaMode.Monotonic or CausalDeltaMode.Signed) ||
+            encoded > (mode == CausalDeltaMode.Signed ? MaxZigZag : ulong.MaxValue))
+            throw new InvalidDataException("Invalid causal delta value.");
+        UInt128 magnitude = mode == CausalDeltaMode.Monotonic ? encoded : (encoded + (encoded & 1)) / 2;
+        bool negative = mode == CausalDeltaMode.Signed && (encoded & 1) != 0;
+        if (negative ? magnitude > before : magnitude > ulong.MaxValue - before)
+            throw new InvalidDataException("Causal delta exceeds independent lane range.");
+        return negative ? before - (ulong)magnitude : before + (ulong)magnitude;
     }
 
     private static void WriteDeltaVar(IBufferWriter<byte> writer, UInt128 value)

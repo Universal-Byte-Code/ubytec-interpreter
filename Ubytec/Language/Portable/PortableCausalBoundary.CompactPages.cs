@@ -16,6 +16,15 @@ internal sealed partial class PortableCausalBoundary
 
     private static byte[] EncodeCompactPage(ReadOnlySpan<byte> fixedPage)
     {
+        byte[] inline = EncodeCompactPage(fixedPage, null);
+        byte[]? plane = EncodeCounterPlane(fixedPage);
+        if (plane is null) return inline;
+        byte[] packed = EncodeCompactPage(fixedPage, plane);
+        return packed.Length < inline.Length ? packed : inline;
+    }
+
+    private static byte[] EncodeCompactPage(ReadOnlySpan<byte> fixedPage, byte[]? plane)
+    {
         int count = BinaryPrimitives.ReadInt32LittleEndian(fixedPage[20..]);
         var references = new List<(int Length, string Digest)>();
         var indices = new Dictionary<(int Length, string Digest), int>();
@@ -29,23 +38,31 @@ internal sealed partial class PortableCausalBoundary
             PortableVectorClock.WriteVar(records, (ulong)((height << 2) | kind));
             ulong origin = BinaryPrimitives.ReadUInt64LittleEndian(record[4..]);
             if (kind != 0 && height != 64) PortableVectorClock.WriteVar(records, origin >> height);
-            if (kind == 1) PortableVectorClock.WriteVar(records, BinaryPrimitives.ReadUInt64LittleEndian(record[12..]));
+            if (kind == 1 && plane is null)
+                PortableVectorClock.WriteVar(records, BinaryPrimitives.ReadUInt64LittleEndian(record[12..]));
             if (kind == 2)
             {
                 WriteCompactLocation(records, record.Slice(20, 40), references, indices);
                 WriteCompactLocation(records, record.Slice(60, 40), references, indices);
             }
         }
-        int start = CompactHeader + count * 2 + references.Count * DictionaryRecord;
+        int header = CompactHeader + (plane is null ? 0 : 2 + plane.Length);
+        int start = header + count * 2 + references.Count * DictionaryRecord;
         var bytes = new byte[checked(start + records.WrittenCount)];
-        "UCP1"u8.CopyTo(bytes);
+        if (plane is null) "UCP1"u8.CopyTo(bytes);
+        else
+        {
+            "UCP2"u8.CopyTo(bytes);
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(CompactHeader), checked((ushort)plane.Length));
+            plane.CopyTo(bytes.AsSpan(CompactHeader + 2));
+        }
         fixedPage.Slice(4, 20).CopyTo(bytes.AsSpan(4));
         bytes[PageHeader] = checked((byte)references.Count);
         for (int i = 0; i < count; ++i)
-            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(CompactHeader + i * 2), checked((ushort)(start + offsets[i])));
+            BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(header + i * 2), checked((ushort)(start + offsets[i])));
         for (int i = 0; i < references.Count; ++i)
         {
-            var entry = bytes.AsSpan(CompactHeader + count * 2 + i * DictionaryRecord, DictionaryRecord);
+            var entry = bytes.AsSpan(header + count * 2 + i * DictionaryRecord, DictionaryRecord);
             BinaryPrimitives.WriteUInt16LittleEndian(entry, checked((ushort)references[i].Length));
             Convert.FromHexString(references[i].Digest).CopyTo(entry[2..]);
         }
@@ -74,15 +91,31 @@ internal sealed partial class PortableCausalBoundary
         PortableVectorClock.WriteVar(writer, ((ulong)index << 6) | (uint)slot);
     }
 
+    private static bool HasCounterPlane(ReadOnlySpan<byte> bytes) => bytes[..4].SequenceEqual("UCP2"u8);
+
+    private static ReadOnlySpan<byte> CounterPlane(ReadOnlySpan<byte> bytes)
+    {
+        if (bytes.Length < CompactHeader + 2)
+            throw new InvalidDataException("Truncated causal counter plane.");
+        int length = BinaryPrimitives.ReadUInt16LittleEndian(bytes[CompactHeader..]);
+        if (length > bytes.Length - CompactHeader - 2)
+            throw new InvalidDataException("Invalid causal counter plane extent.");
+        return bytes.Slice(CompactHeader + 2, length);
+    }
+
+    private static int CompactOffsetsStart(ReadOnlySpan<byte> bytes) =>
+        HasCounterPlane(bytes) ? CompactHeader + 2 + CounterPlane(bytes).Length : CompactHeader;
+
     private static int CompactOffset(ReadOnlySpan<byte> bytes, int slot) =>
-        BinaryPrimitives.ReadUInt16LittleEndian(bytes[(CompactHeader + slot * 2)..]);
+        BinaryPrimitives.ReadUInt16LittleEndian(bytes[(CompactOffsetsStart(bytes) + slot * 2)..]);
 
     private static void ValidateCompactPage(ReadOnlySpan<byte> bytes, int count)
     {
         int dictionary = bytes[PageHeader];
         if (dictionary > count * 2)
             throw new InvalidDataException("Invalid compact page dictionary.");
-        int start = CompactHeader + count * 2 + dictionary * DictionaryRecord;
+        if (HasCounterPlane(bytes)) ValidateCounterPlane(CounterPlane(bytes), count);
+        int start = CompactOffsetsStart(bytes) + count * 2 + dictionary * DictionaryRecord;
         if (start >= bytes.Length || CompactOffset(bytes, 0) != start)
             throw new InvalidDataException("Invalid compact page extent.");
         int previous = start - 1;
@@ -108,7 +141,7 @@ internal sealed partial class PortableCausalBoundary
             if (slot >= owner.Slot) throw new InvalidDataException("Invalid compact local reference.");
             return new(owner.Page, slot);
         }
-        var entry = page.Slice(CompactHeader + count * 2 + ((int)index - 1) * DictionaryRecord, DictionaryRecord);
+        var entry = page.Slice(CompactOffsetsStart(page) + count * 2 + ((int)index - 1) * DictionaryRecord, DictionaryRecord);
         int length = BinaryPrimitives.ReadUInt16LittleEndian(entry);
         if (!ValidPageExtent(length)) throw new InvalidDataException("Invalid compact external extent.");
         return new(new JournalStorageReference(JournalStorageKind.Public, length, Convert.ToHexString(entry[2..])), slot);
@@ -135,9 +168,17 @@ internal sealed partial class PortableCausalBoundary
             origin = unit << height;
         }
         PublicPagePin? left = null, right = null;
+        if (HasCounterPlane(bytes))
+        {
+            var plane = CounterPlane(bytes);
+            ulong mask = BinaryPrimitives.ReadUInt64LittleEndian(plane);
+            if (((mask >> pin.Slot) & 1) != (kind == 1 ? 1UL : 0UL))
+                throw new InvalidDataException("Causal counter presence mismatch.");
+            if (kind == 1) counter = ReadPlaneCounter(plane, pin.Slot);
+        }
         if (kind == 1)
         {
-            counter = PortableVectorClock.ReadVar(record, ref offset);
+            if (!HasCounterPlane(bytes)) counter = PortableVectorClock.ReadVar(record, ref offset);
             if (counter == 0) throw new InvalidDataException("Zero compact causal counter.");
         }
         else if (kind == 2)

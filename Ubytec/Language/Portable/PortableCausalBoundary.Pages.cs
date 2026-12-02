@@ -230,7 +230,7 @@ internal sealed partial class PortableCausalBoundary
         int count = BinaryPrimitives.ReadInt32LittleEndian(bytes[20..]);
         if (count < 1 || count > RegionsPerPage || pin.Slot >= count)
             throw new InvalidDataException("Invalid causal page slot.");
-        if (bytes[..4].SequenceEqual("UCP1"u8)) ValidateCompactPage(bytes, count);
+        if (bytes[..4].SequenceEqual("UCP1"u8) || HasCounterPlane(bytes)) ValidateCompactPage(bytes, count);
         else if (!bytes[..4].SequenceEqual("UCP0"u8) || count != PageCount(bytes.Length))
             throw new InvalidDataException("Invalid causal page header.");
     }
@@ -240,7 +240,7 @@ internal sealed partial class PortableCausalBoundary
         int count = BinaryPrimitives.ReadInt32LittleEndian(bytes[20..]);
         if (pin.Slot < 0 || pin.Slot >= count)
             throw new InvalidDataException("Invalid causal page slot.");
-        if (bytes[..4].SequenceEqual("UCP1"u8)) return DecodeCompactRegion(bytes, pin, count);
+        if (bytes[..4].SequenceEqual("UCP1"u8) || HasCounterPlane(bytes)) return DecodeCompactRegion(bytes, pin, count);
         var record = bytes.Slice(PageHeader + pin.Slot * PageRecord, PageRecord);
         byte kind = record[0];
         int height = record[1];
