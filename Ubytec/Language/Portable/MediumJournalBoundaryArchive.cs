@@ -166,32 +166,40 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                 return dimension is ulong lane ? new RootRead(null, model.Counter(index, lane))
                     : new RootRead(model.Recipe(index));
             }
-            // Piecewise and residual readers already validate their
-            // directory and selected payload. Avoid decoding them twice.
-            if (bytes[..4].SequenceEqual("VBPA"u8))
-                return new RootRead(ReadResidualRoot(bytes, count, index));
-            if (bytes[..4].SequenceEqual("VBP9"u8))
-                return new RootRead(ReadPiecewiseRoot(bytes, count, index));
-
-            _ = DecodeAnchor(bytes, range);
-            if (bytes[..4].SequenceEqual("VBP6"u8))
-                return new RootRead(ReadHierarchyRoot(bytes, count, index));
-            if (bytes[..4].SequenceEqual("VBP5"u8))
-                return new RootRead(ReadClusterRoot(bytes, count, index));
-            if (bytes[..4].SequenceEqual("VBP4"u8))
-                return new RootRead(ReadMetaRoot(bytes, count, index));
-            if (bytes[..4].SequenceEqual("VBP2"u8) || bytes[..4].SequenceEqual("VBP3"u8))
-                return new RootRead(ReadDeltaRoot(bytes, count, index));
-            if (bytes[..4].SequenceEqual("VBP1"u8))
-                return new RootRead(new RootRecipe(ReadPackedRoot(bytes, index), null));
-            var record = bytes.Slice(checked(HeaderBytes + (int)index * PinBytes), PinBytes);
-            int length = BinaryPrimitives.ReadInt32LittleEndian(record);
-            int slot = BinaryPrimitives.ReadInt32LittleEndian(record[4..]);
-            return new RootRead(new RootRecipe(new PortableCausalBoundary.PublicPagePin(new JournalStorageReference(
-                JournalStorageKind.Public, length, Convert.ToHexString(record[8..])), slot), null));
+            return new RootRead(DecodePageOrPieceRecipe(bytes, range, count, index));
         });
         if (prepared is not null) System.Threading.Volatile.Write(ref cachedGeometry, prepared);
         return result;
+    }
+
+    private static RootRecipe DecodePageOrPieceRecipe(ReadOnlySpan<byte> bytes,
+        JournalRangeReference range, ulong count, ulong index)
+    {
+        if (bytes.Length < HeaderBytes || index >= count)
+            throw new InvalidDataException("Invalid boundary root table.");
+        // Piecewise and residual readers already validate their
+        // directory and selected payload. Avoid decoding them twice.
+        if (bytes[..4].SequenceEqual("VBPA"u8))
+            return ReadResidualRoot(bytes, count, index);
+        if (bytes[..4].SequenceEqual("VBP9"u8))
+            return ReadPiecewiseRoot(bytes, count, index);
+
+        _ = DecodeAnchor(bytes, range);
+        if (bytes[..4].SequenceEqual("VBP6"u8))
+            return ReadHierarchyRoot(bytes, count, index);
+        if (bytes[..4].SequenceEqual("VBP5"u8))
+            return ReadClusterRoot(bytes, count, index);
+        if (bytes[..4].SequenceEqual("VBP4"u8))
+            return ReadMetaRoot(bytes, count, index);
+        if (bytes[..4].SequenceEqual("VBP2"u8) || bytes[..4].SequenceEqual("VBP3"u8))
+            return ReadDeltaRoot(bytes, count, index);
+        if (bytes[..4].SequenceEqual("VBP1"u8))
+            return new RootRecipe(ReadPackedRoot(bytes, index), null);
+        var record = bytes.Slice(checked(HeaderBytes + (int)index * PinBytes), PinBytes);
+        int length = BinaryPrimitives.ReadInt32LittleEndian(record);
+        int slot = BinaryPrimitives.ReadInt32LittleEndian(record[4..]);
+        return new RootRead(new RootRecipe(new PortableCausalBoundary.PublicPagePin(new JournalStorageReference(
+            JournalStorageKind.Public, length, Convert.ToHexString(record[8..])), slot), null));
     }
 
     internal PortableCausalBoundary Read(ulong ordinal)
@@ -210,7 +218,11 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal)
             throw new ArgumentOutOfRangeException(nameof(ordinal));
         var read = ReadRootOrCounter(ordinal, dimension);
-        if (read.Recipe is not { } recipe) return read.Counter;
+        return read.Recipe is { } recipe ? EvaluateRecipeCounter(recipe, dimension) : read.Counter;
+    }
+
+    private ulong EvaluateRecipeCounter(RootRecipe recipe, ulong dimension)
+    {
         if (recipe.Lattice is { } lattice) return lattice.Counter(dimension);
         if (recipe.Strips is { } strips) return recipe.Counter(StripCounter(strips, dimension), dimension);
         if (recipe.Geometry is { } geometry) return GeometricCounter(geometry, dimension);

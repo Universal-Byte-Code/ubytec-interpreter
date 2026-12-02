@@ -68,12 +68,18 @@ public sealed class PortableCausalBoundaryReadModelTests
             Assert.Equal(17UL, archive.ReadCounter(17, 1));
             Assert.Equal(19UL, archive.ReadCounter(19, 1));
             Assert.Equal(19UL, archive.Read(19).Counter(1));
+            Assert.Equal(new ulong[] { 19, 17, 0, 19 }, archive.ReadCounters([
+                new(19, 1), new(17, 1), new(19, 2), new(19, 1)
+            ]));
+            Assert.Empty(archive.ReadCounters([]));
+            Assert.Throws<ArgumentOutOfRangeException>(() => archive.ReadCounters([new(65, 1)]));
             string table = Directory.GetFiles(Path.Combine(path, "blocks"), "*.block")
                 .Single(file => File.ReadAllBytes(file).AsSpan().StartsWith("VBP7"u8));
             byte[] bytes = File.ReadAllBytes(table);
             bytes[^1] ^= 1;
             File.WriteAllBytes(table, bytes);
             Assert.Throws<CryptographicException>(() => archive.ReadCounter(19, 1));
+            Assert.Throws<CryptographicException>(() => archive.ReadCounters([new(19, 1), new(17, 1)]));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

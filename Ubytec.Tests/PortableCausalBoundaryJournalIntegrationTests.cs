@@ -87,6 +87,13 @@ public sealed class PortableCausalBoundaryJournalIntegrationTests
                     Assert.Equal(oracle.Counter(64), paged.ReadCounter(ordinal, 64));
                     Assert.Equal(0UL, paged.ReadCounter(ordinal, ulong.MaxValue));
                 }
+                var queries = Enumerable.Range(1, (int)count).Reverse()
+                    .SelectMany(ordinal => new ulong[] { 1, 64, ulong.MaxValue }
+                        .Select(dimension => new MediumJournalBoundaryArchive.CounterQuery((ulong)ordinal, dimension)))
+                    .Concat(Enumerable.Repeat(new MediumJournalBoundaryArchive.CounterQuery(17, 1), 130))
+                    .ToArray();
+                var values = paged.ReadCounters(queries);
+                Assert.Equal(queries.Select(q => expected[(int)q.Ordinal - 1].Counter(q.Dimension)), values);
             }
         }
         finally { Directory.Delete(directory, recursive: true); }

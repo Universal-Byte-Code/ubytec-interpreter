@@ -153,6 +153,11 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                     });
                     if (meta && hierarchical && geometry && !segmented)
                     {
+                        var batchQueries = queries.Select(ordinal =>
+                            new MediumJournalBoundaryArchive.CounterQuery(ordinal, 1)).ToArray();
+                        Measure(backend, "point_queries_grouped", null, () =>
+                            Assert.Equal(values, recovered!.ReadCounters(batchQueries)));
+
                         recovered!.Dispose();
                         recovered = MediumJournalBoundaryArchive.Open(pagedPath, access,
                             source, sourcePin, pagedId, genesis.Digest, new byte[32], pagedMinimum,
