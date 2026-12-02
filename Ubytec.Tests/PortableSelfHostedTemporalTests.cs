@@ -4480,6 +4480,60 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0L, Marshal.ReadInt64(frames, 3 * 8));
             Assert.Equal(0L, Step());
             Assert.Equal(123456L, Marshal.ReadInt64(output, 16));
+
+            // Run again under the real paged scheduler. Capture active
+            // and retired loans at acknowledged instruction boundaries.
+            Assert.Equal(1L, Admit());
+            Assert.Equal(1L, Prepare());
+            nint control = Alloc(20), state = Alloc(11), scalarQueue = Alloc(12),
+                effect = Alloc(24), window = Alloc(39), capture = Alloc(18), individuals = Alloc(28);
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
+            long Paged() => Invoke("TemporalTypedScheduleMediumPaged", Address(run), "32",
+                Address(state), "11", Address(scalarQueue), "12", "1", Address(effect), "24",
+                Address(window), "39", Address(control), "20");
+            long Capture(long ordinal) => Invoke("TemporalTypedMediumCheckpointLoans", Address(control),
+                "20", ordinal.ToString(), "1", Address(capture), "18");
+            Assert.Equal(5L, Paged());
+            Assert.Equal(0L, Capture(1));
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedAcknowledge", Address(control), "20", "1"));
+            for (long ordinal = 2; ordinal <= 10; ordinal++)
+            {
+                Assert.Equal(4L, Paged());
+                Assert.Equal(0L, Capture(ordinal));
+                Assert.Equal(5L, Invoke("TemporalTypedMediumPagedResolve", Address(control), "20",
+                    Address(window), "0", "0", "0", "0"));
+                Assert.Equal(1L, Invoke("TemporalTypedMediumPagedAcknowledge", Address(control), "20", ordinal.ToString()));
+                Assert.Equal(1L, Capture(ordinal));
+                if (ordinal == 5)
+                {
+                    Assert.Equal(1L, Marshal.ReadInt64(capture, 3 * 8)); // issued
+                    Assert.Equal(1L, Marshal.ReadInt64(capture, 4 * 8)); // token
+                    Assert.Equal(2L, Marshal.ReadInt64(capture, 5 * 8)); // borrower
+                    Assert.Equal(1L, Marshal.ReadInt64(capture, 6 * 8)); // caller
+                    Assert.Equal(1L, Marshal.ReadInt64(capture, 7 * 8)); // individual
+                    Assert.Equal(scalar, Marshal.ReadInt64(capture, 8 * 8));
+                    Assert.Equal(0L, Marshal.ReadInt64(capture, 10 * 8)); // owner origin
+                    Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpointIndividuals", Address(control),
+                        "20", ordinal.ToString(), "1", Address(individuals), "28"));
+                    Assert.Equal(1L, Marshal.ReadInt64(individuals, 4 * 8));
+                    Assert.Equal(42L, Marshal.ReadInt64(individuals, 9 * 8));
+                    long savedParent = Marshal.ReadInt64(ledger, 10 * 8);
+                    try
+                    {
+                        Marshal.WriteInt64(ledger, 10 * 8, 1); // cyclic parent
+                        Marshal.WriteInt64(capture, 0, 123456);
+                        Assert.Equal(0L, Capture(ordinal));
+                        Assert.Equal(123456L, Marshal.ReadInt64(capture));
+                    }
+                    finally { Marshal.WriteInt64(ledger, 10 * 8, savedParent); }
+                }
+                if (ordinal >= 8)
+                {
+                    Assert.Equal(1L, Marshal.ReadInt64(capture, 3 * 8));
+                    for (int j = 4; j < 18; j++) Assert.Equal(0L, Marshal.ReadInt64(capture, j * 8));
+                }
+            }
+            Assert.Equal(2L, Paged());
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
@@ -4940,6 +4994,13 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
                         using var capturedOtherOperands = rootRecovery.CaptureCheckpointOperands(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2);
+                        using var capturedLoans = rootRecovery.CaptureCheckpointLoans(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
+                        using var capturedOtherLoans = rootRecovery.CaptureCheckpointLoans(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2);
+                        Assert.Equal(32, MemoryMarshal.Cast<byte, ulong>(capturedLoans.ReadOnlySpan).Length);
+                        Assert.Throws<ArgumentOutOfRangeException>(() => rootRecovery.CaptureCheckpointLoans(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 3));
                         using var capturedStatic = rootRecovery.CaptureCheckpointSharedStatic(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
                         using var capturedDynamic = rootRecovery.CaptureCheckpointSharedDynamic(
@@ -5039,6 +5100,12 @@ public sealed class PortableSelfHostedTemporalTests
                         using (var replayedOtherIndividuals = restarted.CaptureCheckpointIndividuals(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2))
                             Assert.True(capturedOtherIndividuals.ReadOnlySpan.SequenceEqual(replayedOtherIndividuals.ReadOnlySpan));
+                        using (var replayedLoans = restarted.CaptureCheckpointLoans(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1))
+                            Assert.True(capturedLoans.ReadOnlySpan.SequenceEqual(replayedLoans.ReadOnlySpan));
+                        using (var replayedOtherLoans = restarted.CaptureCheckpointLoans(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2))
+                            Assert.True(capturedOtherLoans.ReadOnlySpan.SequenceEqual(replayedOtherLoans.ReadOnlySpan));
                         using (var replayedStatic = restarted.CaptureCheckpointSharedStatic(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
                             Assert.True(capturedStatic.ReadOnlySpan.SequenceEqual(replayedStatic.ReadOnlySpan));

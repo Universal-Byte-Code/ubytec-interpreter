@@ -1610,4 +1610,105 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return 1
     }
+
+    // Preserve the local loan ledger, including zero-mask forwarding
+    // loans, parent-token relationships and exhausted token counters.
+    // This captures an existing trusted run; it does not issue authority.
+    func TemporalTypedMediumCheckpointLoans(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 context,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
+            return 0
+        end
+        t_uint64 run = TemporalCellGet(@control, 5)
+        t_uint64 receipt = TemporalCellGet(@control, 14)
+        t_uint64 contexts = TemporalCellGet(@control, 15)
+        if @context == 0 || @context > @contexts || TemporalCellGet(@run, 0) != 1 || TemporalCellGet(@run, 1) != @receipt || TemporalCellGet(@run, 2) != @contexts || TemporalCellGet(@receipt, 0) != 4
+            return 0
+        end
+        t_uint64 stride = TemporalCellGet(@run, 8)
+        if @stride < 11 || @stride > 458756 || (@stride - 4) % 7 != 0 || @stride != @outputExtent || !TemporalTypedMediumCheckpointOutput(@control, @output, @outputExtent)
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@output, @outputExtent, @run, 11) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @receipt, 18)
+            return 0
+        end
+        t_uint64 k = 0
+        while @k < 4
+            t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
+            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, TemporalCellGet(@run, 3 + @k * 2), @storageStride * @contexts)
+                return 0
+            end
+            ++k
+        end
+        t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @context, 2)
+        t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1)
+        t_uint64 frames = TemporalTypedMediumContextStorage(@run, @context, 0)
+        t_uint64 pool = TemporalTypedInternedPool(@run)
+        if @ledger == 0 || @arena == 0 || @frames == 0 || @pool == 0 || !TemporalTypedLoanContext(@ledger, @context) || !TemporalTypedIndividualContext(@arena, @context)
+            return 0
+        end
+        t_uint64 capacity = TemporalCellGet(@ledger, 2)
+        t_uint64 issued = TemporalCellGet(@ledger, 3)
+        t_uint64 depth = TemporalCellGet(@frames, 3)
+        if TemporalTypedLoanCells(@capacity) != @stride || TemporalTypedIndividualCells(TemporalCellGet(@arena, 2)) == 0 || TemporalTypedIndividualCells(TemporalCellGet(@arena, 2)) != TemporalCellGet(@run, 6) || TemporalCellGet(@frames, 0) != 1 || TemporalCellGet(@frames, 1) != @context || TemporalTypedActivationCells(TemporalCellGet(@frames, 2)) == 0 || TemporalTypedActivationCells(TemporalCellGet(@frames, 2)) != TemporalCellGet(@run, 4) || @depth > TemporalCellGet(@frames, 2)
+            return 0
+        end
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 token 0 t_uint64 borrower 0
+            t_uint64 caller 0 t_uint64 identity 0 t_uint64 key 0 t_uint64 mask 0
+            t_uint64 parent 0 t_uint64 level 0 t_uint64 j 0 t_uint64 destination 0
+        }
+        // Validate row shape and immediate call ancestry before copying.
+        // Full lineage and uniqueness verification use indexed validation
+        // at restore; do not run a quadratic ledger scan per live row.
+        while @i < @capacity
+            row = TemporalTypedLoanRow(@ledger, @i)
+            token = TemporalCellGet(@row, 0)
+            if @token != 0
+                borrower = TemporalCellGet(@row, 1)
+                caller = TemporalCellGet(@row, 2)
+                identity = TemporalCellGet(@row, 3)
+                key = TemporalCellGet(@row, 4)
+                mask = TemporalCellGet(@row, 5)
+                parent = TemporalCellGet(@row, 6)
+                if @token > @issued || @caller == 0 || @borrower <= @caller || @identity == 0 || @identity > TemporalCellGet(@arena, 3) || @parent >= @token || !TemporalTypedLoanKey(@pool, @key, @mask)
+                    return 0
+                end
+                level = 1
+                while @level < @depth
+                    if TemporalCellGet(TemporalTypedActivationRow(@frames, @level - 1), 0) == @caller && TemporalCellGet(TemporalTypedActivationRow(@frames, @level), 0) == @borrower
+                        break
+                    end
+                    ++level
+                end
+                if @level >= @depth
+                    return 0
+                end
+            end
+            ++i
+        end
+        i = 0
+        while @i < 4
+            call TemporalCellSet(@output, @i, TemporalCellGet(@ledger, @i))
+            ++i
+        end
+        i = 0
+        while @i < @capacity
+            row = TemporalTypedLoanRow(@ledger, @i)
+            destination = TemporalTypedLoanRow(@output, @i)
+            token = TemporalCellGet(@row, 0)
+            j = 0
+            while @j < 7
+                if @token == 0
+                    call TemporalCellSet(@destination, @j, 0)
+                else
+                    call TemporalCellSet(@destination, @j, TemporalCellGet(@row, @j))
+                end
+                ++j
+            end
+            ++i
+        end
+        return 1
+    }
 }
