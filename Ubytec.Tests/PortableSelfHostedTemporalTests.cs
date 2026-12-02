@@ -4683,6 +4683,28 @@ public sealed class PortableSelfHostedTemporalTests
             }
             finally { Marshal.Copy(expectedIndividuals, 0, arena, 28); }
             Assert.Equal(1L, ProveOrigins());
+            // Static medium has no grants here. A fresh value can be
+            // restored but neither a fabricated writer nor a retirement.
+            nint staticImage = Alloc(11);
+            long[] initialStatic = new long[11], actualStatic = new long[11];
+            Marshal.Copy(table, initialStatic, 0, 11);
+            Marshal.Copy(initialStatic, 0, staticImage, 11);
+            long StageStatic() => Invoke("TemporalTypedMediumCheckpointStageSharedStatic", Address(run),
+                Address(control), "20", Address(staticImage), "11");
+            Marshal.WriteInt64(staticImage, 8 * 8, 999);
+            Assert.Equal(0L, StageStatic()); // changed initial value, zero writes
+            Marshal.WriteInt64(staticImage, 9 * 8, 1);
+            Marshal.WriteInt64(staticImage, 10 * 8, 2);
+            Assert.Equal(0L, StageStatic()); // no admitted write right
+            Marshal.Copy(initialStatic, 0, staticImage, 11);
+            Marshal.WriteInt64(staticImage, 5 * 8, 0);
+            Marshal.WriteInt64(staticImage, 8 * 8, 0);
+            Marshal.WriteInt64(staticImage, 10 * 8, 2);
+            Assert.Equal(0L, StageStatic()); // no admitted retire right
+            Marshal.Copy(table, actualStatic, 0, 11);
+            Assert.Equal(initialStatic, actualStatic);
+            Marshal.Copy(initialStatic, 0, staticImage, 11);
+            Assert.Equal(1L, StageStatic());
             Assert.Equal(0L, Marshal.ReadInt64(run));
             Assert.Equal(3L, Marshal.ReadInt64(control));
         }
@@ -5410,6 +5432,24 @@ public sealed class PortableSelfHostedTemporalTests
                             byte[] restoredOtherIndividuals = new byte[capturedOtherIndividuals.ReadOnlySpan.Length];
                             Marshal.Copy(arenas + restoredIndividuals.Length, restoredOtherIndividuals, 0, restoredOtherIndividuals.Length);
                             Assert.True(capturedOtherIndividuals.ReadOnlySpan.SequenceEqual(restoredOtherIndividuals));
+                            byte[] restoredStatic = new byte[capturedStatic.ReadOnlySpan.Length];
+                            Marshal.Copy(table, restoredStatic, 0, restoredStatic.Length);
+                            Assert.True(capturedStatic.ReadOnlySpan.SequenceEqual(restoredStatic));
+                            nint invalidStatic = Alloc(restoredStatic.Length / 8);
+                            Marshal.Copy(restoredStatic, 0, invalidStatic, restoredStatic.Length);
+                            long StageStatic() => Invoke("TemporalTypedMediumCheckpointStageSharedStatic",
+                                Address(run), Address(continuation), "20", Address(invalidStatic),
+                                (restoredStatic.Length / 8).ToString());
+                            Marshal.WriteInt64(invalidStatic, 14 * 8, 15); // widened first grant
+                            Assert.Equal(0L, StageStatic());
+                            Marshal.Copy(restoredStatic, 0, invalidStatic, restoredStatic.Length);
+                            Marshal.WriteInt64(invalidStatic, 15 * 8, Marshal.ReadInt64(invalidStatic, 15 * 8) ^ 1);
+                            Assert.Equal(0L, StageStatic()); // changed nominal binder
+                            Marshal.Copy(restoredStatic, 0, invalidStatic, restoredStatic.Length);
+                            Marshal.WriteInt64(invalidStatic, 10 * 8, long.MaxValue);
+                            Assert.Equal(0L, StageStatic()); // future writer
+                            Marshal.Copy(table, restoredStatic, 0, restoredStatic.Length);
+                            Assert.True(capturedStatic.ReadOnlySpan.SequenceEqual(restoredStatic));
                             freshStaging.ValidateStagedCheckpointFlow(ConfidentialPlaintextMemory.Guarded);
                             // A plausible height within the 64-slot bound
                             // is still invalid if it contradicts the exact
