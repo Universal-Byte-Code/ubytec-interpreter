@@ -77,14 +77,18 @@ internal sealed unsafe class NativeMediumJournalSession
     // No address or pending effect is copied to the output.
     internal ConfidentialPlaintextBuffer CaptureCheckpointFrontier(FileJournalHeadStore heads,
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory) =>
-        CaptureCheckpointPart(heads, pin, memory, contexts: false);
+        CaptureCheckpointPart(heads, pin, memory, 0);
 
     internal ConfidentialPlaintextBuffer CaptureCheckpointContexts(FileJournalHeadStore heads,
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory) =>
-        CaptureCheckpointPart(heads, pin, memory, contexts: true);
+        CaptureCheckpointPart(heads, pin, memory, 1);
+
+    internal ConfidentialPlaintextBuffer CaptureCheckpointActivations(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory) =>
+        CaptureCheckpointPart(heads, pin, memory, 2);
 
     private ConfidentialPlaintextBuffer CaptureCheckpointPart(FileJournalHeadStore heads,
-        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, bool contexts)
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, int part)
     {
         ArgumentNullException.ThrowIfNull(heads);
         ArgumentNullException.ThrowIfNull(pin);
@@ -114,8 +118,23 @@ internal sealed unsafe class NativeMediumJournalSession
         ulong contextCount = Cell(15);
         if (contextCount is 0 or > 128 || contextCount > schedule[3] / 11)
             throw new InvalidDataException("Invalid checkpoint context extent.");
-        int cells = contexts ? checked((int)contextCount * 11) : CheckpointFrontierCells;
-        string entry = contexts ? "TemporalTypedMediumCheckpointContexts" : "TemporalTypedMediumCheckpointFrontier";
+        // Frame stride is an admitted public resource extent, not the
+        // private current depth. Keep the output allocation fixed.
+        int ActivationCells()
+        {
+            nint run = unchecked((nint)(nuint)schedule[0]);
+            ulong stride = unchecked((ulong)Marshal.ReadInt64(run, 4 * sizeof(ulong)));
+            if (stride is < 9 or > 517 || (stride - 5) % 4 != 0)
+                throw new InvalidDataException("Invalid checkpoint activation stride.");
+            return checked((int)(contextCount * stride));
+        }
+        var (entry, cells) = part switch
+        {
+            0 => ("TemporalTypedMediumCheckpointFrontier", CheckpointFrontierCells),
+            1 => ("TemporalTypedMediumCheckpointContexts", checked((int)contextCount * 11)),
+            2 => ("TemporalTypedMediumCheckpointActivations", ActivationCells()),
+            _ => throw new ArgumentOutOfRangeException(nameof(part))
+        };
         var result = new ConfidentialPlaintextBuffer(cells * sizeof(ulong), memory);
         try
         {

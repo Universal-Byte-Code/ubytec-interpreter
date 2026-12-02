@@ -1048,4 +1048,119 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return 1
     }
+
+    // Activation section: one capacity-sized logical stack per context,
+    // with its monotonic issued ordinal even after the last frame retires.
+    // Inactive frame rows are canonical zeros, never stale storage bytes.
+    // The host admits all other immutable/private allocations disjointly.
+    func TemporalTypedMediumCheckpointActivations(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
+            return 0
+        end
+        t_uint64 run = TemporalCellGet(@control, 5)
+        t_uint64 receipt = TemporalCellGet(@control, 14)
+        t_uint64 contexts = TemporalCellGet(@control, 15)
+        if TemporalCellGet(@run, 0) != 1 || TemporalCellGet(@run, 1) != @receipt || TemporalCellGet(@run, 2) != @contexts || TemporalCellGet(@receipt, 0) != 4
+            return 0
+        end
+        t_uint64 stride = TemporalCellGet(@run, 4)
+        if @stride < 9 || @stride > 517 || (@stride - 5) % 4 != 0 || @outputExtent != @contexts * @stride || !TemporalTypedMediumCheckpointOutput(@control, @output, @outputExtent)
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@output, @outputExtent, @run, 11) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @receipt, 18)
+            return 0
+        end
+        t_uint64 k = 0
+        while @k < 4
+            t_uint64 storage = TemporalCellGet(@run, 3 + @k * 2)
+            t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
+            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, @storage, @storageStride * @contexts)
+                return 0
+            end
+            ++k
+        end
+        t_uint64 functions = TemporalCellGet(@receipt, 8)
+        t_uint64 sites = TemporalCellGet(@receipt, 9)
+        t_uint64 bytes = TemporalCellGet(@receipt, 1)
+        t_uint64 length = TemporalCellGet(@receipt, 2)
+        t_uint64 topology = TemporalCellGet(@receipt, 10)
+        t_uint64 states = TemporalCellGet(@control, 6)
+        t_uint64 capacity = (@stride - 5) / 4
+        if @functions == 0 || @sites == 0 || @bytes == 0 || @topology == 0 || TemporalTypedActivationCells(@capacity) != @stride
+            return 0
+        end
+        local
+        {
+            t_uint64 context 1 t_uint64 frames 0 t_uint64 operands 0 t_uint64 depth 0
+            t_uint64 issued 0 t_uint64 phase 0 t_uint64 i 0 t_uint64 frame 0
+            t_uint64 activation 0 t_uint64 previous 0 t_uint64 fn 0 t_uint64 pc 0
+            t_uint64 parent 0 t_uint64 parentPc 0 t_uint64 offset 0 t_uint64 target 0
+            t_uint64 destination 0
+        }
+        // Validate every active frame and its exact admitted call chain
+        // before writing any output. Terminal contexts have no live frames.
+        while @context <= @contexts
+            frames = TemporalTypedMediumContextStorage(@run, @context, 0)
+            operands = TemporalTypedMediumContextStorage(@run, @context, 3)
+            if @frames == 0 || @operands == 0 || TemporalCellGet(@frames, 0) != 1 || TemporalCellGet(@frames, 1) != @context || TemporalCellGet(@frames, 2) != @capacity
+                return 0
+            end
+            depth = TemporalCellGet(@frames, 3)
+            issued = TemporalCellGet(@frames, 4)
+            phase = TemporalCellGet(TemporalTypedMediumState(@states, @context - 1), 0)
+            if @depth > @capacity || @issued == 0 || @issued < @depth || ((@phase == 1 || @phase == 6) && @depth == 0) || ((@phase != 1 && @phase != 6) && @depth != 0)
+                return 0
+            end
+            if @phase != 1 && @phase != 2 && @phase != 3 && @phase != 5 && @phase != 6 && @phase != 7
+                return 0
+            end
+            i = 0
+            previous = 0
+            while @i < @depth
+                frame = TemporalTypedActivationRow(@frames, @i)
+                activation = TemporalCellGet(@frame, 0)
+                fn = TemporalCellGet(@frame, 1)
+                pc = TemporalCellGet(@frame, 2)
+                if @activation <= @previous || @activation > @issued || @fn >= TemporalCellGet(@functions, 0) || @pc >= TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 4) || TemporalCellGet(@frame, 3) > 64 || TemporalCellGet(TemporalTypedOperandScope(@operands, @i + 1), 0) != @activation
+                    return 0
+                end
+                if @i == 0
+                    if @activation != 1 || @fn != TemporalCellGet(TemporalTypedProcessRow(@topology, @context - 1), 2)
+                        return 0
+                    end
+                else
+                    parent = TemporalTypedActivationRow(@frames, @i - 1)
+                    parentPc = TemporalCellGet(@parent, 2)
+                    if @parentPc == 0
+                        return 0
+                    end
+                    offset = TemporalTypedSite(@functions, @sites, TemporalCellGet(@parent, 1), @parentPc - 1)
+                    if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 96 || TemporalReadU32(@bytes, @offset + 1) != @fn
+                        return 0
+                    end
+                end
+                previous = @activation
+                ++i
+            end
+            ++context
+        end
+        context = 1
+        while @context <= @contexts
+            frames = TemporalTypedMediumContextStorage(@run, @context, 0)
+            destination = TemporalCellAddress(@output, (@context - 1) * @stride)
+            depth = TemporalCellGet(@frames, 3)
+            i = 0
+            while @i < @stride
+                if @i < 5 + @depth * 4
+                    call TemporalCellSet(@destination, @i, TemporalCellGet(@frames, @i))
+                else
+                    call TemporalCellSet(@destination, @i, 0)
+                end
+                ++i
+            end
+            ++context
+        end
+        return 1
+    }
 }

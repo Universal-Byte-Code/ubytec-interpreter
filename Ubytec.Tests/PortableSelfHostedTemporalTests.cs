@@ -4856,6 +4856,26 @@ public sealed class PortableSelfHostedTemporalTests
                                 Assert.Equal((ulong)i + 1, cells[i * 11 + 10]);
                             }
                         }
+                        using (var initialActivations = rootRecovery.CaptureCheckpointActivations(
+                            secondHeads, repaired, ConfidentialPlaintextMemory.Guarded))
+                        {
+                            var cells = MemoryMarshal.Cast<byte, ulong>(initialActivations.ReadOnlySpan);
+                            const int stride = 21; // five header cells + four frames
+                            Assert.Equal(2 * stride, cells.Length);
+                            for (int i = 0; i < 2; i++)
+                            {
+                                int start = i * stride;
+                                Assert.Equal(1UL, cells[start]);
+                                Assert.Equal((ulong)i + 1, cells[start + 1]);
+                                Assert.Equal(4UL, cells[start + 2]);
+                                Assert.Equal(1UL, cells[start + 3]);
+                                Assert.Equal(1UL, cells[start + 4]);
+                                Assert.Equal(1UL, cells[start + 5]);
+                                Assert.Equal(0UL, cells[start + 7]);
+                                Assert.Equal(0UL, cells[start + 8]);
+                                for (int j = 9; j < stride; j++) Assert.Equal(0UL, cells[start + j]);
+                            }
+                        }
                         MediumPublicationProgress recorded = MediumPublicationProgress.Advanced;
                         // Simulate process loss after a committed non-root turn.
                         for (int i = 0; i < 256 && publication.Acknowledged < 3; i++)
@@ -4872,6 +4892,16 @@ public sealed class PortableSelfHostedTemporalTests
                         Assert.Equal(3UL, MemoryMarshal.Cast<byte, ulong>(capturedFrontier.ReadOnlySpan)[0]);
                         using var capturedContexts = rootRecovery.CaptureCheckpointContexts(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
+                        using var capturedActivations = rootRecovery.CaptureCheckpointActivations(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
+                        long savedIssued = Marshal.ReadInt64(frames, 4 * sizeof(ulong));
+                        try
+                        {
+                            Marshal.WriteInt64(frames, 4 * sizeof(ulong), 0);
+                            Assert.Throws<InvalidDataException>(() => rootRecovery.CaptureCheckpointActivations(
+                                secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded));
+                        }
+                        finally { Marshal.WriteInt64(frames, 4 * sizeof(ulong), savedIssued); }
                         // Corrupt a logical sequence temporarily: the native
                         // preflight must deny it rather than export a snapshot.
                         long savedSequence = Marshal.ReadInt64(states, 2 * 8);
@@ -4901,6 +4931,9 @@ public sealed class PortableSelfHostedTemporalTests
                         using (var replayedContexts = restarted.CaptureCheckpointContexts(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
                             Assert.True(capturedContexts.ReadOnlySpan.SequenceEqual(replayedContexts.ReadOnlySpan));
+                        using (var replayedActivations = restarted.CaptureCheckpointActivations(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
+                            Assert.True(capturedActivations.ReadOnlySpan.SequenceEqual(replayedActivations.ReadOnlySpan));
                         Assert.Equal(3UL, resumed.Acknowledged);
                         recorded = MediumPublicationProgress.Advanced;
                         for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)
