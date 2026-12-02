@@ -73,6 +73,9 @@ internal sealed class MediumJournalRetirementLog : IDisposable
 
     internal JournalHeadCheckpoint Create() => heads.Create();
 
+    internal void SynchronizeCheckpoint(JournalHeadCheckpoint pin, IJournalDirectoryBarrier barrier) =>
+        heads.SynchronizeCheckpoint(pin, barrier);
+
     // Read metadata without opening the historical source payloads.
     internal MediumJournalRetirementRecord? Read(JournalHeadCheckpoint pin)
     {

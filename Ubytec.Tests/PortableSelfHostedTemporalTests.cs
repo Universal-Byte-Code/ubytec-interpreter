@@ -5625,6 +5625,41 @@ public sealed class PortableSelfHostedTemporalTests
                                         Assert.Throws<InvalidOperationException>(() => historyRoot.Dispose());
                                     });
                                 Assert.True(inventoryCalled);
+                                // Integrated coordinator: capture has already
+                                // published the intent, but external minima
+                                // still point at genesis. Failure before pin
+                                // custody cannot run inventory or delete.
+                                int persistedTuples = 0, coordinatedSweeps = 0;
+                                bool failPinCommit = true;
+                                var coordinator = MediumJournalMaintenanceCoordinator.Public(rootRecovery,
+                                    publication, secondHeads, maintenanceVectorHeads, catalog, maintenanceLog,
+                                    new MediumJournalMaintenancePins(empty, maintenanceVectors.Checkpoint, maintenanceGenesis),
+                                    cadence, MediumJournalRetention.RecoveryOnly, ConfidentialPlaintextMemory.Guarded,
+                                    4, 4096, barrier, pins =>
+                                    {
+                                        ++persistedTuples;
+                                        Assert.Equal(interrupted.Digest, pins.Source.Digest);
+                                        Assert.Equal(maintenance.RetirementHead.Digest, pins.Retirement.Digest);
+                                        Assert.Equal(maintenanceVectors.Checkpoint.Digest, pins.Vector.Digest);
+                                        Assert.Throws<InvalidOperationException>(() => publication.Step());
+                                        if (failPinCommit) throw new IOException("External tuple not committed.");
+                                    }, journalPath, sweep: true, externalRoots: _ => ++coordinatedSweeps,
+                                    native: CallEntry);
+                                Assert.Throws<IOException>(() => coordinator.TryMaintain());
+                                Assert.Equal(maintenanceGenesis.Digest, coordinator.Minima.Retirement.Digest);
+                                Assert.Equal(0, coordinatedSweeps);
+                                failPinCommit = false;
+                                Assert.True(coordinator.TryMaintain());
+                                Assert.Equal(maintenance.RetirementHead.Digest, coordinator.Minima.Retirement.Digest);
+                                Assert.Equal(1, coordinatedSweeps);
+                                Assert.True(coordinator.TryMaintain());
+                                Assert.Equal(2, persistedTuples);
+                                Assert.Equal(1, coordinatedSweeps);
+                                Assert.True(coordinator.TryMaintain(retrySweep: true));
+                                Assert.Equal(3, persistedTuples);
+                                Assert.Equal(2, coordinatedSweeps);
+                                Assert.Equal(sweepState, rootRecovery.Snapshot());
+                                Assert.True(secondWriter.TryRead(3, new ulong[39]));
                                 // Independent leases do not collapse into one
                                 // reference count. Releasing one leaves the other.
                                 var testBlock = JournalStorageBlock.FromPublic("independent live root lease"u8).Reference;

@@ -301,18 +301,34 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
     // Explicit opt-in scheduling: maintenance precedes guest dispatch only
     // at a clean boundary. A maintenance exception means no guest step
     // was attempted; the host can retry or use plain Step to defer it.
-    internal MediumPublicationProgress StepWithMaintenance(Action maintain)
+    internal bool TryRunMaintenance(Action maintain)
     {
         ArgumentNullException.ThrowIfNull(maintain);
         if (terminal || busy || maintenanceHook)
             throw new InvalidOperationException("Publication driver is not active.");
-        if (state().Status == 1 && pending is null)
-        {
-            maintenanceHook = true;
-            try { maintain(); }
-            finally { maintenanceHook = false; }
-        }
+        if (state().Status != 1 || pending is not null) return false;
+        maintenanceHook = true;
+        try { maintain(); return true; }
+        finally { maintenanceHook = false; }
+    }
+
+    internal MediumPublicationProgress StepWithMaintenance(Action maintain)
+    {
+        _ = TryRunMaintenance(maintain);
         return Step();
+    }
+
+    internal JournalHeadCheckpoint RequireMaintenanceFrontier(FileJournalHeadStore source)
+    {
+        var current = state();
+        var frontier = clear?.CleanCheckpoint ?? mixed!.CleanCheckpoint;
+        if (terminal || !maintenanceHook || current.Status != 1 || current.Count != 0 ||
+            pending is not null || source.JournalId != (clear?.JournalId ?? mixed!.JournalId) ||
+            current.LastOrdinal != Acknowledged || frontier.LastOrdinal != Acknowledged ||
+            !Same(source.OpenCheckpoint(frontier.Generation, frontier.Digest), frontier) ||
+            source.ReadNext(frontier) is not null)
+            throw new InvalidOperationException("Maintenance requires an exact clean publication frontier.");
+        return frontier;
     }
 
     // Opt-in synchronous physical maintenance. The caller must exclusively
