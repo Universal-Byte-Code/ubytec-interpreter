@@ -549,6 +549,13 @@ internal sealed class MediumCheckpointStore : IDisposable
         VisitRestoreEvidence(pin, _ => { });
     }
 
+    internal void RequireCustody(CustodiedJournalBlockStore custody)
+    {
+        if (!ReferenceEquals(heads.Custody, custody))
+            throw new InvalidOperationException("Checkpoint belongs to another provider.");
+        evidence.RequireCustody(custody);
+    }
+
     internal void MarkRetirementAnchorLive(JournalHeadCheckpoint pin, JournalLiveReferenceIndex live)
     {
         _ = OpenComplete(pin);

@@ -12,6 +12,7 @@ internal sealed class CustodiedJournalBlockStore : IJournalBlockStore
     private readonly IJournalBlockStore backing;
     private readonly object gate = new();
     private int operations, sweepThread;
+    private readonly HashSet<RootLease> roots = new();
 
     internal CustodiedJournalBlockStore(IJournalBlockStore backing)
     {
@@ -75,6 +76,136 @@ internal sealed class CustodiedJournalBlockStore : IJournalBlockStore
         lock (gate)
             if (sweepThread != Environment.CurrentManagedThreadId)
                 throw new InvalidOperationException("Physical retirement requires exclusive provider custody.");
+    }
+
+    // Each lease is an independent retention obligation, even when two
+    // consumers pin identical bytes. Registration/removal is forbidden
+    // during sweep. Memory scales with live registrations, not events.
+    private sealed class RootLease(CustodiedJournalBlockStore owner,
+        Action<JournalLiveReferenceIndex> mark) : IDisposable
+    {
+        private bool disposed;
+        internal void Mark(JournalLiveReferenceIndex live) => mark(live);
+
+        public void Dispose()
+        {
+            lock (owner.gate)
+            {
+                if (disposed) return;
+                if (owner.sweepThread != 0)
+                    throw new InvalidOperationException("Cannot release a live root during maintenance.");
+                if (!owner.roots.Remove(this))
+                    throw new InvalidOperationException("Unknown live root lease.");
+                disposed = true;
+            }
+        }
+    }
+
+    private IDisposable RegisterRoot(Action<JournalLiveReferenceIndex> mark)
+    {
+        lock (gate)
+        {
+            if (sweepThread != 0)
+                throw new InvalidOperationException("Cannot register a live root during maintenance.");
+            var lease = new RootLease(this, mark);
+            roots.Add(lease);
+            return lease;
+        }
+    }
+
+    private void RequireHead(FileJournalHeadStore heads)
+    {
+        ArgumentNullException.ThrowIfNull(heads);
+        if (!ReferenceEquals(heads.Custody, this))
+            throw new InvalidOperationException("Live root belongs to a different provider.");
+    }
+
+    // Complete source pin: all event payloads, confidential descriptors
+    // and both referenced auxiliary objects. No decryption is required.
+    // Use this for any independently retained full-history consumer.
+    internal IDisposable RegisterMediumPin(FileJournalHeadStore heads, JournalHeadCheckpoint pin)
+    {
+        RequireHead(heads);
+        ArgumentNullException.ThrowIfNull(pin);
+        if (heads.RowWidth != PublicMediumJournalBridge.Width)
+            throw new InvalidDataException("Expected a medium source journal.");
+        return RegisterRoot(live => live.MarkHead(heads, pin, 0, (range, mark) =>
+        {
+            var block = heads.ReadBlock(range.Block);
+            if (ConfidentialJournalRange.IsDescriptor(block))
+            {
+                var descriptor = ConfidentialJournalRange.Decode(block, heads.JournalId, heads.RowWidth,
+                    range.First, range.Last - range.First + 1);
+                mark(descriptor.Projection);
+                mark(descriptor.Ciphertext);
+            }
+        }));
+    }
+
+    // Vector sidecar and other self-contained leaf formats only. Do not
+    // use this for a medium source or a multi-store semantic checkpoint.
+    internal IDisposable RegisterSelfContainedPin(FileJournalHeadStore heads, JournalHeadCheckpoint pin)
+    {
+        RequireHead(heads);
+        ArgumentNullException.ThrowIfNull(pin);
+        if (heads.RowWidth == PublicMediumJournalBridge.Width)
+            throw new InvalidDataException("Medium sources require format-aware registration.");
+        return RegisterRoot(live => live.MarkHead(heads, pin, 0, (_, _) => { }));
+    }
+
+    // A lineage may be needed for anti-rollback traversal even when its
+    // earlier payloads are no longer retained. Mark each authenticated
+    // root from minimum through the exact admitted target, without
+    // opening historical payloads or retaining an in-memory head list.
+    internal IDisposable RegisterHeadLineage(FileJournalHeadStore heads,
+        JournalHeadCheckpoint minimum, JournalHeadCheckpoint target)
+    {
+        RequireHead(heads);
+        ArgumentNullException.ThrowIfNull(minimum);
+        ArgumentNullException.ThrowIfNull(target);
+        return RegisterRoot(live =>
+        {
+            var current = heads.OpenCheckpoint(minimum.Generation, minimum.Digest);
+            if (!SamePin(current, minimum) || current.Generation > target.Generation)
+                throw new InvalidDataException("Invalid retained lineage minimum.");
+            while (true)
+            {
+                live.Mark(current.Root);
+                if (current.Generation == target.Generation) break;
+                current = heads.ReadNext(current)
+                    ?? throw new InvalidDataException("Retained lineage is incomplete.");
+            }
+            if (!SamePin(current, target))
+                throw new InvalidDataException("Retained lineage target differs.");
+        });
+    }
+
+    private static bool SamePin(JournalHeadCheckpoint a, JournalHeadCheckpoint b) =>
+        a.Generation == b.Generation && a.LastOrdinal == b.LastOrdinal && a.Digest == b.Digest &&
+        a.Root.Kind == b.Root.Kind && a.Root.Length == b.Root.Length && a.Root.Digest == b.Root.Digest;
+
+    internal IDisposable RegisterCheckpoint(MediumCheckpointStore checkpoint, JournalHeadCheckpoint manifest)
+    {
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        ArgumentNullException.ThrowIfNull(manifest);
+        checkpoint.RequireCustody(this);
+        return RegisterRoot(live => checkpoint.MarkRetirementAnchorLive(manifest, live));
+    }
+
+    // Explicit auxiliary references outside an authenticated head tree.
+    internal IDisposable RegisterBlock(JournalStorageReference reference)
+    {
+        ArgumentNullException.ThrowIfNull(reference);
+        return RegisterRoot(live => live.Mark(reference));
+    }
+
+    internal void MarkRegisteredRoots(JournalLiveReferenceIndex live)
+    {
+        ArgumentNullException.ThrowIfNull(live);
+        RequireSweep();
+        // Sweep excludes registration and release, including from the
+        // owner thread. A broken or disposed root aborts before deletion.
+        foreach (var root in roots) root.Mark(live);
     }
 
     public void Put(JournalStorageBlock block)

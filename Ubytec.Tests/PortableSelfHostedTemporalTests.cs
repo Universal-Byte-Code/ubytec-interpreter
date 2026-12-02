@@ -5553,6 +5553,29 @@ public sealed class PortableSelfHostedTemporalTests
                                         secondHeads, maintenanceLog, maintenance.RetirementHead, journalPath, barrier,
                                         (_, _) => throw new Exception("Busy provider must not persist pins."),
                                         _ => throw new Exception("Busy provider must not sweep.")));
+                                // Register the independent full-history reader,
+                                // vector sidecar and catalog checkpoint once.
+                                // Sweep must inventory them without the callback.
+                                using var historyRoot = blocks.RegisterMediumPin(secondHeads, interrupted);
+                                using var vectorRoot = blocks.RegisterSelfContainedPin(maintenanceVectorHeads,
+                                    maintenanceVectors.Checkpoint);
+                                using var checkpointRoot = blocks.RegisterCheckpoint(maintenanceLease.Checkpoint,
+                                    maintenance.Manifest);
+                                using var lineageRoot = blocks.RegisterHeadLineage(secondHeads, empty, interrupted);
+                                using var extraRoot = blocks.RegisterBlock(interrupted.Root);
+                                using (blocks.EnterSweep())
+                                using (var registered = new JournalLiveReferenceIndex(journalPath))
+                                {
+                                    blocks.MarkRegisteredRoots(registered);
+                                    registered.Seal();
+                                    Assert.True(registered.Contains(interrupted.Root));
+                                    Assert.True(registered.Contains(empty.Root));
+                                    Assert.True(registered.Contains(secondHeads.FindRange(interrupted, 3)!.Block));
+                                    Assert.True(registered.Contains(maintenanceVectors.Checkpoint.Root));
+                                    Assert.True(registered.Contains(maintenance.Manifest.Root));
+                                    Assert.Throws<InvalidOperationException>(() => historyRoot.Dispose());
+                                    Assert.Throws<InvalidOperationException>(() => blocks.RegisterBlock(interrupted.Root));
+                                }
                                 bool pinsPersisted = false;
                                 publication.SweepActiveRetainedPrefix(secondHeads, maintenanceLog,
                                     maintenance.RetirementHead, journalPath, barrier,
@@ -5574,11 +5597,32 @@ public sealed class PortableSelfHostedTemporalTests
                                             secondHeads.OpenCheckpoint(interrupted.Generation, interrupted.Digest)))
                                             .GetAwaiter().GetResult();
                                         Assert.Throws<InvalidOperationException>(() => publication.Dispose());
-                                        // This fixture shares content with full-history
-                                        // oracles. Their live pin must protect the bytes.
-                                        live.MarkHead(secondHeads, interrupted, 0, (_, _) => { });
+                                        // No manual root inventory here: the
+                                        // registered full-history pin protects the bytes.
+                                        Assert.Throws<InvalidOperationException>(() => historyRoot.Dispose());
                                     });
                                 Assert.True(inventoryCalled);
+                                // Independent leases do not collapse into one
+                                // reference count. Releasing one leaves the other.
+                                var testBlock = JournalStorageBlock.FromPublic("independent live root lease"u8).Reference;
+                                using var firstRoot = blocks.RegisterBlock(testBlock);
+                                using var secondRoot = blocks.RegisterBlock(testBlock);
+                                firstRoot.Dispose();
+                                using (blocks.EnterSweep())
+                                using (var registered = new JournalLiveReferenceIndex(journalPath))
+                                {
+                                    blocks.MarkRegisteredRoots(registered);
+                                    registered.Seal();
+                                    Assert.True(registered.Contains(testBlock));
+                                }
+                                secondRoot.Dispose();
+                                using (blocks.EnterSweep())
+                                using (var registered = new JournalLiveReferenceIndex(journalPath))
+                                {
+                                    blocks.MarkRegisteredRoots(registered);
+                                    registered.Seal();
+                                    Assert.False(registered.Contains(testBlock));
+                                }
                                 Assert.Equal(sweepState, rootRecovery.Snapshot());
                                 Assert.Same(ownedPublic.Checkpoint, publication.ActiveRetainedCheckpoint!.Value.Checkpoint);
                                 Assert.True(secondWriter.TryRead(3, new ulong[39]));

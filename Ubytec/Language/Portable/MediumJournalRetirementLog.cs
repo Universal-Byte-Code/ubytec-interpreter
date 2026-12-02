@@ -300,6 +300,7 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         }
 
         using var live = new JournalLiveReferenceIndex(scratchDirectory);
+        sourceHeads.Custody?.MarkRegisteredRoots(live);
         markAllOtherLive(live);
         checkpoint.MarkRetirementAnchorLive(record.Manifest, live);
         // Automatically protect the source suffix, all its routing nodes,

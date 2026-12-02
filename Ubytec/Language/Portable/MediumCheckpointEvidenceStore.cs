@@ -93,6 +93,12 @@ internal sealed class MediumCheckpointEvidenceStore : IDisposable
     internal Guid JournalId => heads.JournalId;
 
     // Evidence pages are self-contained leaves, not source descriptors.
+    internal void RequireCustody(CustodiedJournalBlockStore custody)
+    {
+        if (!ReferenceEquals(heads.Custody, custody))
+            throw new InvalidOperationException("Evidence belongs to another provider.");
+    }
+
     internal void MarkLiveReferences(JournalHeadCheckpoint pin, JournalLiveReferenceIndex live) =>
         live.MarkHead(heads, pin, 0, (_, _) => { });
 
