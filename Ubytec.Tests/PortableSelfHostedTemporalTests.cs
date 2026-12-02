@@ -5629,6 +5629,14 @@ public sealed class PortableSelfHostedTemporalTests
                                 // published the intent, but external minima
                                 // still point at genesis. Failure before pin
                                 // custody cannot run inventory or delete.
+                                var mismatchedMinimum = MediumJournalMaintenanceCoordinator.Public(rootRecovery,
+                                    publication, secondHeads, maintenanceVectorHeads, catalog, maintenanceLog,
+                                    new MediumJournalMaintenancePins(empty,
+                                        maintenanceVectors.Checkpoint with { LastOrdinal = 0 }, maintenanceGenesis),
+                                    cadence, MediumJournalRetention.RecoveryOnly, ConfidentialPlaintextMemory.Guarded,
+                                    4, 4096, barrier, _ => throw new Exception("Invalid minimum must not persist."),
+                                    journalPath, native: CallEntry);
+                                Assert.Throws<InvalidDataException>(() => mismatchedMinimum.TryMaintain());
                                 int persistedTuples = 0, coordinatedSweeps = 0;
                                 bool failPinCommit = true;
                                 var coordinator = MediumJournalMaintenanceCoordinator.Public(rootRecovery,

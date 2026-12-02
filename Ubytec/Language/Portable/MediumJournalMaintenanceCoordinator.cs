@@ -111,14 +111,29 @@ internal sealed class MediumJournalMaintenanceCoordinator
         if (!Same(admitted, Minima.Source) ||
             !Same(MediumJournalRecovery.RecoverLatest(source, admitted.Generation, admitted.Digest), frontier))
             throw new InvalidDataException("Maintenance source minimum differs.");
+        var admittedVector = vectors.OpenCheckpoint(Minima.Vector.Generation, Minima.Vector.Digest);
+        if (!Same(admittedVector, Minima.Vector))
+            throw new InvalidDataException("Maintenance vector minimum differs.");
         var intent = maintain(Minima);
         var vector = MediumJournalRecovery.RecoverDerivedLatest(source, frontier, vectors, Minima.Vector);
         var record = retirement.Read(intent);
         if (!Same(intent, retirement.RecoverLatest(Minima.Retirement)) ||
             !Same(frontier, driver.RequireMaintenanceFrontier(source)))
             throw new InvalidOperationException("Maintenance frontier changed.");
-        if (record is not null && vector.LastOrdinal < record.Source.LastOrdinal)
-            throw new InvalidDataException("Maintenance vector frontier does not cover the active checkpoint.");
+        if (record is not null)
+        {
+            var active = driver.ActiveRetainedCheckpoint
+                ?? throw new InvalidOperationException("Maintenance intent has no active checkpoint.");
+            var descriptor = active.Checkpoint.DescribeReopen(active.Manifest);
+            if (!Same(descriptor.Manifest, record.Manifest) || !Same(descriptor.Source, record.Source) ||
+                descriptor.Vector.LastOrdinal != record.Source.LastOrdinal ||
+                descriptor.Vector.Generation > vector.Generation)
+                throw new InvalidDataException("Maintenance checkpoint vector binding differs.");
+            var basis = vectors.OpenCheckpoint(descriptor.Vector.Generation, descriptor.Vector.Digest);
+            if (!Same(basis, descriptor.Vector) ||
+                !Same(MediumJournalRecovery.RecoverDerivedLatest(source, frontier, vectors, basis), vector))
+                throw new InvalidDataException("Maintenance vector frontier does not extend the active checkpoint.");
+        }
         var next = new MediumJournalMaintenancePins(frontier, vector, intent);
 
         void PersistExact()
