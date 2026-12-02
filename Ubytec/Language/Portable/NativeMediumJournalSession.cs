@@ -254,6 +254,113 @@ internal sealed unsafe class NativeMediumJournalSession
             throw new UnauthorizedAccessException("Checkpoint storage visibility differs from the native session.");
     }
 
+    // Derive the exact required directory independently of the stored
+    // image, using only fresh trusted admission and host resource sizes.
+    // No historical state or uninitialized scalar queue header is read.
+    internal MediumCheckpointLayout DescribeFreshCheckpointLayout()
+    {
+        if (rootRepairOnly || mode is not (NativeMediumJournalMode.Public or NativeMediumJournalMode.Confidential) ||
+            Snapshot().Status != 0 || Cell(1) != 0)
+            throw new InvalidOperationException("Checkpoint staging requires a fresh prepared admission.");
+        static ulong Read(ulong address, int index) =>
+            unchecked((ulong)Marshal.ReadInt64(unchecked((nint)(nuint)address), checked(index * 8)));
+        ulong run = schedule[0];
+        if (Read(run, 0) != 1)
+            throw new InvalidDataException("Fresh checkpoint run is not prepared.");
+        ulong receipt = Read(run, 1);
+        ulong contexts = Read(run, 2);
+        if (receipt == 0 || Read(receipt, 0) != 4 || contexts is 0 or > 128 ||
+            contexts > schedule[3] / 11 || schedule[1] is 0 or > 1_000_000 ||
+            schedule[8] < 24 || schedule[6] is 0 or > 1_000_000)
+            throw new InvalidDataException("Invalid fresh checkpoint resource binding.");
+        int Size(ulong cells)
+        {
+            if (cells == 0 || cells > int.MaxValue)
+                throw new InvalidDataException("Invalid fresh checkpoint section extent.");
+            return checked((int)cells);
+        }
+        ulong frames = Read(run, 4), individuals = Read(run, 6), loans = Read(run, 8), operands = Read(run, 10);
+        if (frames is < 9 or > 517 || (frames - 5) % 4 != 0 ||
+            invoke("TemporalTypedOperandCells", [(frames - 5) / 4]) != operands ||
+            individuals < 10 || (individuals - 4) % 6 != 0 ||
+            invoke("TemporalTypedIndividualCells", [(individuals - 4) / 6]) != individuals ||
+            loans < 11 || (loans - 4) % 7 != 0 ||
+            invoke("TemporalTypedLoanCells", [(loans - 4) / 7]) != loans ||
+            invoke("TemporalTypedPipeCells", [schedule[6]]) is 0 ||
+            5 + schedule[6] * 7 > schedule[5])
+            throw new InvalidDataException("Fresh checkpoint storage strides differ from admission.");
+        ulong table = Read(receipt, 12), dynamic = Read(receipt, 13),
+            pipes = Read(receipt, 14), pool = Read(receipt, 15);
+        if (table == 0 || dynamic == 0 || pool == 0 || Read(table, 0) != 1 ||
+            Read(dynamic, 0) != 1 || Read(dynamic, 1) != table || Read(pool, 0) != 1 ||
+            Read(table, 1) != contexts)
+            throw new InvalidDataException("Invalid fresh checkpoint shared admission.");
+        ulong locations = Read(table, 3), dynamicCapacity = Read(dynamic, 2);
+        int staticCells = Size(invoke("TemporalTypedMediumCells", [locations, Read(table, 4)]));
+        int dynamicCells = Size(invoke("TemporalTypedDynamicCells", [dynamicCapacity, Read(dynamic, 4), Read(dynamic, 5)]));
+        ulong designationCapacity = 0;
+        int designationHeader = 1;
+        if (pipes != 0)
+        {
+            ulong edges = Read(pipes, 3);
+            designationCapacity = Read(pipes, 4);
+            if (Read(pipes, 0) != 1 || Read(pipes, 1) != table || Read(pipes, 2) != dynamic ||
+                invoke("TemporalTypedDesignationPipeCells", [edges, designationCapacity]) == 0)
+                throw new InvalidDataException("Invalid fresh designation transport.");
+            designationHeader = checked((int)(7 + edges * 9));
+        }
+        int typeCells = Size(invoke("TemporalTypedInternCheckpointCells", [Read(pool, 1), Read(pool, 3)]));
+        return new(checked((int)contexts), Size(checked(contexts * frames)), Size(operands),
+            Size(individuals), Size(loans), staticCells, dynamicCells, locations, dynamicCapacity,
+            schedule[6], designationHeader, designationCapacity, typeCells);
+    }
+
+    // First restore component only. The candidate remains permanently
+    // non-executable through all existing session APIs, even on success.
+    // Later restore stages must validate all other sections before a
+    // separate native atomic activation can be designed.
+    internal void StageCheckpointTypes(MediumCheckpointStore store, JournalHeadCheckpoint pin)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        var fresh = DescribeFreshCheckpointLayout();
+        store.RequireRestoreLayout(fresh, mode == NativeMediumJournalMode.Confidential);
+        ulong run = schedule[0];
+        nint runAddress = unchecked((nint)(nuint)run);
+        ulong receipt = unchecked((ulong)Marshal.ReadInt64(runAddress, 8));
+        nint receiptAddress = unchecked((nint)(nuint)receipt);
+        ulong pool = unchecked((ulong)Marshal.ReadInt64(receiptAddress, 15 * 8));
+        nint poolAddress = unchecked((nint)(nuint)pool);
+        ulong capacity = unchecked((ulong)Marshal.ReadInt64(poolAddress, 8));
+        ulong wire = unchecked((ulong)Marshal.ReadInt64(poolAddress, 3 * 8));
+        ulong poolExtent = invoke("TemporalTypedInternCells", [capacity, wire]);
+        if (poolExtent == 0 || invoke("TemporalTypedMediumCheckpointStageBegin",
+                [run, Address(control), 20, (ulong)mode]) != 1)
+            throw new InvalidDataException("Could not lock fresh checkpoint staging.");
+        // The native run and continuation are already invalid for normal
+        // execution. Any exception requires discarding the candidate.
+        bool imported = false;
+        store.Visit(pin, (section, bytes) =>
+        {
+            if (section.Kind == MediumCheckpointSectionKind.Frontier)
+            {
+                var cells = MemoryMarshal.Cast<byte, ulong>(bytes);
+                if (cells.Length != 11 || cells[0] != store.SourceOrdinal || cells[4] != schedule[1] ||
+                    cells[5] != schedule[3] || cells[6] != schedule[5] ||
+                    cells[7] != schedule[6] || cells[8] != schedule[8] ||
+                    cells[9] != (ulong)fresh.Contexts || cells[10] != (ulong)mode)
+                    throw new InvalidDataException("Checkpoint frontier resource binding differs from fresh admission.");
+            }
+            if (section.Kind != MediumCheckpointSectionKind.Types) return;
+            if (imported) throw new InvalidDataException("Duplicate checkpoint type section.");
+            fixed (byte* image = bytes)
+                if (invoke("TemporalTypedInternCheckpointRebuild",
+                    [pool, poolExtent, Address((nint)image), (ulong)section.Cells]) != 1)
+                    throw new InvalidDataException("Native checkpoint type reconstruction failed.");
+            imported = true;
+        });
+        if (!imported) throw new InvalidDataException("Missing checkpoint type section.");
+    }
+
     internal MediumCheckpointLayout DescribeCheckpointLayout(FileJournalHeadStore heads,
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory)
     {

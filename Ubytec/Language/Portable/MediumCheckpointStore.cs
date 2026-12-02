@@ -100,6 +100,16 @@ internal sealed class MediumCheckpointStore : IDisposable
         a.Generation == b.Generation && a.LastOrdinal == b.LastOrdinal && a.Digest == b.Digest &&
         a.Root.Kind == b.Root.Kind && a.Root.Length == b.Root.Length && a.Root.Digest == b.Root.Digest;
 
+    internal ulong SourceOrdinal => sourcePin.LastOrdinal;
+
+    internal void RequireRestoreLayout(MediumCheckpointLayout fresh, bool confidential)
+    {
+        ArgumentNullException.ThrowIfNull(fresh);
+        if ((access is not null) != confidential ||
+            !CryptographicOperations.FixedTimeEquals(fresh.Digest(), layout.Digest()))
+            throw new InvalidDataException("Stored checkpoint layout differs from fresh admission.");
+    }
+
     private void RequireStateAuthority()
     {
         // An event ordinal grant is NOT authority to read a complete

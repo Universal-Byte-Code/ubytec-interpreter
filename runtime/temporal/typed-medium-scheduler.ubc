@@ -1951,4 +1951,56 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return TemporalTypedInternCheckpointCapture(TemporalTypedInternedPool(@run), @output, @outputExtent)
     }
+
+    // A restore candidate is independently admitted and prepared, but
+    // has not executed even its initial root window. Lock the candidate
+    // against every normal dispatcher before importing checkpoint state.
+    // Marker zero on the run prevents direct interned dispatch; status
+    // three on the control prevents normal scheduler/replay entry.
+    // No activation entry is provided by this component.
+    func TemporalTypedMediumCheckpointStageBegin(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 policy) -> t_uint64
+    {
+        if @run == 0 || @control == 0 || @extent != 20 || @policy > 1 || TemporalCellGet(@run, 0) != 1 || TemporalCellGet(@control, 0) != 0 || TemporalCellGet(@control, 1) != 0 || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 17) != 0 || TemporalCellGet(@control, 18) != 0 || TemporalCellGet(@control, 19) != @policy
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        if @receipt == 0 || TemporalCellGet(@receipt, 0) != 4 || @contexts == 0 || @contexts > 128 || !TemporalTypedJournalDisjoint(@run, 11, @control, 20) || !TemporalTypedJournalDisjoint(@receipt, 18, @control, 20)
+            return 0
+        end
+        t_uint64 table = TemporalCellGet(@receipt, 12)
+        t_uint64 dynamic = TemporalCellGet(@receipt, 13)
+        t_uint64 pipes = TemporalCellGet(@receipt, 14)
+        if @table == 0 || @dynamic == 0 || TemporalCellGet(@table, 0) != 1 || TemporalCellGet(@dynamic, 0) != 1 || TemporalCellGet(@dynamic, 1) != @table || TemporalCellGet(@dynamic, 3) != 0 || TemporalCellGet(@dynamic, 6) != 0 || TemporalCellGet(@dynamic, 7) != 0
+            return 0
+        end
+        if @pipes != 0 && (TemporalCellGet(@pipes, 0) != 1 || TemporalCellGet(@pipes, 5) != 0 || TemporalCellGet(@pipes, 6) != 0)
+            return 0
+        end
+        t_uint64 i = 0
+        while @i < TemporalCellGet(@table, 3)
+            t_uint64 row = TemporalTypedMediumLocation(@table, @i + 1)
+            if TemporalCellGet(@row, 0) != @i + 1 || TemporalCellGet(@row, 4) != 0 || TemporalCellGet(@row, 5) != 0
+                return 0
+            end
+            ++i
+        end
+        i = 1
+        while @i <= @contexts
+            t_uint64 frames = TemporalTypedMediumContextStorage(@run, @i, 0)
+            t_uint64 arena = TemporalTypedMediumContextStorage(@run, @i, 1)
+            t_uint64 ledger = TemporalTypedMediumContextStorage(@run, @i, 2)
+            if @frames == 0 || @arena == 0 || @ledger == 0 || TemporalCellGet(@frames, 3) != 1 || TemporalCellGet(@frames, 4) != 1 || TemporalCellGet(@arena, 3) != 0 || TemporalCellGet(@ledger, 3) != 0
+                return 0
+            end
+            t_uint64 frame = TemporalTypedActivationTop(@frames)
+            if @frame == 0 || TemporalCellGet(@frame, 0) != 1 || TemporalCellGet(@frame, 1) != TemporalCellGet(TemporalTypedProcessRow(TemporalCellGet(@receipt, 10), @i - 1), 2) || TemporalCellGet(@frame, 2) != 0 || TemporalCellGet(@frame, 3) != 0
+                return 0
+            end
+            ++i
+        end
+        call TemporalCellSet(@run, 0, 0)
+        call TemporalCellSet(@control, 0, 3)
+        return 1
+    }
 }

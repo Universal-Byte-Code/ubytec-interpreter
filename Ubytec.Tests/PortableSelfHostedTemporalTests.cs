@@ -5013,7 +5013,7 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, repaired, ConfidentialPlaintextMemory.Guarded))
                         {
                             var cells = MemoryMarshal.Cast<byte, ulong>(initialActivations.ReadOnlySpan);
-                            const int stride = 21; // five header cells + four frames
+                            const int stride = 13; // five header cells + four frames
                             Assert.Equal(2 * stride, cells.Length);
                             for (int i = 0; i < 2; i++)
                             {
@@ -5033,7 +5033,7 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, repaired, ConfidentialPlaintextMemory.Guarded, 1))
                         {
                             var cells = MemoryMarshal.Cast<byte, ulong>(initialOperands.ReadOnlySpan);
-                            Assert.Equal(4 * 514, cells.Length);
+                            Assert.Equal(2 * 514, cells.Length);
                             Assert.Equal(1UL, cells[130]); // root scope activation
                             for (int j = 0; j < cells.Length; j++)
                                 if (j != 130) Assert.Equal(0UL, cells[j]);
@@ -5138,6 +5138,9 @@ public sealed class PortableSelfHostedTemporalTests
                                 Assert.True(row[..2].SequenceEqual(expected.AsSpan(0, 2)));
                                 Assert.True(row[3..].SequenceEqual(expected.AsSpan(3)));
                             }));
+                        JournalHeadCheckpoint? stagedCheckpointPin = null;
+                        Guid stagedCheckpointId = Guid.Empty;
+                        byte[]? stagedCheckpointKey = null;
                         // Strict persistence path is currently provided by
                         // the Linux directory barrier. Do not silently use
                         // process-only durability on Windows.
@@ -5153,6 +5156,9 @@ public sealed class PortableSelfHostedTemporalTests
                                 sparsePin, layout, checkpointKey, ConfidentialPlaintextMemory.Guarded, barrier))
                                 checkpointPin = checkpoint.Build(secondHeads, rootRecovery);
                             Assert.Equal((ulong)layout.Count + 1, checkpointPin.LastOrdinal);
+                            stagedCheckpointPin = checkpointPin;
+                            stagedCheckpointId = checkpointId;
+                            stagedCheckpointKey = checkpointKey;
                             using var reopenedCheckpoint = new MediumCheckpointStore(checkpointPath, blocks, checkpointId,
                                 secondHeads.JournalId, interrupted, recoveryVectors.Checkpoint, sparseEvidence,
                                 sparsePin, layout, checkpointKey, ConfidentialPlaintextMemory.Guarded, barrier);
@@ -5249,6 +5255,31 @@ public sealed class PortableSelfHostedTemporalTests
                         }
                         finally { Marshal.WriteInt64(states, 2 * 8, savedSequence); }
                         publication.Dispose();
+                        PrepareRun();
+                        var freshStaging = Session(NativeMediumJournalMode.Public);
+                        Assert.Equal(layout.Digest(), freshStaging.DescribeFreshCheckpointLayout().Digest());
+                        if (OperatingSystem.IsLinux() && stagedCheckpointPin is not null)
+                        {
+                            using var checkpoint = new MediumCheckpointStore(
+                                Path.Combine(journalPath, "semantic-checkpoint"), blocks, stagedCheckpointId,
+                                secondHeads.JournalId, interrupted, recoveryVectors.Checkpoint, sparseEvidence,
+                                sparsePin, layout, stagedCheckpointKey!, ConfidentialPlaintextMemory.Guarded,
+                                new LinuxJournalDirectoryBarrier());
+                            freshStaging.StageCheckpointTypes(checkpoint, stagedCheckpointPin);
+                            Assert.Equal(0L, Marshal.ReadInt64(run)); // dispatch locked
+                            Assert.Equal(3UL, freshStaging.Snapshot().Status);
+                            Assert.Throws<InvalidOperationException>(() => freshStaging.Advance());
+                            Assert.Throws<InvalidOperationException>(() => freshStaging.StageCheckpointTypes(checkpoint, stagedCheckpointPin));
+                            // Re-capture the rebuilt exact pool directly;
+                            // no scheduler or candidate promotion occurs.
+                            int typeCells = capturedTypes.ReadOnlySpan.Length / 8;
+                            nint rebuiltTypes = Alloc(typeCells);
+                            Assert.Equal(1L, Invoke("TemporalTypedInternCheckpointCapture",
+                                Address(pool), Address(rebuiltTypes), typeCells.ToString()));
+                            var rebuiltBytes = new byte[typeCells * 8];
+                            Marshal.Copy(rebuiltTypes, rebuiltBytes, 0, rebuiltBytes.Length);
+                            Assert.True(capturedTypes.ReadOnlySpan.SequenceEqual(rebuiltBytes));
+                        }
                         PrepareRun();
                         var restarted = Session(NativeMediumJournalMode.PublicReplay);
                         var prefix = restarted.Recover(new PublicMediumJournalReplay(secondHeads, interrupted));
