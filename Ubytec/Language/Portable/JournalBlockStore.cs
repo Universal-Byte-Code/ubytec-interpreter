@@ -104,6 +104,12 @@ internal interface IJournalBlockStore
     // provider. Existing process-only adapters may omit this capability.
     void SynchronizePublished(IJournalDirectoryBarrier barrier) =>
         throw new PlatformNotSupportedException("Journal provider has no publication barrier.");
+
+    // Trusted offline maintenance only. Callers must hold exclusive custody
+    // and prove the exact block is not reachable from any surviving pin.
+    // Missing files are already retired; all other errors propagate.
+    void RetireUnreferenced(JournalStorageReference expected, IJournalDirectoryBarrier barrier) =>
+        throw new PlatformNotSupportedException("Journal provider has no physical retirement support.");
 }
 
 /// <summary>Reference host provider: one immutable content-addressed file
@@ -215,6 +221,25 @@ internal sealed class FileJournalBlockStore : IJournalBlockStore
         if (!CryptographicOperations.FixedTimeEquals(SHA256.HashData(stream), Convert.FromHexString(expected.Digest)) ||
             stream.Length != expected.Length)
             throw new CryptographicException("Borrowed journal block identity mismatch.");
+    }
+
+    public void RetireUnreferenced(JournalStorageReference expected, IJournalDirectoryBarrier barrier)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(barrier);
+        string path = PathFor(expected);
+        // Verify existing bytes before unlinking, including ciphertext.
+        // No concurrent access or mapped borrow is allowed during sweep.
+        try { VerifyFile(path, expected); }
+        catch (FileNotFoundException failure) when (
+            string.Equals(failure.FileName, path, StringComparison.Ordinal))
+        {
+            // Previous unlink may have succeeded before its barrier.
+            barrier.Synchronize(directory);
+            return;
+        }
+        File.Delete(path);
+        barrier.Synchronize(directory);
     }
 
     public void SynchronizePublished(IJournalDirectoryBarrier barrier)
