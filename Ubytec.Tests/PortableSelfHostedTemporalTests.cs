@@ -5549,6 +5549,31 @@ public sealed class PortableSelfHostedTemporalTests
                                     retirement.Read(secondRetirement with { LastOrdinal = 1 }));
                                 Assert.Equal(secondRetirement, retirement.Publish(secondRetirement, secondHeads,
                                     interrupted, reopenedCheckpoint, checkpointPin, MediumJournalRetention.Full));
+                                // The same source payload is still reachable
+                                // from the retained full-history fixture pin.
+                                retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
+                                    journalPath, barrier, live =>
+                                        live.MarkHead(secondHeads, interrupted, 0, (_, _) => { }));
+                                Assert.True(secondWriter.TryRead(3, new ulong[39]));
+                                // Independently exercise the physical provider
+                                // with a private test namespace, not the shared
+                                // oracle. Cache aliases must all be invalidated.
+                                var sweepBacking = new FileJournalBlockStore(Path.Combine(journalPath, "sweep-test"),
+                                    JournalStorageAccess.Buffered);
+                                var sweepCache = new CachedJournalBlockStore(sweepBacking, 4096);
+                                var disposableBlock = JournalStorageBlock.FromPublic("retirable test payload"u8);
+                                sweepCache.Put(disposableBlock);
+                                var alternate = new JournalStorageReference(JournalStorageKind.Confidential,
+                                    disposableBlock.Reference.Length, disposableBlock.Reference.Digest);
+                                _ = sweepCache.Read(alternate);
+                                Assert.Equal(2, sweepCache.ResidentCount);
+                                sweepCache.RetireUnreferenced(disposableBlock.Reference, barrier);
+                                Assert.Equal(0, sweepCache.ResidentCount);
+                                Assert.Equal(0L, sweepCache.ResidentBytes);
+                                Assert.Throws<FileNotFoundException>(() => sweepCache.Read(disposableBlock.Reference));
+                                Assert.Throws<FileNotFoundException>(() => sweepCache.Read(alternate));
+                                sweepCache.RetireUnreferenced(disposableBlock.Reference, barrier); // retry
+
                             }
                             // Intents never delete payloads, including when a
                             // later retention policy cannot undo the prior floor.
