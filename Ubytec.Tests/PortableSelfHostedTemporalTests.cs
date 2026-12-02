@@ -5278,6 +5278,25 @@ public sealed class PortableSelfHostedTemporalTests
                         }
                         Assert.Equal(3UL, publication.Acknowledged);
                         var interrupted = secondWriter.Published;
+                        // Identical rows and ordinal in a different authenticated
+                        // journal are not a checkpoint of this publication.
+                        using (var foreignHeads = new FileJournalHeadStore(
+                            Path.Combine(journalPath, "foreign-checkpoint-source"), blocks, Guid.NewGuid(), 39,
+                            System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)))
+                        {
+                            var foreign = foreignHeads.Create();
+                            for (ulong ordinal = 1; ordinal <= interrupted.LastOrdinal;)
+                            {
+                                var range = secondHeads.FindRange(interrupted, ordinal)!;
+                                Assert.Equal(ordinal, range.First);
+                                foreign = foreignHeads.Append(foreign, range.First,
+                                    range.Last - range.First + 1, secondHeads.ReadBlock(range.Block));
+                                ordinal = range.Last + 1;
+                            }
+                            Assert.Equal(interrupted.LastOrdinal, foreign.LastOrdinal);
+                            Assert.Throws<InvalidOperationException>(() => rootRecovery.CaptureCheckpointFrontier(
+                                foreignHeads, foreign, ConfidentialPlaintextMemory.Guarded));
+                        }
                         Assert.Throws<InvalidOperationException>(() => rootRecovery.CaptureCheckpointFrontier(
                             secondHeads, repaired, ConfidentialPlaintextMemory.Guarded));
                         using var capturedFrontier = rootRecovery.CaptureCheckpointFrontier(
