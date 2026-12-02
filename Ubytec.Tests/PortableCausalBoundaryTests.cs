@@ -9,6 +9,27 @@ namespace Ubytec.Tests;
 public sealed class PortableCausalBoundaryTests(ITestOutputHelper output)
 {
     [Fact]
+    public void BoundaryCompatibilityProjectionPreservesCanonicalWireAndPriorVersions()
+    {
+        var session = Guid.NewGuid();
+        var original = PortableVectorClock.Empty(session);
+        Assert.Empty(PortableCausalBoundary.FromVector(original).ToVector().Components.ToArray());
+        for (ulong i = 0; i < 128; i++) original = original.Tick(i);
+        original = original.Tick(ulong.MaxValue).Tick(ulong.MaxValue).Tick(1UL << 63);
+        var boundary = PortableCausalBoundary.FromVector(original);
+        Assert.Equal(original.Encode(), boundary.ToVector().Encode());
+        Assert.Equal(original.EncodeAdaptive(), boundary.ToVector().EncodeAdaptive());
+        var next = boundary.Tick(64).Tick(ulong.MaxValue - 1);
+        var expected = original.Tick(64).Tick(ulong.MaxValue - 1);
+        Assert.Equal(expected.Encode(), next.ToVector().Encode());
+        Assert.Equal(expected.EncodeDelta(original, 1, 2, CausalDeltaMode.Monotonic),
+            next.ToVector().EncodeDelta(boundary.ToVector(), 1, 2, CausalDeltaMode.Monotonic));
+        Assert.Equal(original.Encode(), boundary.ToVector().Encode());
+        Assert.Equal(original.Encode(), PortableCausalBoundary.FromVector(
+            PortableVectorClock.Decode(original.Encode(), session)).ToVector().Encode());
+    }
+
+    [Fact]
     public void FullUnsignedDomainAndUniformPocketsRemainExact()
     {
         var session = Guid.NewGuid();
@@ -80,6 +101,8 @@ public sealed class PortableCausalBoundaryTests(ITestOutputHelper output)
             Assert.Equal(expected.Counter(777), actual.Counter(777));
             Assert.Equal(expected.Compare(a.Sparse), actual.Compare(a.Boundary));
             Assert.Equal(expected.Compare(b.Sparse), actual.Compare(b.Boundary));
+            Assert.Equal(expected.Encode(), actual.ToVector().Encode());
+            Assert.Equal(expected.Encode(), PortableCausalBoundary.FromVector(expected).ToVector().Encode());
             versions.Add((actual, expected));
         }
     }

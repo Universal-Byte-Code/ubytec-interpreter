@@ -24,6 +24,17 @@ internal sealed partial class PortableVectorClock
 
     internal static PortableVectorClock Empty(Guid session) => new(session, []);
 
+    // Only the trusted boundary projection hands ownership of a canonical
+    // sorted array to this compatibility adapter.
+    internal static PortableVectorClock FromBoundaryComponents(Guid session, CausalComponent[] owned)
+    {
+        ArgumentNullException.ThrowIfNull(owned);
+        for (int i = 0; i < owned.Length; i++)
+            if (owned[i].Counter == 0 || (i != 0 && owned[i - 1].Dimension >= owned[i].Dimension))
+                throw new InvalidDataException("Invalid boundary component projection.");
+        return new(session, owned);
+    }
+
     // Only admitted PUBLIC lanes cross this managed boundary.
     internal static PortableVectorClock FromNativePublicCells(Guid session, ReadOnlySpan<ulong> cells)
     {

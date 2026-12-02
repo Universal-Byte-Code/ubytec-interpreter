@@ -187,36 +187,51 @@ internal sealed class MediumJournalVectorArchive
         return true;
     }
 
-    private PortableVectorClock Project(ReadOnlySpan<ulong> row, ulong ordinal,
-        ulong first, List<PortableVectorClock> pending, NativeMediumJournalSession.InvokeEntry? native)
+    private T?[] ResolveParents<T>(ReadOnlySpan<ulong> row, ulong ordinal,
+        ulong first, List<T> pending, NativeMediumJournalSession.InvokeEntry? native,
+        Func<PortableVectorClock, T> restore, Func<T, ulong, ulong> counter) where T : class
     {
         if (row[4] != ordinal || row[1] == 0 || row[2] == 0 || row[3] == 0 ||
             (row[2] == 1 ? row[13] != 0 : row[13] == 0))
             throw new InvalidDataException("Invalid source event identity.");
-        var parents = new PortableVectorClock?[5];
+        var parents = new T?[5];
         for (int slot = 0; slot < parents.Length; slot++)
         {
             int field = NativeMediumVectorProjector.EdgeFields[slot];
             ulong edge = row[field];
             if (edge == 0) continue;
             if (edge >= ordinal) throw new InvalidDataException("Future vector dependency.");
-            PortableVectorClock parent;
+            T parent;
             if (edge >= first)
                 parent = pending[checked((int)(edge - first))];
             else
             {
                 if (!TryRead(edge, out var saved, native))
                     throw new InvalidDataException("Missing committed vector dependency.");
-                parent = saved!;
+                parent = restore(saved!);
             }
-            if (field == 13 && parent.Counter(row[1]) != row[2] - 1)
+            if (field == 13 && counter(parent, row[1]) != row[2] - 1)
                 throw new InvalidDataException("Inconsistent local vector predecessor.");
             parents[slot] = parent;
         }
-        if (native is not null)
-            return NativeMediumVectorProjector.Project(native, source.JournalId, row, parents);
-        return PortableVectorClock.Commit(new(new(source.JournalId, row[1]), row[2]),
-            parents.OfType<PortableVectorClock>());
+        return parents;
+    }
+
+    private PortableCausalBoundary ProjectBoundary(ReadOnlySpan<ulong> row, ulong ordinal,
+        ulong first, List<PortableCausalBoundary> pending)
+    {
+        var parents = ResolveParents(row, ordinal, first, pending, null,
+            PortableCausalBoundary.FromVector, static (parent, lane) => parent.Counter(lane));
+        return PortableCausalBoundary.Commit(new(new(source.JournalId, row[1]), row[2]),
+            parents.OfType<PortableCausalBoundary>());
+    }
+
+    private PortableVectorClock ProjectNative(ReadOnlySpan<ulong> row, ulong ordinal,
+        ulong first, List<PortableVectorClock> pending, NativeMediumJournalSession.InvokeEntry native)
+    {
+        var parents = ResolveParents(row, ordinal, first, pending, native,
+            static parent => parent, static (parent, lane) => parent.Counter(lane));
+        return NativeMediumVectorProjector.Project(native, source.JournalId, row, parents);
     }
 
     // Only already durable PUBLIC event rows may be materialized by this
@@ -245,14 +260,18 @@ internal sealed class MediumJournalVectorArchive
         while (Checkpoint.LastOrdinal < through)
         {
             ulong first = Checkpoint.LastOrdinal + 1;
-            var pending = new List<PortableVectorClock>();
+            // Managed projection retains shared immutable boundaries, not one
+            // complete sparse array per event. Native ABI remains unchanged.
+            var pendingBoundaries = new List<PortableCausalBoundary>();
+            var pendingNative = new List<PortableVectorClock>();
+            int acceptedCount = 0;
             using PortableVectorClock.Segment.IWriter writer = native is null
                 ? new PortableVectorClock.Segment.Writer(source.JournalId, first, byteBudget - HeaderBytes)
                 : new NativeVectorSegmentWriter(native, source.JournalId, first, byteBudget - HeaderBytes, nativeAccess, stagingDirectory);
             ulong ordinal = first;
             // Keep only this chunk's vectors for intra-chunk dependency
             // resolution. Each accepted record is encoded exactly once.
-            while (pending.Count < recordsPerChunk)
+            while (acceptedCount < recordsPerChunk)
             {
                 if (sourceRange is null || ordinal > sourceRange.Last)
                 {
@@ -267,14 +286,19 @@ internal sealed class MediumJournalVectorArchive
                 }
                 if (!sourceReader!.TryRead(ordinal, row))
                     throw new InvalidDataException("Missing source event row.");
-                var candidate = Project(row, ordinal, first, pending, native);
+                PortableCausalBoundary? boundary = native is null
+                    ? ProjectBoundary(row, ordinal, first, pendingBoundaries) : null;
+                var candidate = boundary is not null ? boundary.ToVector()
+                    : ProjectNative(row, ordinal, first, pendingNative, native!);
                 if (!writer.TryAppend(candidate))
                 {
-                    if (pending.Count == 0)
+                    if (acceptedCount == 0)
                         throw new InvalidOperationException("One vector exceeds this archive block budget; source remains authoritative.");
                     break;
                 }
-                pending.Add(candidate);
+                if (boundary is not null) pendingBoundaries.Add(boundary);
+                else pendingNative.Add(candidate);
+                acceptedCount++;
                 if (ordinal == through) break;
                 ++ordinal;
             }
@@ -287,7 +311,7 @@ internal sealed class MediumJournalVectorArchive
                 byte[] framed = new byte[HeaderBytes + accepted.Length];
                 prefix.CopyTo(framed);
                 accepted.CopyTo(framed, HeaderBytes);
-                Checkpoint = archive.Append(Checkpoint, first, (ulong)pending.Count,
+                Checkpoint = archive.Append(Checkpoint, first, (ulong)acceptedCount,
                     JournalStorageBlock.FromPublic(framed));
             }
         }
