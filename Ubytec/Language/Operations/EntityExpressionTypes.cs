@@ -143,7 +143,7 @@ internal sealed class EntityExpressionTypes(
                 _ = Truth(Infer(node.Operands[0]));
                 _ = Truth(Infer(node.Operands[1]));
                 return EntityType.Of(PrimitiveType.Bool);
-            case "+" or "-" or "*" or "/" or "%" or "^" or "&" or "<<" or "<<<" or ">>" or ">>>" or
+            case "+" or "-" or "*" or "/" or "%" or "^" or "&" or "|" or "<<" or "<<<" or ">>" or ">>>" or
                 "<" or "<=" or ">" or ">=" when node.Operands.Length == 2:
             {
                 var first = Integer(Infer(node.Operands[0]));
