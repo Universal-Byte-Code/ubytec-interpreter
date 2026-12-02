@@ -66,12 +66,14 @@ internal sealed class MediumCheckpointStore : IDisposable
         this.evidence = evidence; this.evidencePin = evidencePin; this.layout = layout;
         this.barrier = barrier; this.memory = memory; this.access = access;
         this.authorizeState = authorizeState;
+        // V9/V10 require publication-bound capture; older manifests were
+        // generated before the session checked exact journal/head identity.
         // Bind only public admission metadata and authenticated pins. The
         // source and vector payloads need not exist to reopen this store.
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         hash.AppendData(predecessor is null
-            ? "UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V7\0"u8
-            : "UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V8\0"u8);
+            ? "UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V9\0"u8
+            : "UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V10\0"u8);
         Span<byte> id = stackalloc byte[16];
         foreach (Guid value in new[] { source, checkpointId, evidence.JournalId })
         {
@@ -447,7 +449,7 @@ internal sealed class MediumCheckpointStore : IDisposable
             evidence.SynchronizeComplete(evidencePin, barrier);
             RequireStateAuthority();
             byte[] marker = new byte[68];
-            (predecessor is null ? "MCP7"u8 : "MCP8"u8).CopyTo(marker);
+            (predecessor is null ? "MCP9"u8 : "MC10"u8).CopyTo(marker);
             binding.CopyTo(marker, 4);
             Convert.FromHexString(current.Digest).CopyTo(marker, 36);
             return heads.Append(current, (ulong)layout.Count + 1, 1,
@@ -468,7 +470,7 @@ internal sealed class MediumCheckpointStore : IDisposable
             ?? throw new InvalidDataException("Missing checkpoint manifest.");
         var marker = heads.ReadBlock(range.Block);
         if (range.First != final || range.Last != final || marker.Reference.Kind != JournalStorageKind.Public ||
-            marker.Bytes.Length != 68 || !marker.Bytes[..4].SequenceEqual(predecessor is null ? "MCP7"u8 : "MCP8"u8) ||
+            marker.Bytes.Length != 68 || !marker.Bytes[..4].SequenceEqual(predecessor is null ? "MCP9"u8 : "MC10"u8) ||
             !CryptographicOperations.FixedTimeEquals(marker.Bytes[4..36], binding))
             throw new InvalidDataException("Invalid checkpoint manifest binding.");
         var previous = heads.OpenCheckpoint(final - 1, Convert.ToHexString(marker.Bytes[36..]));
