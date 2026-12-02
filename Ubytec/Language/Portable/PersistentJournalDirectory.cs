@@ -113,13 +113,20 @@ internal sealed class PersistentJournalDirectory
     // collection proportional to the historical number of segments.
     // The visitor is observational: it must not delete or mutate storage.
     internal void VisitCompleteRanges(JournalStorageReference rootPin, ulong through,
+        Action<JournalRangeReference> visit) => VisitCompleteRanges(rootPin, 0, through, visit);
+
+    internal void VisitCompleteRanges(JournalStorageReference rootPin, ulong after, ulong through,
         Action<JournalRangeReference> visit)
     {
         ArgumentNullException.ThrowIfNull(visit);
         var root = ReadRoot(rootPin);
         ulong last = root.Peaks.Length == 0 ? 0 : root.Peaks[^1].Last;
-        if (through > last)
+        if (after > through || through > last)
             throw new ArgumentOutOfRangeException(nameof(through));
+        // A previously retired frontier must be a complete leaf boundary.
+        // Find reads routing metadata only, never the leaf payload.
+        if (after != 0 && Find(rootPin, after)?.Last != after)
+            throw new InvalidDataException("Retirement floor splits a segment.");
         foreach (var peak in root.Peaks)
         {
             if (peak.First > through) break;
@@ -128,13 +135,42 @@ internal sealed class PersistentJournalDirectory
 
         void Walk(JournalRangeReference range)
         {
-            if (range.First > through) return;
+            if (range.Last <= after || range.First > through) return;
             if (range.Level == 0)
             {
                 if (range.Last <= through) visit(range);
                 return;
             }
             var (left, right) = ReadNode(range);
+            Walk(left);
+            Walk(right);
+        }
+    }
+
+    // Visit all directory metadata and live leaves after the trusted
+    // retention floor. Earlier leaf identities remain in routing nodes,
+    // but their payloads need not exist. Metadata is never retired here.
+    internal void VisitLiveReferences(JournalStorageReference rootPin, ulong after,
+        Action<JournalStorageReference> metadata, Action<JournalRangeReference> leaf)
+    {
+        ArgumentNullException.ThrowIfNull(metadata);
+        ArgumentNullException.ThrowIfNull(leaf);
+        var root = ReadRoot(rootPin);
+        ulong last = root.Peaks.Length == 0 ? 0 : root.Peaks[^1].Last;
+        if (after > last || (after != 0 && Find(rootPin, after)?.Last != after))
+            throw new InvalidDataException("Invalid live-reference floor.");
+        metadata(rootPin);
+        foreach (var peak in root.Peaks) Walk(peak);
+
+        void Walk(JournalRangeReference range)
+        {
+            if (range.Level == 0)
+            {
+                if (range.Last > after) leaf(range);
+                return;
+            }
+            var (left, right) = ReadNode(range);
+            metadata(range.Block);
             Walk(left);
             Walk(right);
         }
