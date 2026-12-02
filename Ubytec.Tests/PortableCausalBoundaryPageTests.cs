@@ -52,6 +52,62 @@ public sealed class PortableCausalBoundaryPageTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    private sealed class CountingStore(IJournalBlockStore backing) : IJournalBlockStore
+    {
+        internal int Borrows { get; private set; }
+        private bool borrowed;
+        public void Put(JournalStorageBlock block) => backing.Put(block);
+        public JournalStorageBlock Read(JournalStorageReference expected) => backing.Read(expected);
+        public T ReadPublic<T>(JournalStorageReference expected, JournalPublicBlockReader<T> read)
+        {
+            if (borrowed) throw new InvalidOperationException("Reentrant provider borrow.");
+            ++Borrows;
+            borrowed = true;
+            try { return backing.ReadPublic(expected, read); }
+            finally { borrowed = false; }
+        }
+        internal void Reset() => Borrows = 0;
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PointQueryTraversesLocalSlotsWithOneAuthenticatedBorrow(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-causal-local-query-").FullName;
+        try
+        {
+            Guid session = Guid.NewGuid();
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            var store = new CountingStore(new FileJournalBlockStore(directory, access));
+            var writer = new PortableCausalBoundary.PublicPageWriter(store, session);
+            var original = PortableCausalBoundary.Empty(session);
+            for (ulong i = 0; i < 16; ++i) original = original.Tick(i * 2);
+            var first = writer.StoreClassifiedPublic(original);
+            Assert.Equal(30, first.Slot);
+            for (ulong i = 0; i < 32; ++i)
+            {
+                store.Reset();
+                Assert.Equal(original.Counter(i),
+                    PortableCausalBoundary.ReadClassifiedPublicPageCounter(store, session, first, i));
+                Assert.Equal(1, store.Borrows);
+            }
+            var changed = original.Tick(0);
+            var second = writer.StoreClassifiedPublic(changed);
+            store.Reset();
+            Assert.Equal(2UL, PortableCausalBoundary.ReadClassifiedPublicPageCounter(store, session, second, 0));
+            Assert.Equal(1, store.Borrows);
+            store.Reset();
+            Assert.Equal(1UL, PortableCausalBoundary.ReadClassifiedPublicPageCounter(store, session, second, 30));
+            Assert.Equal(2, store.Borrows);
+            // An absent dimension also terminates without materializing a tree.
+            store.Reset();
+            Assert.Equal(0UL, PortableCausalBoundary.ReadClassifiedPublicPageCounter(store, session, second, ulong.MaxValue));
+            Assert.Equal(1, store.Borrows);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void InvalidLocalForwardReferenceFailsClosed()
     {
@@ -71,6 +127,8 @@ public sealed class PortableCausalBoundaryPageTests
             store.Put(malformed);
             Assert.Throws<InvalidDataException>(() => PortableCausalBoundary.RestoreClassifiedPublicPages(
                 store, session, new(malformed.Reference, pin.Slot)));
+            Assert.Throws<InvalidDataException>(() => PortableCausalBoundary.ReadClassifiedPublicPageCounter(
+                store, session, new(malformed.Reference, pin.Slot), 0));
         }
         finally { Directory.Delete(directory, recursive: true); }
     }

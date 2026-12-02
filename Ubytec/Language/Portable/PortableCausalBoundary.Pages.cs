@@ -123,34 +123,54 @@ internal sealed partial class PortableCausalBoundary
             Convert.ToHexString(bytes[8..])), slot);
     }
 
-    private static PageRegion ReadPageRegion(IJournalBlockStore store, Guid session, PublicPagePin pin)
+    private static int ValidatePagePin(PublicPagePin pin)
     {
         int count = PageCount(pin.Page.Length);
         if (pin.Page.Kind != JournalStorageKind.Public || pin.Slot < 0 || pin.Slot >= count)
             throw new InvalidDataException("Invalid public causal page pin.");
-        // Parse just one record inside the provider lease. No nested reads.
+        return count;
+    }
+
+    private static void ValidatePage(ReadOnlySpan<byte> bytes, Guid session, PublicPagePin pin, int count)
+    {
+        if (bytes.Length != pin.Page.Length || !bytes[..4].SequenceEqual("UCP0"u8) ||
+            new Guid(bytes.Slice(4, 16)) != session ||
+            BinaryPrimitives.ReadInt32LittleEndian(bytes[20..]) != count)
+            throw new InvalidDataException("Invalid causal page header.");
+    }
+
+    private static PageRegion DecodePageRegion(ReadOnlySpan<byte> bytes, PublicPagePin pin)
+    {
+        var record = bytes.Slice(PageHeader + pin.Slot * PageRecord, PageRecord);
+        byte kind = record[0];
+        int height = record[1];
+        ulong origin = BinaryPrimitives.ReadUInt64LittleEndian(record[4..]);
+        ulong counter = BinaryPrimitives.ReadUInt64LittleEndian(record[12..]);
+        if (record[2] != 0 || record[3] != 0 || height > 64 || Align(origin, height) != origin)
+            throw new InvalidDataException("Invalid causal page region.");
+        if (kind == 2 && height > 0 && counter == 0)
+            return new PageRegion(kind, height, origin, 0,
+                DecodeLocation(record.Slice(20, 40), pin), DecodeLocation(record.Slice(60, 40), pin));
+        if (record[20..].IndexOfAnyExcept((byte)0) < 0 &&
+            (kind == 0 && height == 0 && origin == 0 && counter == 0 || kind == 1 && counter != 0))
+            return new PageRegion(kind, height, origin, counter, null, null);
+        throw new InvalidDataException("Invalid causal page record.");
+    }
+
+    private static PageRegion ReadPageRegion(IJournalBlockStore store, Guid session, PublicPagePin pin)
+    {
+        int count = ValidatePagePin(pin);
         return store.ReadPublic(pin.Page, bytes =>
         {
-            if (bytes.Length != pin.Page.Length || !bytes[..4].SequenceEqual("UCP0"u8) ||
-                new Guid(bytes.Slice(4, 16)) != session ||
-                BinaryPrimitives.ReadInt32LittleEndian(bytes[20..]) != count)
-                throw new InvalidDataException("Invalid causal page header.");
-            var record = bytes.Slice(PageHeader + pin.Slot * PageRecord, PageRecord);
-            byte kind = record[0];
-            int height = record[1];
-            ulong origin = BinaryPrimitives.ReadUInt64LittleEndian(record[4..]);
-            ulong counter = BinaryPrimitives.ReadUInt64LittleEndian(record[12..]);
-            if (record[2] != 0 || record[3] != 0 || height > 64 || Align(origin, height) != origin)
-                throw new InvalidDataException("Invalid causal page region.");
-            if (kind == 2 && height > 0 && counter == 0)
-                return new PageRegion(kind, height, origin, 0,
-                    DecodeLocation(record.Slice(20, 40), pin), DecodeLocation(record.Slice(60, 40), pin));
-            if (record[20..].IndexOfAnyExcept((byte)0) < 0 &&
-                (kind == 0 && height == 0 && origin == 0 && counter == 0 || kind == 1 && counter != 0))
-                return new PageRegion(kind, height, origin, counter, null, null);
-            throw new InvalidDataException("Invalid causal page record.");
+            ValidatePage(bytes, session, pin, count);
+            return DecodePageRegion(bytes, pin);
         });
     }
+
+    private static bool SamePage(JournalStorageReference a, JournalStorageReference b) =>
+        a.Kind == b.Kind && a.Length == b.Length && StringComparer.Ordinal.Equals(a.Digest, b.Digest);
+
+    private readonly record struct PagePathResult(ulong Counter, PublicPagePin? Next, PageRegion Parent, bool Right);
 
     private static void RequirePageChild(PageRegion parent, PageRegion child, bool right)
     {
@@ -186,15 +206,42 @@ internal sealed partial class PortableCausalBoundary
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(pin);
         if (session == Guid.Empty) throw new ArgumentException("Missing causal session.");
-        var region = ReadPageRegion(store, session, pin);
-        while (region.Kind != 0 && Align(dimension, region.Height) == region.Origin)
+        PageRegion? parent = null;
+        bool right = false;
+        while (true)
         {
-            if (region.Kind == 1) return region.Counter;
-            bool right = InRight(dimension, region.Height);
-            var child = ReadPageRegion(store, session, (right ? region.Right : region.Left)!);
-            RequirePageChild(region, child, right);
-            region = child;
+            int count = ValidatePagePin(pin);
+            // One authenticated borrow per consecutive run of local slots.
+            // External references are returned to the caller; no provider
+            // reentry and no borrowed span survives the callback.
+            var result = store.ReadPublic(pin.Page, bytes =>
+            {
+                ValidatePage(bytes, session, pin, count);
+                var current = pin;
+                var region = DecodePageRegion(bytes, current);
+                if (parent is { } previous) RequirePageChild(previous, region, right);
+                while (region.Kind != 0 && Align(dimension, region.Height) == region.Origin)
+                {
+                    if (region.Kind == 1) return new PagePathResult(region.Counter, null, default, false);
+                    bool nextRight = InRight(dimension, region.Height);
+                    var childPin = (nextRight ? region.Right : region.Left)!;
+                    if (!SamePage(current.Page, childPin.Page))
+                        return new PagePathResult(0, childPin, region, nextRight);
+                    // A same-page edge must be postorder, even if a forged
+                    // record spells it as an external digest reference.
+                    if (childPin.Slot >= current.Slot)
+                        throw new InvalidDataException("Invalid same-page causal child slot.");
+                    var child = DecodePageRegion(bytes, childPin);
+                    RequirePageChild(region, child, nextRight);
+                    current = childPin;
+                    region = child;
+                }
+                return new PagePathResult(0, null, default, false);
+            });
+            if (result.Next is not { } next) return result.Counter;
+            pin = next;
+            parent = result.Parent;
+            right = result.Right;
         }
-        return 0;
     }
 }
