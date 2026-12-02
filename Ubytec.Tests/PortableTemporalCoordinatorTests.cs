@@ -231,6 +231,30 @@ public sealed class PortableTemporalCoordinatorTests
     }
 
     [Fact]
+    public void ClockPolicyIsTypedAndLegacyOverridesCannotBypassReplayComparison()
+    {
+        using var a = new PortableTemporalCoordinator(clockPolicy: new(Guid.NewGuid(), "test", 42, true));
+        using var b = new PortableTemporalCoordinator(clockPolicy: new(Guid.NewGuid(), "test", 42, true));
+        using var changed = new PortableTemporalCoordinator(clockPolicy: new(Guid.NewGuid(), "test", 43, true));
+        using var first = a.Capture();
+        using var second = b.Capture();
+        using var other = changed.Capture();
+        Assert.Equal(new PortableSnapshotClockPolicy("test", 42, true), first.TypedClockPolicy!.Value);
+        Assert.True(first.SameClockPolicy(second));
+        Assert.False(first.SameClockPolicy(other));
+        Assert.Equal("{\"Source\":\"test\",\"ResolutionNanoseconds\":42,\"ExcludesSuspend\":true}", first.ClockPolicy);
+        var legacy = first with { ClockPolicy = first.ClockPolicy };
+        var altered = first with { ClockPolicy = other.ClockPolicy };
+        Assert.Null(legacy.TypedClockPolicy);
+        Assert.True(first.SameClockPolicy(legacy));
+        Assert.False(first.SameClockPolicy(altered));
+        var result = new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 1);
+        Assert.Equal(ConfidentialReplayReceipt.Digest(first, result), ConfidentialReplayReceipt.Digest(second, result));
+        Assert.NotEqual(ConfidentialReplayReceipt.Digest(first, result), ConfidentialReplayReceipt.Digest(other, result));
+        Assert.NotEqual(ConfidentialReplayReceipt.Digest(first, result), ConfidentialReplayReceipt.Digest(legacy, result));
+    }
+
+    [Fact]
     public void ResourceSnapshotsCompareBinaryRowsAndProjectLegacyDiagnosticShape()
     {
         using var a = new PortableSnapshotResources();

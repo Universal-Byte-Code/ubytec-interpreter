@@ -145,13 +145,16 @@ internal sealed class PortableSnapshotResources : IReadOnlyList<string>, IDispos
             try
             {
                 using var buffer = new MemoryStream();
-                using (var json = new Utf8JsonWriter(buffer))
+                try
                 {
-                    var reader = new PortableEventBinaryCodec.Reader(bytes);
-                    ProjectRow(json, reader);
-                    if (reader.Remaining != 0) throw new InvalidDataException("Trailing resource row bytes.");
+                    using (var json = new Utf8JsonWriter(buffer))
+                    {
+                        var reader = new PortableEventBinaryCodec.Reader(bytes);
+                        ProjectRow(json, reader);
+                        if (reader.Remaining != 0) throw new InvalidDataException("Trailing resource row bytes.");
+                    }
+                    return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, checked((int)buffer.Length));
                 }
-                try { return Encoding.UTF8.GetString(buffer.GetBuffer(), 0, checked((int)buffer.Length)); }
                 finally { if (secrets[index]) CryptographicOperations.ZeroMemory(buffer.GetBuffer()); }
             }
             finally { if (secrets[index]) CryptographicOperations.ZeroMemory(bytes); }

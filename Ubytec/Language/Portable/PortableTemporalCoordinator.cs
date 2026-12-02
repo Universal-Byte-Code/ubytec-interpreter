@@ -27,11 +27,40 @@ public readonly record struct PortableFixedSteps(ulong Steps, ulong Remainder)
     }
 }
 
+internal readonly record struct PortableSnapshotClockPolicy(string Source, ulong? ResolutionNanoseconds, bool? ExcludesSuspend)
+{
+    internal string Project() => JsonSerializer.Serialize(new { Source, ResolutionNanoseconds, ExcludesSuspend });
+}
+
 public sealed record PortableTemporalSnapshot(ulong Round, IReadOnlyList<string> Trace,
     IReadOnlyList<string> Contexts, IReadOnlyList<PortableJournalEntry> Journal,
     IReadOnlyList<PortableClockObservation> Observations, IReadOnlyList<PortableJournalEntry> Pending,
     string ClockPolicy, IReadOnlyList<string> Resources) : IDisposable
 {
+    private string? legacyClockPolicy = ClockPolicy;
+    private PortableSnapshotClockPolicy? typedClockPolicy;
+    public string ClockPolicy
+    {
+        get => typedClockPolicy is { } policy ? policy.Project() : legacyClockPolicy!;
+        init { legacyClockPolicy = value; typedClockPolicy = null; }
+    }
+
+    internal PortableSnapshotClockPolicy? TypedClockPolicy => typedClockPolicy;
+
+    internal PortableTemporalSnapshot(ulong round, IReadOnlyList<string> trace,
+        IReadOnlyList<string> contexts, IReadOnlyList<PortableJournalEntry> journal,
+        IReadOnlyList<PortableClockObservation> observations, IReadOnlyList<PortableJournalEntry> pending,
+        PortableSnapshotClockPolicy policy, IReadOnlyList<string> resources)
+        : this(round, trace, contexts, journal, observations, pending, "", resources)
+    {
+        typedClockPolicy = policy;
+        legacyClockPolicy = null;
+    }
+
+    internal bool SameClockPolicy(PortableTemporalSnapshot other) =>
+        typedClockPolicy is { } a && other.typedClockPolicy is { } b
+            ? a == b : string.Equals(ClockPolicy, other.ClockPolicy, StringComparison.Ordinal);
+
     // Trusted replay metadata; not guest authority or a portable signature.
     internal string? NominalPolicyDigest { get; init; }
 
@@ -815,7 +844,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 pair.Value.Timer, deadline, pair.Value.Visibility));
         }
         contexts.Seal();
-        string policy = JsonSerializer.Serialize(new { ClockDomain.Source, ClockDomain.ResolutionNanoseconds, ClockDomain.ExcludesSuspend });
+        var policy = new PortableSnapshotClockPolicy(ClockDomain.Source, ClockDomain.ResolutionNanoseconds, ClockDomain.ExcludesSuspend);
         journal = _admissions.CopyCommitted();
         pending = _admissions.CopyPending();
         return new(Round, trace, contexts,
@@ -838,7 +867,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         RequireBoundary();
         if (_replay is null || _replay.Count != 0) throw new InvalidDataException("Replay has unused observations or no replay source.");
         using var actual = Capture();
-        if (actual.Round != expected.Round || actual.ClockPolicy != expected.ClockPolicy ||
+        if (actual.Round != expected.Round || !actual.SameClockPolicy(expected) ||
             !string.Equals(actual.NominalPolicyDigest, expected.NominalPolicyDigest, StringComparison.Ordinal) ||
             !PortableSnapshotTrace.ReplayEquals(actual.Trace, expected.Trace) || !PortableSnapshotContexts.ReplayEquals(actual.Contexts, expected.Contexts) ||
             !actual.Journal.SequenceEqual(expected.Journal) || !actual.Observations.SequenceEqual(expected.Observations) ||

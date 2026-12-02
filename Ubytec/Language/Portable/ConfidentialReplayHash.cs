@@ -12,7 +12,7 @@ internal static class ConfidentialReplayHash
     internal static byte[] Single(PortableTemporalSnapshot? snapshot, ConfidentialInvocationResult result)
     {
         using var sink = new Commitment();
-        sink.Writer.U32(0x33535255); // URS3
+        sink.Writer.U32(0x34535255); // URS4
         Snapshot(sink.Writer, snapshot);
         Result(sink.Writer, result);
         return sink.Finish();
@@ -21,7 +21,7 @@ internal static class ConfidentialReplayHash
     internal static byte[] Batch(PortableTemporalSnapshot? snapshot, IReadOnlyList<ConfidentialInvocationResult> results)
     {
         using var sink = new Commitment();
-        sink.Writer.U32(0x33425255); // URB3
+        sink.Writer.U32(0x34425255); // URB4
         Snapshot(sink.Writer, snapshot);
         sink.Writer.I32(results.Count);
         foreach (var result in results) Result(sink.Writer, result);
@@ -71,7 +71,16 @@ internal static class ConfidentialReplayHash
             w.U64(row.RequestOrdinal);
         }
         Journal(w, snapshot.Pending);
-        w.String(snapshot.ClockPolicy);
+        w.Bool(snapshot.TypedClockPolicy.HasValue);
+        if (snapshot.TypedClockPolicy is { } policy)
+        {
+            w.String(policy.Source);
+            w.Bool(policy.ResolutionNanoseconds.HasValue);
+            if (policy.ResolutionNanoseconds is { } resolution) w.U64(resolution);
+            w.Bool(policy.ExcludesSuspend.HasValue);
+            if (policy.ExcludesSuspend is { } excludes) w.Bool(excludes);
+        }
+        else w.String(snapshot.ClockPolicy);
         var resources = snapshot.Resources as PortableSnapshotResources;
         w.Bool(resources is not null);
         if (resources is not null) resources.WriteCommitment(w);
