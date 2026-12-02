@@ -15,15 +15,17 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
     private readonly IJournalBlockStore pages;
     private readonly SegmentedCausalPageStore? segments;
     private readonly PortableCausalBoundary.PublicPageWriter writer;
+    private readonly bool enableMetaRoots;
     private bool faulted;
     private JournalHeadCheckpoint? verifiedSourceAnchor;
     internal JournalHeadCheckpoint Checkpoint { get; private set; }
 
     private MediumJournalBoundaryArchive(FileJournalHeadStore source, JournalHeadCheckpoint sourcePin,
-        FileJournalHeadStore heads, IJournalBlockStore pages, JournalHeadCheckpoint checkpoint)
+        FileJournalHeadStore heads, IJournalBlockStore pages, JournalHeadCheckpoint checkpoint, bool enableMetaRoots)
     {
         this.source = source; this.sourcePin = sourcePin; this.heads = heads; this.pages = pages;
         Checkpoint = checkpoint;
+        this.enableMetaRoots = enableMetaRoots;
         segments = pages as SegmentedCausalPageStore;
         writer = new(pages, source.JournalId, compact: true);
         RequireAnchor(checkpoint);
@@ -35,7 +37,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
     internal static MediumJournalBoundaryArchive Open(string directory, JournalStorageAccess access,
         FileJournalHeadStore source, JournalHeadCheckpoint sourcePin, Guid archiveId,
         string sourceGenesisDigest, ReadOnlySpan<byte> masterKey, JournalHeadCheckpoint? minimum = null,
-        IJournalDirectoryBarrier? barrier = null, bool segmentedPages = false)
+        IJournalDirectoryBarrier? barrier = null, bool segmentedPages = false, bool enableMetaRoots = true)
     {
         if (source.RowWidth != PublicMediumJournalBridge.Width || archiveId == Guid.Empty ||
             archiveId == source.JournalId || masterKey.Length != 32)
@@ -65,7 +67,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
             var current = minimum is null ? heads.Create() :
                 heads.OpenCheckpoint(minimum.Generation, minimum.Digest);
             // Recover only from the independently pinned minimum.
-            var result = new MediumJournalBoundaryArchive(source, admitted, heads, pages, current);
+            var result = new MediumJournalBoundaryArchive(source, admitted, heads, pages, current, enableMetaRoots);
             while (heads.ReadNext(result.Checkpoint) is { } next)
             {
                 result.RequireAnchor(next);
@@ -83,7 +85,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         ulong count = range.Last - range.First + 1;
         if (bytes.Length < HeaderBytes)
             throw new InvalidDataException("Invalid boundary root table.");
-        if ((bytes[..4].SequenceEqual("VBP2"u8) || bytes[..4].SequenceEqual("VBP3"u8))) ValidateDeltaRootTable(bytes, count);
+        if (bytes[..4].SequenceEqual("VBP4"u8)) ValidateMetaTable(bytes, count);
+        else if (bytes[..4].SequenceEqual("VBP2"u8) || bytes[..4].SequenceEqual("VBP3"u8)) ValidateDeltaRootTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP1"u8)) ValidatePackedRoots(bytes, count);
         else if (!bytes[..4].SequenceEqual("VBP0"u8) ||
             (bytes.Length - HeaderBytes) % PinBytes != 0 ||
@@ -128,7 +131,9 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         return heads.ReadPublic(range.Block, bytes =>
         {
             _ = DecodeAnchor(bytes, range);
-            if ((bytes[..4].SequenceEqual("VBP2"u8) || bytes[..4].SequenceEqual("VBP3"u8)))
+            if (bytes[..4].SequenceEqual("VBP4"u8))
+                return ReadMetaRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
+            if (bytes[..4].SequenceEqual("VBP2"u8) || bytes[..4].SequenceEqual("VBP3"u8))
                 return ReadDeltaRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBP1"u8))
                 return new RootRecipe(ReadPackedRoot(bytes, ordinal - range.First), null);
@@ -157,7 +162,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         ulong baseline = PortableCausalBoundary.ReadClassifiedPublicPageCounter(pages, source.JournalId,
             recipe.Basis, dimension);
         return recipe.Patches is { } patches && PortableCausalBoundary.TryPatchedCounter(patches, dimension, out ulong counter)
-            ? counter : baseline;
+            ? (recipe.Monotone ? Math.Max(baseline, counter) : counter) : baseline;
     }
 
     // Batch size is a working-set policy, not a history/event quota.

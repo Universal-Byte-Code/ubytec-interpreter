@@ -134,6 +134,27 @@ internal sealed partial class PortableCausalBoundary
             catch { failed = true; throw; }
         }
 
+        // Bounded dry-run estimate of additional distinct nodes. No writes
+        // or mutation of the writer index. Unknown estimates never decide
+        // an encoding. Dedicated append-only archive invokes this between
+        // batches; it is not a retirement authorization.
+        internal int? EstimateUnstoredRegions(IEnumerable<PortableCausalBoundary> boundaries)
+        {
+            var seen = new HashSet<Node>();
+            bool Walk(Node? node)
+            {
+                if (node is null || known.TryGetValue(node, out _) || !seen.Add(node)) return true;
+                if (seen.Count > 4096) return false;
+                return node.Uniform || Walk(node.Left) && Walk(node.Right);
+            }
+            foreach (var boundary in boundaries)
+            {
+                if (boundary.Session != session) throw new InvalidOperationException("Incompatible causal archive session.");
+                if (!Walk(boundary.root)) return null;
+            }
+            return seen.Count;
+        }
+
         private Location Write(Node? node)
         {
             if (node is not null && known.TryGetValue(node, out var saved)) return saved;

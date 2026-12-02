@@ -53,10 +53,10 @@ internal sealed partial class MediumJournalBoundaryArchive
     }
 
     private sealed record RootRecipe(PortableCausalBoundary.PublicPagePin Basis,
-        PortableCausalBoundary.RegionPatch[]? Patches)
+        PortableCausalBoundary.RegionPatch[]? Patches, bool Monotone = false)
     {
         internal PortableCausalBoundary Apply(PortableCausalBoundary baseline) =>
-            Patches is null ? baseline : baseline.ApplyRegionDelta(Patches);
+            Patches is null ? baseline : Monotone ? baseline.ApplyMetaDelta(Patches) : baseline.ApplyRegionDelta(Patches);
     }
 
     private byte[] EncodeRootTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
@@ -78,6 +78,9 @@ internal sealed partial class MediumJournalBoundaryArchive
                 recordBytes = checked(recordBytes + FullRootRecord);
             }
         }
+
+        if (enableMetaRoots && PlanMetaRoot(roots, deltas, writer.EstimateUnstoredRegions) is { } meta)
+            return EncodeMetaTable(anchor, meta);
 
         // Crucially, do not persist the full trees of roots represented
         // by patches. The fixed representation is the admission bound:

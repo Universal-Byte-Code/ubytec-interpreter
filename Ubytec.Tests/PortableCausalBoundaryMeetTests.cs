@@ -32,6 +32,42 @@ public sealed class PortableCausalBoundaryMeetTests
     }
 
     [Fact]
+    public void SyntheticRootCompetesWithRealAnchorsAndRecoversConcurrentBranches()
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-meta-root-").FullName;
+        try
+        {
+            var session = Guid.NewGuid();
+            var common = PortableCausalBoundary.Empty(session);
+            for (ulong i = 0; i < 128; ++i) common = common.Tick(i);
+            var roots = new PortableCausalBoundary[16];
+            for (int i = 0; i < roots.Length; ++i)
+            {
+                var root = common;
+                for (int j = 0; j < 5; ++j) root = root.Tick(256UL + (ulong)(i * 16 + j * 2));
+                roots[i] = root;
+            }
+            var store = new FileJournalBlockStore(directory, JournalStorageAccess.Buffered);
+            var writer = new PortableCausalBoundary.PublicPageWriter(store, session, compact: true);
+            var direct = MediumJournalBoundaryArchive.PlanRootDeltas(roots);
+            var plan = MediumJournalBoundaryArchive.PlanMetaRoot(roots, direct, writer.EstimateUnstoredRegions);
+            Assert.NotNull(plan);
+            Assert.Equal(CausalRelation.Equal, common.Compare(plan!.Basis));
+            Assert.True(plan.AdditionalRegions < plan.DirectRegions);
+            var pin = writer.StoreClassifiedPublic(plan.Basis);
+            var table = MediumJournalBoundaryArchive.EncodeMetaTable(new byte[44], pin, plan);
+            for (int i = 0; i < roots.Length; ++i)
+                Assert.Equal(roots[i].ToVector().Encode(),
+                    MediumJournalBoundaryArchive.RestoreMetaRoot(store, session, table, (ulong)roots.Length, (ulong)i)
+                        .ToVector().Encode());
+            table[80] = 1;
+            Assert.Throws<InvalidDataException>(() =>
+                MediumJournalBoundaryArchive.RestoreMetaRoot(store, session, table, (ulong)roots.Length, 0));
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Fact]
     public void FullU64ExtentAndSyntheticCommonBaseNeedNoExpansion()
     {
         var empty = PortableCausalBoundary.Empty(Guid.NewGuid());
