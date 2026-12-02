@@ -155,7 +155,7 @@ internal sealed partial class MediumJournalBoundaryArchive
     {
         ValidateHierarchyTable(table, count);
         var recipe = ReadHierarchyRoot(table, count, index);
-        return recipe.Apply(PortableCausalBoundary.RestoreClassifiedPublicPages(pages, session, recipe.Basis));
+        return recipe.Apply(PortableCausalBoundary.RestoreClassifiedPublicPages(pages, session, recipe.Basis!));
     }
 
     internal static ulong ReadHierarchyCounter(IJournalBlockStore pages, Guid session,
@@ -164,6 +164,6 @@ internal sealed partial class MediumJournalBoundaryArchive
         ValidateHierarchyTable(table, count);
         var recipe = ReadHierarchyRoot(table, count, index);
         return recipe.Counter(PortableCausalBoundary.ReadClassifiedPublicPageCounter(pages, session,
-            recipe.Basis, dimension), dimension);
+            recipe.Basis!, dimension), dimension);
     }
 }

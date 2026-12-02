@@ -124,6 +124,6 @@ internal sealed partial class MediumJournalBoundaryArchive
     {
         ValidateMetaTable(table, count);
         var recipe = ReadMetaRoot(table, count, index);
-        return recipe.Apply(PortableCausalBoundary.RestoreClassifiedPublicPages(pages, session, recipe.Basis));
+        return recipe.Apply(PortableCausalBoundary.RestoreClassifiedPublicPages(pages, session, recipe.Basis!));
     }
 }

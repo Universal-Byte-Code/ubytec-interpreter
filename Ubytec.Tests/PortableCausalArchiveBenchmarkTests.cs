@@ -86,6 +86,7 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
             var segmentedValues = new ulong[queries.Length];
             var directValues = new ulong[queries.Length];
             var flatValues = new ulong[queries.Length];
+            var treeValues = new ulong[queries.Length];
 
             void Legacy()
             {
@@ -112,14 +113,16 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                 });
             }
 
-            void Paged(bool segmented, ulong[] values, bool meta = true, bool hierarchical = true)
+            void Paged(bool segmented, ulong[] values, bool meta = true, bool hierarchical = true, bool geometry = true)
             {
-                string backend = !meta ? "UCP-direct" : !hierarchical ? "UCP-flat" : segmented ? "UCP-segmented" : "UCP-loose";
+                string backend = !meta ? "UCP-direct" : !hierarchical ? "UCP-flat" :
+                    !geometry ? "UCP-tree" : segmented ? "UCP-segmented" : "UCP-loose";
                 string pagedPath = Path.Combine(directory, backend);
                 Guid pagedId = Guid.NewGuid();
                 JournalHeadCheckpoint pagedMinimum;
                 using (var archive = MediumJournalBoundaryArchive.Open(pagedPath, access,
-                    source, sourcePin, pagedId, genesis.Digest, new byte[32], segmentedPages: segmented, enableMetaRoots: meta, enableHierarchy: hierarchical))
+                    source, sourcePin, pagedId, genesis.Digest, new byte[32], segmentedPages: segmented, enableMetaRoots: meta, enableHierarchy: hierarchical,
+                    enableGeometry: meta && hierarchical && geometry))
                 {
                     pagedMinimum = archive.Checkpoint;
                     Measure(backend, "extend", pagedPath, () =>
@@ -145,6 +148,11 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
             Assert.Equal(legacyValues, pagedValues);
             Assert.Equal(legacyValues, segmentedValues);
             Assert.Equal(legacyValues, directValues);
+            if (!fanout)
+            {
+                Paged(false, treeValues, geometry: false);
+                Assert.Equal(legacyValues, treeValues);
+            }
             if (hierarchy)
             {
                 Paged(false, flatValues, true, false);

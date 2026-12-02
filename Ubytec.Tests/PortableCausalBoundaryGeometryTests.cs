@@ -43,7 +43,9 @@ public sealed class PortableCausalBoundaryGeometryTests
         Assert.Equal(ulong.MaxValue - 15, restored.Row(15).Counter);
         Assert.Equal(1L, PortableCausalBoundary.FromUniformInterval(session, restored.Row(15)).RegionCount);
         Assert.Equal(ulong.MaxValue - 15, MediumJournalBoundaryArchive.GeometricCounter(restored.Row(15), ulong.MaxValue));
-        Assert.Throws<InvalidDataException>(() => MediumJournalBoundaryArchive.DecodeAffineTable(table, ulong.MaxValue));
+        var overflowing = MediumJournalBoundaryArchive.EncodeAffineTable(new byte[44],
+            new MediumJournalBoundaryArchive.AffineSurface(0, 1, ulong.MaxValue, 0, 0, 1));
+        Assert.Throws<InvalidDataException>(() => MediumJournalBoundaryArchive.DecodeAffineTable(overflowing, 2));
     }
 
     [Fact]

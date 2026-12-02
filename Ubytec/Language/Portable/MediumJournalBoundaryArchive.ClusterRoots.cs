@@ -215,6 +215,6 @@ internal sealed partial class MediumJournalBoundaryArchive
     {
         ValidateClusterTable(table, count);
         var recipe = ReadClusterRoot(table, count, index);
-        return recipe.Apply(PortableCausalBoundary.RestoreClassifiedPublicPages(pages, session, recipe.Basis));
+        return recipe.Apply(PortableCausalBoundary.RestoreClassifiedPublicPages(pages, session, recipe.Basis!));
     }
 }
