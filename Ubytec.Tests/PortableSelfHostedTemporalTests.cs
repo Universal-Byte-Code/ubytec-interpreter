@@ -5380,7 +5380,7 @@ public sealed class PortableSelfHostedTemporalTests
                             using (var checkpoint = new MediumCheckpointStore(checkpointPath, blocks, checkpointId,
                                 secondHeads.JournalId, interrupted, recoveryVectors.Checkpoint, sparseEvidence,
                                 sparsePin, layout, checkpointKey, ConfidentialPlaintextMemory.Guarded, barrier))
-                                checkpointPin = checkpoint.Build(secondHeads, rootRecovery);
+                                checkpointPin = checkpoint.Build(secondHeads, rootRecovery, recoveryVectors);
                             Assert.Equal((ulong)layout.Count + 1, checkpointPin.LastOrdinal);
                             stagedCheckpointPin = checkpointPin;
                             stagedCheckpointId = checkpointId;
@@ -6135,6 +6135,39 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(8L, Marshal.ReadInt64(scalarQueue, 4 * 8));
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
+    }
+
+    [Fact]
+    public void CheckpointVectorHistoryRejectsInventedOrOmittedCausalLanes()
+    {
+        // Public synthetic oracle: two genesis roots, one local send,
+        // then a receive joining the two independent dimensions.
+        ulong[][] vectors = [[1, 0], [0, 1], [2, 0], [2, 2]];
+        using var proof = new MediumCheckpointVectorHistory(2, ConfidentialPlaintextMemory.Guarded,
+            (ordinal, destination) => vectors[checked((int)ordinal - 1)].AsSpan().CopyTo(destination));
+        ulong[] Row(ulong ordinal, ulong context, ulong sequence, ulong prior, ulong dependency)
+        {
+            var row = new ulong[39];
+            row[1] = context; row[2] = sequence; row[4] = ordinal;
+            row[13] = prior; row[21] = dependency;
+            return row;
+        }
+        proof.Apply(Row(1, 1, 1, 0, 0));
+        proof.Apply(Row(2, 2, 1, 0, 0));
+        proof.Apply(Row(3, 1, 2, 1, 0));
+        vectors[3][0] = 0;
+        Assert.Throws<InvalidDataException>(() => proof.Apply(Row(4, 2, 2, 2, 3)));
+        vectors[3][0] = 3;
+        Assert.Throws<InvalidDataException>(() => proof.Apply(Row(4, 2, 2, 2, 3)));
+        vectors[3][0] = 2;
+        proof.Apply(Row(4, 2, 2, 2, 3));
+        proof.RequireFrontier(4);
+        ulong[] evidence = new ulong[6 + 4 + 39];
+        evidence[0] = 4; evidence[5] = 2;
+        evidence[6] = 1; evidence[7] = 2; evidence[8] = 2; evidence[9] = 2;
+        proof.VerifyEvidence(evidence);
+        evidence[7] = 1;
+        Assert.Throws<InvalidDataException>(() => proof.VerifyEvidence(evidence));
     }
 
     [Fact]

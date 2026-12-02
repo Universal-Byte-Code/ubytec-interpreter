@@ -57,7 +57,7 @@ internal sealed class MediumCheckpointStore : IDisposable
         // Bind only public admission metadata and authenticated pins. The
         // source and vector payloads need not exist to reopen this store.
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V3\0"u8);
+        hash.AppendData("UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V4\0"u8);
         Span<byte> id = stackalloc byte[16];
         foreach (Guid value in new[] { source, checkpointId, evidence.JournalId })
         {
@@ -172,7 +172,7 @@ internal sealed class MediumCheckpointStore : IDisposable
 
     private void VerifyHistory(FileJournalHeadStore sourceHeads,
         MediumCheckpointTransportHistory history, NativeMediumJournalSession.CheckpointMediumHistory media,
-        MediumCheckpointContextHistory contexts)
+        MediumCheckpointContextHistory contexts, MediumCheckpointVectorHistory vectors)
     {
         using var owner = new ConfidentialPlaintextBuffer(PublicMediumJournalBridge.Width * sizeof(ulong), memory);
         using var dependency = new ConfidentialPlaintextBuffer(PublicMediumJournalBridge.Width * sizeof(ulong), memory);
@@ -189,19 +189,68 @@ internal sealed class MediumCheckpointStore : IDisposable
             var row = MemoryMarshal.Cast<byte, ulong>(owner.Span);
             ReadHistoryEvent(sourceHeads, ordinal, row);
             contexts.Apply(row, history, ReadClock);
+            vectors.Apply(row);
             history.Apply(row);
             media.Apply(row);
             row.Clear();
             if (ordinal == sourcePin.LastOrdinal) break;
         }
         history.RequireFrontier(sourcePin.LastOrdinal);
+        vectors.RequireFrontier(sourcePin.LastOrdinal);
     }
 
     // One new checkpoint identity per transaction attempt. If interrupted,
     // a partial head cannot pass OpenComplete. A final rename with an
     // uncertain barrier can be recovered using its exact external pin.
     internal JournalHeadCheckpoint Build(FileJournalHeadStore sourceHeads,
-        NativeMediumJournalSession session, IConfidentialKemEncapsulator? sender = null)
+        NativeMediumJournalSession session, MediumJournalVectorArchive archive)
+    {
+        ArgumentNullException.ThrowIfNull(archive);
+        if (access is not null) throw new UnauthorizedAccessException("Public archive cannot verify a confidential checkpoint.");
+        archive.RequireCheckpointSource(sourceHeads, sourcePin);
+        if (!SamePin(archive.Checkpoint, vectorPin) || vectorPin.LastOrdinal != sourcePin.LastOrdinal)
+            throw new InvalidDataException("Checkpoint requires the exact complete vector prefix.");
+        void Read(ulong ordinal, Span<ulong> destination)
+        {
+            if (!SamePin(archive.Checkpoint, vectorPin) ||
+                !archive.TryRead(ordinal, out var clock) || clock is null || clock.Session != source)
+                throw new InvalidDataException("Missing pinned public checkpoint vector.");
+            destination.Clear();
+            ulong previous = 0;
+            foreach (var lane in clock.Components)
+            {
+                if (lane.Dimension <= previous || lane.Dimension > (ulong)destination.Length || lane.Counter == 0)
+                    throw new InvalidDataException("Invalid checkpoint vector dimension.");
+                destination[(int)lane.Dimension - 1] = lane.Counter;
+                previous = lane.Dimension;
+            }
+        }
+        return BuildCore(sourceHeads, session, Read, null);
+    }
+
+    internal JournalHeadCheckpoint Build(FileJournalHeadStore sourceHeads,
+        NativeMediumJournalSession session, ConfidentialMediumVectorArchive archive, IConfidentialKemEncapsulator sender)
+    {
+        ArgumentNullException.ThrowIfNull(archive);
+        if (access is null) throw new UnauthorizedAccessException("Protected archive requires confidential checkpoint authority.");
+        archive.RequireCheckpointSource(sourceHeads, sourcePin, memory);
+        archive.RequireEvidenceAuthority(access);
+        if (!SamePin(archive.Checkpoint, vectorPin) || vectorPin.LastOrdinal != sourcePin.LastOrdinal)
+            throw new InvalidDataException("Checkpoint requires the exact complete protected vector prefix.");
+        void Read(ulong ordinal, Span<ulong> destination)
+        {
+            if (!SamePin(archive.Checkpoint, vectorPin))
+                throw new InvalidDataException("Protected checkpoint vector pin changed.");
+            using var clock = archive.Read(ordinal);
+            if (clock.Session != source) throw new InvalidDataException("Protected vector session differs.");
+            MediumCheckpointVectorHistory.Decode(clock.Cells, clock.Count, destination);
+        }
+        return BuildCore(sourceHeads, session, Read, sender);
+    }
+
+    private JournalHeadCheckpoint BuildCore(FileJournalHeadStore sourceHeads,
+        NativeMediumJournalSession session, MediumCheckpointVectorHistory.ReadVector readVector,
+        IConfidentialKemEncapsulator? sender)
     {
         ArgumentNullException.ThrowIfNull(sourceHeads);
         ArgumentNullException.ThrowIfNull(session);
@@ -223,7 +272,24 @@ internal sealed class MediumCheckpointStore : IDisposable
             using var frontier = session.CaptureCheckpointFrontier(sourceHeads, sourcePin, memory);
             using var contexts = new MediumCheckpointContextHistory(layout.Contexts,
                 MemoryMarshal.Cast<byte, ulong>(frontier.ReadOnlySpan)[4], memory);
-            VerifyHistory(sourceHeads, history, media, contexts);
+            using var vectors = new MediumCheckpointVectorHistory(layout.Contexts, memory, readVector);
+            VerifyHistory(sourceHeads, history, media, contexts, vectors);
+            // Bind every persisted evidence event and vector to the
+            // independently validated source and archive, before the
+            // manifest is reachable. The restore gate still checks
+            // exact ordered root coverage against staged state.
+            using (var original = new ConfidentialPlaintextBuffer(PublicMediumJournalBridge.Width * sizeof(ulong), memory))
+            {
+                evidence.VisitOrdered(evidencePin, record =>
+                {
+                    var row = MemoryMarshal.Cast<byte, ulong>(original.Span);
+                    ReadHistoryEvent(sourceHeads, record[0], row);
+                    if (!row.SequenceEqual(MediumCheckpointCausalEvidence.Event(record)))
+                        throw new InvalidDataException("Checkpoint evidence differs from its authenticated source event.");
+                    vectors.VerifyEvidence(record);
+                    row.Clear();
+                });
+            }
             var current = heads.Create();
             int index = 0;
             session.VisitCheckpointSections(sourceHeads, sourcePin, memory, layout, (section, bytes) =>
@@ -254,7 +320,7 @@ internal sealed class MediumCheckpointStore : IDisposable
             evidence.SynchronizeComplete(evidencePin, barrier);
             RequireStateAuthority();
             byte[] marker = new byte[68];
-            "MCP3"u8.CopyTo(marker);
+            "MCP4"u8.CopyTo(marker);
             binding.CopyTo(marker, 4);
             Convert.FromHexString(current.Digest).CopyTo(marker, 36);
             return heads.Append(current, (ulong)layout.Count + 1, 1,
@@ -275,7 +341,7 @@ internal sealed class MediumCheckpointStore : IDisposable
             ?? throw new InvalidDataException("Missing checkpoint manifest.");
         var marker = heads.ReadBlock(range.Block);
         if (range.First != final || range.Last != final || marker.Reference.Kind != JournalStorageKind.Public ||
-            marker.Bytes.Length != 68 || !marker.Bytes[..4].SequenceEqual("MCP3"u8) ||
+            marker.Bytes.Length != 68 || !marker.Bytes[..4].SequenceEqual("MCP4"u8) ||
             !CryptographicOperations.FixedTimeEquals(marker.Bytes[4..36], binding))
             throw new InvalidDataException("Invalid checkpoint manifest binding.");
         var previous = heads.OpenCheckpoint(final - 1, Convert.ToHexString(marker.Bytes[36..]));
