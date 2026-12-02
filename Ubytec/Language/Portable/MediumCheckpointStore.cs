@@ -458,6 +458,64 @@ internal sealed class MediumCheckpointStore : IDisposable
         finally { busy = false; }
     }
 
+    // Non-destructive preflight. The exact current semantic checkpoint
+    // must be independently admitted; read every section and its retained
+    // evidence before offering even one candidate. A physical sweep still
+    // needs a durable retirement record, exclusive provider custody and a
+    // complete inventory of all other live pins. Do not delete in visitor.
+    // Keep source directory metadata and secret descriptors: their stable
+    // identities support ancestry, vector binding and restart discovery.
+    internal ulong PlanSourcePayloadRetirement(FileJournalHeadStore sourceHeads,
+        JournalHeadCheckpoint frontier, JournalHeadCheckpoint pin,
+        MediumJournalRetention retention, Action<JournalRangeReference, JournalStorageReference> visit)
+    {
+        ArgumentNullException.ThrowIfNull(sourceHeads);
+        ArgumentNullException.ThrowIfNull(frontier);
+        ArgumentNullException.ThrowIfNull(visit);
+        if (busy || sourceHeads.JournalId != source ||
+            sourceHeads.RowWidth != PublicMediumJournalBridge.Width ||
+            !SamePin(sourcePin, frontier))
+            throw new InvalidDataException("Retirement requires the exact source checkpoint frontier.");
+        ulong requested = retention.PlanRetireThrough(frontier.LastOrdinal,
+            sourcePin.LastOrdinal, vectorPin.LastOrdinal);
+        if (requested == 0) return 0;
+        var admitted = sourceHeads.OpenCheckpoint(frontier.Generation, frontier.Digest);
+        if (!SamePin(admitted, frontier) || sourceHeads.ReadNext(admitted) is not null)
+            throw new InvalidOperationException("Retirement planning requires the latest clean source head.");
+        sourceHeads.SynchronizeCheckpoint(admitted, barrier);
+        Visit(pin, (_, _) => { });
+        VisitRestoreEvidence(pin, _ => { });
+        ulong through = 0;
+        sourceHeads.VisitCompleteRanges(admitted, requested, range =>
+        {
+            // No private row is opened or exported during planning.
+            var block = sourceHeads.ReadBlock(range.Block);
+            if (ConfidentialJournalRange.IsDescriptor(block))
+            {
+                if (access is null)
+                    throw new InvalidDataException("Confidential range in public source.");
+                var descriptor = ConfidentialJournalRange.Decode(block, source,
+                    PublicMediumJournalBridge.Width, range.First, range.Last - range.First + 1);
+                if (descriptor.Domain != access.Domain || descriptor.PolicyDigest != access.Policy.Digest)
+                    throw new UnauthorizedAccessException("Retirement range protection differs.");
+                _ = sourceHeads.ReadBlock(descriptor.Projection);
+                _ = sourceHeads.ReadBlock(descriptor.Ciphertext);
+                visit(range, descriptor.Projection);
+                visit(range, descriptor.Ciphertext);
+            }
+            else
+            {
+                if (block.Reference.Kind != JournalStorageKind.Public)
+                    throw new InvalidDataException("Invalid source payload classification.");
+                JournalSegmentCodec.Validate(block.Bytes, PublicMediumJournalBridge.Width,
+                    range.First, range.Last - range.First + 1);
+                visit(range, range.Block);
+            }
+            through = range.Last;
+        });
+        return through;
+    }
+
     internal JournalHeadCheckpoint OpenComplete(JournalHeadCheckpoint pin)
     {
         RequireStateAuthority();
