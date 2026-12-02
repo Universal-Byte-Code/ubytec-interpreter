@@ -47,6 +47,15 @@ internal sealed class MediumCheckpointVectorHistory : IDisposable
         foreach (ulong padding in sparse[(count * 2)..]) Require(padding == 0);
     }
 
+    // The caller must first bind the authenticated complete predecessor
+    // manifest and its vector head. Older vectors are supplied exclusively
+    // by the retained dependency reader; no historical scan is implied.
+    internal void Seed(ulong ordinal)
+    {
+        Require(last == 0 && ordinal >= (ulong)contexts);
+        last = ordinal;
+    }
+
     internal void Apply(ReadOnlySpan<ulong> row)
     {
         Require(row.Length == PublicMediumJournalBridge.Width && last != ulong.MaxValue &&

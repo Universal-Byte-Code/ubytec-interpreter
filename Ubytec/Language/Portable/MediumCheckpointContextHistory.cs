@@ -63,6 +63,37 @@ internal sealed class MediumCheckpointContextHistory : IDisposable
         Require(ready != 0);
     }
 
+    // Trusted seed from the previously authenticated complete manifest.
+    // Preserve the frozen eligibility mask even for contexts that have
+    // already run during this round. Recomputing it would change ordering.
+    internal void Seed(ReadOnlySpan<ulong> frontier, ReadOnlySpan<ulong> image)
+    {
+        Require(last == 0 && frontier.Length == 11 && image.Length == contexts * 11 &&
+            frontier[0] >= (ulong)contexts && frontier[2] <= (ulong)contexts &&
+            frontier[3] <= (ulong)contexts && frontier[4] == fuel && frontier[9] == (ulong)contexts);
+        ulong ordinal = frontier[0], remaining = ordinal, active = 0;
+        Require(frontier[1] != 0 || (frontier[3] == 0 && ordinal == (ulong)contexts &&
+            frontier[2] == (ulong)contexts));
+        for (int i = 0; i < contexts; ++i)
+        {
+            var row = image.Slice(i * 11, 11);
+            Require(row[0] is 1 or 2 or 3 or 5 or 6 or 7);
+            Require(row[1] <= fuel && row[2] != 0 && row[2] <= remaining &&
+                row[3] >= row[2] && row[3] <= row[10] && row[10] <= ordinal && row[8] <= 3);
+            if (row[0] == 6)
+                Require(row[6] >= 1 && row[6] <= (ulong)contexts && row[6] != (ulong)i + 1 &&
+                    row[7] == row[10] && row[9] is 514 or 521);
+            else Require(row[6] == 0 && row[7] == 0 && row[9] == 0);
+            if (row[0] != 2) Require(row[4] == 0 && row[5] == 0);
+            for (int j = 0; j < i; ++j) Require(row[10] != image[j * 11 + 10]);
+            remaining -= row[2];
+            if (Active(row[0])) ++active;
+        }
+        Require(remaining == 0 && active == frontier[2]);
+        image.CopyTo(MemoryMarshal.Cast<byte, ulong>(state.Span));
+        last = ordinal; round = frontier[1]; live = frontier[2]; cursor = frontier[3];
+    }
+
     // Must run before applying the same event to the transport/media
     // projections, so eligibility is frozen from the preceding state.
     // On any failure the entire provisional checkpoint must be discarded.

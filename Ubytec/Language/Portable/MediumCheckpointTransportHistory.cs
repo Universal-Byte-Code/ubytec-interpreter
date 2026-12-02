@@ -13,6 +13,7 @@ internal sealed class MediumCheckpointTransportHistory : IDisposable
     private int scalarCount, designationCount;
     private ulong scalarWatermark, designationWatermark, last;
     private bool disposed;
+    private ulong seedOrdinal, scalarSeedPage, designationSeedPage;
 
     internal MediumCheckpointTransportHistory(int contexts, int scalarCapacity,
         ReadOnlySpan<ulong> designationHeader, ConfidentialPlaintextMemory memory)
@@ -111,11 +112,107 @@ internal sealed class MediumCheckpointTransportHistory : IDisposable
         throw new InvalidDataException("Missing admitted checkpoint wait edge.");
     }
 
+    // Seed only from the complete, authenticated previous manifest.
+    // The existing admitted edge table is not overwritten by that image.
+    internal void BeginSeed(ulong ordinal, ReadOnlySpan<ulong> contextImage)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        Require(last == 0 && seedOrdinal == 0 && ordinal >= (ulong)contexts &&
+            contextImage.Length == contexts * 11);
+        var flags = MemoryMarshal.Cast<byte, ulong>(closed.Span);
+        for (int i = 0; i < contexts; ++i)
+            Require(contextImage[i * 11] is 1 or 2 or 3 or 5 or 6 or 7);
+        for (int i = 0; i < contexts; ++i)
+            flags[i] = contextImage[i * 11] is 1 or 6 ? 0UL : 1UL;
+        seedOrdinal = ordinal;
+    }
+
+    internal void SeedSection(MediumCheckpointSection section, ReadOnlySpan<ulong> cells)
+    {
+        Require(seedOrdinal != 0 && last == 0 && cells.Length == section.Cells);
+        bool isDesignation = section.Kind == MediumCheckpointSectionKind.DesignationQueue;
+        Require(isDesignation || section.Kind == MediumCheckpointSectionKind.ScalarQueue);
+        ulong scalarPages = 1 + ((ulong)scalarCapacity + 65535) / 65536;
+        ulong designationPages = 1 + ((ulong)designationCapacity + 65535) / 65536;
+        Require(isDesignation
+            ? scalarSeedPage == scalarPages && section.Index == designationSeedPage && designationSeedPage < designationPages
+            : designationSeedPage == 0 && section.Index == scalarSeedPage && scalarSeedPage < scalarPages);
+        if (section.Index == 0)
+        {
+            if (!isDesignation)
+            {
+                Require(cells.Length == 5 && cells[0] == 1 && cells[1] == (ulong)contexts &&
+                    cells[2] == (ulong)scalarCapacity && cells[3] <= cells[2] &&
+                    cells[4] <= seedOrdinal && cells[3] <= cells[4]);
+                scalarCount = (int)cells[3]; scalarWatermark = cells[4];
+            }
+            else if (edgeCount == 0)
+                Require(cells.Length == 1 && cells[0] == 0);
+            else
+            {
+                Require(cells.Length == 7 + edgeCount * 9 && cells[0] == 1 &&
+                    cells[1] == 0 && cells[2] == 0 && cells[3] == (ulong)edgeCount &&
+                    cells[4] == (ulong)designationCapacity && cells[5] <= cells[4] &&
+                    cells[6] <= seedOrdinal && cells[5] <= cells[6] &&
+                    cells[7..].SequenceEqual(MemoryMarshal.Cast<byte, ulong>(edges.ReadOnlySpan)));
+                designationCount = (int)cells[5]; designationWatermark = cells[6];
+            }
+        }
+        else
+        {
+            int width = isDesignation ? 5 : 7;
+            int capacity = isDesignation ? designationCapacity : scalarCapacity;
+            int pending = isDesignation ? designationCount : scalarCount;
+            ulong watermark = isDesignation ? designationWatermark : scalarWatermark;
+            int first = checked((int)((section.Index - 1) * 65536));
+            Require(first < capacity);
+            int count = Math.Min(65536, capacity - first);
+            Require(cells.Length == count * width);
+            var flags = MemoryMarshal.Cast<byte, ulong>(closed.ReadOnlySpan);
+            var contracts = MemoryMarshal.Cast<byte, ulong>(edges.ReadOnlySpan);
+            for (int i = 0; i < count; ++i)
+            {
+                var row = cells.Slice(i * width, width);
+                if (first + i >= pending)
+                {
+                    foreach (ulong value in row) Require(value == 0);
+                    continue;
+                }
+                Require(row[0] == 1 && row[width - 1] > (ulong)contexts &&
+                    row[width - 1] <= watermark && row[width - 2] != 0 &&
+                    row[width - 2] <= row[width - 1]);
+                if (isDesignation)
+                {
+                    Require(row[1] >= 1 && row[1] <= (ulong)edgeCount && row[2] != 0);
+                    ulong destination = contracts[checked((int)(row[1] - 1) * 9 + 1)];
+                    Require(destination >= 1 && destination <= (ulong)contexts && flags[(int)destination - 1] == 0);
+                }
+                else
+                    Require(row[1] >= 1 && row[1] <= (ulong)contexts &&
+                        row[2] >= 1 && row[2] <= (ulong)contexts && row[1] != row[2] &&
+                        flags[(int)row[2] - 1] == 0 && row[3] is >= 1 and <= 11);
+            }
+            var destinationRows = MemoryMarshal.Cast<byte, ulong>((isDesignation ? designation : scalar).Span);
+            cells.CopyTo(destinationRows.Slice(first * width, cells.Length));
+        }
+        if (isDesignation) ++designationSeedPage; else ++scalarSeedPage;
+    }
+
+    internal void CompleteSeed()
+    {
+        Require(last == 0 && seedOrdinal != 0 &&
+            scalarSeedPage == 1 + ((ulong)scalarCapacity + 65535) / 65536 &&
+            designationSeedPage == 1 + ((ulong)designationCapacity + 65535) / 65536 &&
+            (scalarWatermark == 0 || scalarWatermark != designationWatermark));
+        last = seedOrdinal;
+        seedOrdinal = 0;
+    }
+
     // Consume every event once, in exact global ordinal order.
     internal void Apply(ReadOnlySpan<ulong> row)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        Require(row.Length == PublicMediumJournalBridge.Width && last != ulong.MaxValue &&
+        Require(seedOrdinal == 0 && row.Length == PublicMediumJournalBridge.Width && last != ulong.MaxValue &&
             row[4] == last + 1 && row[1] >= 1 && row[1] <= (ulong)contexts);
         ulong context = row[1], kind = row[5], peer = row[17], primitive = row[18], bits = row[19];
         var flags = MemoryMarshal.Cast<byte, ulong>(closed.Span);
