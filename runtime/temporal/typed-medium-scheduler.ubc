@@ -450,20 +450,20 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         if @different != 0
             // No subsequent turn can run. Invalidate admission and
-                // run identities as well as the continuation. This is
-                // terminal discard, not rollback of the tentative effect.
-                t_uint64 run = TemporalCellGet(@control, 5)
-                t_uint64 receipt = TemporalCellGet(@control, 14)
-                if @run != 0
-                    call TemporalCellSet(@run, 0, 0)
-                end
-                if @receipt != 0
-                    call TemporalCellSet(@receipt, 0, 0)
-                end
-                call TemporalCellSet(@control, 17, 0)
-                call TemporalCellSet(@control, 18, 0)
-                call TemporalCellSet(@control, 0, 3)
-                return 3
+            // run identities as well as the continuation. This is
+            // terminal discard, not rollback of the tentative effect.
+            t_uint64 run = TemporalCellGet(@control, 5)
+            t_uint64 receipt = TemporalCellGet(@control, 14)
+            if @run != 0
+                call TemporalCellSet(@run, 0, 0)
+            end
+            if @receipt != 0
+                call TemporalCellSet(@receipt, 0, 0)
+            end
+            call TemporalCellSet(@control, 17, 0)
+            call TemporalCellSet(@control, 18, 0)
+            call TemporalCellSet(@control, 0, 3)
+            return 3
         end
         call TemporalCellSet(@control, 17, 0)
         call TemporalCellSet(@control, 18, 0)

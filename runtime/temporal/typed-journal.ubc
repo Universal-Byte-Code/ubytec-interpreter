@@ -65,21 +65,21 @@ module (name:"temporal_typed_journal",version:"0.1",author:"Ubytec")
     // Validate the entire record before publishing any decoded cell.
     // Reject noncanonical explicit zeroes, bits outside the row schema,
     // truncation and trailing cells. Return the number of decoded cells.
-    func TemporalTypedJournalUnpack(t_uint64 input,t_uint64 extent,t_uint64 row,t_uint64 width) -> t_uint64
+    func TemporalTypedJournalUnpack(t_uint64 sourceRow,t_uint64 extent,t_uint64 row,t_uint64 width) -> t_uint64
     {
-        if @input == 0 || !TemporalTypedJournalWidth(@width) || @extent == 0 || @extent > @width + 1
+        if @sourceRow == 0 || !TemporalTypedJournalWidth(@width) || @extent == 0 || @extent > @width + 1
             return 0
         end
-        if !TemporalTypedJournalDisjoint(@input, @extent, @row, @width)
+        if !TemporalTypedJournalDisjoint(@sourceRow, @extent, @row, @width)
             return 0
         end
-        t_uint64 mask = TemporalCellGet(@input, 0)
+        t_uint64 mask = TemporalCellGet(@sourceRow, 0)
         t_uint64 bit 1
         t_uint64 i 0
         t_uint64 position 1
         while @i < @width
             if (@mask & @bit) != 0
-                if @position >= @extent || TemporalCellGet(@input, @position) == 0
+                if @position >= @extent || TemporalCellGet(@sourceRow, @position) == 0
                     return 0
                 end
                 ++position
@@ -97,7 +97,7 @@ module (name:"temporal_typed_journal",version:"0.1",author:"Ubytec")
         while @i < @width
             value = 0
             if (@mask & @bit) != 0
-                value = TemporalCellGet(@input, @position)
+                value = TemporalCellGet(@sourceRow, @position)
                 ++position
             end
             call TemporalCellSet(@row, @i, @value)
@@ -152,12 +152,12 @@ module (name:"temporal_typed_journal",version:"0.1",author:"Ubytec")
 
     // Validate a packed record within the remaining data region, including
     // its original global commit ordinal (field 4 in all four schemas).
-    func TemporalTypedJournalRecordCells(t_uint64 input,t_uint64 remaining,t_uint64 width,t_uint64 ordinal) -> t_uint64
+    func TemporalTypedJournalRecordCells(t_uint64 sourceRow,t_uint64 remaining,t_uint64 width,t_uint64 ordinal) -> t_uint64
     {
-        if @input == 0 || @remaining == 0 || !TemporalTypedJournalWidth(@width) || @ordinal == 0
+        if @sourceRow == 0 || @remaining == 0 || !TemporalTypedJournalWidth(@width) || @ordinal == 0
             return 0
         end
-        t_uint64 mask = TemporalCellGet(@input, 0)
+        t_uint64 mask = TemporalCellGet(@sourceRow, 0)
         t_uint64 bit 1
         t_uint64 i 0
         t_uint64 position 1
@@ -168,7 +168,7 @@ module (name:"temporal_typed_journal",version:"0.1",author:"Ubytec")
                 if @position >= @remaining
                     return 0
                 end
-                value = TemporalCellGet(@input, @position)
+                value = TemporalCellGet(@sourceRow, @position)
                 if @value == 0
                     return 0
                 end
@@ -297,8 +297,7 @@ module (name:"temporal_typed_journal",version:"0.1",author:"Ubytec")
     // count, physical extent, last covered ordinal (zero when empty).
     // Entry: first ordinal (also the provider's stable segment key),
     // record count, chunk extent. No resident address or machine pointer.
-    func TemporalTypedJournalCatalogEntry(t_uint64 catalog,t_uint64 index) -> t_uint64 =>
-        TemporalCellAddress(@catalog, 6 + @index * 3)
+    func TemporalTypedJournalCatalogEntry(t_uint64 catalog,t_uint64 index) -> t_uint64 => TemporalCellAddress(@catalog, 6 + @index * 3)
 
     func TemporalTypedJournalCatalogHeader(t_uint64 catalog,t_uint64 extent) -> t_uint64
     {
