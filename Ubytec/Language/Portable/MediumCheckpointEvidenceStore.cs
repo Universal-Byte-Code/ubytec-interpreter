@@ -102,6 +102,18 @@ internal sealed class MediumCheckpointEvidenceStore : IDisposable
             throw new InvalidDataException("Sparse evidence binding differs from the admitted checkpoint.");
     }
 
+    internal void RequireCheckpointAuthority(ConfidentialMediumReplayAuthority? expected)
+    {
+        if (!ReferenceEquals(access, expected))
+            throw new UnauthorizedAccessException("Checkpoint evidence authority differs.");
+    }
+
+    internal void SynchronizeComplete(JournalHeadCheckpoint pin, IJournalDirectoryBarrier barrier)
+    {
+        var complete = OpenComplete(pin);
+        heads.SynchronizeCheckpoint(complete, barrier);
+    }
+
     private bool Validate(ReadOnlySpan<ulong> record)
     {
         if (record.Length != recordCells)

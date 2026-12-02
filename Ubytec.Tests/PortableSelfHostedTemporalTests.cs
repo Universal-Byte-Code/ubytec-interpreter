@@ -5138,6 +5138,34 @@ public sealed class PortableSelfHostedTemporalTests
                                 Assert.True(row[..2].SequenceEqual(expected.AsSpan(0, 2)));
                                 Assert.True(row[3..].SequenceEqual(expected.AsSpan(3)));
                             }));
+                        // Strict persistence path is currently provided by
+                        // the Linux directory barrier. Do not silently use
+                        // process-only durability on Windows.
+                        if (OperatingSystem.IsLinux())
+                        {
+                            var barrier = new LinuxJournalDirectoryBarrier();
+                            Guid checkpointId = Guid.NewGuid();
+                            byte[] checkpointKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+                            string checkpointPath = Path.Combine(journalPath, "semantic-checkpoint");
+                            JournalHeadCheckpoint checkpointPin;
+                            using (var checkpoint = new MediumCheckpointStore(checkpointPath, blocks, checkpointId,
+                                secondHeads.JournalId, interrupted, recoveryVectors.Checkpoint, sparseEvidence,
+                                sparsePin, layout, checkpointKey, ConfidentialPlaintextMemory.Guarded, barrier))
+                                checkpointPin = checkpoint.Build(secondHeads, rootRecovery);
+                            Assert.Equal((ulong)layout.Count + 1, checkpointPin.LastOrdinal);
+                            using var reopenedCheckpoint = new MediumCheckpointStore(checkpointPath, blocks, checkpointId,
+                                secondHeads.JournalId, interrupted, recoveryVectors.Checkpoint, sparseEvidence,
+                                sparsePin, layout, checkpointKey, ConfidentialPlaintextMemory.Guarded, barrier);
+                            int restoredSection = 0;
+                            reopenedCheckpoint.Visit(checkpointPin, (section, bytes) =>
+                            {
+                                Assert.Equal(layout[restoredSection], section);
+                                Assert.True(bytes.SequenceEqual(sectionBytes[restoredSection++]));
+                            });
+                            Assert.Equal(layout.Count, restoredSection);
+                            Assert.Throws<InvalidDataException>(() => reopenedCheckpoint.OpenComplete(
+                                checkpointPin with { LastOrdinal = checkpointPin.LastOrdinal - 1 }));
+                        }
                         using var capturedTypes = rootRecovery.CaptureCheckpointTypes(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
                         using var capturedScalarHeader = rootRecovery.CaptureCheckpointQueueChunk(

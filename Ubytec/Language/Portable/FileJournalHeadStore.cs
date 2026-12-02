@@ -210,6 +210,24 @@ internal sealed class FileJournalHeadStore : IDisposable
         }
     }
 
+    // Upgrade an explicitly pinned clean frontier to the caller's
+    // selected persistence barrier, even if it was originally published
+    // under process-only durability. Never imply external anti-rollback.
+    internal void SynchronizeCheckpoint(JournalHeadCheckpoint expected, IJournalDirectoryBarrier barrier)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(barrier);
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var actual = RequireCheckpoint(expected.Generation, expected.Digest);
+            if (actual.LastOrdinal != expected.LastOrdinal || ReadNextCore(actual) is not null)
+                throw new InvalidOperationException("Persistence requires the exact clean checkpoint frontier.");
+            blocks.SynchronizePublished(barrier);
+            barrier.Synchronize(directory);
+        }
+    }
+
     private void SynchronizeRecovered()
     {
         if (directoryBarrier is null) return;

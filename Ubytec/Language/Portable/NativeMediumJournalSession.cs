@@ -248,6 +248,12 @@ internal sealed unsafe class NativeMediumJournalSession
         return store.Build(visit => VisitCheckpointCausalEvidence(heads, pin, memory, archive, visit), sender);
     }
 
+    internal void RequireCheckpointVisibility(bool confidential)
+    {
+        if (mode != (confidential ? NativeMediumJournalMode.Confidential : NativeMediumJournalMode.Public))
+            throw new UnauthorizedAccessException("Checkpoint storage visibility differs from the native session.");
+    }
+
     internal MediumCheckpointLayout DescribeCheckpointLayout(FileJournalHeadStore heads,
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory)
     {
