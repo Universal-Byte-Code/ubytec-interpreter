@@ -87,7 +87,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         ulong count = range.Last - range.First + 1;
         if (bytes.Length < HeaderBytes)
             throw new InvalidDataException("Invalid boundary root table.");
-        if (bytes[..4].SequenceEqual("VBPB"u8)) _ = DecodePeriodicTable(bytes, count);
+        if (bytes[..4].SequenceEqual("VBPC"u8)) _ = DecodeLatticeTable(bytes, count);
+        else if (bytes[..4].SequenceEqual("VBPB"u8)) _ = DecodePeriodicTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBPA"u8)) _ = DecodeResidualExtent(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP9"u8)) _ = ValidatePiecewiseTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP8"u8)) _ = DecodeStripTable(bytes, count);
@@ -140,6 +141,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         return heads.ReadPublic(range.Block, bytes =>
         {
             _ = DecodeAnchor(bytes, range);
+            if (bytes[..4].SequenceEqual("VBPC"u8))
+                return ReadLatticeRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBPB"u8))
                 return ReadPeriodicRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBPA"u8))
@@ -173,6 +176,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal)
             throw new ArgumentOutOfRangeException(nameof(ordinal));
         var recipe = ReadRoot(ordinal);
+        if (recipe.Lattice is { } lattice) return lattice.Restore(source.JournalId);
         if (recipe.Strips is { } strips) return recipe.Apply(PortableCausalBoundary.FromUniformIntervals(source.JournalId, strips));
         if (recipe.Geometry is { } geometry) return PortableCausalBoundary.FromUniformInterval(source.JournalId, geometry);
         return recipe.Apply(PortableCausalBoundary.RestoreClassifiedPublicPages(pages, source.JournalId, recipe.Basis!));
@@ -183,6 +187,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal)
             throw new ArgumentOutOfRangeException(nameof(ordinal));
         var recipe = ReadRoot(ordinal);
+        if (recipe.Lattice is { } lattice) return lattice.Counter(dimension);
         if (recipe.Strips is { } strips) return recipe.Counter(StripCounter(strips, dimension), dimension);
         if (recipe.Geometry is { } geometry) return GeometricCounter(geometry, dimension);
         // Authenticate the anchor path even if the patch overrides it.
@@ -252,11 +257,13 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                         else
                         {
                             var recipe = ReadRoot(edge);
-                            parent = new(recipe.Strips is { } strips
-                                ? recipe.Apply(PortableCausalBoundary.FromUniformIntervals(source.JournalId, strips))
-                                : recipe.Geometry is { } geometry
-                                    ? PortableCausalBoundary.FromUniformInterval(source.JournalId, geometry)
-                                    : recipe.Apply(writer.RestoreClassifiedPublic(recipe.Basis!)));
+                            parent = new(recipe.Lattice is { } lattice
+                                ? lattice.Restore(source.JournalId)
+                                : recipe.Strips is { } strips
+                                    ? recipe.Apply(PortableCausalBoundary.FromUniformIntervals(source.JournalId, strips))
+                                    : recipe.Geometry is { } geometry
+                                        ? PortableCausalBoundary.FromUniformInterval(source.JournalId, geometry)
+                                        : recipe.Apply(writer.RestoreClassifiedPublic(recipe.Basis!)));
                         }
                         if (field == 13 && parent.Boundary.Counter(row[1]) != row[2] - 1)
                             throw new InvalidDataException("Inconsistent local boundary predecessor.");

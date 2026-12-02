@@ -56,7 +56,7 @@ internal sealed partial class MediumJournalBoundaryArchive
         PortableCausalBoundary.RegionPatch[]? Patches, bool Monotone = false,
         PortableCausalBoundary.RegionPatch[]? CommonPatches = null,
         PortableCausalBoundary.UniformInterval? Geometry = null,
-        PortableCausalBoundary.UniformInterval[]? Strips = null)
+        PortableCausalBoundary.UniformInterval[]? Strips = null, LatticeRow? Lattice = null)
     {
         internal PortableCausalBoundary Apply(PortableCausalBoundary baseline)
         {
@@ -83,14 +83,18 @@ internal sealed partial class MediumJournalBoundaryArchive
                 : FitAffineStrips(roots) is { } strips ? EncodeStripTable(anchor, strips) : null;
             if (encoded is null)
             {
-                encoded = FitPeriodicTable(anchor, roots);
-                // Compare exact periodic and piecewise candidate sizes.
+                encoded = FitLatticeTable(anchor, roots);
+                var periodic = FitPeriodicTable(anchor, roots);
+                if (periodic is not null && (encoded is null || periodic.Length < encoded.Length))
+                    encoded = periodic;
+                // Compare exact transformed and piecewise candidate sizes.
                 var piece = FitPiecewiseTable(anchor, roots);
                 if (piece is not null && (encoded is null || piece.Length < encoded.Length))
                     encoded = piece;
                 // Residual fitting creates temporary radix trees. Do not
                 // spend this work if a short exact periodic fit exists.
-                if (encoded is null || !encoded.AsSpan(0, 4).SequenceEqual("VBPB"u8))
+                if (encoded is null || !(encoded.AsSpan(0, 4).SequenceEqual("VBPB"u8) ||
+                    encoded.AsSpan(0, 4).SequenceEqual("VBPC"u8)))
                 {
                     var residual = FitResidualTable(anchor, roots);
                     if (residual is not null && (encoded is null || residual.Length < encoded.Length))
