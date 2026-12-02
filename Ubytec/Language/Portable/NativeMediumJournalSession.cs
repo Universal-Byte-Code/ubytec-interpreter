@@ -829,6 +829,7 @@ internal sealed unsafe class NativeMediumJournalSession
         private readonly ulong receipt;
         private readonly ConfidentialPlaintextBuffer table, dynamicTable, work;
         private const int InitCells = 69894;
+        private bool staticSeeded, dynamicSeeded, applied, seeding;
 
         internal CheckpointMediumHistory(InvokeEntry invoke, ulong receipt,
             int staticCells, int dynamicCells, ConfidentialPlaintextMemory memory)
@@ -856,8 +857,123 @@ internal sealed unsafe class NativeMediumJournalSession
             catch { Dispose(); throw; }
         }
 
+
+        // The image must come from the verified predecessor manifest,
+        // under its complete-state authority. Check its immutable
+        // admission against genesis, never import a pointer or a grant.
+        // On any failure discard this entire disposable projection.
+        internal void SeedSection(MediumCheckpointSection section, ReadOnlySpan<byte> bytes, ulong ordinal)
+        {
+            if (applied || ordinal == 0 || section.Index != 0 ||
+                bytes.Length != checked(section.Cells * sizeof(ulong)))
+                throw new InvalidDataException("Invalid incremental shared medium seed.");
+            seeding = true;
+            var image = MemoryMarshal.Cast<byte, ulong>(bytes);
+            if (section.Kind == MediumCheckpointSectionKind.SharedStatic)
+            {
+                var target = MemoryMarshal.Cast<byte, ulong>(table.Span);
+                if (staticSeeded || dynamicSeeded || image.Length != target.Length ||
+                    !image[..5].SequenceEqual(target[..5]))
+                    throw new InvalidDataException("Static seed differs from admitted medium.");
+                int locations = checked((int)target[3]);
+                int grants = checked(5 + locations * 6);
+                if (!image[grants..].SequenceEqual(target[grants..]))
+                    throw new InvalidDataException("Static seed differs from admitted grants.");
+                for (int i = 0; i < locations; ++i)
+                {
+                    int at = 5 + i * 6;
+                    var row = image.Slice(at, 6);
+                    if ((row[0] != 0 && row[0] != (ulong)i + 1) ||
+                        row[1] != target[at + 1] || row[2] != target[at + 2] ||
+                        row[5] > ordinal ||
+                        (row[0] == 0
+                            ? row[3] != 0 || row[5] == 0 || row[4] >= row[5]
+                            : row[4] > row[5] ||
+                              (row[4] == 0 && (row[5] != 0 || row[3] != target[at + 3]))))
+                        throw new InvalidDataException("Invalid static lifetime seed.");
+                }
+                for (int i = 0; i < locations; ++i)
+                {
+                    int at = 5 + i * 6;
+                    target[at] = image[at];
+                    image.Slice(at + 3, 3).CopyTo(target.Slice(at + 3, 3));
+                }
+                staticSeeded = true;
+                return;
+            }
+            if (section.Kind != MediumCheckpointSectionKind.SharedDynamic || !staticSeeded || dynamicSeeded)
+                throw new InvalidDataException("Invalid incremental shared section order.");
+            var dynamic = MemoryMarshal.Cast<byte, ulong>(dynamicTable.Span);
+            if (image.Length != dynamic.Length || image[0] != 1 || image[1] != 0 ||
+                image[2] != dynamic[2] || image[4] != dynamic[4] || image[5] != dynamic[5] ||
+                image[3] > image[2] || image[6] > image[5] || image[6] < image[3] ||
+                image[7] > ordinal || (image[3] == 0) != (image[7] == 0))
+                throw new InvalidDataException("Dynamic seed differs from admitted medium.");
+            int capacity = checked((int)dynamic[2]), issued = checked((int)image[3]);
+            int authorities = checked((int)dynamic[4]), resolved = checked((int)image[6]);
+            int authorityBase = checked(8 + capacity * 7);
+            int resolutionBase = checked(authorityBase + authorities * 8);
+            ulong staticCount = MemoryMarshal.Cast<byte, ulong>(table.ReadOnlySpan)[3];
+            ulong consumed = 0;
+            for (int i = 0; i < capacity; ++i)
+            {
+                var row = image.Slice(8 + i * 7, 7);
+                if (i >= issued)
+                {
+                    foreach (ulong value in row)
+                        if (value != 0) throw new InvalidDataException("Dirty vacant dynamic location.");
+                    continue;
+                }
+                if ((row[0] != 0 && row[0] != staticCount + (ulong)i + 1) ||
+                    row[1] == 0 || row[2] == 0 || row[5] == 0 || row[5] > ordinal ||
+                    row[4] >= row[5] ||
+                    (row[0] == 0 ? row[3] != 0 || row[6] <= row[5] || row[6] > image[7] : row[6] != 0))
+                    throw new InvalidDataException("Invalid dynamic lifetime seed.");
+            }
+            for (int i = 0; i < authorities; ++i)
+            {
+                int at = authorityBase + i * 8;
+                if (!image.Slice(at, 6).SequenceEqual(dynamic.Slice(at, 6)) ||
+                    image[at + 7] != dynamic[at + 7] || image[at + 6] > dynamic[at + 6])
+                    throw new InvalidDataException("Dynamic seed differs from admitted creation authority.");
+                consumed += dynamic[at + 6] - image[at + 6];
+            }
+            if (consumed != (ulong)issued)
+                throw new InvalidDataException("Dynamic seed violates lifetime quota conservation.");
+            for (int i = 0; i < checked((int)dynamic[5]); ++i)
+            {
+                var row = image.Slice(resolutionBase + i * 5, 5);
+                if (i >= resolved)
+                {
+                    foreach (ulong value in row)
+                        if (value != 0) throw new InvalidDataException("Dirty vacant dynamic resolution.");
+                }
+                else if (row[0] == 0 || row[0] > MemoryMarshal.Cast<byte, ulong>(table.ReadOnlySpan)[1] ||
+                    row[1] <= staticCount || row[1] - staticCount > (ulong)issued ||
+                    (row[2] == 0 && row[3] == 0) || row[4] > 15)
+                    throw new InvalidDataException("Invalid retained dynamic resolution.");
+            }
+            // Exact resolution lineage is certified by the predecessor's
+            // historical verification. Do not invent a new authority.
+            // Copy only mutable cells, preserving the fresh native link.
+            image.Slice(8, capacity * 7).CopyTo(dynamic.Slice(8, capacity * 7));
+            for (int i = 0; i < authorities; ++i)
+                dynamic[authorityBase + i * 8 + 6] = image[authorityBase + i * 8 + 6];
+            image[resolutionBase..].CopyTo(dynamic[resolutionBase..]);
+            dynamic[3] = image[3]; dynamic[6] = image[6]; dynamic[7] = image[7];
+            dynamicSeeded = true;
+        }
+
+        internal void RequireCompleteSeed()
+        {
+            if (!staticSeeded || !dynamicSeeded)
+                throw new InvalidDataException("Incomplete incremental shared medium seed.");
+        }
+
         internal void Apply(ReadOnlySpan<ulong> row)
         {
+            if (seeding) RequireCompleteSeed();
+            applied = true;
             fixed (byte* a = table.Span)
             fixed (byte* b = dynamicTable.Span)
             fixed (byte* scratch = work.Span)

@@ -5501,6 +5501,27 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
                         using var capturedDynamic = rootRecovery.CaptureCheckpointSharedDynamic(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
+                        using (var seeded = rootRecovery.CreateCheckpointMediumHistory(secondHeads, interrupted,
+                            ConfidentialPlaintextMemory.Guarded))
+                        {
+                            var staticSection = new MediumCheckpointSection(MediumCheckpointSectionKind.SharedStatic, 0,
+                                capturedStatic.ReadOnlySpan.Length / 8);
+                            var dynamicSection = new MediumCheckpointSection(MediumCheckpointSectionKind.SharedDynamic, 0,
+                                capturedDynamic.ReadOnlySpan.Length / 8);
+                            Assert.Throws<InvalidDataException>(() => seeded.RequireCompleteSeed());
+                            Assert.Throws<InvalidDataException>(() => seeded.SeedSection(dynamicSection,
+                                capturedDynamic.ReadOnlySpan, interrupted.LastOrdinal));
+                            seeded.SeedSection(staticSection, capturedStatic.ReadOnlySpan, interrupted.LastOrdinal);
+                            Assert.Throws<InvalidDataException>(() => seeded.Apply(new ulong[39]));
+                            byte[] wrongPointer = capturedDynamic.ReadOnlySpan.ToArray();
+                            wrongPointer[8] = 1;
+                            Assert.Throws<InvalidDataException>(() => seeded.SeedSection(dynamicSection,
+                                wrongPointer, interrupted.LastOrdinal));
+                            seeded.SeedSection(dynamicSection, capturedDynamic.ReadOnlySpan, interrupted.LastOrdinal);
+                            seeded.RequireCompleteSeed();
+                            seeded.Compare(staticSection, capturedStatic.ReadOnlySpan);
+                            seeded.Compare(dynamicSection, capturedDynamic.ReadOnlySpan);
+                        }
                         using (var history = rootRecovery.CreateCheckpointMediumHistory(secondHeads, interrupted,
                             ConfidentialPlaintextMemory.Guarded))
                         {
