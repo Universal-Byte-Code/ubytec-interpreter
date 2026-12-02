@@ -108,6 +108,75 @@ public sealed class PortableCausalBoundaryPageTests
         finally { Directory.Delete(directory, recursive: true); }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void FullRestoreSharesAuthenticatedPagesWithoutReentrantReads(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-causal-restore-").FullName;
+        try
+        {
+            Guid session = Guid.NewGuid();
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            var store = new CountingStore(new FileJournalBlockStore(directory, access));
+            var writer = new PortableCausalBoundary.PublicPageWriter(store, session);
+            var original = PortableCausalBoundary.Empty(session);
+            for (ulong i = 0; i < 128; ++i) original = original.Tick(i * 2);
+            var first = writer.StoreClassifiedPublic(original);
+            store.Reset();
+            Assert.Equal(CausalRelation.Equal, original.Compare(
+                PortableCausalBoundary.RestoreClassifiedPublicPages(store, session, first)));
+            Assert.Equal(7, store.Borrows);
+            var changed = original.Tick(0);
+            var second = writer.StoreClassifiedPublic(changed);
+            store.Reset();
+            Assert.Equal(CausalRelation.Equal, changed.Compare(
+                PortableCausalBoundary.RestoreClassifiedPublicPages(store, session, second)));
+            Assert.InRange(store.Borrows, 1, 8);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BatchSharesPartiallyFilledPagesAcrossRoots(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-causal-batch-").FullName;
+        try
+        {
+            Guid session = Guid.NewGuid();
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            var store = new CountingStore(new FileJournalBlockStore(directory, access));
+            var writer = new PortableCausalBoundary.PublicPageWriter(store, session);
+            var versions = new PortableCausalBoundary[41];
+            var current = PortableCausalBoundary.Empty(session);
+            for (int i = 0; i < versions.Length; ++i)
+            {
+                current = current.Tick(ulong.MaxValue);
+                versions[i] = current;
+            }
+            Assert.Empty(writer.StoreClassifiedPublicBatch([]));
+            Assert.Throws<InvalidOperationException>(() => writer.StoreClassifiedPublicBatch(
+                [versions[0], PortableCausalBoundary.Empty(Guid.NewGuid())]));
+            Assert.Empty(Directory.GetFiles(directory, "*.block"));
+            var pins = writer.StoreClassifiedPublicBatch(versions);
+            Assert.Equal(2, Directory.GetFiles(directory, "*.block").Length);
+            Assert.Equal(versions.Length, pins.Length);
+            for (int i = 0; i < pins.Length; ++i)
+            {
+                Assert.Equal(i % PortableCausalBoundary.RegionsPerPage, pins[i].Slot);
+                Assert.Equal((ulong)i + 1, PortableCausalBoundary.ReadClassifiedPublicPageCounter(
+                    store, session, pins[i], ulong.MaxValue));
+            }
+            Assert.Equal(pins[0].Page.Digest, pins[39].Page.Digest);
+            Assert.NotEqual(pins[0].Page.Digest, pins[40].Page.Digest);
+            Assert.Equal(pins[40].Page.Digest, writer.StoreClassifiedPublic(versions[40]).Page.Digest);
+            Assert.Equal(2, Directory.GetFiles(directory, "*.block").Length);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Fact]
     public void InvalidLocalForwardReferenceFailsClosed()
     {

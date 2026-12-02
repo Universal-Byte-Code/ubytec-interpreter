@@ -48,6 +48,31 @@ internal sealed partial class PortableCausalBoundary
             catch { failed = true; throw; }
         }
 
+        // Explicit batch: return roots only after every referenced page has
+        // been written. The caller chooses its batch size and still owns
+        // authenticated durable publication. A failed batch returns no pins.
+        internal PublicPagePin[] StoreClassifiedPublicBatch(ReadOnlySpan<PortableCausalBoundary> boundaries)
+        {
+            if (session == Guid.Empty) throw new InvalidOperationException("Missing causal archive session.");
+            if (failed) throw new InvalidOperationException("Archive writer faulted; reopen it.");
+            foreach (var boundary in boundaries)
+            {
+                ArgumentNullException.ThrowIfNull(boundary);
+                if (boundary.Session != session)
+                    throw new InvalidOperationException("Incompatible causal archive session.");
+            }
+            var locations = new Location[boundaries.Length];
+            try
+            {
+                for (int i = 0; i < boundaries.Length; ++i) locations[i] = Write(boundaries[i].root);
+                Flush();
+                var pins = new PublicPagePin[locations.Length];
+                for (int i = 0; i < pins.Length; ++i) pins[i] = locations[i].Pin();
+                return pins;
+            }
+            catch { failed = true; throw; }
+        }
+
         private Location Write(Node? node)
         {
             if (node is not null && known.TryGetValue(node, out var saved)) return saved;
@@ -157,16 +182,6 @@ internal sealed partial class PortableCausalBoundary
         throw new InvalidDataException("Invalid causal page record.");
     }
 
-    private static PageRegion ReadPageRegion(IJournalBlockStore store, Guid session, PublicPagePin pin)
-    {
-        int count = ValidatePagePin(pin);
-        return store.ReadPublic(pin.Page, bytes =>
-        {
-            ValidatePage(bytes, session, pin, count);
-            return DecodePageRegion(bytes, pin);
-        });
-    }
-
     private static bool SamePage(JournalStorageReference a, JournalStorageReference b) =>
         a.Kind == b.Kind && a.Length == b.Length && StringComparer.Ordinal.Equals(a.Digest, b.Digest);
 
@@ -185,19 +200,55 @@ internal sealed partial class PortableCausalBoundary
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(pin);
         if (session == Guid.Empty) throw new ArgumentException("Missing causal session.");
-        Node? ReadNode(PageRegion region)
+        // Small operation-local cache; unlike a visited-page dictionary it
+        // does not grow with archive size. Active ancestors can retain one
+        // page each, bounded by the strictly decreasing u64 region height.
+        const int cachePages = 8;
+        var cache = new Dictionary<(string Digest, int Length), byte[]>();
+        var order = new Queue<(string Digest, int Length)>(cachePages);
+
+        byte[] ReadPage(PublicPagePin current)
         {
+            int count = ValidatePagePin(current);
+            var key = (current.Page.Digest, current.Page.Length);
+            if (cache.TryGetValue(key, out var saved)) return saved;
+            byte[] owned = store.ReadPublic(current.Page, bytes =>
+            {
+                ValidatePage(bytes, session, current, count);
+                return bytes.ToArray();
+            });
+            if (cache.Count == cachePages) cache.Remove(order.Dequeue());
+            cache.Add(key, owned);
+            order.Enqueue(key);
+            return owned;
+        }
+
+        Node? ReadNode(PublicPagePin current, byte[] page, PageRegion? parent, bool right)
+        {
+            var region = DecodePageRegion(page, current);
+            if (parent is { } p) RequirePageChild(p, region, right);
             if (region.Kind == 0) return null;
             if (region.Kind == 1) return new Node(region.Origin, region.Height, region.Counter);
-            var left = ReadPageRegion(store, session, region.Left!);
-            var right = ReadPageRegion(store, session, region.Right!);
-            RequirePageChild(region, left, false); RequirePageChild(region, right, true);
-            var result = Combine(ReadNode(left), ReadNode(right))!;
+
+            Node? Child(PublicPagePin child, bool side)
+            {
+                // A local edge borrows the same already authenticated
+                // owned bytes, even if its page has since left the cache.
+                if (SamePage(current.Page, child.Page))
+                {
+                    if (child.Slot >= current.Slot)
+                        throw new InvalidDataException("Invalid same-page causal child slot.");
+                    return ReadNode(child, page, region, side);
+                }
+                return ReadNode(child, ReadPage(child), region, side);
+            }
+
+            var result = Combine(Child(region.Left!, false), Child(region.Right!, true))!;
             if (result.Uniform || result.Origin != region.Origin || result.Height != region.Height)
                 throw new InvalidDataException("Noncanonical causal page branch.");
             return result;
         }
-        return new(session, ReadNode(ReadPageRegion(store, session, pin)));
+        return new(session, ReadNode(pin, ReadPage(pin), null, false));
     }
 
     internal static ulong ReadClassifiedPublicPageCounter(IJournalBlockStore store,
