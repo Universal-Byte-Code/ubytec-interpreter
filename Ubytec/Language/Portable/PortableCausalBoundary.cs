@@ -6,7 +6,7 @@ namespace Ubytec.Language.Portable;
 /// Each node occupies its own aligned dyadic extent. Zero regions are
 /// implicit; unary paths are absent; uniform adjacent halves collapse.
 /// This is a trusted reference index, not a wire or authority boundary.</summary>
-internal sealed class PortableCausalBoundary
+internal sealed partial class PortableCausalBoundary
 {
     private sealed class Node
     {
