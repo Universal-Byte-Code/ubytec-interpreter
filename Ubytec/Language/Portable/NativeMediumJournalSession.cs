@@ -231,6 +231,23 @@ internal sealed unsafe class NativeMediumJournalSession
             MediumCheckpointCausalEvidence.VisitConfidential(heads, pin, archive, root, memory, visit));
     }
 
+    internal JournalHeadCheckpoint BuildCheckpointCausalEvidence(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory,
+        MediumJournalVectorArchive archive, MediumCheckpointEvidenceStore store)
+    {
+        store.RequireBinding(heads.JournalId, pin, archive.Checkpoint, false, memory);
+        return store.Build(visit => VisitCheckpointCausalEvidence(heads, pin, memory, archive, visit));
+    }
+
+    internal JournalHeadCheckpoint BuildCheckpointCausalEvidence(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory,
+        ConfidentialMediumVectorArchive archive, MediumCheckpointEvidenceStore store,
+        IConfidentialKemEncapsulator sender)
+    {
+        store.RequireBinding(heads.JournalId, pin, archive.Checkpoint, true, memory);
+        return store.Build(visit => VisitCheckpointCausalEvidence(heads, pin, memory, archive, visit), sender);
+    }
+
     private ConfidentialPlaintextBuffer CaptureCheckpointPart(FileJournalHeadStore heads,
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, int part, ulong context = 0)
     {

@@ -5111,6 +5111,19 @@ public sealed class PortableSelfHostedTemporalTests
                                 evidenceBefore.Add(evidence.ToArray());
                             });
                         Assert.Equal(causalRoots.Count, evidenceBefore.Count);
+                        using var sparseEvidence = new MediumCheckpointEvidenceStore(
+                            Path.Combine(journalPath, "sparse-evidence"), blocks, Guid.NewGuid(),
+                            secondHeads.JournalId, interrupted, recoveryVectors.Checkpoint, 2, 32,
+                            System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), ConfidentialPlaintextMemory.Guarded);
+                        var sparsePin = rootRecovery.BuildCheckpointCausalEvidence(secondHeads, interrupted,
+                            ConfidentialPlaintextMemory.Guarded, recoveryVectors, sparseEvidence);
+                        Assert.Equal(2UL, sparsePin.LastOrdinal); // one data page and completion marker
+                        foreach (var expected in evidenceBefore)
+                            Assert.True(sparseEvidence.TryVisit(sparsePin, expected[0], row =>
+                            {
+                                Assert.True(row[..2].SequenceEqual(expected.AsSpan(0, 2)));
+                                Assert.True(row[3..].SequenceEqual(expected.AsSpan(3)));
+                            }));
                         using var capturedTypes = rootRecovery.CaptureCheckpointTypes(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
                         using var capturedScalarHeader = rootRecovery.CaptureCheckpointQueueChunk(
@@ -5837,12 +5850,43 @@ public sealed class PortableSelfHostedTemporalTests
                     evidenceVisits++;
                 });
             Assert.Equal(1, evidenceVisits);
+            Guid sparseId = Guid.NewGuid();
+            string sparsePath = Path.Combine(directory, "sparse");
+            JournalHeadCheckpoint sparsePin;
+            using (var sparse = new MediumCheckpointEvidenceStore(sparsePath, blocks, sparseId,
+                source.JournalId, last, resumed.Checkpoint, 8, 257, master, memory, access))
+            {
+                sparsePin = sparse.Build(visit => MediumCheckpointCausalEvidence.VisitConfidential(
+                    source, last, resumed, new ulong[] { 2, 2, 1 }, memory, visit), sender);
+                Assert.Equal(3UL, sparsePin.LastOrdinal); // two padded pages plus marker
+            }
+            using var sparseRead = new MediumCheckpointEvidenceStore(sparsePath, blocks, sparseId,
+                source.JournalId, last, resumed.Checkpoint, 8, 257, master, memory, access);
+            int sparseVisits = 0;
+            Assert.True(sparseRead.TryVisit(sparsePin, 2, evidence =>
+            {
+                Assert.True(evidence[6..].SequenceEqual(vector.Cells));
+                sparseVisits++;
+            }));
+            Assert.False(sparseRead.TryVisit(sparsePin, 1, _ => sparseVisits++));
+            Assert.Equal(1, sparseVisits);
+            using (var abandoned = new MediumCheckpointEvidenceStore(Path.Combine(directory, "abandoned"), blocks,
+                Guid.NewGuid(), source.JournalId, last, resumed.Checkpoint, 8, 1, master, memory, access))
+                Assert.Throws<InvalidOperationException>(() => abandoned.Build(visit =>
+                {
+                    MediumCheckpointCausalEvidence.VisitConfidential(source, last, resumed,
+                        new ulong[] { 2, 2, 1 }, memory, visit);
+                    throw new InvalidOperationException("Interrupted enumeration.");
+                }, sender));
             Assert.Throws<InvalidDataException>(() => MediumCheckpointCausalEvidence.VisitConfidential(
                 source, first, resumed, new ulong[] { 1, 1, 1 }, memory, _ => evidenceVisits++));
             Assert.Throws<InvalidDataException>(() => MediumCheckpointCausalEvidence.VisitConfidential(
                 source, last, resumed, new ulong[] { 2, 99, 1 }, memory, _ => evidenceVisits++));
             permit = false;
             int calls = device.Calls + authority.Calls;
+            Assert.Throws<UnauthorizedAccessException>(() => sparseRead.TryVisit(sparsePin, 2, _ => sparseVisits++));
+            Assert.Equal(1, sparseVisits);
+            Assert.Equal(calls, device.Calls + authority.Calls);
             Assert.Throws<UnauthorizedAccessException>(() => MediumCheckpointCausalEvidence.VisitConfidential(
                 source, last, resumed, new ulong[] { 2, 2, 1 }, memory, _ => evidenceVisits++));
             Assert.Equal(1, evidenceVisits);
