@@ -54,6 +54,11 @@ internal readonly record struct PortableFiniteProgression
         if (other.First == other.Last)
             return (other.First - First) % Step == 0 ? other : null;
 
+        // Equal steps need only a residue test. lo and hi are
+        // occupied endpoints of the same residue when compatible.
+        if (Step == other.Step)
+            return First % Step == other.First % Step ? new(lo, hi, Step) : null;
+
         ulong g = Gcd(Step, other.Step);
         Int128 delta = (Int128)other.First - First;
         if (delta % g != 0) return null;

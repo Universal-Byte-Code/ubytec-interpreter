@@ -81,6 +81,11 @@ jobs:
         env:
           UBYTEC_SYMBOLIC_BENCH: '1'
         run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableCausalBoundarySymbolicBenchmarkTests --logger "console;verbosity=detailed" --logger "trx;LogFileName=symbolic-operations.trx" --results-directory artifacts/boundaries
+      - name: Collective causal coverage and independent branches
+        if: always()
+        env:
+          UBYTEC_COLLECTIVE_BENCH: '1'
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableCausalBoundaryCollectiveBenchmarkTests --logger "console;verbosity=detailed" --logger "trx;LogFileName=collective-coverage.trx" --results-directory artifacts/boundaries
       - name: Paged causal archive versus legacy vector archive
         if: always()
         env:
