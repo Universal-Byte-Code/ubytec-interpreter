@@ -30,7 +30,12 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
     internal ulong BitCount { get; }
     internal int HashCount { get; }
     internal bool IsMapped => view is not null;
+    internal ulong PageReads { get; private set; }
+    internal ulong PageWrites { get; private set; }
+    internal bool IsBlocked => BitCount > PageBytes * 8UL;
     internal bool IsFileBacked => file is not null;
+    // Mean-load approximation. Block occupancy variation and repeated
+    // probes can shift the measured rate; the exact index remains authoritative.
     internal double EstimatedFalsePositiveRate(long count) => BitCount == 0 ? 1 :
         Math.Pow(1 - Math.Exp(-(double)HashCount * count / BitCount), HashCount);
 
@@ -51,6 +56,16 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
         if (!double.IsFinite(requestedBits) || requestedBits >= (double)(1UL << 63))
             return;
         long bytes = Math.Max(1L, checked((long)Math.Ceiling(requestedBits / 8)));
+        if (bytes > PageBytes)
+        {
+            // Blocked Bloom: 2% sizing headroom accounts for ordinary
+            // statistical variation in page occupancy (not a hard bound).
+            // Round to complete pages so the same digest always chooses
+            // the same block independently of the storage access mode.
+            double padded = Math.Ceiling(bytes * 1.02 / PageBytes) * PageBytes;
+            if (padded >= (double)(1UL << 60)) return;
+            bytes = checked((long)padded);
+        }
         BitCount = checked((ulong)bytes * 8);
         HashCount = Math.Max(1, checked((int)Math.Round(-Math.Log(options.FalsePositiveRate) / ln2)));
         if (bytes <= options.MemoryBudgetBytes)
@@ -102,6 +117,7 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
         int length = (int)Math.Min(PageBytes, file!.Length - start);
         file.Position = start;
         file.ReadExactly(buffer.AsSpan(0, length));
+        PageReads = checked(PageReads + 1);
         page = new(number, buffer);
         pages[slot] = page;
         return page;
@@ -114,6 +130,7 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
         int length = (int)Math.Min(PageBytes, file!.Length - start);
         file.Position = start;
         file.Write(page.Bytes.AsSpan(0, length));
+        PageWrites = checked(PageWrites + 1);
         page.Dirty = false;
     }
 
@@ -142,20 +159,48 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
         return (page.Bytes[index] & mask) != 0;
     }
 
+    private static ulong Mix(ulong value)
+    {
+        unchecked
+        {
+            value ^= value >> 30; value *= 0xBF58476D1CE4E5B9UL;
+            value ^= value >> 27; value *= 0x94D049BB133111EBUL;
+            return value ^ (value >> 31);
+        }
+    }
+
     private bool Probe(JournalStorageReference reference, bool set)
     {
         ArgumentNullException.ThrowIfNull(reference);
         if (BitCount == 0) return true;
-        // Two independent 64-bit lanes of the physical SHA-256 digest.
-        // UInt128 prevents wraparound before reducing modulo the bit count.
-        ulong first = ulong.Parse(reference.Digest.AsSpan(0, 16), NumberStyles.AllowHexSpecifier,
+        ulong lane = ulong.Parse(reference.Digest.AsSpan(0, 16), NumberStyles.AllowHexSpecifier,
             CultureInfo.InvariantCulture);
-        ulong step = ulong.Parse(reference.Digest.AsSpan(16, 16), NumberStyles.AllowHexSpecifier,
-            CultureInfo.InvariantCulture) | 1UL;
+        ulong seed = ulong.Parse(reference.Digest.AsSpan(16, 16), NumberStyles.AllowHexSpecifier,
+            CultureInfo.InvariantCulture);
+        // Select a single page using an independent digest lane; derive
+        // all bit positions within that page. A lookup or insertion
+        // requires at most one buffered page load, regardless of k.
+        ulong pageBits = IsBlocked ? PageBytes * 8UL : BitCount;
+        ulong start = IsBlocked ? lane % (BitCount / pageBits) * pageBits : 0;
+        Page? page = pages is null ? null : GetPage((long)(start >> 3));
         for (int i = 0; i < HashCount; ++i)
         {
-            ulong bit = (ulong)(((UInt128)first + (UInt128)(uint)i * step) % BitCount);
-            if (!AccessBit(bit, set)) return false;
+            ulong local = Mix(unchecked(seed + (ulong)i * 0x9E3779B97F4A7C15UL)) % pageBits;
+            if (page is null)
+            {
+                if (!AccessBit(start + local, set)) return false;
+            }
+            else
+            {
+                int offset = (int)(local >> 3);
+                byte mask = (byte)(1 << (int)(local & 7));
+                if (set && (page.Bytes[offset] & mask) == 0)
+                {
+                    page.Bytes[offset] |= mask;
+                    page.Dirty = true;
+                }
+                if ((page.Bytes[offset] & mask) == 0) return false;
+            }
         }
         return true;
     }

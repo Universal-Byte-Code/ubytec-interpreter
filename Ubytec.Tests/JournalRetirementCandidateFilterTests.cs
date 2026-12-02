@@ -20,12 +20,18 @@ public sealed class JournalRetirementCandidateFilterTests
             Assert.True(filter.IsFileBacked);
             if (access == JournalStorageAccess.Buffered) Assert.False(filter.IsMapped);
             Assert.Equal(10, filter.HashCount);
-            Assert.InRange(filter.EstimatedFalsePositiveRate(9_999_999), 0.0009, 0.0011);
-            Assert.InRange(filter.BitCount / 8, 17_900_000UL, 18_100_000UL);
+            Assert.InRange(filter.EstimatedFalsePositiveRate(9_999_999), 0.00075, 0.0011);
+            Assert.InRange(filter.BitCount / 8, 18_200_000UL, 18_500_000UL);
+            Assert.True(filter.IsBlocked);
             var inserted = Enumerable.Range(0, 256).Select(i =>
                 JournalStorageBlock.FromPublic(BitConverter.GetBytes(i)).Reference).ToArray();
             Assert.Throws<InvalidOperationException>(() => filter.MayContain(inserted[0]));
-            foreach (var reference in inserted) filter.Add(reference);
+            foreach (var reference in inserted)
+            {
+                ulong before = filter.PageReads;
+                filter.Add(reference);
+                Assert.InRange(filter.PageReads - before, 0UL, 1UL);
+            }
             filter.Seal();
             foreach (var reference in inserted)
             {
@@ -36,6 +42,39 @@ public sealed class JournalRetirementCandidateFilterTests
             int falsePositives = Enumerable.Range(256, 256).Count(i =>
                 filter.MayContain(JournalStorageBlock.FromPublic(BitConverter.GetBytes(i)).Reference));
             Assert.InRange(falsePositives, 0, 2);
+        }
+        finally { Directory.Delete(path, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PopulatedBlockedFilterHasNoFalseNegativesAndLimitedPageTraffic(bool mapped)
+    {
+        const int count = 20_000, probes = 40_000;
+        string path = Path.Combine(Path.GetTempPath(), "ubytec-filter-load-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        try
+        {
+            using var filter = new JournalRetirementCandidateFilter(count, path,
+                new(0.001, 4096, mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered));
+            Assert.True(filter.IsBlocked);
+            JournalStorageReference At(int i) =>
+                JournalStorageBlock.FromPublic(BitConverter.GetBytes(i)).Reference;
+            for (int i = 0; i < count; ++i) filter.Add(At(i));
+            Assert.InRange(filter.PageReads, 0UL, (ulong)count);
+            filter.Seal();
+            ulong before = filter.PageReads;
+            for (int i = 0; i < count; ++i) Assert.True(filter.MayContain(At(i)));
+            Assert.InRange(filter.PageReads - before, 0UL, (ulong)count);
+            int positives = 0;
+            before = filter.PageReads;
+            for (int i = count; i < count + probes; ++i)
+                if (filter.MayContain(At(i))) ++positives;
+            Assert.InRange(filter.PageReads - before, 0UL, (ulong)probes);
+            // Wide statistical tolerance: this is a deterministic workload,
+            // not a promise of an exact rate for adversarial digest sets.
+            Assert.InRange(positives, 0, 120);
         }
         finally { Directory.Delete(path, recursive: true); }
     }
