@@ -44,6 +44,22 @@ internal sealed class ConfidentialMediumJournalReplay
         checkpoint = heads.OpenCheckpoint(pin.Generation, pin.Digest);
     }
 
+    internal Guid JournalId => heads.JournalId;
+
+    // Only the trusted native restoration path may seed a cursor. Its
+    // dependency reader remains bounded by the matched suffix.
+    internal MediumJournalReplayDriver.ReadDependency BeginCheckpointSuffix(
+        MediumCheckpointStore store, JournalHeadCheckpoint manifest, out JournalHeadCheckpoint basis)
+    {
+        RequireActive();
+        if (Matched != 0)
+            throw new InvalidOperationException("Checkpoint replay cursor already advanced.");
+        var reader = store.BindReplayClockReader(manifest, heads, checkpoint,
+            access, TryReadDependency, out basis);
+        Matched = basis.LastOrdinal;
+        return reader;
+    }
+
     internal ulong Matched { get; private set; }
     internal ulong ExpectedLast => checkpoint.LastOrdinal;
     internal JournalHeadCheckpoint Checkpoint => checkpoint;
