@@ -92,9 +92,7 @@ internal sealed partial class PortableVectorClock
                 foreach (var lane in lanes)
                 {
                     ulong bit = checked((lane.Dimension - first) * (ulong)choice.Bits);
-                    for (int i = 0; i < choice.Bits; i++, bit++)
-                        if (((lane.Counter >> i) & 1) != 0)
-                            payload[(int)(bit / 8)] |= (byte)(1 << (int)(bit % 8));
+                    CausalPackedBits.Write(payload, bit, choice.Bits, lane.Counter);
                 }
                 writer.Advance(count);
             }
@@ -161,9 +159,7 @@ internal sealed partial class PortableVectorClock
                 else
                 {
                     ulong bit = index * (ulong)bits;
-                    for (int i = 0; i < bits; i++, bit++)
-                        if ((payload[(int)(bit / 8)] & (1 << (int)(bit % 8))) != 0)
-                            value |= 1UL << i;
+                    value = CausalPackedBits.Read(payload, bit, bits);
                 }
                 if (value != 0) result.Add(new(first + index, value));
             }

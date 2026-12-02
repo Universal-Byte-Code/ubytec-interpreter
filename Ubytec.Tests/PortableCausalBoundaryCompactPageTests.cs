@@ -5,6 +5,20 @@ namespace Ubytec.Tests;
 
 public sealed class PortableCausalBoundaryCompactPageTests
 {
+    [Fact]
+    public void PackedRootTableSharesDigestDictionaryAndUsesAdaptiveBitLanes()
+    {
+        var a = new JournalStorageReference(JournalStorageKind.Public, 100, new string('A', 64));
+        var b = new JournalStorageReference(JournalStorageKind.Public, 200, new string('B', 64));
+        var pins = Enumerable.Range(0, 40)
+            .Select(i => new PortableCausalBoundary.PublicPagePin(i < 20 ? a : b, i % 20)).ToArray();
+        byte[] packed = MediumJournalBoundaryArchive.EncodePackedRoots(new byte[44], pins);
+        Assert.True(packed.AsSpan(0, 4).SequenceEqual("VBP1"u8));
+        Assert.Equal(7, packed[48]);
+        Assert.Equal(49 + 2 * 34 + 35, packed.Length);
+        Assert.True(packed.Length < 44 + pins.Length * 40);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

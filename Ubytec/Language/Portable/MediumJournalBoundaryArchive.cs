@@ -7,7 +7,7 @@ namespace Ubytec.Language.Portable;
 /// append-only directory. UCP0 pages are published before authenticated
 /// root tables. The event journal remains authoritative. Never attach
 /// this directory to the legacy journal retirement walker.</summary>
-internal sealed class MediumJournalBoundaryArchive : IDisposable
+internal sealed partial class MediumJournalBoundaryArchive : IDisposable
 {
     private const int ArchiveWidth = 19, HeaderBytes = 44, PinBytes = 40;
     private readonly FileJournalHeadStore source, heads;
@@ -73,7 +73,10 @@ internal sealed class MediumJournalBoundaryArchive : IDisposable
         JournalRangeReference range)
     {
         ulong count = range.Last - range.First + 1;
-        if (bytes.Length < HeaderBytes || !bytes[..4].SequenceEqual("VBP0"u8) ||
+        if (bytes.Length < HeaderBytes)
+            throw new InvalidDataException("Invalid boundary root table.");
+        if (bytes[..4].SequenceEqual("VBP1"u8)) ValidatePackedRoots(bytes, count);
+        else if (!bytes[..4].SequenceEqual("VBP0"u8) ||
             (bytes.Length - HeaderBytes) % PinBytes != 0 ||
             count != (ulong)((bytes.Length - HeaderBytes) / PinBytes))
             throw new InvalidDataException("Invalid boundary root table.");
@@ -105,6 +108,8 @@ internal sealed class MediumJournalBoundaryArchive : IDisposable
         return heads.ReadPublic(range.Block, bytes =>
         {
             _ = DecodeAnchor(bytes, range);
+            if (bytes[..4].SequenceEqual("VBP1"u8))
+                return ReadPackedRoot(bytes, ordinal - range.First);
             var record = bytes.Slice(checked(HeaderBytes + (int)(ordinal - range.First) * PinBytes), PinBytes);
             int length = BinaryPrimitives.ReadInt32LittleEndian(record);
             int slot = BinaryPrimitives.ReadInt32LittleEndian(record[4..]);
@@ -209,9 +214,11 @@ internal sealed class MediumJournalBoundaryArchive : IDisposable
                     BinaryPrimitives.WriteInt32LittleEndian(record[4..], pins[i].Slot);
                     Convert.FromHexString(pins[i].Page.Digest).CopyTo(record[8..]);
                 }
+                byte[] packed = EncodePackedRoots(table.AsSpan(0, HeaderBytes), pins);
                 // FileJournalHeadStore uses the same provider; strict
                 // publication synchronizes its page files before the head.
-                Checkpoint = heads.Append(Checkpoint, first, (ulong)count, JournalStorageBlock.FromPublic(table));
+                Checkpoint = heads.Append(Checkpoint, first, (ulong)count,
+                    JournalStorageBlock.FromPublic(packed.Length < table.Length ? packed : table));
                 previous.Clear();
                 for (int i = 0; i < count; ++i) previous.Add(first + (ulong)i, new(pending[i], identities[i]));
             }
