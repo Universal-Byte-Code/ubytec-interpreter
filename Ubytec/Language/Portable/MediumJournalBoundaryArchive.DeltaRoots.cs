@@ -84,6 +84,9 @@ internal sealed partial class MediumJournalBoundaryArchive
             if (encoded is null)
             {
                 encoded = FitLatticeTable(anchor, roots);
+                // A short affine lattice candidate already describes the
+                // entire table; only search mixed phases otherwise.
+                if (encoded is null) encoded = FitLatticePeriodicTable(anchor, roots);
                 var periodic = FitPeriodicTable(anchor, roots);
                 if (periodic is not null && (encoded is null || periodic.Length < encoded.Length))
                     encoded = periodic;
@@ -94,7 +97,8 @@ internal sealed partial class MediumJournalBoundaryArchive
                 // Residual fitting creates temporary radix trees. Do not
                 // spend this work if a short exact periodic fit exists.
                 if (encoded is null || !(encoded.AsSpan(0, 4).SequenceEqual("VBPB"u8) ||
-                    encoded.AsSpan(0, 4).SequenceEqual("VBPC"u8)))
+                    encoded.AsSpan(0, 4).SequenceEqual("VBPC"u8) ||
+                    encoded.AsSpan(0, 4).SequenceEqual("VBPD"u8)))
                 {
                     var residual = FitResidualTable(anchor, roots);
                     if (residual is not null && (encoded is null || residual.Length < encoded.Length))

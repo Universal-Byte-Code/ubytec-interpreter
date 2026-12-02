@@ -87,7 +87,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         ulong count = range.Last - range.First + 1;
         if (bytes.Length < HeaderBytes)
             throw new InvalidDataException("Invalid boundary root table.");
-        if (bytes[..4].SequenceEqual("VBPC"u8)) _ = DecodeLatticeTable(bytes, count);
+        if (bytes[..4].SequenceEqual("VBPD"u8)) _ = DecodeLatticePeriodicTable(bytes, count);
+        else if (bytes[..4].SequenceEqual("VBPC"u8)) _ = DecodeLatticeTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBPB"u8)) _ = DecodePeriodicTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBPA"u8)) _ = DecodeResidualExtent(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP9"u8)) _ = ValidatePiecewiseTable(bytes, count);
@@ -141,6 +142,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         return heads.ReadPublic(range.Block, bytes =>
         {
             _ = DecodeAnchor(bytes, range);
+            if (bytes[..4].SequenceEqual("VBPD"u8))
+                return ReadLatticePeriodicRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBPC"u8))
                 return ReadLatticeRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBPB"u8))

@@ -11,9 +11,11 @@ internal sealed partial class MediumJournalBoundaryArchive
         PortableCausalBoundary.UniformInterval[] Intervals)
     {
         internal PortableCausalBoundary Restore(Guid session) =>
-            PortableCausalBoundary.FromLatticeIntervals(session, Stride, Residue, Intervals);
+            Stride == 1 ? PortableCausalBoundary.FromUniformIntervals(session, Intervals)
+                : PortableCausalBoundary.FromLatticeIntervals(session, Stride, Residue, Intervals);
         internal ulong Counter(ulong dimension) =>
-            PortableCausalBoundary.LatticeCounter(Stride, Residue, Intervals, dimension);
+            Stride == 1 ? StripCounter(Intervals, dimension)
+                : PortableCausalBoundary.LatticeCounter(Stride, Residue, Intervals, dimension);
     }
 
     internal static byte[]? FitLatticeTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
