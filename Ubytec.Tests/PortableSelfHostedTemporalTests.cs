@@ -5464,6 +5464,56 @@ public sealed class PortableSelfHostedTemporalTests
                                 reopenedCheckpoint.PlanSourcePayloadRetirement(secondHeads,
                                     interrupted with { LastOrdinal = 2 }, checkpointPin,
                                     MediumJournalRetention.RecoveryOnly, Candidate));
+                            Guid retirementId = Guid.NewGuid();
+                            byte[] retirementKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+                            string retirementPath = Path.Combine(journalPath, "retirement-intents");
+                            JournalHeadCheckpoint retirementGenesis, firstRetirement, secondRetirement;
+                            using (var retirement = new MediumJournalRetirementLog(retirementPath,
+                                blocks, retirementId, secondHeads.JournalId, retirementKey, barrier))
+                            {
+                                retirementGenesis = retirement.Create();
+                                Assert.Null(retirement.Read(retirementGenesis));
+                                Assert.Equal(retirementGenesis, retirement.Publish(retirementGenesis, secondHeads,
+                                    interrupted, reopenedCheckpoint, checkpointPin, MediumJournalRetention.Full));
+                                firstRetirement = retirement.Publish(retirementGenesis, secondHeads,
+                                    interrupted, reopenedCheckpoint, checkpointPin, MediumJournalRetention.Tail(1));
+                                var firstRecord = retirement.Read(firstRetirement)!;
+                                Assert.Equal(0UL, firstRecord.PreviousThrough);
+                                Assert.Equal(2UL, firstRecord.Through);
+                                Assert.Equal(checkpointId, firstRecord.CheckpointId);
+                                Assert.Equal(interrupted.Digest, firstRecord.Source.Digest);
+                                Assert.Equal(checkpointPin.Digest, firstRecord.Manifest.Digest);
+                                Assert.Throws<InvalidOperationException>(() => retirement.Publish(retirementGenesis,
+                                    secondHeads, interrupted, reopenedCheckpoint, checkpointPin,
+                                    MediumJournalRetention.RecoveryOnly));
+                            }
+                            // Restart from an independently retained genesis pin.
+                            using (var retirement = new MediumJournalRetirementLog(retirementPath,
+                                blocks, retirementId, secondHeads.JournalId, retirementKey, barrier))
+                            {
+                                Assert.Equal(firstRetirement.Digest, retirement.RecoverLatest(retirementGenesis).Digest);
+                                Assert.Equal(firstRetirement, retirement.Publish(firstRetirement, secondHeads,
+                                    interrupted, reopenedCheckpoint, checkpointPin, MediumJournalRetention.Tail(1)));
+                                secondRetirement = retirement.Publish(firstRetirement, secondHeads, interrupted,
+                                    reopenedCheckpoint, checkpointPin, MediumJournalRetention.RecoveryOnly);
+                                var secondRecord = retirement.Read(secondRetirement)!;
+                                Assert.Equal(2UL, secondRecord.PreviousThrough);
+                                Assert.Equal(3UL, secondRecord.Through);
+                                Assert.Equal(1UL, secondRecord.CandidateCount);
+                                Assert.NotEqual(retirement.Read(firstRetirement)!.CandidateDigest, secondRecord.CandidateDigest);
+                                Assert.Equal(secondRetirement.Digest, retirement.RecoverLatest(retirementGenesis).Digest);
+                                Assert.Throws<InvalidDataException>(() =>
+                                    retirement.Read(secondRetirement with { LastOrdinal = 1 }));
+                                Assert.Equal(secondRetirement, retirement.Publish(secondRetirement, secondHeads,
+                                    interrupted, reopenedCheckpoint, checkpointPin, MediumJournalRetention.Full));
+                            }
+                            // Intents never delete payloads, including when a
+                            // later retention policy cannot undo the prior floor.
+                            for (ulong ordinal = 1; ordinal <= interrupted.LastOrdinal; ++ordinal)
+                            {
+                                ulong[] stillPresent = new ulong[39];
+                                Assert.True(secondWriter.TryRead(ordinal, stillPresent));
+                            }
                             // Retained dependency lookup does not receive
                             // either the source store or the vector archive.
                             ulong[] retainedEvent = new ulong[39], retainedVector = new ulong[2];
