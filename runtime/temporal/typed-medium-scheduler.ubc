@@ -2837,8 +2837,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
 
     // Index physical row ordinals by their full-width unsigned token.
     // No storage proportional to the issued identity frontier.
-    func TemporalTypedCheckpointIndexKey(t_uint64 table,t_uint64 width,t_uint64 index,t_uint64 slot) -> t_uint64
-        => TemporalCellGet(@table, 4 + TemporalCellGet(@index, @slot) * @width)
+    func TemporalTypedCheckpointIndexKey(t_uint64 table,t_uint64 width,t_uint64 index,t_uint64 slot) -> t_uint64 => TemporalCellGet(@table, 4 + TemporalCellGet(@index, @slot) * @width)
 
     func TemporalTypedCheckpointIndexSift(t_uint64 table,t_uint64 width,t_uint64 index,t_uint64 root,t_uint64 count) -> t_void
     {

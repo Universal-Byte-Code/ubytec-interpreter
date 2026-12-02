@@ -237,7 +237,7 @@ internal sealed class EntityEvaluation<TIdentity, TValue>(
                 Next(WorkKind.Not); Child(0); return;
             case "&&" or "||" when node.Operands.Length == 2:
                 Next(WorkKind.ShortCircuit); Child(0); return;
-            case "+" or "-" or "*" or "/" or "%" or "^" or "&" or "<<" or "<<<" or ">>" or ">>>" or
+            case "+" or "-" or "*" or "/" or "%" or "^" or "&" or "|" or "<<" or "<<<" or ">>" or ">>>" or
                 "<" or "<=" or ">" or ">=" when node.Operands.Length == 2:
                 Next(WorkKind.BinaryLeft); Child(0); return;
             default:
