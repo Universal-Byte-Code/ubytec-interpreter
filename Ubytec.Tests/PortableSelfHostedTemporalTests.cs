@@ -5490,6 +5490,33 @@ public sealed class PortableSelfHostedTemporalTests
                                     catalogGenesis, _ => lease.Checkpoint);
                                 Assert.Equal(interrupted.LastOrdinal, catalogPlan.ReplayFrom);
                                 Assert.Equal(catalogCheckpointId, catalogPlan.CheckpointId);
+                                // Cadence is a maintenance trigger, not a
+                                // scheduler quota. A committed root batch may
+                                // cross the interval without any interruption.
+                                var cadence = new MediumJournalCheckpointCadence(2);
+                                Assert.True(cadence.IsDue(3, 0, 0, MediumJournalRetention.RecoveryOnly));
+                                Assert.False(cadence.IsDue(3, 0, 0, MediumJournalRetention.Full));
+                                Assert.False(cadence.IsDue(4, 3, 3, MediumJournalRetention.RecoveryOnly));
+                                Assert.True(cadence.IsDue(5, 3, 3, MediumJournalRetention.RecoveryOnly));
+                                Assert.False(cadence.IsDue(5, 3, 3, MediumJournalRetention.Tail(3)));
+                                Assert.True(cadence.IsDue(ulong.MaxValue, 3, 3, MediumJournalRetention.RecoveryOnly));
+                                Assert.False(MediumJournalCheckpointMaintenance.IsDue(rootRecovery, catalogRetirement,
+                                    catalogIntent, cadence, MediumJournalRetention.RecoveryOnly));
+                                using var maintenanceLog = new MediumJournalRetirementLog(
+                                    Path.Combine(journalPath, "maintenance-log"), blocks, Guid.NewGuid(),
+                                    secondHeads.JournalId, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), barrier);
+                                var maintenanceGenesis = maintenanceLog.Create();
+                                Assert.True(MediumJournalCheckpointMaintenance.IsDue(rootRecovery, maintenanceLog,
+                                    maintenanceGenesis, cadence, MediumJournalRetention.RecoveryOnly));
+                                var maintenance = MediumJournalCheckpointMaintenance.Capture(rootRecovery, secondHeads,
+                                    interrupted, recoveryVectors, catalog, maintenanceLog, maintenanceGenesis,
+                                    MediumJournalRetention.RecoveryOnly, ConfidentialPlaintextMemory.Guarded);
+                                Assert.Equal(maintenance.CheckpointId, maintenanceLog.Read(maintenance.RetirementHead)!.CheckpointId);
+                                using var maintenanceLease = catalog.Resolve(maintenanceLog.Read(maintenance.RetirementHead)!,
+                                    layout, ConfidentialPlaintextMemory.Guarded);
+                                Assert.Equal(interrupted.LastOrdinal, maintenanceLease.Checkpoint.SourceOrdinal);
+                                Assert.False(MediumJournalCheckpointMaintenance.IsDue(rootRecovery, maintenanceLog,
+                                    maintenance.RetirementHead, cadence, MediumJournalRetention.RecoveryOnly));
                             }
                             using (var wrongCatalog = new MediumCheckpointCatalog(catalogPath, blocks, secondHeads.JournalId,
                                 System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), barrier))
