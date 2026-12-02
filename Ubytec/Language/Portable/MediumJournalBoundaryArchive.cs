@@ -83,7 +83,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         ulong count = range.Last - range.First + 1;
         if (bytes.Length < HeaderBytes)
             throw new InvalidDataException("Invalid boundary root table.");
-        if (bytes[..4].SequenceEqual("VBP1"u8)) ValidatePackedRoots(bytes, count);
+        if (bytes[..4].SequenceEqual("VBP2"u8)) ValidateDeltaRootTable(bytes, count);
+        else if (bytes[..4].SequenceEqual("VBP1"u8)) ValidatePackedRoots(bytes, count);
         else if (!bytes[..4].SequenceEqual("VBP0"u8) ||
             (bytes.Length - HeaderBytes) % PinBytes != 0 ||
             count != (ulong)((bytes.Length - HeaderBytes) / PinBytes))
@@ -120,20 +121,22 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         verifiedSourceAnchor = admittedAnchor;
     }
 
-    private PortableCausalBoundary.PublicPagePin ReadPin(ulong ordinal)
+    private RootRecipe ReadRoot(ulong ordinal)
     {
         var range = heads.FindRange(Checkpoint, ordinal)
             ?? throw new InvalidDataException("Missing committed boundary root.");
         return heads.ReadPublic(range.Block, bytes =>
         {
             _ = DecodeAnchor(bytes, range);
+            if (bytes[..4].SequenceEqual("VBP2"u8))
+                return ReadDeltaRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBP1"u8))
-                return ReadPackedRoot(bytes, ordinal - range.First);
+                return new RootRecipe(ReadPackedRoot(bytes, ordinal - range.First), null);
             var record = bytes.Slice(checked(HeaderBytes + (int)(ordinal - range.First) * PinBytes), PinBytes);
             int length = BinaryPrimitives.ReadInt32LittleEndian(record);
             int slot = BinaryPrimitives.ReadInt32LittleEndian(record[4..]);
-            return new PortableCausalBoundary.PublicPagePin(new JournalStorageReference(
-                JournalStorageKind.Public, length, Convert.ToHexString(record[8..])), slot);
+            return new RootRecipe(new PortableCausalBoundary.PublicPagePin(new JournalStorageReference(
+                JournalStorageKind.Public, length, Convert.ToHexString(record[8..])), slot), null);
         });
     }
 
@@ -141,15 +144,20 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
     {
         if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal)
             throw new ArgumentOutOfRangeException(nameof(ordinal));
-        return PortableCausalBoundary.RestoreClassifiedPublicPages(pages, source.JournalId, ReadPin(ordinal));
+        var recipe = ReadRoot(ordinal);
+        return recipe.Apply(PortableCausalBoundary.RestoreClassifiedPublicPages(pages, source.JournalId, recipe.Basis));
     }
 
     internal ulong ReadCounter(ulong ordinal, ulong dimension)
     {
         if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal)
             throw new ArgumentOutOfRangeException(nameof(ordinal));
-        return PortableCausalBoundary.ReadClassifiedPublicPageCounter(pages, source.JournalId,
-            ReadPin(ordinal), dimension);
+        var recipe = ReadRoot(ordinal);
+        // Authenticate the anchor path even if the patch overrides it.
+        ulong baseline = PortableCausalBoundary.ReadClassifiedPublicPageCounter(pages, source.JournalId,
+            recipe.Basis, dimension);
+        return recipe.Patches is { } patches && PortableCausalBoundary.TryPatchedCounter(patches, dimension, out ulong counter)
+            ? counter : baseline;
     }
 
     // Batch size is a working-set policy, not a history/event quota.
@@ -170,6 +178,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         JournalRangeReference? sourceRange = null;
         PublicJournalSegment.Reader? sourceReader = null;
         Span<ulong> row = stackalloc ulong[PublicMediumJournalBridge.Width];
+        Span<byte> anchor = stackalloc byte[HeaderBytes];
         try
         {
             while (Checkpoint.LastOrdinal < through)
@@ -209,7 +218,11 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                             parent = new(pending[index], identities[index]);
                         }
                         else if (previous.TryGetValue(edge, out var saved)) parent = saved;
-                        else parent = new(writer.RestoreClassifiedPublic(ReadPin(edge)));
+                        else
+                        {
+                            var recipe = ReadRoot(edge);
+                            parent = new(recipe.Apply(writer.RestoreClassifiedPublic(recipe.Basis)));
+                        }
                         if (field == 13 && parent.Boundary.Counter(row[1]) != row[2] - 1)
                             throw new InvalidDataException("Inconsistent local boundary predecessor.");
                         incoming[parentCount++] = parent;
@@ -221,25 +234,13 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                     pending[i] = PortableCausalBoundary.CommitMaxima(id, incoming.AsSpan(0, parentCount));
                     incoming.AsSpan(0, parentCount).Clear();
                 }
-                var pins = writer.StoreClassifiedPublicBatch(pending);
+                "VBP0"u8.CopyTo(anchor);
+                BinaryPrimitives.WriteUInt64LittleEndian(anchor[4..], sourcePin.Generation);
+                Convert.FromHexString(sourcePin.Digest).CopyTo(anchor[12..]);
+                byte[] table = EncodeRootTable(anchor, pending);
                 // No root becomes durable before all of its page locators.
                 segments?.Flush();
-                var table = new byte[checked(HeaderBytes + count * PinBytes)];
-                "VBP0"u8.CopyTo(table);
-                BinaryPrimitives.WriteUInt64LittleEndian(table.AsSpan(4), sourcePin.Generation);
-                Convert.FromHexString(sourcePin.Digest).CopyTo(table.AsSpan(12));
-                for (int i = 0; i < count; ++i)
-                {
-                    var record = table.AsSpan(HeaderBytes + i * PinBytes, PinBytes);
-                    BinaryPrimitives.WriteInt32LittleEndian(record, pins[i].Page.Length);
-                    BinaryPrimitives.WriteInt32LittleEndian(record[4..], pins[i].Slot);
-                    Convert.FromHexString(pins[i].Page.Digest).CopyTo(record[8..]);
-                }
-                byte[] packed = EncodePackedRoots(table.AsSpan(0, HeaderBytes), pins);
-                // The loose provider is synchronized by the head store.
-                // Segments use their own barrier before head publication.
-                Checkpoint = heads.Append(Checkpoint, first, (ulong)count,
-                    JournalStorageBlock.FromPublic(packed.Length < table.Length ? packed : table));
+                Checkpoint = heads.Append(Checkpoint, first, (ulong)count, JournalStorageBlock.FromPublic(table));
                 previous.Clear();
                 for (int i = 0; i < count; ++i) previous.Add(first + (ulong)i, new(pending[i], identities[i]));
             }
