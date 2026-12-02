@@ -87,6 +87,9 @@ internal sealed class MediumCheckpointEvidenceStore : IDisposable
         finally { CryptographicOperations.ZeroMemory(key); }
     }
 
+    internal ulong PublicSlots => slots;
+    internal Guid JournalId => heads.JournalId;
+
     private static bool SamePin(JournalHeadCheckpoint a, JournalHeadCheckpoint b) =>
         a.Generation == b.Generation && a.LastOrdinal == b.LastOrdinal && a.Digest == b.Digest &&
         a.Root.Kind == b.Root.Kind && a.Root.Length == b.Root.Length && a.Root.Digest == b.Root.Digest;

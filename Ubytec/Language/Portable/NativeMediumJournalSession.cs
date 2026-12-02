@@ -248,6 +248,113 @@ internal sealed unsafe class NativeMediumJournalSession
         return store.Build(visit => VisitCheckpointCausalEvidence(heads, pin, memory, archive, visit), sender);
     }
 
+    internal MediumCheckpointLayout DescribeCheckpointLayout(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory)
+    {
+        using var frontier = CaptureCheckpointFrontier(heads, pin, memory);
+        var f = MemoryMarshal.Cast<byte, ulong>(frontier.ReadOnlySpan);
+        int contexts = checked((int)f[9]);
+        ulong scalarCapacity = f[7];
+        int Size(ConfidentialPlaintextBuffer buffer)
+        {
+            using (buffer) return buffer.ReadOnlySpan.Length / sizeof(ulong);
+        }
+        int activations = Size(CaptureCheckpointActivations(heads, pin, memory));
+        int operands = Size(CaptureCheckpointOperands(heads, pin, memory, 1));
+        int individuals = Size(CaptureCheckpointIndividuals(heads, pin, memory, 1));
+        int loans = Size(CaptureCheckpointLoans(heads, pin, memory, 1));
+        ulong locations, dynamicCapacity, designationCapacity;
+        int staticCells, dynamicCells, designationHeader;
+        using (var buffer = CaptureCheckpointSharedStatic(heads, pin, memory))
+        {
+            var cells = MemoryMarshal.Cast<byte, ulong>(buffer.ReadOnlySpan);
+            locations = cells[3]; staticCells = cells.Length;
+        }
+        using (var buffer = CaptureCheckpointSharedDynamic(heads, pin, memory))
+        {
+            var cells = MemoryMarshal.Cast<byte, ulong>(buffer.ReadOnlySpan);
+            dynamicCapacity = cells[2]; dynamicCells = cells.Length;
+        }
+        using (var buffer = CaptureCheckpointQueueChunk(heads, pin, memory, true, 0))
+        {
+            var cells = MemoryMarshal.Cast<byte, ulong>(buffer.ReadOnlySpan);
+            designationHeader = cells.Length;
+            designationCapacity = cells.Length == 1 ? 0 : cells[4];
+        }
+        int types = Size(CaptureCheckpointTypes(heads, pin, memory));
+        return new(contexts, activations, operands, individuals, loans, staticCells,
+            dynamicCells, locations, dynamicCapacity, scalarCapacity, designationHeader,
+            designationCapacity, types);
+    }
+
+    // Section order and lengths are independently derived from the
+    // admitted profile. Borrow exactly one sealed component at a time.
+    // The consumer must stage all sections and abandon partial work.
+    internal delegate void CheckpointSectionVisitor(MediumCheckpointSection section, ReadOnlySpan<byte> bytes);
+
+    internal void VisitCheckpointSections(FileJournalHeadStore heads, JournalHeadCheckpoint pin,
+        ConfidentialPlaintextMemory memory, MediumCheckpointLayout layout, CheckpointSectionVisitor visit)
+    {
+        ArgumentNullException.ThrowIfNull(layout);
+        ArgumentNullException.ThrowIfNull(visit);
+        var actual = DescribeCheckpointLayout(heads, pin, memory);
+        if (!actual.Digest().AsSpan().SequenceEqual(layout.Digest()))
+            throw new InvalidDataException("Checkpoint section layout differs from admission.");
+        for (int i = 0; i < actual.Count; i++)
+        {
+            var section = actual[i];
+            using var buffer = section.Kind switch
+            {
+                MediumCheckpointSectionKind.Frontier => CaptureCheckpointFrontier(heads, pin, memory),
+                MediumCheckpointSectionKind.Contexts => CaptureCheckpointContexts(heads, pin, memory),
+                MediumCheckpointSectionKind.Activations => CaptureCheckpointActivations(heads, pin, memory),
+                MediumCheckpointSectionKind.Operands => CaptureCheckpointOperands(heads, pin, memory, section.Index),
+                MediumCheckpointSectionKind.Individuals => CaptureCheckpointIndividuals(heads, pin, memory, section.Index),
+                MediumCheckpointSectionKind.Loans => CaptureCheckpointLoans(heads, pin, memory, section.Index),
+                MediumCheckpointSectionKind.SharedStatic => CaptureCheckpointSharedStatic(heads, pin, memory),
+                MediumCheckpointSectionKind.SharedDynamic => CaptureCheckpointSharedDynamic(heads, pin, memory),
+                MediumCheckpointSectionKind.ScalarQueue => CaptureCheckpointQueueChunk(heads, pin, memory, false, section.Index),
+                MediumCheckpointSectionKind.DesignationQueue => CaptureCheckpointQueueChunk(heads, pin, memory, true, section.Index),
+                MediumCheckpointSectionKind.Types => CaptureCheckpointTypes(heads, pin, memory),
+                _ => throw new InvalidDataException("Unknown checkpoint section.")
+            };
+            if (buffer.ReadOnlySpan.Length != checked(section.Cells * sizeof(ulong)))
+                throw new InvalidDataException("Checkpoint section extent changed.");
+            visit(section, buffer.ReadOnlySpan);
+        }
+        using var finalBoundary = CaptureCheckpointFrontier(heads, pin, memory);
+    }
+
+    // Capacity-derived policy; callers need not guess the number of roots.
+    // The archive capacity determines the encrypted evidence lane extent.
+    internal MediumCheckpointEvidenceStore CreateCheckpointEvidenceStore(string directory,
+        IJournalBlockStore blocks, Guid evidenceId, FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, MediumJournalVectorArchive archive, ReadOnlySpan<byte> masterKey,
+        ConfidentialPlaintextMemory memory, IJournalDirectoryBarrier? barrier = null)
+    {
+        if (mode != NativeMediumJournalMode.Public)
+            throw new UnauthorizedAccessException("Public evidence requires public admission.");
+        archive.RequireCheckpointSource(heads, pin);
+        var layout = DescribeCheckpointLayout(heads, pin, memory);
+        return new(directory, blocks, evidenceId, heads.JournalId, pin, archive.Checkpoint,
+            layout.Contexts, layout.EvidenceSlots, masterKey, memory, barrier: barrier);
+    }
+
+    internal MediumCheckpointEvidenceStore CreateCheckpointEvidenceStore(string directory,
+        IJournalBlockStore blocks, Guid evidenceId, FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialMediumVectorArchive archive, ReadOnlySpan<byte> masterKey,
+        ConfidentialPlaintextMemory memory, ConfidentialMediumReplayAuthority access,
+        IJournalDirectoryBarrier? barrier = null)
+    {
+        if (mode != NativeMediumJournalMode.Confidential)
+            throw new UnauthorizedAccessException("Confidential evidence requires confidential admission.");
+        archive.RequireCheckpointSource(heads, pin, memory);
+        archive.RequireEvidenceAuthority(access);
+        var layout = DescribeCheckpointLayout(heads, pin, memory);
+        return new(directory, blocks, evidenceId, heads.JournalId, pin, archive.Checkpoint,
+            archive.LaneCapacity, layout.EvidenceSlots, masterKey, memory, access, barrier);
+    }
+
     private ConfidentialPlaintextBuffer CaptureCheckpointPart(FileJournalHeadStore heads,
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, int part, ulong context = 0)
     {

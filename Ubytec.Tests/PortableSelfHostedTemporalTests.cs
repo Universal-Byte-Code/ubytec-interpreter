@@ -5111,10 +5111,24 @@ public sealed class PortableSelfHostedTemporalTests
                                 evidenceBefore.Add(evidence.ToArray());
                             });
                         Assert.Equal(causalRoots.Count, evidenceBefore.Count);
-                        using var sparseEvidence = new MediumCheckpointEvidenceStore(
+                        var layout = rootRecovery.DescribeCheckpointLayout(secondHeads, interrupted,
+                            ConfidentialPlaintextMemory.Guarded);
+                        Assert.Equal(2, layout.Contexts);
+                        Assert.True(layout.EvidenceSlots >= (ulong)causalRoots.Count);
+                        var sectionBytes = new List<byte[]>();
+                        rootRecovery.VisitCheckpointSections(secondHeads, interrupted,
+                            ConfidentialPlaintextMemory.Guarded, layout, (section, bytes) =>
+                            {
+                                Assert.Equal(layout[sectionBytes.Count], section);
+                                Assert.Equal(section.Cells * sizeof(ulong), bytes.Length);
+                                sectionBytes.Add(bytes.ToArray()); // public fixture
+                            });
+                        Assert.Equal(layout.Count, sectionBytes.Count);
+                        using var sparseEvidence = rootRecovery.CreateCheckpointEvidenceStore(
                             Path.Combine(journalPath, "sparse-evidence"), blocks, Guid.NewGuid(),
-                            secondHeads.JournalId, interrupted, recoveryVectors.Checkpoint, 2, 32,
+                            secondHeads, interrupted, recoveryVectors,
                             System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), ConfidentialPlaintextMemory.Guarded);
+                        Assert.Equal(layout.EvidenceSlots, sparseEvidence.PublicSlots);
                         var sparsePin = rootRecovery.BuildCheckpointCausalEvidence(secondHeads, interrupted,
                             ConfidentialPlaintextMemory.Guarded, recoveryVectors, sparseEvidence);
                         Assert.Equal(2UL, sparsePin.LastOrdinal); // one data page and completion marker
@@ -5250,6 +5264,17 @@ public sealed class PortableSelfHostedTemporalTests
                             ConfidentialPlaintextMemory.Guarded, recoveryVectors, evidence =>
                                 Assert.True(evidence.SequenceEqual(evidenceBefore[evidenceIndex++])));
                         Assert.Equal(evidenceBefore.Count, evidenceIndex);
+                        var replayLayout = restarted.DescribeCheckpointLayout(secondHeads, interrupted,
+                            ConfidentialPlaintextMemory.Guarded);
+                        Assert.Equal(layout.Digest(), replayLayout.Digest());
+                        int sectionIndex = 0;
+                        restarted.VisitCheckpointSections(secondHeads, interrupted,
+                            ConfidentialPlaintextMemory.Guarded, replayLayout, (section, bytes) =>
+                            {
+                                Assert.Equal(layout[sectionIndex], section);
+                                Assert.True(bytes.SequenceEqual(sectionBytes[sectionIndex++]));
+                            });
+                        Assert.Equal(layout.Count, sectionIndex);
                         using (var replayedTypes = restarted.CaptureCheckpointTypes(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
                             Assert.True(capturedTypes.ReadOnlySpan.SequenceEqual(replayedTypes.ReadOnlySpan));

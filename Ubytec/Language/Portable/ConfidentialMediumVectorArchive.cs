@@ -19,6 +19,13 @@ internal sealed class ConfidentialMediumVectorArchive
     private readonly int capacity, segmentRecords;
     private bool busy;
     internal JournalHeadCheckpoint Checkpoint { get; private set; }
+    internal int LaneCapacity => capacity;
+
+    internal void RequireEvidenceAuthority(ConfidentialMediumReplayAuthority expected)
+    {
+        if (!ReferenceEquals(access, expected))
+            throw new UnauthorizedAccessException("Evidence must retain the admitted vector authority.");
+    }
 
     internal static FileJournalHeadStore OpenBound(string directory, IJournalBlockStore blocks,
         FileJournalHeadStore source, Guid archiveId, string genesisDigest, Guid domain,
