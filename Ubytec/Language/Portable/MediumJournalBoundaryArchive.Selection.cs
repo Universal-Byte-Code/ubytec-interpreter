@@ -58,7 +58,7 @@ internal sealed partial class MediumJournalBoundaryArchive
     internal enum SelectionStage { Affine, Strips, Lattice, Mixed, Periodic, Piecewise,
         Residual, Deltas, Meta, Clusters, Hierarchy, Preview, PageWrite, TableEncode, Publish }
     internal readonly record struct SelectionSample(long Attempts, long Fits, long Bytes,
-        long Ticks, long Allocated);
+        long Ticks, long Allocated, long Pruned = 0);
     internal readonly record struct SelectedFormat(long Tables, long Rows, long Bytes);
 
     internal sealed class SelectionStatistics
@@ -74,7 +74,14 @@ internal sealed partial class MediumJournalBoundaryArchive
         {
             var old = stages[(int)stage];
             stages[(int)stage] = new(old.Attempts + 1, old.Fits + (bytes.HasValue ? 1 : 0),
-                old.Bytes + (bytes ?? 0), old.Ticks + ticks, old.Allocated + allocated);
+                old.Bytes + (bytes ?? 0), old.Ticks + ticks, old.Allocated + allocated, old.Pruned);
+        }
+
+        internal void Prune(SelectionStage stage)
+        {
+            int index = (int)stage;
+            var old = stages[index];
+            stages[index] = old with { Pruned = old.Pruned + 1 };
         }
 
         internal void ObserveAnalysis(GeometryRows? analysis)
@@ -101,6 +108,30 @@ internal sealed partial class MediumJournalBoundaryArchive
     {
         Selection?.Add(stage, bytes, Stopwatch.GetTimestamp() - probe.Ticks,
             GC.GetAllocatedBytesForCurrentThread() - probe.Allocated);
+    }
+
+    // Exact lower bounds for the current wire families. These are
+    // storage bounds only, not latency estimates or a restriction on
+    // admissible histories. A page-free incumbent wins ties.
+    internal static long DirectTableLowerBound(int count, int deltaCount, int recordBytes) =>
+        deltaCount != 0 ? HeaderBytes + (long)count * OffsetBytes + recordBytes :
+        Math.Min(HeaderBytes + (long)count * PinBytes,
+            PackedRootHeader + RootDictionaryRecord + ((long)count * 6 + 7) / 8);
+
+    internal static long MetaTableLowerBound(int count) =>
+        MetaHeader + (long)count * (OffsetBytes + 1);
+
+    internal static long ClusterTableLowerBound(int count) =>
+        ClusterHeader + 2L * FullRootRecord + (long)count * (OffsetBytes + 2);
+
+    internal static long HierarchyTableLowerBound(int count) =>
+        HierarchyHeader + 3L * OffsetBytes + 2 + (long)count * (OffsetBytes + 2);
+
+    private bool CanBeat(SelectionStage stage, long lower, long incumbent)
+    {
+        if (lower < incumbent) return true;
+        Selection?.Prune(stage);
+        return false;
     }
 
     private byte[]? SelectGeometry(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
@@ -140,11 +171,12 @@ internal sealed partial class MediumJournalBoundaryArchive
             if (encoded is null || encoded.Length > PieceHeader + 2 * (PieceDirectory + 1))
             {
                 probe = BeginSelection();
-                var piece = FitPiecewiseTable(anchor, roots, analysis);
+                var piece = FitPiecewiseTable(anchor, roots, analysis, encoded?.Length ?? int.MaxValue);
                 EndSelection(SelectionStage.Piecewise, probe, piece?.Length);
                 if (piece is not null && (encoded is null || piece.Length < encoded.Length))
                     encoded = piece;
             }
+            else Selection?.Prune(SelectionStage.Piecewise);
             if (encoded is null || !(encoded.AsSpan(0, 4).SequenceEqual("VBPB"u8) ||
                 encoded.AsSpan(0, 4).SequenceEqual("VBPC"u8) ||
                 encoded.AsSpan(0, 4).SequenceEqual("VBPD"u8)))

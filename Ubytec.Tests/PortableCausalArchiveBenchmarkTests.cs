@@ -134,9 +134,9 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                     foreach (var stage in System.Enum.GetValues<MediumJournalBoundaryArchive.SelectionStage>())
                     {
                         var value = selection.Stage(stage);
-                        if (value.Attempts == 0) continue;
+                        if (value.Attempts == 0 && value.Pruned == 0) continue;
                         output.WriteLine(FormattableString.Invariant(
-                            $"selector,{backend},{stage},{value.Attempts},{value.Fits},{value.Bytes},{value.Ticks * 1e9 / Stopwatch.Frequency:F0},{value.Allocated}"));
+                            $"selector,{backend},{stage},{value.Attempts},{value.Fits},{value.Bytes},{value.Ticks * 1e9 / Stopwatch.Frequency:F0},{value.Allocated},{value.Pruned}"));
                     }
                     output.WriteLine($"analysis,{backend},{selection.ExtractedRows},{selection.ExtractedTransforms}");
                 }

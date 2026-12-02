@@ -27,6 +27,10 @@ internal sealed partial class MediumJournalBoundaryArchive
         {
             // At least three observations per phase; reject incompatible
             // topology or numeric bounds before evaluating all rows.
+            long lower = HeaderBytes + 1L + period;
+            for (int phase = 0; phase < period; ++phase)
+                lower += 6L * rows[phase].Length;
+            if (best is not null && lower >= best.Length) continue;
             var phases = new AffineSurface[period][];
             bool valid = true;
             for (int phase = 0; phase < period; ++phase)

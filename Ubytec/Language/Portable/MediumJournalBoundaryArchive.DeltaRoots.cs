@@ -111,21 +111,38 @@ internal sealed partial class MediumJournalBoundaryArchive
         MetaRootPlan? meta = null;
         ClusterRootPlan? clustered = null;
         HierarchyRootPlan? hierarchy = null;
+        long incumbent = geometryCandidate?.Length ?? long.MaxValue;
         if (enableMetaRoots)
         {
-            probe = BeginSelection();
-            meta = PlanMetaRoot(roots, deltas, writer.EstimateUnstoredRegions);
-            EndSelection(SelectionStage.Meta, probe, meta?.TableBytes);
-            probe = BeginSelection();
-            clustered = PlanClusterRoots(roots, deltas, writer.EstimateUnstoredRegions, meta);
-            EndSelection(SelectionStage.Clusters, probe, clustered?.TableBytes);
-            if (clustered is not null && enableHierarchy)
+            if (CanBeat(SelectionStage.Meta, MetaTableLowerBound(roots.Length), incumbent))
+            {
+                probe = BeginSelection();
+                meta = PlanMetaRoot(roots, deltas, writer.EstimateUnstoredRegions);
+                EndSelection(SelectionStage.Meta, probe, meta?.TableBytes);
+            }
+            // Clusters can be an intermediate for hierarchy even when
+            // their own table cannot beat the page-free incumbent.
+            long clusterBound = ClusterTableLowerBound(roots.Length);
+            if (enableHierarchy) clusterBound = Math.Min(clusterBound, HierarchyTableLowerBound(roots.Length));
+            if (CanBeat(SelectionStage.Clusters, clusterBound, incumbent))
+            {
+                probe = BeginSelection();
+                clustered = PlanClusterRoots(roots, deltas, writer.EstimateUnstoredRegions, meta);
+                EndSelection(SelectionStage.Clusters, probe, clustered?.TableBytes);
+            }
+            if (clustered is not null && enableHierarchy &&
+                CanBeat(SelectionStage.Hierarchy, HierarchyTableLowerBound(roots.Length), incumbent))
             {
                 probe = BeginSelection();
                 hierarchy = PlanHierarchy(clustered, writer.EstimateUnstoredRegions);
                 EndSelection(SelectionStage.Hierarchy, probe, hierarchy?.TableBytes);
             }
         }
+
+        bool directCanBeat = CanBeat(SelectionStage.Preview,
+            DirectTableLowerBound(roots.Length, deltaCount, recordBytes), incumbent);
+        if (!directCanBeat && meta is null && clustered is null && hierarchy is null)
+            return geometryCandidate!;
 
         var fullRoots = full.ToArray();
         // Compare shortlisted candidates with exact generated page
@@ -134,21 +151,29 @@ internal sealed partial class MediumJournalBoundaryArchive
         if (geometryCandidate is not null || meta is not null || clustered is not null)
         {
             probe = BeginSelection();
-            var prepared = writer.PrepareClassifiedPublicBatch(fullRoots);
-            if (prepared is not null)
+            var prepared = directCanBeat ? writer.PrepareClassifiedPublicBatch(fullRoots) : null;
+            if (prepared is not null || !directCanBeat)
             {
-                byte[] best = EncodeDirectTable(anchor, roots.Length, deltas, deltaCount, recordBytes, prepared.Pins);
-                PortableCausalBoundary.PublicPageWriter.PreparedBatch? bestPages = prepared;
-                long bestCost = best.Length + prepared.EncodedBytes;
-                if (geometryCandidate is not null && geometryCandidate.Length < bestCost)
+                byte[] best = geometryCandidate ?? EncodeDirectTable(anchor, roots.Length, deltas,
+                    deltaCount, recordBytes, prepared!.Pins);
+                PortableCausalBoundary.PublicPageWriter.PreparedBatch? bestPages =
+                    geometryCandidate is null ? prepared : null;
+                long bestCost = best.Length + (bestPages?.EncodedBytes ?? 0);
+                if (geometryCandidate is not null && prepared is not null)
                 {
-                    best = geometryCandidate; bestPages = null; bestCost = best.Length;
+                    byte[] direct = EncodeDirectTable(anchor, roots.Length, deltas, deltaCount, recordBytes, prepared.Pins);
+                    long directCost = direct.Length + prepared.EncodedBytes;
+                    if (directCost < bestCost)
+                    { best = direct; bestPages = prepared; bestCost = directCost; }
                 }
                 // Ref-like anchor cannot be captured by a local function.
                 // All candidates use the same source anchor snapshot.
                 byte[] savedAnchor = anchor.ToArray();
-                void Consider(PortableCausalBoundary[] bases, Func<PortableCausalBoundary.PublicPagePin[], byte[]> encode)
+                void Consider(int tableBytes, PortableCausalBoundary[] bases,
+                    Func<PortableCausalBoundary.PublicPagePin[], byte[]> encode)
                 {
+                    if (tableBytes >= bestCost)
+                    { Selection?.Prune(SelectionStage.Preview); return; }
                     var candidate = writer.PrepareClassifiedPublicBatch(bases);
                     if (candidate is null) return;
                     byte[] table = encode(candidate.Pins);
@@ -157,11 +182,11 @@ internal sealed partial class MediumJournalBoundaryArchive
                     best = table; bestPages = candidate; bestCost = cost;
                 }
                 if (meta is not null)
-                    Consider([meta.Basis], pins => EncodeMetaTable(savedAnchor, pins[0], meta));
+                    Consider(meta.TableBytes, [meta.Basis], pins => EncodeMetaTable(savedAnchor, pins[0], meta));
                 if (clustered is not null)
-                    Consider(clustered.Bases, pins => EncodeClusterTable(savedAnchor, pins, clustered));
+                    Consider(clustered.TableBytes, clustered.Bases, pins => EncodeClusterTable(savedAnchor, pins, clustered));
                 if (hierarchy is not null)
-                    Consider([hierarchy.Basis], pins => EncodeHierarchyTable(savedAnchor, pins[0], hierarchy));
+                    Consider(hierarchy.TableBytes, [hierarchy.Basis], pins => EncodeHierarchyTable(savedAnchor, pins[0], hierarchy));
                 EndSelection(SelectionStage.Preview, probe, best.Length);
                 if (bestPages is not null)
                 {

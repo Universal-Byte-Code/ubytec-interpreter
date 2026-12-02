@@ -31,7 +31,8 @@ internal sealed partial class MediumJournalBoundaryArchive
         return payload.WrittenSpan.ToArray();
     }
 
-    internal static byte[]? FitPiecewiseTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots, GeometryRows? analysis = null)
+    internal static byte[]? FitPiecewiseTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots, GeometryRows? analysis = null,
+        int incumbentBytes = int.MaxValue)
     {
         if (anchor.Length != HeaderBytes || roots.Length < 3 || roots.Length > PieceSearchRows) return null;
         int n = roots.Length;
@@ -42,6 +43,15 @@ internal sealed partial class MediumJournalBoundaryArchive
                 Runs(roots, i, analysis) is not { } intervals) return null;
             rows[i] = intervals;
         }
+        // A segment cannot cross a strip-count change. Sum a minimum
+        // directory + parameter cost per maximal equal-count run.
+        // This is a true lower bound even when a run needs more pieces.
+        long lower = PieceHeader;
+        for (int i = 0; i < n; ++i)
+            if (i == 0 || rows[i].Length != rows[i - 1].Length)
+                lower += PieceDirectory + 1L + 6L * rows[i].Length;
+        if (lower >= incumbentBytes) return null;
+
         // Every possible segment has a unique affine fit determined by
         // its first two rows, or zero slope for a singleton. Dynamic
         // programming minimizes actual directory + parameter bytes.
@@ -78,6 +88,7 @@ internal sealed partial class MediumJournalBoundaryArchive
                 }
             }
         }
+        if (PieceHeader + (long)cost[0] >= incumbentBytes) return null;
         int segments = 0;
         for (int i = 0; i < n; i = next[i]) ++segments;
         if (segments < 2) return null; // VBP7/8 already cover one piece.
