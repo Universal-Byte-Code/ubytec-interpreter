@@ -20,8 +20,17 @@ internal sealed partial class PortableCausalBoundary
     /// region deduplication. For retirement use format-aware registered pins
     /// under shared custody; raw stores must remain append-only. The caller
     /// must durably authenticate and pin returned roots before releasing custody.</summary>
-    internal sealed partial class PublicPageWriter(IJournalBlockStore store, Guid session, bool compact = false)
+    internal sealed partial class PublicPageWriter
     {
+        private readonly IJournalBlockStore store;
+        private readonly Guid session;
+        private readonly bool compact;
+
+        internal PublicPageWriter(IJournalBlockStore store, Guid session, bool compact = false)
+        {
+            this.store = store; this.session = session; this.compact = compact;
+        }
+
         private sealed class Location(int slot)
         {
             internal readonly int Slot = slot;

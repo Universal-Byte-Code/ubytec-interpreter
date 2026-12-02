@@ -76,6 +76,7 @@ internal sealed partial class MediumJournalBoundaryArchive
 
     private byte[] EncodeRootTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
     {
+        byte[]? geometryCandidate = null;
         if (enableGeometry)
         {
             byte[]? encoded = SelectGeometry(anchor, roots);
@@ -85,6 +86,7 @@ internal sealed partial class MediumJournalBoundaryArchive
                 PackedRootHeader + RootDictionaryRecord + ((long)roots.Length * 6 + 7) / 8);
             lower = Math.Min(lower, HeaderBytes + FullRootRecord + (long)roots.Length * 4);
             if (encoded is not null && encoded.Length < lower) return encoded;
+            geometryCandidate = encoded;
         }
         var probe = BeginSelection();
         var deltas = PlanRootDeltas(roots);
@@ -106,46 +108,104 @@ internal sealed partial class MediumJournalBoundaryArchive
         }
 
         EndSelection(SelectionStage.Deltas, probe, HeaderBytes + roots.Length * OffsetBytes + recordBytes);
+        MetaRootPlan? meta = null;
+        ClusterRootPlan? clustered = null;
+        HierarchyRootPlan? hierarchy = null;
         if (enableMetaRoots)
         {
             probe = BeginSelection();
-            var meta = PlanMetaRoot(roots, deltas, writer.EstimateUnstoredRegions);
+            meta = PlanMetaRoot(roots, deltas, writer.EstimateUnstoredRegions);
             EndSelection(SelectionStage.Meta, probe, meta?.TableBytes);
             probe = BeginSelection();
-            var clustered = PlanClusterRoots(roots, deltas, writer.EstimateUnstoredRegions, meta);
+            clustered = PlanClusterRoots(roots, deltas, writer.EstimateUnstoredRegions, meta);
             EndSelection(SelectionStage.Clusters, probe, clustered?.TableBytes);
-            if (clustered is not null)
-            {
-                HierarchyRootPlan? hierarchy = null;
-                if (enableHierarchy)
-                {
-                    probe = BeginSelection();
-                    hierarchy = PlanHierarchy(clustered, writer.EstimateUnstoredRegions);
-                    EndSelection(SelectionStage.Hierarchy, probe, hierarchy?.TableBytes);
-                }
-                probe = BeginSelection();
-                var result = hierarchy is not null ? EncodeHierarchyTable(anchor, hierarchy) : EncodeClusterTable(anchor, clustered);
-                EndSelection(SelectionStage.PageWrite, probe, result.Length);
-                return result;
-            }
-            if (meta is not null)
+            if (clustered is not null && enableHierarchy)
             {
                 probe = BeginSelection();
-                var result = EncodeMetaTable(anchor, meta);
-                EndSelection(SelectionStage.PageWrite, probe, result.Length);
-                return result;
+                hierarchy = PlanHierarchy(clustered, writer.EstimateUnstoredRegions);
+                EndSelection(SelectionStage.Hierarchy, probe, hierarchy?.TableBytes);
             }
         }
 
-        // Crucially, do not persist the full trees of roots represented
-        // by patches. The fixed representation is the admission bound:
-        // four offset bytes plus at most 36 bytes for each record.
+        var fullRoots = full.ToArray();
+        // Compare shortlisted candidates with exact generated page
+        // bytes. Avoid preview overhead when there is no competitor.
+        // Every prepared candidate shares the same writer revision.
+        if (geometryCandidate is not null || meta is not null || clustered is not null)
+        {
+            probe = BeginSelection();
+            var prepared = writer.PrepareClassifiedPublicBatch(fullRoots);
+            if (prepared is not null)
+            {
+                byte[] best = EncodeDirectTable(anchor, roots.Length, deltas, deltaCount, recordBytes, prepared.Pins);
+                PortableCausalBoundary.PublicPageWriter.PreparedBatch? bestPages = prepared;
+                long bestCost = best.Length + prepared.EncodedBytes;
+                if (geometryCandidate is not null && geometryCandidate.Length < bestCost)
+                {
+                    best = geometryCandidate; bestPages = null; bestCost = best.Length;
+                }
+                // Ref-like anchor cannot be captured by a local function.
+                // All candidates use the same source anchor snapshot.
+                byte[] savedAnchor = anchor.ToArray();
+                void Consider(PortableCausalBoundary[] bases, Func<PortableCausalBoundary.PublicPagePin[], byte[]> encode)
+                {
+                    var candidate = writer.PrepareClassifiedPublicBatch(bases);
+                    if (candidate is null) return;
+                    byte[] table = encode(candidate.Pins);
+                    long cost = table.Length + candidate.EncodedBytes;
+                    if (cost >= bestCost) return;
+                    best = table; bestPages = candidate; bestCost = cost;
+                }
+                if (meta is not null)
+                    Consider([meta.Basis], pins => EncodeMetaTable(savedAnchor, pins[0], meta));
+                if (clustered is not null)
+                    Consider(clustered.Bases, pins => EncodeClusterTable(savedAnchor, pins, clustered));
+                if (hierarchy is not null)
+                    Consider([hierarchy.Basis], pins => EncodeHierarchyTable(savedAnchor, pins[0], hierarchy));
+                EndSelection(SelectionStage.Preview, probe, best.Length);
+                if (bestPages is not null)
+                {
+                    probe = BeginSelection();
+                    writer.PublishPrepared(bestPages);
+                    EndSelection(SelectionStage.PageWrite, probe, checked((int)bestPages.EncodedBytes));
+                }
+                return best;
+            }
+            EndSelection(SelectionStage.Preview, probe, null);
+        }
+
+        // If preview exceeds its optional budget, retain the previous
+        // streaming path and heuristic preference. Never reject history.
         probe = BeginSelection();
-        var pins = writer.StoreClassifiedPublicBatch(full.ToArray());
+        if (hierarchy is not null)
+        {
+            var result = EncodeHierarchyTable(anchor, hierarchy);
+            EndSelection(SelectionStage.PageWrite, probe, result.Length);
+            return result;
+        }
+        if (clustered is not null)
+        {
+            var result = EncodeClusterTable(anchor, clustered);
+            EndSelection(SelectionStage.PageWrite, probe, result.Length);
+            return result;
+        }
+        if (meta is not null)
+        {
+            var result = EncodeMetaTable(anchor, meta);
+            EndSelection(SelectionStage.PageWrite, probe, result.Length);
+            return result;
+        }
+        var pins = writer.StoreClassifiedPublicBatch(fullRoots);
         EndSelection(SelectionStage.PageWrite, probe, 0);
+        return EncodeDirectTable(anchor, roots.Length, deltas, deltaCount, recordBytes, pins);
+    }
+
+    private static byte[] EncodeDirectTable(ReadOnlySpan<byte> anchor, int count,
+        RootDeltaChoice?[] deltas, int deltaCount, int recordBytes, PortableCausalBoundary.PublicPagePin[] pins)
+    {
         if (deltaCount == 0)
         {
-            var fixedTable = new byte[checked(HeaderBytes + roots.Length * PinBytes)];
+            var fixedTable = new byte[checked(HeaderBytes + count * PinBytes)];
             anchor.CopyTo(fixedTable);
             for (int i = 0; i < pins.Length; ++i)
             {
@@ -158,11 +218,11 @@ internal sealed partial class MediumJournalBoundaryArchive
             return packed.Length < fixedTable.Length ? packed : fixedTable;
         }
 
-        var table = new byte[checked(HeaderBytes + roots.Length * OffsetBytes + recordBytes)];
+        var table = new byte[checked(HeaderBytes + count * OffsetBytes + recordBytes)];
         anchor.CopyTo(table);
         "VBP3"u8.CopyTo(table);
-        int start = HeaderBytes + roots.Length * OffsetBytes, offset = 0, fullIndex = 0;
-        for (int i = 0; i < roots.Length; ++i)
+        int start = HeaderBytes + count * OffsetBytes, offset = 0, fullIndex = 0;
+        for (int i = 0; i < count; ++i)
         {
             BinaryPrimitives.WriteInt32LittleEndian(table.AsSpan(HeaderBytes + i * OffsetBytes), offset);
             if (deltas[i] is { } delta)

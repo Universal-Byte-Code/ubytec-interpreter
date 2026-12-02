@@ -56,7 +56,7 @@ internal sealed partial class MediumJournalBoundaryArchive
     // or history are retained. Durations are inclusive within a stage;
     // table encoding includes the page writer and is not pure planning.
     internal enum SelectionStage { Affine, Strips, Lattice, Mixed, Periodic, Piecewise,
-        Residual, Deltas, Meta, Clusters, Hierarchy, PageWrite, TableEncode, Publish }
+        Residual, Deltas, Meta, Clusters, Hierarchy, Preview, PageWrite, TableEncode, Publish }
     internal readonly record struct SelectionSample(long Attempts, long Fits, long Bytes,
         long Ticks, long Allocated);
     internal readonly record struct SelectedFormat(long Tables, long Rows, long Bytes);
