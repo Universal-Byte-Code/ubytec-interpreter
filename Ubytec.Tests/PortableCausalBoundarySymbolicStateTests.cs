@@ -6,6 +6,69 @@ namespace Ubytec.Tests;
 public sealed class PortableCausalBoundarySymbolicStateTests
 {
     [Fact]
+    public void InlineAndMultiRunTicksNormalizeAcrossBothNeighbors()
+    {
+        var session = Guid.NewGuid();
+        var state = PortableSymbolicCausalBoundary.Create(session, 1, 0,
+            [new(0, 3, 2), new(3, 4, 1), new(4, 8, 2)]);
+        var merged = state.TryTick(3);
+        Assert.NotNull(merged);
+        Assert.Single(merged!.Runs.ToArray());
+        Assert.Equal(new PortableCausalBoundary.UniformInterval(0, 8, 2), merged.Runs[0]);
+        Assert.Equal(1UL, state.Counter(3));
+        Assert.Equal(2UL, merged.Counter(3));
+
+        var gaps = PortableSymbolicCausalBoundary.Create(session, 1, 0,
+            [new(0, 2, 1), new(3, 5, 1)]);
+        var filled = gaps.TryTick(2);
+        Assert.NotNull(filled);
+        Assert.Equal(new PortableCausalBoundary.UniformInterval(0, 5, 1), filled!.Runs[0]);
+        Assert.Equal(1, filled.Runs.Length);
+        Assert.Same(filled, filled.TryJoin(gaps));
+        var end = (UInt128)1 << 64;
+        var high = PortableSymbolicCausalBoundary.Create(session, 1, 0,
+            [new(end - 2, end, 1)]);
+        Assert.Equal(2UL, high.TryTick(ulong.MaxValue)!.Counter(ulong.MaxValue));
+        var overflow = PortableSymbolicCausalBoundary.Create(session, 1, 0,
+            [new(0, 1, ulong.MaxValue)]);
+        Assert.Throws<OverflowException>(() => overflow.TryTick(0));
+    }
+
+    [Fact]
+    public void SpecializedTicksAndStackSweepMatchRadixAcrossArbitraryRuns()
+    {
+        var session = Guid.NewGuid();
+        var random = new Random(7104);
+        for (int trial = 0; trial < 400; ++trial)
+        {
+            var radix = PortableCausalBoundary.Empty(session);
+            for (int i = 0; i < 32; ++i)
+                if (random.Next(3) != 0)
+                    for (int n = random.Next(1, 4); n > 0; --n)
+                        radix = radix.Tick((ulong)i);
+            var runs = radix.TryUniformIntervals(32)!;
+            var state = PortableSymbolicCausalBoundary.Create(session, 1, 0, runs);
+            for (ulong lane = 0; lane < 34; ++lane)
+            {
+                var next = state.TryTick(lane);
+                var oracle = radix.Tick(lane);
+                if (next is not null)
+                    Assert.Equal(oracle.ToVector().Encode(), next.ToRadix().ToVector().Encode());
+                else
+                    Assert.True(oracle.TryUniformIntervals(PortableSymbolicCausalBoundary.RunBudget) is null);
+            }
+            var other = PortableSymbolicCausalBoundary.Create(session, 1, 0,
+                [new(3, 12, 2), new(20, 33, 1)]);
+            var joined = state.TryJoin(other);
+            var expected = radix.Join(other.ToRadix());
+            if (joined is not null)
+                Assert.Equal(expected.ToVector().Encode(), joined.ToRadix().ToVector().Encode());
+            else
+                Assert.Null(expected.TryUniformIntervals(PortableSymbolicCausalBoundary.RunBudget));
+        }
+    }
+
+    [Fact]
     public void FullDomainJoinsAndTicksDoNotExpandIndividuals()
     {
         var session = Guid.NewGuid();
