@@ -5516,6 +5516,29 @@ public sealed class PortableSelfHostedTemporalTests
                                     Assert.Equal(3UL, liveLeaves[0].Last);
                                 }
                                 finally { File.Move(hiddenFile, retiredFile); }
+                                // Exact physical identity is global across pins.
+                                using (var liveIndex = new JournalLiveReferenceIndex(journalPath))
+                                {
+                                    var lastRange = secondHeads.FindRange(interrupted, 3)!;
+                                    Assert.Throws<InvalidOperationException>(() => liveIndex.Contains(retiredPayload));
+                                    liveIndex.MarkHead(secondHeads, interrupted, 2, (_, _) => { });
+                                    // An independent still-live pin protects the
+                                    // same content-addressed retired candidate.
+                                    liveIndex.MarkHead(secondHeads, repaired, 0, (_, _) => { });
+                                    liveIndex.Seal();
+                                    Assert.True(liveIndex.Contains(retiredPayload));
+                                    Assert.True(liveIndex.Contains(lastRange.Block));
+                                    Assert.True(liveIndex.Contains(interrupted.Root));
+                                    Assert.True(liveIndex.Contains(repaired.Root));
+                                    Assert.False(liveIndex.Contains(JournalStorageBlock.FromPublic("not referenced"u8).Reference));
+                                    Assert.Throws<InvalidOperationException>(() => liveIndex.Mark(retiredPayload));
+                                }
+                                using (var liveIndex = new JournalLiveReferenceIndex(journalPath))
+                                {
+                                    liveIndex.MarkHead(secondHeads, interrupted, 2, (_, _) => { });
+                                    liveIndex.Seal();
+                                    Assert.False(liveIndex.Contains(retiredPayload));
+                                }
                                 var secondRecord = retirement.Read(secondRetirement)!;
                                 Assert.Equal(2UL, secondRecord.PreviousThrough);
                                 Assert.Equal(3UL, secondRecord.Through);
