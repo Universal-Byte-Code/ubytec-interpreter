@@ -5507,6 +5507,20 @@ public sealed class PortableSelfHostedTemporalTests
                             byte[] restoredOtherIndividuals = new byte[capturedOtherIndividuals.ReadOnlySpan.Length];
                             Marshal.Copy(arenas + restoredIndividuals.Length, restoredOtherIndividuals, 0, restoredOtherIndividuals.Length);
                             Assert.True(capturedOtherIndividuals.ReadOnlySpan.SequenceEqual(restoredOtherIndividuals));
+                            byte[] restoredScalarHeader = new byte[capturedScalarHeader.ReadOnlySpan.Length];
+                            Marshal.Copy(scalarQueue, restoredScalarHeader, 0, restoredScalarHeader.Length);
+                            Assert.True(capturedScalarHeader.ReadOnlySpan.SequenceEqual(restoredScalarHeader));
+                            byte[] restoredScalarRows = new byte[capturedScalarRows.ReadOnlySpan.Length];
+                            Marshal.Copy(scalarQueue + restoredScalarHeader.Length, restoredScalarRows, 0, restoredScalarRows.Length);
+                            Assert.True(capturedScalarRows.ReadOnlySpan.SequenceEqual(restoredScalarRows));
+                            nint invalidScalar = Alloc(restoredScalarRows.Length / 8);
+                            Marshal.Copy(restoredScalarRows, 0, invalidScalar, restoredScalarRows.Length);
+                            Marshal.WriteInt64(invalidScalar, 4 * 8, 999); // dirty vacancy
+                            Assert.Equal(0L, Invoke("TemporalTypedMediumCheckpointStageScalarQueue",
+                                Address(run), Address(continuation), "20", "1", Address(invalidScalar),
+                                (restoredScalarRows.Length / 8).ToString()));
+                            Marshal.Copy(scalarQueue + restoredScalarHeader.Length, restoredScalarRows, 0, restoredScalarRows.Length);
+                            Assert.True(capturedScalarRows.ReadOnlySpan.SequenceEqual(restoredScalarRows));
                             byte[] restoredDynamic = new byte[capturedDynamic.ReadOnlySpan.Length];
                             Marshal.Copy(dynamicTable, restoredDynamic, 0, restoredDynamic.Length);
                             Assert.Equal(table.ToInt64(), BinaryPrimitives.ReadInt64LittleEndian(restoredDynamic.AsSpan(8, 8)));
@@ -5902,16 +5916,20 @@ public sealed class PortableSelfHostedTemporalTests
                     $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
                 return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
             }
-            Assert.Equal(1L, Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
-                Address(hashScratch), "352", Address(types), "128", Address(functions), "128",
-                Address(topology), "32", Address(header), Address(names), "2304", Address(locations), "64",
-                Address(grants), "128", Address(authorities), "128", Address(relations), "128", Address(designations), "128",
-                Address(trusted), binding.Length.ToString(), Address(table), "256", Address(dynamicTable), "256",
-                Address(queue), "128", "4", "4", "2", Address(sites), "128", Address(pool), "1024", "64",
-                Address(scratch), "256", Address(work), "64", Address(flow), "8192", Address(origins), "8192",
-                Address(effects), "128", Address(receipt), "18"));
-            Assert.Equal(3L, Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
-                "2", "4", "4", Address(frames), "64", Address(arenas), "128", Address(loans), "128", Address(operands), "3084"));
+            void PrepareRun()
+            {
+                Assert.Equal(1L, Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
+                    Address(hashScratch), "352", Address(types), "128", Address(functions), "128",
+                    Address(topology), "32", Address(header), Address(names), "2304", Address(locations), "64",
+                    Address(grants), "128", Address(authorities), "128", Address(relations), "128", Address(designations), "128",
+                    Address(trusted), binding.Length.ToString(), Address(table), "256", Address(dynamicTable), "256",
+                    Address(queue), "128", "4", "4", "2", Address(sites), "128", Address(pool), "1024", "64",
+                    Address(scratch), "256", Address(work), "64", Address(flow), "8192", Address(origins), "8192",
+                    Address(effects), "128", Address(receipt), "18"));
+                Assert.Equal(3L, Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
+                    "2", "4", "4", Address(frames), "64", Address(arenas), "128", Address(loans), "128", Address(operands), "3084"));
+            }
+            PrepareRun();
             long Schedule(string budget) => Invoke("TemporalTypedScheduleMediumBudget", Address(run), "32",
                 Address(states), "33", Address(scalarQueue), "64", "2", Address(effect), "24",
                 Address(events), (39 * 64).ToString(), budget);
@@ -5949,6 +5967,58 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Equal((long)managed.Results[context].RemainingFuel,
                         Marshal.ReadInt64(states, (context * 11 + 1) * 8));
             }
+
+            // Isolated structural restore with the actual admitted scalar
+            // relation. The test deliberately constructs a two-send frontier
+            // and reversed physical row order; causal evidence is separate.
+            PrepareRun();
+            nint checkpointControl = Alloc(20), frontier = Alloc(11), scalarHeader = Alloc(5),
+                scalarRows = Alloc(14), scalarWork = Alloc(2);
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(checkpointControl), "20"));
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpointStageBegin", Address(run), Address(checkpointControl), "20", "0"));
+            Marshal.Copy(new long[] { 9, 2, 3, 0, 32, 33, 64, 2, 24, 3, 0 }, 0, frontier, 11);
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpointStageFrontier", Address(run),
+                Address(checkpointControl), "20", Address(frontier), "11", "9", "32",
+                Address(states), "33", Address(scalarQueue), "64", "2", Address(effect), "24"));
+            // Synthetic context frontier for the transport-only test.
+            Marshal.WriteInt64(states, 0, 1);
+            Marshal.WriteInt64(states, 3 * 8, 5);
+            Marshal.WriteInt64(states, 10 * 8, 8);
+            Marshal.WriteInt64(states, 11 * 8, 1);
+            Marshal.Copy(new long[] { 1, 3, 2, 2, 8 }, 0, scalarHeader, 5);
+            long StageScalar(int chunk, nint address, int cells) => Invoke("TemporalTypedMediumCheckpointStageScalarQueue",
+                Address(run), Address(checkpointControl), "20", chunk.ToString(), Address(address), cells.ToString());
+            long ProveScalar() => Invoke("TemporalTypedMediumCheckpointScalarQueueProof", Address(run),
+                Address(checkpointControl), "20", Address(scalarWork), "2");
+            Assert.Equal(1L, StageScalar(0, scalarHeader, 5));
+            long[] reversed = [1, 1, 2, 10, 99, 5, 8, 1, 1, 2, 10, 42, 3, 5];
+            Marshal.Copy(reversed, 0, scalarRows, 14);
+            Assert.Equal(1L, StageScalar(1, scalarRows, 14));
+            Assert.Equal(1L, ProveScalar());
+            foreach (var mutation in new (int Cell, long Value)[] { (2, 3), (3, 1), (5, 6), (6, 9), (0, 0) })
+            {
+                Marshal.Copy(reversed, 0, scalarRows, 14);
+                Marshal.WriteInt64(scalarRows, mutation.Cell * 8, mutation.Value);
+                Assert.Equal(0L, StageScalar(1, scalarRows, 14));
+                long[] actual = new long[14];
+                Marshal.Copy(scalarQueue + 5 * 8, actual, 0, 14);
+                Assert.Equal(reversed, actual);
+            }
+            Marshal.Copy(reversed, 0, scalarRows, 14);
+            Marshal.WriteInt64(scalarRows, 13 * 8, 8);
+            Assert.Equal(1L, StageScalar(1, scalarRows, 14));
+            Assert.Equal(0L, ProveScalar()); // same send identity in two rows
+            Marshal.Copy(reversed, 0, scalarRows, 14);
+            Assert.Equal(1L, StageScalar(1, scalarRows, 14));
+            Assert.Equal(1L, ProveScalar());
+            Assert.Equal(0L, Marshal.ReadInt64(run));
+            // Exercise the private receive kernel only, not the locked
+            // scheduler: earliest commit is delivered first after restore.
+            Assert.Equal(1L, Invoke("TemporalTypedPipeReceive", Address(scalarQueue), Address(relations),
+                "1", "1", "2", "10", "1", "10", Address(effect), "24"));
+            Assert.Equal(42L, Marshal.ReadInt64(effect));
+            Assert.Equal(5L, Marshal.ReadInt64(effect, 16));
+            Assert.Equal(8L, Marshal.ReadInt64(scalarQueue, 4 * 8));
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }

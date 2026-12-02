@@ -3696,4 +3696,152 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@dynamic, 7, @lifetime)
         return 1
     }
+
+    // Common staging buffer isolation for transport headers, pages and
+    // uniqueness scratch. The control already owns the scalar queue.
+    func TemporalTypedMediumCheckpointTransportBuffer(t_uint64 run,t_uint64 control,t_uint64 buffer,t_uint64 cells) -> t_uint64
+    {
+        if @buffer == 0 || @cells == 0 || !TemporalTypedMediumCheckpointOutput(@control, @buffer, @cells)
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        t_uint64 table = TemporalCellGet(@receipt, 12)
+        t_uint64 dynamic = TemporalCellGet(@receipt, 13)
+        t_uint64 pipes = TemporalCellGet(@receipt, 14)
+        if @table == 0 || @dynamic == 0
+            return 0
+        end
+        t_uint64 staticCells = TemporalTypedMediumCells(TemporalCellGet(@table, 3), TemporalCellGet(@table, 4))
+        t_uint64 dynamicCells = TemporalTypedDynamicCells(TemporalCellGet(@dynamic, 2), TemporalCellGet(@dynamic, 4), TemporalCellGet(@dynamic, 5))
+        if @staticCells == 0 || @dynamicCells == 0 || !TemporalTypedJournalDisjoint(@buffer, @cells, @table, @staticCells) || !TemporalTypedJournalDisjoint(@buffer, @cells, @dynamic, @dynamicCells) || !TemporalTypedJournalDisjoint(@buffer, @cells, @run, 11) || !TemporalTypedJournalDisjoint(@buffer, @cells, @receipt, 18)
+            return 0
+        end
+        if @pipes != 0
+            t_uint64 pipeCells = TemporalTypedDesignationPipeCells(TemporalCellGet(@pipes, 3), TemporalCellGet(@pipes, 4))
+            if @pipeCells == 0 || !TemporalTypedJournalDisjoint(@buffer, @cells, @pipes, @pipeCells)
+                return 0
+            end
+        end
+        t_uint64 k 0
+        while @k < 4
+            t_uint64 stride = TemporalCellGet(@run, 4 + @k * 2)
+            if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@buffer, @cells, TemporalCellGet(@run, 3 + @k * 2), @stride * @contexts)
+                return 0
+            end
+            ++k
+        end
+        return 1
+    }
+
+    // A send may outlive its sender, never its closed destination.
+    // The local frontier must include the send, both by commit and clock.
+    func TemporalTypedMediumCheckpointTransportSend(t_uint64 control,t_uint64 source,t_uint64 destination,t_uint64 clock,t_uint64 sent,t_uint64 watermark) -> t_uint64
+    {
+        t_uint64 contexts = TemporalCellGet(@control, 15)
+        if @source == 0 || @source > @contexts || @destination == 0 || @destination > @contexts || @source == @destination || @clock == 0 || @sent <= @contexts || @sent > @watermark || @watermark > TemporalCellGet(@control, 1) || @clock > @sent
+            return 0
+        end
+        t_uint64 states = TemporalCellGet(@control, 6)
+        t_uint64 sender = TemporalTypedMediumState(@states, @source - 1)
+        t_uint64 receiver = TemporalTypedMediumState(@states, @destination - 1)
+        t_uint64 phase = TemporalCellGet(@receiver, 0)
+        return (@phase == 1 || @phase == 6) && @sent <= TemporalCellGet(@sender, 10) && @clock <= TemporalCellGet(@sender, 3)
+    }
+
+    // Trusted host visits the authenticated header and every canonical
+    // page exactly once in order. A failed page never overwrites itself;
+    // earlier staged pages are not executable and must be discarded.
+    func TemporalTypedMediumCheckpointStageScalarQueue(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 chunk,t_uint64 image,t_uint64 cells) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent) || !TemporalTypedMediumCheckpointTransportBuffer(@run, @control, @image, @cells) || @chunk > 16
+            return 0
+        end
+        t_uint64 queue = TemporalCellGet(@control, 7)
+        t_uint64 capacity = TemporalCellGet(@control, 12)
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        t_uint64 ordinal = TemporalCellGet(@control, 1)
+        t_uint64 queueCells = TemporalTypedPipeCells(@capacity)
+        if @queue == 0 || @queueCells == 0 || @queueCells > TemporalCellGet(@control, 11)
+            return 0
+        end
+        if @chunk == 0
+            if @cells != 5 || TemporalCellGet(@image, 0) != 1 || TemporalCellGet(@image, 1) != @contexts || TemporalCellGet(@image, 2) != @capacity
+                return 0
+            end
+            t_uint64 pending = TemporalCellGet(@image, 3)
+            t_uint64 watermark = TemporalCellGet(@image, 4)
+            if @pending > @capacity || @watermark > @ordinal || (@watermark != 0 && @watermark <= @contexts) || @pending > @watermark || (@watermark != 0 && @pending > @watermark - @contexts)
+                return 0
+            end
+            call TemporalTypedFlowCopy(@image, @queue, 5)
+            return 1
+        end
+        if TemporalCellGet(@queue, 0) != 1 || TemporalCellGet(@queue, 1) != @contexts || TemporalCellGet(@queue, 2) != @capacity || TemporalCellGet(@queue, 3) > @capacity
+            return 0
+        end
+        t_uint64 first = (@chunk - 1) * 65536
+        if @first >= @capacity
+            return 0
+        end
+        t_uint64 rows = @capacity - @first
+        if @rows > 65536
+            rows = 65536
+        end
+        if @cells != @rows * 7
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        t_uint64 relations = TemporalCellGet(@receipt, 11)
+        t_uint64 relationCount = TemporalCellGet(@receipt, 17)
+        t_uint64 i 0
+        while @i < @rows
+            t_uint64 row = TemporalCellAddress(@image, @i * 7)
+            if @first + @i < TemporalCellGet(@queue, 3)
+                t_uint64 source = TemporalCellGet(@row, 1)
+                t_uint64 destination = TemporalCellGet(@row, 2)
+                t_uint64 primitive = TemporalCellGet(@row, 3)
+                if TemporalCellGet(@row, 0) != 1 || !TemporalTypedPipeAllowed(@queue, @relations, @relationCount, @source, @destination, @primitive) || TemporalTypedCanonical(@primitive, TemporalCellGet(@row, 4)) != TemporalCellGet(@row, 4) || !TemporalTypedMediumCheckpointTransportSend(@control, @source, @destination, TemporalCellGet(@row, 5), TemporalCellGet(@row, 6), TemporalCellGet(@queue, 4))
+                    return 0
+                end
+            else
+                t_uint64 j 0
+                while @j < 7
+                    if TemporalCellGet(@row, @j) != 0
+                        return 0
+                    end
+                    ++j
+                end
+            end
+            ++i
+        end
+        call TemporalTypedFlowCopy(@image, TemporalTypedPipeRow(@queue, @first), @cells)
+        return 1
+    }
+
+    // Global uniqueness across pages. Physical row order is immaterial
+    // and is preserved; receive still chooses the minimum send ordinal.
+    // Scratch capacity is public and independent of total event history.
+    func TemporalTypedMediumCheckpointScalarQueueProof(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent) || @workExtent != TemporalCellGet(@control, 12) || TemporalTypedPipeCells(@workExtent) == 0 || !TemporalTypedMediumCheckpointTransportBuffer(@run, @control, @work, @workExtent)
+            return 0
+        end
+        t_uint64 queue = TemporalCellGet(@control, 7)
+        t_uint64 pending = TemporalCellGet(@queue, 3)
+        if TemporalCellGet(@queue, 0) != 1 || TemporalCellGet(@queue, 1) != TemporalCellGet(@run, 2) || TemporalCellGet(@queue, 2) != @workExtent || @pending > @workExtent
+            return 0
+        end
+        t_uint64 i 0
+        while @i < @pending
+            t_uint64 row = TemporalTypedPipeRow(@queue, @i)
+            t_uint64 sent = TemporalCellGet(@row, 6)
+            if TemporalCellGet(@row, 0) != 1 || @sent == 0 || @sent > TemporalCellGet(@queue, 4)
+                return 0
+            end
+            call TemporalCellSet(@work, @i, @sent)
+            ++i
+        end
+        return TemporalTypedCheckpointIdentityUnique(@work, @pending)
+    }
 }
