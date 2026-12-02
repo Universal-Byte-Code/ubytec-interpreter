@@ -185,6 +185,14 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
         return (lane % PageCount, seed);
     }
 
+    internal ulong GetPageOrdinal(JournalStorageReference reference)
+    {
+        ObjectDisposedException.ThrowIf(disposed, this);
+        if (!sealedFilter || buildFailed)
+            throw new InvalidOperationException("Candidate filter is incomplete.");
+        return BitCount == 0 ? 0 : Locate(reference).Page;
+    }
+
     private bool Probe(JournalStorageReference reference, bool set)
     {
         if (BitCount == 0) return true;

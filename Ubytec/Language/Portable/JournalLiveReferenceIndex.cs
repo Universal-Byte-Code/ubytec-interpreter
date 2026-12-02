@@ -10,7 +10,11 @@ namespace Ubytec.Language.Portable;
 internal sealed class JournalLiveReferenceIndex : IDisposable
 {
     private readonly string directory;
-    private bool sealedIndex, disposed;
+    private bool sealedIndex, disposed, failed;
+    private const int MarkBatchSize = 4096;
+    private readonly ulong[]? batchPages;
+    private readonly JournalStorageReference[]? batchReferences;
+    private int batchCount;
     private readonly JournalRetirementCandidateFilter? candidates;
     private readonly Coverage?[] coverage = new Coverage?[4096];
     private readonly record struct TraversalKey(FileJournalHeadStore Heads, bool Medium,
@@ -23,6 +27,11 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(stagingDirectory);
         this.candidates = candidates;
+        if (candidates?.NeedsPartitionedBuild == true)
+        {
+            batchPages = new ulong[MarkBatchSize];
+            batchReferences = new JournalStorageReference[MarkBatchSize];
+        }
         string parent = Path.GetFullPath(stagingDirectory);
         Directory.CreateDirectory(parent);
         directory = Path.Combine(parent, "live-" + Guid.NewGuid().ToString("N"));
@@ -55,8 +64,36 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
     internal void Mark(JournalStorageReference reference)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        if (sealedIndex) throw new InvalidOperationException("Live reference index is sealed.");
+        if (sealedIndex || failed) throw new InvalidOperationException("Live reference index is closed or failed.");
         ArgumentNullException.ThrowIfNull(reference);
+        try
+        {
+            if (batchReferences is null)
+            {
+                MarkCandidate(reference);
+                return;
+            }
+            batchPages![batchCount] = candidates!.GetPageOrdinal(reference);
+            batchReferences[batchCount++] = reference;
+            if (batchCount == batchReferences.Length) FlushMarks();
+        }
+        catch { failed = true; throw; }
+    }
+
+    // Sort only a bounded working set. A traversal's marks remain pending
+    // until the final seal; no absence query is allowed before that point.
+    private void FlushMarks()
+    {
+        if (batchCount == 0) return;
+        Array.Sort(batchPages!, batchReferences!, 0, batchCount);
+        for (int i = 0; i < batchCount; ++i)
+            MarkCandidate(batchReferences![i]);
+        Array.Clear(batchReferences!, 0, batchCount);
+        batchCount = 0;
+    }
+
+    private void MarkCandidate(JournalStorageReference reference)
+    {
         if (candidates is not null && !candidates.MayContain(reference))
         {
             SkippedNonCandidates = checked(SkippedNonCandidates + 1);
@@ -156,7 +193,13 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
     internal void Seal()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        sealedIndex = true;
+        if (failed) throw new InvalidOperationException("Live reference inventory failed.");
+        try
+        {
+            FlushMarks();
+            sealedIndex = true;
+        }
+        catch { failed = true; throw; }
     }
 
     // In a candidate-projected inventory only candidate membership is
@@ -189,6 +232,7 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
         if (disposed) return;
         disposed = true;
         Array.Clear(coverage);
+        if (batchReferences is not null) Array.Clear(batchReferences);
         Directory.Delete(directory, recursive: true);
     }
 }

@@ -172,6 +172,48 @@ public sealed class JournalRetirementCandidateFilterTests
     }
 
     [Fact]
+    public void ProjectedInventoryBatchesPageQueriesWithoutLosingPhysicalMarks()
+    {
+        const int count = 8_193;
+        string path = Path.Combine(Path.GetTempPath(), "ubytec-filter-mark-batch-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        try
+        {
+            using var filter = new JournalRetirementCandidateFilter(40_000, path,
+                new(0.001, 4096, JournalStorageAccess.Buffered));
+            JournalStorageReference At(int i) =>
+                JournalStorageBlock.FromPublic(BitConverter.GetBytes(i)).Reference;
+            for (int i = 0; i < count; i += 32) filter.Add(At(i));
+            filter.Seal();
+            var expected = new bool[count];
+            ulong before = filter.PageReads;
+            for (int i = 0; i < count; ++i) expected[i] = filter.MayContain(At(i));
+            ulong directReads = filter.PageReads - before;
+
+            using var index = new JournalLiveReferenceIndex(path, filter);
+            before = filter.PageReads;
+            for (int i = 0; i < count; ++i)
+            {
+                var reference = At(i);
+                if (i % 32 == 0)
+                    reference = new(JournalStorageKind.Confidential, reference.Length, reference.Digest);
+                index.Mark(reference);
+            }
+            Assert.Throws<InvalidOperationException>(() => index.Contains(At(0)));
+            index.Seal();
+            ulong batchedReads = filter.PageReads - before;
+            Assert.InRange(batchedReads, 0UL, 3 * filter.PageCount);
+            Assert.True(batchedReads < directReads);
+            for (int i = 0; i < count; ++i)
+            {
+                Assert.Equal(expected[i], index.Contains(At(i)));
+                if (i % 32 == 0) Assert.True(expected[i]);
+            }
+        }
+        finally { Directory.Delete(path, recursive: true); }
+    }
+
+    [Fact]
     public void EmptyAndSmallFiltersRemainConservative()
     {
         string path = Path.GetTempPath();
