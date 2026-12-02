@@ -5992,6 +5992,152 @@ public sealed class PortableSelfHostedTemporalTests
                             Assert.True(secondWriter.TryRead(i, regenerated));
                             Assert.Equal(original, regenerated);
                         }
+                        // Repeat the checkpoint/continuation boundary with
+                        // encrypted execution turns, state and vectors.
+                        // The KEMs are deterministic test doubles only.
+                        PrepareRun();
+                        var protectedMemory = ConfidentialPlaintextMemory.Guarded;
+                        Guid protectedDomain = Guid.NewGuid();
+                        var protectedPolicy = new ConfidentialProtectionContext(new byte[32],
+                            ConfidentialProtectionProfile.SoftwareDual,
+                            new(Enumerable.Repeat((byte)1, 1184).ToArray()),
+                            new(Enumerable.Repeat((byte)2, 1184).ToArray()));
+                        var protectedSender = new VectorTestSender();
+                        bool allowState = true, allowOrdinal = true;
+                        var protectedAccess = new ConfidentialMediumReplayAuthority(protectedDomain, protectedPolicy,
+                            new VectorTestReceiver(), new VectorTestReceiver(), _ => allowOrdinal,
+                            (_, _) => true, protectedMemory);
+                        var protectedRoute = new ConfidentialJournalRoute(protectedDomain, protectedPolicy,
+                            protectedSender, protectedMemory, 1);
+                        using var protectedHeads = new FileJournalHeadStore(
+                            Path.Combine(journalPath, "protected-heads"), blocks, Guid.NewGuid(), 39,
+                            System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                        var protectedGenesis = protectedHeads.Create();
+                        using var protectedWriter = new MixedJournalWriter(protectedHeads, protectedGenesis,
+                            journalPath, JournalStorageAccess.Buffered, 59);
+                        using var protectedBridge = new MixedMediumJournalBridge(protectedWriter);
+                        var protectedSession = Session(NativeMediumJournalMode.Confidential);
+                        using (var protectedPublication = protectedSession.Publish(protectedBridge, protectedRoute))
+                        {
+                            for (int step = 0; step < 256 && protectedPublication.Acknowledged < 3; ++step)
+                                Assert.Equal(MediumPublicationProgress.Advanced, protectedPublication.Step());
+                            Assert.Equal(3UL, protectedPublication.Acknowledged);
+                        }
+                        var protectedPrefix = protectedWriter.Published;
+                        using var protectedVectorHeads = ConfidentialMediumVectorArchive.OpenBound(
+                            Path.Combine(journalPath, "protected-vectors"), blocks, protectedHeads, Guid.NewGuid(),
+                            protectedGenesis.Digest, protectedDomain, protectedPolicy, 2,
+                            System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), recordsPerSegment: 4);
+                        var protectedVectors = new ConfidentialMediumVectorArchive(protectedHeads, protectedPrefix,
+                            protectedVectorHeads, protectedVectorHeads.Create(), protectedAccess, CallEntry, 2, recordsPerSegment: 4);
+                        var protectedVectorPin = protectedVectors.Extend(3, protectedSender);
+                        var protectedLayout = protectedSession.DescribeCheckpointLayout(protectedHeads, protectedPrefix, protectedMemory);
+                        var protectedBarrier = new LinuxJournalDirectoryBarrier();
+                        using var protectedEvidence = protectedSession.CreateCheckpointEvidenceStore(
+                            Path.Combine(journalPath, "protected-evidence"), blocks, Guid.NewGuid(),
+                            protectedHeads, protectedPrefix, protectedVectors,
+                            System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), protectedMemory,
+                            protectedAccess, protectedBarrier);
+                        var protectedEvidencePin = protectedSession.BuildCheckpointCausalEvidence(protectedHeads,
+                            protectedPrefix, protectedMemory, protectedVectors, protectedEvidence, protectedSender);
+                        using var protectedCheckpoint = new MediumCheckpointStore(Path.Combine(journalPath, "protected-checkpoint"),
+                            blocks, Guid.NewGuid(), protectedHeads.JournalId, protectedPrefix, protectedVectorPin,
+                            protectedEvidence, protectedEvidencePin, protectedLayout,
+                            System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), protectedMemory,
+                            protectedBarrier, protectedAccess, (_, _) => allowState);
+                        var protectedPin = protectedCheckpoint.Build(protectedHeads, protectedSession, protectedVectors, protectedSender);
+                        // A state grant and a per-event grant are independent.
+                        allowState = false;
+                        Assert.Throws<UnauthorizedAccessException>(() =>
+                            protectedCheckpoint.Visit(protectedPin, (_, _) => throw new InvalidOperationException("Denied state exposed.")));
+                        allowState = true;
+                        using (var deniedBuffer = new ConfidentialPlaintextBuffer(39 * sizeof(ulong), protectedMemory))
+                        {
+                            deniedBuffer.Span.Fill(0xff);
+                            allowOrdinal = false;
+                            Assert.Throws<UnauthorizedAccessException>(() => protectedCheckpoint.TryReadRetainedDependency(
+                                protectedPin, 3, MemoryMarshal.Cast<byte, ulong>(deniedBuffer.Span)));
+                            Assert.True(deniedBuffer.ReadOnlySpan.IndexOfAnyExcept((byte)0) < 0);
+                            allowOrdinal = true;
+                        }
+                        PrepareRun();
+                        var protectedRestart = Session(NativeMediumJournalMode.ConfidentialReplay);
+                        var protectedReplay = protectedRestart.Recover(new ConfidentialMediumJournalReplay(
+                            protectedHeads, protectedPrefix, protectedAccess));
+                        MediumReplayProgress protectedProgress = MediumReplayProgress.Advanced;
+                        for (int step = 0; step < 256 && protectedProgress == MediumReplayProgress.Advanced; ++step)
+                            protectedProgress = protectedReplay.Step();
+                        Assert.Equal(MediumReplayProgress.PrefixMatched, protectedProgress);
+                        using var protectedResume = protectedRestart.Resume(protectedBridge, protectedRoute,
+                            protectedCheckpoint, protectedPin);
+                        for (int step = 0; step < 256 && protectedResume.Acknowledged < 4; ++step)
+                            Assert.Equal(MediumPublicationProgress.Advanced, protectedResume.Step());
+                        Assert.Equal(4UL, protectedResume.Acknowledged);
+                        var protectedNext = protectedWriter.Published;
+                        var extendedProtected = new ConfidentialMediumVectorArchive(protectedHeads, protectedNext,
+                            protectedVectorHeads, protectedVectorPin, protectedAccess, CallEntry, 2, recordsPerSegment: 4);
+                        extendedProtected.UseRetainedPrefix(protectedCheckpoint, protectedPin);
+                        var extendedProtectedPin = extendedProtected.Extend(4, protectedSender);
+                        var completeProtected = new ConfidentialMediumVectorArchive(protectedHeads, protectedNext,
+                            protectedVectorHeads, extendedProtectedPin, protectedAccess, CallEntry, 2, recordsPerSegment: 4);
+                        var protectedNextLayout = protectedRestart.DescribeCheckpointLayout(protectedHeads, protectedNext, protectedMemory);
+                        using var nextProtectedEvidence = protectedRestart.CreateCheckpointEvidenceStore(
+                            Path.Combine(journalPath, "protected-next-evidence"), blocks, Guid.NewGuid(),
+                            protectedHeads, protectedNext, extendedProtected,
+                            System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), protectedMemory,
+                            protectedAccess, protectedBarrier);
+                        var nextProtectedEvidencePin = protectedRestart.BuildCheckpointCausalEvidence(protectedHeads,
+                            protectedNext, protectedMemory, extendedProtected, nextProtectedEvidence, protectedSender);
+                        using var nextProtectedCheckpoint = new MediumCheckpointStore(
+                            Path.Combine(journalPath, "protected-next-checkpoint"), blocks, Guid.NewGuid(),
+                            protectedHeads.JournalId, protectedNext, extendedProtectedPin,
+                            nextProtectedEvidence, nextProtectedEvidencePin, protectedNextLayout,
+                            System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), protectedMemory,
+                            protectedBarrier, protectedAccess, (_, _) => allowState,
+                            predecessor: protectedCheckpoint.DescribePredecessor(protectedPin));
+                        Assert.Throws<InvalidDataException>(() => nextProtectedCheckpoint.Build(protectedHeads,
+                            protectedRestart, completeProtected, protectedSender, protectedCheckpoint, protectedPin));
+                        var nextProtectedPin = nextProtectedCheckpoint.Build(protectedHeads, protectedRestart,
+                            extendedProtected, protectedSender, protectedCheckpoint, protectedPin);
+                        // Independent full-history proof at the same frontier.
+                        // Compare one guarded section at a time; no managed
+                        // plaintext arrays or private hashes are exported.
+                        using var fullProtectedEvidence = protectedRestart.CreateCheckpointEvidenceStore(
+                            Path.Combine(journalPath, "protected-full-evidence"), blocks, Guid.NewGuid(),
+                            protectedHeads, protectedNext, completeProtected,
+                            System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), protectedMemory,
+                            protectedAccess, protectedBarrier);
+                        var fullProtectedEvidencePin = protectedRestart.BuildCheckpointCausalEvidence(protectedHeads,
+                            protectedNext, protectedMemory, completeProtected, fullProtectedEvidence, protectedSender);
+                        using var fullProtectedCheckpoint = new MediumCheckpointStore(
+                            Path.Combine(journalPath, "protected-full-checkpoint"), blocks, Guid.NewGuid(),
+                            protectedHeads.JournalId, protectedNext, extendedProtectedPin,
+                            fullProtectedEvidence, fullProtectedEvidencePin, protectedNextLayout,
+                            System.Security.Cryptography.RandomNumberGenerator.GetBytes(32), protectedMemory,
+                            protectedBarrier, protectedAccess, (_, _) => allowState);
+                        var fullProtectedPin = fullProtectedCheckpoint.Build(protectedHeads, protectedRestart,
+                            completeProtected, protectedSender);
+                        int comparedProtectedSections = 0;
+                        nextProtectedCheckpoint.Visit(nextProtectedPin, (section, sectionBytes) =>
+                        {
+                            using var saved = new ConfidentialPlaintextBuffer(sectionBytes.Length, protectedMemory);
+                            sectionBytes.CopyTo(saved.Span);
+                            int matches = 0;
+                            fullProtectedCheckpoint.Visit(fullProtectedPin, (expectedSection, expectedBytes) =>
+                            {
+                                if (expectedSection != section) return;
+                                Assert.True(saved.ReadOnlySpan.SequenceEqual(expectedBytes));
+                                ++matches;
+                            });
+                            Assert.Equal(1, matches);
+                            ++comparedProtectedSections;
+                        });
+                        Assert.Equal(protectedNextLayout.Count, comparedProtectedSections);
+                        recorded = MediumPublicationProgress.Advanced;
+                        for (int step = 0; step < 256 && recorded == MediumPublicationProgress.Advanced; ++step)
+                            recorded = protectedResume.Step();
+                        Assert.Equal(MediumPublicationProgress.Complete, recorded);
+                        Assert.Equal((ulong)count, protectedResume.Acknowledged);
                     }
                     // Only materialize the completed fixture for the existing
                     // differential assertions; execution never used this array.
