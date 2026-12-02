@@ -1331,4 +1331,126 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return 1
     }
+
+    // One fixed-capacity context-local arena image. Preserve the issued
+    // identity frontier and exact occupied row positions; vacant rows
+    // contain no semantic data. Never resolve a designation as a side
+    // effect of capture, or confer authority on its stored content.
+    func TemporalTypedMediumCheckpointIndividuals(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 context,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
+            return 0
+        end
+        t_uint64 run = TemporalCellGet(@control, 5)
+        t_uint64 receipt = TemporalCellGet(@control, 14)
+        t_uint64 contexts = TemporalCellGet(@control, 15)
+        if @context == 0 || @context > @contexts || TemporalCellGet(@run, 0) != 1 || TemporalCellGet(@run, 1) != @receipt || TemporalCellGet(@run, 2) != @contexts || TemporalCellGet(@receipt, 0) != 4
+            return 0
+        end
+        t_uint64 stride = TemporalCellGet(@run, 6)
+        if @stride < 10 || @stride > 393220 || (@stride - 4) % 6 != 0 || @stride != @outputExtent || !TemporalTypedMediumCheckpointOutput(@control, @output, @outputExtent)
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@output, @outputExtent, @run, 11) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @receipt, 18)
+            return 0
+        end
+        t_uint64 k = 0
+        while @k < 4
+            t_uint64 storage = TemporalCellGet(@run, 3 + @k * 2)
+            t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
+            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, @storage, @storageStride * @contexts)
+                return 0
+            end
+            ++k
+        end
+        t_uint64 arena = TemporalTypedMediumContextStorage(@run, @context, 1)
+        t_uint64 frames = TemporalTypedMediumContextStorage(@run, @context, 0)
+        t_uint64 operands = TemporalTypedMediumContextStorage(@run, @context, 3)
+        t_uint64 pool = TemporalTypedInternedPool(@run)
+        t_uint64 functions = TemporalCellGet(@receipt, 8)
+        t_uint64 bytes = TemporalCellGet(@receipt, 1)
+        if @arena == 0 || @frames == 0 || @operands == 0 || @pool == 0 || @functions == 0 || @bytes == 0 || !TemporalTypedIndividualContext(@arena, @context)
+            return 0
+        end
+        t_uint64 capacity = TemporalCellGet(@arena, 2)
+        t_uint64 issued = TemporalCellGet(@arena, 3)
+        t_uint64 frameCapacity = TemporalCellGet(@frames, 2)
+        t_uint64 depth = TemporalCellGet(@frames, 3)
+        if TemporalTypedIndividualCells(@capacity) != @stride || TemporalCellGet(@frames, 0) != 1 || TemporalCellGet(@frames, 1) != @context || TemporalTypedActivationCells(@frameCapacity) == 0 || TemporalTypedActivationCells(@frameCapacity) != TemporalCellGet(@run, 4) || TemporalTypedOperandCells(@frameCapacity) != TemporalCellGet(@run, 10) || @depth > @frameCapacity
+            return 0
+        end
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 identity 0 t_uint64 owner 0
+            t_uint64 level 0 t_uint64 frame 0 t_uint64 fn 0 t_uint64 fnRow 0
+            t_uint64 bindingIndex 0 t_uint64 key 0 t_uint64 scope 0 t_uint64 region 0
+            t_uint64 primitive 0 t_uint64 j 0 t_uint64 destination 0
+        }
+        // Local row validation in O(capacity * activeDepth), not a
+        // history-sized index. Global uniqueness is a restore obligation;
+        // capture relies on the live allocator's uniqueness invariant.
+        while @i < @capacity
+            row = TemporalTypedIndividualRow(@arena, @i)
+            identity = TemporalCellGet(@row, 0)
+            if @identity != 0
+                owner = TemporalCellGet(@row, 1)
+                bindingIndex = TemporalCellGet(@row, 3)
+                key = TemporalCellGet(@row, 4)
+                if @identity > @issued || @owner == 0 || !TemporalTypedInternValid(@pool, @key) || TemporalTypedFlowVoid(@pool, @key)
+                    return 0
+                end
+                level = 1
+                while @level <= @depth
+                    frame = TemporalTypedActivationRow(@frames, @level - 1)
+                    if TemporalCellGet(@frame, 0) == @owner
+                        break
+                    end
+                    ++level
+                end
+                if @level > @depth
+                    return 0
+                end
+                fn = TemporalCellGet(@frame, 1)
+                if @fn >= TemporalCellGet(@functions, 0)
+                    return 0
+                end
+                fnRow = TemporalTypedFunctionRow(@functions, @fn)
+                if @bindingIndex >= TemporalCellGet(@fnRow, 1) || @key != TemporalTypedInternWire(@pool, TemporalReadU32(@bytes, TemporalCellGet(@fnRow, 3) + @bindingIndex * 4))
+                    return 0
+                end
+                scope = TemporalTypedOperandScope(@operands, @level)
+                region = TemporalTypedScopeResolve(@scope, @owner, TemporalReadU32(@bytes, TemporalCellGet(@fnRow, 6) + @bindingIndex * 4))
+                if @region == 0 || @region - 1 != TemporalCellGet(@row, 2)
+                    return 0
+                end
+                primitive = TemporalTypedInternedStoragePrimitive(@pool, @key)
+                if @primitive != 0 && TemporalTypedCanonical(@primitive, TemporalCellGet(@row, 5)) != TemporalCellGet(@row, 5)
+                    return 0
+                end
+            end
+            ++i
+        end
+        i = 0
+        while @i < 4
+            call TemporalCellSet(@output, @i, TemporalCellGet(@arena, @i))
+            ++i
+        end
+        i = 0
+        while @i < @capacity
+            row = TemporalTypedIndividualRow(@arena, @i)
+            destination = TemporalTypedIndividualRow(@output, @i)
+            identity = TemporalCellGet(@row, 0)
+            j = 0
+            while @j < 6
+                if @identity == 0
+                    call TemporalCellSet(@destination, @j, 0)
+                else
+                    call TemporalCellSet(@destination, @j, TemporalCellGet(@row, @j))
+                end
+                ++j
+            end
+            ++i
+        end
+        return 1
+    }
 }

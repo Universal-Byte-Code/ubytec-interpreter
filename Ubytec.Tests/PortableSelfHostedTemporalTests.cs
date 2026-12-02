@@ -4887,6 +4887,18 @@ public sealed class PortableSelfHostedTemporalTests
                         }
                         Assert.Throws<ArgumentOutOfRangeException>(() => rootRecovery.CaptureCheckpointOperands(
                             secondHeads, repaired, ConfidentialPlaintextMemory.Guarded, 3));
+                        using (var initialIndividuals = rootRecovery.CaptureCheckpointIndividuals(
+                            secondHeads, repaired, ConfidentialPlaintextMemory.Guarded, 1))
+                        {
+                            var cells = MemoryMarshal.Cast<byte, ulong>(initialIndividuals.ReadOnlySpan);
+                            Assert.Equal(28, cells.Length); // four header + four six-cell rows
+                            Assert.Equal(1UL, cells[0]);
+                            Assert.Equal(1UL, cells[1]);
+                            Assert.Equal(4UL, cells[2]);
+                            for (int j = 3; j < cells.Length; j++) Assert.Equal(0UL, cells[j]);
+                        }
+                        Assert.Throws<ArgumentOutOfRangeException>(() => rootRecovery.CaptureCheckpointIndividuals(
+                            secondHeads, repaired, ConfidentialPlaintextMemory.Guarded, 3));
                         MediumPublicationProgress recorded = MediumPublicationProgress.Advanced;
                         // Simulate process loss after a committed non-root turn.
                         for (int i = 0; i < 256 && publication.Acknowledged < 3; i++)
@@ -4909,6 +4921,37 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
                         using var capturedOtherOperands = rootRecovery.CaptureCheckpointOperands(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2);
+                        using var capturedIndividuals = rootRecovery.CaptureCheckpointIndividuals(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
+                        using var capturedOtherIndividuals = rootRecovery.CaptureCheckpointIndividuals(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2);
+                        // This root has no bindings; simulate stale data in a
+                        // vacant slot and a nonzero retired identity counter.
+                        long savedArenaCounter = Marshal.ReadInt64(arenas, 3 * sizeof(ulong));
+                        long savedArenaIdentity = Marshal.ReadInt64(arenas, 4 * sizeof(ulong));
+                        long savedArenaBits = Marshal.ReadInt64(arenas, 9 * sizeof(ulong));
+                        try
+                        {
+                            Assert.Equal(0L, savedArenaIdentity);
+                            Marshal.WriteInt64(arenas, 3 * sizeof(ulong), 77);
+                            Marshal.WriteInt64(arenas, 9 * sizeof(ulong), -1);
+                            using var retired = rootRecovery.CaptureCheckpointIndividuals(
+                                secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
+                            var cells = MemoryMarshal.Cast<byte, ulong>(retired.ReadOnlySpan);
+                            Assert.Equal(77UL, cells[3]);
+                            Assert.Equal(0UL, cells[9]);
+                            // A fabricated live row without a valid owner/type
+                            // must never be accepted as restorable data.
+                            Marshal.WriteInt64(arenas, 4 * sizeof(ulong), 1);
+                            Assert.Throws<InvalidDataException>(() => rootRecovery.CaptureCheckpointIndividuals(
+                                secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1));
+                        }
+                        finally
+                        {
+                            Marshal.WriteInt64(arenas, 3 * sizeof(ulong), savedArenaCounter);
+                            Marshal.WriteInt64(arenas, 4 * sizeof(ulong), savedArenaIdentity);
+                            Marshal.WriteInt64(arenas, 9 * sizeof(ulong), savedArenaBits);
+                        }
                         // Slot zero is never a live operand, and must not
                         // enter the canonical capture even if storage is dirty.
                         long savedScratch = Marshal.ReadInt64(operands, 0);
@@ -4966,6 +5009,12 @@ public sealed class PortableSelfHostedTemporalTests
                         using (var replayedOtherOperands = restarted.CaptureCheckpointOperands(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2))
                             Assert.True(capturedOtherOperands.ReadOnlySpan.SequenceEqual(replayedOtherOperands.ReadOnlySpan));
+                        using (var replayedIndividuals = restarted.CaptureCheckpointIndividuals(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1))
+                            Assert.True(capturedIndividuals.ReadOnlySpan.SequenceEqual(replayedIndividuals.ReadOnlySpan));
+                        using (var replayedOtherIndividuals = restarted.CaptureCheckpointIndividuals(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2))
+                            Assert.True(capturedOtherIndividuals.ReadOnlySpan.SequenceEqual(replayedOtherIndividuals.ReadOnlySpan));
                         Assert.Equal(3UL, resumed.Acknowledged);
                         recorded = MediumPublicationProgress.Advanced;
                         for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)
