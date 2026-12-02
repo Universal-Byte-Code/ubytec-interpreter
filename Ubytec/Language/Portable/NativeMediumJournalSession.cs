@@ -315,11 +315,10 @@ internal sealed unsafe class NativeMediumJournalSession
             schedule[6], designationHeader, designationCapacity, typeCells);
     }
 
-    // First restore component only. The candidate remains permanently
+    // First restore components only. The candidate remains permanently
     // non-executable through all existing session APIs, even on success.
-    // Later restore stages must validate all other sections before a
-    // separate native atomic activation can be designed.
-    internal void StageCheckpointTypes(MediumCheckpointStore store, JournalHeadCheckpoint pin)
+    // The remaining sections and causal proof must precede activation.
+    internal void StageCheckpointScheduler(MediumCheckpointStore store, JournalHeadCheckpoint pin)
     {
         ArgumentNullException.ThrowIfNull(store);
         var fresh = DescribeFreshCheckpointLayout();
@@ -338,27 +337,49 @@ internal sealed unsafe class NativeMediumJournalSession
             throw new InvalidDataException("Could not lock fresh checkpoint staging.");
         // The native run and continuation are already invalid for normal
         // execution. Any exception requires discarding the candidate.
-        bool imported = false;
+        int imported = 0;
         store.Visit(pin, (section, bytes) =>
         {
-            if (section.Kind == MediumCheckpointSectionKind.Frontier)
-            {
-                var cells = MemoryMarshal.Cast<byte, ulong>(bytes);
-                if (cells.Length != 11 || cells[0] != store.SourceOrdinal || cells[4] != schedule[1] ||
-                    cells[5] != schedule[3] || cells[6] != schedule[5] ||
-                    cells[7] != schedule[6] || cells[8] != schedule[8] ||
-                    cells[9] != (ulong)fresh.Contexts || cells[10] != (ulong)mode)
-                    throw new InvalidDataException("Checkpoint frontier resource binding differs from fresh admission.");
-            }
-            if (section.Kind != MediumCheckpointSectionKind.Types) return;
-            if (imported) throw new InvalidDataException("Duplicate checkpoint type section.");
             fixed (byte* image = bytes)
-                if (invoke("TemporalTypedInternCheckpointRebuild",
-                    [pool, poolExtent, Address((nint)image), (ulong)section.Cells]) != 1)
-                    throw new InvalidDataException("Native checkpoint type reconstruction failed.");
-            imported = true;
+            {
+                ulong address = Address((nint)image);
+                ulong cells = (ulong)section.Cells;
+                ulong status;
+                switch (section.Kind)
+                {
+                    case MediumCheckpointSectionKind.Frontier when imported == 0:
+                        status = invoke("TemporalTypedMediumCheckpointStageFrontier",
+                            [run, Address(control), 20, address, cells, store.SourceOrdinal,
+                             schedule[1], schedule[2], schedule[3], schedule[4], schedule[5],
+                             schedule[6], schedule[7], schedule[8]]);
+                        break;
+                    case MediumCheckpointSectionKind.Contexts when imported == 1:
+                        status = invoke("TemporalTypedMediumCheckpointStageContexts",
+                            [run, Address(control), 20, address, cells]);
+                        break;
+                    case MediumCheckpointSectionKind.Activations when imported == 2:
+                        status = invoke("TemporalTypedMediumCheckpointStageActivations",
+                            [run, Address(control), 20, address, cells]);
+                        break;
+                    case MediumCheckpointSectionKind.Types when imported == 3:
+                        status = invoke("TemporalTypedInternCheckpointRebuild",
+                            [pool, poolExtent, address, cells]);
+                        if (status == 1)
+                            status = invoke("TemporalTypedMediumCheckpointStageResults",
+                                [run, Address(control), 20]);
+                        break;
+                    case MediumCheckpointSectionKind.Frontier or MediumCheckpointSectionKind.Contexts
+                        or MediumCheckpointSectionKind.Activations or MediumCheckpointSectionKind.Types:
+                        throw new InvalidDataException("Unexpected checkpoint staging order.");
+                    default:
+                        return; // authenticated read, not restored yet
+                }
+                if (status != 1)
+                    throw new InvalidDataException("Native checkpoint scheduler/type staging failed.");
+                ++imported;
+            }
         });
-        if (!imported) throw new InvalidDataException("Missing checkpoint type section.");
+        if (imported != 4) throw new InvalidDataException("Missing checkpoint scheduler/type section.");
     }
 
     internal MediumCheckpointLayout DescribeCheckpointLayout(FileJournalHeadStore heads,

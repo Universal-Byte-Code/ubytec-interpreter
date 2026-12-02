@@ -2003,4 +2003,272 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         call TemporalCellSet(@control, 0, 3)
         return 1
     }
+
+    // A locked, consumed fresh admission. These functions are trusted
+    // staging operations only. No path sets either execution marker.
+    func TemporalTypedMediumCheckpointStaged(t_uint64 run,t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if @run == 0 || @control == 0 || @extent != 20 || TemporalCellGet(@run, 0) != 0 || TemporalCellGet(@control, 0) != 3 || TemporalCellGet(@control, 16) != 1 || TemporalCellGet(@control, 17) != 0 || TemporalCellGet(@control, 18) != 0 || TemporalCellGet(@control, 19) > 1
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        return @receipt != 0 && TemporalCellGet(@receipt, 0) == 4 && TemporalCellGet(@run, 2) != 0 && TemporalCellGet(@run, 2) <= 128
+    }
+
+    // Rebind native addresses only from the fresh host admission. The
+    // image supplies logical counters, never a pointer or a buffer extent.
+    func TemporalTypedMediumCheckpointStageFrontier(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 image,t_uint64 cells,t_uint64 ordinal,t_uint64 fuel,t_uint64 states,t_uint64 stateExtent,t_uint64 queue,t_uint64 queueExtent,t_uint64 queueCapacity,t_uint64 effect,t_uint64 effectExtent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStaged(@run, @control, @extent) || TemporalCellGet(@control, 1) != 0 || @image == 0 || @cells != 11 || @states == 0 || @queue == 0 || @effect == 0
+            return 0
+        end
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        t_uint64 round = TemporalCellGet(@image, 1)
+        t_uint64 live = TemporalCellGet(@image, 2)
+        t_uint64 cursor = TemporalCellGet(@image, 3)
+        if @ordinal < @contexts || @live > @contexts || @cursor > @contexts || @fuel == 0 || @fuel > 1_000_000 || @contexts > @stateExtent / 11 || @effectExtent < 24 || TemporalTypedPipeCells(@queueCapacity) == 0 || TemporalTypedPipeCells(@queueCapacity) > @queueExtent
+            return 0
+        end
+        if @round == 0 && (@cursor != 0 || @ordinal != @contexts || @live != @contexts)
+            return 0
+        end
+        if TemporalCellGet(@image, 0) != @ordinal || TemporalCellGet(@image, 4) != @fuel || TemporalCellGet(@image, 5) != @stateExtent || TemporalCellGet(@image, 6) != @queueExtent || TemporalCellGet(@image, 7) != @queueCapacity || TemporalCellGet(@image, 8) != @effectExtent || TemporalCellGet(@image, 9) != @contexts || TemporalCellGet(@image, 10) != TemporalCellGet(@control, 19)
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@image, @cells, @control, 20) || !TemporalTypedJournalDisjoint(@image, @cells, @run, 11) || !TemporalTypedJournalDisjoint(@image, @cells, @states, @stateExtent) || !TemporalTypedJournalDisjoint(@image, @cells, @queue, @queueExtent) || !TemporalTypedJournalDisjoint(@image, @cells, @effect, @effectExtent)
+            return 0
+        end
+        call TemporalCellSet(@control, 1, @ordinal)
+        call TemporalCellSet(@control, 2, @round)
+        call TemporalCellSet(@control, 3, @live)
+        call TemporalCellSet(@control, 4, @cursor)
+        call TemporalCellSet(@control, 5, @run)
+        call TemporalCellSet(@control, 6, @states)
+        call TemporalCellSet(@control, 7, @queue)
+        call TemporalCellSet(@control, 8, @effect)
+        call TemporalCellSet(@control, 9, @fuel)
+        call TemporalCellSet(@control, 10, @stateExtent)
+        call TemporalCellSet(@control, 11, @queueExtent)
+        call TemporalCellSet(@control, 12, @queueCapacity)
+        call TemporalCellSet(@control, 13, @effectExtent)
+        call TemporalCellSet(@control, 14, TemporalCellGet(@run, 1))
+        call TemporalCellSet(@control, 15, @contexts)
+        return 1
+    }
+
+    func TemporalTypedMediumCheckpointStageBound(t_uint64 run,t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStaged(@run, @control, @extent)
+            return 0
+        end
+        return TemporalCellGet(@control, 5) == @run && TemporalCellGet(@control, 14) == TemporalCellGet(@run, 1) && TemporalCellGet(@control, 15) == TemporalCellGet(@run, 2) && TemporalCellGet(@control, 1) >= TemporalCellGet(@run, 2)
+    }
+
+    // Validate all rows, including conservation of the committed local
+    // sequences and distinct last events, before importing any state.
+    // Result types are checked separately after the exact type DAG rebuild.
+    func TemporalTypedMediumCheckpointStageContexts(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 image,t_uint64 cells) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
+            return 0
+        end
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        t_uint64 ordinal = TemporalCellGet(@control, 1)
+        t_uint64 fuel = TemporalCellGet(@control, 9)
+        if @cells != @contexts * 11 || @cells > TemporalCellGet(@control, 10) || !TemporalTypedMediumCheckpointOutput(@control, @image, @cells)
+            return 0
+        end
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 row 0 t_uint64 phase 0 t_uint64 sequence 0
+            t_uint64 clock 0 t_uint64 last 0 t_uint64 peer 0 t_uint64 waitCommit 0
+            t_uint64 op 0 t_uint64 live 0 t_uint64 remaining 0
+        }
+        remaining = @ordinal
+        while @i < @contexts
+            row = TemporalTypedMediumState(@image, @i)
+            phase = TemporalCellGet(@row, 0)
+            sequence = TemporalCellGet(@row, 2)
+            clock = TemporalCellGet(@row, 3)
+            last = TemporalCellGet(@row, 10)
+            peer = TemporalCellGet(@row, 6)
+            waitCommit = TemporalCellGet(@row, 7)
+            op = TemporalCellGet(@row, 9)
+            if (@phase != 1 && @phase != 2 && @phase != 3 && @phase != 5 && @phase != 6 && @phase != 7) || @sequence == 0 || @sequence > @remaining || @clock < @sequence || @clock > @last || @last < @sequence || @last > @ordinal || TemporalCellGet(@row, 1) > @fuel || TemporalCellGet(@row, 8) > 3
+                return 0
+            end
+            if @sequence == 1 && (@last != @i + 1 || @clock != 1 || @phase != 1 || TemporalCellGet(@row, 1) != @fuel)
+                return 0
+            end
+            if @phase == 6
+                if @peer == 0 || @peer > @contexts || @peer == @i + 1 || @waitCommit != @last || (@op != 514 && @op != 521)
+                    return 0
+                end
+            else
+                if @peer != 0 || @waitCommit != 0 || @op != 0
+                    return 0
+                end
+            end
+            if @phase != 2 && (TemporalCellGet(@row, 4) != 0 || TemporalCellGet(@row, 5) != 0)
+                return 0
+            end
+            if @phase == 1 || @phase == 6
+                ++live
+            end
+            j = 0
+            while @j < @i
+                if TemporalCellGet(TemporalTypedMediumState(@image, @j), 10) == @last
+                    return 0
+                end
+                ++j
+            end
+            remaining = @remaining - @sequence
+            ++i
+        end
+        if @remaining != 0 || @live != TemporalCellGet(@control, 3)
+            return 0
+        end
+        call TemporalTypedFlowCopy(@image, TemporalCellGet(@control, 6), @cells)
+        return 1
+    }
+
+    // Validate the activation image against the exact admitted function
+    // graph. Saved caller PCs are after CALL. Suspended receives must
+    // still identify the same admitted opcode and endpoint. Scope
+    // identities and operand contracts are verified in the next stage.
+    func TemporalTypedMediumCheckpointStageActivations(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 image,t_uint64 cells) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        t_uint64 stride = TemporalCellGet(@run, 4)
+        t_uint64 capacity = (@stride - 5) / 4
+        if @stride < 9 || @stride > 517 || TemporalTypedActivationCells(@capacity) != @stride || @cells != @contexts * @stride || !TemporalTypedMediumCheckpointOutput(@control, @image, @cells)
+            return 0
+        end
+        t_uint64 k = 0
+        while @k < 4
+            t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
+            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, TemporalCellGet(@run, 3 + @k * 2), @storageStride * @contexts)
+                return 0
+            end
+            ++k
+        end
+        t_uint64 functions = TemporalCellGet(@receipt, 8)
+        t_uint64 sites = TemporalCellGet(@receipt, 9)
+        t_uint64 bytes = TemporalCellGet(@receipt, 1)
+        t_uint64 length = TemporalCellGet(@receipt, 2)
+        t_uint64 topology = TemporalCellGet(@receipt, 10)
+        t_uint64 states = TemporalCellGet(@control, 6)
+        local
+        {
+            t_uint64 context 1 t_uint64 frames 0 t_uint64 state 0 t_uint64 phase 0
+            t_uint64 depth 0 t_uint64 issued 0 t_uint64 i 0 t_uint64 frame 0
+            t_uint64 activation 0 t_uint64 previous 0 t_uint64 fn 0 t_uint64 pc 0
+            t_uint64 parent 0 t_uint64 parentPc 0 t_uint64 offset 0
+        }
+        if @functions == 0 || @sites == 0 || @bytes == 0 || @topology == 0
+            return 0
+        end
+        while @context <= @contexts
+            frames = TemporalCellAddress(@image, (@context - 1) * @stride)
+            state = TemporalTypedMediumState(@states, @context - 1)
+            phase = TemporalCellGet(@state, 0)
+            depth = TemporalCellGet(@frames, 3)
+            issued = TemporalCellGet(@frames, 4)
+            if TemporalCellGet(@frames, 0) != 1 || TemporalCellGet(@frames, 1) != @context || TemporalCellGet(@frames, 2) != @capacity || @depth > @capacity || @issued == 0 || @issued < @depth || ((@phase == 1 || @phase == 6) && @depth == 0) || ((@phase != 1 && @phase != 6) && @depth != 0)
+                return 0
+            end
+            if @phase != 1 && @phase != 2 && @phase != 3 && @phase != 5 && @phase != 6 && @phase != 7
+                return 0
+            end
+            i = 0
+            previous = 0
+            while @i < @depth
+                frame = TemporalTypedActivationRow(@frames, @i)
+                activation = TemporalCellGet(@frame, 0)
+                fn = TemporalCellGet(@frame, 1)
+                pc = TemporalCellGet(@frame, 2)
+                if @activation <= @previous || @activation > @issued || @fn >= TemporalCellGet(@functions, 0) || @pc >= TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 4) || TemporalCellGet(@frame, 3) > 64
+                    return 0
+                end
+                if @i == 0
+                    if @activation != 1 || @fn != TemporalCellGet(TemporalTypedProcessRow(@topology, @context - 1), 2)
+                        return 0
+                    end
+                else
+                    parent = TemporalTypedActivationRow(@frames, @i - 1)
+                    parentPc = TemporalCellGet(@parent, 2)
+                    if @parentPc == 0
+                        return 0
+                    end
+                    offset = TemporalTypedSite(@functions, @sites, TemporalCellGet(@parent, 1), @parentPc - 1)
+                    if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 96 || TemporalReadU32(@bytes, @offset + 1) != @fn
+                        return 0
+                    end
+                end
+                previous = @activation
+                ++i
+            end
+            if @phase == 6
+                frame = TemporalTypedActivationRow(@frames, @depth - 1)
+                offset = TemporalTypedSite(@functions, @sites, TemporalCellGet(@frame, 1), TemporalCellGet(@frame, 2))
+                if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != TemporalCellGet(@state, 9) || TemporalReadU32(@bytes, @offset + 3) + 1 != TemporalCellGet(@state, 6)
+                    return 0
+                end
+            end
+            i = 5 + @depth * 4
+            while @i < @stride
+                if TemporalCellGet(@frames, @i) != 0
+                    return 0
+                end
+                ++i
+            end
+            ++context
+        end
+        call TemporalTypedFlowCopy(@image, TemporalCellGet(@run, 3), @cells)
+        return 1
+    }
+
+    // Terminal result is the exact admitted root result type. A scalar
+    // is canonical; a void return has zero bits. No designation escape.
+    func TemporalTypedMediumCheckpointStageResults(t_uint64 run,t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        t_uint64 pool = TemporalCellGet(@receipt, 15)
+        t_uint64 topology = TemporalCellGet(@receipt, 10)
+        t_uint64 functions = TemporalCellGet(@receipt, 8)
+        t_uint64 i = 0
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || @topology == 0 || @functions == 0
+            return 0
+        end
+        while @i < TemporalCellGet(@run, 2)
+            t_uint64 row = TemporalTypedMediumState(TemporalCellGet(@control, 6), @i)
+            if TemporalCellGet(@row, 0) == 2
+                t_uint64 fn = TemporalCellGet(TemporalTypedProcessRow(@topology, @i), 2)
+                t_uint64 key = TemporalCellGet(@row, 4)
+                t_uint64 bits = TemporalCellGet(@row, 5)
+                if @fn >= TemporalCellGet(@functions, 0) || !TemporalTypedInternValid(@pool, @key) || @key != TemporalTypedInternWire(@pool, TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 2)) || TemporalTypedInternEvaluate(@pool, @key) != 0
+                    return 0
+                end
+                if TemporalTypedFlowVoid(@pool, @key)
+                    if @bits != 0
+                        return 0
+                    end
+                else
+                    t_uint64 primitive = TemporalTypedInternedStoragePrimitive(@pool, @key)
+                    if @primitive == 0 || TemporalTypedCanonical(@primitive, @bits) != @bits
+                        return 0
+                    end
+                end
+            end
+            ++i
+        end
+        return 1
+    }
 }

@@ -5265,11 +5265,40 @@ public sealed class PortableSelfHostedTemporalTests
                                 secondHeads.JournalId, interrupted, recoveryVectors.Checkpoint, sparseEvidence,
                                 sparsePin, layout, stagedCheckpointKey!, ConfidentialPlaintextMemory.Guarded,
                                 new LinuxJournalDirectoryBarrier());
-                            freshStaging.StageCheckpointTypes(checkpoint, stagedCheckpointPin);
+                            freshStaging.StageCheckpointScheduler(checkpoint, stagedCheckpointPin);
                             Assert.Equal(0L, Marshal.ReadInt64(run)); // dispatch locked
                             Assert.Equal(3UL, freshStaging.Snapshot().Status);
+                            Assert.Equal(interrupted.LastOrdinal, freshStaging.Snapshot().LastOrdinal);
+                            var frontierCells = MemoryMarshal.Cast<byte, ulong>(capturedFrontier.ReadOnlySpan);
+                            for (int j = 1; j <= 4; j++)
+                                Assert.Equal(frontierCells[j - 1], unchecked((ulong)Marshal.ReadInt64(continuation, j * 8)));
+                            byte[] restoredContexts = new byte[capturedContexts.ReadOnlySpan.Length];
+                            Marshal.Copy(states, restoredContexts, 0, restoredContexts.Length);
+                            Assert.True(capturedContexts.ReadOnlySpan.SequenceEqual(restoredContexts));
+                            byte[] restoredFrames = new byte[capturedActivations.ReadOnlySpan.Length];
+                            Marshal.Copy(frames, restoredFrames, 0, restoredFrames.Length);
+                            Assert.True(capturedActivations.ReadOnlySpan.SequenceEqual(restoredFrames));
+
+                            // Native preflight must not partially overwrite
+                            // the staged section on a malformed image.
+                            nint invalidContexts = Alloc(restoredContexts.Length / 8);
+                            Marshal.Copy(restoredContexts, 0, invalidContexts, restoredContexts.Length);
+                            Marshal.WriteInt64(invalidContexts, 2 * 8, 0);
+                            Assert.Equal(0L, Invoke("TemporalTypedMediumCheckpointStageContexts",
+                                Address(run), Address(continuation), "20", Address(invalidContexts),
+                                (restoredContexts.Length / 8).ToString()));
+                            Marshal.Copy(states, restoredContexts, 0, restoredContexts.Length);
+                            Assert.True(capturedContexts.ReadOnlySpan.SequenceEqual(restoredContexts));
+                            nint invalidFrames = Alloc(restoredFrames.Length / 8);
+                            Marshal.Copy(restoredFrames, 0, invalidFrames, restoredFrames.Length);
+                            Marshal.WriteInt64(invalidFrames, 7 * 8, long.MaxValue);
+                            Assert.Equal(0L, Invoke("TemporalTypedMediumCheckpointStageActivations",
+                                Address(run), Address(continuation), "20", Address(invalidFrames),
+                                (restoredFrames.Length / 8).ToString()));
+                            Marshal.Copy(frames, restoredFrames, 0, restoredFrames.Length);
+                            Assert.True(capturedActivations.ReadOnlySpan.SequenceEqual(restoredFrames));
                             Assert.Throws<InvalidOperationException>(() => freshStaging.Advance());
-                            Assert.Throws<InvalidOperationException>(() => freshStaging.StageCheckpointTypes(checkpoint, stagedCheckpointPin));
+                            Assert.Throws<InvalidOperationException>(() => freshStaging.StageCheckpointScheduler(checkpoint, stagedCheckpointPin));
                             // Re-capture the rebuilt exact pool directly;
                             // no scheduler or candidate promotion occurs.
                             int typeCells = capturedTypes.ReadOnlySpan.Length / 8;
