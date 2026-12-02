@@ -68,7 +68,8 @@ module (name:"temporal_typed_vector_codec",version:"0.1",author:"Ubytec")
         t_uint64 value = 0
         t_uint64 i = 0
         while @i < @size
-            value = @value | ((TemporalAuthorityReadByte(@bytes, @offset + @i) & 127) << (@i * 7))
+            // Validated varint groups occupy disjoint bit positions.
+            value = @value + ((TemporalAuthorityReadByte(@bytes, @offset + @i) & 127) << (@i * 7))
             ++i
         end
         return @value
@@ -97,7 +98,8 @@ module (name:"temporal_typed_vector_codec",version:"0.1",author:"Ubytec")
         t_uint64 i = 0
         t_uint64 nonzero = 0
         while @i < 16
-            nonzero = @nonzero | TemporalAuthorityReadByte(@sessionBytes, @i)
+            // At most 16 bytes: the sum is zero iff all bytes are zero.
+            nonzero = @nonzero + TemporalAuthorityReadByte(@sessionBytes, @i)
             ++i
         end
         return @nonzero != 0
