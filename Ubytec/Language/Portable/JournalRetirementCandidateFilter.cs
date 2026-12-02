@@ -26,7 +26,7 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
         internal readonly byte[] Bytes = bytes;
         internal bool Dirty;
     }
-    private bool sealedFilter, disposed, buildFailed;
+    private bool sealedFilter, disposed, buildFailed, building;
     internal ulong BitCount { get; }
     internal int HashCount { get; }
     internal bool IsMapped => view is not null;
@@ -231,16 +231,22 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
         ObjectDisposedException.ThrowIf(disposed, this);
         if (sealedFilter || buildFailed) throw new InvalidOperationException("Candidate filter cannot be built.");
         ArgumentNullException.ThrowIfNull(references);
-        if (!NeedsPartitionedBuild)
+        if (building) throw new InvalidOperationException("Candidate filter build is already active.");
+        building = true;
+        try
         {
-            foreach (var reference in references) Add(reference);
-            return;
+            if (!NeedsPartitionedBuild)
+            {
+                foreach (var reference in references) _ = Probe(reference, true);
+                return;
+            }
+            string work = Path.Combine(scratchDirectory, "bloom-partitions-" + Guid.NewGuid().ToString("N"));
+            Directory.CreateDirectory(work);
+            try { Partition(references.Select(Locate), 0, PageCount, work); }
+            finally { Directory.Delete(work, recursive: true); }
         }
-        string work = Path.Combine(scratchDirectory, "bloom-partitions-" + Guid.NewGuid().ToString("N"));
-        Directory.CreateDirectory(work);
-        try { Partition(references.Select(Locate), 0, PageCount, work); }
         catch { buildFailed = true; throw; }
-        finally { Directory.Delete(work, recursive: true); }
+        finally { building = false; }
     }
 
     private void Partition(IEnumerable<(ulong Page, ulong Seed)> entries,
@@ -317,24 +323,31 @@ internal sealed class JournalRetirementCandidateFilter : IDisposable
     internal void Add(JournalStorageReference reference)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        if (sealedFilter) throw new InvalidOperationException("Candidate filter is sealed.");
-        _ = Probe(reference, true);
+        if (sealedFilter || buildFailed || building)
+            throw new InvalidOperationException("Candidate filter cannot accept an insertion.");
+        try { _ = Probe(reference, true); }
+        catch { buildFailed = true; throw; }
     }
 
     internal void Seal()
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        if (buildFailed) throw new InvalidOperationException("Candidate filter build failed.");
-        if (pages is not null)
-            foreach (var page in pages)
-                if (page is not null) WritePage(page);
-        sealedFilter = true;
+        if (buildFailed || building)
+            throw new InvalidOperationException("Candidate filter build is incomplete or failed.");
+        try
+        {
+            if (pages is not null)
+                foreach (var page in pages)
+                    if (page is not null) WritePage(page);
+            sealedFilter = true;
+        }
+        catch { buildFailed = true; throw; }
     }
 
     internal bool MayContain(JournalStorageReference reference)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
-        if (!sealedFilter) throw new InvalidOperationException("Candidate filter is incomplete.");
+        if (!sealedFilter || buildFailed) throw new InvalidOperationException("Candidate filter is incomplete.");
         return Probe(reference, false);
     }
 

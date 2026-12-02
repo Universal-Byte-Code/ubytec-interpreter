@@ -114,14 +114,16 @@ public sealed class JournalRetirementCandidateFilterTests
         finally { Directory.Delete(path, recursive: true); }
     }
 
-    [Fact]
-    public void FailedPartitionCannotBeSealed()
+    [Theory]
+    [InlineData(10)]
+    [InlineData(40_000)]
+    public void FailedBulkBuildCannotBeSealed(int count)
     {
         string path = Path.Combine(Path.GetTempPath(), "ubytec-filter-failed-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(path);
         try
         {
-            using var filter = new JournalRetirementCandidateFilter(40_000, path,
+            using var filter = new JournalRetirementCandidateFilter(count, path,
                 new(0.001, 4096, JournalStorageAccess.Buffered));
             IEnumerable<JournalStorageReference> Interrupted()
             {
@@ -130,7 +132,41 @@ public sealed class JournalRetirementCandidateFilterTests
             }
             Assert.Throws<IOException>(() => filter.AddAll(Interrupted(), path));
             Assert.Throws<InvalidOperationException>(() => filter.Seal());
+            var reference = JournalStorageBlock.FromPublic("first"u8).Reference;
+            Assert.Throws<InvalidOperationException>(() => filter.Add(reference));
+            Assert.Throws<InvalidOperationException>(() => filter.AddAll(new[] { reference }, path));
+            Assert.Throws<InvalidOperationException>(() => filter.MayContain(reference));
             Assert.Empty(Directory.EnumerateDirectories(path, "bloom-partitions-*"));
+        }
+        finally { Directory.Delete(path, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(10)]
+    [InlineData(40_000)]
+    public void ActiveBulkBuildCannotBePublishedOrReentered(int count)
+    {
+        string path = Path.Combine(Path.GetTempPath(), "ubytec-filter-active-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(path);
+        try
+        {
+            using var filter = new JournalRetirementCandidateFilter(count, path,
+                new(0.001, 4096, JournalStorageAccess.Buffered));
+            var first = JournalStorageBlock.FromPublic("first"u8).Reference;
+            var second = JournalStorageBlock.FromPublic("second"u8).Reference;
+            IEnumerable<JournalStorageReference> Entries()
+            {
+                yield return first;
+                Assert.Throws<InvalidOperationException>(() => filter.Seal());
+                Assert.Throws<InvalidOperationException>(() => filter.MayContain(first));
+                Assert.Throws<InvalidOperationException>(() => filter.Add(second));
+                Assert.Throws<InvalidOperationException>(() => filter.AddAll(new[] { second }, path));
+                yield return second;
+            }
+            filter.AddAll(Entries(), path);
+            filter.Seal();
+            Assert.True(filter.MayContain(first));
+            Assert.True(filter.MayContain(second));
         }
         finally { Directory.Delete(path, recursive: true); }
     }
