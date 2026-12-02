@@ -57,10 +57,15 @@ internal sealed class MediumJournalReplayDriver
         this.clear = clear; this.secret = secret; this.state = state; this.stopAtPrefix = stopAtPrefix;
         this.advance = advance; this.edges = edges; this.resolve = resolve; this.compare = compare;
         dependency = retainedDependency ?? (clear is not null ? clear.TryReadDependency : secret!.TryReadDependency);
-        var initial = state();
-        if (Matched != initialMatched || initial.LastOrdinal != initialMatched || initial.Count != 0 ||
-            (initialMatched == 0 ? initial.Status != 0 : initial.Status != 1 || retainedDependency is null || !stopAtPrefix))
-            throw new InvalidOperationException("Replay driver requires an exact fresh or restored cursor.");
+        if (Matched != initialMatched || (initialMatched == 0 && retainedDependency is not null))
+            throw new InvalidOperationException("Replay driver cursor frontier differs.");
+        if (initialMatched != 0)
+        {
+            var initial = state();
+            if (initial.LastOrdinal != initialMatched || initial.Count != 0 || initial.Status != 1 ||
+                retainedDependency is null || !stopAtPrefix)
+                throw new InvalidOperationException("Replay driver requires an exact restored cursor.");
+        }
     }
 
     internal ulong Matched => clear?.Matched ?? secret!.Matched;
