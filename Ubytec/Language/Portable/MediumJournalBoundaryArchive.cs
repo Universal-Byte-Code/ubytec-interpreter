@@ -16,6 +16,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
     private readonly SegmentedCausalPageStore? segments;
     private readonly PortableCausalBoundary.PublicPageWriter writer;
     private bool faulted;
+    private JournalHeadCheckpoint? verifiedSourceAnchor;
     internal JournalHeadCheckpoint Checkpoint { get; private set; }
 
     private MediumJournalBoundaryArchive(FileJournalHeadStore source, JournalHeadCheckpoint sourcePin,
@@ -98,7 +99,17 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         var range = heads.FindRange(checkpoint, checkpoint.LastOrdinal)
             ?? throw new InvalidDataException("Missing boundary root range.");
         var (generation, digest) = heads.ReadPublic(range.Block, bytes => DecodeAnchor(bytes, range));
+        // Most tables share a source anchor. Reuse its previously
+        // authenticated ancestry within this immutable source snapshot.
+        // Never skip the per-range coverage check.
+        if (verifiedSourceAnchor is { } saved && saved.Generation == generation && saved.Digest == digest)
+        {
+            if (saved.LastOrdinal < range.Last)
+                throw new InvalidDataException("Boundary source anchor does not cover range.");
+            return;
+        }
         var anchor = source.OpenCheckpoint(generation, digest);
+        var admittedAnchor = anchor;
         if (anchor.LastOrdinal < range.Last || anchor.Generation > sourcePin.Generation)
             throw new InvalidDataException("Invalid boundary source anchor.");
         while (anchor.Generation < sourcePin.Generation)
@@ -106,6 +117,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                 ?? throw new InvalidDataException("Missing boundary source ancestry.");
         if (anchor.Digest != sourcePin.Digest)
             throw new CryptographicException("Boundary source lineage mismatch.");
+        verifiedSourceAnchor = admittedAnchor;
     }
 
     private PortableCausalBoundary.PublicPagePin ReadPin(ulong ordinal)

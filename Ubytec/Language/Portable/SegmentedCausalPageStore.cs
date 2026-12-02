@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.IO.MemoryMappedFiles;
+using System.Security.Cryptography;
 
 namespace Ubytec.Language.Portable;
 
@@ -19,6 +20,21 @@ internal sealed class SegmentedCausalPageStore : IJournalBlockStore
     private readonly SortedDictionary<int, string> runs = new();
     private readonly Dictionary<string, JournalStorageBlock> pending = new(StringComparer.Ordinal);
     private int pendingBytes;
+    // Physical segments are immutable and never retired by this provider.
+    // A verified positive locator survives index compaction. Cache misses
+    // always use exact disk search; no negative entries or history quota.
+    private const int LocatorCacheEntries = 2048;
+    private readonly Dictionary<string, Entry> locators = new(StringComparer.Ordinal);
+    private readonly Queue<string> locatorOrder = new(LocatorCacheEntries);
+    internal int ResidentLocators => locators.Count;
+
+    private void Remember(Entry entry)
+    {
+        if (locators.ContainsKey(entry.Digest)) return;
+        if (locators.Count == LocatorCacheEntries) locators.Remove(locatorOrder.Dequeue());
+        locators.Add(entry.Digest, entry);
+        locatorOrder.Enqueue(entry.Digest);
+    }
     private bool faulted;
     private sealed record Entry(string Digest, int Length, Guid Segment, long Offset);
 
@@ -67,6 +83,11 @@ internal sealed class SegmentedCausalPageStore : IJournalBlockStore
     {
         Span<byte> bytes = stackalloc byte[EntryBytes];
         stream.ReadExactly(bytes);
+        return DecodeEntry(bytes);
+    }
+
+    private static Entry DecodeEntry(ReadOnlySpan<byte> bytes)
+    {
         int length = BinaryPrimitives.ReadInt32LittleEndian(bytes[32..]);
         var segment = new Guid(bytes.Slice(36, 16));
         long offset = BinaryPrimitives.ReadInt64LittleEndian(bytes[52..]);
@@ -87,6 +108,9 @@ internal sealed class SegmentedCausalPageStore : IJournalBlockStore
 
     private Entry? Find(string digest)
     {
+        if (locators.TryGetValue(digest, out var saved)) return saved;
+        byte[] key = Convert.FromHexString(digest);
+        Span<byte> probe = stackalloc byte[EntryBytes];
         foreach (string path in runs.Values)
         {
             using var stream = OpenRun(path);
@@ -95,9 +119,11 @@ internal sealed class SegmentedCausalPageStore : IJournalBlockStore
             {
                 long mid = lo + (hi - lo) / 2;
                 stream.Position = mid * EntryBytes;
-                var entry = ReadEntry(stream);
-                int relation = StringComparer.Ordinal.Compare(entry.Digest, digest);
-                if (relation == 0) return entry;
+                stream.ReadExactly(probe);
+                // Hexadecimal lexical order is identical to unsigned
+                // byte order. Allocate an Entry only for the exact hit.
+                int relation = probe[..32].SequenceCompareTo(key);
+                if (relation == 0) return DecodeEntry(probe);
                 if (relation < 0) lo = mid + 1; else hi = mid;
             }
         }
@@ -119,6 +145,7 @@ internal sealed class SegmentedCausalPageStore : IJournalBlockStore
         if (Find(block.Reference.Digest) is { } existing)
         {
             _ = ReadLocated(block.Reference, existing);
+            Remember(existing);
             return;
         }
         if (pendingBytes > segmentBytes - bytes.Length) Flush();
@@ -162,13 +189,73 @@ internal sealed class SegmentedCausalPageStore : IJournalBlockStore
                 throw new InvalidDataException("Causal staged extent mismatch.");
             return block;
         }
-        return Find(expected.Digest) is { } entry ? ReadLocated(expected, entry) : legacy.Read(expected);
+        if (Find(expected.Digest) is not { } entry) return legacy.Read(expected);
+        var located = ReadLocated(expected, entry);
+        Remember(entry);
+        return located;
     }
 
-    public T ReadPublic<T>(JournalStorageReference expected, JournalPublicBlockReader<T> read)
+    public unsafe T ReadPublic<T>(JournalStorageReference expected, JournalPublicBlockReader<T> read)
     {
+        RequireHealthy();
+        ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(read);
-        return read(Read(expected).Bytes);
+        if (expected.Kind != JournalStorageKind.Public || expected.Length <= 24 || expected.Length > 4024)
+            throw new InvalidDataException("Invalid causal page reference.");
+        if (pending.TryGetValue(expected.Digest, out var staged))
+        {
+            if (staged.Reference.Length != expected.Length)
+                throw new InvalidDataException("Causal staged extent mismatch.");
+            return read(staged.Bytes);
+        }
+        if (Find(expected.Digest) is not { } entry) return legacy.ReadPublic(expected, read);
+        if (entry.Length != expected.Length || entry.Digest != expected.Digest)
+            throw new InvalidDataException("Causal segment locator mismatch.");
+        using var stream = new FileStream(SegmentPath(entry.Segment), FileMode.Open, FileAccess.Read,
+            FileShare.Read, 4096, FileOptions.RandomAccess);
+        long extent = stream.Length;
+        if (entry.Offset > extent - entry.Length)
+            throw new InvalidDataException("Causal segment range exceeds extent.");
+        byte[] digest = Convert.FromHexString(expected.Digest);
+        T result;
+        if (access == JournalStorageAccess.Buffered)
+        {
+            byte[] snapshot = new byte[entry.Length];
+            stream.Position = entry.Offset;
+            stream.ReadExactly(snapshot);
+            RequireDigest(snapshot, digest);
+            result = read(snapshot);
+        }
+        else
+        {
+            // Borrow only the pinned subrange. The trusted immutable
+            // segment contract matches FileJournalBlockStore's mmap path.
+            using var map = MemoryMappedFile.CreateFromFile(stream, null, 0,
+                MemoryMappedFileAccess.Read, HandleInheritability.None, leaveOpen: true);
+            using var view = map.CreateViewAccessor(entry.Offset, entry.Length, MemoryMappedFileAccess.Read);
+            byte* ptr = null;
+            view.SafeMemoryMappedViewHandle.AcquirePointer(ref ptr);
+            try
+            {
+                var bytes = new ReadOnlySpan<byte>(ptr + view.PointerOffset, entry.Length);
+                RequireDigest(bytes, digest);
+                result = read(bytes);
+                RequireDigest(bytes, digest);
+                if (stream.Length != extent)
+                    throw new CryptographicException("Causal segment changed extent during borrow.");
+            }
+            finally { view.SafeMemoryMappedViewHandle.ReleasePointer(); }
+        }
+        Remember(entry);
+        return result;
+    }
+
+    private static void RequireDigest(ReadOnlySpan<byte> bytes, ReadOnlySpan<byte> expected)
+    {
+        Span<byte> digest = stackalloc byte[32];
+        SHA256.HashData(bytes, digest);
+        if (!CryptographicOperations.FixedTimeEquals(digest, expected))
+            throw new CryptographicException("Causal segment page identity mismatch.");
     }
 
     private static FileStream NewOutput(string path) => new(path, FileMode.CreateNew,
