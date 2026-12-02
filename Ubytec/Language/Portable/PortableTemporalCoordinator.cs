@@ -842,7 +842,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             !string.Equals(actual.NominalPolicyDigest, expected.NominalPolicyDigest, StringComparison.Ordinal) ||
             !PortableSnapshotTrace.ReplayEquals(actual.Trace, expected.Trace) || !PortableSnapshotContexts.ReplayEquals(actual.Contexts, expected.Contexts) ||
             !actual.Journal.SequenceEqual(expected.Journal) || !actual.Observations.SequenceEqual(expected.Observations) ||
-            !actual.Pending.SequenceEqual(expected.Pending) || !actual.Resources.SequenceEqual(expected.Resources))
+            !actual.Pending.SequenceEqual(expected.Pending) || !PortableSnapshotResources.ReplayEquals(actual.Resources, expected.Resources))
             throw new InvalidDataException("Replay trace or final state mismatch.");
     }
 }

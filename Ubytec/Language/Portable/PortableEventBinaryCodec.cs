@@ -39,6 +39,22 @@ internal static class PortableEventBinaryCodec
         internal void I32(int value) => U32(unchecked((uint)value));
         internal void Bool(bool value) { var s = Take(1); if (!s.IsEmpty) s[0] = value ? (byte)1 : (byte)0; }
         internal void Guid(Guid value) { var s = Take(16); if (!s.IsEmpty && !value.TryWriteBytes(s)) throw new InvalidDataException("GUID extent."); }
+        internal void Bytes(ReadOnlySpan<byte> value)
+        {
+            I32(value.Length);
+            if (hash is not null)
+            {
+                while (!value.IsEmpty)
+                {
+                    int count = Math.Min(value.Length, buffer!.Length);
+                    value[..count].CopyTo(Take(count));
+                    value = value[count..];
+                }
+                return;
+            }
+            var destination = Take(value.Length);
+            if (buffer is not null) value.CopyTo(destination);
+        }
         internal void String(string? value)
         {
             if (value is null) { I32(-1); return; }
@@ -62,7 +78,7 @@ internal static class PortableEventBinaryCodec
         }
     }
 
-    private sealed class Reader(byte[] buffer)
+    internal sealed class Reader(byte[] buffer)
     {
         internal int Position { get; private set; }
         internal int Remaining => buffer.Length - Position;
@@ -79,6 +95,7 @@ internal static class PortableEventBinaryCodec
         internal bool Bool() => Take(1)[0] switch
         { 0 => false, 1 => true, _ => throw new InvalidDataException("Invalid presence flag.") };
         internal Guid Guid() => new(Take(16));
+        internal ReadOnlySpan<byte> Bytes() => Take(I32());
         internal string? String()
         {
             int count = I32();
@@ -223,6 +240,7 @@ internal static class PortableEventBinaryCodec
     // Unknown secret types fail closed rather than invoking a serializer.
     internal static byte[] EncodeProtected<T>(T value)
     {
+        if (value is byte[] row) return row.ToArray();
         var counter = new Writer(null);
         WriteProtected(counter, value);
         byte[] bytes = new byte[counter.Position];
@@ -268,6 +286,7 @@ internal static class PortableEventBinaryCodec
 
     internal static T DecodeProtected<T>(byte[] bytes)
     {
+        if (typeof(T) == typeof(byte[])) return (T)(object)bytes.ToArray();
         var r = new Reader(bytes);
         object value;
         if (typeof(T) == typeof(string))

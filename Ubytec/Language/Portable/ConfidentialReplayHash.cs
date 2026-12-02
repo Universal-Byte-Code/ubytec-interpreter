@@ -12,7 +12,7 @@ internal static class ConfidentialReplayHash
     internal static byte[] Single(PortableTemporalSnapshot? snapshot, ConfidentialInvocationResult result)
     {
         using var sink = new Commitment();
-        sink.Writer.U32(0x32535255); // URS2
+        sink.Writer.U32(0x33535255); // URS3
         Snapshot(sink.Writer, snapshot);
         Result(sink.Writer, result);
         return sink.Finish();
@@ -21,7 +21,7 @@ internal static class ConfidentialReplayHash
     internal static byte[] Batch(PortableTemporalSnapshot? snapshot, IReadOnlyList<ConfidentialInvocationResult> results)
     {
         using var sink = new Commitment();
-        sink.Writer.U32(0x32425255); // URB2
+        sink.Writer.U32(0x33425255); // URB3
         Snapshot(sink.Writer, snapshot);
         sink.Writer.I32(results.Count);
         foreach (var result in results) Result(sink.Writer, result);
@@ -72,7 +72,10 @@ internal static class ConfidentialReplayHash
         }
         Journal(w, snapshot.Pending);
         w.String(snapshot.ClockPolicy);
-        Strings(w, snapshot.Resources);
+        var resources = snapshot.Resources as PortableSnapshotResources;
+        w.Bool(resources is not null);
+        if (resources is not null) resources.WriteCommitment(w);
+        else Strings(w, snapshot.Resources);
         w.String(snapshot.NominalPolicyDigest);
     }
 

@@ -1,5 +1,5 @@
+using static Ubytec.Language.Portable.PortableSnapshotResources;
 using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace Ubytec.Language.Portable;
 
@@ -95,12 +95,9 @@ public sealed partial class PortableTemporalCoordinator
         return (message.Value, false);
     }
 
-    private void CaptureAggregateValueChannels(PortableProtectedSequence<string> rows)
+    private void CaptureAggregateValueChannels(PortableSnapshotResources rows)
     {
         foreach (var pair in _aggregateValueChannels)
-            rows.Add(JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination,
-                AggregateValueContract = pair.Value.Contract.Fingerprint,
-                Values = pair.Value.Select(m => new { Content = Convert.ToHexString(m.Value.Bytes),
-                    m.Digest, Sender = m.Send.Context.Ordinal, m.Send.Sequence }).ToArray() }), false);
+            rows.Add(Row(F("Source", pair.Key.Source), F("Destination", pair.Key.Destination), F("AggregateValueContract", pair.Value.Contract.Fingerprint), F("Values", pair.Value.Select(m => Row(F("Content", Hex(m.Value.Bytes)), F("Digest", m.Digest), F("Sender", m.Send.Context.Ordinal), F("Sequence", m.Send.Sequence))).ToArray())), false);
     }
 }

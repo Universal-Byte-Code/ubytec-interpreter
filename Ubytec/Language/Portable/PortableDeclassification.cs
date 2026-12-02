@@ -1,4 +1,4 @@
-using System.Text.Json;
+using static Ubytec.Language.Portable.PortableSnapshotResources;
 using Ubytec.Language.Operations;
 using Ubytec.Language.Syntax.TypeSystem;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
@@ -161,25 +161,15 @@ public sealed partial class PortableTemporalCoordinator
         grant.Consumed = Round;
     }
 
-    private void CaptureDeclassification(PortableProtectedSequence<string> rows)
+    private void CaptureDeclassification(PortableSnapshotResources rows)
     {
         foreach (var pair in _releaseSlots)
-            rows.Add(JsonSerializer.Serialize(new
-            {
-                AuthorityContext = pair.Key.Context, AuthoritySlot = pair.Key.Slot,
-                ReleaseOrdinal = pair.Value.Ordinal, Operation = EntityAuthorityOperation.Release,
-                Subject = PrimitiveType.UInt64
-            }), true);
+            rows.Add(Row(F("AuthorityContext", pair.Key.Context), F("AuthoritySlot", pair.Key.Slot), F("ReleaseOrdinal", pair.Value.Ordinal), F("Operation", EntityAuthorityOperation.Release), F("Subject", PrimitiveType.UInt64)), true);
         foreach (var pair in _releases)
         {
             var g = pair.Value;
             // Normalized deterministic host evidence; no bearer token or key.
-            rows.Add(JsonSerializer.Serialize(new
-            {
-                Release = pair.Key, Context = g.Context.Ordinal,
-                SourceContext = g.Source.Context.Ordinal, SourceSequence = g.Source.Sequence,
-                g.Issued, g.Through, g.Revoked, g.Consumed
-            }), true);
+            rows.Add(Row(F("Release", pair.Key), F("Context", g.Context.Ordinal), F("SourceContext", g.Source.Context.Ordinal), F("SourceSequence", g.Source.Sequence), F("Issued", g.Issued), F("Through", g.Through), F("Revoked", g.Revoked), F("Consumed", g.Consumed)), true);
         }
     }
 }

@@ -7,6 +7,8 @@ on:
     paths:
       - 'benchmarks/**'
       - 'Ubytec.Tests/PortableExecutionBenchmarkTests.cs'
+      - 'Ubytec/Language/Portable/**'
+      - 'Ubytec/Language/Operations/**'
       - '.github/workflows/performance.yml'
   workflow_dispatch:
 jobs:

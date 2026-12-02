@@ -231,6 +231,41 @@ public sealed class PortableTemporalCoordinatorTests
     }
 
     [Fact]
+    public void ResourceSnapshotsCompareBinaryRowsAndProjectLegacyDiagnosticShape()
+    {
+        using var a = new PortableSnapshotResources();
+        using var b = new PortableSnapshotResources();
+        using var changed = new PortableSnapshotResources();
+        var id = Guid.NewGuid();
+        foreach (var target in new[] { a, b, changed })
+        {
+            target.Add(PortableSnapshotResources.Row(
+                PortableSnapshotResources.F("Location", 1UL),
+                PortableSnapshotResources.F("Writer", new ulong[] { 2, 3 }),
+                PortableSnapshotResources.F("Grants", new[] {
+                    PortableSnapshotResources.Row(PortableSnapshotResources.F("Context", 2UL),
+                        PortableSnapshotResources.F("Rights", 3)) }),
+                PortableSnapshotResources.F("Binder", id),
+                PortableSnapshotResources.F("Content", PortableSnapshotResources.Hex(new byte[] { 1, 255 }))), false);
+            target.Add(PortableSnapshotResources.Row(
+                PortableSnapshotResources.F("Release", target == changed ? 8UL : 7UL),
+                PortableSnapshotResources.F("Revoked", null)), true);
+            target.Seal();
+        }
+        Assert.True(PortableSnapshotResources.ReplayEquals(a, b));
+        Assert.False(PortableSnapshotResources.ReplayEquals(a, changed));
+        Assert.True(PortableSnapshotResources.ReplayEquals(a, b.ToArray()));
+        Assert.Equal(System.Text.Json.JsonSerializer.Serialize(new
+        {
+            Location = 1UL, Writer = new ulong[] { 2, 3 },
+            Grants = new[] { new { Context = 2UL, Rights = 3 } }, Binder = id, Content = "01FF"
+        }), a[0]);
+        Assert.Equal("{\"Release\":7,\"Revoked\":null}", a[1]);
+        a.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => { _ = a[1]; });
+    }
+
+    [Fact]
     public void ContextSnapshotAndProtectedJournalUseBinaryRows()
     {
         using var a = new PortableSnapshotContexts();

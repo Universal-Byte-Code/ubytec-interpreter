@@ -1,4 +1,4 @@
-using System.Text.Json;
+using static Ubytec.Language.Portable.PortableSnapshotResources;
 using Ubytec.Language.Operations;
 using Ubytec.Language.Syntax.TypeSystem;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
@@ -361,33 +361,21 @@ public sealed partial class PortableTemporalCoordinator
         return replacement ?? PortableAggregateValue.FromCommitted(cell.Contract, next);
     }
 
-    private void CaptureAggregateResources(PortableProtectedSequence<string> rows)
+    private void CaptureAggregateResources(PortableSnapshotResources rows)
     {
         if (_aggregateAllocatedBytes != 0 || _aggregateCreators.Count != 0)
-            rows.Add(JsonSerializer.Serialize(new { AggregateAllocatedBytes = _aggregateAllocatedBytes,
-                MaxAggregateLifetimeBytes }), false);
+            rows.Add(Row(F("AggregateAllocatedBytes", _aggregateAllocatedBytes), F("MaxAggregateLifetimeBytes", MaxAggregateLifetimeBytes)), false);
         foreach (var pair in _aggregateCreators.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder)
                      .ThenBy(p => p.Key.Contract, StringComparer.Ordinal))
-            rows.Add(JsonSerializer.Serialize(new { AggregateCreator = pair.Key.Context, pair.Key.Binder,
-                pair.Key.Contract, Medium = _mediumOrdinals[pair.Value.Medium],
-                Rights = (int)pair.Value.Rights, pair.Value.Remaining,
-                 Leaves = pair.Value.Leaves.Select(l => new { Leaf = l.Key, Rights = (int)l.Value }).ToArray() }), false);
+            rows.Add(Row(F("AggregateCreator", pair.Key.Context), F("Binder", pair.Key.Binder), F("Contract", pair.Key.Contract), F("Medium", _mediumOrdinals[pair.Value.Medium]), F("Rights", (int)pair.Value.Rights), F("Remaining", pair.Value.Remaining), F("Leaves", pair.Value.Leaves.Select(l => Row(F("Leaf", l.Key), F("Rights", (int)l.Value))).ToArray())), false);
         foreach (var pair in _aggregateCells)
         {
             var cell = pair.Value;
-            rows.Add(JsonSerializer.Serialize(new { AggregateLocation = pair.Key, Medium = cell.MediumOrdinal,
-                Contract = cell.Contract.Fingerprint, Initial = Convert.ToHexString(cell.Initial),
-                Value = Convert.ToHexString(cell.Value), cell.Version,
-                Writer = cell.Writer is { } writer ? new[] { writer.Context.Ordinal, writer.Sequence } : null,
-                cell.Created, Creator = cell.Creator is { } creator ? new { creator.Context, creator.Binder } : null,
-                 Resolved = cell.Resolved.OrderBy(p => p.Context).ThenBy(p => p.Binder).Select(p => new { p.Context, p.Binder }).ToArray(), Grants = cell.Grants.Select(g => new { g.Key.Context, g.Key.Binder, Rights = (int)g.Value }).ToArray(),
-                 ComponentResolutions = cell.ComponentResolutions.OrderBy(p => p.Context).ThenBy(p => p.Binder).ThenBy(p => p.Leaf).Select(p => new { p.Context, p.Binder, p.Leaf }).ToArray(),
-                 LeafGrants = cell.LeafGrants.Select(g => new { g.Key.Context, g.Key.Binder, g.Key.Leaf, Rights = (int)g.Value }).ToArray() }), false);
+            rows.Add(Row(F("AggregateLocation", pair.Key), F("Medium", cell.MediumOrdinal), F("Contract", cell.Contract.Fingerprint), F("Initial", Hex(cell.Initial)), F("Value", Hex(cell.Value)), F("Version", cell.Version), F("Writer", cell.Writer is { } writer ? new[] { writer.Context.Ordinal, writer.Sequence } : null), F("Created", cell.Created), F("Creator", cell.Creator is { } creator ? Row(F("Context", creator.Context), F("Binder", creator.Binder)) : null), F("Resolved", cell.Resolved.OrderBy(p => p.Context).ThenBy(p => p.Binder).Select(p => Row(F("Context", p.Context), F("Binder", p.Binder))).ToArray()), F("Grants", cell.Grants.Select(g => Row(F("Context", g.Key.Context), F("Binder", g.Key.Binder), F("Rights", (int)g.Value))).ToArray()), F("ComponentResolutions", cell.ComponentResolutions.OrderBy(p => p.Context).ThenBy(p => p.Binder).ThenBy(p => p.Leaf).Select(p => Row(F("Context", p.Context), F("Binder", p.Binder), F("Leaf", p.Leaf))).ToArray()), F("LeafGrants", cell.LeafGrants.Select(g => Row(F("Context", g.Key.Context), F("Binder", g.Key.Binder), F("Leaf", g.Key.Leaf), F("Rights", (int)g.Value))).ToArray())), false);
         }
         CaptureAggregateChannels(rows);
         foreach (var pair in _mediumBindings.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder))
-            rows.Add(JsonSerializer.Serialize(new { MediumContext = pair.Key.Context, pair.Key.Binder,
-                Medium = _mediumOrdinals[pair.Value] }), false);
+            rows.Add(Row(F("MediumContext", pair.Key.Context), F("Binder", pair.Key.Binder), F("Medium", _mediumOrdinals[pair.Value])), false);
     }
 
     private void RetireAggregateResources()

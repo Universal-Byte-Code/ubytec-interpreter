@@ -1,4 +1,4 @@
-using System.Text.Json;
+using static Ubytec.Language.Portable.PortableSnapshotResources;
 using Ubytec.Language.Syntax.TypeSystem;
 using Ubytec.Language.Operations;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
@@ -570,65 +570,51 @@ public sealed partial class PortableTemporalCoordinator
 
     private IReadOnlyList<string> CaptureResources()
     {
-        var rows = new PortableProtectedSequence<string>();
+        var rows = new PortableSnapshotResources();
         try
         {
-            rows.Add(JsonSerializer.Serialize(new { MaxEvents = _maxEvents, MaxContexts = _maxContexts, MaxLocations = _maxLocations, MaxChannels = _maxChannels, MaxMessages = _maxMessages }), false);
+            rows.Add(Row(F("MaxEvents", _maxEvents), F("MaxContexts", _maxContexts), F("MaxLocations", _maxLocations), F("MaxChannels", _maxChannels), F("MaxMessages", _maxMessages)), false);
             foreach (var pair in _cells)
             {
                 var c = pair.Value;
                 ulong initial = _resourceCipher.Open(c.Initial, c.Visibility, 1, pair.Key, 0, 0);
                 ulong value = _resourceCipher.Open(c.Value, c.Visibility, 1, pair.Key, 0, c.Version);
                 var writer = c.Writer is { } w ? new[] { w.Context.Ordinal, w.Sequence } : null;
-                var grants = c.Grants.Select(g => new { Context = g.Key, Rights = (int)g.Value }).ToArray();
+                var grants = c.Grants.Select(g => Row(F("Context", g.Key), F("Rights", (int)g.Value))).ToArray();
                 bool secret = c.Visibility == PortableEventVisibility.Secret;
                 rows.Add(secret
-                    ? JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants, c.Visibility })
-                    : JsonSerializer.Serialize(new { Location = pair.Key, Initial = initial, Value = value, c.Version, Writer = writer, Grants = grants, c.Primitive }), secret);
+                    ? Row(F("Location", pair.Key), F("Initial", initial), F("Value", value), F("Version", c.Version), F("Writer", writer), F("Grants", grants), F("Visibility", c.Visibility))
+                    : Row(F("Location", pair.Key), F("Initial", initial), F("Value", value), F("Version", c.Version), F("Writer", writer), F("Grants", grants), F("Primitive", c.Primitive)), secret);
             }
             CaptureAggregateResources(rows);
             CaptureAggregateValueChannels(rows);
             foreach (var pair in _creationAuthorities.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder).ThenBy(p => p.Key.Primitive))
-                rows.Add(JsonSerializer.Serialize(new { Creator = pair.Key.Context, pair.Key.Binder, pair.Key.Primitive,
-                    Rights = (int)pair.Value.Rights, pair.Value.Remaining }), false);
+                rows.Add(Row(F("Creator", pair.Key.Context), F("Binder", pair.Key.Binder), F("Primitive", pair.Key.Primitive), F("Rights", (int)pair.Value.Rights), F("Remaining", pair.Value.Remaining)), false);
             foreach (var pair in _dynamicResolution.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder).ThenBy(p => p.Key.Primitive))
-                rows.Add(JsonSerializer.Serialize(new { DynamicReceiver = pair.Key.Context, pair.Key.Binder, pair.Key.Primitive,
-                    Rights = (int)pair.Value.Rights }), false);
+                rows.Add(Row(F("DynamicReceiver", pair.Key.Context), F("Binder", pair.Key.Binder), F("Primitive", pair.Key.Primitive), F("Rights", (int)pair.Value.Rights)), false);
             foreach (var resolved in _dynamicResolved.OrderBy(p => p.Context).ThenBy(p => p.Binder).ThenBy(p => p.Location))
-                rows.Add(JsonSerializer.Serialize(new { DynamicContext = resolved.Context, resolved.Binder, resolved.Location }), false);
+                rows.Add(Row(F("DynamicContext", resolved.Context), F("Binder", resolved.Binder), F("Location", resolved.Location)), false);
             foreach (var pair in _retiredCells)
-                rows.Add(JsonSerializer.Serialize(new { Location = pair.Key, Retired = true,
-                    Retirement = new[] { pair.Value.Context.Ordinal, pair.Value.Sequence } }), false);
+                rows.Add(Row(F("Location", pair.Key), F("Retired", true), F("Retirement", new[] { pair.Value.Context.Ordinal, pair.Value.Sequence })), false);
             foreach (var pair in _channels)
             {
                 bool secret = pair.Value.Visibility == PortableEventVisibility.Secret;
-                var messages = pair.Value.Select(m => new
-                {
-                    Payload = _resourceCipher.Open(m.Payload, pair.Value.Visibility, 2, pair.Key.Source, pair.Key.Destination, m.Send.Sequence),
-                    Sender = m.Send.Context.Ordinal, m.Send.Sequence
-                });
+                var messages = pair.Value.Select(m => Row(F("Payload", _resourceCipher.Open(m.Payload, pair.Value.Visibility, 2, pair.Key.Source, pair.Key.Destination, m.Send.Sequence)), F("Sender", m.Send.Context.Ordinal), F("Sequence", m.Send.Sequence)));
                 rows.Add(secret
-                    ? JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination, Messages = messages, pair.Value.Visibility })
+                    ? Row(F("Source", pair.Key.Source), F("Destination", pair.Key.Destination), F("Messages", messages), F("Visibility", pair.Value.Visibility))
                     : pair.Value.PayloadType is { } type
-                        ? JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination, PayloadType = type, Messages = messages })
-                        : JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination, Messages = messages }), secret);
+                        ? Row(F("Source", pair.Key.Source), F("Destination", pair.Key.Destination), F("PayloadType", type), F("Messages", messages))
+                        : Row(F("Source", pair.Key.Source), F("Destination", pair.Key.Destination), F("Messages", messages)), secret);
             }
             foreach (var pair in _designationChannels)
-                rows.Add(JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination,
-                    SourceBinder = pair.Value.Source.Binder, DestinationBinder = pair.Value.Destination.Binder,
-                    pair.Value.AllowCreated, pair.Value.Primitive,
-                    Locations = pair.Value.Locations.Select(l => l.Ordinal).OrderBy(l => l).ToArray(),
-                    Designations = pair.Value.Select(m => new { Location = m.Designation.Location.Ordinal,
-                        Sender = m.Send.Context.Ordinal, m.Send.Sequence }).ToArray() }), false);
+                rows.Add(Row(F("Source", pair.Key.Source), F("Destination", pair.Key.Destination), F("SourceBinder", pair.Value.Source.Binder), F("DestinationBinder", pair.Value.Destination.Binder), F("AllowCreated", pair.Value.AllowCreated), F("Primitive", pair.Value.Primitive), F("Locations", pair.Value.Locations.Select(l => l.Ordinal).OrderBy(l => l).ToArray()), F("Designations", pair.Value.Select(m => Row(F("Location", m.Designation.Location.Ordinal), F("Sender", m.Send.Context.Ordinal), F("Sequence", m.Send.Sequence))).ToArray())), false);
             foreach (var pair in _blocked.OrderBy(p => p.Key))
             {
                 bool secret = _channels[(pair.Value.Peer.Ordinal, pair.Key)].Visibility == PortableEventVisibility.Secret;
-                rows.Add(JsonSerializer.Serialize(new { Blocked = pair.Key, Peer = pair.Value.Peer.Ordinal }), secret);
+                rows.Add(Row(F("Blocked", pair.Key), F("Peer", pair.Value.Peer.Ordinal)), secret);
             }
             foreach (var pair in _typedWaits.OrderBy(p => p.Key))
-                rows.Add(JsonSerializer.Serialize(new { TypedBlocked = pair.Key,
-                    Peer = pair.Value.Peer.Ordinal, Wait = pair.Value.Event.Sequence,
-                    Site = pair.Value.Site }), false);
+                rows.Add(Row(F("TypedBlocked", pair.Key), F("Peer", pair.Value.Peer.Ordinal), F("Wait", pair.Value.Event.Sequence), F("Site", pair.Value.Site)), false);
             CaptureDeclassification(rows);
             rows.Seal();
             return rows;

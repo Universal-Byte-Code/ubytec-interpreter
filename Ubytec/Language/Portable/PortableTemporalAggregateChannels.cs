@@ -1,4 +1,4 @@
-using System.Text.Json;
+using static Ubytec.Language.Portable.PortableSnapshotResources;
 using Ubytec.Language.Operations;
 using Ubytec.Language.Syntax.TypeSystem;
 
@@ -167,19 +167,12 @@ public sealed partial class PortableTemporalCoordinator
         return new(PortableAggregateDeliveryStatus.Received, result, message.Leaf);
     }
 
-    private void CaptureAggregateChannels(PortableProtectedSequence<string> rows)
+    private void CaptureAggregateChannels(PortableSnapshotResources rows)
     {
         foreach (var pair in _aggregateResolution.OrderBy(p => p.Key.Context).ThenBy(p => p.Key.Binder)
                      .ThenBy(p => p.Key.Contract, StringComparer.Ordinal))
-            rows.Add(JsonSerializer.Serialize(new { AggregateReceiver = pair.Key.Context, pair.Key.Binder,
-                pair.Key.Contract, Medium = _mediumOrdinals[pair.Value.Medium], Rights = (int)pair.Value.Rights,
-                 Leaves = pair.Value.Leaves.Select(l => new { Leaf = l.Key, Rights = (int)l.Value }).ToArray() }), false);
+            rows.Add(Row(F("AggregateReceiver", pair.Key.Context), F("Binder", pair.Key.Binder), F("Contract", pair.Key.Contract), F("Medium", _mediumOrdinals[pair.Value.Medium]), F("Rights", (int)pair.Value.Rights), F("Leaves", pair.Value.Leaves.Select(l => Row(F("Leaf", l.Key), F("Rights", (int)l.Value))).ToArray())), false);
         foreach (var pair in _aggregateChannels)
-            rows.Add(JsonSerializer.Serialize(new { pair.Key.Source, pair.Key.Destination,
-                AggregateContract = pair.Value.Contract, pair.Value.From, pair.Value.To,
-                Medium = _mediumOrdinals[pair.Value.Medium], pair.Value.AllowCreated, pair.Value.Component,
-                Locations = pair.Value.Locations.Select(l => l.Ordinal).OrderBy(l => l).ToArray(),
-                Designations = pair.Value.Select(m => new { Location = m.Identity.Location.Ordinal, m.Leaf,
-                    Sender = m.Send.Context.Ordinal, m.Send.Sequence }).ToArray() }), false);
+            rows.Add(Row(F("Source", pair.Key.Source), F("Destination", pair.Key.Destination), F("AggregateContract", pair.Value.Contract), F("From", pair.Value.From), F("To", pair.Value.To), F("Medium", _mediumOrdinals[pair.Value.Medium]), F("AllowCreated", pair.Value.AllowCreated), F("Component", pair.Value.Component), F("Locations", pair.Value.Locations.Select(l => l.Ordinal).OrderBy(l => l).ToArray()), F("Designations", pair.Value.Select(m => Row(F("Location", m.Identity.Location.Ordinal), F("Leaf", m.Leaf), F("Sender", m.Send.Context.Ordinal), F("Sequence", m.Send.Sequence))).ToArray())), false);
     }
 }
