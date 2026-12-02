@@ -8,7 +8,7 @@ using Interval = PortableCausalBoundary.UniformInterval;
 // Zero is implicit. This is not a new authority or wire boundary.
 // A nullable result from TryJoin/TryTick requests radix fallback;
 // it never indicates an invalid event or a truncated causal history.
-internal abstract class PortableSymbolicCausalBoundary
+internal abstract partial class PortableSymbolicCausalBoundary
 {
     internal const int RunBudget = 16;
     internal Guid Session { get; }
@@ -118,7 +118,7 @@ internal abstract class PortableSymbolicCausalBoundary
         var right = other.Runs;
         if (right.Length == 0) return this;
         if (left.Length == 0) return other;
-        if (Stride != other.Stride || Residue != other.Residue) return null;
+        if (Stride != other.Stride || Residue != other.Residue) return TryJoinDifferentLattices(other);
         if (left.Length == 1 && right.Length == 1)
         {
             var aRun = left[0]; var bRun = right[0];
@@ -155,7 +155,8 @@ internal abstract class PortableSymbolicCausalBoundary
 
     internal PortableSymbolicCausalBoundary? TryTick(ulong dimension)
     {
-        if (Stride != 1 && dimension % Stride != Residue) return null;
+        if (Stride != 1 && dimension % Stride != Residue)
+            return TryJoin(new Inline(Session, 1, 0, new(dimension, (UInt128)dimension + 1, 1)));
         UInt128 q = Stride == 1 ? dimension : (dimension - Residue) / Stride;
         var runs = Runs;
         if (runs.Length == 0)

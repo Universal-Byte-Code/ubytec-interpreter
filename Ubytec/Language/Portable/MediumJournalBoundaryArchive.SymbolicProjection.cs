@@ -15,9 +15,7 @@ internal sealed partial class MediumJournalBoundaryArchive
     // do not repeatedly extract runs from an irregular radix tree.
     private void ReenterSymbolicBatch(byte[] table, PortableSymbolicCausalBoundary?[] roots)
     {
-        if (!table.AsSpan(0, 4).SequenceEqual("VBP7"u8) &&
-            !table.AsSpan(0, 4).SequenceEqual("VBP8"u8) &&
-            !table.AsSpan(0, 4).SequenceEqual("VBPB"u8)) return;
+        if (!IsModelTable(table)) return;
         var model = DecodeGeometryModel(table, (ulong)roots.Length);
         for (int i = 0; i < roots.Length; ++i)
         {
@@ -25,7 +23,9 @@ internal sealed partial class MediumJournalBoundaryArchive
             var recipe = model.Recipe((ulong)i);
             roots[i] = recipe.Geometry is { } single
                 ? PortableSymbolicCausalBoundary.Create(source.JournalId, 1, 0, [single])
-                : PortableSymbolicCausalBoundary.Create(source.JournalId, 1, 0, recipe.Strips!);
+                : recipe.Lattice is { } lattice
+                    ? PortableSymbolicCausalBoundary.Create(source.JournalId, lattice.Stride, lattice.Residue, lattice.Intervals)
+                    : PortableSymbolicCausalBoundary.Create(source.JournalId, 1, 0, recipe.Strips!);
             ++SymbolicReentries;
         }
     }
@@ -113,10 +113,10 @@ internal sealed partial class MediumJournalBoundaryArchive
     private static byte[]? TryEncodeSymbolicBatch(ReadOnlySpan<byte> anchor,
         PortableSymbolicCausalBoundary?[] roots)
     {
-        if (roots.Length == 0 || roots[0] is not { Stride: 1 } first) return null;
+        if (roots.Length == 0 || roots[0] is not { } first) return null;
         foreach (var state in roots)
-            if (state is null || state.Stride != 1 || state.Session != first.Session)
-                return null;
+            if (state is null || state.Stride != first.Stride || state.Residue != first.Residue ||
+                state.Session != first.Session) return null;
 
         long lower = Math.Min(HeaderBytes + (long)roots.Length * PinBytes,
             PackedRootHeader + RootDictionaryRecord + ((long)roots.Length * 6 + 7) / 8);
@@ -152,12 +152,27 @@ internal sealed partial class MediumJournalBoundaryArchive
                 catch (InvalidDataException) { exact = false; }
                 if (exact)
                 {
-                    var table = n <= 1 ? EncodeAffineTable(anchor, models[0]) : EncodeStripTable(anchor, models);
-                    if (table.Length < lower) return table;
+                    byte[]? table = null;
+                    if (first.Stride == 1)
+                        table = n <= 1 ? EncodeAffineTable(anchor, models[0]) : EncodeStripTable(anchor, models);
+                    else if (n > 0 && roots.Length >= 3 && roots.Length <= PieceSearchRows)
+                    {
+                        // Sparse hot states may exceed the existing wire
+                        // expansion policy. Only emit if every row is
+                        // admissible to the unchanged strict decoder.
+                        try
+                        {
+                            foreach (var state in roots)
+                                PortableCausalBoundary.ValidateLatticeRow(first.Stride, first.Residue, state!.Runs);
+                            table = EncodeLatticeTable(anchor, first.Stride, first.Residue, models);
+                        }
+                        catch (InvalidDataException) { }
+                    }
+                    if (table is not null && table.Length < lower) return table;
                 }
             }
         }
-        if (roots.Length < 6 || roots.Length > PeriodSearchRows) return null;
+        if (first.Stride != 1 || roots.Length < 6 || roots.Length > PeriodSearchRows) return null;
         var rows = new PortableCausalBoundary.UniformInterval[roots.Length][];
         for (int i = 0; i < rows.Length; ++i)
         {
