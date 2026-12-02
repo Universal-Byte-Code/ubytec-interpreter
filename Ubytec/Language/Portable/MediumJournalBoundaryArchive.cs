@@ -87,7 +87,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         ulong count = range.Last - range.First + 1;
         if (bytes.Length < HeaderBytes)
             throw new InvalidDataException("Invalid boundary root table.");
-        if (bytes[..4].SequenceEqual("VBP7"u8)) _ = DecodeAffineTable(bytes, count);
+        if (bytes[..4].SequenceEqual("VBP8"u8)) _ = DecodeStripTable(bytes, count);
+        else if (bytes[..4].SequenceEqual("VBP7"u8)) _ = DecodeAffineTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP6"u8)) ValidateHierarchyTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP5"u8)) ValidateClusterTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP4"u8)) ValidateMetaTable(bytes, count);
@@ -136,6 +137,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         return heads.ReadPublic(range.Block, bytes =>
         {
             _ = DecodeAnchor(bytes, range);
+            if (bytes[..4].SequenceEqual("VBP8"u8))
+                return ReadStripRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBP7"u8))
                 return ReadAffineRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBP6"u8))
@@ -161,6 +164,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal)
             throw new ArgumentOutOfRangeException(nameof(ordinal));
         var recipe = ReadRoot(ordinal);
+        if (recipe.Strips is { } strips) return PortableCausalBoundary.FromUniformIntervals(source.JournalId, strips);
         if (recipe.Geometry is { } geometry) return PortableCausalBoundary.FromUniformInterval(source.JournalId, geometry);
         return recipe.Apply(PortableCausalBoundary.RestoreClassifiedPublicPages(pages, source.JournalId, recipe.Basis!));
     }
@@ -170,6 +174,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal)
             throw new ArgumentOutOfRangeException(nameof(ordinal));
         var recipe = ReadRoot(ordinal);
+        if (recipe.Strips is { } strips) return StripCounter(strips, dimension);
         if (recipe.Geometry is { } geometry) return GeometricCounter(geometry, dimension);
         // Authenticate the anchor path even if the patch overrides it.
         ulong baseline = PortableCausalBoundary.ReadClassifiedPublicPageCounter(pages, source.JournalId,
@@ -238,9 +243,11 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                         else
                         {
                             var recipe = ReadRoot(edge);
-                            parent = new(recipe.Geometry is { } geometry
-                                ? PortableCausalBoundary.FromUniformInterval(source.JournalId, geometry)
-                                : recipe.Apply(writer.RestoreClassifiedPublic(recipe.Basis!)));
+                            parent = new(recipe.Strips is { } strips
+                                ? PortableCausalBoundary.FromUniformIntervals(source.JournalId, strips)
+                                : recipe.Geometry is { } geometry
+                                    ? PortableCausalBoundary.FromUniformInterval(source.JournalId, geometry)
+                                    : recipe.Apply(writer.RestoreClassifiedPublic(recipe.Basis!)));
                         }
                         if (field == 13 && parent.Boundary.Counter(row[1]) != row[2] - 1)
                             throw new InvalidDataException("Inconsistent local boundary predecessor.");

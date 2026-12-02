@@ -35,6 +35,47 @@ internal sealed partial class PortableCausalBoundary
         return true;
     }
 
+    // Enumerate maximal nonzero runs, not individual lanes. Bound the
+    // search for optional geometry; an unsuccessful fit is never an
+    // admission failure. Neighboring equal runs merge even across radix
+    // boundaries.
+    internal UniformInterval[]? TryUniformIntervals(int maxIntervals)
+    {
+        if (maxIntervals < 1) throw new ArgumentOutOfRangeException(nameof(maxIntervals));
+        var runs = new List<UniformInterval>();
+        int visited = 0;
+        bool Walk(Node? node)
+        {
+            if (node is null) return true;
+            if (++visited > 4096) return false;
+            if (!node.Uniform) return Walk(node.Left) && Walk(node.Right);
+            UInt128 start = node.Origin, end = start + ((UInt128)1 << node.Height);
+            if (runs.Count != 0 && runs[^1].End == start && runs[^1].Counter == node.Max)
+            {
+                runs[^1] = runs[^1] with { End = end };
+                return true;
+            }
+            if (runs.Count == maxIntervals) return false;
+            runs.Add(new(start, end, node.Max));
+            return true;
+        }
+        return Walk(root) ? runs.ToArray() : null;
+    }
+
+    internal static PortableCausalBoundary FromUniformIntervals(Guid session, ReadOnlySpan<UniformInterval> intervals)
+    {
+        var result = Empty(session);
+        UInt128 last = 0;
+        foreach (var interval in intervals)
+        {
+            if (interval.Start < last || interval.Start >= interval.End || interval.Counter == 0)
+                throw new InvalidDataException("Overlapping or empty causal strips.");
+            result = result.Join(FromUniformInterval(session, interval));
+            last = interval.End;
+        }
+        return result;
+    }
+
     internal static PortableCausalBoundary FromUniformInterval(Guid session, UniformInterval interval)
     {
         if (interval.Start > interval.End || interval.End > DimensionEnd ||

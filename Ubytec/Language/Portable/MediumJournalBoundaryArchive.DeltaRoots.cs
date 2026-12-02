@@ -55,7 +55,8 @@ internal sealed partial class MediumJournalBoundaryArchive
     private sealed record RootRecipe(PortableCausalBoundary.PublicPagePin? Basis,
         PortableCausalBoundary.RegionPatch[]? Patches, bool Monotone = false,
         PortableCausalBoundary.RegionPatch[]? CommonPatches = null,
-        PortableCausalBoundary.UniformInterval? Geometry = null)
+        PortableCausalBoundary.UniformInterval? Geometry = null,
+        PortableCausalBoundary.UniformInterval[]? Strips = null)
     {
         internal PortableCausalBoundary Apply(PortableCausalBoundary baseline)
         {
@@ -75,18 +76,17 @@ internal sealed partial class MediumJournalBoundaryArchive
 
     private byte[] EncodeRootTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
     {
-        if (enableGeometry && FitAffineSurface(roots) is { } geometry)
+        if (enableGeometry)
         {
-            byte[] encoded = EncodeAffineTable(anchor, geometry);
-            // Even the best VBP1 dictionary/lanes need at least this
-            // many bytes. Geometry has no extra page storage. This
-            // conservative bound avoids displacing smaller full tables.
+            byte[]? encoded = FitAffineSurface(roots) is { } geometry
+                ? EncodeAffineTable(anchor, geometry)
+                : FitAffineStrips(roots) is { } strips ? EncodeStripTable(anchor, strips) : null;
+            // Conservative table lower bound; geometric encodings need
+            // no extra pages. No speculative physical writes.
             long lower = Math.Min(HeaderBytes + (long)roots.Length * PinBytes,
                 PackedRootHeader + RootDictionaryRecord + ((long)roots.Length * 6 + 7) / 8);
-            // Meta tables and direct deltas have at least one full pin
-            // and nonnegative per-event overhead; this bound covers them.
             lower = Math.Min(lower, HeaderBytes + FullRootRecord + (long)roots.Length * 4);
-            if (encoded.Length < lower) return encoded;
+            if (encoded is not null && encoded.Length < lower) return encoded;
         }
         var deltas = PlanRootDeltas(roots);
         var full = new List<PortableCausalBoundary>();

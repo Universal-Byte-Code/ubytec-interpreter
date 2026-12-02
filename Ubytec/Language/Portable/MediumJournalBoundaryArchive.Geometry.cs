@@ -82,15 +82,35 @@ internal sealed partial class MediumJournalBoundaryArchive
     {
         if (anchor.Length != HeaderBytes) throw new ArgumentException("Invalid geometric anchor.");
         var payload = new ArrayBufferWriter<byte>();
-        foreach (var value in new[] { surface.Start, surface.End, surface.Value })
-            WriteGeometryVar(payload, checked((UInt128)value));
-        foreach (var value in new[] { surface.StartStep, surface.EndStep, surface.ValueStep })
-            WriteGeometryVar(payload, Zig(value));
+        WriteAffineParameters(payload, surface);
         var table = new byte[HeaderBytes + payload.WrittenCount];
         anchor.CopyTo(table);
         "VBP7"u8.CopyTo(table);
         payload.WrittenSpan.CopyTo(table.AsSpan(HeaderBytes));
         return table;
+    }
+
+    private static void WriteAffineParameters(ArrayBufferWriter<byte> payload, AffineSurface surface)
+    {
+        WriteGeometryVar(payload, checked((UInt128)surface.Start));
+        WriteGeometryVar(payload, checked((UInt128)surface.End));
+        WriteGeometryVar(payload, checked((UInt128)surface.Value));
+        WriteGeometryVar(payload, Zig(surface.StartStep));
+        WriteGeometryVar(payload, Zig(surface.EndStep));
+        WriteGeometryVar(payload, Zig(surface.ValueStep));
+    }
+
+    private static AffineSurface ReadAffineParameters(ReadOnlySpan<byte> bytes, ref int offset)
+    {
+        Span<Int128> values = stackalloc Int128[6];
+        for (int i = 0; i < values.Length; ++i)
+        {
+            UInt128 value = ReadGeometryVar(bytes, ref offset);
+            if (value > ((UInt128)GeometryEnd << (i < 3 ? 0 : 1)))
+                throw new InvalidDataException("Geometric parameter exceeds domain.");
+            values[i] = i < 3 ? (Int128)value : Unzig(value);
+        }
+        return new(values[0], values[1], values[2], values[3], values[4], values[5]);
     }
 
     internal static AffineSurface DecodeAffineTable(ReadOnlySpan<byte> bytes, ulong count)
@@ -99,16 +119,8 @@ internal sealed partial class MediumJournalBoundaryArchive
             !bytes[..4].SequenceEqual("VBP7"u8))
             throw new InvalidDataException("Invalid geometric table extent.");
         int offset = HeaderBytes;
-        var values = new Int128[6];
-        for (int i = 0; i < 6; ++i)
-        {
-            UInt128 value = ReadGeometryVar(bytes, ref offset);
-            if (value > ((UInt128)GeometryEnd << (i < 3 ? 0 : 1)))
-                throw new InvalidDataException("Geometric parameter exceeds domain.");
-            values[i] = i < 3 ? (Int128)value : Unzig(value);
-        }
+        var surface = ReadAffineParameters(bytes, ref offset);
         if (offset != bytes.Length) throw new InvalidDataException("Trailing geometric bytes.");
-        var surface = new AffineSurface(values[0], values[1], values[2], values[3], values[4], values[5]);
         // All numeric bounds are affine inequalities, so endpoint checks
         // suffice, except empty-row canonicality at a boundary. If both
         // endpoint widths are zero, every row is empty.
