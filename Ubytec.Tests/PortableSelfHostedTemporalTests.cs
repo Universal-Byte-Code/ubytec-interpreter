@@ -5709,9 +5709,9 @@ public sealed class PortableSelfHostedTemporalTests
                                 // Independent leases do not collapse into one
                                 // reference count. Releasing one leaves the other.
                                 var testBlock = JournalStorageBlock.FromPublic("independent live root lease"u8).Reference;
-                                using var firstRoot = blocks.RegisterBlock(testBlock);
+                                using var firstRetentionLease = blocks.RegisterBlock(testBlock);
                                 using var secondRoot = blocks.RegisterBlock(testBlock);
-                                firstRoot.Dispose();
+                                firstRetentionLease.Dispose();
                                 using (blocks.EnterSweep())
                                 using (var registered = new JournalLiveReferenceIndex(journalPath))
                                 {
@@ -5856,18 +5856,18 @@ public sealed class PortableSelfHostedTemporalTests
                                     Assert.True(liveIndex.ReusedSubtrees > beforeReuse);
                                     liveIndex.Seal();
                                     Assert.True(liveIndex.Contains(retiredPayload));
-                                    Assert.True(liveIndex.Contains(lastRange.Block));
+                                    Assert.True(liveIndex.Contains(secondHeads.FindRange(interrupted, 3)!.Block));
                                 }
                                 // Candidate-projected marking is conservative
                                 // across classification aliases; unrelated
                                 // metadata need not create a disk marker.
-                                var candidateFilter = new JournalRetirementCandidateFilter();
+                                using var candidateFilter = new JournalRetirementCandidateFilter(1000, journalPath);
                                 candidateFilter.Add(retiredPayload);
                                 candidateFilter.Seal();
                                 var aliasPayload = new JournalStorageReference(JournalStorageKind.Confidential,
                                     retiredPayload.Length, retiredPayload.Digest);
                                 Assert.True(candidateFilter.MayContain(aliasPayload));
-                                Assert.Throws<InvalidOperationException>(() => candidateFilter.Add(lastRange.Block));
+                                Assert.Throws<InvalidOperationException>(() => candidateFilter.Add(secondHeads.FindRange(interrupted, 3)!.Block));
                                 using (var projected = new JournalLiveReferenceIndex(journalPath, candidateFilter))
                                 {
                                     projected.MarkMediumHead(secondHeads, interrupted, 0);
@@ -6641,10 +6641,10 @@ public sealed class PortableSelfHostedTemporalTests
                                 Assert.Throws<InvalidOperationException>(() => restartPlan.Begin(suffixRecovery));
                                 Assert.Equal(interrupted.LastOrdinal, suffixReplay.Matched);
                                 Assert.Throws<InvalidOperationException>(() => suffixRecovery.Resume(secondBridge));
-                                MediumReplayProgress progress = MediumReplayProgress.Advanced;
-                                for (int step = 0; step < 256 && progress == MediumReplayProgress.Advanced; ++step)
-                                    progress = suffixReplay.Step();
-                                Assert.Equal(MediumReplayProgress.PrefixMatched, progress);
+                                MediumReplayProgress suffixReplayProgress = MediumReplayProgress.Advanced;
+                                for (int step = 0; step < 256 && suffixReplayProgress == MediumReplayProgress.Advanced; ++step)
+                                    suffixReplayProgress = suffixReplay.Step();
+                                Assert.Equal(MediumReplayProgress.PrefixMatched, suffixReplayProgress);
                                 Assert.Equal(target.LastOrdinal, suffixReplay.Matched);
                                 using var suffixPublication = suffixRecovery.Resume(secondBridge);
                                 Assert.Equal(target.LastOrdinal, suffixPublication.Acknowledged);
@@ -6911,20 +6911,20 @@ public sealed class PortableSelfHostedTemporalTests
                             File.Move(cipherPath, cipherHidden);
                             try
                             {
-                                var plan = MediumJournalRestartPlan.Select(protectedHeads, protectedGenesis,
+                                var protectedSuffixPlan = MediumJournalRestartPlan.Select(protectedHeads, protectedGenesis,
                                     protectedRetirement, protectedRetirementGenesis, _ => protectedCheckpoint, protectedAccess);
-                                Assert.Equal(protectedIntent.Digest, plan.RetirementHead.Digest);
-                                Assert.Equal(protectedTarget.Digest, plan.Target.Digest);
-                                Assert.Equal(NativeMediumJournalMode.Confidential, plan.AdmissionMode);
-                                Assert.Equal(protectedPrefix.LastOrdinal, plan.RetiredThrough);
+                                Assert.Equal(protectedIntent.Digest, protectedSuffixPlan.RetirementHead.Digest);
+                                Assert.Equal(protectedTarget.Digest, protectedSuffixPlan.Target.Digest);
+                                Assert.Equal(NativeMediumJournalMode.Confidential, protectedSuffixPlan.AdmissionMode);
+                                Assert.Equal(protectedPrefix.LastOrdinal, protectedSuffixPlan.RetiredThrough);
                                 PrepareRun();
-                                var suffixRecovery = Session(plan.AdmissionMode);
-                                var suffixReplay = plan.Begin(suffixRecovery);
+                                var suffixRecovery = Session(protectedSuffixPlan.AdmissionMode);
+                                var suffixReplay = protectedSuffixPlan.Begin(suffixRecovery);
                                 Assert.Equal(protectedPrefix.LastOrdinal, suffixReplay.Matched);
-                                MediumReplayProgress progress = MediumReplayProgress.Advanced;
-                                for (int step = 0; step < 256 && progress == MediumReplayProgress.Advanced; ++step)
-                                    progress = suffixReplay.Step();
-                                Assert.Equal(MediumReplayProgress.PrefixMatched, progress);
+                                MediumReplayProgress protectedSuffixProgress = MediumReplayProgress.Advanced;
+                                for (int step = 0; step < 256 && protectedSuffixProgress == MediumReplayProgress.Advanced; ++step)
+                                    protectedSuffixProgress = suffixReplay.Step();
+                                Assert.Equal(MediumReplayProgress.PrefixMatched, protectedSuffixProgress);
                                 Assert.Equal(protectedTarget.LastOrdinal, suffixReplay.Matched);
                                 using var continued = suffixRecovery.Resume(protectedBridge, protectedRoute);
                                 Assert.Equal(protectedTarget.LastOrdinal, continued.Acknowledged);

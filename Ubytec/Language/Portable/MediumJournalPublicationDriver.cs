@@ -345,7 +345,7 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
         MediumJournalRetirementLog retirement, JournalHeadCheckpoint intent,
         string scratchDirectory, IJournalDirectoryBarrier barrier,
         Action<JournalHeadCheckpoint, JournalHeadCheckpoint> persistMinimum,
-        Action<JournalLiveReferenceIndex> markAllOtherLive)
+        Action<JournalLiveReferenceIndex> markAllOtherLive, JournalRetirementFilterOptions? filterOptions = null)
     {
         ArgumentNullException.ThrowIfNull(source);
         ArgumentNullException.ThrowIfNull(retirement);
@@ -392,7 +392,7 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
             {
                 markAllOtherLive(live);
                 RequireUnchanged();
-            });
+            }, filterOptions);
         }
         finally { busy = false; }
     }

@@ -23,6 +23,7 @@ internal sealed class MediumJournalMaintenanceCoordinator
     private readonly Action<JournalLiveReferenceIndex>? externalRoots;
     private readonly string scratch;
     private readonly bool sweepEnabled;
+    private readonly JournalRetirementFilterOptions? filterOptions;
     private JournalHeadCheckpoint? swept;
 
     internal MediumJournalMaintenancePins Minima { get; private set; }
@@ -32,7 +33,7 @@ internal sealed class MediumJournalMaintenanceCoordinator
         MediumJournalMaintenancePins minima, IJournalDirectoryBarrier barrier,
         Func<MediumJournalMaintenancePins, JournalHeadCheckpoint> maintain,
         Action<MediumJournalMaintenancePins> persist, string scratch, bool sweepEnabled,
-        Action<JournalLiveReferenceIndex>? externalRoots)
+        Action<JournalLiveReferenceIndex>? externalRoots, JournalRetirementFilterOptions? filterOptions)
     {
         ArgumentNullException.ThrowIfNull(driver);
         ArgumentNullException.ThrowIfNull(source);
@@ -58,7 +59,7 @@ internal sealed class MediumJournalMaintenanceCoordinator
         this.driver = driver; this.source = source; this.vectors = vectors;
         this.retirement = retirement; Minima = minima; this.barrier = barrier;
         this.maintain = maintain; this.persist = persist;
-        this.scratch = scratch; this.sweepEnabled = sweepEnabled; this.externalRoots = externalRoots;
+        this.scratch = scratch; this.sweepEnabled = sweepEnabled; this.externalRoots = externalRoots; this.filterOptions = filterOptions;
     }
 
     internal static MediumJournalMaintenanceCoordinator Public(NativeMediumJournalSession session,
@@ -69,7 +70,8 @@ internal sealed class MediumJournalMaintenanceCoordinator
         Action<MediumJournalMaintenancePins> persist, string scratch,
         bool sweep = false, Action<JournalLiveReferenceIndex>? externalRoots = null,
         NativeMediumJournalSession.InvokeEntry? native = null,
-        JournalStorageAccess nativeAccess = JournalStorageAccess.Buffered, string? stagingDirectory = null)
+        JournalStorageAccess nativeAccess = JournalStorageAccess.Buffered, string? stagingDirectory = null,
+        JournalRetirementFilterOptions? filterOptions = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         session.RequirePublicationDriver(driver);
@@ -77,7 +79,7 @@ internal sealed class MediumJournalMaintenanceCoordinator
             pins => driver.MaintainIfDue(session, source, vectors, pins.Vector, catalog, retirement,
                 pins.Retirement, cadence, retention, memory, recordsPerChunk, byteBudget,
                 native, nativeAccess, stagingDirectory), persist, scratch,
-            sweep && retention.Mode != MediumJournalRetentionMode.Full, externalRoots);
+            sweep && retention.Mode != MediumJournalRetentionMode.Full, externalRoots, filterOptions);
     }
 
     internal static MediumJournalMaintenanceCoordinator Protected(NativeMediumJournalSession session,
@@ -87,7 +89,7 @@ internal sealed class MediumJournalMaintenanceCoordinator
         ConfidentialMediumReplayAuthority authority, NativeMediumJournalSession.InvokeEntry native,
         int publicCapacity, IConfidentialKemEncapsulator sender, Func<Guid, JournalHeadCheckpoint, bool> authorizeState,
         IJournalDirectoryBarrier barrier, Action<MediumJournalMaintenancePins> persist, string scratch,
-        bool sweep = false, Action<JournalLiveReferenceIndex>? externalRoots = null, int recordsPerSegment = 1)
+        bool sweep = false, Action<JournalLiveReferenceIndex>? externalRoots = null, int recordsPerSegment = 1, JournalRetirementFilterOptions? filterOptions = null)
     {
         ArgumentNullException.ThrowIfNull(session);
         session.RequirePublicationDriver(driver);
@@ -95,7 +97,7 @@ internal sealed class MediumJournalMaintenanceCoordinator
             pins => driver.MaintainIfDue(session, source, vectors, pins.Vector, catalog, retirement,
                 pins.Retirement, cadence, retention, memory, authority, native, publicCapacity, sender,
                 authorizeState, recordsPerSegment), persist, scratch,
-            sweep && retention.Mode != MediumJournalRetentionMode.Full, externalRoots);
+            sweep && retention.Mode != MediumJournalRetentionMode.Full, externalRoots, filterOptions);
     }
 
     private static bool Same(JournalHeadCheckpoint a, JournalHeadCheckpoint b) =>
@@ -167,7 +169,7 @@ internal sealed class MediumJournalMaintenanceCoordinator
                     // covered by registered roots and the external hook.
                     live.MarkSelfContainedHead(vectors, vector);
                     externalRoots!(live);
-                });
+                }, filterOptions);
             swept = intent; // only after the entire sweep succeeds
         }
         else if (changed)

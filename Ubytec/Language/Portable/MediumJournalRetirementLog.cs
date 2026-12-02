@@ -337,7 +337,7 @@ internal sealed class MediumJournalRetirementLog : IDisposable
     internal void SweepOffline(JournalHeadCheckpoint intent,
         FileJournalHeadStore sourceHeads, MediumCheckpointStore checkpoint,
         string scratchDirectory, IJournalDirectoryBarrier barrier,
-        Action<JournalLiveReferenceIndex> markAllOtherLive)
+        Action<JournalLiveReferenceIndex> markAllOtherLive, JournalRetirementFilterOptions? filterOptions = null)
     {
         ArgumentNullException.ThrowIfNull(sourceHeads);
         ArgumentNullException.ThrowIfNull(checkpoint);
@@ -371,8 +371,8 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         VisitHistory(intent, sourceHeads, (_, historical) => VerifyCandidates(sourceHeads, historical, staged), cursor);
 
         // Only candidate digests can affect the deletion decision. A
-        // conservative fixed-size filter avoids unrelated marker writes.
-        var filter = MediumJournalRetirementQueue.FilterStage(staged);
+        // candidate-sized, paged filter avoids unrelated marker writes.
+        using var filter = MediumJournalRetirementQueue.FilterStage(staged, scratchDirectory, filterOptions);
         using var live = new JournalLiveReferenceIndex(scratchDirectory, filter);
         sourceHeads.Custody?.MarkRegisteredRoots(live);
         markAllOtherLive(live);

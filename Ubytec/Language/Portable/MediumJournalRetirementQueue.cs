@@ -112,14 +112,21 @@ internal sealed class MediumJournalRetirementQueue
         }
     }
 
-    internal static JournalRetirementCandidateFilter FilterStage(Stream staged)
+    internal static JournalRetirementCandidateFilter FilterStage(Stream staged, string scratchDirectory,
+        JournalRetirementFilterOptions? options = null)
     {
-        var filter = new JournalRetirementCandidateFilter();
-        staged.Position = 0;
-        while (staged.Position < staged.Length)
-            filter.Add(ReadReference(staged));
-        filter.Seal();
-        return filter;
+        if (staged.Length % ReferenceBytes != 0)
+            throw new InvalidDataException("Invalid staged candidate extent.");
+        var filter = new JournalRetirementCandidateFilter(staged.Length / ReferenceBytes, scratchDirectory, options);
+        try
+        {
+            staged.Position = 0;
+            while (staged.Position < staged.Length)
+                filter.Add(ReadReference(staged));
+            filter.Seal();
+            return filter;
+        }
+        catch { filter.Dispose(); throw; }
     }
 
     // The stage contains only authenticated old pending entries and newly
