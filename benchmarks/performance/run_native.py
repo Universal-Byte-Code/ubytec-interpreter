@@ -89,7 +89,7 @@ HARNESS = """#define _POSIX_C_SOURCE 200809L
 #include <sys/resource.h>
 typedef uint64_t (*kernel)(uint64_t,uint64_t);
 #define DECL(p) extern uint64_t p##_Mix(uint64_t,uint64_t); extern uint64_t p##_Sum(uint64_t,uint64_t)
-DECL(ubc); DECL(ubc_opt); DECL(gcc); DECL(clang); DECL(rust);
+DECL(ubytec_host_ubc); DECL(ubytec_host_ubc_opt); DECL(gcc); DECL(clang); DECL(rust);
 static uint64_t now(void) {
     struct timespec t; if(clock_gettime(CLOCK_MONOTONIC,&t)) abort();
     return (uint64_t)t.tv_sec*1000000000+t.tv_nsec;
@@ -99,8 +99,8 @@ int main(int argc,char **argv) {
     uint64_t n=strtoull(argv[2],0,10), reps=strtoull(argv[3],0,10);
     int target=atoi(argv[4]), mode=strcmp(argv[1],"sum")==0;
     if(target<0 || target>=5 || n==0 || reps==0) return 2;
-    kernel mix[]={ubc_Mix,ubc_opt_Mix,gcc_Mix,clang_Mix,rust_Mix};
-    kernel sum[]={ubc_Sum,ubc_opt_Sum,gcc_Sum,clang_Sum,rust_Sum};
+    kernel mix[]={ubytec_host_ubc_Mix,ubytec_host_ubc_opt_Mix,gcc_Mix,clang_Mix,rust_Mix};
+    kernel sum[]={ubytec_host_ubc_Sum,ubytec_host_ubc_opt_Sum,gcc_Sum,clang_Sum,rust_Sum};
     unsigned char *data=malloc(mode?n:1); if(!data) return 3;
     uint64_t expected_sum=0;
     if(mode) for(uint64_t i=0;i<n;++i) {data[i]=(unsigned char)(i*17+13); expected_sum+=data[i];}
@@ -158,7 +158,7 @@ def main():
         for name,flags in [("ubc",[]),("ubc_opt",["--stack-transfers","--frame-registers","--loop-reductions","--block-reductions"])]:
             asm=out/(name+".nasm")
             build(name+"_compile",["dotnet",compiler,out/"kernels.ubc","--legacy-source-x64","--library",
-                  *flags,"--host-export",f"Mix={name}_Mix","--host-export",f"Sum={name}_Sum","-o",asm],asm)
+                  *flags,"--host-export",f"Mix=ubytec_host_{name}_Mix","--host-export",f"Sum=ubytec_host_{name}_Sum","-o",asm],asm)
             obj=out/(name+".o")
             build(name+"_assemble",["nasm","-f","elf64",asm,"-o",obj],obj)
         for cc in ["gcc","clang"]:
