@@ -2800,4 +2800,186 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         call TemporalTypedFlowCopy(@image, @destination, @cells)
         return 1
     }
+
+    // Index physical row ordinals by their full-width unsigned token.
+    // No storage proportional to the issued identity frontier.
+    func TemporalTypedCheckpointIndexKey(t_uint64 table,t_uint64 width,t_uint64 index,t_uint64 slot) -> t_uint64
+        => TemporalCellGet(@table, 4 + TemporalCellGet(@index, @slot) * @width)
+
+    func TemporalTypedCheckpointIndexSift(t_uint64 table,t_uint64 width,t_uint64 index,t_uint64 root,t_uint64 count) -> t_void
+    {
+        while @root < @count / 2
+            t_uint64 child = @root * 2 + 1
+            if @child + 1 < @count && TemporalTypedCheckpointIndexKey(@table, @width, @index, @child + 1) > TemporalTypedCheckpointIndexKey(@table, @width, @index, @child)
+                ++child
+            end
+            if TemporalTypedCheckpointIndexKey(@table, @width, @index, @root) >= TemporalTypedCheckpointIndexKey(@table, @width, @index, @child)
+                break
+            end
+            t_uint64 value = TemporalCellGet(@index, @root)
+            call TemporalCellSet(@index, @root, TemporalCellGet(@index, @child))
+            call TemporalCellSet(@index, @child, @value)
+            root = @child
+        end
+        return
+    }
+
+    func TemporalTypedCheckpointIndexBuild(t_uint64 table,t_uint64 width,t_uint64 index,t_uint64 count) -> t_uint64
+    {
+        t_uint64 i 0
+        while @i < @count
+            call TemporalCellSet(@index, @i, @i)
+            ++i
+        end
+        i = @count / 2
+        while @i != 0
+            --i
+            call TemporalTypedCheckpointIndexSift(@table, @width, @index, @i, @count)
+        end
+        i = @count
+        while @i > 1
+            --i
+            t_uint64 value = TemporalCellGet(@index, @i)
+            call TemporalCellSet(@index, @i, TemporalCellGet(@index, 0))
+            call TemporalCellSet(@index, 0, @value)
+            call TemporalTypedCheckpointIndexSift(@table, @width, @index, 0, @i)
+        end
+        i = 1
+        while @i < @count
+            t_uint64 key = TemporalTypedCheckpointIndexKey(@table, @width, @index, @i)
+            if @key != 0 && @key == TemporalTypedCheckpointIndexKey(@table, @width, @index, @i - 1)
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
+
+    func TemporalTypedCheckpointIndexFind(t_uint64 table,t_uint64 width,t_uint64 index,t_uint64 count,t_uint64 key) -> t_uint64
+    {
+        if @key == 0
+            return 0
+        end
+        t_uint64 low 0
+        t_uint64 high = @count
+        while @low < @high
+            t_uint64 mid = @low + (@high - @low) / 2
+            t_uint64 candidate = TemporalTypedCheckpointIndexKey(@table, @width, @index, @mid)
+            if @candidate == @key
+                return TemporalCellAddress(@table, 4 + TemporalCellGet(@index, @mid) * @width)
+            end
+            if @candidate < @key
+                low = @mid + 1
+            else
+                high = @mid
+            end
+        end
+        return 0
+    }
+
+    func TemporalTypedMediumCheckpointLoanWorkCells(t_uint64 run,t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
+            return 0
+        end
+        t_uint64 arenaStride = TemporalCellGet(@run, 6)
+        t_uint64 loanStride = TemporalCellGet(@run, 8)
+        if @arenaStride < 10 || @arenaStride > 393220 || (@arenaStride - 4) % 6 != 0 || @loanStride < 11 || @loanStride > 458756 || (@loanStride - 4) % 7 != 0
+            return 0
+        end
+        return (@arenaStride - 4) / 6 + (@loanStride - 4) / 7
+    }
+
+    // Structural lineage proof only. Exact admitted CALL argument/effect
+    // reconstruction and designation provenance must precede promotion.
+    // Parent token strictly decreases; validating every immediate edge
+    // establishes termination at an owner without walking every lineage.
+    func TemporalTypedMediumCheckpointStageLoans(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 context,t_uint64 image,t_uint64 cells,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedMediumCheckpointLoanWorkCells(@run, @control, @extent)
+        if @needed == 0 || @workExtent != @needed
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        t_uint64 stride = TemporalCellGet(@run, 8)
+        t_uint64 capacity = (@stride - 4) / 7
+        if @context == 0 || @context > @contexts || @cells != @stride || !TemporalTypedMediumCheckpointOutput(@control, @image, @cells) || !TemporalTypedMediumCheckpointOutput(@control, @work, @workExtent) || !TemporalTypedJournalDisjoint(@image, @cells, @work, @workExtent) || !TemporalTypedJournalDisjoint(@image, @cells, @run, 11) || !TemporalTypedJournalDisjoint(@work, @workExtent, @run, 11) || !TemporalTypedJournalDisjoint(@image, @cells, @receipt, 18) || !TemporalTypedJournalDisjoint(@work, @workExtent, @receipt, 18)
+            return 0
+        end
+        t_uint64 k 0
+        while @k < 4
+            t_uint64 storage = TemporalCellGet(@run, 3 + @k * 2)
+            t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
+            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, @storage, @storageStride * @contexts) || !TemporalTypedJournalDisjoint(@work, @workExtent, @storage, @storageStride * @contexts)
+                return 0
+            end
+            ++k
+        end
+        t_uint64 frames = TemporalCellAddress(TemporalCellGet(@run, 3), (@context - 1) * TemporalCellGet(@run, 4))
+        t_uint64 arena = TemporalCellAddress(TemporalCellGet(@run, 5), (@context - 1) * TemporalCellGet(@run, 6))
+        t_uint64 destination = TemporalCellAddress(TemporalCellGet(@run, 7), (@context - 1) * @stride)
+        t_uint64 pool = TemporalCellGet(@receipt, 15)
+        t_uint64 arenaCapacity = TemporalCellGet(@arena, 2)
+        t_uint64 depth = TemporalCellGet(@frames, 3)
+        if @pool == 0 || TemporalCellGet(@pool, 0) != 1 || !TemporalTypedLoanContext(@image, @context) || TemporalCellGet(@image, 2) != @capacity || !TemporalTypedIndividualContext(@arena, @context) || TemporalTypedIndividualCells(@arenaCapacity) != TemporalCellGet(@run, 6) || TemporalCellGet(@frames, 0) != 1 || TemporalCellGet(@frames, 1) != @context || TemporalTypedActivationCells(TemporalCellGet(@frames, 2)) != TemporalCellGet(@run, 4) || @depth > TemporalCellGet(@frames, 2) || @workExtent != @arenaCapacity + @capacity
+            return 0
+        end
+        t_uint64 loanIndex = TemporalCellAddress(@work, @arenaCapacity)
+        if !TemporalTypedCheckpointIndexBuild(@arena, 6, @work, @arenaCapacity) || !TemporalTypedCheckpointIndexBuild(@image, 7, @loanIndex, @capacity)
+            return 0
+        end
+        t_uint64 issued = TemporalCellGet(@image, 3)
+        t_uint64 i 0
+        while @i < @capacity
+            t_uint64 row = TemporalTypedLoanRow(@image, @i)
+            t_uint64 token = TemporalCellGet(@row, 0)
+            if @token == 0
+                t_uint64 j = 1
+                while @j < 7
+                    if TemporalCellGet(@row, @j) != 0
+                        return 0
+                    end
+                    ++j
+                end
+            else
+                t_uint64 borrower = TemporalCellGet(@row, 1)
+                t_uint64 caller = TemporalCellGet(@row, 2)
+                t_uint64 identity = TemporalCellGet(@row, 3)
+                t_uint64 key = TemporalCellGet(@row, 4)
+                t_uint64 mask = TemporalCellGet(@row, 5)
+                t_uint64 parent = TemporalCellGet(@row, 6)
+                if @token > @issued || @caller == 0 || @borrower <= @caller || @parent >= @token || !TemporalTypedLoanKey(@pool, @key, @mask)
+                    return 0
+                end
+                t_uint64 level = 1
+                while @level < @depth
+                    if TemporalCellGet(TemporalTypedActivationRow(@frames, @level - 1), 0) == @caller && TemporalCellGet(TemporalTypedActivationRow(@frames, @level), 0) == @borrower
+                        break
+                    end
+                    ++level
+                end
+                if @level >= @depth
+                    return 0
+                end
+                t_uint64 individual = TemporalTypedCheckpointIndexFind(@arena, 6, @work, @arenaCapacity, @identity)
+                if @individual == 0 || TemporalCellGet(@individual, 4) != @key
+                    return 0
+                end
+                if @parent == 0
+                    if TemporalCellGet(@individual, 1) != @caller
+                        return 0
+                    end
+                else
+                    t_uint64 ancestor = TemporalTypedCheckpointIndexFind(@image, 7, @loanIndex, @capacity, @parent)
+                    if @ancestor == 0 || TemporalCellGet(@ancestor, 1) != @caller || TemporalCellGet(@ancestor, 3) != @identity || TemporalCellGet(@ancestor, 4) != @key || !TemporalAuthoritySubset(@mask, TemporalCellGet(@ancestor, 5))
+                        return 0
+                    end
+                end
+            end
+            ++i
+        end
+        call TemporalTypedFlowCopy(@image, @destination, @cells)
+        return 1
+    }
 }

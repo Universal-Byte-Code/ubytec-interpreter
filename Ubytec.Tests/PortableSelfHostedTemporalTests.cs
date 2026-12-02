@@ -4525,7 +4525,7 @@ public sealed class PortableSelfHostedTemporalTests
             long Capture(long ordinal) => Invoke("TemporalTypedMediumCheckpointLoans", Address(control),
                 "20", ordinal.ToString(), "1", Address(capture), "18");
             nint savedFrontier = Alloc(11), savedContexts = Alloc(11), savedFrames = Alloc(13),
-                savedOperands = Alloc(1028), savedIndividuals = Alloc(28);
+                savedOperands = Alloc(1028), savedIndividuals = Alloc(28), savedLoans = Alloc(18);
             Assert.Equal(5L, Paged());
             Assert.Equal(0L, Capture(1));
             Assert.Equal(1L, Invoke("TemporalTypedMediumPagedAcknowledge", Address(control), "20", "1"));
@@ -4554,7 +4554,7 @@ public sealed class PortableSelfHostedTemporalTests
                     {
                         ("Frontier", savedFrontier, 11, false), ("Contexts", savedContexts, 11, false),
                         ("Activations", savedFrames, 13, false), ("Operands", savedOperands, 1028, true),
-                        ("Individuals", savedIndividuals, 28, true)
+                        ("Individuals", savedIndividuals, 28, true), ("Loans", savedLoans, 18, true)
                     })
                     {
                         string[] args = item.Local
@@ -4622,6 +4622,33 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(0L, StageIndividuals());
             Marshal.Copy(arena, actualIndividuals, 0, 28);
             Assert.Equal(expectedIndividuals, actualIndividuals);
+            long loanWorkCells = Invoke("TemporalTypedMediumCheckpointLoanWorkCells", Address(run), Address(control), "20");
+            Assert.Equal(6L, loanWorkCells);
+            nint loanWork = Alloc((int)loanWorkCells);
+            long StageLoans() => Invoke("TemporalTypedMediumCheckpointStageLoans", Address(run), Address(control),
+                "20", "1", Address(savedLoans), "18", Address(loanWork), loanWorkCells.ToString());
+            Assert.Equal(1L, StageLoans());
+            long[] expectedLoans = new long[18], actualLoans = new long[18];
+            Marshal.Copy(savedLoans, expectedLoans, 0, 18);
+            Marshal.Copy(ledger, actualLoans, 0, 18);
+            Assert.Equal(expectedLoans, actualLoans);
+            foreach (var mutation in new (int Cell, long Value)[]
+            {
+                (10, 1), // self parent
+                (7, 99), // missing individual
+                (6, 2),  // invalid caller
+                (9, 4),  // invalid mask
+                (11 + 6, 1) // dirty vacancy
+            })
+            {
+                Marshal.WriteInt64(savedLoans, mutation.Cell * 8, mutation.Value);
+                Assert.Equal(0L, StageLoans());
+                Marshal.Copy(expectedLoans, 0, savedLoans, 18);
+            }
+            Marshal.Copy(expectedLoans, 4, savedLoans + 11 * 8, 7); // duplicate token
+            Assert.Equal(0L, StageLoans());
+            Marshal.Copy(ledger, actualLoans, 0, 18);
+            Assert.Equal(expectedLoans, actualLoans);
             Assert.Equal(0L, Marshal.ReadInt64(run));
             Assert.Equal(3L, Marshal.ReadInt64(control));
         }
