@@ -1,127 +1,108 @@
-using System.Buffers;
 using System.Security.Cryptography;
-using System.Text.Json;
 
 namespace Ubytec.Language.Portable;
 
-/// <summary>Hash the existing version-local JSON commitment incrementally.
-/// Keep property order, nulls, escaping and array order identical to the
-/// original serializer. Flush each element; no complete replay JSON buffer
-/// is constructed. This is not a new wire encoding or an authority grant.</summary>
+/// <summary>Version-local binary replay commitment. Domain tags distinguish
+/// single and batch receipts, typed and caller-supplied textual traces.
+/// Ordered, length-delimited fields are streamed into SHA-256 through one
+/// bounded scratch buffer; no complete snapshot or event JSON is produced.
+/// Receipt digests are in-process evidence, not a persistent wire ABI.</summary>
 internal static class ConfidentialReplayHash
 {
     internal static byte[] Single(PortableTemporalSnapshot? snapshot, ConfidentialInvocationResult result)
     {
-        using var sink = new HashBuffer();
-        using var writer = new Utf8JsonWriter(sink);
-        writer.WriteStartObject();
-        writer.WritePropertyName("Snapshot");
-        Snapshot(writer, snapshot);
-        writer.WritePropertyName("Result");
-        JsonSerializer.Serialize(writer, result);
-        writer.WriteEndObject();
-        writer.Flush();
+        using var sink = new Commitment();
+        sink.Writer.U32(0x31535255); // URS1
+        Snapshot(sink.Writer, snapshot);
+        Result(sink.Writer, result);
         return sink.Finish();
     }
 
     internal static byte[] Batch(PortableTemporalSnapshot? snapshot, IReadOnlyList<ConfidentialInvocationResult> results)
     {
-        using var sink = new HashBuffer();
-        using var writer = new Utf8JsonWriter(sink);
-        writer.WriteStartObject();
-        writer.WriteString("Domain", "UBYTEC-CONFIDENTIAL-BATCH-OUTCOME-V0");
-        writer.WritePropertyName("Snapshot");
-        Snapshot(writer, snapshot);
-        Sequence(writer, "Results", results);
-        writer.WriteEndObject();
-        writer.Flush();
+        using var sink = new Commitment();
+        sink.Writer.U32(0x31425255); // URB1
+        Snapshot(sink.Writer, snapshot);
+        sink.Writer.I32(results.Count);
+        foreach (var result in results) Result(sink.Writer, result);
         return sink.Finish();
     }
 
-    private static void Snapshot(Utf8JsonWriter writer, PortableTemporalSnapshot? snapshot)
+    private static void Result(PortableEventBinaryCodec.Writer w, ConfidentialInvocationResult result)
     {
-        if (snapshot is null)
-        {
-            writer.WriteNullValue();
-            return;
-        }
-        writer.WriteStartObject();
-        writer.WriteNumber(nameof(snapshot.Round), snapshot.Round);
-        Sequence(writer, nameof(snapshot.Trace), snapshot.Trace);
-        Sequence(writer, nameof(snapshot.Contexts), snapshot.Contexts);
-        Sequence(writer, nameof(snapshot.Journal), snapshot.Journal);
-        Sequence(writer, nameof(snapshot.Observations), snapshot.Observations);
-        Sequence(writer, nameof(snapshot.Pending), snapshot.Pending);
-        writer.WriteString(nameof(snapshot.ClockPolicy), snapshot.ClockPolicy);
-        Sequence(writer, nameof(snapshot.Resources), snapshot.Resources);
-        writer.WriteEndObject();
-        writer.Flush();
+        w.U64((ulong)result.Status);
+        w.Bool(result.Value.HasValue);
+        if (result.Value.HasValue) w.U64(result.Value.Value);
     }
 
-    private static void Sequence<T>(Utf8JsonWriter writer, string name, IReadOnlyList<T> sequence)
+    private static void Snapshot(PortableEventBinaryCodec.Writer w, PortableTemporalSnapshot? snapshot)
     {
-        writer.WritePropertyName(name);
-        writer.WriteStartArray();
-        foreach (var element in sequence)
+        w.Bool(snapshot is not null);
+        if (snapshot is null) return;
+        w.U64(snapshot.Round);
+        // Only a captured typed trace can take the binary path. External
+        // text has a separate domain and cannot impersonate a typed trace.
+        var typed = snapshot.Trace as PortableSnapshotTrace;
+        w.Bool(typed is not null);
+        w.I32(snapshot.Trace.Count);
+        if (typed is not null)
         {
-            JsonSerializer.Serialize(writer, element);
-            writer.Flush();
+            for (int i = 0; i < typed.Count; ++i)
+                PortableEventBinaryCodec.WriteReplayEvent(w, typed.ReadEvent(i));
         }
-        writer.WriteEndArray();
-        writer.Flush();
+        else
+            foreach (var row in snapshot.Trace) w.String(row);
+        Strings(w, snapshot.Contexts);
+        Journal(w, snapshot.Journal);
+        w.I32(snapshot.Observations.Count);
+        foreach (var row in snapshot.Observations)
+        {
+            w.U64(row.Round);
+            w.U64(row.ContextOrdinal);
+            w.U64(row.Nanoseconds);
+            w.U64(row.RequestOrdinal);
+        }
+        Journal(w, snapshot.Pending);
+        w.String(snapshot.ClockPolicy);
+        Strings(w, snapshot.Resources);
+        w.String(snapshot.NominalPolicyDigest);
     }
 
-    // The writer requests storage for its current token/record. Hash and
-    // erase committed bytes at Advance; clear abandoned storage on resize
-    // or disposal. Capacity tracks the largest requested chunk, not total
-    // history length. Serializer-internal temporaries are outside this owner.
-    private sealed class HashBuffer : IBufferWriter<byte>, IDisposable
+    private static void Strings(PortableEventBinaryCodec.Writer w, IReadOnlyList<string> values)
+    {
+        w.I32(values.Count);
+        foreach (var value in values) w.String(value);
+    }
+
+    private static void Journal(PortableEventBinaryCodec.Writer w, IReadOnlyList<PortableJournalEntry> values)
+    {
+        w.I32(values.Count);
+        foreach (var row in values)
+        {
+            w.U64(row.Ordinal);
+            w.U64(row.Round);
+            w.U64((ulong)row.Kind);
+            w.U64(row.Value);
+        }
+    }
+
+    private sealed class Commitment : IDisposable
     {
         private readonly IncrementalHash hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        private byte[] buffer = new byte[4096];
-        private bool finished, disposed;
+        private readonly byte[] scratch = new byte[4096];
+        internal PortableEventBinaryCodec.Writer Writer { get; }
 
-        private void RequireActive()
-        {
-            ObjectDisposedException.ThrowIf(disposed, this);
-            if (finished) throw new InvalidOperationException("Replay hash already finalized.");
-        }
-
-        public void Advance(int count)
-        {
-            RequireActive();
-            if ((uint)count > (uint)buffer.Length) throw new ArgumentOutOfRangeException(nameof(count));
-            try { hash.AppendData(buffer.AsSpan(0, count)); }
-            finally { CryptographicOperations.ZeroMemory(buffer.AsSpan(0, count)); }
-        }
-
-        public Memory<byte> GetMemory(int sizeHint = 0)
-        {
-            RequireActive();
-            if (sizeHint < 0) throw new ArgumentOutOfRangeException(nameof(sizeHint));
-            if (sizeHint > buffer.Length)
-            {
-                var next = new byte[sizeHint];
-                CryptographicOperations.ZeroMemory(buffer);
-                buffer = next;
-            }
-            return buffer;
-        }
-
-        public Span<byte> GetSpan(int sizeHint = 0) => GetMemory(sizeHint).Span;
+        internal Commitment() => Writer = new(scratch, hash);
 
         internal byte[] Finish()
         {
-            RequireActive();
-            finished = true;
+            Writer.Flush();
             return hash.GetHashAndReset();
         }
 
         public void Dispose()
         {
-            if (disposed) return;
-            disposed = true;
-            CryptographicOperations.ZeroMemory(buffer);
+            CryptographicOperations.ZeroMemory(scratch);
             hash.Dispose();
         }
     }

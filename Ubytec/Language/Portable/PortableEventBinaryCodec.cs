@@ -14,11 +14,22 @@ internal static class PortableEventBinaryCodec
 {
     private const uint Version = 1;
 
-    private sealed class Writer(byte[]? buffer)
+    internal sealed class Writer(byte[]? buffer, IncrementalHash? hash = null)
     {
         internal int Position { get; private set; }
+
+        internal void Flush()
+        {
+            if (hash is null) throw new InvalidOperationException("Not a streaming writer.");
+            var written = buffer!.AsSpan(0, Position);
+            try { hash.AppendData(written); }
+            finally { CryptographicOperations.ZeroMemory(written); Position = 0; }
+        }
+
         private Span<byte> Take(int count)
         {
+            if (hash is not null && count > buffer!.Length - Position)
+                Flush();
             int start = Position;
             Position = checked(Position + count);
             return buffer is null ? Span<byte>.Empty : buffer.AsSpan(start, count);
@@ -32,6 +43,18 @@ internal static class PortableEventBinaryCodec
         {
             if (value is null) { I32(-1); return; }
             I32(value.Length);
+            if (hash is not null)
+            {
+                for (int offset = 0; offset < value.Length;)
+                {
+                    int count = Math.Min(value.Length - offset, buffer!.Length / 2);
+                    var chunk = Take(count * 2);
+                    for (int i = 0; i < count; ++i)
+                        BinaryPrimitives.WriteUInt16LittleEndian(chunk[(i * 2)..], value[offset + i]);
+                    offset += count;
+                }
+                return;
+            }
             var s = Take(checked(value.Length * 2));
             if (buffer is not null)
                 for (int i = 0; i < value.Length; ++i)
@@ -134,6 +157,66 @@ internal static class PortableEventBinaryCodec
         WriteEdges(w, order.Dependencies);
         if (w.Position != bytes.Length) throw new InvalidDataException("Event order extent changed.");
         return bytes;
+    }
+
+    // Exact replay projection, not the encrypted full event envelope.
+    // Normalize only the identity coordinates omitted by historical replay.
+    // No session GUIDs, diagnostic-only fault/scope fields or redundant IDs.
+    internal static void WriteReplayEvent(Writer w, PortablePublishedEvent e)
+    {
+        w.U64(e.CommitSequence);
+        w.U64(e.LogicalTime);
+        WriteReplayId(w, e.Id);
+        w.U64((ulong)e.Visibility);
+        w.Bool(e.Lifecycle is not null);
+        if (e.Lifecycle is { } lifecycle) w.U64((ulong)lifecycle.Kind);
+        WriteOptionalU64(w, e.Lifecycle?.Activation.Ordinal ?? e.Instruction?.Activation.Ordinal);
+        WriteOptionalU64(w, e.Lifecycle?.Instance.Ordinal ?? e.Instruction?.Instance.Ordinal);
+        uint? function = e.Lifecycle?.FunctionIndex ?? e.Instruction?.Occurrence.FunctionIndex;
+        w.Bool(function.HasValue);
+        if (function.HasValue) w.U32(function.Value);
+        w.Bool(e.Instruction is not null);
+        if (e.Instruction is { } instruction) WritePortableInstructionOccurrence(w, instruction.Occurrence);
+        w.Bool(e.Scalar is not null);
+        if (e.Scalar is { } scalar) WritePortableScalarEventData(w, scalar);
+        w.Bool(e.Dependency.HasValue);
+        if (e.Dependency is { } dependency) WriteReplayId(w, dependency);
+        w.Bool(e.Effect is not null);
+        if (e.Effect is not { } effect) return;
+        w.U64((ulong)effect.Kind);
+        w.U64(effect.Round);
+        w.U64(effect.Value);
+        w.U64(effect.Auxiliary);
+        w.Bool(effect.Shared is not null);
+        if (effect.Shared is { } shared) WritePortableSharedEffectData(w, shared);
+        w.Bool(effect.Message is not null);
+        if (effect.Message is { } message) WritePortableMessageEffectData(w, message);
+        w.Bool(effect.Typed is not null);
+        if (effect.Typed is { } typed) WritePortableTypedEventData(w, typed);
+        w.Bool(effect.DesignationMessage is not null);
+        if (effect.DesignationMessage is { } designation) WritePortableDesignationMessageEffectData(w, designation);
+        w.Bool(effect.ReferentType.HasValue);
+        if (effect.ReferentType is { } referent) w.U64((ulong)referent);
+        w.Bool(effect.Aggregate is not null);
+        if (effect.Aggregate is { } aggregate) WritePortableAggregateEffectData(w, aggregate);
+        w.Bool(effect.AggregateMessage is not null);
+        if (effect.AggregateMessage is { } aggregateMessage) WritePortableAggregateMessageEffectData(w, aggregateMessage);
+        w.Bool(effect.AggregateValueMessage is not null);
+        if (effect.AggregateValueMessage is { } aggregateValue) WritePortableAggregateValueMessageEffectData(w, aggregateValue);
+        w.I32(effect.Dependencies.Count);
+        foreach (var edge in effect.Dependencies) WriteReplayId(w, edge);
+    }
+
+    private static void WriteOptionalU64(Writer w, ulong? value)
+    {
+        w.Bool(value.HasValue);
+        if (value.HasValue) w.U64(value.Value);
+    }
+
+    private static void WriteReplayId(Writer w, PortableRuntimeEventId value)
+    {
+        w.U64(value.Context.Ordinal);
+        w.U64(value.Sequence);
     }
 
     private static void WritePortableRuntimeContextId(Writer w, PortableRuntimeContextId v)

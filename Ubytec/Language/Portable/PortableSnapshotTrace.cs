@@ -136,7 +136,7 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
 
     private PortablePublishedEvent Open(Entry entry) => entry.Public ?? entry.Secret!.Open(cipher!, entry.Order!);
 
-    private PortablePublishedEvent ReadEvent(int index)
+    internal PortablePublishedEvent ReadEvent(int index)
     {
         lock (gate)
         {

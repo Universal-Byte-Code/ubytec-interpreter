@@ -77,40 +77,48 @@ public sealed class PortableTemporalScalarReferenceTests
     }
 
     [Fact]
-    public void StreamingReplayDigestMatchesPreviousCanonicalBytesAcrossProtectionModes()
+    public void BinaryReplayDigestIsDeterministicAndDomainSeparatedAcrossProtectionModes()
     {
         using var outcome = PortableTemporalScalarReference.RunCore(Image("push 42\nreturn"),
             [0, 0], 1, 1000, 1000, true, 32, 8, PortableExecutionProfile.DirectOnly, null,
             isSecretFunction: _ => true);
+        using var again = PortableTemporalScalarReference.RunCore(Image("push 42\nreturn"),
+            [0, 0], 1, 1000, 1000, false, 32, 8, PortableExecutionProfile.DirectOnly, null,
+            isSecretFunction: _ => true);
         var result = new ConfidentialInvocationResult(ConfidentialInvocationStatus.Completed, 42);
         ConfidentialInvocationResult[] batch = [result, new(ConfidentialInvocationStatus.Trapped, null)];
+        var snapshot = outcome.SemanticState;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(snapshot.Trace, again.SemanticState.Trace));
+        Assert.Equal(ConfidentialReplayReceipt.Digest(snapshot, result),
+            ConfidentialReplayReceipt.Digest(again.SemanticState, result));
+        Assert.Equal(ConfidentialBatchReplayReceipt.Digest(snapshot, batch),
+            ConfidentialBatchReplayReceipt.Digest(again.SemanticState, batch));
+
         using var history = new PortableProtectedSequence<string>();
+        using var other = new PortableProtectedSequence<string>();
         for (int i = 0; i < 257; i++)
-            history.Add(i + ": \"quoted\" ñ\n" + new string('x', i == 128 ? 65536 : 17), i % 2 == 0);
-        history.Seal();
-        var expanded = outcome.SemanticState with { Trace = history };
-        foreach (var snapshot in new PortableTemporalSnapshot?[] { null, outcome.SemanticState, expanded })
         {
-            byte[] single = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new { Snapshot = snapshot, Result = result });
-            byte[] multiple = System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(new
-            {
-                Domain = "UBYTEC-CONFIDENTIAL-BATCH-OUTCOME-V0",
-                Snapshot = snapshot,
-                Results = batch
-            });
-            try
-            {
-                Assert.Equal(System.Security.Cryptography.SHA256.HashData(single), ConfidentialReplayReceipt.Digest(snapshot, result));
-                Assert.Equal(System.Security.Cryptography.SHA256.HashData(multiple), ConfidentialBatchReplayReceipt.Digest(snapshot, batch));
-            }
-            finally
-            {
-                System.Security.Cryptography.CryptographicOperations.ZeroMemory(single);
-                System.Security.Cryptography.CryptographicOperations.ZeroMemory(multiple);
-            }
+            string row = i + ": ñ\n" + new string('x', i == 128 ? 65536 : 17);
+            history.Add(row, i % 2 == 0);
+            other.Add(row, i % 2 != 0);
         }
-        Assert.NotEqual(ConfidentialReplayReceipt.Digest(outcome.SemanticState, result),
-            ConfidentialReplayReceipt.Digest(expanded, result));
+        history.Seal();
+        other.Seal();
+        var expanded = snapshot with { Trace = history };
+        Assert.Equal(ConfidentialReplayReceipt.Digest(expanded, result),
+            ConfidentialReplayReceipt.Digest(snapshot with { Trace = other }, result));
+        byte[] digest = ConfidentialReplayReceipt.Digest(snapshot, result);
+        Assert.Equal(32, digest.Length);
+        Assert.NotEqual(digest, ConfidentialReplayReceipt.Digest(null, result));
+        Assert.NotEqual(digest, ConfidentialReplayReceipt.Digest(snapshot, result with { Value = 43 }));
+        Assert.NotEqual(digest, ConfidentialReplayReceipt.Digest(snapshot, result with { Value = null }));
+        Assert.NotEqual(digest, ConfidentialReplayReceipt.Digest(snapshot with { Round = snapshot.Round + 1 }, result));
+        Assert.NotEqual(digest, ConfidentialReplayReceipt.Digest(snapshot with { NominalPolicyDigest = "other" }, result));
+        Assert.NotEqual(digest, ConfidentialReplayReceipt.Digest(snapshot with { Trace = snapshot.Trace.ToArray() }, result));
+        Assert.NotEqual(digest, ConfidentialReplayReceipt.Digest(expanded, result));
+        Assert.NotEqual(digest, ConfidentialBatchReplayReceipt.Digest(snapshot, [result]));
+        Assert.NotEqual(ConfidentialBatchReplayReceipt.Digest(snapshot, batch),
+            ConfidentialBatchReplayReceipt.Digest(snapshot, batch.Reverse().ToArray()));
     }
 
     [Fact]
