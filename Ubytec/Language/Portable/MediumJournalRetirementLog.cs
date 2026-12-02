@@ -172,15 +172,7 @@ internal sealed class MediumJournalRetirementLog : IDisposable
             {
                 if (range.First <= prior)
                     throw new InvalidDataException("Retirement floor splits a segment.");
-                Span<byte> identity = stackalloc byte[92];
-                BinaryPrimitives.WriteUInt64LittleEndian(identity, range.First);
-                BinaryPrimitives.WriteUInt64LittleEndian(identity[8..], range.Last);
-                Convert.FromHexString(range.Block.Digest).CopyTo(identity[16..48]);
-                BinaryPrimitives.WriteInt32LittleEndian(identity[48..], (int)payload.Kind);
-                BinaryPrimitives.WriteInt32LittleEndian(identity[52..], payload.Length);
-                BinaryPrimitives.WriteInt32LittleEndian(identity[56..], range.Block.Length);
-                Convert.FromHexString(payload.Digest).CopyTo(identity[60..]);
-                hash.AppendData(identity);
+                AppendCandidate(hash, range, payload);
                 candidates = checked(candidates + 1);
             }, previousThrough: prior);
         if (through <= prior) return expected;
@@ -207,6 +199,120 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         Convert.FromHexString(record.CandidateDigest).CopyTo(image, 248);
         return heads.Append(expected, checked(expected.LastOrdinal + 1), 1,
             JournalStorageBlock.FromPublic(image));
+    }
+
+    private static void AppendCandidate(IncrementalHash hash, JournalRangeReference range,
+        JournalStorageReference payload)
+    {
+        Span<byte> identity = stackalloc byte[92];
+        BinaryPrimitives.WriteUInt64LittleEndian(identity, range.First);
+        BinaryPrimitives.WriteUInt64LittleEndian(identity[8..], range.Last);
+        Convert.FromHexString(range.Block.Digest).CopyTo(identity[16..48]);
+        BinaryPrimitives.WriteInt32LittleEndian(identity[48..], (int)payload.Kind);
+        BinaryPrimitives.WriteInt32LittleEndian(identity[52..], payload.Length);
+        BinaryPrimitives.WriteInt32LittleEndian(identity[56..], range.Block.Length);
+        Convert.FromHexString(payload.Digest).CopyTo(identity[60..]);
+        hash.AppendData(identity);
+    }
+
+    // Public segment bytes have an integral number of UInt64 cells.
+    // JSC0 is exactly 164 bytes (not cell-aligned), and is retained as
+    // metadata. Reconstruction never reads a candidate's payload.
+    private void VisitRecordedCandidates(FileJournalHeadStore sourceHeads,
+        MediumJournalRetirementRecord record,
+        Action<JournalRangeReference, JournalStorageReference> visit)
+    {
+        ulong through = record.PreviousThrough;
+        sourceHeads.VisitCompleteRanges(record.Source, record.PreviousThrough, record.Through, range =>
+        {
+            if (range.First != checked(through + 1) || range.Block.Kind != JournalStorageKind.Public)
+                throw new InvalidDataException("Invalid recorded retirement range.");
+            if (range.Block.Length == 164)
+            {
+                var descriptor = ConfidentialJournalRange.Decode(sourceHeads.ReadBlock(range.Block),
+                    source, PublicMediumJournalBridge.Width, range.First, range.Last - range.First + 1);
+                visit(range, descriptor.Projection);
+                visit(range, descriptor.Ciphertext);
+            }
+            else
+            {
+                if (range.Block.Length % sizeof(ulong) != 0)
+                    throw new InvalidDataException("Invalid recorded public payload extent.");
+                visit(range, range.Block);
+            }
+            through = range.Last;
+        });
+        if (through != record.Through)
+            throw new InvalidDataException("Retirement candidate coverage differs.");
+    }
+
+    // Trusted offline primitive only. The caller must stop ALL owners of
+    // this provider and independently inventory all live pins and auxiliary
+    // objects, including checkpoint/evidence/sidecar stores and older head
+    // roots. An incomplete root inventory cannot be detected by the log.
+    // No automatic runtime sweep: suffix replay must first support recovery
+    // from a pruned prefix when later events have been committed.
+    internal void SweepOffline(JournalHeadCheckpoint intent,
+        FileJournalHeadStore sourceHeads, MediumCheckpointStore checkpoint,
+        string scratchDirectory, IJournalDirectoryBarrier barrier,
+        Action<JournalLiveReferenceIndex> markAllOtherLive)
+    {
+        ArgumentNullException.ThrowIfNull(sourceHeads);
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        ArgumentNullException.ThrowIfNull(barrier);
+        ArgumentNullException.ThrowIfNull(markAllOtherLive);
+        var record = Read(intent) ?? throw new InvalidDataException("No retirement intent.");
+        if (sourceHeads.JournalId != source || sourceHeads.RowWidth != PublicMediumJournalBridge.Width ||
+            heads.ReadNext(intent) is not null || sourceHeads.ReadNext(record.Source) is not null)
+            throw new InvalidOperationException("Offline sweep requires exact latest clean heads.");
+        sourceHeads.SynchronizeCheckpoint(record.Source, barrier);
+        heads.SynchronizeCheckpoint(intent, barrier);
+        checkpoint.RequireRetirementAnchor(source, record.Source, record.CheckpointId, record.Manifest);
+
+        // Authenticate the full candidate stream before any mutation.
+        ulong count = 0;
+        using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
+        {
+            hash.AppendData("UBYTEC-MEDIUM-RETIREMENT-CANDIDATES-V0\0"u8);
+            VisitRecordedCandidates(sourceHeads, record, (range, payload) =>
+            {
+                AppendCandidate(hash, range, payload);
+                count = checked(count + 1);
+            });
+            if (count != record.CandidateCount ||
+                !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(),
+                    Convert.FromHexString(record.CandidateDigest)))
+                throw new InvalidDataException("Retirement candidate commitment differs.");
+        }
+
+        using var live = new JournalLiveReferenceIndex(scratchDirectory);
+        markAllOtherLive(live);
+        // Automatically protect the source suffix, all its routing nodes,
+        // and auxiliary objects in still-live confidential ranges.
+        live.MarkHead(sourceHeads, record.Source, record.Through, (range, mark) =>
+        {
+            var block = sourceHeads.ReadBlock(range.Block);
+            if (ConfidentialJournalRange.IsDescriptor(block))
+            {
+                var descriptor = ConfidentialJournalRange.Decode(block, source,
+                    PublicMediumJournalBridge.Width, range.First, range.Last - range.First + 1);
+                mark(descriptor.Projection);
+                mark(descriptor.Ciphertext);
+            }
+        });
+        // Preserve confidential descriptors even for the pruned prefix.
+        sourceHeads.VisitCompleteRanges(record.Source, record.Through, range =>
+        {
+            if (range.Block.Length == 164) live.Mark(range.Block);
+        });
+        live.MarkHead(heads, intent, 0, (_, _) => { });
+        live.Seal();
+        // Rechecking clean heads is not a concurrency lock; exclusive
+        // provider custody is a mandatory host precondition.
+        if (heads.ReadNext(intent) is not null || sourceHeads.ReadNext(record.Source) is not null)
+            throw new InvalidOperationException("Offline sweep frontier changed.");
+        VisitRecordedCandidates(sourceHeads, record, (_, payload) =>
+            sourceHeads.RetireUnreferenced(payload, live, barrier));
     }
 
     public void Dispose() => heads.Dispose();
