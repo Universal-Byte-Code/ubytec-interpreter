@@ -1,0 +1,214 @@
+using System.Buffers.Binary;
+using System.Security.Cryptography;
+
+namespace Ubytec.Language.Portable;
+
+// Authenticated, monotonic retention intent. The digest commits the ordered
+// candidate stream (range + storage identity), never secret plaintext.
+// A record is NOT permission to delete: live-pin reachability and exclusive
+// provider custody must be established separately before any physical sweep.
+internal sealed record MediumJournalRetirementRecord(Guid CheckpointId,
+    JournalHeadCheckpoint Source, JournalHeadCheckpoint Manifest,
+    ulong PreviousThrough, ulong Through, ulong CandidateCount,
+    MediumJournalRetentionMode Mode, ulong TailEvents, string CandidateDigest);
+
+internal sealed class MediumJournalRetirementLog : IDisposable
+{
+    private const int Width = 19, PinBytes = 88, RecordBytes = 280;
+    private readonly FileJournalHeadStore heads;
+    private readonly Guid source;
+
+    internal MediumJournalRetirementLog(string directory, IJournalBlockStore blocks,
+        Guid logId, Guid source, ReadOnlySpan<byte> masterKey, IJournalDirectoryBarrier barrier)
+    {
+        ArgumentNullException.ThrowIfNull(barrier);
+        if (logId == Guid.Empty || source == Guid.Empty || logId == source || masterKey.Length != 32)
+            throw new ArgumentException("Invalid retirement log identity.");
+        this.source = source;
+        Span<byte> ids = stackalloc byte[32];
+        source.TryWriteBytes(ids[..16]);
+        logId.TryWriteBytes(ids[16..]);
+        Span<byte> key = stackalloc byte[32];
+        try
+        {
+            using var mac = IncrementalHash.CreateHMAC(HashAlgorithmName.SHA256, masterKey);
+            mac.AppendData("UBYTEC-MEDIUM-RETIREMENT-LOG-V0\0"u8);
+            mac.AppendData(ids);
+            if (!mac.TryGetHashAndReset(key, out int written) || written != 32)
+                throw new CryptographicException("Retirement log key derivation failed.");
+            heads = new(directory, blocks, logId, Width, key, barrier);
+        }
+        finally { CryptographicOperations.ZeroMemory(key); }
+    }
+
+    private static bool Same(JournalHeadCheckpoint a, JournalHeadCheckpoint b) =>
+        a.Generation == b.Generation && a.LastOrdinal == b.LastOrdinal && a.Digest == b.Digest &&
+        a.Root.Kind == b.Root.Kind && a.Root.Length == b.Root.Length && a.Root.Digest == b.Root.Digest;
+
+    private static void WritePin(Span<byte> bytes, JournalHeadCheckpoint pin)
+    {
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes, pin.Generation);
+        BinaryPrimitives.WriteUInt64LittleEndian(bytes[8..], pin.LastOrdinal);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes[16..], (int)pin.Root.Kind);
+        BinaryPrimitives.WriteInt32LittleEndian(bytes[20..], pin.Root.Length);
+        Convert.FromHexString(pin.Digest).CopyTo(bytes[24..56]);
+        Convert.FromHexString(pin.Root.Digest).CopyTo(bytes[56..88]);
+    }
+
+    private static JournalHeadCheckpoint ReadPin(ReadOnlySpan<byte> bytes) =>
+        new(BinaryPrimitives.ReadUInt64LittleEndian(bytes),
+            BinaryPrimitives.ReadUInt64LittleEndian(bytes[8..]),
+            new((JournalStorageKind)BinaryPrimitives.ReadInt32LittleEndian(bytes[16..]),
+                BinaryPrimitives.ReadInt32LittleEndian(bytes[20..]), Convert.ToHexString(bytes[56..88])),
+            Convert.ToHexString(bytes[24..56]));
+
+    internal JournalHeadCheckpoint Create() => heads.Create();
+
+    // Read metadata without opening the historical source payloads.
+    internal MediumJournalRetirementRecord? Read(JournalHeadCheckpoint pin)
+    {
+        ArgumentNullException.ThrowIfNull(pin);
+        var actual = heads.OpenCheckpoint(pin.Generation, pin.Digest);
+        if (!Same(actual, pin) || actual.Generation != actual.LastOrdinal)
+            throw new InvalidDataException("Retirement log pin differs.");
+        if (actual.Generation == 0) return null;
+        var range = heads.FindRange(actual, actual.LastOrdinal)
+            ?? throw new InvalidDataException("Missing retirement record.");
+        var block = heads.ReadBlock(range.Block);
+        var bytes = block.Bytes;
+        if (range.First != actual.LastOrdinal || range.Last != range.First ||
+            block.Reference.Kind != JournalStorageKind.Public || bytes.Length != RecordBytes ||
+            !bytes[..4].SequenceEqual("MRT0"u8) || new Guid(bytes[4..20]) != source)
+            throw new InvalidDataException("Invalid retirement record framing.");
+        var record = new MediumJournalRetirementRecord(new Guid(bytes[20..36]),
+            ReadPin(bytes.Slice(72, PinBytes)), ReadPin(bytes.Slice(160, PinBytes)),
+            BinaryPrimitives.ReadUInt64LittleEndian(bytes[36..]),
+            BinaryPrimitives.ReadUInt64LittleEndian(bytes[44..]),
+            BinaryPrimitives.ReadUInt64LittleEndian(bytes[52..]),
+            (MediumJournalRetentionMode)BinaryPrimitives.ReadInt32LittleEndian(bytes[60..]),
+            BinaryPrimitives.ReadUInt64LittleEndian(bytes[64..]), Convert.ToHexString(bytes[248..]));
+        ulong requested = record.Mode switch
+        {
+            MediumJournalRetentionMode.RecoveryOnly when record.TailEvents == 0 => record.Source.LastOrdinal,
+            MediumJournalRetentionMode.Tail => record.Source.LastOrdinal > record.TailEvents
+                ? record.Source.LastOrdinal - record.TailEvents : 0,
+            _ => throw new InvalidDataException("Invalid retirement policy.")
+        };
+        if (record.CheckpointId == Guid.Empty || record.CheckpointId == source ||
+            record.CheckpointId == heads.JournalId ||
+            record.Through <= record.PreviousThrough || record.Through > requested ||
+            record.CandidateCount == 0 || record.Manifest.LastOrdinal == 0 ||
+            record.Source.Root.Kind != JournalStorageKind.Public ||
+            record.Manifest.Root.Kind != JournalStorageKind.Public ||
+            record.Source.Generation == 0 || record.Manifest.Generation == 0 ||
+            (actual.Generation == 1 && record.PreviousThrough != 0))
+            throw new InvalidDataException("Invalid retirement record frontier.");
+        return record;
+    }
+
+    private static void RequireSuccessor(MediumJournalRetirementRecord? previous,
+        MediumJournalRetirementRecord next)
+    {
+        if (next.PreviousThrough != (previous?.Through ?? 0) ||
+            (previous is not null &&
+                (next.Source.Generation < previous.Source.Generation ||
+                 next.Source.LastOrdinal < previous.Source.LastOrdinal ||
+                 (next.Source.Generation == previous.Source.Generation && !Same(next.Source, previous.Source)))))
+            throw new InvalidDataException("Retirement frontier regressed or changed identity.");
+    }
+
+    // The independently pinned minimum is the anti-rollback anchor. A
+    // missing successor never proves freshness against hostile storage.
+    internal JournalHeadCheckpoint RecoverLatest(JournalHeadCheckpoint minimum)
+    {
+        var current = minimum;
+        var previous = Read(current);
+        while (heads.ReadNext(current) is { } next)
+        {
+            var record = Read(next) ?? throw new InvalidDataException("Missing retirement successor.");
+            RequireSuccessor(previous, record);
+            previous = record;
+            current = next;
+        }
+        return current;
+    }
+
+    // Full preflight precedes the immutable head transaction. No arbitrary
+    // caller-supplied floor or candidate digest is accepted. A failed
+    // publication leaves the preceding pinned record authoritative;
+    // uncertain rename recovery uses the normal head-store protocol.
+    // Exclusive custody of the source and log is required throughout.
+    internal JournalHeadCheckpoint Publish(JournalHeadCheckpoint expected,
+        FileJournalHeadStore sourceHeads, JournalHeadCheckpoint frontier,
+        MediumCheckpointStore checkpoint, JournalHeadCheckpoint manifest,
+        MediumJournalRetention retention)
+    {
+        ArgumentNullException.ThrowIfNull(sourceHeads);
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        if (sourceHeads.JournalId != source)
+            throw new InvalidDataException("Retirement source identity differs.");
+        var previous = Read(expected);
+        if (heads.ReadNext(expected) is not null)
+            throw new InvalidOperationException("Retirement log head is stale.");
+        if (previous is not null)
+        {
+            var ancestor = sourceHeads.OpenCheckpoint(previous.Source.Generation, previous.Source.Digest);
+            if (!Same(ancestor, previous.Source))
+                throw new InvalidDataException("Retirement source ancestor differs.");
+            while (ancestor.Generation < frontier.Generation)
+                ancestor = sourceHeads.ReadNext(ancestor)
+                    ?? throw new InvalidDataException("Retirement source ancestry incomplete.");
+            if (!Same(ancestor, frontier))
+                throw new InvalidDataException("Retirement source does not extend the preceding pin.");
+        }
+        ulong prior = previous?.Through ?? 0;
+        if (retention.RequestedThrough(frontier.LastOrdinal) <= prior)
+            return expected; // cannot undo a previously recorded floor
+        ulong candidates = 0;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData("UBYTEC-MEDIUM-RETIREMENT-CANDIDATES-V0\0"u8);
+        ulong through = checkpoint.PlanSourcePayloadRetirement(sourceHeads, frontier, manifest,
+            retention, (range, payload) =>
+            {
+                if (range.Last <= prior) return;
+                if (range.First <= prior)
+                    throw new InvalidDataException("Retirement floor splits a segment.");
+                Span<byte> identity = stackalloc byte[92];
+                BinaryPrimitives.WriteUInt64LittleEndian(identity, range.First);
+                BinaryPrimitives.WriteUInt64LittleEndian(identity[8..], range.Last);
+                Convert.FromHexString(range.Block.Digest).CopyTo(identity[16..48]);
+                BinaryPrimitives.WriteInt32LittleEndian(identity[48..], (int)payload.Kind);
+                BinaryPrimitives.WriteInt32LittleEndian(identity[52..], payload.Length);
+                BinaryPrimitives.WriteInt32LittleEndian(identity[56..], range.Block.Length);
+                Convert.FromHexString(payload.Digest).CopyTo(identity[60..]);
+                hash.AppendData(identity);
+                candidates = checked(candidates + 1);
+            });
+        if (through <= prior) return expected;
+        if (candidates == 0)
+            throw new InvalidDataException("Retirement floor advanced without candidates.");
+        var descriptor = checkpoint.DescribePredecessor(manifest);
+        if (descriptor.CheckpointId == heads.JournalId)
+            throw new InvalidDataException("Retirement log and checkpoint identities alias.");
+        var record = new MediumJournalRetirementRecord(descriptor.CheckpointId, frontier, manifest,
+            prior, through, candidates, retention.Mode, retention.TailEvents ?? 0,
+            Convert.ToHexString(hash.GetHashAndReset()));
+        RequireSuccessor(previous, record);
+        byte[] image = new byte[RecordBytes];
+        "MRT0"u8.CopyTo(image);
+        source.TryWriteBytes(image.AsSpan(4, 16));
+        record.CheckpointId.TryWriteBytes(image.AsSpan(20, 16));
+        BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(36), prior);
+        BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(44), through);
+        BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(52), candidates);
+        BinaryPrimitives.WriteInt32LittleEndian(image.AsSpan(60), (int)record.Mode);
+        BinaryPrimitives.WriteUInt64LittleEndian(image.AsSpan(64), record.TailEvents);
+        WritePin(image.AsSpan(72, PinBytes), frontier);
+        WritePin(image.AsSpan(160, PinBytes), manifest);
+        Convert.FromHexString(record.CandidateDigest).CopyTo(image, 248);
+        return heads.Append(expected, checked(expected.LastOrdinal + 1), 1,
+            JournalStorageBlock.FromPublic(image));
+    }
+
+    public void Dispose() => heads.Dispose();
+}
