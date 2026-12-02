@@ -170,7 +170,6 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         ulong through = checkpoint.PlanSourcePayloadRetirement(sourceHeads, frontier, manifest,
             retention, (range, payload) =>
             {
-                if (range.Last <= prior) return;
                 if (range.First <= prior)
                     throw new InvalidDataException("Retirement floor splits a segment.");
                 Span<byte> identity = stackalloc byte[92];
@@ -183,7 +182,7 @@ internal sealed class MediumJournalRetirementLog : IDisposable
                 Convert.FromHexString(payload.Digest).CopyTo(identity[60..]);
                 hash.AppendData(identity);
                 candidates = checked(candidates + 1);
-            });
+            }, previousThrough: prior);
         if (through <= prior) return expected;
         if (candidates == 0)
             throw new InvalidDataException("Retirement floor advanced without candidates.");
