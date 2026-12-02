@@ -51,8 +51,7 @@ module (name:"temporal_typed_journal",version:"0.1",author:"Ubytec")
         while @i < @width
             value = TemporalCellGet(@row, @i)
             if @value != 0
-                // Each bit is visited exactly once; addition equals disjoint OR.
-                mask = @mask + @bit
+                mask = @mask | @bit
                 call TemporalCellSet(@output, @position, @value)
                 ++position
             end
