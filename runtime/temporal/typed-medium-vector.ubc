@@ -25,6 +25,13 @@ module (name:"temporal_typed_medium_vector",version:"0.1",author:"Ubytec")
     // Work areas may be dirty on failure; result remains untouched.
     func TemporalTypedMediumVectorProject(t_uint64 row,t_uint64 rowExtent,t_uint64 evidence,t_uint64 evidenceExtent,t_uint64 workA,t_uint64 workB,t_uint64 workExtent,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
+        local
+        {
+            t_uint64 i 0 t_uint64 edge 0 t_uint64 item 0 t_uint64 vector 0
+            t_uint64 extent 0 t_uint64 count 0
+            t_uint64 active 0 t_uint64 spare 0 t_uint64 merged 0 t_uint64 size 0
+            t_uint64 lane 0 t_uint64 localCount 0 t_uint64 swapBuffer 0
+        }
         if @rowExtent != 39 || @evidenceExtent != 20 || !TemporalTypedVectorExtent(@row, @rowExtent) || !TemporalTypedVectorExtent(@evidence, @evidenceExtent) || !TemporalTypedVectorExtent(@workA, @workExtent) || !TemporalTypedVectorExtent(@workB, @workExtent) || !TemporalTypedVectorExtent(@output, @outputExtent)
             return 0
         end
@@ -41,13 +48,6 @@ module (name:"temporal_typed_medium_vector",version:"0.1",author:"Ubytec")
         if @ordinal == 0 || @context == 0 || @sequence == 0 || TemporalCellGet(@row, 3) == 0 || (@sequence == 1 && @prior != 0) || (@sequence != 1 && @prior == 0)
             return 0
         end
-        local
-        {
-            t_uint64 i 0 t_uint64 edge 0 t_uint64 item 0 t_uint64 vector 0
-            t_uint64 extent 0 t_uint64 count 0
-            t_uint64 active 0 t_uint64 spare 0 t_uint64 merged 0 t_uint64 size 0
-            t_uint64 lane 0 t_uint64 localCount 0 t_uint64 swapBuffer 0
-        }
         // Validate ALL evidence before borrowing work buffers. Read-only
         // evidence vectors may alias each other for duplicate edges.
         while @i < 5

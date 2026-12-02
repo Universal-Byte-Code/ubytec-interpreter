@@ -996,6 +996,12 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // Validate the entire source before writing any destination cell.
     func TemporalTypedMediumCheckpointContexts(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
+        local
+        {
+            t_uint64 i 0 t_uint64 state 0 t_uint64 phase 0 t_uint64 sequence 0
+            t_uint64 clock 0 t_uint64 last 0 t_uint64 peer 0 t_uint64 waitCommit 0
+            t_uint64 op 0 t_uint64 live 0 t_uint64 remaining 0
+        }
         if !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
             return 0
         end
@@ -1004,12 +1010,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @outputExtent != @contexts * 11 || !TemporalTypedMediumCheckpointOutput(@control, @output, @outputExtent)
             return 0
         end
-        local
-        {
-            t_uint64 i 0 t_uint64 state 0 t_uint64 phase 0 t_uint64 sequence 0
-            t_uint64 clock 0 t_uint64 last 0 t_uint64 peer 0 t_uint64 waitCommit 0
-            t_uint64 op 0 t_uint64 live 0 t_uint64 remaining 0
-        }
         remaining = @ordinal
         while @i < @contexts
             state = TemporalTypedMediumState(@states, @i)
@@ -1055,6 +1055,14 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // The host admits all other immutable/private allocations disjointly.
     func TemporalTypedMediumCheckpointActivations(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
+        local
+        {
+            t_uint64 context 1 t_uint64 frames 0 t_uint64 operands 0 t_uint64 depth 0
+            t_uint64 issued 0 t_uint64 phase 0 t_uint64 i 0 t_uint64 frame 0
+            t_uint64 activation 0 t_uint64 previous 0 t_uint64 fn 0 t_uint64 pc 0
+            t_uint64 parent 0 t_uint64 parentPc 0 t_uint64 offset 0 t_uint64 target 0
+            t_uint64 destination 0
+        }
         if !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
             return 0
         end
@@ -1090,14 +1098,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @functions == 0 || @sites == 0 || @bytes == 0 || @topology == 0 || TemporalTypedActivationCells(@capacity) != @stride
             return 0
         end
-        local
-        {
-            t_uint64 context 1 t_uint64 frames 0 t_uint64 operands 0 t_uint64 depth 0
-            t_uint64 issued 0 t_uint64 phase 0 t_uint64 i 0 t_uint64 frame 0
-            t_uint64 activation 0 t_uint64 previous 0 t_uint64 fn 0 t_uint64 pc 0
-            t_uint64 parent 0 t_uint64 parentPc 0 t_uint64 offset 0 t_uint64 target 0
-            t_uint64 destination 0
-        }
         // Validate every active frame and its exact admitted call chain
         // before writing any output. Terminal contexts have no live frames.
         while @context <= @contexts
@@ -1171,6 +1171,15 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // Slot zero, inactive operands/scopes and retired frames are zeros.
     func TemporalTypedMediumCheckpointOperands(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 context,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
+        local
+        {
+            t_uint64 level 1 t_uint64 frame 0 t_uint64 activation 0 t_uint64 fn 0
+            t_uint64 pc 0 t_uint64 height 0 t_uint64 keys 0 t_uint64 values 0
+            t_uint64 scope 0 t_uint64 path 0 t_uint64 scopeDepth 0 t_uint64 issued 0
+            t_uint64 i 0 t_uint64 row 0 t_uint64 region 0 t_uint64 identity 0
+            t_uint64 previous 0 t_uint64 mark 0 t_uint64 offset 0 t_uint64 inputs 0
+            t_uint64 key 0 t_uint64 destination 0 t_uint64 dstScope 0
+        }
         if !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
             return 0
         end
@@ -1215,15 +1224,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @depth > @capacity || ((@phase == 1 || @phase == 6) && @depth == 0) || ((@phase != 1 && @phase != 6) && @depth != 0)
             return 0
         end
-        local
-        {
-            t_uint64 level 1 t_uint64 frame 0 t_uint64 activation 0 t_uint64 fn 0
-            t_uint64 pc 0 t_uint64 height 0 t_uint64 keys 0 t_uint64 values 0
-            t_uint64 scope 0 t_uint64 path 0 t_uint64 scopeDepth 0 t_uint64 issued 0
-            t_uint64 i 0 t_uint64 row 0 t_uint64 region 0 t_uint64 identity 0
-            t_uint64 previous 0 t_uint64 mark 0 t_uint64 offset 0 t_uint64 inputs 0
-            t_uint64 key 0 t_uint64 destination 0 t_uint64 dstScope 0
-        }
         // Validate the entire selected context before writing any output.
         while @level <= @depth
             frame = TemporalTypedActivationRow(@frames, @level - 1)
@@ -1338,6 +1338,13 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // effect of capture, or confer authority on its stored content.
     func TemporalTypedMediumCheckpointIndividuals(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 context,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 identity 0 t_uint64 owner 0
+            t_uint64 level 0 t_uint64 frame 0 t_uint64 fn 0 t_uint64 fnRow 0
+            t_uint64 bindingIndex 0 t_uint64 key 0 t_uint64 scope 0 t_uint64 region 0
+            t_uint64 primitive 0 t_uint64 j 0 t_uint64 destination 0
+        }
         if !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
             return 0
         end
@@ -1379,13 +1386,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if TemporalTypedIndividualCells(@capacity) != @stride || TemporalCellGet(@frames, 0) != 1 || TemporalCellGet(@frames, 1) != @context || TemporalTypedActivationCells(@frameCapacity) == 0 || TemporalTypedActivationCells(@frameCapacity) != TemporalCellGet(@run, 4) || TemporalTypedOperandCells(@frameCapacity) != TemporalCellGet(@run, 10) || @depth > @frameCapacity
             return 0
         end
-        local
-        {
-            t_uint64 i 0 t_uint64 row 0 t_uint64 identity 0 t_uint64 owner 0
-            t_uint64 level 0 t_uint64 frame 0 t_uint64 fn 0 t_uint64 fnRow 0
-            t_uint64 bindingIndex 0 t_uint64 key 0 t_uint64 scope 0 t_uint64 region 0
-            t_uint64 primitive 0 t_uint64 j 0 t_uint64 destination 0
-        }
         // Local row validation in O(capacity * activeDepth), not a
         // history-sized index. Global uniqueness is a restore obligation;
         // capture relies on the live allocator's uniqueness invariant.
@@ -1488,6 +1488,12 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // These are captures of a trusted live run, not admission of new grants.
     func TemporalTypedMediumCheckpointShared(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 section,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 identity 0 t_uint64 primitive 0
+            t_uint64 writer 0 t_uint64 retirement 0 t_uint64 version 0 t_uint64 issued 0
+            t_uint64 resolved 0 t_uint64 lifetime 0 t_uint64 offset 0 t_uint64 endUsed 0
+        }
         t_uint64 staticCells = TemporalTypedMediumCheckpointSharedCells(@control, @extent, @ordinal, 0)
         t_uint64 dynamicCells = TemporalTypedMediumCheckpointSharedCells(@control, @extent, @ordinal, 1)
         if @staticCells == 0 || @dynamicCells == 0 || @section > 1 || (@section == 0 && @outputExtent != @staticCells) || (@section == 1 && @outputExtent != @dynamicCells) || !TemporalTypedMediumCheckpointOutput(@control, @output, @outputExtent)
@@ -1511,12 +1517,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             end
             ++k
         end
-        local
-        {
-            t_uint64 i 0 t_uint64 row 0 t_uint64 identity 0 t_uint64 primitive 0
-            t_uint64 writer 0 t_uint64 retirement 0 t_uint64 version 0 t_uint64 issued 0
-            t_uint64 resolved 0 t_uint64 lifetime 0 t_uint64 offset 0 t_uint64 endUsed 0
-        }
         // Validate static live rows/tombstones and immutable grant shape.
         while @i < @locations
             row = TemporalTypedMediumLocation(@table, @i + 1)
@@ -1616,6 +1616,12 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // This captures an existing trusted run; it does not issue authority.
     func TemporalTypedMediumCheckpointLoans(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 context,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 token 0 t_uint64 borrower 0
+            t_uint64 caller 0 t_uint64 identity 0 t_uint64 key 0 t_uint64 mask 0
+            t_uint64 parent 0 t_uint64 level 0 t_uint64 j 0 t_uint64 destination 0
+        }
         if !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
             return 0
         end
@@ -1653,12 +1659,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if TemporalTypedLoanCells(@capacity) != @stride || TemporalTypedIndividualCells(TemporalCellGet(@arena, 2)) == 0 || TemporalTypedIndividualCells(TemporalCellGet(@arena, 2)) != TemporalCellGet(@run, 6) || TemporalCellGet(@frames, 0) != 1 || TemporalCellGet(@frames, 1) != @context || TemporalTypedActivationCells(TemporalCellGet(@frames, 2)) == 0 || TemporalTypedActivationCells(TemporalCellGet(@frames, 2)) != TemporalCellGet(@run, 4) || @depth > TemporalCellGet(@frames, 2)
             return 0
         end
-        local
-        {
-            t_uint64 i 0 t_uint64 row 0 t_uint64 token 0 t_uint64 borrower 0
-            t_uint64 caller 0 t_uint64 identity 0 t_uint64 key 0 t_uint64 mask 0
-            t_uint64 parent 0 t_uint64 level 0 t_uint64 j 0 t_uint64 destination 0
-        }
         // Validate row shape and immediate call ancestry before copying.
         // Full lineage and uniqueness verification use indexed validation
         // at restore; do not run a quadratic ledger scan per live row.
@@ -1767,6 +1767,13 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // Send order is defined by the exact commit, not physical row order.
     func TemporalTypedMediumCheckpointQueue(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 section,t_uint64 chunk,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 source 0 t_uint64 destination 0
+            t_uint64 primitive 0 t_uint64 edge 0 t_uint64 identity 0 t_uint64 individual 0
+            t_uint64 sent 0 t_uint64 retirement 0 t_uint64 clock 0 t_uint64 phase 0
+            t_uint64 first 0 t_uint64 limit 0 t_uint64 j 0 t_uint64 target 0
+        }
         if @outputExtent == 0 || TemporalTypedMediumCheckpointQueueCells(@control, @extent, @ordinal, @section, @chunk) != @outputExtent || !TemporalTypedMediumCheckpointOutput(@control, @output, @outputExtent)
             return 0
         end
@@ -1812,13 +1819,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             watermark = TemporalCellGet(@queue, 6)
             edges = TemporalCellGet(@queue, 3)
         end
-        local
-        {
-            t_uint64 i 0 t_uint64 row 0 t_uint64 source 0 t_uint64 destination 0
-            t_uint64 primitive 0 t_uint64 edge 0 t_uint64 identity 0 t_uint64 individual 0
-            t_uint64 sent 0 t_uint64 retirement 0 t_uint64 clock 0 t_uint64 phase 0
-            t_uint64 first 0 t_uint64 limit 0 t_uint64 j 0 t_uint64 target 0
-        }
         if @chunk == 0
             // The immutable edge projection remains tied to fresh
             // admission; the two native table addresses are not data.
@@ -2103,6 +2103,12 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // Result types are checked separately after the exact type DAG rebuild.
     func TemporalTypedMediumCheckpointStageContexts(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 image,t_uint64 cells) -> t_uint64
     {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 row 0 t_uint64 phase 0 t_uint64 sequence 0
+            t_uint64 clock 0 t_uint64 last 0 t_uint64 peer 0 t_uint64 waitCommit 0
+            t_uint64 op 0 t_uint64 live 0 t_uint64 remaining 0
+        }
         if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
             return 0
         end
@@ -2112,12 +2118,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @cells != @contexts * 11 || @cells > TemporalCellGet(@control, 10) || !TemporalTypedMediumCheckpointOutput(@control, @image, @cells)
             return 0
         end
-        local
-        {
-            t_uint64 i 0 t_uint64 j 0 t_uint64 row 0 t_uint64 phase 0 t_uint64 sequence 0
-            t_uint64 clock 0 t_uint64 last 0 t_uint64 peer 0 t_uint64 waitCommit 0
-            t_uint64 op 0 t_uint64 live 0 t_uint64 remaining 0
-        }
         remaining = @ordinal
         while @i < @contexts
             row = TemporalTypedMediumState(@image, @i)
@@ -2172,6 +2172,13 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // identities and operand contracts are verified in the next stage.
     func TemporalTypedMediumCheckpointStageActivations(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 image,t_uint64 cells) -> t_uint64
     {
+        local
+        {
+            t_uint64 context 1 t_uint64 frames 0 t_uint64 state 0 t_uint64 phase 0
+            t_uint64 depth 0 t_uint64 issued 0 t_uint64 i 0 t_uint64 frame 0
+            t_uint64 activation 0 t_uint64 previous 0 t_uint64 fn 0 t_uint64 pc 0
+            t_uint64 parent 0 t_uint64 parentPc 0 t_uint64 offset 0
+        }
         if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
             return 0
         end
@@ -2196,13 +2203,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         t_uint64 length = TemporalCellGet(@receipt, 2)
         t_uint64 topology = TemporalCellGet(@receipt, 10)
         t_uint64 states = TemporalCellGet(@control, 6)
-        local
-        {
-            t_uint64 context 1 t_uint64 frames 0 t_uint64 state 0 t_uint64 phase 0
-            t_uint64 depth 0 t_uint64 issued 0 t_uint64 i 0 t_uint64 frame 0
-            t_uint64 activation 0 t_uint64 previous 0 t_uint64 fn 0 t_uint64 pc 0
-            t_uint64 parent 0 t_uint64 parentPc 0 t_uint64 offset 0
-        }
         if @functions == 0 || @sites == 0 || @bytes == 0 || @topology == 0
             return 0
         end
@@ -2313,6 +2313,15 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // A designation is an identity, not a dereference or a new grant.
     func TemporalTypedMediumCheckpointStageOperands(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 context,t_uint64 image,t_uint64 cells) -> t_uint64
     {
+        local
+        {
+            t_uint64 level 1 t_uint64 frame 0 t_uint64 activation 0 t_uint64 fn 0
+            t_uint64 pc 0 t_uint64 height 0 t_uint64 keys 0 t_uint64 values 0
+            t_uint64 scope 0 t_uint64 path 0 t_uint64 scopeDepth 0 t_uint64 issued 0
+            t_uint64 i 0 t_uint64 row 0 t_uint64 region 0 t_uint64 identity 0
+            t_uint64 previous 0 t_uint64 mark 0 t_uint64 offset 0 t_uint64 inputs 0
+            t_uint64 key 0 t_uint64 prefix 0
+        }
         if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
             return 0
         end
@@ -2353,15 +2362,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         if @depth > @capacity || ((@phase == 1 || @phase == 6) && @depth == 0) || ((@phase != 1 && @phase != 6) && @depth != 0)
             return 0
         end
-        local
-        {
-            t_uint64 level 1 t_uint64 frame 0 t_uint64 activation 0 t_uint64 fn 0
-            t_uint64 pc 0 t_uint64 height 0 t_uint64 keys 0 t_uint64 values 0
-            t_uint64 scope 0 t_uint64 path 0 t_uint64 scopeDepth 0 t_uint64 issued 0
-            t_uint64 i 0 t_uint64 row 0 t_uint64 region 0 t_uint64 identity 0
-            t_uint64 previous 0 t_uint64 mark 0 t_uint64 offset 0 t_uint64 inputs 0
-            t_uint64 key 0 t_uint64 prefix 0
-        }
         // Validate every active frame and every vacant cell before a
         // single destination write. The static flow proof of exact
         // stack heights/types and BLOCK entry prefixes is a later pass.
@@ -2499,6 +2499,15 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // remain untouched on success or failure.
     func TemporalTypedMediumCheckpointStageFlow(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 work,t_uint64 workExtent,t_uint64 scratchPool,t_uint64 scratchExtent) -> t_uint64
     {
+        local
+        {
+            t_uint64 context 1 t_uint64 frames 0 t_uint64 operands 0 t_uint64 depth 0
+            t_uint64 level 0 t_uint64 frame 0 t_uint64 fn 0 t_uint64 pc 0
+            t_uint64 height 0 t_uint64 expected 0 t_uint64 row 0 t_uint64 offset 0
+            t_uint64 child 0 t_uint64 arity 0 t_uint64 keys 0 t_uint64 i 0
+            t_uint64 scope 0 t_uint64 region 0 t_uint64 header 0 t_uint64 mark 0
+            t_uint64 inputs 0 t_uint64 headerHeight 0 t_uint64 cachedFn 0
+        }
         t_uint64 needed = TemporalTypedMediumCheckpointFlowCells(@run, @control, @extent)
         if @needed == 0 || @workExtent != @needed || !TemporalTypedMediumCheckpointOutput(@control, @work, @workExtent) || !TemporalTypedMediumCheckpointOutput(@control, @scratchPool, @scratchExtent)
             return 0
@@ -2532,15 +2541,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             return 0
         end
         call TemporalTypedFlowCopy(@pool, @scratchPool, @poolCells)
-        local
-        {
-            t_uint64 context 1 t_uint64 frames 0 t_uint64 operands 0 t_uint64 depth 0
-            t_uint64 level 0 t_uint64 frame 0 t_uint64 fn 0 t_uint64 pc 0
-            t_uint64 height 0 t_uint64 expected 0 t_uint64 row 0 t_uint64 offset 0
-            t_uint64 child 0 t_uint64 arity 0 t_uint64 keys 0 t_uint64 i 0
-            t_uint64 scope 0 t_uint64 region 0 t_uint64 header 0 t_uint64 mark 0
-            t_uint64 inputs 0 t_uint64 headerHeight 0 t_uint64 cachedFn 0
-        }
         // Cache only the most recent abstract function in reusable work.
         // No per-history storage, no allocation based on active depth.
         cachedFn = 0xFFFF_FFFF_FFFF_FFFF
@@ -2707,6 +2707,14 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
     // provenance and loan authority are checked by subsequent stages.
     func TemporalTypedMediumCheckpointStageIndividuals(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 context,t_uint64 image,t_uint64 cells,t_uint64 work,t_uint64 workExtent) -> t_uint64
     {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 row 0 t_uint64 identity 0
+            t_uint64 owner 0 t_uint64 level 0 t_uint64 frame 0 t_uint64 fn 0
+            t_uint64 fnRow 0 t_uint64 bindingIndex 0 t_uint64 key 0 t_uint64 scope 0
+            t_uint64 region 0 t_uint64 primitive 0 t_uint64 word 0 t_uint64 bit 0
+            t_uint64 seen 0
+        }
         t_uint64 needed = TemporalTypedMediumCheckpointIndividualWorkCells(@run, @control, @extent)
         if @needed == 0 || @workExtent != @needed
             return 0
@@ -2739,14 +2747,6 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             return 0
         end
         t_uint64 issued = TemporalCellGet(@image, 3)
-        local
-        {
-            t_uint64 i 0 t_uint64 j 0 t_uint64 row 0 t_uint64 identity 0
-            t_uint64 owner 0 t_uint64 level 0 t_uint64 frame 0 t_uint64 fn 0
-            t_uint64 fnRow 0 t_uint64 bindingIndex 0 t_uint64 key 0 t_uint64 scope 0
-            t_uint64 region 0 t_uint64 primitive 0 t_uint64 word 0 t_uint64 bit 0
-            t_uint64 seen 0
-        }
         while @i < @workExtent
             call TemporalCellSet(@work, @i, 0)
             ++i

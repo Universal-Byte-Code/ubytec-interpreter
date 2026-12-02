@@ -56,15 +56,15 @@ module (name:"temporal_typed_vector_adaptive",version:"0.1",author:"Ubytec")
 
     func TemporalTypedVectorAdaptivePlan(t_uint64 vector,t_uint64 extent,t_uint64 count,t_uint64 selector) -> t_uint64
     {
-        if @selector > 1 || !TemporalTypedVectorValidate(@vector, @extent, @count)
-            return 0
-        end
         local
         {
             t_uint64 i 0 t_uint64 first 0 t_uint64 last 0 t_uint64 maximum 0
             t_uint64 gaps 0 t_uint64 values 0 t_uint64 dimension 0 t_uint64 counter 0
             t_uint64 gapSize 0 t_uint64 valueSize 0
         }
+        if @selector > 1 || !TemporalTypedVectorValidate(@vector, @extent, @count)
+            return 0
+        end
         while @i < @count
             dimension = TemporalCellGet(@vector, @i * 2)
             counter = TemporalCellGet(@vector, @i * 2 + 1)
@@ -89,6 +89,13 @@ module (name:"temporal_typed_vector_adaptive",version:"0.1",author:"Ubytec")
 
     func TemporalTypedVectorAdaptiveEncode(t_uint64 vector,t_uint64 extent,t_uint64 count,t_uint64 sessionBytes,t_uint64 output,t_uint64 capacity) -> t_uint64
     {
+        local
+        {
+            t_uint64 offset 21 t_uint64 previous 0 t_uint64 dimension 0 t_uint64 counter 0
+            t_uint64 first 0 t_uint64 span 0 t_uint64 bits 1 t_uint64 maximum 0
+            t_uint64 payload 0 t_uint64 payloadBytes 0 t_uint64 position 0 t_uint64 shift 0
+            t_uint64 octet 0 t_uint64 j 0
+        }
         t_uint64 size = TemporalTypedVectorAdaptivePlan(@vector, @extent, @count, 0)
         if @size == 0 || @size > @capacity || !TemporalTypedVectorSessionValid(@sessionBytes) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @vector, @extent * 8) || !TemporalTypedVectorByteDisjoint(@output, @capacity, @sessionBytes, 16)
             return 0
@@ -104,13 +111,6 @@ module (name:"temporal_typed_vector_adaptive",version:"0.1",author:"Ubytec")
             ++i
         end
         call TemporalTypedVectorByteSet(@output, 20, @mode)
-        local
-        {
-            t_uint64 offset 21 t_uint64 previous 0 t_uint64 dimension 0 t_uint64 counter 0
-            t_uint64 first 0 t_uint64 span 0 t_uint64 bits 1 t_uint64 maximum 0
-            t_uint64 payload 0 t_uint64 payloadBytes 0 t_uint64 position 0 t_uint64 shift 0
-            t_uint64 octet 0 t_uint64 j 0
-        }
         i = 0
         if @mode == 0
             offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @count)

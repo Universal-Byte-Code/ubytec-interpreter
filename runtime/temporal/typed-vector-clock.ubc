@@ -33,14 +33,14 @@ module (name:"temporal_typed_vector_clock",version:"0.1",author:"Ubytec")
     // 0 invalid, 1 equal, 2 before, 3 after, 4 concurrent.
     func TemporalTypedVectorCompare(t_uint64 lhs,t_uint64 lhsExtent,t_uint64 lhsCount,t_uint64 rhs,t_uint64 rhsExtent,t_uint64 rhsCount) -> t_uint64
     {
-        if !TemporalTypedVectorValidate(@lhs, @lhsExtent, @lhsCount) || !TemporalTypedVectorValidate(@rhs, @rhsExtent, @rhsCount)
-            return 0
-        end
         local
         {
             t_uint64 i 0 t_uint64 j 0 t_uint64 smaller 0 t_uint64 larger 0
             t_uint64 a 0 t_uint64 b 0
         }
+        if !TemporalTypedVectorValidate(@lhs, @lhsExtent, @lhsCount) || !TemporalTypedVectorValidate(@rhs, @rhsExtent, @rhsCount)
+            return 0
+        end
         while @i < @lhsCount || @j < @rhsCount
             if @i == @lhsCount
                 smaller = 1
@@ -140,14 +140,14 @@ module (name:"temporal_typed_vector_clock",version:"0.1",author:"Ubytec")
     // 0 invalid/overflow/insufficient extent, otherwise count + 1.
     func TemporalTypedVectorTick(t_uint64 vector,t_uint64 extent,t_uint64 count,t_uint64 dimension,t_uint64 output,t_uint64 outputExtent) -> t_uint64
     {
-        if !TemporalTypedVectorValidate(@vector, @extent, @count) || !TemporalTypedVectorExtent(@output, @outputExtent) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @vector, @extent)
-            return 0
-        end
         local
         {
             t_uint64 index 0 t_uint64 needed 0 t_uint64 exists 0
             t_uint64 i 0 t_uint64 dest 0 t_uint64 counter 1
         }
+        if !TemporalTypedVectorValidate(@vector, @extent, @count) || !TemporalTypedVectorExtent(@output, @outputExtent) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @vector, @extent)
+            return 0
+        end
         needed = @count + 1
         while @index < @count
             if TemporalCellGet(@vector, @index * 2) >= @dimension
