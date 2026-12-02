@@ -127,6 +127,8 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                     pagedMinimum = archive.Checkpoint;
                     Measure(backend, "extend", pagedPath, () =>
                         Assert.Equal((ulong)count, archive.Extend((ulong)count, records, budget).LastOrdinal));
+                    var cold = archive.ColdReads;
+                    output.WriteLine($"cold,{backend},{cold.RequestedRoots},{cold.RangeLookups},{cold.TableBorrows}");
                     var selection = archive.Selection!;
                     Assert.Equal((long)count, selection.Formats.Values.Sum(f => f.Rows));
                     foreach (var (format, value) in selection.Formats)

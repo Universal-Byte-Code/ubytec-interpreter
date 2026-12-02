@@ -246,7 +246,11 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
             throw new InvalidOperationException("Reopen latest boundary head.");
         int batch = Math.Min(recordsPerChunk, (byteBudget - HeaderBytes) / PinBytes);
         var previous = new Dictionary<ulong, CausalBoundaryPredecessor>();
-        var incoming = new CausalBoundaryPredecessor[NativeMediumVectorProjector.EdgeFields.Length];
+        var edgeFields = NativeMediumVectorProjector.EdgeFields;
+        var incoming = new CausalBoundaryPredecessor[edgeFields.Length];
+        var stagedEdges = new ulong[checked(Math.Min(batch, ColdWindowRows) * edgeFields.Length)];
+        var cold = new Dictionary<ulong, CausalBoundaryPredecessor>();
+        var requested = new HashSet<ulong>();
         JournalRangeReference? sourceRange = null;
         PublicJournalSegment.Reader? sourceReader = null;
         Span<ulong> row = stackalloc ulong[PublicMediumJournalBridge.Width];
@@ -259,59 +263,76 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                 int count = (int)Math.Min((ulong)batch, through - Checkpoint.LastOrdinal);
                 var pending = new PortableCausalBoundary[count];
                 var identities = new PortableRuntimeEventId[count];
-                for (int i = 0; i < count; ++i)
+                // Stage only a small window of source identities and edges.
+                // The rest of the batch is still built in causal order.
+                for (int window = 0; window < count;)
                 {
-                    ulong ordinal = first + (ulong)i;
-                    if (sourceRange is null || ordinal > sourceRange.Last)
+                    int length = Math.Min(ColdWindowRows, count - window);
+                    cold.Clear();
+                    requested.Clear();
+                    for (int offset = 0; offset < length; ++offset)
                     {
-                        sourceRange = source.FindRange(sourcePin, ordinal)
-                            ?? throw new InvalidDataException("Missing source boundary range.");
-                        var block = source.ReadBlock(sourceRange.Block);
-                        if (block.Reference.Kind != JournalStorageKind.Public ||
-                            ConfidentialJournalRange.IsDescriptor(block))
-                            throw new InvalidOperationException("Confidential causality requires protected custody.");
-                        sourceReader = new PublicJournalSegment.Reader(block, row.Length, sourceRange.First,
-                            sourceRange.Last - sourceRange.First + 1);
+                        int i = window + offset;
+                        ulong ordinal = first + (ulong)i;
+                        if (sourceRange is null || ordinal > sourceRange.Last)
+                        {
+                            sourceRange = source.FindRange(sourcePin, ordinal)
+                                ?? throw new InvalidDataException("Missing source boundary range.");
+                            var block = source.ReadBlock(sourceRange.Block);
+                            if (block.Reference.Kind != JournalStorageKind.Public ||
+                                ConfidentialJournalRange.IsDescriptor(block))
+                                throw new InvalidOperationException("Confidential causality requires protected custody.");
+                            sourceReader = new PublicJournalSegment.Reader(block, row.Length, sourceRange.First,
+                                sourceRange.Last - sourceRange.First + 1);
+                        }
+                        if (!sourceReader!.TryRead(ordinal, row) || row[4] != ordinal ||
+                            row[1] == 0 || row[2] == 0 || row[3] == 0 ||
+                            (row[2] == 1 ? row[13] != 0 : row[13] == 0))
+                            throw new InvalidDataException("Invalid source boundary event.");
+                        identities[i] = new(new(source.JournalId, row[1]), row[2]);
+                        for (int j = 0; j < edgeFields.Length; ++j)
+                        {
+                            ulong edge = row[edgeFields[j]];
+                            if (edge >= ordinal) throw new InvalidDataException("Future boundary dependency.");
+                            stagedEdges[offset * edgeFields.Length + j] = edge;
+                            if (edge != 0 && edge < first && !previous.ContainsKey(edge))
+                                requested.Add(edge);
+                        }
                     }
-                    if (!sourceReader!.TryRead(ordinal, row) || row[4] != ordinal ||
-                        row[1] == 0 || row[2] == 0 || row[3] == 0 ||
-                        (row[2] == 1 ? row[13] != 0 : row[13] == 0))
-                        throw new InvalidDataException("Invalid source boundary event.");
-                    int parentCount = 0;
-                    foreach (int field in NativeMediumVectorProjector.EdgeFields)
+
+                    if (requested.Count != 0)
+                        ResolveColdPredecessors(requested, cold);
+
+                    for (int offset = 0; offset < length; ++offset)
                     {
-                        ulong edge = row[field];
-                        if (edge == 0) continue;
-                        if (edge >= ordinal) throw new InvalidDataException("Future boundary dependency.");
-                        CausalBoundaryPredecessor parent;
-                        if (edge >= first)
+                        int i = window + offset;
+                        var id = identities[i];
+                        int parentCount = 0;
+                        for (int j = 0; j < edgeFields.Length; ++j)
                         {
-                            int index = checked((int)(edge - first));
-                            parent = new(pending[index], identities[index]);
+                            ulong edge = stagedEdges[offset * edgeFields.Length + j];
+                            if (edge == 0) continue;
+                            CausalBoundaryPredecessor parent;
+                            if (edge >= first)
+                            {
+                                int index = checked((int)(edge - first));
+                                parent = new(pending[index], identities[index]);
+                            }
+                            else if (previous.TryGetValue(edge, out var saved)) parent = saved;
+                            else parent = cold[edge];
+                            // Deduplicating physical reads never removes a
+                            // logical edge or its field-specific validation.
+                            if (edgeFields[j] == 13 && parent.Boundary.Counter(id.Context.Ordinal) != id.Sequence - 1)
+                                throw new InvalidDataException("Inconsistent local boundary predecessor.");
+                            incoming[parentCount++] = parent;
                         }
-                        else if (previous.TryGetValue(edge, out var saved)) parent = saved;
-                        else
-                        {
-                            var recipe = ReadRoot(edge);
-                            parent = new(recipe.Lattice is { } lattice
-                                ? lattice.Restore(source.JournalId)
-                                : recipe.Strips is { } strips
-                                    ? recipe.Apply(PortableCausalBoundary.FromUniformIntervals(source.JournalId, strips))
-                                    : recipe.Geometry is { } geometry
-                                        ? PortableCausalBoundary.FromUniformInterval(source.JournalId, geometry)
-                                        : recipe.Apply(writer.RestoreClassifiedPublic(recipe.Basis!)));
-                        }
-                        if (field == 13 && parent.Boundary.Counter(row[1]) != row[2] - 1)
-                            throw new InvalidDataException("Inconsistent local boundary predecessor.");
-                        incoming[parentCount++] = parent;
+                        pending[i] = PortableCausalBoundary.CommitMaxima(id, incoming.AsSpan(0, parentCount));
+                        incoming.AsSpan(0, parentCount).Clear();
                     }
-                    // Every original edge has been resolved and validated.
-                    // Only the union operation uses its maximal antichain.
-                    var id = new PortableRuntimeEventId(new(source.JournalId, row[1]), row[2]);
-                    identities[i] = id;
-                    pending[i] = PortableCausalBoundary.CommitMaxima(id, incoming.AsSpan(0, parentCount));
-                    incoming.AsSpan(0, parentCount).Clear();
+                    window += length;
                 }
+                cold.Clear();
+                requested.Clear();
                 "VBP0"u8.CopyTo(anchor);
                 BinaryPrimitives.WriteUInt64LittleEndian(anchor[4..], sourcePin.Generation);
                 Convert.FromHexString(sourcePin.Digest).CopyTo(anchor[12..]);
