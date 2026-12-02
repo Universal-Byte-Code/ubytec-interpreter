@@ -24,6 +24,27 @@ internal sealed unsafe class NativeMediumJournalSession
     private NativeMediumJournalMode mode;
     private MediumJournalReplayDriver? recovery;
     private bool rootRepairOnly;
+    private Guid publicationJournal;
+    private Func<JournalHeadCheckpoint>? publicationFrontier;
+
+    private static bool SameCheckpoint(JournalHeadCheckpoint a, JournalHeadCheckpoint b) =>
+        a.Generation == b.Generation && a.LastOrdinal == b.LastOrdinal && a.Digest == b.Digest &&
+        a.Root.Kind == b.Root.Kind && a.Root.Length == b.Root.Length && a.Root.Digest == b.Root.Digest;
+
+    // A native ordinal alone is not a storage identity. Bind exactly one
+    // publication bridge for the lifetime of this session.
+    private MediumJournalPublicationDriver BindPublication(MediumJournalPublicationDriver driver,
+        Guid journal, Func<JournalHeadCheckpoint> cleanFrontier)
+    {
+        if (publicationFrontier is not null || journal == Guid.Empty)
+        {
+            driver.Dispose();
+            throw new InvalidOperationException("Native publication already bound or invalid journal identity.");
+        }
+        publicationJournal = journal;
+        publicationFrontier = cleanFrontier;
+        return driver;
+    }
 
     internal NativeMediumJournalSession(InvokeEntry invoke, NativeMediumJournalMode mode,
         nint run, ulong fuel, nint states, ulong stateExtent,
@@ -1109,8 +1130,12 @@ internal sealed unsafe class NativeMediumJournalSession
         if (state.Status != 1 || state.LastOrdinal == 0 || state.LastOrdinal != pin.LastOrdinal ||
             state.Count != 0)
             throw new InvalidOperationException("Checkpoint capture requires an acknowledged durable boundary.");
+        if (publicationFrontier is null || heads.JournalId != publicationJournal ||
+            !SameCheckpoint(publicationFrontier(), pin))
+            throw new InvalidOperationException("Checkpoint capture requires the exact bound publication frontier.");
         var admitted = heads.OpenCheckpoint(pin.Generation, pin.Digest);
-        if (admitted.LastOrdinal != state.LastOrdinal || heads.ReadNext(admitted) is not null)
+        if (!SameCheckpoint(admitted, pin) || admitted.LastOrdinal != state.LastOrdinal ||
+            heads.ReadNext(admitted) is not null)
             throw new InvalidOperationException("Checkpoint capture requires the latest admitted journal head.");
         // Verify the live continuation still belongs to this exact
         // host binding. Addresses are used only for validation.
@@ -1308,14 +1333,15 @@ internal sealed unsafe class NativeMediumJournalSession
     internal MediumJournalPublicationDriver Publish(PublicMediumJournalBridge bridge)
     {
         if (mode != NativeMediumJournalMode.Public) throw new InvalidOperationException("Wrong native mode.");
-        return new(bridge, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow, AcknowledgePublic);
+        return BindPublication(new(bridge, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow, AcknowledgePublic),
+            bridge.JournalId, () => bridge.CleanCheckpoint);
     }
 
     internal MediumJournalPublicationDriver Publish(MixedMediumJournalBridge bridge, ConfidentialJournalRoute route)
     {
         if (mode != NativeMediumJournalMode.Confidential) throw new InvalidOperationException("Wrong native mode.");
-        return new(bridge, route, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
-            AcknowledgePublic, AcknowledgeSecret);
+        return BindPublication(new(bridge, route, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
+            AcknowledgePublic, AcknowledgeSecret), bridge.JournalId, () => bridge.CleanCheckpoint);
     }
 
     internal MediumJournalReplayDriver Replay(PublicMediumJournalReplay cursor)
@@ -1375,8 +1401,7 @@ internal sealed unsafe class NativeMediumJournalSession
             throw new InvalidOperationException("No completed prefix recovery.");
         var pin = proof.Checkpoint;
         var s = Snapshot();
-        if (pin.Digest != current.Digest || pin.Generation != current.Generation ||
-            pin.LastOrdinal != current.LastOrdinal || proof.Matched != current.LastOrdinal ||
+        if (!SameCheckpoint(pin, current) || proof.Matched != current.LastOrdinal ||
             s.LastOrdinal != current.LastOrdinal || s.Count != 0 ||
             (s.LastOrdinal == 0 ? s.Status != 0 : s.Status != 1))
             throw new InvalidOperationException("Recovered continuation and writer checkpoint differ.");
@@ -1391,8 +1416,8 @@ internal sealed unsafe class NativeMediumJournalSession
     internal MediumJournalPublicationDriver Resume(PublicMediumJournalBridge bridge)
     {
         ulong ordinal = Promote(bridge.CleanCheckpoint, NativeMediumJournalMode.PublicReplay);
-        return new(bridge, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
-            AcknowledgePublic, ordinal);
+        return BindPublication(new(bridge, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
+            AcknowledgePublic, ordinal), bridge.JournalId, () => bridge.CleanCheckpoint);
     }
 
     internal MediumJournalPublicationDriver Resume(MixedMediumJournalBridge bridge, ConfidentialJournalRoute route)
@@ -1401,8 +1426,8 @@ internal sealed unsafe class NativeMediumJournalSession
         if (route.Memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
             throw new InvalidOperationException("Confidential recovery requires protected memory.");
         ulong ordinal = Promote(bridge.CleanCheckpoint, NativeMediumJournalMode.ConfidentialReplay);
-        return new(bridge, route, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
-            AcknowledgePublic, AcknowledgeSecret, ordinal);
+        return BindPublication(new(bridge, route, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
+            AcknowledgePublic, AcknowledgeSecret, ordinal), bridge.JournalId, () => bridge.CleanCheckpoint);
     }
 
 
@@ -1417,8 +1442,8 @@ internal sealed unsafe class NativeMediumJournalSession
         var dependency = checkpoint.BindRetainedClockReader(checkpointPin, bridge.JournalId,
             frontier, null, bridge.TryReadDependency);
         ulong ordinal = Promote(frontier, NativeMediumJournalMode.PublicReplay);
-        return new(bridge, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
-            AcknowledgePublic, ordinal, dependency);
+        return BindPublication(new(bridge, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
+            AcknowledgePublic, ordinal, dependency), bridge.JournalId, () => bridge.CleanCheckpoint);
     }
 
     internal MediumJournalPublicationDriver Resume(MixedMediumJournalBridge bridge, ConfidentialJournalRoute route,
@@ -1432,7 +1457,7 @@ internal sealed unsafe class NativeMediumJournalSession
         var dependency = checkpoint.BindRetainedClockReader(checkpointPin, bridge.JournalId,
             frontier, route, bridge.TryReadDependency);
         ulong ordinal = Promote(frontier, NativeMediumJournalMode.ConfidentialReplay);
-        return new(bridge, route, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
-            AcknowledgePublic, AcknowledgeSecret, ordinal, dependency);
+        return BindPublication(new(bridge, route, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
+            AcknowledgePublic, AcknowledgeSecret, ordinal, dependency), bridge.JournalId, () => bridge.CleanCheckpoint);
     }
 }
