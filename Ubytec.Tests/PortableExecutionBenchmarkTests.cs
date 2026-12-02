@@ -1,0 +1,131 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Runtime.CompilerServices;
+using Ubytec.Language.Portable;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace Ubytec.Tests;
+
+/// <summary>Same recurrence in C# JIT, typed reference and temporal runtime.
+/// Phase boundaries are explicit; no unsupported autonomous profile is claimed.
+/// Whole-process allocation deltas include parallel worker allocations.</summary>
+public sealed class PortableExecutionBenchmarkTests(ITestOutputHelper output)
+{
+    [Fact]
+    public void ExecutionSmoke() => Run(16, 1, 0);
+
+    [Fact]
+    public void ExtendedExecution()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_EXEC_BENCH") != "1") return;
+        foreach (int count in new[] { 128, 2048 })
+            Run(count, 7, 2);
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static long Managed(int count)
+    {
+        ulong x = 123;
+        for (ulong i = 0; i < (ulong)count; ++i)
+            x = (x * 33 + i) & 1048575;
+        return (long)x;
+    }
+
+    private void Run(int count, int samples, int warmup)
+    {
+        string source = $$"""
+            process A = Main
+            module (name:"execution-bench",version:"0.1",author:"Ubytec")
+            {
+                func Main() -> t_uint64
+                {
+                    t_uint64 i 0
+                    t_uint64 x 123
+                    while @i < {{count}}UL
+                        x = (@x * 33UL + @i) & 1048575UL
+                        ++i
+                    end
+                    return @x
+                }
+            }
+            """;
+        int fuel = checked(count * 48 + 256);
+        long expected = Managed(count);
+        var batch = PortableTypedProcessSource.Compile(source);
+        var plan = PortableTypedBinary.DecodeModule(batch.Image);
+        int entry = batch.Entries[0];
+        using var process = Process.GetCurrentProcess();
+
+        long Reference()
+        {
+            var result = PortableTypedReference.Run(plan.Functions, entry, fuel: fuel);
+            if (result.Value?.Bits != expected) throw new InvalidDataException("Reference result mismatch.");
+            return 0;
+        }
+
+        long Temporal(int contexts, bool parallel)
+        {
+            var run = PortableTypedTemporal.Run(plan.Functions, Enumerable.Repeat(entry, contexts).ToArray(),
+                fuel: fuel, parallel: parallel);
+            using var snapshot = run.Snapshot;
+            foreach (var result in run.Results)
+                if (result.Fault is not null || result.Value?.Bits != expected)
+                    throw new InvalidDataException("Temporal result mismatch.", result.Fault);
+            return run.Events.Count;
+        }
+
+        long BinaryTemporal()
+        {
+            var run = PortableTypedTemporal.RunProcessModule(batch.Image, fuel: fuel);
+            using var snapshot = run.Snapshot;
+            foreach (var result in run.Results)
+                if (result.Fault is not null || result.Value?.Bits != expected)
+                    throw new InvalidDataException("Binary temporal result mismatch.", result.Fault);
+            return run.Events.Count;
+        }
+
+        long ManagedBatch()
+        {
+            // Batch the short JIT calls; consume the result every time.
+            long checksum = 0;
+            for (int i = 0; i < 1000; i++) checksum += Managed(count);
+            if (checksum != 1000 * expected) throw new InvalidDataException("JIT result mismatch.");
+            return 0;
+        }
+
+        (string Name, long Work, Func<long> Action)[] cases =
+        [
+            ("csharp_jit_batched", 1000L * count, ManagedBatch),
+            ("source_to_process_image", 1, () => PortableTypedProcessSource.Compile(source).Image.Length),
+            ("decode_and_verify", 1, () => PortableTypedBinary.DecodeModule(batch.Image).Functions.Count),
+            ("typed_reference", count, Reference),
+            ("temporal_plan_single", count, () => Temporal(1, false)),
+            ("temporal_plan_two_serial", 2L * count, () => Temporal(2, false)),
+            ("temporal_plan_two_parallel", 2L * count, () => Temporal(2, true)),
+            ("temporal_binary_single", count, BinaryTemporal)
+        ];
+
+        output.WriteLine("iterations={0}; image_bytes={1}; expected={2}; stopwatch_hz={3}",
+            count, batch.Image.Length, expected, Stopwatch.Frequency);
+        output.WriteLine("phase,sample,work,elapsed_ns,process_cpu_ms,process_allocated_bytes,working_set_bytes,peak_working_set_bytes,gen0,gen1,gen2,phase_result");
+        for (int sample = -warmup; sample < samples; ++sample)
+        {
+            for (int offset = 0; offset < cases.Length; ++offset)
+            {
+                var item = cases[(offset + sample + warmup) % cases.Length];
+                long allocated = GC.GetTotalAllocatedBytes(precise: true);
+                int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+                TimeSpan cpu = process.TotalProcessorTime;
+                long start = Stopwatch.GetTimestamp();
+                long value = item.Action();
+                double elapsed = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+                long allocationDelta = GC.GetTotalAllocatedBytes(precise: true) - allocated;
+                process.Refresh();
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"{item.Name},{sample},{item.Work},{elapsed:F0},{(process.TotalProcessorTime - cpu).TotalMilliseconds:F3},{allocationDelta},{process.WorkingSet64},{process.PeakWorkingSet64},{GC.CollectionCount(0)-g0},{GC.CollectionCount(1)-g1},{GC.CollectionCount(2)-g2},{value}"));
+            }
+        }
+    }
+}
