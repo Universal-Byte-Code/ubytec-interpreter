@@ -1,0 +1,200 @@
+using System.Buffers.Binary;
+using System.Runtime.CompilerServices;
+
+namespace Ubytec.Language.Portable;
+
+internal sealed partial class PortableCausalBoundary
+{
+    // UCP0: immutable public pages, postorder records. The record's two
+    // references are either earlier local slots or authenticated page pins.
+    // Page size is a packing policy, never a maximum history size.
+    private const int PageHeader = 24, PageRecord = 100;
+    internal const int RegionsPerPage = 40;
+
+    internal sealed record PublicPagePin(JournalStorageReference Page, int Slot);
+
+    /// <summary>Single-writer, append-only public archive. Use only with
+    /// classified-public surfaces; not an authority or secret codec.
+    /// The weak identity index avoids revisiting unchanged live subtrees
+    /// without retaining their history. This does not claim cross-process
+    /// region deduplication. No existing journal sweep may retire these pages.
+    /// The caller must durably authenticate and pin returned roots.</summary>
+    internal sealed class PublicPageWriter(IJournalBlockStore store, Guid session)
+    {
+        private sealed class Location(int slot)
+        {
+            internal readonly int Slot = slot;
+            internal JournalStorageReference? Page;
+            internal PublicPagePin Pin() => new(Page ?? throw new InvalidOperationException("Unsealed page."), Slot);
+        }
+
+        private readonly ConditionalWeakTable<Node, Location> known = new();
+        private readonly byte[] staging = new byte[PageHeader + RegionsPerPage * PageRecord];
+        private readonly List<Location> pending = new(RegionsPerPage);
+        private bool failed;
+
+        internal PublicPagePin StoreClassifiedPublic(PortableCausalBoundary boundary)
+        {
+            ArgumentNullException.ThrowIfNull(boundary);
+            if (session == Guid.Empty || boundary.Session != session)
+                throw new InvalidOperationException("Incompatible causal archive session.");
+            if (failed) throw new InvalidOperationException("Archive writer faulted; reopen it.");
+            try
+            {
+                var location = Write(boundary.root);
+                Flush();
+                return location.Pin();
+            }
+            catch { failed = true; throw; }
+        }
+
+        private Location Write(Node? node)
+        {
+            if (node is not null && known.TryGetValue(node, out var saved)) return saved;
+            Location? left = null, right = null;
+            if (node is { Uniform: false })
+            {
+                left = Write(node.Left);
+                right = Write(node.Right);
+            }
+            if (pending.Count == RegionsPerPage) Flush();
+            var location = new Location(pending.Count);
+            var record = staging.AsSpan(PageHeader + location.Slot * PageRecord, PageRecord);
+            record.Clear();
+            record[0] = node is null ? (byte)0 : node.Uniform ? (byte)1 : (byte)2;
+            record[1] = (byte)(node?.Height ?? 0);
+            BinaryPrimitives.WriteUInt64LittleEndian(record[4..], node?.Origin ?? 0);
+            if (record[0] == 1) BinaryPrimitives.WriteUInt64LittleEndian(record[12..], node!.Max);
+            if (record[0] == 2)
+            {
+                EncodeLocation(record.Slice(20, 40), left!);
+                EncodeLocation(record.Slice(60, 40), right!);
+            }
+            pending.Add(location);
+            if (node is not null) known.Add(node, location);
+            return location;
+        }
+
+        private static void EncodeLocation(Span<byte> destination, Location location)
+        {
+            BinaryPrimitives.WriteInt32LittleEndian(destination[4..], location.Slot);
+            if (location.Page is not { } page) return;
+            BinaryPrimitives.WriteInt32LittleEndian(destination, page.Length);
+            Convert.FromHexString(page.Digest).CopyTo(destination[8..]);
+        }
+
+        private void Flush()
+        {
+            if (pending.Count == 0) return;
+            "UCP0"u8.CopyTo(staging);
+            session.TryWriteBytes(staging.AsSpan(4, 16));
+            BinaryPrimitives.WriteInt32LittleEndian(staging.AsSpan(20), pending.Count);
+            var block = JournalStorageBlock.FromPublic(staging.AsSpan(0, PageHeader + pending.Count * PageRecord));
+            store.Put(block);
+            foreach (var location in pending) location.Page = block.Reference;
+            pending.Clear();
+        }
+    }
+
+    private readonly record struct PageRegion(byte Kind, int Height, ulong Origin, ulong Counter,
+        PublicPagePin? Left, PublicPagePin? Right);
+
+    private static int PageCount(int length)
+    {
+        int bytes = length - PageHeader;
+        if (bytes <= 0 || bytes % PageRecord != 0 || bytes / PageRecord > RegionsPerPage)
+            throw new InvalidDataException("Invalid causal page extent.");
+        return bytes / PageRecord;
+    }
+
+    private static PublicPagePin DecodeLocation(ReadOnlySpan<byte> bytes, PublicPagePin owner)
+    {
+        int length = BinaryPrimitives.ReadInt32LittleEndian(bytes);
+        int slot = BinaryPrimitives.ReadInt32LittleEndian(bytes[4..]);
+        if (length == 0)
+        {
+            if (slot < 0 || slot >= owner.Slot || bytes[8..].IndexOfAnyExcept((byte)0) >= 0)
+                throw new InvalidDataException("Invalid local causal page reference.");
+            return new(owner.Page, slot);
+        }
+        if (slot < 0 || slot >= PageCount(length))
+            throw new InvalidDataException("Invalid external causal page slot.");
+        return new(new JournalStorageReference(JournalStorageKind.Public, length,
+            Convert.ToHexString(bytes[8..])), slot);
+    }
+
+    private static PageRegion ReadPageRegion(IJournalBlockStore store, Guid session, PublicPagePin pin)
+    {
+        int count = PageCount(pin.Page.Length);
+        if (pin.Page.Kind != JournalStorageKind.Public || pin.Slot < 0 || pin.Slot >= count)
+            throw new InvalidDataException("Invalid public causal page pin.");
+        // Parse just one record inside the provider lease. No nested reads.
+        return store.ReadPublic(pin.Page, bytes =>
+        {
+            if (bytes.Length != pin.Page.Length || !bytes[..4].SequenceEqual("UCP0"u8) ||
+                new Guid(bytes.Slice(4, 16)) != session ||
+                BinaryPrimitives.ReadInt32LittleEndian(bytes[20..]) != count)
+                throw new InvalidDataException("Invalid causal page header.");
+            var record = bytes.Slice(PageHeader + pin.Slot * PageRecord, PageRecord);
+            byte kind = record[0];
+            int height = record[1];
+            ulong origin = BinaryPrimitives.ReadUInt64LittleEndian(record[4..]);
+            ulong counter = BinaryPrimitives.ReadUInt64LittleEndian(record[12..]);
+            if (record[2] != 0 || record[3] != 0 || height > 64 || Align(origin, height) != origin)
+                throw new InvalidDataException("Invalid causal page region.");
+            if (kind == 2 && height > 0 && counter == 0)
+                return new PageRegion(kind, height, origin, 0,
+                    DecodeLocation(record.Slice(20, 40), pin), DecodeLocation(record.Slice(60, 40), pin));
+            if (record[20..].IndexOfAnyExcept((byte)0) < 0 &&
+                (kind == 0 && height == 0 && origin == 0 && counter == 0 || kind == 1 && counter != 0))
+                return new PageRegion(kind, height, origin, counter, null, null);
+            throw new InvalidDataException("Invalid causal page record.");
+        });
+    }
+
+    private static void RequirePageChild(PageRegion parent, PageRegion child, bool right)
+    {
+        if (child.Kind == 0 || child.Height >= parent.Height ||
+            Align(child.Origin, parent.Height) != parent.Origin || InRight(child.Origin, parent.Height) != right)
+            throw new InvalidDataException("Invalid causal page child.");
+    }
+
+    internal static PortableCausalBoundary RestoreClassifiedPublicPages(IJournalBlockStore store,
+        Guid session, PublicPagePin pin)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(pin);
+        if (session == Guid.Empty) throw new ArgumentException("Missing causal session.");
+        Node? ReadNode(PageRegion region)
+        {
+            if (region.Kind == 0) return null;
+            if (region.Kind == 1) return new Node(region.Origin, region.Height, region.Counter);
+            var left = ReadPageRegion(store, session, region.Left!);
+            var right = ReadPageRegion(store, session, region.Right!);
+            RequirePageChild(region, left, false); RequirePageChild(region, right, true);
+            var result = Combine(ReadNode(left), ReadNode(right))!;
+            if (result.Uniform || result.Origin != region.Origin || result.Height != region.Height)
+                throw new InvalidDataException("Noncanonical causal page branch.");
+            return result;
+        }
+        return new(session, ReadNode(ReadPageRegion(store, session, pin)));
+    }
+
+    internal static ulong ReadClassifiedPublicPageCounter(IJournalBlockStore store,
+        Guid session, PublicPagePin pin, ulong dimension)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(pin);
+        if (session == Guid.Empty) throw new ArgumentException("Missing causal session.");
+        var region = ReadPageRegion(store, session, pin);
+        while (region.Kind != 0 && Align(dimension, region.Height) == region.Origin)
+        {
+            if (region.Kind == 1) return region.Counter;
+            bool right = InRight(dimension, region.Height);
+            var child = ReadPageRegion(store, session, (right ? region.Right : region.Left)!);
+            RequirePageChild(region, child, right);
+            region = child;
+        }
+        return 0;
+    }
+}
