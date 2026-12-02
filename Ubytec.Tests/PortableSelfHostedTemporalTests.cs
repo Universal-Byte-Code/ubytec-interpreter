@@ -5447,6 +5447,38 @@ public sealed class PortableSelfHostedTemporalTests
                                 checkpointPin with { LastOrdinal = checkpointPin.LastOrdinal - 1 }, 3, retainedEvent));
                             Assert.Throws<InvalidDataException>(() => reopenedCheckpoint.OpenComplete(
                                 checkpointPin with { LastOrdinal = checkpointPin.LastOrdinal - 1 }));
+                            int suffixReads = 0;
+                            bool ReadSuffix(ulong ordinal, Span<ulong> destination)
+                            {
+                                ++suffixReads;
+                                destination.Fill(123UL);
+                                destination[3] = 4;
+                                destination[4] = ordinal;
+                                return ordinal == 4;
+                            }
+                            var readClock = reopenedCheckpoint.BindRetainedClockReader(checkpointPin,
+                                secondHeads.JournalId, interrupted, null, ReadSuffix);
+                            foreach (var expected in evidenceBefore)
+                            {
+                                Assert.True(readClock(expected[0], retainedEvent));
+                                for (int field = 0; field < retainedEvent.Length; ++field)
+                                    Assert.Equal(field == 3 ? expected[1] : field == 4 ? expected[0] : 0UL,
+                                        retainedEvent[field]);
+                            }
+                            Assert.False(readClock(1, retainedEvent));
+                            Assert.All(retainedEvent, cell => Assert.Equal(0UL, cell));
+                            Assert.Equal(0, suffixReads);
+                            Assert.True(readClock(4, retainedEvent));
+                            Assert.Equal(4UL, retainedEvent[3]);
+                            Assert.Equal(4UL, retainedEvent[4]);
+                            Assert.Equal(1, suffixReads);
+                            Assert.False(readClock(5, retainedEvent));
+                            Assert.All(retainedEvent, cell => Assert.Equal(0UL, cell));
+                            Assert.Equal(2, suffixReads);
+                            Assert.Throws<InvalidDataException>(() => reopenedCheckpoint.BindRetainedClockReader(
+                                checkpointPin, Guid.NewGuid(), interrupted, null, ReadSuffix));
+                            Assert.Throws<InvalidDataException>(() => reopenedCheckpoint.BindRetainedClockReader(
+                                checkpointPin, secondHeads.JournalId, interrupted with { LastOrdinal = 2 }, null, ReadSuffix));
                         }
                         using var capturedTypes = rootRecovery.CaptureCheckpointTypes(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);

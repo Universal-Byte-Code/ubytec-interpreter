@@ -475,6 +475,92 @@ internal sealed class MediumCheckpointStore : IDisposable
     internal bool TryReadRetainedVector(JournalHeadCheckpoint pin, ulong ordinal, Span<ulong> destination) =>
         ReadRetained(pin, ordinal, destination, vector: true);
 
+
+    // The scheduler's scalar dependency resolver needs only clock and
+    // ordinal. Never materialize the full protected event in its stack
+    // scratch. All checkpoint, state and per-ordinal checks still apply.
+    private bool TryReadRetainedClock(JournalHeadCheckpoint pin, ulong ordinal, Span<ulong> destination)
+    {
+        if (destination.Length != PublicMediumJournalBridge.Width)
+            throw new ArgumentException("Invalid retained clock destination.");
+        destination.Clear();
+        if (ordinal == 0 || ordinal > sourcePin.LastOrdinal || busy)
+            throw new InvalidOperationException("Retained clock outside the admitted prefix.");
+        busy = true;
+        try
+        {
+            _ = OpenComplete(pin);
+            RequireStateAuthority();
+            ulong clock = 0;
+            bool found = evidence.TryVisit(evidencePin, ordinal, record =>
+            {
+                if (record[0] != ordinal || record[1] == 0 || record[1] == ulong.MaxValue)
+                    throw new InvalidDataException("Invalid retained dependency clock.");
+                clock = record[1];
+            });
+            RequireStateAuthority();
+            if (!found) return false;
+            destination[3] = clock;
+            destination[4] = ordinal;
+            return true;
+        }
+        catch
+        {
+            destination.Clear();
+            throw;
+        }
+        finally { busy = false; }
+    }
+
+    // Bind once at the exact independently recovered clean publication
+    // frontier. Prefix ordinals always use the authenticated checkpoint;
+    // suffix ordinals always use the existing published-journal reader.
+    // Missing prefix evidence is terminal to that dependency lookup,
+    // never a reason to fall back to the original journal.
+    // This does not authorize restoring an unexecuted native candidate.
+    internal MediumJournalReplayDriver.ReadDependency BindRetainedClockReader(
+        JournalHeadCheckpoint pin, Guid journal, JournalHeadCheckpoint frontier,
+        ConfidentialJournalRoute? route, MediumJournalReplayDriver.ReadDependency suffix)
+    {
+        ArgumentNullException.ThrowIfNull(suffix);
+        if (busy || journal != source || !SamePin(sourcePin, frontier))
+            throw new InvalidDataException("Retained dependency source frontier differs.");
+        if ((access is null) != (route is null) ||
+            (access is not null && (route!.Domain != access.Domain ||
+                route.Policy.Digest != access.Policy.Digest || route.Memory != memory)))
+            throw new UnauthorizedAccessException("Retained dependency publication policy differs.");
+        _ = OpenComplete(pin);
+        return (ordinal, destination) =>
+        {
+            if (destination.Length != PublicMediumJournalBridge.Width)
+                throw new ArgumentException("Invalid publication dependency extent.");
+            destination.Clear();
+            if (ordinal == 0) return false;
+            if (ordinal <= sourcePin.LastOrdinal)
+                return TryReadRetainedClock(pin, ordinal, destination);
+            try
+            {
+                if (!suffix(ordinal, destination))
+                {
+                    destination.Clear();
+                    return false;
+                }
+                ulong clock = destination[3];
+                if (destination[4] != ordinal || clock == 0 || clock == ulong.MaxValue)
+                    throw new InvalidDataException("Invalid suffix dependency clock.");
+                destination.Clear();
+                destination[3] = clock;
+                destination[4] = ordinal;
+                return true;
+            }
+            catch
+            {
+                destination.Clear();
+                throw;
+            }
+        };
+    }
+
     public void Dispose()
     {
         if (busy) throw new InvalidOperationException("Cannot dispose active checkpoint storage.");
