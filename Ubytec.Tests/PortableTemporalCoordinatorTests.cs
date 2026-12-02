@@ -192,6 +192,36 @@ public sealed class PortableTemporalCoordinatorTests
     }
 
     [Fact]
+    public void TypedSnapshotTraceOwnsFixedPrefixAndRetiresIndependentSecrets()
+    {
+        Guid session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        using var ledger = new PortableEventPublication(session, 16, PortableEventDomain.Semantic);
+        var first = ledger.Publish(new PortableTemporalEffect(new(context, 1),
+            PortableTemporalEffectKind.Yield, 1, 42, []));
+        var second = ledger.Publish(new PortableTemporalEffect(new(context, 2),
+            PortableTemporalEffectKind.Yield, 2, 73, [first.Id]), PortableEventVisibility.Secret);
+        using var trace = new PortableSnapshotTrace(ledger.Events);
+        ledger.Publish(new PortableTemporalEffect(new(context, 3),
+            PortableTemporalEffectKind.Yield, 3, 99, [second.Id]));
+        Assert.Equal(2, trace.Count);
+        ledger.Dispose();
+        Assert.Equal(PortableSnapshotTrace.Format(first), trace[0]);
+        Assert.Equal(PortableSnapshotTrace.Format(second), trace[1]);
+        using (var json = System.Text.Json.JsonDocument.Parse(trace[1]))
+        {
+            Assert.Equal(73UL, json.RootElement.GetProperty("Value").GetUInt64());
+            Assert.Equal(2UL, json.RootElement.GetProperty("Sequence").GetUInt64());
+            Assert.Equal(1UL, json.RootElement.GetProperty("Dependencies")[0][1].GetUInt64());
+        }
+        Assert.Equal(trace.ToArray(), trace.ToArray());
+        trace.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => { _ = trace.Count; });
+        Assert.Throws<ObjectDisposedException>(() => { _ = trace[0]; });
+        Assert.Throws<ObjectDisposedException>(() => { _ = trace[1]; });
+    }
+
+    [Fact]
     public void ConfidentialRevocationsAdmitInJournalOrderBeforePreparation()
     {
         Guid declaration = Guid.NewGuid();

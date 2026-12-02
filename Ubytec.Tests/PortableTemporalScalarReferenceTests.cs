@@ -159,7 +159,7 @@ public sealed class PortableTemporalScalarReferenceTests
             [0], 1, 1000, 1000, false, 32, 8, PortableExecutionProfile.DirectOnly, null,
             isSecretFunction: _ => true);
         Assert.IsType<PortableProtectedSequence<PortableScalarBoundary>>(outcome.Trace);
-        Assert.IsType<PortableProtectedSequence<string>>(outcome.SemanticState.Trace);
+        Assert.IsType<PortableSnapshotTrace>(outcome.SemanticState.Trace);
         Assert.Contains(outcome.Trace, x => x.Result == 42);
         var trace = outcome.Trace;
         var replay = outcome.TakeSemanticState();

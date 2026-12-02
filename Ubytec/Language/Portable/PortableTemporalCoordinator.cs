@@ -800,30 +800,13 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     {
         using var captureProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Capture);
         RequireBoundary();
-        var trace = new PortableProtectedSequence<string>();
+        PortableSnapshotTrace? trace = null;
         PortableProtectedSequence<PortableJournalEntry>? journal = null, pending = null;
         PortableProtectedSequence<string>? contexts = null;
         try
         {
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.CaptureTrace))
-        foreach (var e in Events)
-            trace.Add(JsonSerializer.Serialize(new
-        {
-            e.CommitSequence, e.LogicalTime, Context = e.Id.Context.Ordinal, e.Id.Sequence, e.Visibility,
-            Lifecycle = e.Lifecycle?.Kind, Activation = e.Lifecycle?.Activation.Ordinal ?? e.Instruction?.Activation.Ordinal,
-            Instance = e.Lifecycle?.Instance.Ordinal ?? e.Instruction?.Instance.Ordinal,
-            Function = e.Lifecycle?.FunctionIndex ?? e.Instruction?.Occurrence.FunctionIndex,
-            Occurrence = e.Instruction?.Occurrence, e.Scalar,
-            Dependency = e.Dependency is { } d ? new[] { d.Context.Ordinal, d.Sequence } : null,
-            Kind = e.Effect?.Kind, Round = e.Effect?.Round, Value = e.Effect?.Value, Aux = e.Effect?.Auxiliary,
-            Shared = e.Effect?.Shared, Message = e.Effect?.Message, Typed = e.Effect?.Typed,
-            DesignationMessage = e.Effect?.DesignationMessage,
-            ReferentType = e.Effect?.ReferentType, Aggregate = e.Effect?.Aggregate,
-            AggregateMessage = e.Effect?.AggregateMessage,
-            AggregateValueMessage = e.Effect?.AggregateValueMessage,
-            Dependencies = e.Effect?.Dependencies.Select(d => new[] { d.Context.Ordinal, d.Sequence }).ToArray()
-        }), e.Visibility == PortableEventVisibility.Secret);
-        trace.Seal();
+            trace = new PortableSnapshotTrace(Events);
         contexts = new PortableProtectedSequence<string>();
         foreach (var pair in _contexts)
         {
@@ -845,7 +828,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         }
         catch
         {
-            trace.Dispose();
+            trace?.Dispose();
             contexts?.Dispose();
             journal?.Dispose();
             pending?.Dispose();
