@@ -29,6 +29,50 @@ internal sealed class MediumJournalVectorArchive
         retained = checkpoint; retainedPin = pin; retainedThrough = through;
     }
 
+
+    internal void RequireRetainedPrefix(MediumCheckpointStore? checkpoint, JournalHeadCheckpoint? pin)
+    {
+        if (!ReferenceEquals(retained, checkpoint) ||
+            (retained is null ? pin is not null : pin is null || retainedPin is null ||
+                pin.Generation != retainedPin.Generation || pin.LastOrdinal != retainedPin.LastOrdinal ||
+                pin.Digest != retainedPin.Digest || pin.Root.Kind != retainedPin.Root.Kind ||
+                pin.Root.Length != retainedPin.Root.Length || pin.Root.Digest != retainedPin.Root.Digest))
+            throw new InvalidDataException("Archive retained prefix differs from checkpoint predecessor.");
+    }
+
+    // Public evidence construction must obey exactly the same retained
+    // prefix boundary as vector derivation. No source-payload fallback.
+    internal void ReadCheckpointEvent(ulong ordinal, Span<ulong> destination)
+    {
+        if (destination.Length != SourceWidth)
+            throw new ArgumentException("Wrong checkpoint event extent.");
+        destination.Clear();
+        if (ordinal == 0 || ordinal > Checkpoint.LastOrdinal)
+            throw new InvalidDataException("Checkpoint event outside the vector frontier.");
+        try
+        {
+            if (retained is not null && ordinal <= retainedThrough)
+            {
+                if (!retained.TryReadRetainedDependency(retainedPin!, ordinal, destination))
+                    throw new InvalidDataException("Missing retained public checkpoint event.");
+            }
+            else
+            {
+                var range = source.FindRange(sourcePin, ordinal)
+                    ?? throw new InvalidDataException("Missing public checkpoint event range.");
+                var block = source.ReadBlock(range.Block);
+                if (block.Reference.Kind != JournalStorageKind.Public ||
+                    ConfidentialJournalRange.IsDescriptor(block) ||
+                    !new PublicJournalSegment.Reader(block, SourceWidth, range.First,
+                        range.Last - range.First + 1).TryRead(ordinal, destination))
+                    throw new InvalidDataException("Invalid public checkpoint event.");
+            }
+            if (destination[4] != ordinal || destination[3] == 0)
+                throw new InvalidDataException("Invalid public checkpoint event identity.");
+        }
+        catch { destination.Clear(); throw; }
+    }
+
     internal static FileJournalHeadStore OpenBound(string directory, IJournalBlockStore blocks,
         FileJournalHeadStore source, Guid archiveJournal, string sourceGenesisDigest,
         ReadOnlySpan<byte> masterKey, IJournalDirectoryBarrier? barrier = null)

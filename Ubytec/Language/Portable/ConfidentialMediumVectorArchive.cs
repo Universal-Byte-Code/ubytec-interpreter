@@ -33,6 +33,16 @@ internal sealed class ConfidentialMediumVectorArchive
         retained = checkpoint; retainedPin = pin; retainedThrough = through;
     }
 
+
+    internal void RequireRetainedPrefix(MediumCheckpointStore? checkpoint, JournalHeadCheckpoint? pin)
+    {
+        if (!ReferenceEquals(retained, checkpoint) ||
+            (retained is null ? pin is not null : pin is null || retainedPin is null ||
+                pin.Generation != retainedPin.Generation || pin.LastOrdinal != retainedPin.LastOrdinal ||
+                pin.Digest != retainedPin.Digest || pin.Root.Kind != retainedPin.Root.Kind ||
+                pin.Root.Length != retainedPin.Root.Length || pin.Root.Digest != retainedPin.Root.Digest))
+            throw new InvalidDataException("Archive retained prefix differs from checkpoint predecessor.");
+    }
     internal void RequireEvidenceAuthority(ConfidentialMediumReplayAuthority expected)
     {
         if (!ReferenceEquals(access, expected))
