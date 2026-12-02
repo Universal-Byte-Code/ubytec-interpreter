@@ -12,16 +12,18 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
     private const int ArchiveWidth = 19, HeaderBytes = 44, PinBytes = 40;
     private readonly FileJournalHeadStore source, heads;
     private readonly JournalHeadCheckpoint sourcePin;
-    private readonly FileJournalBlockStore pages;
+    private readonly IJournalBlockStore pages;
+    private readonly SegmentedCausalPageStore? segments;
     private readonly PortableCausalBoundary.PublicPageWriter writer;
     private bool faulted;
     internal JournalHeadCheckpoint Checkpoint { get; private set; }
 
     private MediumJournalBoundaryArchive(FileJournalHeadStore source, JournalHeadCheckpoint sourcePin,
-        FileJournalHeadStore heads, FileJournalBlockStore pages, JournalHeadCheckpoint checkpoint)
+        FileJournalHeadStore heads, IJournalBlockStore pages, JournalHeadCheckpoint checkpoint)
     {
         this.source = source; this.sourcePin = sourcePin; this.heads = heads; this.pages = pages;
         Checkpoint = checkpoint;
+        segments = pages as SegmentedCausalPageStore;
         writer = new(pages, source.JournalId, compact: true);
         RequireAnchor(checkpoint);
     }
@@ -32,7 +34,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
     internal static MediumJournalBoundaryArchive Open(string directory, JournalStorageAccess access,
         FileJournalHeadStore source, JournalHeadCheckpoint sourcePin, Guid archiveId,
         string sourceGenesisDigest, ReadOnlySpan<byte> masterKey, JournalHeadCheckpoint? minimum = null,
-        IJournalDirectoryBarrier? barrier = null)
+        IJournalDirectoryBarrier? barrier = null, bool segmentedPages = false)
     {
         if (source.RowWidth != PublicMediumJournalBridge.Width || archiveId == Guid.Empty ||
             archiveId == source.JournalId || masterKey.Length != 32)
@@ -44,7 +46,12 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         source.JournalId.TryWriteBytes(binding[..16]);
         archiveId.TryWriteBytes(binding[16..32]);
         Convert.FromHexString(genesis.Digest).CopyTo(binding[32..]);
-        var pages = new FileJournalBlockStore(Path.Combine(directory, "blocks"), access);
+        var blocks = new FileJournalBlockStore(Path.Combine(directory, "blocks"), access);
+        string segmentDirectory = Path.Combine(directory, "segments");
+        // Reopening an existing segmented archive must not silently fall
+        // back to loose-file writes. Old loose pages remain addressable.
+        IJournalBlockStore pages = segmentedPages || Directory.Exists(segmentDirectory)
+            ? new SegmentedCausalPageStore(segmentDirectory, blocks, access, barrier) : blocks;
         FileJournalHeadStore? heads = null;
         try
         {
@@ -53,7 +60,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
             mac.AppendData(binding);
             if (!mac.TryGetHashAndReset(key, out int written) || written != 32)
                 throw new CryptographicException("Cannot derive boundary archive key.");
-            heads = new(Path.Combine(directory, "heads"), pages, archiveId, ArchiveWidth, key, barrier);
+            heads = new(Path.Combine(directory, "heads"), blocks, archiveId, ArchiveWidth, key, barrier);
             var current = minimum is null ? heads.Create() :
                 heads.OpenCheckpoint(minimum.Generation, minimum.Digest);
             // Recover only from the independently pinned minimum.
@@ -203,6 +210,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                     incoming.AsSpan(0, parentCount).Clear();
                 }
                 var pins = writer.StoreClassifiedPublicBatch(pending);
+                // No root becomes durable before all of its page locators.
+                segments?.Flush();
                 var table = new byte[checked(HeaderBytes + count * PinBytes)];
                 "VBP0"u8.CopyTo(table);
                 BinaryPrimitives.WriteUInt64LittleEndian(table.AsSpan(4), sourcePin.Generation);
@@ -215,8 +224,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                     Convert.FromHexString(pins[i].Page.Digest).CopyTo(record[8..]);
                 }
                 byte[] packed = EncodePackedRoots(table.AsSpan(0, HeaderBytes), pins);
-                // FileJournalHeadStore uses the same provider; strict
-                // publication synchronizes its page files before the head.
+                // The loose provider is synchronized by the head store.
+                // Segments use their own barrier before head publication.
                 Checkpoint = heads.Append(Checkpoint, first, (ulong)count,
                     JournalStorageBlock.FromPublic(packed.Length < table.Length ? packed : table));
                 previous.Clear();

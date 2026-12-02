@@ -6,10 +6,13 @@ namespace Ubytec.Tests;
 public sealed class PortableCausalBoundaryJournalIntegrationTests
 {
     [Theory]
-    [InlineData(1)]
-    [InlineData(17)]
-    [InlineData(128)]
-    public void ManagedArchiveMatchesSparseOracleAcrossChunkAndRecoveryBoundaries(int recordsPerChunk)
+    [InlineData(1, false)]
+    [InlineData(17, false)]
+    [InlineData(128, false)]
+    [InlineData(1, true)]
+    [InlineData(17, true)]
+    [InlineData(128, true)]
+    public void ManagedArchiveMatchesSparseOracleAcrossChunkAndRecoveryBoundaries(int recordsPerChunk, bool segmented)
     {
         string directory = Directory.CreateTempSubdirectory("ubytec-causal-integration-").FullName;
         try
@@ -61,7 +64,7 @@ public sealed class PortableCausalBoundaryJournalIntegrationTests
             Guid archiveId = Guid.NewGuid();
             JournalHeadCheckpoint pagedMinimum;
             using (var paged = MediumJournalBoundaryArchive.Open(pagedPath, JournalStorageAccess.Buffered,
-                source, sourcePin, archiveId, genesis.Digest, new byte[32]))
+                source, sourcePin, archiveId, genesis.Digest, new byte[32], segmentedPages: segmented))
             {
                 pagedMinimum = paged.Checkpoint;
                 Assert.Equal(48UL, paged.Extend(48, recordsPerChunk, 4096).LastOrdinal);
