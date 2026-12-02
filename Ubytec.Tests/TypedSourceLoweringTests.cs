@@ -12,6 +12,12 @@ public sealed class TypedSourceLoweringTests
             helpers + "\nfunc Main() -> " + result + "\n{\n" + body + "\n}\n}");
 
     [Theory]
+    [InlineData("return 6 | 3", 7)]
+    [InlineData("return 1 | 6 & 2", 3)]
+    [InlineData("return (1 | 6) & 2", 2)]
+    [InlineData("return 1 | 2 << 3", 17)]
+    [InlineData("return 1 | 2 | 4", 7)]
+    [InlineData("t_int64 x 0\nt_int64 result = 1 | (x = 2)\nreturn @result + @x", 5)]
     [InlineData("t_int64 x 42\nt_int64& ref = x\nt_int64&& outer = ref\n@@outer = 73\nreturn @@@outer", 73)]
     [InlineData("t_int64 x 42\nt_int64& ref = x\nt_int64 before = (@ref)++\n++@ref\nreturn @before + @@ref", 86)]
     [InlineData("t_int64 x 0\nt_int64& ref = x\nwhile @@ref < 7\n++@ref\nend\nreturn @x", 7)]
