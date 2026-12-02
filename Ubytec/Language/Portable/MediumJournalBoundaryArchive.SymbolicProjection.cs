@@ -5,15 +5,16 @@ internal sealed partial class MediumJournalBoundaryArchive
     // Experimental projection path. Existing encoders and radix remain
     // authoritative fallback. Do not select this policy implicitly.
     private bool enableSymbolicProjection;
-    private readonly record struct SymbolicParent(PortableSymbolicCausalBoundary State, PortableRuntimeEventId Id);
+    private readonly record struct SymbolicParent(PortableCompositeCausalBoundary State, PortableRuntimeEventId Id);
     internal long SymbolicRows { get; private set; }
     internal long SymbolicTables { get; private set; }
     internal long SymbolicReentries { get; private set; }
+    internal long CompositeRows { get; private set; }
 
     // Re-enter only at a publication boundary with a selected exact
     // dense geometry model. This provides a natural hysteresis window:
     // do not repeatedly extract runs from an irregular radix tree.
-    private void ReenterSymbolicBatch(byte[] table, PortableSymbolicCausalBoundary?[] roots)
+    private void ReenterSymbolicBatch(byte[] table, PortableCompositeCausalBoundary?[] roots)
     {
         if (!IsModelTable(table)) return;
         var model = DecodeGeometryModel(table, (ulong)roots.Length);
@@ -21,18 +22,18 @@ internal sealed partial class MediumJournalBoundaryArchive
         {
             if (roots[i] is not null) continue;
             var recipe = model.Recipe((ulong)i);
-            roots[i] = recipe.Geometry is { } single
+            roots[i] = new PortableCompositeCausalBoundary(recipe.Geometry is { } single
                 ? PortableSymbolicCausalBoundary.Create(source.JournalId, 1, 0, [single])
                 : recipe.Lattice is { } lattice
                     ? PortableSymbolicCausalBoundary.Create(source.JournalId, lattice.Stride, lattice.Residue, lattice.Intervals)
-                    : PortableSymbolicCausalBoundary.Create(source.JournalId, 1, 0, recipe.Strips!);
+                    : PortableSymbolicCausalBoundary.Create(source.JournalId, 1, 0, recipe.Strips!));
             ++SymbolicReentries;
         }
     }
 
-    private static PortableSymbolicCausalBoundary? TryProjectSymbolically(PortableRuntimeEventId id,
+    private static PortableCompositeCausalBoundary? TryProjectSymbolically(PortableRuntimeEventId id,
         ulong first, ReadOnlySpan<ulong> edges, ReadOnlySpan<int> fields,
-        PortableRuntimeEventId[] identities, PortableSymbolicCausalBoundary?[] pending,
+        PortableRuntimeEventId[] identities, PortableCompositeCausalBoundary?[] pending,
         Dictionary<ulong, SymbolicParent> previous)
     {
         // Cold recipes, incompatible lattices and irregular roots use
@@ -85,37 +86,39 @@ internal sealed partial class MediumJournalBoundaryArchive
                 if (after) dominated[j] = true;
             }
         }
-        PortableSymbolicCausalBoundary? combined = null;
+        PortableCompositeCausalBoundary? combined = null;
         for (int i = 0; i < used; ++i)
         {
             if (dominated[i]) continue;
             var parent = GetSymbolicParent(admitted[i], first, identities, pending, previous);
-            combined = combined is null ? parent.State : combined.TryJoin(parent.State);
+            combined = combined is null ? parent.State : combined.Value.TryJoin(parent.State);
             if (combined is null) return null;
         }
         if (used != 0 && combined is null)
             throw new InvalidDataException("Cyclic symbolic predecessor set.");
-        combined ??= PortableSymbolicCausalBoundary.Empty(id.Context.Session);
-        if (id.Sequence == 0 || combined.Counter(id.Context.Ordinal) != id.Sequence - 1)
+        var joined = combined ?? PortableCompositeCausalBoundary.Empty(id.Context.Session);
+        if (id.Sequence == 0 || joined.Counter(id.Context.Ordinal) != id.Sequence - 1)
             throw new InvalidDataException("Missing, future or inconsistent local predecessor.");
-        return combined.TryTick(id.Context.Ordinal);
+        return joined.TryTick(id.Context.Ordinal);
     }
 
     private static SymbolicParent GetSymbolicParent(ulong edge, ulong first,
-        PortableRuntimeEventId[] identities, PortableSymbolicCausalBoundary?[] pending,
+        PortableRuntimeEventId[] identities, PortableCompositeCausalBoundary?[] pending,
         Dictionary<ulong, SymbolicParent> previous)
     {
         if (edge < first) return previous[edge];
         int index = checked((int)(edge - first));
-        return new(pending[index]!, identities[index]);
+        return new(pending[index]!.Value, identities[index]);
     }
 
     private static byte[]? TryEncodeSymbolicBatch(ReadOnlySpan<byte> anchor,
-        PortableSymbolicCausalBoundary?[] roots)
+        PortableCompositeCausalBoundary?[] roots)
     {
-        if (roots.Length == 0 || roots[0] is not { } first) return null;
-        foreach (var state in roots)
-            if (state is null || state.Stride != first.Stride || state.Residue != first.Residue ||
+        // Existing wire formats require one lattice per row. Composite
+        // working states remain exact but use the ordinary radix encoder.
+        if (roots.Length == 0 || roots[0]?.Single is not { } first) return null;
+        foreach (var root in roots)
+            if (root?.Single is not { } state || state.Stride != first.Stride || state.Residue != first.Residue ||
                 state.Session != first.Session) return null;
 
         long lower = Math.Min(HeaderBytes + (long)roots.Length * PinBytes,
@@ -128,7 +131,7 @@ internal sealed partial class MediumJournalBoundaryArchive
         if (n <= StripLimit && (roots.Length >= 2 || n <= 1))
         {
             var a = first.Runs;
-            var b = roots.Length > 1 ? roots[1]!.Runs : a;
+            var b = roots.Length > 1 ? roots[1]!.Value.Single!.Runs : a;
             if (a.Length == b.Length)
             {
                 var models = new AffineSurface[Math.Max(1, n)];
@@ -143,7 +146,7 @@ internal sealed partial class MediumJournalBoundaryArchive
                 {
                     for (int i = 0; i < roots.Length && exact; ++i)
                     {
-                        var actual = roots[i]!.Runs;
+                        var actual = roots[i]!.Value.Single!.Runs;
                         if (actual.Length != n) { exact = false; break; }
                         for (int j = 0; j < n; ++j)
                             if (models[j].Row((ulong)i) != actual[j]) { exact = false; break; }
@@ -163,7 +166,7 @@ internal sealed partial class MediumJournalBoundaryArchive
                         try
                         {
                             foreach (var state in roots)
-                                PortableCausalBoundary.ValidateLatticeRow(first.Stride, first.Residue, state!.Runs);
+                                PortableCausalBoundary.ValidateLatticeRow(first.Stride, first.Residue, state!.Value.Single!.Runs);
                             table = EncodeLatticeTable(anchor, first.Stride, first.Residue, models);
                         }
                         catch (InvalidDataException) { }
@@ -176,7 +179,7 @@ internal sealed partial class MediumJournalBoundaryArchive
         var rows = new PortableCausalBoundary.UniformInterval[roots.Length][];
         for (int i = 0; i < rows.Length; ++i)
         {
-            var runs = roots[i]!.Runs;
+            var runs = roots[i]!.Value.Single!.Runs;
             if (runs.Length > StripLimit) return null;
             rows[i] = runs.ToArray();
         }

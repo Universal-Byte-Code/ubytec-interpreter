@@ -265,7 +265,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                 ulong first = Checkpoint.LastOrdinal + 1;
                 int count = (int)Math.Min((ulong)batch, through - Checkpoint.LastOrdinal);
                 var pending = new PortableCausalBoundary[count];
-                var symbolicPending = enableSymbolicProjection ? new PortableSymbolicCausalBoundary?[count] : null;
+                var symbolicPending = enableSymbolicProjection ? new PortableCompositeCausalBoundary?[count] : null;
                 var identities = new PortableRuntimeEventId[count];
                 // Stage only a small window of source identities and edges.
                 // The rest of the batch is still built in causal order.
@@ -319,6 +319,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                         {
                             symbolicPending[i] = symbolicState;
                             ++SymbolicRows;
+                            if (symbolicState.ComponentCount > 1) ++CompositeRows;
                             continue;
                         }
                         int parentCount = 0, symbolicCount = 0;
@@ -330,7 +331,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                             if (edge >= first)
                             {
                                 int index = checked((int)(edge - first));
-                                parent = new(pending[index] ??= symbolicPending![index]!.ToRadix(), identities[index]);
+                                parent = new(pending[index] ??= symbolicPending![index]!.Value.ToRadix(), identities[index]);
                             }
                             else if (previous.TryGetValue(edge, out var saved)) parent = saved;
                             else if (symbolicPrevious.TryGetValue(edge, out var savedSymbolic))
@@ -383,7 +384,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                 else if (symbolicPending is not null)
                     for (int i = 0; i < count; ++i)
                         if (pending[i] is null)
-                            pending[i] = symbolicPending[i]!.ToRadix();
+                            pending[i] = symbolicPending[i]!.Value.ToRadix();
                 byte[] table = symbolicTable ?? EncodeRootTable(anchor, pending);
                 EndSelection(SelectionStage.TableEncode, probe, table.Length);
                 // No root becomes durable before all of its page locators.

@@ -1,0 +1,98 @@
+namespace Ubytec.Language.Portable;
+
+// Exact finite maximum of symbolic lattice surfaces. Different residue
+// classes may overlap; the counter is their maximum, never their sum.
+// This is an optional working representation, not a new wire format.
+// A single component needs no heap wrapper or component array.
+internal readonly struct PortableCompositeCausalBoundary
+{
+    internal const int ComponentBudget = 8;
+    private readonly PortableSymbolicCausalBoundary first;
+    private readonly PortableSymbolicCausalBoundary[]? many;
+
+    internal PortableCompositeCausalBoundary(PortableSymbolicCausalBoundary state)
+    {
+        ArgumentNullException.ThrowIfNull(state);
+        first = state; many = null;
+    }
+
+    private PortableCompositeCausalBoundary(PortableSymbolicCausalBoundary[] components)
+    {
+        first = components[0]; many = components;
+    }
+
+    internal Guid Session => first.Session;
+    internal int ComponentCount => many?.Length ?? 1;
+    internal PortableSymbolicCausalBoundary? Single => many is null ? first : null;
+    private PortableSymbolicCausalBoundary Component(int i) => many is null ? first : many[i];
+
+    internal static PortableCompositeCausalBoundary Empty(Guid session) =>
+        new(PortableSymbolicCausalBoundary.Empty(session));
+
+    internal ulong Counter(ulong dimension)
+    {
+        ulong value = first.Counter(dimension);
+        if (many is not null)
+            for (int i = 1; i < many.Length; ++i)
+                value = Math.Max(value, many[i].Counter(dimension));
+        return value;
+    }
+
+    internal PortableCompositeCausalBoundary? TryJoin(PortableCompositeCausalBoundary other)
+    {
+        if (Session != other.Session) throw new InvalidOperationException("Incompatible causal sessions.");
+        if (ReferenceEquals(first, other.first) && ReferenceEquals(many, other.many)) return this;
+        if (many is null && first.Runs.Length == 0) return other;
+        if (other.many is null && other.first.Runs.Length == 0) return this;
+        if (many is null && other.many is null)
+        {
+            if (first.TryJoin(other.first) is { } merged)
+                return new PortableCompositeCausalBoundary(merged);
+            return new PortableCompositeCausalBoundary([first, other.first]);
+        }
+
+        // Every successful pair fusion replaces two components with
+        // their exact maximum, including cross-lattice dominance.
+        // Restart against the remaining components after a fusion.
+        // At most 2*ComponentBudget temporary references; no expansion
+        // proportional to the number of represented individuals.
+        var work = new PortableSymbolicCausalBoundary[ComponentCount + other.ComponentCount];
+        int used = 0;
+        for (int i = 0; i < ComponentCount; ++i) work[used++] = Component(i);
+        for (int i = 0; i < other.ComponentCount; ++i)
+        {
+            var next = other.Component(i);
+            for (int j = 0; j < used;)
+            {
+                if (work[j].TryJoin(next) is not { } joined) { ++j; continue; }
+                next = joined;
+                work[j] = work[--used];
+                j = 0;
+            }
+            work[used++] = next;
+        }
+        if (used > ComponentBudget) return null;
+        return used == 1 ? new PortableCompositeCausalBoundary(work[0])
+            : new PortableCompositeCausalBoundary(work.AsSpan(0, used).ToArray());
+    }
+
+    internal PortableCompositeCausalBoundary? TryTick(ulong dimension)
+    {
+        if (many is null && first.TryTick(dimension) is { } ticked)
+            return new PortableCompositeCausalBoundary(ticked);
+        // Increment the maximum, not each component's counter. This
+        // singleton overlay is exact even at intersecting residues.
+        ulong value = checked(Counter(dimension) + 1);
+        var overlay = PortableSymbolicCausalBoundary.Create(Session, 1, 0,
+            [new(dimension, (UInt128)dimension + 1, value)]);
+        return TryJoin(new PortableCompositeCausalBoundary(overlay));
+    }
+
+    internal PortableCausalBoundary ToRadix()
+    {
+        var result = PortableCausalBoundary.Empty(Session);
+        for (int i = 0; i < ComponentCount; ++i)
+            result = Component(i).JoinIntoRadix(result);
+        return result;
+    }
+}

@@ -128,7 +128,7 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                     pagedMinimum = archive.Checkpoint;
                     Measure(backend, "extend", pagedPath, () =>
                         Assert.Equal((ulong)count, archive.Extend((ulong)count, records, budget).LastOrdinal));
-                    output.WriteLine($"symbolic,{backend},{archive.SymbolicRows},{archive.SymbolicTables},{archive.SymbolicReentries}");
+                    output.WriteLine($"symbolic,{backend},{archive.SymbolicRows},{archive.SymbolicTables},{archive.SymbolicReentries},{archive.CompositeRows}");
                     var cold = archive.ColdReads;
                     output.WriteLine($"cold,{backend},{cold.RequestedRoots},{cold.RangeLookups},{cold.TableBorrows},{cold.RestoredRoots},{cold.SymbolicElisions},{cold.SymbolicJoins}");
                     var selection = archive.Selection!;

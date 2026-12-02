@@ -203,13 +203,15 @@ internal abstract partial class PortableSymbolicCausalBoundary
         return WithRuns(result[..used]);
     }
 
-    internal PortableCausalBoundary ToRadix()
+    internal PortableCausalBoundary ToRadix() => JoinIntoRadix(PortableCausalBoundary.Empty(Session));
+
+    internal PortableCausalBoundary JoinIntoRadix(PortableCausalBoundary result)
     {
+        if (result.Session != Session) throw new InvalidOperationException("Incompatible causal sessions.");
         // Sparse input comes from existing validated lattice rows or
         // bounded hot operations. Avoid treating the wire codec's 2048
         // lane policy as an execution limit. Chunk large sparse runs.
         var runs = Runs;
-        var result = PortableCausalBoundary.Empty(Session);
         if (Stride == 1) return result.JoinSymbolic(1, 0, runs);
         foreach (var run in runs)
             for (UInt128 start = run.Start; start < run.End;)
