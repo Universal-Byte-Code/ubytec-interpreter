@@ -23,6 +23,9 @@ internal sealed unsafe class NativeMediumJournalSession
     private readonly int windowRows;
     private NativeMediumJournalMode mode;
     private MediumJournalReplayDriver? recovery;
+    private MediumCheckpointStore? suffixCheckpoint;
+    private JournalHeadCheckpoint? suffixManifest;
+    private FileJournalHeadStore? suffixSource;
     private bool rootRepairOnly;
     private Guid publicationJournal;
     private Func<JournalHeadCheckpoint>? publicationFrontier;
@@ -1395,13 +1398,13 @@ internal sealed unsafe class NativeMediumJournalSession
     // Only the exact cursor owned by this session may authorize the change.
     // The writer must have independently reopened the identical head and
     // exclusive journal custody. No ordinal-only or guest-issued receipt.
-    private ulong Promote(JournalHeadCheckpoint current, NativeMediumJournalMode expected)
+    private ulong Promote(Guid journal, JournalHeadCheckpoint current, NativeMediumJournalMode expected)
     {
         if (mode != expected || recovery is not { PrefixMatched: true } proof)
             throw new InvalidOperationException("No completed prefix recovery.");
         var pin = proof.Checkpoint;
         var s = Snapshot();
-        if (!SameCheckpoint(pin, current) || proof.Matched != current.LastOrdinal ||
+        if (proof.JournalId != journal || !SameCheckpoint(pin, current) || proof.Matched != current.LastOrdinal ||
             s.LastOrdinal != current.LastOrdinal || s.Count != 0 ||
             (s.LastOrdinal == 0 ? s.Status != 0 : s.Status != 1))
             throw new InvalidOperationException("Recovered continuation and writer checkpoint differ.");
@@ -1415,9 +1418,12 @@ internal sealed unsafe class NativeMediumJournalSession
 
     internal MediumJournalPublicationDriver Resume(PublicMediumJournalBridge bridge)
     {
-        ulong ordinal = Promote(bridge.CleanCheckpoint, NativeMediumJournalMode.PublicReplay);
+        var frontier = bridge.CleanCheckpoint;
+        var dependency = suffixCheckpoint?.BindDescendantClockReader(suffixManifest!, suffixSource!,
+            bridge.JournalId, frontier, null, bridge.TryReadDependency);
+        ulong ordinal = Promote(bridge.JournalId, frontier, NativeMediumJournalMode.PublicReplay);
         return BindPublication(new(bridge, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
-            AcknowledgePublic, ordinal), bridge.JournalId, () => bridge.CleanCheckpoint);
+            AcknowledgePublic, ordinal, dependency), bridge.JournalId, () => bridge.CleanCheckpoint);
     }
 
     internal MediumJournalPublicationDriver Resume(MixedMediumJournalBridge bridge, ConfidentialJournalRoute route)
@@ -1425,9 +1431,12 @@ internal sealed unsafe class NativeMediumJournalSession
         ArgumentNullException.ThrowIfNull(route);
         if (route.Memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
             throw new InvalidOperationException("Confidential recovery requires protected memory.");
-        ulong ordinal = Promote(bridge.CleanCheckpoint, NativeMediumJournalMode.ConfidentialReplay);
+        var frontier = bridge.CleanCheckpoint;
+        var dependency = suffixCheckpoint?.BindDescendantClockReader(suffixManifest!, suffixSource!,
+            bridge.JournalId, frontier, route, bridge.TryReadDependency);
+        ulong ordinal = Promote(bridge.JournalId, frontier, NativeMediumJournalMode.ConfidentialReplay);
         return BindPublication(new(bridge, route, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
-            AcknowledgePublic, AcknowledgeSecret, ordinal), bridge.JournalId, () => bridge.CleanCheckpoint);
+            AcknowledgePublic, AcknowledgeSecret, ordinal, dependency), bridge.JournalId, () => bridge.CleanCheckpoint);
     }
 
 
@@ -1440,7 +1449,7 @@ internal sealed unsafe class NativeMediumJournalSession
     // no separately reusable staging receipt and no intervening caller.
     private ulong ActivateCheckpoint(MediumCheckpointStore checkpoint, JournalHeadCheckpoint pin,
         JournalHeadCheckpoint frontier, Func<JournalHeadCheckpoint> cleanFrontier,
-        NativeMediumJournalMode expected)
+        NativeMediumJournalMode expected, bool replayMode = false)
     {
         if (mode != expected || publicationFrontier is not null || rootRepairOnly ||
             recovery is not null || Snapshot().Status != 0)
@@ -1452,9 +1461,12 @@ internal sealed unsafe class NativeMediumJournalSession
         var staged = Snapshot();
         if (!SameCheckpoint(frontier, cleanFrontier()) || staged.Status != 3 ||
             staged.LastOrdinal != frontier.LastOrdinal || staged.Count != 0 ||
-            invoke("TemporalTypedMediumCheckpointActivate",
+            invoke(replayMode ? "TemporalTypedMediumCheckpointActivateReplay" : "TemporalTypedMediumCheckpointActivate",
                 [schedule[0], Address(control), 20, frontier.LastOrdinal, (ulong)mode]) != 1)
             throw new InvalidOperationException("Checkpoint activation frontier differs from the validated state.");
+        if (replayMode)
+            mode = expected == NativeMediumJournalMode.Public
+                ? NativeMediumJournalMode.PublicReplay : NativeMediumJournalMode.ConfidentialReplay;
         return frontier.LastOrdinal;
     }
 
@@ -1487,6 +1499,40 @@ internal sealed unsafe class NativeMediumJournalSession
             AcknowledgePublic, AcknowledgeSecret, ordinal, dependency), bridge.JournalId, () => bridge.CleanCheckpoint);
     }
 
+    // Restore the authenticated semantic prefix, then compare only the
+    // committed suffix. A fresh publication-mode admission is needed for
+    // staging; activation changes the policy to comparison-only atomically.
+    // The cursor cannot publish. Normal Resume requires PrefixMatched and
+    // rebinds old dependencies to the retained checkpoint automatically.
+    internal MediumJournalReplayDriver RecoverFromCheckpoint(FileJournalHeadStore sourceHeads,
+        JournalHeadCheckpoint target, MediumCheckpointStore checkpoint, JournalHeadCheckpoint pin,
+        ConfidentialMediumReplayAuthority? authority = null)
+    {
+        ArgumentNullException.ThrowIfNull(sourceHeads);
+        ArgumentNullException.ThrowIfNull(checkpoint);
+        if (mode != (authority is null ? NativeMediumJournalMode.Public : NativeMediumJournalMode.Confidential) ||
+            recovery is not null || rootRepairOnly || Snapshot().Status != 0)
+            throw new InvalidOperationException("Checkpoint suffix recovery requires fresh admission.");
+        PublicMediumJournalReplay? clear = authority is null ? new(sourceHeads, target) : null;
+        ConfidentialMediumJournalReplay? secret = authority is null ? null : new(sourceHeads, target, authority);
+        if (!SameCheckpoint(clear?.Checkpoint ?? secret!.Checkpoint, target))
+            throw new InvalidDataException("Checkpoint replay target differs.");
+        JournalHeadCheckpoint basis;
+        var dependency = clear is not null
+            ? clear.BeginCheckpointSuffix(checkpoint, pin, out basis)
+            : secret!.BeginCheckpointSuffix(checkpoint, pin, out basis);
+        ulong ordinal = ActivateCheckpoint(checkpoint, pin, basis,
+            () => checkpoint.RequireReplayAncestor(pin, sourceHeads, target), mode, replayMode: true);
+        suffixCheckpoint = checkpoint;
+        suffixManifest = pin;
+        suffixSource = sourceHeads;
+        return recovery = clear is not null
+            ? new(clear, Snapshot, Advance, ReadEdges, Resolve, MatchReplay, stopAtPrefix: true,
+                initialMatched: ordinal, retainedDependency: dependency)
+            : new(secret!, Snapshot, Advance, ReadEdges, Resolve, MatchReplay, stopAtPrefix: true,
+                initialMatched: ordinal, retainedDependency: dependency);
+    }
+
     // The full-prefix replay alternative remains available. Bind the
     // retained reader before changing native mode, and keep the supplied
     // checkpoint/evidence stores alive for the publication driver's life.
@@ -1494,10 +1540,16 @@ internal sealed unsafe class NativeMediumJournalSession
         MediumCheckpointStore checkpoint, JournalHeadCheckpoint checkpointPin)
     {
         ArgumentNullException.ThrowIfNull(checkpoint);
+        if (suffixCheckpoint is not null)
+        {
+            if (!ReferenceEquals(checkpoint, suffixCheckpoint) || !SameCheckpoint(checkpointPin, suffixManifest!))
+                throw new InvalidOperationException("Cannot replace the suffix recovery anchor.");
+            return Resume(bridge);
+        }
         var frontier = bridge.CleanCheckpoint;
         var dependency = checkpoint.BindRetainedClockReader(checkpointPin, bridge.JournalId,
             frontier, null, bridge.TryReadDependency);
-        ulong ordinal = Promote(frontier, NativeMediumJournalMode.PublicReplay);
+        ulong ordinal = Promote(bridge.JournalId, frontier, NativeMediumJournalMode.PublicReplay);
         return BindPublication(new(bridge, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
             AcknowledgePublic, ordinal, dependency), bridge.JournalId, () => bridge.CleanCheckpoint);
     }
@@ -1509,10 +1561,16 @@ internal sealed unsafe class NativeMediumJournalSession
         ArgumentNullException.ThrowIfNull(route);
         if (route.Memory is not (ConfidentialPlaintextMemory.Guarded or ConfidentialPlaintextMemory.GuardedLocked))
             throw new InvalidOperationException("Confidential recovery requires protected memory.");
+        if (suffixCheckpoint is not null)
+        {
+            if (!ReferenceEquals(checkpoint, suffixCheckpoint) || !SameCheckpoint(checkpointPin, suffixManifest!))
+                throw new InvalidOperationException("Cannot replace the suffix recovery anchor.");
+            return Resume(bridge, route);
+        }
         var frontier = bridge.CleanCheckpoint;
         var dependency = checkpoint.BindRetainedClockReader(checkpointPin, bridge.JournalId,
             frontier, route, bridge.TryReadDependency);
-        ulong ordinal = Promote(frontier, NativeMediumJournalMode.ConfidentialReplay);
+        ulong ordinal = Promote(bridge.JournalId, frontier, NativeMediumJournalMode.ConfidentialReplay);
         return BindPublication(new(bridge, route, Snapshot, Advance, Route, ReadEdges, Resolve, ReadWindow,
             AcknowledgePublic, AcknowledgeSecret, ordinal, dependency), bridge.JournalId, () => bridge.CleanCheckpoint);
     }
