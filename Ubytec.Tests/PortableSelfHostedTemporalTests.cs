@@ -4876,6 +4876,17 @@ public sealed class PortableSelfHostedTemporalTests
                                 for (int j = 9; j < stride; j++) Assert.Equal(0UL, cells[start + j]);
                             }
                         }
+                        using (var initialOperands = rootRecovery.CaptureCheckpointOperands(
+                            secondHeads, repaired, ConfidentialPlaintextMemory.Guarded, 1))
+                        {
+                            var cells = MemoryMarshal.Cast<byte, ulong>(initialOperands.ReadOnlySpan);
+                            Assert.Equal(4 * 514, cells.Length);
+                            Assert.Equal(1UL, cells[130]); // root scope activation
+                            for (int j = 0; j < cells.Length; j++)
+                                if (j != 130) Assert.Equal(0UL, cells[j]);
+                        }
+                        Assert.Throws<ArgumentOutOfRangeException>(() => rootRecovery.CaptureCheckpointOperands(
+                            secondHeads, repaired, ConfidentialPlaintextMemory.Guarded, 3));
                         MediumPublicationProgress recorded = MediumPublicationProgress.Advanced;
                         // Simulate process loss after a committed non-root turn.
                         for (int i = 0; i < 256 && publication.Acknowledged < 3; i++)
@@ -4894,6 +4905,21 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
                         using var capturedActivations = rootRecovery.CaptureCheckpointActivations(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
+                        using var capturedOperands = rootRecovery.CaptureCheckpointOperands(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
+                        using var capturedOtherOperands = rootRecovery.CaptureCheckpointOperands(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2);
+                        // Slot zero is never a live operand, and must not
+                        // enter the canonical capture even if storage is dirty.
+                        long savedScratch = Marshal.ReadInt64(operands, 0);
+                        try
+                        {
+                            Marshal.WriteInt64(operands, 0, -1);
+                            using var dirtyOperands = rootRecovery.CaptureCheckpointOperands(
+                                secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
+                            Assert.True(capturedOperands.ReadOnlySpan.SequenceEqual(dirtyOperands.ReadOnlySpan));
+                        }
+                        finally { Marshal.WriteInt64(operands, 0, savedScratch); }
                         long savedIssued = Marshal.ReadInt64(frames, 4 * sizeof(ulong));
                         try
                         {
@@ -4934,6 +4960,12 @@ public sealed class PortableSelfHostedTemporalTests
                         using (var replayedActivations = restarted.CaptureCheckpointActivations(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
                             Assert.True(capturedActivations.ReadOnlySpan.SequenceEqual(replayedActivations.ReadOnlySpan));
+                        using (var replayedOperands = restarted.CaptureCheckpointOperands(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1))
+                            Assert.True(capturedOperands.ReadOnlySpan.SequenceEqual(replayedOperands.ReadOnlySpan));
+                        using (var replayedOtherOperands = restarted.CaptureCheckpointOperands(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2))
+                            Assert.True(capturedOtherOperands.ReadOnlySpan.SequenceEqual(replayedOtherOperands.ReadOnlySpan));
                         Assert.Equal(3UL, resumed.Acknowledged);
                         recorded = MediumPublicationProgress.Advanced;
                         for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)

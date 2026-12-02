@@ -87,8 +87,12 @@ internal sealed unsafe class NativeMediumJournalSession
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory) =>
         CaptureCheckpointPart(heads, pin, memory, 2);
 
+    internal ConfidentialPlaintextBuffer CaptureCheckpointOperands(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, ulong context) =>
+        CaptureCheckpointPart(heads, pin, memory, 3, context);
+
     private ConfidentialPlaintextBuffer CaptureCheckpointPart(FileJournalHeadStore heads,
-        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, int part)
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, int part, ulong context = 0)
     {
         ArgumentNullException.ThrowIfNull(heads);
         ArgumentNullException.ThrowIfNull(pin);
@@ -128,20 +132,32 @@ internal sealed unsafe class NativeMediumJournalSession
                 throw new InvalidDataException("Invalid checkpoint activation stride.");
             return checked((int)(contextCount * stride));
         }
+        int OperandCells()
+        {
+            if (context == 0 || context > contextCount)
+                throw new ArgumentOutOfRangeException(nameof(context));
+            int frameStride = ActivationCells() / checked((int)contextCount);
+            return checked((frameStride - 5) / 4 * (130 + 384));
+        }
         var (entry, cells) = part switch
         {
             0 => ("TemporalTypedMediumCheckpointFrontier", CheckpointFrontierCells),
             1 => ("TemporalTypedMediumCheckpointContexts", checked((int)contextCount * 11)),
             2 => ("TemporalTypedMediumCheckpointActivations", ActivationCells()),
+            3 => ("TemporalTypedMediumCheckpointOperands", OperandCells()),
             _ => throw new ArgumentOutOfRangeException(nameof(part))
         };
         var result = new ConfidentialPlaintextBuffer(cells * sizeof(ulong), memory);
         try
         {
             fixed (byte* destination = result.Span)
-                if (invoke(entry,
-                    [Address(control), 20, admitted.LastOrdinal, Address((nint)destination), (ulong)cells]) != 1)
+            {
+                ulong status = part == 3
+                    ? invoke(entry, [Address(control), 20, admitted.LastOrdinal, context, Address((nint)destination), (ulong)cells])
+                    : invoke(entry, [Address(control), 20, admitted.LastOrdinal, Address((nint)destination), (ulong)cells]);
+                if (status != 1)
                     throw new InvalidDataException("Native checkpoint component capture failed.");
+            }
             result.SealReadOnly();
             return result;
         }

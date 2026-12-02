@@ -1163,4 +1163,172 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return 1
     }
+
+    // One fixed-capacity operand/scope image per admitted context.
+    // Preserve logical keys and exact bits, not an address or authority
+    // grant. A stale designation may be a valid future trap, so capture
+    // does not reinterpret or require it to be currently dereferenceable.
+    // Slot zero, inactive operands/scopes and retired frames are zeros.
+    func TemporalTypedMediumCheckpointOperands(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 context,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
+            return 0
+        end
+        t_uint64 run = TemporalCellGet(@control, 5)
+        t_uint64 receipt = TemporalCellGet(@control, 14)
+        t_uint64 contexts = TemporalCellGet(@control, 15)
+        if @context == 0 || @context > @contexts || TemporalCellGet(@run, 0) != 1 || TemporalCellGet(@run, 1) != @receipt || TemporalCellGet(@run, 2) != @contexts || TemporalCellGet(@receipt, 0) != 4
+            return 0
+        end
+        t_uint64 frameStride = TemporalCellGet(@run, 4)
+        if @frameStride < 9 || @frameStride > 517 || (@frameStride - 5) % 4 != 0
+            return 0
+        end
+        t_uint64 capacity = (@frameStride - 5) / 4
+        if TemporalTypedOperandCells(@capacity) != @outputExtent || TemporalCellGet(@run, 10) != @outputExtent || !TemporalTypedMediumCheckpointOutput(@control, @output, @outputExtent)
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@output, @outputExtent, @run, 11) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @receipt, 18)
+            return 0
+        end
+        t_uint64 k = 0
+        while @k < 4
+            t_uint64 storage = TemporalCellGet(@run, 3 + @k * 2)
+            t_uint64 stride = TemporalCellGet(@run, 4 + @k * 2)
+            if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, @storage, @stride * @contexts)
+                return 0
+            end
+            ++k
+        end
+        t_uint64 pool = TemporalTypedInternedPool(@run)
+        t_uint64 frames = TemporalTypedMediumContextStorage(@run, @context, 0)
+        t_uint64 operands = TemporalTypedMediumContextStorage(@run, @context, 3)
+        t_uint64 functions = TemporalCellGet(@receipt, 8)
+        t_uint64 sites = TemporalCellGet(@receipt, 9)
+        t_uint64 bytes = TemporalCellGet(@receipt, 1)
+        t_uint64 length = TemporalCellGet(@receipt, 2)
+        if @pool == 0 || @frames == 0 || @operands == 0 || @functions == 0 || @sites == 0 || @bytes == 0 || TemporalCellGet(@frames, 0) != 1 || TemporalCellGet(@frames, 1) != @context || TemporalCellGet(@frames, 2) != @capacity
+            return 0
+        end
+        t_uint64 depth = TemporalCellGet(@frames, 3)
+        t_uint64 phase = TemporalCellGet(TemporalTypedMediumState(TemporalCellGet(@control, 6), @context - 1), 0)
+        if @depth > @capacity || ((@phase == 1 || @phase == 6) && @depth == 0) || ((@phase != 1 && @phase != 6) && @depth != 0)
+            return 0
+        end
+        local
+        {
+            t_uint64 level 1 t_uint64 frame 0 t_uint64 activation 0 t_uint64 fn 0
+            t_uint64 pc 0 t_uint64 height 0 t_uint64 keys 0 t_uint64 values 0
+            t_uint64 scope 0 t_uint64 path 0 t_uint64 scopeDepth 0 t_uint64 issued 0
+            t_uint64 i 0 t_uint64 row 0 t_uint64 region 0 t_uint64 identity 0
+            t_uint64 previous 0 t_uint64 mark 0 t_uint64 offset 0 t_uint64 inputs 0
+            t_uint64 key 0 t_uint64 destination 0 t_uint64 dstScope 0
+        }
+        // Validate the entire selected context before writing any output.
+        while @level <= @depth
+            frame = TemporalTypedActivationRow(@frames, @level - 1)
+            activation = TemporalCellGet(@frame, 0)
+            fn = TemporalCellGet(@frame, 1)
+            pc = TemporalCellGet(@frame, 2)
+            height = TemporalCellGet(@frame, 3)
+            if @activation == 0 || @activation > TemporalCellGet(@frames, 4) || @fn >= TemporalCellGet(@functions, 0) || @height > 64 || @pc >= TemporalCellGet(TemporalTypedFunctionRow(@functions, @fn), 4)
+                return 0
+            end
+            // A suspended caller has advanced its saved PC, but scope
+            // transition is deferred until the child's RETURN.
+            if @level < @depth
+                if @pc == 0
+                    return 0
+                end
+                --pc
+                offset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+                if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 96 || TemporalReadU32(@bytes, @offset + 1) != TemporalCellGet(TemporalTypedActivationRow(@frames, @level), 1)
+                    return 0
+                end
+            end
+            keys = TemporalTypedOperandKeys(@operands, @level)
+            scope = TemporalTypedOperandScope(@operands, @level)
+            scopeDepth = TemporalCellGet(@scope, 1)
+            issued = TemporalCellGet(@scope, 2)
+            path = TemporalTypedScopePath(@bytes, TemporalTypedFunctionRow(@functions, @fn), @pc)
+            if @path == 0 || TemporalCellGet(@scope, 0) != @activation || @scopeDepth > 127 || @scopeDepth != TemporalAuthorityReadByte(@bytes, @path) || @issued > 0xFFFF_FFFF_FFFF_FFFE
+                return 0
+            end
+            i = 0
+            previous = 0
+            while @i < @scopeDepth
+                row = TemporalTypedScopeRow(@scope, @i)
+                region = TemporalCellGet(@row, 0)
+                identity = TemporalCellGet(@row, 1)
+                mark = TemporalTypedBlockMark(@scope, @i)
+                if @region != TemporalReadU32(@bytes, @path + 1 + @i * 4) || @identity <= @previous || @identity > @issued
+                    return 0
+                end
+                if @mark != 0
+                    if @mark > 255 || (@mark & 127) == 0 || (@mark & 127) > 65 || @region == 0
+                        return 0
+                    end
+                    offset = TemporalTypedSite(@functions, @sites, @fn, @region - 1)
+                    if @offset == 0 || TemporalTypedIdentity(@bytes, @length, @offset, 20) != 2
+                        return 0
+                    end
+                    inputs = TemporalReadU32(@bytes, @offset + 1)
+                    if @inputs == 4294967295
+                        if (@mark & 128) != 0
+                            return 0
+                        end
+                    else
+                        if (@mark & 128) == 0 || (@mark & 127) - 1 > @height
+                            return 0
+                        end
+                    end
+                end
+                previous = @identity
+                ++i
+            end
+            i = 1
+            while @i <= @height
+                key = TemporalCellGet(@keys, @i)
+                if !TemporalTypedInternValid(@pool, @key) || TemporalTypedFlowVoid(@pool, @key)
+                    return 0
+                end
+                ++i
+            end
+            ++level
+        end
+        i = 0
+        while @i < @outputExtent
+            call TemporalCellSet(@output, @i, 0)
+            ++i
+        end
+        level = 1
+        while @level <= @depth
+            frame = TemporalTypedActivationRow(@frames, @level - 1)
+            height = TemporalCellGet(@frame, 3)
+            keys = TemporalTypedOperandKeys(@operands, @level)
+            values = TemporalTypedOperandBits(@operands, @level)
+            scope = TemporalTypedOperandScope(@operands, @level)
+            destination = TemporalTypedOperandKeys(@output, @level)
+            dstScope = TemporalTypedOperandScope(@output, @level)
+            i = 1
+            while @i <= @height
+                call TemporalCellSet(@destination, @i, TemporalCellGet(@keys, @i))
+                call TemporalCellSet(@destination, 65 + @i, TemporalCellGet(@values, @i))
+                ++i
+            end
+            scopeDepth = TemporalCellGet(@scope, 1)
+            i = 0
+            while @i < 3 + @scopeDepth * 2
+                call TemporalCellSet(@dstScope, @i, TemporalCellGet(@scope, @i))
+                ++i
+            end
+            i = 0
+            while @i < @scopeDepth
+                call TemporalCellSet(@dstScope, 257 + @i, TemporalTypedBlockMark(@scope, @i))
+                ++i
+            end
+            ++level
+        end
+        return 1
+    }
 }
