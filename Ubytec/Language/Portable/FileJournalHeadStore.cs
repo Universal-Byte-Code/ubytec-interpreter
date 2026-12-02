@@ -74,6 +74,9 @@ internal sealed class FileJournalHeadStore : IDisposable
     // exact pin is checked, including supplied root metadata. This is
     // not a reference-count or garbage-collection operation.
     internal void VisitCompleteRanges(JournalHeadCheckpoint expected, ulong through,
+        Action<JournalRangeReference> visit) => VisitCompleteRanges(expected, 0, through, visit);
+
+    internal void VisitCompleteRanges(JournalHeadCheckpoint expected, ulong after, ulong through,
         Action<JournalRangeReference> visit)
     {
         ArgumentNullException.ThrowIfNull(expected);
@@ -86,7 +89,26 @@ internal sealed class FileJournalHeadStore : IDisposable
                 current.Root.Kind != expected.Root.Kind || current.Root.Length != expected.Root.Length ||
                 current.Root.Digest != expected.Root.Digest)
                 throw new InvalidDataException("Journal range traversal pin differs.");
-            index.VisitCompleteRanges(current.Root, through, visit);
+            index.VisitCompleteRanges(current.Root, after, through, visit);
+        }
+    }
+
+    // Full directory reference inventory under a caller-admitted pin.
+    // The host must also retain every auxiliary reference reachable from
+    // format-specific leaves. This method does not authorize deletion.
+    internal void VisitLiveReferences(JournalHeadCheckpoint expected, ulong after,
+        Action<JournalStorageReference> metadata, Action<JournalRangeReference> leaf)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var current = RequireCheckpoint(expected.Generation, expected.Digest);
+            if (current.LastOrdinal != expected.LastOrdinal ||
+                current.Root.Kind != expected.Root.Kind || current.Root.Length != expected.Root.Length ||
+                current.Root.Digest != expected.Root.Digest)
+                throw new InvalidDataException("Journal inventory pin differs.");
+            index.VisitLiveReferences(current.Root, after, metadata, leaf);
         }
     }
 
