@@ -61,6 +61,29 @@ internal sealed class CachedJournalBlockStore : IJournalBlockStore
         lock (gate) backing.SynchronizePublished(barrier);
     }
 
+    // Invalidate every physical digest alias before attempting unlink,
+    // including when the final directory barrier fails.
+    public void RetireUnreferenced(JournalStorageReference expected, IJournalDirectoryBarrier barrier)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        lock (gate)
+        {
+            var node = recency.First;
+            while (node is not null)
+            {
+                var next = node.Next;
+                if (node.Value.Key.Digest == expected.Digest)
+                {
+                    recency.Remove(node);
+                    entries.Remove(node.Value.Key);
+                    residentBytes -= node.Value.Key.Length;
+                }
+                node = next;
+            }
+            backing.RetireUnreferenced(expected, barrier);
+        }
+    }
+
     // Borrow directly from backing storage rather than create or retain
     // an owned cache snapshot. Callback must not reenter this cache.
     public T ReadPublic<T>(JournalStorageReference expected, JournalPublicBlockReader<T> read)
