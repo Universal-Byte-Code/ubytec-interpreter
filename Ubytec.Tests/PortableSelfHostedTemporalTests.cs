@@ -6159,6 +6159,38 @@ public sealed class PortableSelfHostedTemporalTests
                             Assert.True(secondWriter.TryRead(i, regenerated));
                             Assert.Equal(original, regenerated);
                         }
+                        if (retainedCheckpoint is not null)
+                        {
+                            resumed.Dispose();
+                            var target = secondWriter.Published;
+                            Assert.True(target.LastOrdinal > interrupted.LastOrdinal);
+                            var retired = secondHeads.FindRange(interrupted, 1)!.Block;
+                            string originalPath = Path.Combine(journalPath, "blocks", retired.Digest + ".block");
+                            string hiddenPath = originalPath + ".suffix-test";
+                            File.Move(originalPath, hiddenPath);
+                            try
+                            {
+                                PrepareRun();
+                                var suffixRecovery = Session(NativeMediumJournalMode.Public);
+                                var suffixReplay = suffixRecovery.RecoverFromCheckpoint(secondHeads, target,
+                                    retainedCheckpoint, stagedCheckpointPin!);
+                                Assert.Equal(interrupted.LastOrdinal, suffixReplay.Matched);
+                                Assert.Throws<InvalidOperationException>(() => suffixRecovery.Resume(secondBridge));
+                                MediumReplayProgress progress = MediumReplayProgress.Advanced;
+                                for (int step = 0; step < 256 && progress == MediumReplayProgress.Advanced; ++step)
+                                    progress = suffixReplay.Step();
+                                Assert.Equal(MediumReplayProgress.PrefixMatched, progress);
+                                Assert.Equal(target.LastOrdinal, suffixReplay.Matched);
+                                using var suffixPublication = suffixRecovery.Resume(secondBridge);
+                                Assert.Equal(target.LastOrdinal, suffixPublication.Acknowledged);
+                                MediumPublicationProgress completed = MediumPublicationProgress.Advanced;
+                                for (int step = 0; step < 256 && completed == MediumPublicationProgress.Advanced; ++step)
+                                    completed = suffixPublication.Step();
+                                Assert.Equal(MediumPublicationProgress.Complete, completed);
+                                Assert.Equal(target.Digest, secondWriter.Published.Digest);
+                            }
+                            finally { File.Move(hiddenPath, originalPath); }
+                        }
                         // Repeat the checkpoint/continuation boundary with
                         // encrypted execution turns, state and vectors.
                         // The KEMs are deterministic test doubles only.
@@ -6320,6 +6352,35 @@ public sealed class PortableSelfHostedTemporalTests
                                 recorded = protectedResume.Step();
                             Assert.Equal(MediumPublicationProgress.Complete, recorded);
                             Assert.Equal((ulong)count, protectedResume.Acknowledged);
+                            protectedResume.Dispose();
+                            var protectedTarget = protectedWriter.Published;
+                            var secretRange = protectedHeads.FindRange(protectedPrefix, 3)!;
+                            var secretDescriptor = ConfidentialJournalRange.Decode(protectedHeads.ReadBlock(secretRange.Block),
+                                protectedHeads.JournalId, 39, secretRange.First, secretRange.Last - secretRange.First + 1);
+                            string cipherPath = Path.Combine(journalPath, "blocks", secretDescriptor.Ciphertext.Digest + ".block");
+                            string cipherHidden = cipherPath + ".suffix-test";
+                            File.Move(cipherPath, cipherHidden);
+                            try
+                            {
+                                PrepareRun();
+                                var suffixRecovery = Session(NativeMediumJournalMode.Confidential);
+                                var suffixReplay = suffixRecovery.RecoverFromCheckpoint(protectedHeads, protectedTarget,
+                                    protectedCheckpoint, protectedPin, protectedAccess);
+                                Assert.Equal(protectedPrefix.LastOrdinal, suffixReplay.Matched);
+                                MediumReplayProgress progress = MediumReplayProgress.Advanced;
+                                for (int step = 0; step < 256 && progress == MediumReplayProgress.Advanced; ++step)
+                                    progress = suffixReplay.Step();
+                                Assert.Equal(MediumReplayProgress.PrefixMatched, progress);
+                                Assert.Equal(protectedTarget.LastOrdinal, suffixReplay.Matched);
+                                using var continued = suffixRecovery.Resume(protectedBridge, protectedRoute);
+                                Assert.Equal(protectedTarget.LastOrdinal, continued.Acknowledged);
+                                MediumPublicationProgress completed = MediumPublicationProgress.Advanced;
+                                for (int step = 0; step < 256 && completed == MediumPublicationProgress.Advanced; ++step)
+                                    completed = continued.Step();
+                                Assert.Equal(MediumPublicationProgress.Complete, completed);
+                                Assert.Equal(protectedTarget.Digest, protectedWriter.Published.Digest);
+                            }
+                            finally { File.Move(cipherHidden, cipherPath); }
                         }
                     }
                     // Only materialize the completed fixture for the existing
