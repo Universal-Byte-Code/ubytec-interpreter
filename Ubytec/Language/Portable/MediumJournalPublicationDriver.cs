@@ -36,7 +36,7 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
     private readonly PublicMediumJournalReplay.CompareWindow acknowledgePublic, acknowledgeSecret;
     private ConfidentialPlaintextBuffer? pending;
     private MediumReplayState pendingState;
-    private bool terminal, busy;
+    private bool terminal, busy, maintenanceHook;
     internal ulong Acknowledged { get; private set; }
 
     internal MediumJournalPublicationDriver(PublicMediumJournalBridge bridge,
@@ -278,6 +278,9 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
                     throw new InvalidOperationException("Vector archive does not share provider custody.");
             }
             var latest = retirement.RecoverLatest(minimum);
+            if (ownedRetirementHead is { } known &&
+                !Same(latest, retirement.RecoverLatest(known)))
+                throw new InvalidOperationException("Periodic maintenance cannot regress the active retirement pin.");
             var record = retirement.Read(latest);
             MediumCheckpointLayout? layout = null;
             MediumCheckpointLayout Layout() => layout ??= session.DescribeCheckpointLayout(source, frontier, memory);
@@ -301,8 +304,14 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
     internal MediumPublicationProgress StepWithMaintenance(Action maintain)
     {
         ArgumentNullException.ThrowIfNull(maintain);
-        if (terminal || busy) throw new InvalidOperationException("Publication driver is not active.");
-        if (state().Status == 1 && pending is null) maintain();
+        if (terminal || busy || maintenanceHook)
+            throw new InvalidOperationException("Publication driver is not active.");
+        if (state().Status == 1 && pending is null)
+        {
+            maintenanceHook = true;
+            try { maintain(); }
+            finally { maintenanceHook = false; }
+        }
         return Step();
     }
 
@@ -384,7 +393,7 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
 
     internal MediumPublicationProgress Step()
     {
-        if (terminal || busy) throw new InvalidOperationException("Publication driver is not active.");
+        if (terminal || busy || maintenanceHook) throw new InvalidOperationException("Publication driver is not active.");
         busy = true;
         try
         {
@@ -472,7 +481,7 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
 
     public void Dispose()
     {
-        if (busy) throw new InvalidOperationException("Cannot dispose an active publication step.");
+        if (busy || maintenanceHook) throw new InvalidOperationException("Cannot dispose an active publication step.");
         terminal = true;
         var retired = pending; pending = null;
         dependency = publishedDependency;

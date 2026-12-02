@@ -5552,6 +5552,15 @@ public sealed class PortableSelfHostedTemporalTests
                                 Assert.NotSame(maintenanceLease.Checkpoint, ownedPublic.Checkpoint);
                                 Assert.Equal(maintenance.Manifest.Digest, ownedPublic.Manifest.Digest);
                                 var sweepState = rootRecovery.Snapshot();
+                                Assert.Throws<IOException>(() => publication.StepWithMaintenance(() =>
+                                {
+                                    Assert.Throws<InvalidOperationException>(() => publication.Step());
+                                    Assert.Throws<InvalidOperationException>(() => publication.StepWithMaintenance(() => { }));
+                                    Assert.Throws<InvalidOperationException>(() => publication.Dispose());
+                                    throw new IOException("Defer this maintenance tick.");
+                                }));
+                                Assert.Equal(sweepState, rootRecovery.Snapshot());
+                                Assert.Equal(interrupted.LastOrdinal, publication.Acknowledged);
                                 bool inventoryCalled = false;
                                 Assert.Throws<InvalidOperationException>(() => publication.SweepActiveRetainedPrefix(
                                     secondHeads, maintenanceLog, maintenanceGenesis, journalPath, barrier,
