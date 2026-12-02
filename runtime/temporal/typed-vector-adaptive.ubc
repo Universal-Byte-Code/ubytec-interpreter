@@ -155,14 +155,14 @@ module (name:"temporal_typed_vector_adaptive",version:"0.1",author:"Ubytec")
             shift = ((@dimension % 8) * @bits) % 8
             if @mode == 1
                 octet = TemporalAuthorityReadByte(@output, @position)
-                call TemporalTypedVectorByteSet(@output, @position, @octet | (1 << @shift))
+                call TemporalTypedVectorByteSet(@output, @position, @octet + (1 << @shift))
                 offset = @offset + TemporalTypedVectorVarWrite(@output, @offset, @counter)
             else
                 j = 0
                 while @j < @bits
                     if (@counter & 1) != 0
                         octet = TemporalAuthorityReadByte(@output, @position)
-                        call TemporalTypedVectorByteSet(@output, @position, @octet | (1 << @shift))
+                        call TemporalTypedVectorByteSet(@output, @position, @octet + (1 << @shift))
                     end
                     counter = @counter / 2
                     ++shift
@@ -278,7 +278,7 @@ module (name:"temporal_typed_vector_adaptive",version:"0.1",author:"Ubytec")
                     j = 0
                     while @j < @bits
                         if (TemporalAuthorityReadByte(@bytes, @position) & (1 << @shift)) != 0
-                            counter = @counter | (1 << @j)
+                            counter = @counter + (1 << @j)
                         end
                         ++shift
                         if @shift == 8
