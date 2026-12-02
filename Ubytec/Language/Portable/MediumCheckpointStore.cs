@@ -13,6 +13,15 @@ namespace Ubytec.Language.Portable;
 internal sealed record MediumCheckpointPredecessor(Guid CheckpointId,
     JournalHeadCheckpoint ManifestPin, ulong SourceOrdinal);
 
+// Public admission metadata only. The checkpoint layout and protection
+// authority are independently supplied at reopening; no keys, pointers,
+// occupancy information or private state belong in this descriptor.
+internal sealed record MediumCheckpointReopenDescriptor(Guid SourceJournal, Guid CheckpointId,
+    Guid EvidenceId, JournalHeadCheckpoint Source, JournalHeadCheckpoint Vector,
+    JournalHeadCheckpoint Evidence, JournalHeadCheckpoint Manifest,
+    string LayoutDigest, int LaneCapacity, ConfidentialPlaintextMemory Memory,
+    bool Confidential, MediumCheckpointPredecessor? Predecessor);
+
 internal sealed class MediumCheckpointStore : IDisposable
 {
     private const int Width = 19;
@@ -127,6 +136,15 @@ internal sealed class MediumCheckpointStore : IDisposable
         a.Root.Kind == b.Root.Kind && a.Root.Length == b.Root.Length && a.Root.Digest == b.Root.Digest;
 
     internal ulong SourceOrdinal => sourcePin.LastOrdinal;
+
+    internal MediumCheckpointReopenDescriptor DescribeReopen(JournalHeadCheckpoint pin)
+    {
+        if (busy) throw new InvalidOperationException("Checkpoint storage busy.");
+        _ = OpenComplete(pin);
+        return new(source, heads.JournalId, evidence.JournalId,
+            sourcePin, vectorPin, evidencePin, pin, Convert.ToHexString(layout.Digest()),
+            evidence.LaneCapacity, memory, access is not null, predecessor);
+    }
 
     // This descriptor is public authenticated lineage metadata, not an
     // execution receipt. A reopened successor needs the descriptor but
