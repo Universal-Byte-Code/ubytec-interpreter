@@ -4112,6 +4112,11 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(1L, Commit(1, 12, 17)); // retire
             Assert.Equal(16L, Marshal.ReadInt64(effect, 6 * 8));
             Assert.Equal(17L, Invoke("TemporalTypedDynamicRetirement", Address(dynamicTable), "2"));
+            // Save real kernel-produced lifetime rows for isolated staging
+            // below; the serialized native table pointer is always zero.
+            long[] savedDynamic = new long[28];
+            Marshal.Copy(dynamicTable, savedDynamic, 0, 28);
+            savedDynamic[1] = 0;
             Assert.Equal(1L, Step(1));
             Assert.Equal(4L, Step(1));
             Assert.Equal(0L, Marshal.ReadInt64(stepOutput, 8));
@@ -4382,6 +4387,48 @@ public sealed class PortableSelfHostedTemporalTests
                 Address(functions), Address(sites), Address(flow), "1031"));
             Assert.Equal(0L, Invoke("TemporalTypedReadBatchRoots", Address(input), bytes.Length.ToString(),
                 Address(types), "17", Address(functions), "19", Address(topology), "8"));
+
+            // Isolated shared-dynamic staging: actual created then retired
+            // identity, fresh admission, no execution or causal promotion.
+            Assert.Equal(1L, Admit());
+            Assert.Equal(2L, Prepare());
+            nint checkpointControl = Alloc(20), frontier = Alloc(11), dynamicImage = Alloc(28);
+            Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(checkpointControl), "20"));
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpointStageBegin", Address(run), Address(checkpointControl), "20", "0"));
+            Marshal.Copy(new long[] { 20, 1, 2, 0, 20, 22, 12, 1, 24, 2, 0 }, 0, frontier, 11);
+            Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpointStageFrontier", Address(run),
+                Address(checkpointControl), "20", Address(frontier), "11", "20", "20",
+                Address(states), "22", Address(scalarQueue), "12", "1", Address(effect), "24"));
+            long dynamicWorkCells = Invoke("TemporalTypedMediumCheckpointDynamicWorkCells", Address(run), Address(checkpointControl), "20");
+            Assert.Equal(3L, dynamicWorkCells);
+            nint dynamicWork = Alloc((int)dynamicWorkCells);
+            long StageDynamic() => Invoke("TemporalTypedMediumCheckpointStageSharedDynamic", Address(run),
+                Address(checkpointControl), "20", Address(dynamicImage), "28", Address(dynamicWork), dynamicWorkCells.ToString());
+            long[] freshDynamic = new long[28], actualDynamic = new long[28];
+            Marshal.Copy(dynamicTable, freshDynamic, 0, 28);
+            foreach (var mutation in new (int Cell, long Value)[]
+            {
+                (1, 123),  // serialized pointer
+                (21, 1),   // replenished creator quota
+                (27, savedDynamic[27] ^ 1), // changed exact resolution rights
+                (14, 21),  // future retirement
+                (11, 42),  // nonzero retired content
+                (7, 18)    // wrong lifetime frontier
+            })
+            {
+                Marshal.Copy(savedDynamic, 0, dynamicImage, 28);
+                Marshal.WriteInt64(dynamicImage, mutation.Cell * 8, mutation.Value);
+                Assert.Equal(0L, StageDynamic());
+                Marshal.Copy(dynamicTable, actualDynamic, 0, 28);
+                Assert.Equal(freshDynamic, actualDynamic);
+            }
+            Marshal.Copy(savedDynamic, 0, dynamicImage, 28);
+            Assert.Equal(1L, StageDynamic());
+            Marshal.Copy(dynamicTable, actualDynamic, 0, 28);
+            Assert.Equal(table.ToInt64(), actualDynamic[1]);
+            actualDynamic[1] = 0;
+            Assert.Equal(savedDynamic, actualDynamic);
+            Assert.Equal(0L, Marshal.ReadInt64(run));
         }
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
@@ -5432,6 +5479,11 @@ public sealed class PortableSelfHostedTemporalTests
                             byte[] restoredOtherIndividuals = new byte[capturedOtherIndividuals.ReadOnlySpan.Length];
                             Marshal.Copy(arenas + restoredIndividuals.Length, restoredOtherIndividuals, 0, restoredOtherIndividuals.Length);
                             Assert.True(capturedOtherIndividuals.ReadOnlySpan.SequenceEqual(restoredOtherIndividuals));
+                            byte[] restoredDynamic = new byte[capturedDynamic.ReadOnlySpan.Length];
+                            Marshal.Copy(dynamicTable, restoredDynamic, 0, restoredDynamic.Length);
+                            Assert.Equal(table.ToInt64(), BinaryPrimitives.ReadInt64LittleEndian(restoredDynamic.AsSpan(8, 8)));
+                            restoredDynamic.AsSpan(8, 8).Clear();
+                            Assert.True(capturedDynamic.ReadOnlySpan.SequenceEqual(restoredDynamic));
                             byte[] restoredStatic = new byte[capturedStatic.ReadOnlySpan.Length];
                             Marshal.Copy(table, restoredStatic, 0, restoredStatic.Length);
                             Assert.True(capturedStatic.ReadOnlySpan.SequenceEqual(restoredStatic));

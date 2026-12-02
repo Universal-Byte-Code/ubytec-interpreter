@@ -3424,4 +3424,264 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return 1
     }
+
+    // One possible-rights cell per issued slot, one consumed count per
+    // admitted authority, one packed resolution key per resolution slot.
+    // The extent depends only on the fresh admission, not issued history.
+    func TemporalTypedMediumCheckpointDynamicWorkCells(t_uint64 run,t_uint64 control,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedMediumCheckpointStageBound(@run, @control, @extent)
+            return 0
+        end
+        t_uint64 dynamic = TemporalCellGet(TemporalCellGet(@run, 1), 13)
+        if @dynamic == 0 || TemporalCellGet(@dynamic, 0) != 1
+            return 0
+        end
+        t_uint64 capacity = TemporalCellGet(@dynamic, 2)
+        t_uint64 authorities = TemporalCellGet(@dynamic, 4)
+        t_uint64 resolutions = TemporalCellGet(@dynamic, 5)
+        if TemporalTypedDynamicCells(@capacity, @authorities, @resolutions) == 0
+            return 0
+        end
+        return @capacity + @authorities + @resolutions
+    }
+
+    // The first resolution of each dynamic identity is its creator.
+    // Later rows are independent destination grants. Identity order and
+    // quota conservation are exact; actual deliveries and writer events
+    // still require the causal evidence proof before promotion.
+    func TemporalTypedMediumCheckpointStageSharedDynamic(t_uint64 run,t_uint64 control,t_uint64 extent,t_uint64 image,t_uint64 cells,t_uint64 work,t_uint64 workExtent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedMediumCheckpointDynamicWorkCells(@run, @control, @extent)
+        if @needed == 0 || @workExtent != @needed
+            return 0
+        end
+        t_uint64 receipt = TemporalCellGet(@run, 1)
+        t_uint64 table = TemporalCellGet(@receipt, 12)
+        t_uint64 dynamic = TemporalCellGet(@receipt, 13)
+        t_uint64 contexts = TemporalCellGet(@run, 2)
+        t_uint64 ordinal = TemporalCellGet(@control, 1)
+        if @table == 0 || TemporalCellGet(@table, 0) != 1 || TemporalCellGet(@table, 1) != @contexts || TemporalCellGet(@dynamic, 1) != @table || TemporalCellGet(@dynamic, 3) != 0 || TemporalCellGet(@dynamic, 6) != 0 || TemporalCellGet(@dynamic, 7) != 0
+            return 0
+        end
+        t_uint64 capacity = TemporalCellGet(@dynamic, 2)
+        t_uint64 authorities = TemporalCellGet(@dynamic, 4)
+        t_uint64 resolutions = TemporalCellGet(@dynamic, 5)
+        t_uint64 staticCells = TemporalTypedMediumCells(TemporalCellGet(@table, 3), TemporalCellGet(@table, 4))
+        if @staticCells == 0 || @cells != TemporalTypedDynamicCells(@capacity, @authorities, @resolutions) || !TemporalTypedJournalDisjoint(@image, @cells, @work, @workExtent)
+            return 0
+        end
+        t_uint64 k 0
+        while @k < 2
+            t_uint64 address = @image
+            t_uint64 size = @cells
+            if @k == 1
+                address = @work
+                size = @workExtent
+            end
+            if !TemporalTypedMediumCheckpointOutput(@control, @address, @size) || !TemporalTypedJournalDisjoint(@address, @size, @table, @staticCells) || !TemporalTypedJournalDisjoint(@address, @size, @dynamic, @cells) || !TemporalTypedJournalDisjoint(@address, @size, @run, 11) || !TemporalTypedJournalDisjoint(@address, @size, @receipt, 18)
+                return 0
+            end
+            t_uint64 j 0
+            while @j < 4
+                t_uint64 stride = TemporalCellGet(@run, 4 + @j * 2)
+                if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@address, @size, TemporalCellGet(@run, 3 + @j * 2), @stride * @contexts)
+                    return 0
+                end
+                ++j
+            end
+            ++k
+        end
+        if TemporalCellGet(@image, 0) != 1 || TemporalCellGet(@image, 1) != 0 || TemporalCellGet(@image, 2) != @capacity || TemporalCellGet(@image, 4) != @authorities || TemporalCellGet(@image, 5) != @resolutions
+            return 0
+        end
+        t_uint64 issued = TemporalCellGet(@image, 3)
+        t_uint64 resolved = TemporalCellGet(@image, 6)
+        t_uint64 lifetime = TemporalCellGet(@image, 7)
+        if @issued > @capacity || @resolved > @resolutions || @resolved < @issued || @lifetime > @ordinal || (@issued == 0 && (@resolved != 0 || @lifetime != 0)) || (@issued != 0 && @lifetime < @issued)
+            return 0
+        end
+        t_uint64 initial = TemporalCellGet(@table, 3)
+        t_uint64 media = TemporalCellGet(@table, 2)
+        t_uint64 i 0
+        t_uint64 retired 0
+        t_uint64 latestRetirement 0
+        while @i < @capacity
+            t_uint64 row = TemporalTypedDynamicLocation(@image, @i)
+            if @i < @issued
+                t_uint64 identity = TemporalCellGet(@row, 0)
+                t_uint64 primitive = TemporalCellGet(@row, 2)
+                t_uint64 bits = TemporalCellGet(@row, 3)
+                t_uint64 version = TemporalCellGet(@row, 4)
+                t_uint64 writer = TemporalCellGet(@row, 5)
+                t_uint64 retirement = TemporalCellGet(@row, 6)
+                if (@identity != 0 && @identity != @initial + @i + 1) || TemporalCellGet(@row, 1) == 0 || TemporalCellGet(@row, 1) > @media || !TemporalTypedFlowPredicate(@primitive) || @writer == 0 || @writer > @ordinal || @version >= @writer || (@version == 0 && @writer > @lifetime)
+                    return 0
+                end
+                if @identity == 0
+                    if @retirement <= @writer || @retirement > @lifetime || @bits != 0
+                        return 0
+                    end
+                    ++retired
+                    if @retirement > @latestRetirement
+                        latestRetirement = @retirement
+                    end
+                else
+                    if @retirement != 0 || TemporalTypedCanonical(@primitive, @bits) != @bits
+                        return 0
+                    end
+                end
+            else
+                t_uint64 j 0
+                while @j < 7
+                    if TemporalCellGet(@row, @j) != 0
+                        return 0
+                    end
+                    ++j
+                end
+            end
+            ++i
+        end
+        if @issued + @retired > @lifetime
+            return 0
+        end
+        if @issued != 0
+            t_uint64 last = TemporalTypedDynamicLocation(@image, @issued - 1)
+            if TemporalCellGet(@last, 4) == 0
+                t_uint64 knownLifetime = TemporalCellGet(@last, 5)
+                if @latestRetirement > @knownLifetime
+                    knownLifetime = @latestRetirement
+                end
+                if @knownLifetime != @lifetime
+                    return 0
+                end
+            end
+        end
+        i = 0
+        while @i < @authorities
+            t_uint64 fresh = TemporalTypedDynamicAuthority(@dynamic, @i)
+            t_uint64 row = TemporalTypedDynamicAuthority(@image, @i)
+            t_uint64 j 0
+            while @j < 8
+                if @j != 6 && TemporalCellGet(@row, @j) != TemporalCellGet(@fresh, @j)
+                    return 0
+                end
+                ++j
+            end
+            if TemporalCellGet(@row, 6) > TemporalCellGet(@fresh, 6)
+                return 0
+            end
+            ++i
+        end
+        i = 0
+        while @i < @workExtent
+            call TemporalCellSet(@work, @i, 0)
+            ++i
+        end
+        t_uint64 consumed = TemporalCellAddress(@work, @capacity)
+        t_uint64 keys = TemporalCellAddress(@consumed, @authorities)
+        t_uint64 created 0
+        i = 0
+        while @i < @resolutions
+            t_uint64 row = TemporalTypedDynamicResolution(@image, @i)
+            if @i < @resolved
+                t_uint64 context = TemporalCellGet(@row, 0)
+                t_uint64 identity = TemporalCellGet(@row, 1)
+                t_uint64 lo = TemporalCellGet(@row, 2)
+                t_uint64 hi = TemporalCellGet(@row, 3)
+                t_uint64 rights = TemporalCellGet(@row, 4)
+                if @context == 0 || @context > @contexts || @identity <= @initial || @identity - @initial > @issued || (@lo == 0 && @hi == 0) || @rights > 15
+                    return 0
+                end
+                t_uint64 slot = @identity - @initial - 1
+                t_uint64 location = TemporalTypedDynamicLocation(@image, @slot)
+                t_uint64 mode 0
+                if @slot == @created
+                    mode = 1
+                    ++created
+                else
+                    if @slot > @created
+                        return 0
+                    end
+                end
+                // Canonical authority index ignores creator/receiver mode
+                // for duplicate resolution detection: the same binder may
+                // have both roles, but may resolve an identity only once.
+                t_uint64 canonical 0
+                t_uint64 matched 0
+                t_uint64 j 0
+                while @j < @authorities
+                    t_uint64 grant = TemporalTypedDynamicAuthority(@dynamic, @j)
+                    if TemporalCellGet(@grant, 0) == @context && TemporalCellGet(@grant, 1) == TemporalCellGet(@location, 1) && TemporalCellGet(@grant, 2) == TemporalCellGet(@location, 2) && TemporalCellGet(@grant, 4) == @lo && TemporalCellGet(@grant, 5) == @hi
+                        if @canonical == 0
+                            canonical = @j + 1
+                        end
+                        if TemporalCellGet(@grant, 7) == @mode && TemporalCellGet(@grant, 3) == @rights
+                            matched = @j + 1
+                        end
+                    end
+                    ++j
+                end
+                if @matched == 0 || @canonical == 0
+                    return 0
+                end
+                if @mode == 1
+                    t_uint64 count = TemporalCellGet(@consumed, @matched - 1) + 1
+                    if @count > TemporalCellGet(TemporalTypedDynamicAuthority(@dynamic, @matched - 1), 6)
+                        return 0
+                    end
+                    call TemporalCellSet(@consumed, @matched - 1, @count)
+                end
+                call TemporalCellSet(@work, @slot, TemporalCellGet(@work, @slot) | @rights)
+                call TemporalCellSet(@keys, @i, @slot * 4096 + @canonical)
+            else
+                t_uint64 j 0
+                while @j < 5
+                    if TemporalCellGet(@row, @j) != 0
+                        return 0
+                    end
+                    ++j
+                end
+            end
+            ++i
+        end
+        if @created != @issued || !TemporalTypedCheckpointIdentityUnique(@keys, @resolved)
+            return 0
+        end
+        i = 0
+        while @i < @authorities
+            if TemporalCellGet(TemporalTypedDynamicAuthority(@dynamic, @i), 6) - TemporalCellGet(@consumed, @i) != TemporalCellGet(TemporalTypedDynamicAuthority(@image, @i), 6)
+                return 0
+            end
+            ++i
+        end
+        i = 0
+        while @i < @issued
+            t_uint64 row = TemporalTypedDynamicLocation(@image, @i)
+            t_uint64 required 0
+            if TemporalCellGet(@row, 4) != 0
+                required = 2
+            end
+            if TemporalCellGet(@row, 0) == 0
+                required = @required | 8
+            end
+            if (TemporalCellGet(@work, @i) & @required) != @required
+                return 0
+            end
+            ++i
+        end
+        // All validation precedes mutation. Never import the serialized
+        // pointer or the immutable admitted authority projection.
+        call TemporalTypedFlowCopy(TemporalTypedDynamicLocation(@image, 0), TemporalTypedDynamicLocation(@dynamic, 0), @capacity * 7)
+        i = 0
+        while @i < @authorities
+            call TemporalCellSet(TemporalTypedDynamicAuthority(@dynamic, @i), 6, TemporalCellGet(TemporalTypedDynamicAuthority(@image, @i), 6))
+            ++i
+        end
+        call TemporalTypedFlowCopy(TemporalTypedDynamicResolution(@image, 0), TemporalTypedDynamicResolution(@dynamic, 0), @resolutions * 5)
+        call TemporalCellSet(@dynamic, 3, @issued)
+        call TemporalCellSet(@dynamic, 6, @resolved)
+        call TemporalCellSet(@dynamic, 7, @lifetime)
+        return 1
+    }
 }
