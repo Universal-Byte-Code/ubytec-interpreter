@@ -35,7 +35,8 @@ internal sealed partial class MediumJournalBoundaryArchive
             RootCluster? best = null;
             PortableCausalBoundary? bestBasis = null;
             byte[][]? bestPayloads = null;
-            int bestBytes = 0, bestIncrease = FullRootRecord + 1;
+            int bestBytes = 0;
+            long bestSaving = 0;
             foreach (var cluster in clusters)
             {
                 var common = cluster.Basis.Meet(roots[i]);
@@ -54,10 +55,18 @@ internal sealed partial class MediumJournalBoundaryArchive
                     encoded[j] = payload;
                     bytes += payload.Length;
                 }
-                int increase = bytes - cluster.PayloadBytes;
-                if (!valid || increase >= bestIncrease) continue;
+                if (!valid) continue;
+                // Compare replacing this base with the meet against
+                // opening a new full base. Include marginal distinct
+                // regions, not merely the overlay byte increase.
+                int? separate = estimate(new[] { cluster.Basis, roots[i] });
+                int? combined = estimate(new[] { common });
+                if (separate is not int separateRegions || combined is not int combinedRegions) continue;
+                long saving = FullRootRecord + 1L - (bytes - cluster.PayloadBytes)
+                    + 8L * (separateRegions - combinedRegions);
+                if (saving <= bestSaving) continue;
                 best = cluster; bestBasis = common; bestPayloads = encoded;
-                bestBytes = bytes; bestIncrease = increase;
+                bestBytes = bytes; bestSaving = saving;
             }
             if (best is null)
             {
