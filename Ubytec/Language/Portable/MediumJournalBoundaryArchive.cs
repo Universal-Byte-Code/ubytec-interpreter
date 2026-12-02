@@ -141,7 +141,8 @@ internal sealed class MediumJournalBoundaryArchive : IDisposable
         if (heads.ReadNext(Checkpoint) is not null)
             throw new InvalidOperationException("Reopen latest boundary head.");
         int batch = Math.Min(recordsPerChunk, (byteBudget - HeaderBytes) / PinBytes);
-        var previous = new Dictionary<ulong, PortableCausalBoundary>();
+        var previous = new Dictionary<ulong, CausalBoundaryPredecessor>();
+        var incoming = new CausalBoundaryPredecessor[NativeMediumVectorProjector.EdgeFields.Length];
         JournalRangeReference? sourceRange = null;
         PublicJournalSegment.Reader? sourceReader = null;
         Span<ulong> row = stackalloc ulong[PublicMediumJournalBridge.Width];
@@ -152,6 +153,7 @@ internal sealed class MediumJournalBoundaryArchive : IDisposable
                 ulong first = Checkpoint.LastOrdinal + 1;
                 int count = (int)Math.Min((ulong)batch, through - Checkpoint.LastOrdinal);
                 var pending = new PortableCausalBoundary[count];
+                var identities = new PortableRuntimeEventId[count];
                 for (int i = 0; i < count; ++i)
                 {
                     ulong ordinal = first + (ulong)i;
@@ -170,20 +172,30 @@ internal sealed class MediumJournalBoundaryArchive : IDisposable
                         row[1] == 0 || row[2] == 0 || row[3] == 0 ||
                         (row[2] == 1 ? row[13] != 0 : row[13] == 0))
                         throw new InvalidDataException("Invalid source boundary event.");
-                    var parents = new List<PortableCausalBoundary>(5);
+                    int parentCount = 0;
                     foreach (int field in NativeMediumVectorProjector.EdgeFields)
                     {
                         ulong edge = row[field];
                         if (edge == 0) continue;
                         if (edge >= ordinal) throw new InvalidDataException("Future boundary dependency.");
-                        var parent = edge >= first ? pending[checked((int)(edge - first))]
-                            : previous.TryGetValue(edge, out var saved) ? saved
-                                : writer.RestoreClassifiedPublic(ReadPin(edge));
-                        if (field == 13 && parent.Counter(row[1]) != row[2] - 1)
+                        CausalBoundaryPredecessor parent;
+                        if (edge >= first)
+                        {
+                            int index = checked((int)(edge - first));
+                            parent = new(pending[index], identities[index]);
+                        }
+                        else if (previous.TryGetValue(edge, out var saved)) parent = saved;
+                        else parent = new(writer.RestoreClassifiedPublic(ReadPin(edge)));
+                        if (field == 13 && parent.Boundary.Counter(row[1]) != row[2] - 1)
                             throw new InvalidDataException("Inconsistent local boundary predecessor.");
-                        parents.Add(parent);
+                        incoming[parentCount++] = parent;
                     }
-                    pending[i] = PortableCausalBoundary.Commit(new(new(source.JournalId, row[1]), row[2]), parents);
+                    // Every original edge has been resolved and validated.
+                    // Only the union operation uses its maximal antichain.
+                    var id = new PortableRuntimeEventId(new(source.JournalId, row[1]), row[2]);
+                    identities[i] = id;
+                    pending[i] = PortableCausalBoundary.CommitMaxima(id, incoming.AsSpan(0, parentCount));
+                    incoming.AsSpan(0, parentCount).Clear();
                 }
                 var pins = writer.StoreClassifiedPublicBatch(pending);
                 var table = new byte[checked(HeaderBytes + count * PinBytes)];
@@ -201,7 +213,7 @@ internal sealed class MediumJournalBoundaryArchive : IDisposable
                 // publication synchronizes its page files before the head.
                 Checkpoint = heads.Append(Checkpoint, first, (ulong)count, JournalStorageBlock.FromPublic(table));
                 previous.Clear();
-                for (int i = 0; i < count; ++i) previous.Add(first + (ulong)i, pending[i]);
+                for (int i = 0; i < count; ++i) previous.Add(first + (ulong)i, new(pending[i], identities[i]));
             }
             return Checkpoint;
         }
