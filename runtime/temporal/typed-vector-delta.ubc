@@ -60,8 +60,7 @@ module (name:"temporal_typed_vector_delta",version:"0.1",author:"Ubytec")
         if @size < 10
             return TemporalTypedVectorVarValue(@bytes, @offset, @size)
         end
-        // The nine low groups cannot overlap the top bit.
-        return TemporalTypedVectorVarValue(@bytes, @offset, 9) + ((TemporalAuthorityReadByte(@bytes, @offset + 9) & 1) << 63)
+        return TemporalTypedVectorVarValue(@bytes, @offset, 9) | ((TemporalAuthorityReadByte(@bytes, @offset + 9) & 1) << 63)
     }
 
     func TemporalTypedVectorWideHigh(t_uint64 bytes,t_uint64 offset,t_uint64 size) -> t_uint64
