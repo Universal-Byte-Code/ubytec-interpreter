@@ -249,7 +249,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         var edgeFields = NativeMediumVectorProjector.EdgeFields;
         var incoming = new CausalBoundaryPredecessor[edgeFields.Length];
         var stagedEdges = new ulong[checked(Math.Min(batch, ColdWindowRows) * edgeFields.Length)];
-        var cold = new Dictionary<ulong, CausalBoundaryPredecessor>();
+        var cold = new Dictionary<ulong, ColdPredecessor>();
         var requested = new HashSet<ulong>();
         JournalRangeReference? sourceRange = null;
         PublicJournalSegment.Reader? sourceReader = null;
@@ -319,13 +319,31 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                                 parent = new(pending[index], identities[index]);
                             }
                             else if (previous.TryGetValue(edge, out var saved)) parent = saved;
-                            else parent = cold[edge];
-                            // Deduplicating physical reads never removes a
-                            // logical edge or its field-specific validation.
+                            else continue; // defer cold edges until hot roots are available
                             if (edgeFields[j] == 13 && parent.Boundary.Counter(id.Context.Ordinal) != id.Sequence - 1)
                                 throw new InvalidDataException("Inconsistent local boundary predecessor.");
                             incoming[parentCount++] = parent;
                         }
+                        if (cold.Count != 0)
+                            for (int j = 0; j < edgeFields.Length; ++j)
+                            {
+                                ulong edge = stagedEdges[offset * edgeFields.Length + j];
+                                if (!cold.TryGetValue(edge, out var remote)) continue;
+                                // Validate the original local edge even if
+                                // its contribution is already represented.
+                                if (edgeFields[j] == 13 && remote.Counter(this, id.Context.Ordinal) != id.Sequence - 1)
+                                    throw new InvalidDataException("Inconsistent local boundary predecessor.");
+                                bool covered = false;
+                                for (int k = 0; k < parentCount; ++k)
+                                    if (remote.ProvesDominatedBy(incoming[k].Boundary))
+                                    { covered = true; break; }
+                                if (covered)
+                                {
+                                    var stats = ColdReads;
+                                    ColdReads = stats with { SymbolicElisions = stats.SymbolicElisions + 1 };
+                                }
+                                else incoming[parentCount++] = remote.Restore(this);
+                            }
                         pending[i] = PortableCausalBoundary.CommitMaxima(id, incoming.AsSpan(0, parentCount));
                         incoming.AsSpan(0, parentCount).Clear();
                     }

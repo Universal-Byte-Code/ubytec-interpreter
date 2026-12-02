@@ -51,6 +51,8 @@ public sealed class PortableCausalBoundaryColdReadsTests
             Assert.Equal(17L, reopened.ColdReads.RequestedRoots);
             Assert.Equal(2L, reopened.ColdReads.RangeLookups);
             Assert.Equal(2L, reopened.ColdReads.TableBorrows);
+            Assert.Equal(geometry ? 1L : 17L, reopened.ColdReads.RestoredRoots);
+            Assert.Equal(geometry ? 128L : 0L, reopened.ColdReads.SymbolicElisions);
             for (ulong ordinal = 129; ordinal <= 192; ++ordinal)
                 Assert.Equal(expected[(int)ordinal - 1].Encode(), reopened.Read(ordinal).ToVector().Encode());
         }

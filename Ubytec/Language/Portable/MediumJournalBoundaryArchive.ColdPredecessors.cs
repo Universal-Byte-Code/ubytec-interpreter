@@ -7,7 +7,8 @@ internal sealed partial class MediumJournalBoundaryArchive
     // is restored once per window. Cold identities remain unknown:
     // neither the ordinal nor the largest lane proves an emitting ID.
     private const int ColdWindowRows = 64;
-    internal readonly record struct ColdReadStatistics(long RequestedRoots, long TableBorrows, long RangeLookups);
+    internal readonly record struct ColdReadStatistics(long RequestedRoots, long TableBorrows, long RangeLookups,
+        long RestoredRoots = 0, long SymbolicElisions = 0);
     internal ColdReadStatistics ColdReads { get; private set; }
 
     private PortableCausalBoundary RestoreWriterRecipe(RootRecipe recipe) =>
@@ -16,8 +17,44 @@ internal sealed partial class MediumJournalBoundaryArchive
         : recipe.Geometry is { } geometry ? PortableCausalBoundary.FromUniformInterval(source.JournalId, geometry)
         : recipe.Apply(writer.RestoreClassifiedPublic(recipe.Basis!));
 
+    private sealed class ColdPredecessor(RootRecipe recipe)
+    {
+        private PortableCausalBoundary? restored;
+
+        // Only fully decoded page-free rows qualify. Residual and
+        // page recipes follow the ordinary restoration path; no page
+        // authentication can be bypassed by a dominance proof.
+        internal bool IsSymbolic => recipe.Basis is null && recipe.Patches is null &&
+            recipe.CommonPatches is null &&
+            (recipe.Geometry is not null || recipe.Strips is not null || recipe.Lattice is not null);
+
+        internal ulong Counter(MediumJournalBoundaryArchive owner, ulong dimension) =>
+            IsSymbolic ? owner.EvaluateRecipeCounter(recipe, dimension) : Restore(owner).Boundary.Counter(dimension);
+
+        internal bool ProvesDominatedBy(PortableCausalBoundary available)
+        {
+            if (!IsSymbolic) return false;
+            if (recipe.Geometry is { } geometry)
+                return available.ProvesCoverage(1, 0, [geometry]);
+            if (recipe.Lattice is { } lattice)
+                return available.ProvesCoverage(lattice.Stride, lattice.Residue, lattice.Intervals);
+            return available.ProvesCoverage(1, 0, recipe.Strips!);
+        }
+
+        internal CausalBoundaryPredecessor Restore(MediumJournalBoundaryArchive owner)
+        {
+            if (restored is null)
+            {
+                restored = owner.RestoreWriterRecipe(recipe);
+                var stats = owner.ColdReads;
+                owner.ColdReads = stats with { RestoredRoots = stats.RestoredRoots + 1 };
+            }
+            return new(restored);
+        }
+    }
+
     private void ResolveColdPredecessors(HashSet<ulong> requested,
-        Dictionary<ulong, CausalBoundaryPredecessor> resolved)
+        Dictionary<ulong, ColdPredecessor> resolved)
     {
         var checkpoint = Checkpoint;
         var ordinals = requested.ToArray();
@@ -54,11 +91,14 @@ internal sealed partial class MediumJournalBoundaryArchive
             // Publish no roots into the working set until the table
             // borrow (including mapped post-verification) has completed.
             for (int i = start; i < end; ++i)
-                resolved.Add(ordinals[i], new(RestoreWriterRecipe(recipes[i - start])));
+                resolved.Add(ordinals[i], new(recipes[i - start]));
             start = end;
         }
         var previous = ColdReads;
-        ColdReads = new(previous.RequestedRoots + ordinals.Length,
-            previous.TableBorrows + borrows, previous.RangeLookups + lookups);
+        ColdReads = previous with {
+            RequestedRoots = previous.RequestedRoots + ordinals.Length,
+            TableBorrows = previous.TableBorrows + borrows,
+            RangeLookups = previous.RangeLookups + lookups
+        };
     }
 }
