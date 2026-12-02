@@ -5851,6 +5851,94 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
                             Assert.True(capturedDynamic.ReadOnlySpan.SequenceEqual(replayedDynamic.ReadOnlySpan));
                         Assert.Equal(3UL, resumed.Acknowledged);
+                        var suffixBasis = recoveryVectors.Checkpoint;
+                        if (retainedCheckpoint is not null && count > 4)
+                        {
+                            // Stop after a single durable suffix event. No
+                            // completion transition or further dispatch.
+                            for (int step = 0; step < 256 && resumed.Acknowledged < 4; ++step)
+                                Assert.Equal(MediumPublicationProgress.Advanced, resumed.Step());
+                            Assert.Equal(4UL, resumed.Acknowledged);
+                            var nextSource = secondWriter.Published;
+                            var incrementalVectors = new MediumJournalVectorArchive(secondHeads, nextSource,
+                                recoveryVectorHeads, suffixBasis);
+                            incrementalVectors.UseRetainedPrefix(retainedCheckpoint, stagedCheckpointPin!);
+                            suffixBasis = incrementalVectors.Extend(nextSource.LastOrdinal, 4, 4096, CallEntry);
+                            var completeVectors = new MediumJournalVectorArchive(secondHeads, nextSource,
+                                recoveryVectorHeads, suffixBasis);
+                            var nextLayout = restarted.DescribeCheckpointLayout(secondHeads, nextSource,
+                                ConfidentialPlaintextMemory.Guarded);
+                            var predecessor = retainedCheckpoint.DescribePredecessor(stagedCheckpointPin!);
+                            var barrier = new LinuxJournalDirectoryBarrier();
+                            using var incrementalEvidence = restarted.CreateCheckpointEvidenceStore(
+                                Path.Combine(journalPath, "incremental-evidence"), blocks, Guid.NewGuid(),
+                                secondHeads, nextSource, incrementalVectors,
+                                System.Security.Cryptography.RandomNumberGenerator.GetBytes(32),
+                                ConfidentialPlaintextMemory.Guarded);
+                            var incrementalEvidencePin = restarted.BuildCheckpointCausalEvidence(secondHeads, nextSource,
+                                ConfidentialPlaintextMemory.Guarded, incrementalVectors, incrementalEvidence);
+                            using var completeEvidence = restarted.CreateCheckpointEvidenceStore(
+                                Path.Combine(journalPath, "complete-evidence"), blocks, Guid.NewGuid(),
+                                secondHeads, nextSource, completeVectors,
+                                System.Security.Cryptography.RandomNumberGenerator.GetBytes(32),
+                                ConfidentialPlaintextMemory.Guarded);
+                            var completeEvidencePin = restarted.BuildCheckpointCausalEvidence(secondHeads, nextSource,
+                                ConfidentialPlaintextMemory.Guarded, completeVectors, completeEvidence);
+                            var expectedRoots = new List<ulong[]>();
+                            completeEvidence.VisitOrdered(completeEvidencePin, record => expectedRoots.Add(record.ToArray()));
+                            int rootIndex = 0;
+                            incrementalEvidence.VisitOrdered(incrementalEvidencePin, record =>
+                            {
+                                Assert.True(rootIndex < expectedRoots.Count);
+                                Assert.True(record.SequenceEqual(expectedRoots[rootIndex++]));
+                            });
+                            Assert.Equal(expectedRoots.Count, rootIndex);
+                            string incrementalPath = Path.Combine(journalPath, "incremental-checkpoint");
+                            var incrementalId = Guid.NewGuid();
+                            byte[] incrementalKey = System.Security.Cryptography.RandomNumberGenerator.GetBytes(32);
+                            JournalHeadCheckpoint nextPin;
+                            using (var incremental = new MediumCheckpointStore(incrementalPath, blocks, incrementalId,
+                                secondHeads.JournalId, nextSource, suffixBasis, incrementalEvidence, incrementalEvidencePin,
+                                nextLayout, incrementalKey, ConfidentialPlaintextMemory.Guarded, barrier,
+                                predecessor: predecessor))
+                            {
+                                Assert.Throws<InvalidDataException>(() =>
+                                    incremental.Build(secondHeads, restarted, completeVectors, retainedCheckpoint, stagedCheckpointPin));
+                                Assert.Throws<InvalidDataException>(() =>
+                                    incremental.Build(secondHeads, restarted, incrementalVectors));
+                                nextPin = incremental.Build(secondHeads, restarted, incrementalVectors,
+                                    retainedCheckpoint, stagedCheckpointPin);
+                            }
+                            using var complete = new MediumCheckpointStore(Path.Combine(journalPath, "complete-checkpoint"),
+                                blocks, Guid.NewGuid(), secondHeads.JournalId, nextSource, suffixBasis,
+                                completeEvidence, completeEvidencePin, nextLayout,
+                                System.Security.Cryptography.RandomNumberGenerator.GetBytes(32),
+                                ConfidentialPlaintextMemory.Guarded, barrier);
+                            var completePin = complete.Build(secondHeads, restarted, completeVectors);
+                            var expectedSections = new List<byte[]>();
+                            complete.Visit(completePin, (section, bytes) =>
+                            {
+                                Assert.Equal(nextLayout[expectedSections.Count], section);
+                                expectedSections.Add(bytes.ToArray());
+                            });
+                            // No predecessor store is supplied to reopen
+                            // or read any successor section or root.
+                            using var reopenedIncremental = new MediumCheckpointStore(incrementalPath, blocks, incrementalId,
+                                secondHeads.JournalId, nextSource, suffixBasis, incrementalEvidence, incrementalEvidencePin,
+                                nextLayout, incrementalKey, ConfidentialPlaintextMemory.Guarded, barrier,
+                                predecessor: predecessor);
+                            int nextSection = 0;
+                            reopenedIncremental.Visit(nextPin, (section, bytes) =>
+                            {
+                                Assert.Equal(nextLayout[nextSection], section);
+                                Assert.True(bytes.SequenceEqual(expectedSections[nextSection++]));
+                            });
+                            Assert.Equal(expectedSections.Count, nextSection);
+                            rootIndex = 0;
+                            reopenedIncremental.VisitRestoreEvidence(nextPin, record =>
+                                Assert.True(record.SequenceEqual(expectedRoots[rootIndex++])));
+                            Assert.Equal(expectedRoots.Count, rootIndex);
+                        }
                         recorded = MediumPublicationProgress.Advanced;
                         for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)
                             recorded = resumed.Step();
@@ -5859,7 +5947,7 @@ public sealed class PortableSelfHostedTemporalTests
                         if (retainedCheckpoint is not null)
                         {
                             var suffixVectors = new MediumJournalVectorArchive(secondHeads, secondWriter.Published,
-                                recoveryVectorHeads, recoveryVectors.Checkpoint);
+                                recoveryVectorHeads, suffixBasis);
                             suffixVectors.UseRetainedPrefix(retainedCheckpoint, stagedCheckpointPin!);
                             Assert.Throws<InvalidOperationException>(() =>
                                 suffixVectors.UseRetainedPrefix(retainedCheckpoint, stagedCheckpointPin!));
