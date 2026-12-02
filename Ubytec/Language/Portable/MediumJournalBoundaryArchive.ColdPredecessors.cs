@@ -8,7 +8,7 @@ internal sealed partial class MediumJournalBoundaryArchive
     // neither the ordinal nor the largest lane proves an emitting ID.
     private const int ColdWindowRows = 64;
     internal readonly record struct ColdReadStatistics(long RequestedRoots, long TableBorrows, long RangeLookups,
-        long RestoredRoots = 0, long SymbolicElisions = 0);
+        long RestoredRoots = 0, long SymbolicElisions = 0, long SymbolicJoins = 0);
     internal ColdReadStatistics ColdReads { get; private set; }
 
     private PortableCausalBoundary RestoreWriterRecipe(RootRecipe recipe) =>
@@ -39,6 +39,30 @@ internal sealed partial class MediumJournalBoundaryArchive
             if (recipe.Lattice is { } lattice)
                 return available.ProvesCoverage(lattice.Stride, lattice.Residue, lattice.Intervals);
             return available.ProvesCoverage(1, 0, recipe.Strips!);
+        }
+
+        internal PortableCausalBoundary JoinInto(MediumJournalBoundaryArchive owner,
+            PortableCausalBoundary available)
+        {
+            if (!IsSymbolic) throw new InvalidOperationException("Expected symbolic predecessor.");
+            var stats = owner.ColdReads;
+            if (ProvesDominatedBy(available))
+            {
+                owner.ColdReads = stats with { SymbolicElisions = stats.SymbolicElisions + 1 };
+                return available;
+            }
+
+            var joined = recipe.Geometry is { } geometry
+                ? available.JoinSymbolic(1, 0, [geometry])
+                : recipe.Lattice is { } lattice
+                    ? available.JoinSymbolic(lattice.Stride, lattice.Residue, lattice.Intervals)
+                    : available.JoinSymbolic(1, 0, recipe.Strips!);
+            // The coverage proof has a work budget; a reference-equal
+            // result can also establish that no update was required.
+            owner.ColdReads = ReferenceEquals(joined, available)
+                ? stats with { SymbolicElisions = stats.SymbolicElisions + 1 }
+                : stats with { SymbolicJoins = stats.SymbolicJoins + 1 };
+            return joined;
         }
 
         internal CausalBoundaryPredecessor Restore(MediumJournalBoundaryArchive owner)

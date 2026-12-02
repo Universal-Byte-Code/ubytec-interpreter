@@ -248,6 +248,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         var previous = new Dictionary<ulong, CausalBoundaryPredecessor>();
         var edgeFields = NativeMediumVectorProjector.EdgeFields;
         var incoming = new CausalBoundaryPredecessor[edgeFields.Length];
+        var symbolic = new ColdPredecessor[edgeFields.Length];
         var stagedEdges = new ulong[checked(Math.Min(batch, ColdWindowRows) * edgeFields.Length)];
         var cold = new Dictionary<ulong, ColdPredecessor>();
         var requested = new HashSet<ulong>();
@@ -307,7 +308,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                     {
                         int i = window + offset;
                         var id = identities[i];
-                        int parentCount = 0;
+                        int parentCount = 0, symbolicCount = 0;
                         for (int j = 0; j < edgeFields.Length; ++j)
                         {
                             ulong edge = stagedEdges[offset * edgeFields.Length + j];
@@ -333,19 +334,19 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                                 // its contribution is already represented.
                                 if (edgeFields[j] == 13 && remote.Counter(this, id.Context.Ordinal) != id.Sequence - 1)
                                     throw new InvalidDataException("Inconsistent local boundary predecessor.");
-                                bool covered = false;
-                                for (int k = 0; k < parentCount; ++k)
-                                    if (remote.ProvesDominatedBy(incoming[k].Boundary))
-                                    { covered = true; break; }
-                                if (covered)
-                                {
-                                    var stats = ColdReads;
-                                    ColdReads = stats with { SymbolicElisions = stats.SymbolicElisions + 1 };
-                                }
+                                if (remote.IsSymbolic) symbolic[symbolicCount++] = remote;
                                 else incoming[parentCount++] = remote.Restore(this);
                             }
-                        pending[i] = PortableCausalBoundary.CommitMaxima(id, incoming.AsSpan(0, parentCount));
+                        // Validate all admitted emitting identities and
+                        // reduce the materialized antichain before folding
+                        // the page-free symbolic contributions into its join.
+                        var combined = PortableCausalBoundary.JoinMaxima(id.Context.Session,
+                            incoming.AsSpan(0, parentCount));
+                        for (int j = 0; j < symbolicCount; ++j)
+                            combined = symbolic[j].JoinInto(this, combined);
+                        pending[i] = combined.CommitJoined(id);
                         incoming.AsSpan(0, parentCount).Clear();
+                        symbolic.AsSpan(0, symbolicCount).Clear();
                     }
                     window += length;
                 }

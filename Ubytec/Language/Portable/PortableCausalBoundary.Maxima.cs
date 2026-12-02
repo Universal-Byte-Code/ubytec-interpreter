@@ -71,14 +71,23 @@ internal sealed partial class PortableCausalBoundary
         return count;
     }
 
-    internal static PortableCausalBoundary CommitMaxima(PortableRuntimeEventId id,
-        Span<CausalBoundaryPredecessor> scratch)
+    internal static PortableCausalBoundary JoinMaxima(Guid session, Span<CausalBoundaryPredecessor> scratch)
     {
-        int count = ReduceMaxima(id.Context.Session, scratch);
-        var combined = count == 0 ? Empty(id.Context.Session) : scratch[0].Boundary;
+        int count = ReduceMaxima(session, scratch);
+        var combined = count == 0 ? Empty(session) : scratch[0].Boundary;
         for (int i = 1; i < count; ++i) combined = combined.Join(scratch[i].Boundary);
-        if (id.Sequence == 0 || combined.Counter(id.Context.Ordinal) != id.Sequence - 1)
-            throw new InvalidDataException("Missing, future or inconsistent local predecessor.");
-        return combined.Tick(id.Context.Ordinal);
+        return combined;
     }
+
+    internal PortableCausalBoundary CommitJoined(PortableRuntimeEventId id)
+    {
+        if (id.Context.Session != Session || id.Sequence == 0 ||
+            Counter(id.Context.Ordinal) != id.Sequence - 1)
+            throw new InvalidDataException("Missing, future or inconsistent local predecessor.");
+        return Tick(id.Context.Ordinal);
+    }
+
+    internal static PortableCausalBoundary CommitMaxima(PortableRuntimeEventId id,
+        Span<CausalBoundaryPredecessor> scratch) =>
+        JoinMaxima(id.Context.Session, scratch).CommitJoined(id);
 }
