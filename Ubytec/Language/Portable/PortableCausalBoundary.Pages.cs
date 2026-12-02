@@ -30,6 +30,44 @@ internal sealed partial class PortableCausalBoundary
         }
 
         private readonly ConditionalWeakTable<Node, Location> known = new();
+        // Weak reverse index: a restored live subtree can be shared by
+        // another cold predecessor. Bounded metadata, no history roots.
+        private const int RestoredSlots = 4096;
+        private readonly Dictionary<(string Digest, int Length, int Slot), WeakReference<Node>> restored = new();
+        private readonly Queue<(string Digest, int Length, int Slot)> restoredOrder = new(RestoredSlots);
+
+        private static (string Digest, int Length, int Slot) Key(PublicPagePin pin) =>
+            (pin.Page.Digest, pin.Page.Length, pin.Slot);
+
+        private Node? FindRestored(PublicPagePin pin) =>
+            restored.TryGetValue(Key(pin), out var weak) && weak.TryGetTarget(out var node) ? node : null;
+
+        private void RememberRestored(PublicPagePin pin, Node node)
+        {
+            // The node was fully verified under this exact page identity.
+            // Retain its existing location instead of rewriting its tree.
+            if (!known.TryGetValue(node, out _))
+                known.Add(node, new Location(pin.Slot) { Page = pin.Page });
+            var key = Key(pin);
+            if (!restored.ContainsKey(key))
+            {
+                if (restored.Count == RestoredSlots) restored.Remove(restoredOrder.Dequeue());
+                restoredOrder.Enqueue(key);
+            }
+            restored[key] = new WeakReference<Node>(node);
+        }
+
+        // Trusted writer-side recovery, scoped to this provider and session.
+        // Authenticates each newly visited page; an already verified live
+        // subtree may be reused under the immutable-provider contract.
+        // Independent cold readers still verify the complete reachable tree.
+        internal PortableCausalBoundary RestoreClassifiedPublic(PublicPagePin pin)
+        {
+            if (failed) throw new InvalidOperationException("Archive writer faulted; reopen it.");
+            using var operation = EnterWrite();
+            try { return RestorePages(store, session, pin, FindRestored, RememberRestored); }
+            catch { failed = true; throw; }
+        }
         private readonly byte[] staging = new byte[PageHeader + RegionsPerPage * PageRecord];
         private readonly List<Location> pending = new(RegionsPerPage);
         private bool failed;
@@ -45,6 +83,8 @@ internal sealed partial class PortableCausalBoundary
                 if (observedSweep != generation)
                 {
                     known.Clear(); // a previous page may have been retired
+                    restored.Clear();
+                    restoredOrder.Clear();
                     observedSweep = generation;
                 }
                 return scope;
@@ -216,7 +256,11 @@ internal sealed partial class PortableCausalBoundary
     }
 
     internal static PortableCausalBoundary RestoreClassifiedPublicPages(IJournalBlockStore store,
-        Guid session, PublicPagePin pin)
+        Guid session, PublicPagePin pin) => RestorePages(store, session, pin, null, null);
+
+    private static PortableCausalBoundary RestorePages(IJournalBlockStore store,
+        Guid session, PublicPagePin pin, Func<PublicPagePin, Node?>? find,
+        Action<PublicPagePin, Node>? remember)
     {
         ArgumentNullException.ThrowIfNull(store);
         ArgumentNullException.ThrowIfNull(pin);
@@ -249,7 +293,13 @@ internal sealed partial class PortableCausalBoundary
             var region = DecodePageRegion(page, current);
             if (parent is { } p) RequirePageChild(p, region, right);
             if (region.Kind == 0) return null;
-            if (region.Kind == 1) return new Node(region.Origin, region.Height, region.Counter);
+            if (find?.Invoke(current) is { } saved) return saved;
+            if (region.Kind == 1)
+            {
+                var leaf = new Node(region.Origin, region.Height, region.Counter);
+                remember?.Invoke(current, leaf);
+                return leaf;
+            }
 
             Node? Child(PublicPagePin child, bool side)
             {
@@ -267,6 +317,7 @@ internal sealed partial class PortableCausalBoundary
             var result = Combine(Child(region.Left!, false), Child(region.Right!, true))!;
             if (result.Uniform || result.Origin != region.Origin || result.Height != region.Height)
                 throw new InvalidDataException("Noncanonical causal page branch.");
+            remember?.Invoke(current, result);
             return result;
         }
         return new(session, ReadNode(pin, ReadPage(pin), null, false));

@@ -177,7 +177,8 @@ internal sealed class MediumJournalBoundaryArchive : IDisposable
                         if (edge == 0) continue;
                         if (edge >= ordinal) throw new InvalidDataException("Future boundary dependency.");
                         var parent = edge >= first ? pending[checked((int)(edge - first))]
-                            : previous.TryGetValue(edge, out var saved) ? saved : Read(edge);
+                            : previous.TryGetValue(edge, out var saved) ? saved
+                                : writer.RestoreClassifiedPublic(ReadPin(edge));
                         if (field == 13 && parent.Counter(row[1]) != row[2] - 1)
                             throw new InvalidDataException("Inconsistent local boundary predecessor.");
                         parents.Add(parent);

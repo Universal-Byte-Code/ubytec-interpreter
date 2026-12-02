@@ -140,6 +140,44 @@ public sealed class PortableCausalBoundaryPageTests
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    public void ReopenedWriterReusesVerifiedPersistedSubtrees(bool mapped)
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-causal-reuse-").FullName;
+        try
+        {
+            Guid session = Guid.NewGuid();
+            var access = mapped ? JournalStorageAccess.Mapped : JournalStorageAccess.Buffered;
+            var store = new CountingStore(new FileJournalBlockStore(directory, access));
+            var original = PortableCausalBoundary.Empty(session);
+            for (ulong i = 0; i < 128; ++i) original = original.Tick(i * 2);
+            var first = new PortableCausalBoundary.PublicPageWriter(store, session).StoreClassifiedPublic(original);
+            Assert.Equal(7, Directory.GetFiles(directory, "*.block").Length);
+            var reopened = new PortableCausalBoundary.PublicPageWriter(store, session);
+            store.Reset();
+            var restored = reopened.RestoreClassifiedPublic(first);
+            Assert.Equal(7, store.Borrows);
+            store.Reset();
+            var repeated = reopened.RestoreClassifiedPublic(first);
+            Assert.Equal(1, store.Borrows);
+            Assert.Equal(CausalRelation.Equal, restored.Compare(repeated));
+            var same = reopened.StoreClassifiedPublic(restored);
+            Assert.Equal(first.Page.Digest, same.Page.Digest);
+            Assert.Equal(first.Slot, same.Slot);
+            Assert.Equal(7, Directory.GetFiles(directory, "*.block").Length);
+            var changed = restored.Tick(0);
+            var second = reopened.StoreClassifiedPublic(changed);
+            Assert.Equal(8, Directory.GetFiles(directory, "*.block").Length);
+            Assert.Equal(CausalRelation.Equal, original.Tick(0).Compare(
+                PortableCausalBoundary.RestoreClassifiedPublicPages(store, session, second)));
+            Assert.Equal(1UL, restored.Counter(0));
+            GC.KeepAlive(restored);
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
     public void BatchSharesPartiallyFilledPagesAcrossRoots(bool mapped)
     {
         string directory = Directory.CreateTempSubdirectory("ubytec-causal-batch-").FullName;
