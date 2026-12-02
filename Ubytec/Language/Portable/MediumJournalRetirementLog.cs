@@ -17,6 +17,8 @@ internal sealed class MediumJournalRetirementLog : IDisposable
     private const int Width = 19, PinBytes = 88, RecordBytes = 280;
     private readonly FileJournalHeadStore heads;
     private readonly Guid source;
+    private readonly byte[] queueKey = new byte[32];
+    private readonly MediumJournalRetirementQueue pending;
 
     internal MediumJournalRetirementLog(string directory, IJournalBlockStore blocks,
         Guid logId, Guid source, ReadOnlySpan<byte> masterKey, IJournalDirectoryBarrier barrier)
@@ -37,6 +39,8 @@ internal sealed class MediumJournalRetirementLog : IDisposable
             if (!mac.TryGetHashAndReset(key, out int written) || written != 32)
                 throw new CryptographicException("Retirement log key derivation failed.");
             heads = new(directory, blocks, logId, Width, key, barrier);
+            HMACSHA256.HashData(key, "UBYTEC-MEDIUM-RETIREMENT-QUEUE-KEY-V0\0"u8, queueKey);
+            pending = new(directory, queueKey);
         }
         finally { CryptographicOperations.ZeroMemory(key); }
     }
@@ -269,15 +273,19 @@ internal sealed class MediumJournalRetirementLog : IDisposable
     // the trusted latest pin, not genesis, remains the rollback boundary.
     // The full successor chain must terminate at that exact latest pin.
     private void VisitHistory(JournalHeadCheckpoint intent, FileJournalHeadStore sourceHeads,
-        Action<JournalHeadCheckpoint, MediumJournalRetirementRecord> visit)
+        Action<JournalHeadCheckpoint, MediumJournalRetirementRecord> visit,
+        JournalHeadCheckpoint? after = null)
     {
         // The latest head's tree commits every earlier retirement record.
         // Read records from that authenticated tree, not unauthenticated
         // directory enumeration or an independently chosen earlier pin.
-        MediumJournalRetirementRecord? previous = null;
-        JournalHeadCheckpoint? ancestor = null;
-        ulong ordinal = 0;
-        heads.VisitCompleteRanges(intent, intent.LastOrdinal, range =>
+        MediumJournalRetirementRecord? previous = after is null ? null : Read(after);
+        JournalHeadCheckpoint? ancestor = previous is null ? null :
+            sourceHeads.OpenCheckpoint(previous.Source.Generation, previous.Source.Digest);
+        if (previous is not null && !Same(ancestor!, previous.Source))
+            throw new InvalidDataException("Retirement queue source cursor differs.");
+        ulong ordinal = after?.LastOrdinal ?? 0;
+        heads.VisitCompleteRanges(intent, ordinal, intent.LastOrdinal, range =>
         {
             if (range.First != checked(ordinal + 1) || range.Last != range.First)
                 throw new InvalidDataException("Retirement history has a gap.");
@@ -298,7 +306,8 @@ internal sealed class MediumJournalRetirementLog : IDisposable
             throw new InvalidDataException("Retirement history does not reach the active intent.");
     }
 
-    private void VerifyCandidates(FileJournalHeadStore sourceHeads, MediumJournalRetirementRecord record)
+    private void VerifyCandidates(FileJournalHeadStore sourceHeads, MediumJournalRetirementRecord record,
+        Stream? staged = null)
     {
         ulong count = 0;
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -307,6 +316,7 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         {
             AppendCandidate(hash, range, payload);
             count = checked(count + 1);
+            if (staged is not null) MediumJournalRetirementQueue.WriteReference(staged, payload);
         });
         if (count != record.CandidateCount ||
             !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(),
@@ -318,7 +328,7 @@ internal sealed class MediumJournalRetirementLog : IDisposable
     // this provider and independently inventory all live pins and auxiliary
     // objects, including checkpoint/evidence/sidecar stores and older head
     // roots. An incomplete root inventory cannot be detected by the log.
-    // Repeated sweeps re-evaluate all authenticated candidate commitments.
+    // Repeated sweeps retry deferred work and authenticate new commitments.
     // The latest recovery anchor covers the whole retired prefix.
     internal void SweepOffline(JournalHeadCheckpoint intent,
         FileJournalHeadStore sourceHeads, MediumCheckpointStore checkpoint,
@@ -342,10 +352,19 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         heads.SynchronizeCheckpoint(intent, barrier);
         checkpoint.RequireRetirementAnchor(source, record.Source, record.CheckpointId, record.Manifest);
 
-        // Authenticate ALL candidate commitments before any mutation.
-        // Previously skipped or already missing payloads are reconstructed
-        // solely from authenticated directory metadata and descriptors.
-        VisitHistory(intent, sourceHeads, (_, historical) => VerifyCandidates(sourceHeads, historical));
+        // Authenticate cached deferred work, then verify only the new
+        // candidate commitments. Missing acceleration state falls back
+        // to the complete authenticated history. No deletion until all
+        // staged references and the live inventory have been validated.
+        Directory.CreateDirectory(scratchDirectory);
+        using var staged = new FileStream(Path.Combine(scratchDirectory,
+            Guid.NewGuid().ToString("N") + ".retirement-stage"), FileMode.CreateNew,
+            FileAccess.ReadWrite, FileShare.None, 4096, FileOptions.DeleteOnClose);
+        var cursor = pending.Load(staged);
+        if (cursor is not null && (cursor.Generation > intent.Generation ||
+            !Same(RecoverLatest(cursor), intent)))
+            throw new InvalidDataException("Retirement queue cursor is not an ancestor of the active intent.");
+        VisitHistory(intent, sourceHeads, (_, historical) => VerifyCandidates(sourceHeads, historical, staged), cursor);
 
         using var live = new JournalLiveReferenceIndex(scratchDirectory);
         sourceHeads.Custody?.MarkRegisteredRoots(live);
@@ -380,10 +399,13 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         // provider custody is a mandatory host precondition.
         if (heads.ReadNext(intent) is not null || sourceHeads.ReadNext(record.Source) is not null)
             throw new InvalidOperationException("Offline sweep frontier changed.");
-        VisitHistory(intent, sourceHeads, (historicalPin, historical) =>
-            VisitRecordedCandidates(sourceHeads, historical, (range, payload) =>
-                sourceHeads.RetireUnreferenced(payload, live, barrier)));
+        pending.Commit(intent, staged, live,
+            payload => sourceHeads.RetireUnreferenced(payload, live, barrier), barrier);
     }
 
-    public void Dispose() => heads.Dispose();
+    public void Dispose()
+    {
+        heads.Dispose();
+        CryptographicOperations.ZeroMemory(queueKey);
+    }
 }
