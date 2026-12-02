@@ -5769,6 +5769,35 @@ public sealed class PortableSelfHostedTemporalTests
                                         journalPath, barrier, live =>
                                             live.MarkHead(secondHeads, interrupted, 0, (_, _) => { }));
                                 Assert.True(secondWriter.TryRead(3, new ulong[39]));
+                                // Keep the newest candidate live, but release the
+                                // earlier candidate that was skipped in the first
+                                // sweep. Only the complete retirement history can
+                                // rediscover the root batch (ordinals 1..2).
+                                string deferredPath = Path.Combine(journalPath, "blocks", retiredPayload.Digest + ".block");
+                                byte[] deferredBytes = File.ReadAllBytes(deferredPath);
+                                var newestPayload = secondHeads.FindRange(interrupted, 3)!.Block;
+                                try
+                                {
+                                    using (blocks.EnterSweep())
+                                        retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
+                                            journalPath, barrier, live => live.Mark(newestPayload));
+                                    Assert.False(File.Exists(deferredPath));
+                                    Assert.Throws<FileNotFoundException>(() => secondHeads.ReadBlock(retiredPayload));
+                                    Assert.True(secondWriter.TryRead(3, new ulong[39]));
+                                    // Already deleted candidates must be harmless
+                                    // on subsequent passes (including crash retry).
+                                    using (blocks.EnterSweep())
+                                        retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
+                                            journalPath, barrier, live => live.Mark(newestPayload));
+                                    Assert.False(File.Exists(deferredPath));
+                                }
+                                finally
+                                {
+                                    // Restore only for the separate full-history
+                                    // oracle fixture; production never resurrects
+                                    // a retired payload.
+                                    blocks.Put(JournalStorageBlock.AdmitStored(retiredPayload, deferredBytes));
+                                }
                                 // Independently exercise the physical provider
                                 // with a private test namespace, not the shared
                                 // oracle. Cache aliases must all be invalidated.

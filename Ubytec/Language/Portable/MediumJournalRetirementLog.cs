@@ -83,10 +83,15 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         if (actual.Generation == 0) return null;
         var range = heads.FindRange(actual, actual.LastOrdinal)
             ?? throw new InvalidDataException("Missing retirement record.");
-        var block = heads.ReadBlock(range.Block);
+        if (range.First != actual.LastOrdinal || range.Last != range.First)
+            throw new InvalidDataException("Invalid retirement record range.");
+        return DecodeRecord(heads.ReadBlock(range.Block), actual.Generation);
+    }
+
+    private MediumJournalRetirementRecord DecodeRecord(JournalStorageBlock block, ulong generation)
+    {
         var bytes = block.Bytes;
-        if (range.First != actual.LastOrdinal || range.Last != range.First ||
-            block.Reference.Kind != JournalStorageKind.Public || bytes.Length != RecordBytes ||
+        if (block.Reference.Kind != JournalStorageKind.Public || bytes.Length != RecordBytes ||
             !bytes[..4].SequenceEqual("MRT0"u8) || new Guid(bytes[4..20]) != source)
             throw new InvalidDataException("Invalid retirement record framing.");
         var record = new MediumJournalRetirementRecord(new Guid(bytes[20..36]),
@@ -110,7 +115,7 @@ internal sealed class MediumJournalRetirementLog : IDisposable
             record.Source.Root.Kind != JournalStorageKind.Public ||
             record.Manifest.Root.Kind != JournalStorageKind.Public ||
             record.Source.Generation == 0 || record.Manifest.Generation == 0 ||
-            (actual.Generation == 1 && record.PreviousThrough != 0))
+            (generation == 1 && record.PreviousThrough != 0))
             throw new InvalidDataException("Invalid retirement record frontier.");
         return record;
     }
@@ -255,12 +260,63 @@ internal sealed class MediumJournalRetirementLog : IDisposable
             throw new InvalidDataException("Retirement candidate coverage differs.");
     }
 
+    // Walk the complete authenticated retirement history, ending at the
+    // exact externally admitted intent. Keep only the current source/log
+    // head and record. Genesis is recovered from the immutable log tree:
+    // the trusted latest pin, not genesis, remains the rollback boundary.
+    // The full successor chain must terminate at that exact latest pin.
+    private void VisitHistory(JournalHeadCheckpoint intent, FileJournalHeadStore sourceHeads,
+        Action<JournalHeadCheckpoint, MediumJournalRetirementRecord> visit)
+    {
+        // The latest head's tree commits every earlier retirement record.
+        // Read records from that authenticated tree, not unauthenticated
+        // directory enumeration or an independently chosen earlier pin.
+        MediumJournalRetirementRecord? previous = null;
+        JournalHeadCheckpoint? ancestor = null;
+        ulong ordinal = 0;
+        heads.VisitCompleteRanges(intent, intent.LastOrdinal, range =>
+        {
+            if (range.First != checked(ordinal + 1) || range.Last != range.First)
+                throw new InvalidDataException("Retirement history has a gap.");
+            ordinal = range.Last;
+            var record = DecodeRecord(heads.ReadBlock(range.Block), ordinal);
+            RequireSuccessor(previous, record);
+            ancestor ??= sourceHeads.OpenCheckpoint(record.Source.Generation, record.Source.Digest);
+            while (ancestor.Generation < record.Source.Generation)
+                ancestor = sourceHeads.ReadNext(ancestor)
+                    ?? throw new InvalidDataException("Retirement source ancestry incomplete.");
+            if (!Same(ancestor, record.Source))
+                throw new InvalidDataException("Retirement source history differs.");
+            visit(ancestor, record);
+            previous = record;
+        });
+        if (ordinal != intent.LastOrdinal || previous is null ||
+            !Same(previous.Source, Read(intent)!.Source))
+            throw new InvalidDataException("Retirement history does not reach the active intent.");
+    }
+
+    private void VerifyCandidates(FileJournalHeadStore sourceHeads, MediumJournalRetirementRecord record)
+    {
+        ulong count = 0;
+        using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        hash.AppendData("UBYTEC-MEDIUM-RETIREMENT-CANDIDATES-V0\0"u8);
+        VisitRecordedCandidates(sourceHeads, record, (range, payload) =>
+        {
+            AppendCandidate(hash, range, payload);
+            count = checked(count + 1);
+        });
+        if (count != record.CandidateCount ||
+            !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(),
+                Convert.FromHexString(record.CandidateDigest)))
+            throw new InvalidDataException("Retirement candidate commitment differs.");
+    }
+
     // Trusted offline primitive only. The caller must stop ALL owners of
     // this provider and independently inventory all live pins and auxiliary
     // objects, including checkpoint/evidence/sidecar stores and older head
     // roots. An incomplete root inventory cannot be detected by the log.
-    // No automatic runtime sweep: suffix replay must first support recovery
-    // from a pruned prefix when later events have been committed.
+    // Repeated sweeps re-evaluate all authenticated candidate commitments.
+    // The latest recovery anchor covers the whole retired prefix.
     internal void SweepOffline(JournalHeadCheckpoint intent,
         FileJournalHeadStore sourceHeads, MediumCheckpointStore checkpoint,
         string scratchDirectory, IJournalDirectoryBarrier barrier,
@@ -283,26 +339,20 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         heads.SynchronizeCheckpoint(intent, barrier);
         checkpoint.RequireRetirementAnchor(source, record.Source, record.CheckpointId, record.Manifest);
 
-        // Authenticate the full candidate stream before any mutation.
-        ulong count = 0;
-        using (var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256))
-        {
-            hash.AppendData("UBYTEC-MEDIUM-RETIREMENT-CANDIDATES-V0\0"u8);
-            VisitRecordedCandidates(sourceHeads, record, (range, payload) =>
-            {
-                AppendCandidate(hash, range, payload);
-                count = checked(count + 1);
-            });
-            if (count != record.CandidateCount ||
-                !CryptographicOperations.FixedTimeEquals(hash.GetHashAndReset(),
-                    Convert.FromHexString(record.CandidateDigest)))
-                throw new InvalidDataException("Retirement candidate commitment differs.");
-        }
+        // Authenticate ALL candidate commitments before any mutation.
+        // Previously skipped or already missing payloads are reconstructed
+        // solely from authenticated directory metadata and descriptors.
+        VisitHistory(intent, sourceHeads, (_, historical) => VerifyCandidates(sourceHeads, historical));
 
         using var live = new JournalLiveReferenceIndex(scratchDirectory);
         sourceHeads.Custody?.MarkRegisteredRoots(live);
         markAllOtherLive(live);
         checkpoint.MarkRetirementAnchorLive(record.Manifest, live);
+        // Preserve the historical source roots used for retry, including
+        // intermediate roots needed by authenticated successor traversal.
+        // No retired payload is marked merely because its identity is
+        // present in an old root.
+        VisitHistory(intent, sourceHeads, (pin, _) => live.Mark(pin.Root));
         // Automatically protect the source suffix, all its routing nodes,
         // and auxiliary objects in still-live confidential ranges.
         live.MarkHead(sourceHeads, record.Source, record.Through, (range, mark) =>
@@ -327,8 +377,9 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         // provider custody is a mandatory host precondition.
         if (heads.ReadNext(intent) is not null || sourceHeads.ReadNext(record.Source) is not null)
             throw new InvalidOperationException("Offline sweep frontier changed.");
-        VisitRecordedCandidates(sourceHeads, record, (_, payload) =>
-            sourceHeads.RetireUnreferenced(payload, live, barrier));
+        VisitHistory(intent, sourceHeads, (historicalPin, historical) =>
+            VisitRecordedCandidates(sourceHeads, historical, (range, payload) =>
+                sourceHeads.RetireUnreferenced(payload, live, barrier)));
     }
 
     public void Dispose() => heads.Dispose();
