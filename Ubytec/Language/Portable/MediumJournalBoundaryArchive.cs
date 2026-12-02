@@ -39,7 +39,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
     internal static MediumJournalBoundaryArchive Open(string directory, JournalStorageAccess access,
         FileJournalHeadStore source, JournalHeadCheckpoint sourcePin, Guid archiveId,
         string sourceGenesisDigest, ReadOnlySpan<byte> masterKey, JournalHeadCheckpoint? minimum = null,
-        IJournalDirectoryBarrier? barrier = null, bool segmentedPages = false, bool enableMetaRoots = true, bool enableHierarchy = true, bool enableGeometry = true, bool collectSelectionStatistics = false, bool enableReadModelCache = true)
+        IJournalDirectoryBarrier? barrier = null, bool segmentedPages = false, bool enableMetaRoots = true, bool enableHierarchy = true, bool enableGeometry = true, bool collectSelectionStatistics = false, bool enableReadModelCache = true, bool enableSymbolicProjection = false)
     {
         if (source.RowWidth != PublicMediumJournalBridge.Width || archiveId == Guid.Empty ||
             archiveId == source.JournalId || masterKey.Length != 32)
@@ -72,6 +72,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
             var result = new MediumJournalBoundaryArchive(source, admitted, heads, pages, current, enableMetaRoots, enableHierarchy, enableGeometry);
             if (collectSelectionStatistics) result.Selection = new();
             result.enableReadModelCache = enableReadModelCache;
+            result.enableSymbolicProjection = enableSymbolicProjection && enableGeometry;
             while (heads.ReadNext(result.Checkpoint) is { } next)
             {
                 result.RequireAnchor(next);
@@ -246,6 +247,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
             throw new InvalidOperationException("Reopen latest boundary head.");
         int batch = Math.Min(recordsPerChunk, (byteBudget - HeaderBytes) / PinBytes);
         var previous = new Dictionary<ulong, CausalBoundaryPredecessor>();
+        var symbolicPrevious = new Dictionary<ulong, SymbolicParent>();
         var edgeFields = NativeMediumVectorProjector.EdgeFields;
         var incoming = new CausalBoundaryPredecessor[edgeFields.Length];
         var symbolic = new ColdPredecessor[edgeFields.Length];
@@ -263,6 +265,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                 ulong first = Checkpoint.LastOrdinal + 1;
                 int count = (int)Math.Min((ulong)batch, through - Checkpoint.LastOrdinal);
                 var pending = new PortableCausalBoundary[count];
+                var symbolicPending = enableSymbolicProjection ? new PortableSymbolicCausalBoundary?[count] : null;
                 var identities = new PortableRuntimeEventId[count];
                 // Stage only a small window of source identities and edges.
                 // The rest of the batch is still built in causal order.
@@ -296,7 +299,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                             ulong edge = row[edgeFields[j]];
                             if (edge >= ordinal) throw new InvalidDataException("Future boundary dependency.");
                             stagedEdges[offset * edgeFields.Length + j] = edge;
-                            if (edge != 0 && edge < first && !previous.ContainsKey(edge))
+                            if (edge != 0 && edge < first && !previous.ContainsKey(edge) &&
+                                !symbolicPrevious.ContainsKey(edge))
                                 requested.Add(edge);
                         }
                     }
@@ -308,6 +312,15 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                     {
                         int i = window + offset;
                         var id = identities[i];
+                        var edges = stagedEdges.AsSpan(offset * edgeFields.Length, edgeFields.Length);
+                        if (symbolicPending is not null &&
+                            TryProjectSymbolically(id, first, edges, edgeFields, identities,
+                                symbolicPending, symbolicPrevious) is { } symbolicState)
+                        {
+                            symbolicPending[i] = symbolicState;
+                            ++SymbolicRows;
+                            continue;
+                        }
                         int parentCount = 0, symbolicCount = 0;
                         for (int j = 0; j < edgeFields.Length; ++j)
                         {
@@ -317,9 +330,14 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                             if (edge >= first)
                             {
                                 int index = checked((int)(edge - first));
-                                parent = new(pending[index], identities[index]);
+                                parent = new(pending[index] ??= symbolicPending![index]!.ToRadix(), identities[index]);
                             }
                             else if (previous.TryGetValue(edge, out var saved)) parent = saved;
+                            else if (symbolicPrevious.TryGetValue(edge, out var savedSymbolic))
+                            {
+                                parent = new(savedSymbolic.State.ToRadix(), savedSymbolic.Id);
+                                previous.Add(edge, parent);
+                            }
                             else continue; // defer cold edges until hot roots are available
                             if (edgeFields[j] == 13 && parent.Boundary.Counter(id.Context.Ordinal) != id.Sequence - 1)
                                 throw new InvalidDataException("Inconsistent local boundary predecessor.");
@@ -356,7 +374,17 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                 BinaryPrimitives.WriteUInt64LittleEndian(anchor[4..], sourcePin.Generation);
                 Convert.FromHexString(sourcePin.Digest).CopyTo(anchor[12..]);
                 var probe = BeginSelection();
-                byte[] table = EncodeRootTable(anchor, pending);
+                byte[]? symbolicTable = symbolicPending is not null
+                    ? TryEncodeSymbolicBatch(anchor, symbolicPending) : null;
+                if (symbolicTable is not null)
+                {
+                    ++SymbolicTables;
+                }
+                else if (symbolicPending is not null)
+                    for (int i = 0; i < count; ++i)
+                        if (pending[i] is null)
+                            pending[i] = symbolicPending[i]!.ToRadix();
+                byte[] table = symbolicTable ?? EncodeRootTable(anchor, pending);
                 EndSelection(SelectionStage.TableEncode, probe, table.Length);
                 // No root becomes durable before all of its page locators.
                 probe = BeginSelection();
@@ -365,7 +393,15 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                 EndSelection(SelectionStage.Publish, probe, table.Length);
                 Selection?.Published(table, count);
                 previous.Clear();
-                for (int i = 0; i < count; ++i) previous.Add(first + (ulong)i, new(pending[i], identities[i]));
+                symbolicPrevious.Clear();
+                for (int i = 0; i < count; ++i)
+                {
+                    ulong ordinal = first + (ulong)i;
+                    if (pending[i] is not null)
+                        previous.Add(ordinal, new(pending[i], identities[i]));
+                    if (symbolicPending?[i] is { } state)
+                        symbolicPrevious.Add(ordinal, new(state, identities[i]));
+                }
             }
             return Checkpoint;
         }

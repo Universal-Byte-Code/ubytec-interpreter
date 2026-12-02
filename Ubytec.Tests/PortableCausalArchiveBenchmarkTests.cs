@@ -113,20 +113,22 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                 });
             }
 
-            void Paged(bool segmented, ulong[] values, bool meta = true, bool hierarchical = true, bool geometry = true)
+            void Paged(bool segmented, ulong[] values, bool meta = true, bool hierarchical = true, bool geometry = true,
+                bool symbolic = false)
             {
-                string backend = !meta ? "UCP-direct" : !hierarchical ? "UCP-flat" :
+                string backend = symbolic ? "UCP-symbolic" : !meta ? "UCP-direct" : !hierarchical ? "UCP-flat" :
                     !geometry ? "UCP-tree" : segmented ? "UCP-segmented" : "UCP-loose";
                 string pagedPath = Path.Combine(directory, backend);
                 Guid pagedId = Guid.NewGuid();
                 JournalHeadCheckpoint pagedMinimum;
                 using (var archive = MediumJournalBoundaryArchive.Open(pagedPath, access,
                     source, sourcePin, pagedId, genesis.Digest, new byte[32], segmentedPages: segmented, enableMetaRoots: meta, enableHierarchy: hierarchical,
-                    enableGeometry: meta && hierarchical && geometry, collectSelectionStatistics: true))
+                    enableGeometry: meta && hierarchical && geometry, collectSelectionStatistics: true, enableSymbolicProjection: symbolic))
                 {
                     pagedMinimum = archive.Checkpoint;
                     Measure(backend, "extend", pagedPath, () =>
                         Assert.Equal((ulong)count, archive.Extend((ulong)count, records, budget).LastOrdinal));
+                    output.WriteLine($"symbolic,{backend},{archive.SymbolicRows},{archive.SymbolicTables}");
                     var cold = archive.ColdReads;
                     output.WriteLine($"cold,{backend},{cold.RequestedRoots},{cold.RangeLookups},{cold.TableBorrows},{cold.RestoredRoots},{cold.SymbolicElisions},{cold.SymbolicJoins}");
                     var selection = archive.Selection!;
@@ -179,6 +181,9 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
             Assert.Equal(legacyValues, pagedValues);
             Assert.Equal(legacyValues, segmentedValues);
             Assert.Equal(legacyValues, directValues);
+            var symbolicValues = new ulong[queries.Length];
+            Paged(false, symbolicValues, symbolic: true);
+            Assert.Equal(legacyValues, symbolicValues);
             if (!fanout)
             {
                 Paged(false, treeValues, geometry: false);
