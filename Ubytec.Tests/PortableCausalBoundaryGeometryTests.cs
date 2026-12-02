@@ -12,6 +12,9 @@ public sealed class PortableCausalBoundaryGeometryTests
         var roots = new PortableCausalBoundary[512];
         var current = PortableCausalBoundary.Empty(session);
         for (int i = 0; i < roots.Length; ++i) roots[i] = current = current.Tick((ulong)i + 1);
+        Assert.True(roots[1].TryUniformInterval(out var two));
+        Assert.Equal((UInt128)1, two.Start);
+        Assert.Equal((UInt128)3, two.End);
         var fit = MediumJournalBoundaryArchive.FitAffineSurface(roots);
         Assert.NotNull(fit);
         var table = MediumJournalBoundaryArchive.EncodeAffineTable(new byte[44], fit!);

@@ -17,7 +17,11 @@ internal sealed partial class PortableCausalBoundary
     {
         interval = UniformInterval.Empty;
         if (root is null) return true;
-        UInt128 start = root.Origin, end = start;
+        // A compressed branch may have an implicit zero prefix inside
+        // its aligned extent. Start at its first occupied leaf instead.
+        var first = root;
+        while (!first.Uniform) first = first.Left!;
+        UInt128 start = first.Origin, end = start;
         ulong value = root.Max;
         bool Walk(Node node)
         {
