@@ -66,7 +66,7 @@ public sealed record PortableOrderedEvent(ulong CommitSequence, ulong LogicalTim
 public sealed class PortableEventPublication(Guid session, int maxEvents = 100_000,
     PortableEventDomain domain = PortableEventDomain.Diagnostic) : IDisposable
 {
-    private sealed record Stored(PortableOrderedEvent Order, PortableEncryptedEventPayload? Secret);
+    private readonly record struct Stored(PortableOrderedEvent Order, PortableEncryptedEventPayload? Secret);
     private readonly Dictionary<PortableRuntimeContextId, PortableOrderedEvent> _last = new();
     private readonly Dictionary<PortableRuntimeEventId, PortableOrderedEvent> _committed = new();
     private readonly List<Stored> _events = new();
@@ -86,7 +86,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
 
     // Full events are a trusted-host, decrypt-on-demand view. No secret
     // plaintext is retained by the publication ledger or its causal indices.
-    public IReadOnlyList<PortablePublishedEvent> Events => new EventView(this);
+    private EventView? _eventView;
+    public IReadOnlyList<PortablePublishedEvent> Events => _eventView ??= new EventView(this);
     public IReadOnlyList<PortableOrderedEvent> ProjectPublicTimeline() =>
         Array.AsReadOnly(_events.Select(e => e.Order).ToArray());
 
@@ -217,7 +218,13 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             logical = Math.Max(logical, cause.LogicalTime);
         }
         if (effect is not null)
-            effect = effect with { Dependencies = Array.AsReadOnly(effect.Dependencies.ToArray()) };
+        {
+            // Snapshot caller-owned dependency data exactly once. Empty
+            // dependencies need neither an array allocation nor a wrapper.
+            var dependencies = effect.Dependencies.ToArray();
+            effect = effect with { Dependencies = dependencies.Length == 0
+                ? Array.Empty<PortableRuntimeEventId>() : Array.AsReadOnly(dependencies) };
+        }
         if (effect is not null)
             foreach (var predecessorId in effect.Dependencies)
             {
@@ -227,7 +234,15 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             }
         var entry = new PortablePublishedEvent((ulong)_events.Count + 1, checked(logical + 1),
             id, lifecycle, instruction, fault, dependency, effect, domain, scalar, scope) { Visibility = visibility };
-        var order = entry.ProjectPublic();
+        // A committed effect's dependency list is now immutable. For the
+        // common zero/single-edge case without a separate predecessor, its
+        // public projection needs no LINQ traversal or second copy. Longer
+        // lists still use the canonical stable distinct projection.
+        var order = dependency is null && (effect?.Dependencies.Count ?? 0) <= 1
+            ? new PortableOrderedEvent(entry.CommitSequence, entry.LogicalTime, entry.Id, visibility,
+                effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>(),
+                visibility == PortableEventVisibility.Public ? entry : null)
+            : entry.ProjectPublic();
         var secret = visibility == PortableEventVisibility.Secret ? Encrypt(entry, order) : null;
         // Encryption and validation complete before the structural event
         // becomes visible. The serial coordinator owns publication order.

@@ -151,6 +151,46 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Equal(99UL, grant.Read(third).Effect!.Value);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PublicationFastPathPreservesCanonicalProjectionAndFrozenDependencies(bool secret)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 16, PortableEventDomain.Semantic);
+        var context = new PortableRuntimeContextId(session, 1);
+        var visibility = secret ? PortableEventVisibility.Secret : PortableEventVisibility.Public;
+        var first = new PortableRuntimeEventId(context, 1);
+        var second = new PortableRuntimeEventId(context, 2);
+        var third = new PortableRuntimeEventId(context, 3);
+        var fourth = new PortableRuntimeEventId(context, 4);
+        ledger.Publish(new PortableTemporalEffect(first, PortableTemporalEffectKind.Yield, 1, 0, []), visibility);
+        var single = new List<PortableRuntimeEventId> { first };
+        ledger.Publish(new PortableTemporalEffect(second, PortableTemporalEffectKind.Yield, 2, 0, single), visibility);
+        single.Clear();
+        ledger.Publish(new PortableTemporalEffect(third, PortableTemporalEffectKind.Yield, 3, 0, [first, first]), visibility);
+        ledger.Publish(new PortableTemporalEffect(fourth, PortableTemporalEffectKind.Yield, 4, 0, [third, first, third]), visibility);
+        var orders = ledger.ProjectPublicTimeline();
+        var events = ledger.Events;
+        Assert.Empty(orders[0].Dependencies);
+        Assert.Equal(first, Assert.Single(orders[1].Dependencies));
+        Assert.Equal(new[] { first, first }, events[2].Effect!.Dependencies.ToArray());
+        Assert.Equal(first, Assert.Single(orders[2].Dependencies));
+        Assert.Equal(new[] { third, first }, orders[3].Dependencies.ToArray());
+        for (int i = 0; i < events.Count; ++i)
+        {
+            var canonical = events[i].ProjectPublic();
+            Assert.Equal(canonical.CommitSequence, orders[i].CommitSequence);
+            Assert.Equal(canonical.LogicalTime, orders[i].LogicalTime);
+            Assert.Equal(canonical.Id, orders[i].Id);
+            Assert.Equal(canonical.Visibility, orders[i].Visibility);
+            Assert.Equal(canonical.Dependencies.ToArray(), orders[i].Dependencies.ToArray());
+            if (secret) Assert.Null(orders[i].PublicEvent);
+            else Assert.Same(events[i], orders[i].PublicEvent);
+        }
+        Assert.Same(events, ledger.Events);
+    }
+
     [Fact]
     public void ConfidentialRevocationsAdmitInJournalOrderBeforePreparation()
     {
