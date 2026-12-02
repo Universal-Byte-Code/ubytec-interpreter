@@ -5835,6 +5835,34 @@ public sealed class PortableSelfHostedTemporalTests
                             recorded = resumed.Step();
                         Assert.Equal(MediumPublicationProgress.Complete, recorded);
                         Assert.Equal((ulong)count, resumed.Acknowledged);
+                        if (retainedCheckpoint is not null)
+                        {
+                            var suffixVectors = new MediumJournalVectorArchive(secondHeads, secondWriter.Published,
+                                recoveryVectorHeads, recoveryVectors.Checkpoint);
+                            suffixVectors.UseRetainedPrefix(retainedCheckpoint, stagedCheckpointPin!);
+                            Assert.Throws<InvalidOperationException>(() =>
+                                suffixVectors.UseRetainedPrefix(retainedCheckpoint, stagedCheckpointPin!));
+                            foreach (var expected in evidenceBefore)
+                            {
+                                Assert.True(suffixVectors.TryRead(expected[0], out var retainedClock));
+                                Assert.True(recoveryVectors.TryRead(expected[0], out var originalClock));
+                                Assert.Equal(CausalRelation.Equal, retainedClock!.Compare(originalClock!));
+                            }
+                            Assert.Throws<InvalidDataException>(() => suffixVectors.TryRead(1, out _));
+                            Assert.Equal((ulong)count, suffixVectors.Extend((ulong)count, 4, 4096, CallEntry).LastOrdinal);
+                            using var oracleHeads = MediumJournalVectorArchive.OpenBound(
+                                Path.Combine(journalPath, "suffix-vector-oracle"), blocks, secondHeads,
+                                Guid.NewGuid(), empty.Digest, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
+                            var oracle = new MediumJournalVectorArchive(secondHeads, secondWriter.Published,
+                                oracleHeads, oracleHeads.Create());
+                            oracle.Extend((ulong)count, 4, 4096, CallEntry);
+                            for (ulong i = interrupted.LastOrdinal + 1; i <= (ulong)count; ++i)
+                            {
+                                Assert.True(suffixVectors.TryRead(i, out var actual));
+                                Assert.True(oracle.TryRead(i, out var expected));
+                                Assert.Equal(CausalRelation.Equal, actual!.Compare(expected!));
+                            }
+                        }
                         for (ulong i = 1; i <= (ulong)count; i++)
                         {
                             ulong[] original = new ulong[39], regenerated = new ulong[39];
