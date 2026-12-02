@@ -46,10 +46,17 @@ internal sealed class FileJournalHeadStore : IDisposable
     internal int RowWidth => width;
     internal Guid JournalId => journal;
 
+    internal CustodiedJournalBlockStore? Custody => blocks as CustodiedJournalBlockStore;
+
+    // Acquire before taking the head lock, covering the whole head
+    // transaction rather than individual backing block operations.
+    internal IDisposable? EnterProviderOperation(bool mutation = false) => Custody?.EnterOperation(mutation);
+
     // Auxiliary immutable objects must be written before the head which
     // references them. They participate in the same provider barrier.
     internal void PutAuxiliary(JournalStorageBlock block)
     {
+        using var custody = EnterProviderOperation(mutation: true);
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -62,6 +69,7 @@ internal sealed class FileJournalHeadStore : IDisposable
     internal JournalRangeReference? FindRange(JournalHeadCheckpoint expected, ulong ordinal)
     {
         ArgumentNullException.ThrowIfNull(expected);
+        using var custody = EnterProviderOperation();
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -81,6 +89,7 @@ internal sealed class FileJournalHeadStore : IDisposable
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(visit);
+        using var custody = EnterProviderOperation();
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -100,6 +109,7 @@ internal sealed class FileJournalHeadStore : IDisposable
         Action<JournalStorageReference> metadata, Action<JournalRangeReference> leaf)
     {
         ArgumentNullException.ThrowIfNull(expected);
+        using var custody = EnterProviderOperation();
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -118,6 +128,7 @@ internal sealed class FileJournalHeadStore : IDisposable
         JournalLiveReferenceIndex live, IJournalDirectoryBarrier barrier)
     {
         ArgumentNullException.ThrowIfNull(live);
+        using var custody = EnterProviderOperation();
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -128,6 +139,7 @@ internal sealed class FileJournalHeadStore : IDisposable
 
     internal JournalStorageBlock ReadBlock(JournalStorageReference expected)
     {
+        using var custody = EnterProviderOperation();
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -146,6 +158,7 @@ internal sealed class FileJournalHeadStore : IDisposable
         ArgumentNullException.ThrowIfNull(read);
         if (expected.Kind != JournalStorageKind.Public)
             throw new InvalidDataException("Expected public journal block.");
+        using var custody = EnterProviderOperation();
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -164,6 +177,7 @@ internal sealed class FileJournalHeadStore : IDisposable
 
     internal JournalHeadCheckpoint Create()
     {
+        using var custody = EnterProviderOperation(mutation: true);
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -174,6 +188,7 @@ internal sealed class FileJournalHeadStore : IDisposable
 
     internal JournalHeadCheckpoint OpenCheckpoint(ulong generation, string expectedDigest)
     {
+        using var custody = EnterProviderOperation();
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -198,6 +213,7 @@ internal sealed class FileJournalHeadStore : IDisposable
     internal JournalHeadCheckpoint? ReadNext(JournalHeadCheckpoint expected)
     {
         ArgumentNullException.ThrowIfNull(expected);
+        using var custody = EnterProviderOperation();
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -232,6 +248,7 @@ internal sealed class FileJournalHeadStore : IDisposable
         ulong count, JournalStorageBlock sealedBlock)
     {
         ArgumentNullException.ThrowIfNull(expected);
+        using var custody = EnterProviderOperation(mutation: true);
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -252,6 +269,7 @@ internal sealed class FileJournalHeadStore : IDisposable
         ulong count, ReadOnlySpan<byte> prefix, ReadOnlySpan<byte> payload)
     {
         ArgumentNullException.ThrowIfNull(expected);
+        using var custody = EnterProviderOperation(mutation: true);
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -273,6 +291,7 @@ internal sealed class FileJournalHeadStore : IDisposable
     {
         ArgumentNullException.ThrowIfNull(expected);
         ArgumentNullException.ThrowIfNull(barrier);
+        using var custody = EnterProviderOperation();
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
@@ -371,6 +390,7 @@ internal sealed class FileJournalHeadStore : IDisposable
 
     public void Dispose()
     {
+        using var custody = EnterProviderOperation(mutation: true);
         lock (gate)
         {
             if (disposed) return;

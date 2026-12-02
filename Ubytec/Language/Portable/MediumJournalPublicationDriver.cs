@@ -212,6 +212,10 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
         BeginRebind();
         try
         {
+            var custody = source.Custody
+                ?? throw new InvalidOperationException("Live sweep requires a shared provider custody domain.");
+            retirement.RequireCustody(custody);
+            using var exclusive = custody.EnterSweep();
             var active = ownedCheckpoint
                 ?? throw new InvalidOperationException("Sweep requires a catalog-owned active checkpoint.");
             var current = state();

@@ -65,6 +65,12 @@ internal sealed class MediumJournalRetirementLog : IDisposable
     internal Guid SourceJournal => source;
     internal Guid JournalId => heads.JournalId;
 
+    internal void RequireCustody(CustodiedJournalBlockStore custody)
+    {
+        if (!ReferenceEquals(heads.Custody, custody))
+            throw new InvalidOperationException("Retirement log does not share source provider custody.");
+    }
+
     internal JournalHeadCheckpoint Create() => heads.Create();
 
     // Read metadata without opening the historical source payloads.
@@ -264,6 +270,11 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         ArgumentNullException.ThrowIfNull(checkpoint);
         ArgumentNullException.ThrowIfNull(barrier);
         ArgumentNullException.ThrowIfNull(markAllOtherLive);
+        if (sourceHeads.Custody is { } custody)
+        {
+            RequireCustody(custody);
+            custody.RequireSweep();
+        }
         var record = Read(intent) ?? throw new InvalidDataException("No retirement intent.");
         if (sourceHeads.JournalId != source || sourceHeads.RowWidth != PublicMediumJournalBridge.Width ||
             heads.ReadNext(intent) is not null || sourceHeads.ReadNext(record.Source) is not null)

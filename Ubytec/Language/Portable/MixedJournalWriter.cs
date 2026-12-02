@@ -192,6 +192,7 @@ internal sealed class MixedJournalWriter : IDisposable
 
     internal JournalHeadCheckpoint Flush()
     {
+        using var custody = heads.EnterProviderOperation(mutation: true);
         ObjectDisposedException.ThrowIf(disposed, this);
         if (projection is not { Count: > 0 } chunk) return checkpoint;
         flushing = true;

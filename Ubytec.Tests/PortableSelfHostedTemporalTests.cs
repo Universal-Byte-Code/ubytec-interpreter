@@ -4907,8 +4907,8 @@ public sealed class PortableSelfHostedTemporalTests
                 string journalPath = Directory.CreateTempSubdirectory("ubytec-medium-paged-").FullName;
                 try
                 {
-                    var blocks = new CachedJournalBlockStore(new FileJournalBlockStore(
-                        Path.Combine(journalPath, "blocks"), JournalStorageAccess.Mapped), 0);
+                    var blocks = new CustodiedJournalBlockStore(new CachedJournalBlockStore(new FileJournalBlockStore(
+                        Path.Combine(journalPath, "blocks"), JournalStorageAccess.Mapped), 0));
                     using var heads = new FileJournalHeadStore(Path.Combine(journalPath, "heads"), blocks,
                         Guid.NewGuid(), 39, System.Security.Cryptography.RandomNumberGenerator.GetBytes(32));
                     var sourceGenesis = heads.Create();
@@ -5547,6 +5547,11 @@ public sealed class PortableSelfHostedTemporalTests
                                     (_, _) => throw new IOException("External pin store unavailable."),
                                     _ => inventoryCalled = true));
                                 Assert.False(inventoryCalled);
+                                using (blocks.EnterOperation())
+                                    Assert.Throws<InvalidOperationException>(() => publication.SweepActiveRetainedPrefix(
+                                        secondHeads, maintenanceLog, maintenance.RetirementHead, journalPath, barrier,
+                                        (_, _) => throw new Exception("Busy provider must not persist pins."),
+                                        _ => throw new Exception("Busy provider must not sweep.")));
                                 bool pinsPersisted = false;
                                 publication.SweepActiveRetainedPrefix(secondHeads, maintenanceLog,
                                     maintenance.RetirementHead, journalPath, barrier,
@@ -5561,6 +5566,12 @@ public sealed class PortableSelfHostedTemporalTests
                                     {
                                         Assert.True(pinsPersisted);
                                         inventoryCalled = true;
+                                        Assert.Throws<InvalidOperationException>(() => blocks.Put(
+                                            JournalStorageBlock.FromPublic("must not publish during sweep"u8)));
+                                        Assert.Throws<InvalidOperationException>(() => blocks.EnterSweep());
+                                        Task.Run(() => Assert.Throws<InvalidOperationException>(() =>
+                                            secondHeads.OpenCheckpoint(interrupted.Generation, interrupted.Digest)))
+                                            .GetAwaiter().GetResult();
                                         Assert.Throws<InvalidOperationException>(() => publication.Dispose());
                                         // This fixture shares content with full-history
                                         // oracles. Their live pin must protect the bytes.
@@ -5708,9 +5719,10 @@ public sealed class PortableSelfHostedTemporalTests
                                     interrupted, reopenedCheckpoint, checkpointPin, MediumJournalRetention.Full));
                                 // The same source payload is still reachable
                                 // from the retained full-history fixture pin.
-                                retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
-                                    journalPath, barrier, live =>
-                                        live.MarkHead(secondHeads, interrupted, 0, (_, _) => { }));
+                                using (blocks.EnterSweep())
+                                    retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
+                                        journalPath, barrier, live =>
+                                            live.MarkHead(secondHeads, interrupted, 0, (_, _) => { }));
                                 Assert.True(secondWriter.TryRead(3, new ulong[39]));
                                 // Independently exercise the physical provider
                                 // with a private test namespace, not the shared
