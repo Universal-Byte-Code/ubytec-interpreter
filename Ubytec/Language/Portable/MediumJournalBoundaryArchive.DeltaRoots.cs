@@ -78,33 +78,7 @@ internal sealed partial class MediumJournalBoundaryArchive
     {
         if (enableGeometry)
         {
-            byte[]? encoded = FitAffineSurface(roots) is { } geometry
-                ? EncodeAffineTable(anchor, geometry)
-                : FitAffineStrips(roots) is { } strips ? EncodeStripTable(anchor, strips) : null;
-            if (encoded is null)
-            {
-                encoded = FitLatticeTable(anchor, roots);
-                // A short affine lattice candidate already describes the
-                // entire table; only search mixed phases otherwise.
-                if (encoded is null) encoded = FitLatticePeriodicTable(anchor, roots);
-                var periodic = FitPeriodicTable(anchor, roots);
-                if (periodic is not null && (encoded is null || periodic.Length < encoded.Length))
-                    encoded = periodic;
-                // Compare exact transformed and piecewise candidate sizes.
-                var piece = FitPiecewiseTable(anchor, roots);
-                if (piece is not null && (encoded is null || piece.Length < encoded.Length))
-                    encoded = piece;
-                // Residual fitting creates temporary radix trees. Do not
-                // spend this work if a short exact periodic fit exists.
-                if (encoded is null || !(encoded.AsSpan(0, 4).SequenceEqual("VBPB"u8) ||
-                    encoded.AsSpan(0, 4).SequenceEqual("VBPC"u8) ||
-                    encoded.AsSpan(0, 4).SequenceEqual("VBPD"u8)))
-                {
-                    var residual = FitResidualTable(anchor, roots);
-                    if (residual is not null && (encoded is null || residual.Length < encoded.Length))
-                        encoded = residual;
-                }
-            }
+            byte[]? encoded = SelectGeometry(anchor, roots);
             // Conservative table lower bound; geometric encodings need
             // no extra pages. No speculative physical writes.
             long lower = Math.Min(HeaderBytes + (long)roots.Length * PinBytes,
@@ -112,6 +86,7 @@ internal sealed partial class MediumJournalBoundaryArchive
             lower = Math.Min(lower, HeaderBytes + FullRootRecord + (long)roots.Length * 4);
             if (encoded is not null && encoded.Length < lower) return encoded;
         }
+        var probe = BeginSelection();
         var deltas = PlanRootDeltas(roots);
         var full = new List<PortableCausalBoundary>();
         int deltaCount = 0;
@@ -130,22 +105,44 @@ internal sealed partial class MediumJournalBoundaryArchive
             }
         }
 
+        EndSelection(SelectionStage.Deltas, probe, HeaderBytes + roots.Length * OffsetBytes + recordBytes);
         if (enableMetaRoots)
         {
+            probe = BeginSelection();
             var meta = PlanMetaRoot(roots, deltas, writer.EstimateUnstoredRegions);
-            if (PlanClusterRoots(roots, deltas, writer.EstimateUnstoredRegions, meta) is { } clustered)
+            EndSelection(SelectionStage.Meta, probe, meta?.TableBytes);
+            probe = BeginSelection();
+            var clustered = PlanClusterRoots(roots, deltas, writer.EstimateUnstoredRegions, meta);
+            EndSelection(SelectionStage.Clusters, probe, clustered?.TableBytes);
+            if (clustered is not null)
             {
-                if (enableHierarchy && PlanHierarchy(clustered, writer.EstimateUnstoredRegions) is { } hierarchy)
-                    return EncodeHierarchyTable(anchor, hierarchy);
-                return EncodeClusterTable(anchor, clustered);
+                HierarchyRootPlan? hierarchy = null;
+                if (enableHierarchy)
+                {
+                    probe = BeginSelection();
+                    hierarchy = PlanHierarchy(clustered, writer.EstimateUnstoredRegions);
+                    EndSelection(SelectionStage.Hierarchy, probe, hierarchy?.TableBytes);
+                }
+                probe = BeginSelection();
+                var result = hierarchy is not null ? EncodeHierarchyTable(anchor, hierarchy) : EncodeClusterTable(anchor, clustered);
+                EndSelection(SelectionStage.PageWrite, probe, result.Length);
+                return result;
             }
-            if (meta is not null) return EncodeMetaTable(anchor, meta);
+            if (meta is not null)
+            {
+                probe = BeginSelection();
+                var result = EncodeMetaTable(anchor, meta);
+                EndSelection(SelectionStage.PageWrite, probe, result.Length);
+                return result;
+            }
         }
 
         // Crucially, do not persist the full trees of roots represented
         // by patches. The fixed representation is the admission bound:
         // four offset bytes plus at most 36 bytes for each record.
+        probe = BeginSelection();
         var pins = writer.StoreClassifiedPublicBatch(full.ToArray());
+        EndSelection(SelectionStage.PageWrite, probe, 0);
         if (deltaCount == 0)
         {
             var fixedTable = new byte[checked(HeaderBytes + roots.Length * PinBytes)];

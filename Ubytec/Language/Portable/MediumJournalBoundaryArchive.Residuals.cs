@@ -42,7 +42,7 @@ internal sealed partial class MediumJournalBoundaryArchive
         }
     }
 
-    internal static byte[]? FitResidualTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
+    internal static byte[]? FitResidualTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots, GeometryRows? analysis = null)
     {
         if (anchor.Length != HeaderBytes || roots.Length < 4 || roots.Length > ResidualRows) return null;
         int n = roots.Length;
@@ -53,8 +53,8 @@ internal sealed partial class MediumJournalBoundaryArchive
         foreach (int first in starts.Distinct())
         {
             if (first + 1 >= n ||
-                roots[first].TryUniformIntervals(StripLimit) is not { } a ||
-                roots[first + 1].TryUniformIntervals(StripLimit) is not { } b ||
+                Runs(roots, first, analysis) is not { } a ||
+                Runs(roots, first + 1, analysis) is not { } b ||
                 ResidualCandidate(a, b, first) is not { } models) continue;
             try { ValidateResidualModels(models, (ulong)n); }
             catch (InvalidDataException) { continue; }

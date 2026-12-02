@@ -122,11 +122,23 @@ public sealed class PortableCausalArchiveBenchmarkTests(ITestOutputHelper output
                 JournalHeadCheckpoint pagedMinimum;
                 using (var archive = MediumJournalBoundaryArchive.Open(pagedPath, access,
                     source, sourcePin, pagedId, genesis.Digest, new byte[32], segmentedPages: segmented, enableMetaRoots: meta, enableHierarchy: hierarchical,
-                    enableGeometry: meta && hierarchical && geometry))
+                    enableGeometry: meta && hierarchical && geometry, collectSelectionStatistics: true))
                 {
                     pagedMinimum = archive.Checkpoint;
                     Measure(backend, "extend", pagedPath, () =>
                         Assert.Equal((ulong)count, archive.Extend((ulong)count, records, budget).LastOrdinal));
+                    var selection = archive.Selection!;
+                    Assert.Equal((long)count, selection.Formats.Values.Sum(f => f.Rows));
+                    foreach (var (format, value) in selection.Formats)
+                        output.WriteLine($"selected,{backend},{format},{value.Tables},{value.Rows},{value.Bytes}");
+                    foreach (var stage in Enum.GetValues<MediumJournalBoundaryArchive.SelectionStage>())
+                    {
+                        var value = selection.Stage(stage);
+                        if (value.Attempts == 0) continue;
+                        output.WriteLine(FormattableString.Invariant(
+                            $"selector,{backend},{stage},{value.Attempts},{value.Fits},{value.Bytes},{value.Ticks * 1e9 / Stopwatch.Frequency:F0},{value.Allocated}"));
+                    }
+                    output.WriteLine($"analysis,{backend},{selection.ExtractedRows},{selection.ExtractedTransforms}");
                 }
                 MediumJournalBoundaryArchive? recovered = null;
                 try

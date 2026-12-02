@@ -31,7 +31,7 @@ internal sealed partial class MediumJournalBoundaryArchive
         return payload.WrittenSpan.ToArray();
     }
 
-    internal static byte[]? FitPiecewiseTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
+    internal static byte[]? FitPiecewiseTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots, GeometryRows? analysis = null)
     {
         if (anchor.Length != HeaderBytes || roots.Length < 3 || roots.Length > PieceSearchRows) return null;
         int n = roots.Length;
@@ -39,7 +39,7 @@ internal sealed partial class MediumJournalBoundaryArchive
         for (int i = 0; i < n; ++i)
         {
             if (roots[i].Session != roots[0].Session ||
-                roots[i].TryUniformIntervals(StripLimit) is not { } intervals) return null;
+                Runs(roots, i, analysis) is not { } intervals) return null;
             rows[i] = intervals;
         }
         // Every possible segment has a unique affine fit determined by

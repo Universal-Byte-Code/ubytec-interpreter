@@ -10,7 +10,7 @@ internal sealed partial class MediumJournalBoundaryArchive
     // Header, u8 period, then per-phase (u8 strip count, parameters).
     private const int PeriodLimit = 16, PeriodSearchRows = 128;
 
-    internal static byte[]? FitPeriodicTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
+    internal static byte[]? FitPeriodicTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots, GeometryRows? analysis = null)
     {
         if (anchor.Length != HeaderBytes || roots.Length < 6 || roots.Length > PeriodSearchRows)
             return null;
@@ -19,7 +19,7 @@ internal sealed partial class MediumJournalBoundaryArchive
         for (int i = 0; i < n; ++i)
         {
             if (roots[i].Session != roots[0].Session ||
-                roots[i].TryUniformIntervals(StripLimit) is not { } row) return null;
+                Runs(roots, i, analysis) is not { } row) return null;
             rows[i] = row;
         }
         byte[]? best = null;

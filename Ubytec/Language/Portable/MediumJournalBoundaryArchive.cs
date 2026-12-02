@@ -39,7 +39,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
     internal static MediumJournalBoundaryArchive Open(string directory, JournalStorageAccess access,
         FileJournalHeadStore source, JournalHeadCheckpoint sourcePin, Guid archiveId,
         string sourceGenesisDigest, ReadOnlySpan<byte> masterKey, JournalHeadCheckpoint? minimum = null,
-        IJournalDirectoryBarrier? barrier = null, bool segmentedPages = false, bool enableMetaRoots = true, bool enableHierarchy = true, bool enableGeometry = true)
+        IJournalDirectoryBarrier? barrier = null, bool segmentedPages = false, bool enableMetaRoots = true, bool enableHierarchy = true, bool enableGeometry = true, bool collectSelectionStatistics = false)
     {
         if (source.RowWidth != PublicMediumJournalBridge.Width || archiveId == Guid.Empty ||
             archiveId == source.JournalId || masterKey.Length != 32)
@@ -70,6 +70,7 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                 heads.OpenCheckpoint(minimum.Generation, minimum.Digest);
             // Recover only from the independently pinned minimum.
             var result = new MediumJournalBoundaryArchive(source, admitted, heads, pages, current, enableMetaRoots, enableHierarchy, enableGeometry);
+            if (collectSelectionStatistics) result.Selection = new();
             while (heads.ReadNext(result.Checkpoint) is { } next)
             {
                 result.RequireAnchor(next);
@@ -282,10 +283,15 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
                 "VBP0"u8.CopyTo(anchor);
                 BinaryPrimitives.WriteUInt64LittleEndian(anchor[4..], sourcePin.Generation);
                 Convert.FromHexString(sourcePin.Digest).CopyTo(anchor[12..]);
+                var probe = BeginSelection();
                 byte[] table = EncodeRootTable(anchor, pending);
+                EndSelection(SelectionStage.TableEncode, probe, table.Length);
                 // No root becomes durable before all of its page locators.
+                probe = BeginSelection();
                 segments?.Flush();
                 Checkpoint = heads.Append(Checkpoint, first, (ulong)count, JournalStorageBlock.FromPublic(table));
+                EndSelection(SelectionStage.Publish, probe, table.Length);
+                Selection?.Published(table, count);
                 previous.Clear();
                 for (int i = 0; i < count; ++i) previous.Add(first + (ulong)i, new(pending[i], identities[i]));
             }

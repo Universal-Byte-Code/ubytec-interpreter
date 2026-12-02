@@ -12,9 +12,9 @@ internal sealed partial class MediumJournalBoundaryArchive
     internal sealed record LatticePhase(ulong Stride, ulong Residue, AffineSurface[] Models);
 
     private static PortableCausalBoundary.UniformInterval[]? ExtractPhaseRow(
-        PortableCausalBoundary root, ulong stride, ulong residue) =>
-        stride == 1 ? root.TryUniformIntervals(StripLimit)
-            : root.TryLatticeIntervals(stride, residue, StripLimit);
+        PortableCausalBoundary[] roots, int index, ulong stride, ulong residue, GeometryRows? analysis) =>
+        stride == 1 ? Runs(roots, index, analysis)
+            : roots[index].TryLatticeIntervals(stride, residue, StripLimit);
 
     private static void ValidateLatticePhase(LatticePhase phase, ulong cycles)
     {
@@ -28,20 +28,20 @@ internal sealed partial class MediumJournalBoundaryArchive
         }
     }
 
-    private static LatticePhase? FitLatticePhase(PortableCausalBoundary[] roots, int period, int phase)
+    private static LatticePhase? FitLatticePhase(PortableCausalBoundary[] roots, int period, int phase, GeometryRows? analysis)
     {
         int last = phase + ((roots.Length - 1 - phase) / period) * period;
         int middle = phase + ((last - phase) / period / 2) * period;
         var candidates = new HashSet<(ulong Stride, ulong Residue)> { (1, 0) };
         foreach (int i in new[] { last, middle, phase })
-            if (roots[i].TryLatticeStride(out ulong stride, out ulong residue))
+            if (TryStride(roots, i, analysis, out ulong stride, out ulong residue))
                 candidates.Add((stride, residue));
         LatticePhase? best = null;
         int bestBytes = int.MaxValue;
         foreach (var (stride, residue) in candidates)
         {
-            var a = ExtractPhaseRow(roots[phase], stride, residue);
-            var b = ExtractPhaseRow(roots[phase + period], stride, residue);
+            var a = ExtractPhaseRow(roots, phase, stride, residue, analysis);
+            var b = ExtractPhaseRow(roots, phase + period, stride, residue, analysis);
             if (a is null || b is null || a.Length != b.Length) continue;
             var model = new LatticePhase(stride, residue, MakePiece(a, b));
             bool valid = true;
@@ -50,7 +50,7 @@ internal sealed partial class MediumJournalBoundaryArchive
                 ValidateLatticePhase(model, (ulong)((last - phase) / period + 1));
                 for (int i = phase; i <= last && valid; i += period)
                 {
-                    var actual = ExtractPhaseRow(roots[i], stride, residue);
+                    var actual = ExtractPhaseRow(roots, i, stride, residue, analysis);
                     if (actual is null || actual.Length != model.Models.Length)
                     { valid = false; break; }
                     for (int j = 0; j < actual.Length; ++j)
@@ -77,14 +77,14 @@ internal sealed partial class MediumJournalBoundaryArchive
         foreach (var model in phase.Models) WriteAffineParameters(payload, model);
     }
 
-    internal static byte[]? FitLatticePeriodicTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
+    internal static byte[]? FitLatticePeriodicTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots, GeometryRows? analysis = null)
     {
         if (anchor.Length != HeaderBytes || roots.Length < 6 || roots.Length > PeriodSearchRows) return null;
         if (roots.Any(root => root.Session != roots[0].Session)) return null;
         // Don't pay phase-search cost on purely contiguous histories.
         bool sparse = false;
         foreach (int i in new[] { roots.Length - 1, roots.Length / 2, 0, 1, 2 })
-            if (roots[i].TryLatticeStride(out _, out _)) { sparse = true; break; }
+            if (TryStride(roots, i, analysis, out _, out _)) { sparse = true; break; }
         if (!sparse) return null;
         byte[]? best = null;
         for (int period = 2; period <= Math.Min(PeriodLimit, roots.Length / 3); ++period)
@@ -93,7 +93,7 @@ internal sealed partial class MediumJournalBoundaryArchive
             bool valid = true, transformed = false;
             for (int phase = 0; phase < period; ++phase)
             {
-                if (FitLatticePhase(roots, period, phase) is not { } model)
+                if (FitLatticePhase(roots, period, phase, analysis) is not { } model)
                 { valid = false; break; }
                 phases[phase] = model;
                 transformed |= model.Stride > 1;

@@ -10,10 +10,10 @@ internal sealed partial class MediumJournalBoundaryArchive
     // no approximation. VBP7 is retained for single-strip tables.
     private const int StripLimit = 16;
 
-    internal static AffineSurface[]? FitAffineStrips(PortableCausalBoundary[] roots)
+    internal static AffineSurface[]? FitAffineStrips(PortableCausalBoundary[] roots, GeometryRows? analysis = null)
     {
-        if (roots.Length < 2 || roots[0].TryUniformIntervals(StripLimit) is not { Length: >= 2 } first ||
-            roots[1].TryUniformIntervals(StripLimit) is not { } second || first.Length != second.Length)
+        if (roots.Length < 2 || Runs(roots, 0, analysis) is not { Length: >= 2 } first ||
+            Runs(roots, 1, analysis) is not { } second || first.Length != second.Length)
             return null;
         var surfaces = new AffineSurface[first.Length];
         for (int i = 0; i < surfaces.Length; ++i)
@@ -26,7 +26,7 @@ internal sealed partial class MediumJournalBoundaryArchive
         for (int i = 0; i < roots.Length; ++i)
         {
             if (roots[i].Session != roots[0].Session ||
-                roots[i].TryUniformIntervals(StripLimit) is not { } actual || actual.Length != surfaces.Length)
+                Runs(roots, i, analysis) is not { } actual || actual.Length != surfaces.Length)
                 return null;
             try
             {

@@ -18,7 +18,7 @@ internal sealed partial class MediumJournalBoundaryArchive
                 : PortableCausalBoundary.LatticeCounter(Stride, Residue, Intervals, dimension);
     }
 
-    internal static byte[]? FitLatticeTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots)
+    internal static byte[]? FitLatticeTable(ReadOnlySpan<byte> anchor, PortableCausalBoundary[] roots, GeometryRows? analysis = null)
     {
         if (anchor.Length != HeaderBytes || roots.Length < 3 || roots.Length > PieceSearchRows) return null;
         int n = roots.Length;
@@ -26,7 +26,7 @@ internal sealed partial class MediumJournalBoundaryArchive
         // samples. A GCD is only a candidate, never proof of a fit.
         var candidates = new HashSet<(ulong Stride, ulong Residue)>();
         foreach (int i in new[] { n - 1, n / 2, 0 })
-            if (roots[i].TryLatticeStride(out ulong stride, out ulong residue))
+            if (TryStride(roots, i, analysis, out ulong stride, out ulong residue))
                 candidates.Add((stride, residue));
         byte[]? best = null;
         foreach (var (stride, residue) in candidates)
