@@ -531,6 +531,19 @@ internal sealed class MediumCheckpointStore : IDisposable
         VisitRestoreEvidence(pin, _ => { });
     }
 
+    internal void MarkRetirementAnchorLive(JournalHeadCheckpoint pin, JournalLiveReferenceIndex live)
+    {
+        _ = OpenComplete(pin);
+        live.MarkHead(heads, pin, 0, (_, _) => { });
+        evidence.MarkLiveReferences(evidencePin, live);
+        // OpenComplete independently reads the immediately previous root.
+        var marker = heads.FindRange(pin, pin.LastOrdinal)
+            ?? throw new InvalidDataException("Missing checkpoint manifest.");
+        var block = heads.ReadBlock(marker.Block);
+        var previous = heads.OpenCheckpoint(pin.Generation - 1, Convert.ToHexString(block.Bytes[36..]));
+        live.Mark(previous.Root);
+    }
+
     internal JournalHeadCheckpoint OpenComplete(JournalHeadCheckpoint pin)
     {
         RequireStateAuthority();
