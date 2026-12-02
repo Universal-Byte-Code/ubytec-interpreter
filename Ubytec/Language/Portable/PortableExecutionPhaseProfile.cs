@@ -14,9 +14,9 @@ internal sealed class PortableExecutionPhaseProfile : IDisposable
     }
 
     [ThreadStatic] private static PortableExecutionPhaseProfile? current;
-    private readonly long[] calls = new long[Enum.GetValues<Phase>().Length];
-    private readonly long[] ticks = new long[Enum.GetValues<Phase>().Length];
-    private readonly long[] bytes = new long[Enum.GetValues<Phase>().Length];
+    private readonly long[] calls = new long[System.Enum.GetValues<Phase>().Length];
+    private readonly long[] ticks = new long[System.Enum.GetValues<Phase>().Length];
+    private readonly long[] bytes = new long[System.Enum.GetValues<Phase>().Length];
     private bool disposed;
 
     internal PortableExecutionPhaseProfile()
@@ -54,7 +54,7 @@ internal sealed class PortableExecutionPhaseProfile : IDisposable
 
     internal IEnumerable<(Phase Name, long Calls, long Ticks, long Bytes)> Rows()
     {
-        foreach (Phase phase in Enum.GetValues<Phase>())
+        foreach (Phase phase in System.Enum.GetValues<Phase>())
             yield return (phase, calls[(int)phase], ticks[(int)phase], bytes[(int)phase]);
     }
 
