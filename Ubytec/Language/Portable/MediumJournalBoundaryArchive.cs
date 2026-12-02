@@ -85,7 +85,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         ulong count = range.Last - range.First + 1;
         if (bytes.Length < HeaderBytes)
             throw new InvalidDataException("Invalid boundary root table.");
-        if (bytes[..4].SequenceEqual("VBP4"u8)) ValidateMetaTable(bytes, count);
+        if (bytes[..4].SequenceEqual("VBP5"u8)) ValidateClusterTable(bytes, count);
+        else if (bytes[..4].SequenceEqual("VBP4"u8)) ValidateMetaTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP2"u8) || bytes[..4].SequenceEqual("VBP3"u8)) ValidateDeltaRootTable(bytes, count);
         else if (bytes[..4].SequenceEqual("VBP1"u8)) ValidatePackedRoots(bytes, count);
         else if (!bytes[..4].SequenceEqual("VBP0"u8) ||
@@ -131,6 +132,8 @@ internal sealed partial class MediumJournalBoundaryArchive : IDisposable
         return heads.ReadPublic(range.Block, bytes =>
         {
             _ = DecodeAnchor(bytes, range);
+            if (bytes[..4].SequenceEqual("VBP5"u8))
+                return ReadClusterRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBP4"u8))
                 return ReadMetaRoot(bytes, range.Last - range.First + 1, ordinal - range.First);
             if (bytes[..4].SequenceEqual("VBP2"u8) || bytes[..4].SequenceEqual("VBP3"u8))

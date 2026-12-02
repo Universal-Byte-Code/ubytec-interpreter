@@ -79,8 +79,13 @@ internal sealed partial class MediumJournalBoundaryArchive
             }
         }
 
-        if (enableMetaRoots && PlanMetaRoot(roots, deltas, writer.EstimateUnstoredRegions) is { } meta)
-            return EncodeMetaTable(anchor, meta);
+        if (enableMetaRoots)
+        {
+            var meta = PlanMetaRoot(roots, deltas, writer.EstimateUnstoredRegions);
+            if (PlanClusterRoots(roots, deltas, writer.EstimateUnstoredRegions, meta) is { } clustered)
+                return EncodeClusterTable(anchor, clustered);
+            if (meta is not null) return EncodeMetaTable(anchor, meta);
+        }
 
         // Crucially, do not persist the full trees of roots represented
         // by patches. The fixed representation is the admission bound:
