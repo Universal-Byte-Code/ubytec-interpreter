@@ -6255,6 +6255,72 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void IncrementalProjectorsPreserveMidRoundPendingSend()
+    {
+        using var transport = new MediumCheckpointTransportHistory(2, 2, new ulong[] { 0 },
+            ConfidentialPlaintextMemory.Guarded);
+        using var scheduler = new MediumCheckpointContextHistory(2, 8, ConfidentialPlaintextMemory.Guarded);
+        ulong[] frontier = [3, 1, 2, 1, 8, 22, 19, 2, 24, 2, 0];
+        ulong[] contexts = [1, 7, 2, 2, 0, 0, 0, 0, 1, 0, 3,
+                            1, 8, 1, 1, 0, 0, 0, 0, 1, 0, 2];
+        ulong[] header = [1, 2, 2, 1, 3];
+        ulong[] pending = [1, 1, 2, 10, 42, 2, 3, 0, 0, 0, 0, 0, 0, 0];
+        var scalarHeader = new MediumCheckpointSection(MediumCheckpointSectionKind.ScalarQueue, 0, 5);
+        var scalarPage = new MediumCheckpointSection(MediumCheckpointSectionKind.ScalarQueue, 1, 14);
+        var designationHeader = new MediumCheckpointSection(MediumCheckpointSectionKind.DesignationQueue, 0, 1);
+        scheduler.Seed(frontier, contexts);
+        transport.BeginSeed(3, contexts);
+        transport.SeedSection(scalarHeader, header);
+        Assert.Throws<InvalidDataException>(() => transport.CompleteSeed());
+        ulong[] receive = new ulong[39];
+        receive[0] = 1; receive[1] = 2; receive[2] = 2; receive[3] = 3;
+        receive[4] = 4; receive[5] = 17; receive[6] = 1; receive[9] = 7;
+        receive[13] = 2; receive[15] = 514; receive[16] = 2; receive[17] = 1;
+        receive[18] = 10; receive[19] = 42; receive[20] = 3;
+        receive[21] = 3; receive[23] = 4; receive[25] = 3; receive[26] = 42; receive[28] = 3;
+        Assert.Throws<InvalidDataException>(() => transport.Apply(receive));
+        pending[13] = 1;
+        Assert.Throws<InvalidDataException>(() => transport.SeedSection(scalarPage, pending));
+        pending[13] = 0;
+        transport.SeedSection(scalarPage, pending);
+        transport.SeedSection(designationHeader, new ulong[] { 0 });
+        transport.CompleteSeed();
+        transport.RequireFrontier(3);
+        transport.Compare(scalarPage, pending);
+        scheduler.Compare(new(MediumCheckpointSectionKind.Frontier, 0, 11), frontier);
+        scheduler.Compare(new(MediumCheckpointSectionKind.Contexts, 0, 22), contexts);
+        // No access to ordinal 1: the only parents needed are retained
+        // root 2 and the still-pending send 3.
+        ulong[] requested = new ulong[3];
+        int reads = 0;
+        using var vectors = new MediumCheckpointVectorHistory(2, ConfidentialPlaintextMemory.Guarded,
+            (ordinal, destination) =>
+            {
+                requested[reads++] = ordinal;
+                destination.Clear();
+                if (ordinal == 2) destination[1] = 1;
+                else if (ordinal == 3) destination[0] = 2;
+                else if (ordinal == 4) { destination[0] = 2; destination[1] = 2; }
+                else throw new InvalidDataException("Unexpected historical lookup.");
+            });
+        vectors.Seed(3);
+        scheduler.Apply(receive, transport, ordinal => ordinal == 3 ? 2UL : throw new InvalidDataException());
+        vectors.Apply(receive);
+        transport.Apply(receive);
+        Assert.Equal(new ulong[] { 2, 3, 4 }, requested);
+        vectors.RequireFrontier(4);
+        transport.RequireFrontier(4);
+        transport.Compare(scalarHeader, new ulong[] { 1, 2, 2, 0, 3 });
+        transport.Compare(scalarPage, new ulong[14]);
+        scheduler.Compare(new(MediumCheckpointSectionKind.Contexts, 0, 22),
+            new ulong[] { 1, 7, 2, 2, 0, 0, 0, 0, 1, 0, 3,
+                          1, 7, 2, 3, 0, 0, 0, 0, 1, 0, 4 });
+        Assert.Throws<InvalidDataException>(() => scheduler.Seed(frontier, contexts));
+        Assert.Throws<InvalidDataException>(() => vectors.Seed(3));
+        Assert.Throws<InvalidDataException>(() => transport.BeginSeed(3, contexts));
+    }
+
+    [Fact]
     public void CheckpointVectorHistoryRejectsInventedOrOmittedCausalLanes()
     {
         // Public synthetic oracle: two genesis roots, one local send,
