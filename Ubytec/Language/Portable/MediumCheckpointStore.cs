@@ -467,7 +467,8 @@ internal sealed class MediumCheckpointStore : IDisposable
     // identities support ancestry, vector binding and restart discovery.
     internal ulong PlanSourcePayloadRetirement(FileJournalHeadStore sourceHeads,
         JournalHeadCheckpoint frontier, JournalHeadCheckpoint pin,
-        MediumJournalRetention retention, Action<JournalRangeReference, JournalStorageReference> visit)
+        MediumJournalRetention retention, Action<JournalRangeReference, JournalStorageReference> visit,
+        ulong previousThrough = 0)
     {
         ArgumentNullException.ThrowIfNull(sourceHeads);
         ArgumentNullException.ThrowIfNull(frontier);
@@ -478,15 +479,17 @@ internal sealed class MediumCheckpointStore : IDisposable
             throw new InvalidDataException("Retirement requires the exact source checkpoint frontier.");
         ulong requested = retention.PlanRetireThrough(frontier.LastOrdinal,
             sourcePin.LastOrdinal, vectorPin.LastOrdinal);
-        if (requested == 0) return 0;
+        if (previousThrough > frontier.LastOrdinal)
+            throw new InvalidDataException("Previous retirement exceeds source frontier.");
+        if (requested <= previousThrough) return previousThrough;
         var admitted = sourceHeads.OpenCheckpoint(frontier.Generation, frontier.Digest);
         if (!SamePin(admitted, frontier) || sourceHeads.ReadNext(admitted) is not null)
             throw new InvalidOperationException("Retirement planning requires the latest clean source head.");
         sourceHeads.SynchronizeCheckpoint(admitted, barrier);
         Visit(pin, (_, _) => { });
         VisitRestoreEvidence(pin, _ => { });
-        ulong through = 0;
-        sourceHeads.VisitCompleteRanges(admitted, requested, range =>
+        ulong through = previousThrough;
+        sourceHeads.VisitCompleteRanges(admitted, previousThrough, requested, range =>
         {
             // No private row is opened or exported during planning.
             var block = sourceHeads.ReadBlock(range.Block);
