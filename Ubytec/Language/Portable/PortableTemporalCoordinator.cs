@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Collections.Concurrent;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 
@@ -743,30 +742,47 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             PortableTurnKey[] frontier;
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Frontier))
                 frontier = _live.Where(c => !_timers.ContainsKey(c) && TypedCanProgress(c)).Select(c => new PortableTurnKey(Round, Id(c))).ToArray();
-            var arrivals = new ConcurrentQueue<(PortableTurnKey Key, T Proposal)>();
-            void Prepare(int i)
+            // The coordinator owns the sorted, unique frontier. Each worker
+            // writes exactly its assigned slot; arrival order has no authority.
+            // Prepare the entire batch before validating or committing anything.
+            // A serial single-context round needs no proposal collection.
+            if (!parallel && frontier.Length == 1)
             {
-                var key = frontier[i];
-                var proposal = prepare(key);
-                arrivals.Enqueue((key, proposal));
+                var key = frontier[0];
+                T proposal;
+                using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Prepare))
+                    proposal = prepare(key);
+                using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Validate))
+                    validate?.Invoke(key, proposal);
+                using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Commit))
+                {
+                    _committing = key;
+                    try { commit(key, proposal); }
+                    finally { _committing = null; }
+                }
             }
-            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Prepare))
+            else
             {
-                if (parallel) Parallel.For(0, frontier.Length, Prepare);
-                else for (int i = 0; i < frontier.Length; i++) Prepare(i);
-            }
-            IReadOnlyList<(PortableTurnKey Key, T Proposal)> ordered;
-            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Order))
-                ordered = PortableTurnFrontier.OrderCore(frontier, arrivals.ToArray(), item => item.Key);
-            // Validate all worker identities before committing any primary turn.
-            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Validate))
-                foreach (var item in ordered) validate?.Invoke(item.Key, item.Proposal);
-            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Commit))
-            foreach (var item in ordered)
-            {
-                _committing = item.Key;
-                try { commit(item.Key, item.Proposal); }
-                finally { _committing = null; }
+                T[] proposals;
+                using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Prepare))
+                {
+                    proposals = new T[frontier.Length];
+                    if (parallel)
+                        Parallel.For(0, frontier.Length, i => proposals[i] = prepare(frontier[i]));
+                    else
+                        for (int i = 0; i < frontier.Length; ++i) proposals[i] = prepare(frontier[i]);
+                }
+                // Validate all external proposal identities before any commit.
+                using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Validate))
+                    for (int i = 0; i < frontier.Length; ++i)
+                        validate?.Invoke(frontier[i], proposals[i]);
+                using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Commit))
+                    for (int i = 0; i < frontier.Length; ++i)
+                    {
+                        _committing = frontier[i];
+                        try { commit(frontier[i], proposals[i]); }
+                        finally { _committing = null; }
+                    }
             }
             if (_live.Count == 0)
             {

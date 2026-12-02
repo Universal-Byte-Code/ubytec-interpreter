@@ -294,6 +294,33 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Single(injected.Events);
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void EntireIndexedFrontierMustPrepareAndValidateBeforeAnyCommit(bool parallel, bool failPrepare)
+    {
+        using var c = new PortableTemporalCoordinator();
+        var first = c.CreateContext();
+        var second = c.CreateContext();
+        int before = c.Events.Count;
+        var error = Record.Exception(() => c.RunRound(k =>
+        {
+            if (k.Context == second)
+            {
+                if (failPrepare) throw new IOException("Synthetic worker failure.");
+                return Turn(k with { Context = first }, PortableTurnKind.Yield);
+            }
+            return Turn(k, PortableTurnKind.Yield);
+        }, parallel));
+        if (failPrepare && parallel) Assert.IsType<AggregateException>(error);
+        else if (failPrepare) Assert.IsType<IOException>(error);
+        else Assert.IsType<InvalidDataException>(error);
+        Assert.Equal(before, c.Events.Count);
+        Assert.Throws<InvalidOperationException>(() => c.RunRound(k => Turn(k, PortableTurnKind.Yield)));
+    }
+
     [Fact]
     public void SpawnStartsNextRoundAndFirstEventDependsOnCreation()
     {
