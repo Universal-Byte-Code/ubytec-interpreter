@@ -5,6 +5,50 @@ namespace Ubytec.Tests;
 
 public sealed class PortableCausalBoundarySymbolicProjectionTests
 {
+    [Fact]
+    public void ConcurrentParentsAndDominatedEdgesRemainSymbolic()
+    {
+        string directory = Directory.CreateTempSubdirectory("ubytec-symbolic-fan-").FullName;
+        try
+        {
+            var session = Guid.NewGuid();
+            var blocks = new FileJournalBlockStore(Path.Combine(directory, "source-blocks"), JournalStorageAccess.Buffered);
+            using var source = new FileJournalHeadStore(Path.Combine(directory, "source"), blocks,
+                session, 39, new byte[32]);
+            var genesis = source.Create();
+            using var journal = new PublicJournalWriter(source, genesis, directory, JournalStorageAccess.Buffered, 256);
+            // Two independent events, a join, and subsequent events
+            // with both an immediate and a dominated older parent.
+            for (ulong i = 1; i <= 192; ++i)
+            {
+                var row = new ulong[39];
+                row[1] = i; row[2] = 1; row[3] = i; row[4] = i; row[5] = 8;
+                if (i >= 3)
+                {
+                    row[12] = i - 1;
+                    row[14] = i - 2;
+                }
+                journal.Append(row);
+            }
+            var pin = journal.Flush();
+            using var archive = MediumJournalBoundaryArchive.Open(Path.Combine(directory, "archive"),
+                JournalStorageAccess.Buffered, source, pin, Guid.NewGuid(), genesis.Digest, new byte[32],
+                enableSymbolicProjection: true);
+            Assert.Equal(192UL, archive.Extend(192, 64, 4096).LastOrdinal);
+            Assert.Equal(192L, archive.SymbolicRows);
+            for (ulong i = 1; i <= 192; ++i)
+            {
+                var queries = Enumerable.Range(1, 192).Select(lane =>
+                    new MediumJournalBoundaryArchive.CounterQuery(i, (ulong)lane)).ToArray();
+                var values = archive.ReadCounters(queries);
+                for (ulong lane = 1; lane <= 192; ++lane)
+                    Assert.Equal(i <= 2 ? (lane == i ? 1UL : 0UL) : (lane <= i ? 1UL : 0UL),
+                        values[(int)lane - 1]);
+            }
+        }
+        finally { Directory.Delete(directory, recursive: true); }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

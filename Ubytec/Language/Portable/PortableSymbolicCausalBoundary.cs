@@ -101,9 +101,21 @@ internal sealed class PortableSymbolicCausalBoundary
     {
         if (dimension % Stride != Residue) return null;
         UInt128 q = (dimension - Residue) / Stride;
+        // Most hot chains have exactly one interval. Avoid allocating
+        // a temporary overlay state, sweep list and backing array.
+        if (runs.Length == 0)
+            return new(Session, Stride, Residue, [new(q, q + 1, 1)]);
+        if (runs.Length == 1)
+        {
+            var run = runs[0];
+            if (q == run.End && run.Counter == 1)
+                return new(Session, Stride, Residue, [run with { End = q + 1 }]);
+            if (q + 1 == run.Start && run.Counter == 1)
+                return new(Session, Stride, Residue, [run with { Start = q }]);
+            if (q == run.Start && q + 1 == run.End)
+                return new(Session, Stride, Residue, [run with { Counter = checked(run.Counter + 1) }]);
+        }
         ulong value = checked(Counter(dimension) + 1);
-        // An increment is a singleton maximum overlay. Reuse the
-        // exact join and its normalization, including merging neighbors.
         return TryJoin(new(Session, Stride, Residue, [new(q, q + 1, value)]));
     }
 

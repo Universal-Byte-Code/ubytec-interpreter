@@ -16,8 +16,11 @@ internal sealed partial class MediumJournalBoundaryArchive
     {
         // Cold recipes, incompatible lattices and irregular roots use
         // the ordinary authenticated projection path.
-        PortableSymbolicCausalBoundary? combined = null;
-        PortableRuntimeEventId? seen = null;
+        // Fixed small edge set. Validate every original edge before
+        // reducing the known identities; never infer causal order from
+        // the physical ordinal. No per-event collection allocation.
+        Span<ulong> admitted = stackalloc ulong[edges.Length];
+        int used = 0;
         for (int j = 0; j < edges.Length; ++j)
         {
             ulong edge = edges[j];
@@ -36,19 +39,54 @@ internal sealed partial class MediumJournalBoundaryArchive
                 throw new InvalidDataException("Invalid admitted symbolic predecessor.");
             if (fields[j] == 13 && parent.State.Counter(id.Context.Ordinal) != id.Sequence - 1)
                 throw new InvalidDataException("Inconsistent local symbolic predecessor.");
-            // Valid source events are acyclic. Use the existing radix
-            // identity reduction if multiple distinct parents appear;
-            // this first hot path is intentionally limited to one
-            // identity (possibly repeated across edge fields).
-            if (seen is { } prior && prior != parent.Id) return null;
-            seen = parent.Id;
+            bool duplicate = false;
+            for (int k = 0; k < used; ++k)
+                if (admitted[k] == edge) { duplicate = true; break; }
+            if (!duplicate) admitted[used++] = edge;
+        }
+        // Every parent has been validated. Compare the emitting
+        // identities with point lookups, as in the radix antichain.
+        // Equal identities on different ordinals use the radix oracle.
+        Span<bool> dominated = stackalloc bool[used];
+        dominated.Clear();
+        for (int i = 0; i < used; ++i)
+        {
+            var a = GetSymbolicParent(admitted[i], first, identities, pending, previous);
+            for (int j = i + 1; j < used; ++j)
+            {
+                var b = GetSymbolicParent(admitted[j], first, identities, pending, previous);
+                if (a.Id == b.Id) return null;
+                bool before = b.State.Counter(a.Id.Context.Ordinal) >= a.Id.Sequence;
+                bool after = a.State.Counter(b.Id.Context.Ordinal) >= b.Id.Sequence;
+                if (before && after)
+                    throw new InvalidDataException("Cyclic causal predecessor identities.");
+                if (before) dominated[i] = true;
+                if (after) dominated[j] = true;
+            }
+        }
+        PortableSymbolicCausalBoundary? combined = null;
+        for (int i = 0; i < used; ++i)
+        {
+            if (dominated[i]) continue;
+            var parent = GetSymbolicParent(admitted[i], first, identities, pending, previous);
             combined = combined is null ? parent.State : combined.TryJoin(parent.State);
             if (combined is null) return null;
         }
+        if (used != 0 && combined is null)
+            throw new InvalidDataException("Cyclic symbolic predecessor set.");
         combined ??= PortableSymbolicCausalBoundary.Empty(id.Context.Session);
         if (id.Sequence == 0 || combined.Counter(id.Context.Ordinal) != id.Sequence - 1)
             throw new InvalidDataException("Missing, future or inconsistent local predecessor.");
         return combined.TryTick(id.Context.Ordinal);
+    }
+
+    private static SymbolicParent GetSymbolicParent(ulong edge, ulong first,
+        PortableRuntimeEventId[] identities, PortableSymbolicCausalBoundary?[] pending,
+        Dictionary<ulong, SymbolicParent> previous)
+    {
+        if (edge < first) return previous[edge];
+        int index = checked((int)(edge - first));
+        return new(pending[index]!, identities[index]);
     }
 
     private static byte[]? TryEncodeSymbolicBatch(ReadOnlySpan<byte> anchor,
