@@ -5494,8 +5494,28 @@ public sealed class PortableSelfHostedTemporalTests
                                 Assert.Equal(firstRetirement.Digest, retirement.RecoverLatest(retirementGenesis).Digest);
                                 Assert.Equal(firstRetirement, retirement.Publish(firstRetirement, secondHeads,
                                     interrupted, reopenedCheckpoint, checkpointPin, MediumJournalRetention.Tail(1)));
-                                secondRetirement = retirement.Publish(firstRetirement, secondHeads, interrupted,
-                                    reopenedCheckpoint, checkpointPin, MediumJournalRetention.RecoveryOnly);
+                                // Simulate absent retired payloads while retaining
+                                // authenticated head and routing metadata. The
+                                // fixture shares storage with a full-history oracle,
+                                // so restore the files before that oracle resumes.
+                                var retiredPayload = secondHeads.FindRange(interrupted, 1)!.Block;
+                                string retiredFile = Path.Combine(journalPath, "blocks", retiredPayload.Digest + ".block");
+                                string hiddenFile = retiredFile + ".test-hidden";
+                                File.Move(retiredFile, hiddenFile);
+                                try
+                                {
+                                    Assert.Throws<FileNotFoundException>(() => secondHeads.ReadBlock(retiredPayload));
+                                    secondRetirement = retirement.Publish(firstRetirement, secondHeads,
+                                        interrupted, reopenedCheckpoint, checkpointPin, MediumJournalRetention.RecoveryOnly);
+                                    var liveLeaves = new List<JournalRangeReference>();
+                                    int metadataCount = 0;
+                                    secondHeads.VisitLiveReferences(interrupted, 2, _ => ++metadataCount, liveLeaves.Add);
+                                    Assert.True(metadataCount > 0);
+                                    Assert.Single(liveLeaves);
+                                    Assert.Equal(3UL, liveLeaves[0].First);
+                                    Assert.Equal(3UL, liveLeaves[0].Last);
+                                }
+                                finally { File.Move(hiddenFile, retiredFile); }
                                 var secondRecord = retirement.Read(secondRetirement)!;
                                 Assert.Equal(2UL, secondRecord.PreviousThrough);
                                 Assert.Equal(3UL, secondRecord.Through);
