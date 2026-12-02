@@ -70,6 +70,26 @@ internal sealed class FileJournalHeadStore : IDisposable
         }
     }
 
+    // Observational, bounded traversal of complete segments. The
+    // exact pin is checked, including supplied root metadata. This is
+    // not a reference-count or garbage-collection operation.
+    internal void VisitCompleteRanges(JournalHeadCheckpoint expected, ulong through,
+        Action<JournalRangeReference> visit)
+    {
+        ArgumentNullException.ThrowIfNull(expected);
+        ArgumentNullException.ThrowIfNull(visit);
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            var current = RequireCheckpoint(expected.Generation, expected.Digest);
+            if (current.LastOrdinal != expected.LastOrdinal ||
+                current.Root.Kind != expected.Root.Kind || current.Root.Length != expected.Root.Length ||
+                current.Root.Digest != expected.Root.Digest)
+                throw new InvalidDataException("Journal range traversal pin differs.");
+            index.VisitCompleteRanges(current.Root, through, visit);
+        }
+    }
+
     internal JournalStorageBlock ReadBlock(JournalStorageReference expected)
     {
         lock (gate)
