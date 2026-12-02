@@ -25,6 +25,8 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
     private ulong reboundOrdinal;
     private MediumCheckpointCatalogLease? ownedCheckpoint;
     private JournalHeadCheckpoint? ownedManifest;
+    private Guid ownedRetirementJournal;
+    private JournalHeadCheckpoint? ownedRetirementHead;
 
     // Borrowed only for synchronous host maintenance; never dispose or
     // retain across a rebind or driver disposal.
@@ -128,7 +130,7 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
             RebindCore(source, retirement, intent, candidate.Checkpoint);
             var accepted = candidate;
             candidate = null;
-            ReplaceOwned(accepted, record.Manifest);
+            ReplaceOwned(accepted, record.Manifest, retirement.JournalId, intent);
         }
         finally
         {
@@ -144,11 +146,14 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
         busy = true;
     }
 
-    private void ReplaceOwned(MediumCheckpointCatalogLease? next, JournalHeadCheckpoint? manifest)
+    private void ReplaceOwned(MediumCheckpointCatalogLease? next, JournalHeadCheckpoint? manifest,
+        Guid retirementJournal = default, JournalHeadCheckpoint? retirementHead = null)
     {
         var old = ownedCheckpoint;
         ownedCheckpoint = next;
         ownedManifest = manifest;
+        ownedRetirementJournal = retirementJournal;
+        ownedRetirementHead = retirementHead;
         old?.Dispose();
     }
 
@@ -181,6 +186,67 @@ internal sealed class MediumJournalPublicationDriver : IDisposable
             throw new InvalidOperationException("Publication or retirement frontier advanced during rebind.");
         dependency = replacement;
         reboundOrdinal = Acknowledged;
+    }
+
+    // Opt-in synchronous physical maintenance. The caller must exclusively
+    // own ALL users of the underlying provider for this entire operation.
+    // persistMinimum must durably retain BOTH exact pins outside the
+    // rollback domain before returning. markAllOtherLive must inventory
+    // every remaining provider root (including sidecars, older heads,
+    // external readers and shared journals). Neither obligation is
+    // inferred from an empty callback or from an authenticated log.
+    // The guard excludes Step, Rebind and Dispose on this driver; it is
+    // not a cross-provider concurrency lock. A partial sweep is retryable
+    // at this boundary, and does not roll back the committed intent.
+    internal void SweepActiveRetainedPrefix(FileJournalHeadStore source,
+        MediumJournalRetirementLog retirement, JournalHeadCheckpoint intent,
+        string scratchDirectory, IJournalDirectoryBarrier barrier,
+        Action<JournalHeadCheckpoint, JournalHeadCheckpoint> persistMinimum,
+        Action<JournalLiveReferenceIndex> markAllOtherLive)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        ArgumentNullException.ThrowIfNull(retirement);
+        ArgumentNullException.ThrowIfNull(barrier);
+        ArgumentNullException.ThrowIfNull(persistMinimum);
+        ArgumentNullException.ThrowIfNull(markAllOtherLive);
+        BeginRebind();
+        try
+        {
+            var active = ownedCheckpoint
+                ?? throw new InvalidOperationException("Sweep requires a catalog-owned active checkpoint.");
+            var current = state();
+            var frontier = clear?.CleanCheckpoint ?? mixed!.CleanCheckpoint;
+            Guid journal = clear?.JournalId ?? mixed!.JournalId;
+            if (ownedRetirementHead is null || !Same(intent, ownedRetirementHead) ||
+                retirement.JournalId != ownedRetirementJournal || retirement.SourceJournal != journal ||
+                source.JournalId != journal || current.Status != 1 || current.Count != 0 ||
+                current.LastOrdinal != Acknowledged || frontier.LastOrdinal != Acknowledged ||
+                reboundOrdinal != Acknowledged)
+                throw new InvalidOperationException("Sweep requires the exact active retirement boundary.");
+            void RequireUnchanged()
+            {
+                if (state() != current || !Same(frontier, clear?.CleanCheckpoint ?? mixed!.CleanCheckpoint) ||
+                    !Same(intent, retirement.RecoverLatest(intent)) || source.ReadNext(frontier) is not null)
+                    throw new InvalidOperationException("Sweep frontier advanced during maintenance.");
+            }
+            RequireUnchanged();
+            var record = retirement.Read(intent)
+                ?? throw new InvalidDataException("Missing active retirement intent.");
+            if (!Same(record.Source, frontier) || ownedManifest is null || !Same(record.Manifest, ownedManifest))
+                throw new InvalidDataException("Sweep anchor differs from active dependencies.");
+            active.Checkpoint.RequireRetirementAnchor(journal, frontier, record.CheckpointId, record.Manifest);
+            _ = active.Checkpoint.RequireReplayAncestor(record.Manifest, source, frontier);
+            // Do not invoke the deletion primitive if trusted minimum-pin
+            // persistence fails or the caller changes an admitted frontier.
+            persistMinimum(frontier, intent);
+            RequireUnchanged();
+            retirement.SweepOffline(intent, source, active.Checkpoint, scratchDirectory, barrier, live =>
+            {
+                markAllOtherLive(live);
+                RequireUnchanged();
+            });
+        }
+        finally { busy = false; }
     }
 
     private static bool Same(JournalHeadCheckpoint a, JournalHeadCheckpoint b) =>

@@ -5536,6 +5536,40 @@ public sealed class PortableSelfHostedTemporalTests
                                 var ownedPublic = publication.ActiveRetainedCheckpoint!.Value;
                                 Assert.NotSame(maintenanceLease.Checkpoint, ownedPublic.Checkpoint);
                                 Assert.Equal(maintenance.Manifest, ownedPublic.Manifest);
+                                var sweepState = rootRecovery.Snapshot();
+                                bool inventoryCalled = false;
+                                Assert.Throws<InvalidOperationException>(() => publication.SweepActiveRetainedPrefix(
+                                    secondHeads, maintenanceLog, maintenanceGenesis, journalPath, barrier,
+                                    (_, _) => throw new Exception("Stale pin must not be persisted."),
+                                    _ => throw new Exception("Stale intent must not be swept.")));
+                                Assert.Throws<IOException>(() => publication.SweepActiveRetainedPrefix(
+                                    secondHeads, maintenanceLog, maintenance.RetirementHead, journalPath, barrier,
+                                    (_, _) => throw new IOException("External pin store unavailable."),
+                                    _ => inventoryCalled = true));
+                                Assert.False(inventoryCalled);
+                                bool pinsPersisted = false;
+                                publication.SweepActiveRetainedPrefix(secondHeads, maintenanceLog,
+                                    maintenance.RetirementHead, journalPath, barrier,
+                                    (sourcePin, intentPin) =>
+                                    {
+                                        Assert.Equal(interrupted, sourcePin);
+                                        Assert.Equal(maintenance.RetirementHead, intentPin);
+                                        Assert.Throws<InvalidOperationException>(() => publication.Step());
+                                        pinsPersisted = true; // fixture for external custody
+                                    },
+                                    live =>
+                                    {
+                                        Assert.True(pinsPersisted);
+                                        inventoryCalled = true;
+                                        Assert.Throws<InvalidOperationException>(() => publication.Dispose());
+                                        // This fixture shares content with full-history
+                                        // oracles. Their live pin must protect the bytes.
+                                        live.MarkHead(secondHeads, interrupted, 0, (_, _) => { });
+                                    });
+                                Assert.True(inventoryCalled);
+                                Assert.Equal(sweepState, rootRecovery.Snapshot());
+                                Assert.Same(ownedPublic.Checkpoint, publication.ActiveRetainedCheckpoint!.Value.Checkpoint);
+                                Assert.True(secondWriter.TryRead(3, new ulong[39]));
                                 Assert.False(MediumJournalCheckpointMaintenance.IsDue(rootRecovery, maintenanceLog,
                                     maintenance.RetirementHead, cadence, MediumJournalRetention.RecoveryOnly));
                             }
