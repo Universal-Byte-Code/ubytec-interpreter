@@ -588,7 +588,6 @@ public sealed class PortableSelfHostedTemporalTests
     private static ulong[] RunNative(byte[] code, int contexts, int quantum, int limit, bool module = false, bool untouched = false, Action<byte[]>? inspectPlan = null, int capacity = 32)
     {
         var runtime = NativeRuntime.Value;
-        var native = runtime.Native;
         nint input = Marshal.AllocHGlobal(code.Length);
         nint states = Marshal.AllocHGlobal(checked(contexts * (112 + capacity * 24)));
         nint stacks = Marshal.AllocHGlobal(contexts * capacity * 8);
@@ -607,9 +606,7 @@ public sealed class PortableSelfHostedTemporalTests
             string[] args = [Address(input), code.Length.ToString(), Address(states), Address(stacks),
                 contexts.ToString(), capacity.ToString(), quantum.ToString(), Address(ledger), limit.ToString(), Address(plan)];
             if (module) args = [.. args, Address(view)];
-            string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                $"\ncall {native.GetFunctionLabel(module ? runtime.ModuleEntry : runtime.RawEntry)}\nadd rsp, {args.Length * 8}\npush rax";
-            long count = Assert.Single(NativeStack.Run(body, 1, native.Assembly));
+            long count = unchecked((long)runtime.Image.Invoke(module ? runtime.ModuleEntry : runtime.RawEntry, args));
             Assert.InRange(count, 0, limit);
             byte[] planBytes = new byte[planSentinel.Length];
             Marshal.Copy(plan, planBytes, 0, planBytes.Length);
@@ -697,9 +694,7 @@ public sealed class PortableSelfHostedTemporalTests
             var bytes = Enumerable.Repeat((byte)0xA5, extent + 16).ToArray();
             Marshal.Copy(bytes, 0, plan, bytes.Length);
             string[] args = [Address(input), image.Length.ToString(), "32", Address(view), Address(plan)];
-            string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AdmissionEntry)}\nadd rsp, {args.Length * 8}\npush rax";
-            Assert.Equal(1L, Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly)));
+            Assert.Equal(1L, unchecked((long)runtime.Image.Invoke(runtime.AdmissionEntry, args)));
             Marshal.Copy(plan, bytes, 0, bytes.Length);
             Assert.Equal(0U, BinaryPrimitives.ReadUInt32LittleEndian(bytes));
             Assert.Equal(2U, BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(4)));
@@ -908,9 +903,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.WriteInt64(modes, 8, 2);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalAuthority" + name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries["TemporalAuthority" + name], args));
             }
             string b = Address(bank);
             string N(long n) => n.ToString(System.Globalization.CultureInfo.InvariantCulture);
@@ -976,9 +969,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalAuthority" + name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries["TemporalAuthority" + name], args));
             }
             Marshal.Copy(new long[] { 1, 2 }, 0, modes, 2);
             Assert.Equal(1L, Invoke("Init", Address(bank), "32", Address(modes), "2", "4"));
@@ -1039,9 +1030,7 @@ public sealed class PortableSelfHostedTemporalTests
             long Validate(byte[] candidate, int length)
             {
                 Marshal.Copy(candidate, 0, input, candidate.Length);
-                string body = $"mov rax, {Address(input)}\npush rax\nmov rax, {length}\npush rax\n" +
-                    $"call {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalAuthorityValidateDescriptor"])}\nadd rsp, 16\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries["TemporalAuthorityValidateDescriptor"], new string[] { Address(input), length.ToString() }));
             }
             Assert.Equal(1L, Validate(bytes, bytes.Length));
             foreach (int length in new[] { 0, 11, 12, 24, 25, bytes.Length - 1 })
@@ -1087,9 +1076,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalAuthority" + name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries["TemporalAuthority" + name], args));
             }
             long Resolve(PortableNominalAuthorityDescriptor value, int extent = cells)
             {
@@ -1133,9 +1120,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(352L, Invoke("Sha256ScratchBytes"));
             Marshal.WriteInt64(scratch, 352, 123456);
@@ -1208,9 +1193,7 @@ public sealed class PortableSelfHostedTemporalTests
                 Marshal.Copy(candidate, 0, input, candidate.Length);
                 string[] args = [Address(input), candidate.Length.ToString(), Address(view), "4",
                     Address(directory), extent.ToString(), Address(scratch), "352"];
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedOwnedPrefix"])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedOwnedPrefix"], args));
             }
             Marshal.WriteInt64(view, 32, 123456);
             Assert.Equal(1L, Run(image));
@@ -1285,9 +1268,7 @@ public sealed class PortableSelfHostedTemporalTests
                 Marshal.Copy(candidate, 0, input, candidate.Length);
                 string[] args = [Address(input), candidate.Length.ToString(), Address(directory), "128",
                     Address(functions), extent.ToString(), Address(trusted), binding.Length.ToString()];
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedReadFunctions"])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedReadFunctions"], args));
             }
             Marshal.WriteInt64(functions, 128 * 8, 123456);
             Assert.Equal(1L, Run(payload));
@@ -1363,9 +1344,7 @@ public sealed class PortableSelfHostedTemporalTests
                 string[] args = [Address(input), candidate.Length.ToString(), Address(requests), section.Length.ToString(),
                     Address(types), "128", Address(functions), "128", Address(sites), siteExtent.ToString(),
                     Address(authority), "128", Address(trusted), binding.Length.ToString(), Address(scratch), "352"];
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedVerifyOwnedContracts"])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedVerifyOwnedContracts"], args));
             }
             long Rebind(PortableNominalAuthorityDescriptor changed)
             {
@@ -1381,9 +1360,7 @@ public sealed class PortableSelfHostedTemporalTests
             {
                 string[] args = [Address(input), typed.Length.ToString(), Address(types), Address(functions),
                     Address(sites), Address(flow), "270400"];
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedVerifyFlow"])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedVerifyFlow"], args));
             }
             Assert.Equal(1L, Run(typed, descriptor));
             Marshal.WriteInt64(flow, 270400 * 8, 123456);
@@ -1404,9 +1381,7 @@ public sealed class PortableSelfHostedTemporalTests
             {
                 string[] args = [Address(input), typed.Length.ToString(), Address(types), Address(functions),
                     Address(sites), Address(flow), "270400", Address(origins), "1000000"];
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedVerifyProvenance"])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedVerifyProvenance"], args));
             }
             Assert.Equal(1L, Run(typed, descriptor));
             Marshal.WriteInt64(origins, 1000000 * 8, 123456);
@@ -1415,9 +1390,7 @@ public sealed class PortableSelfHostedTemporalTests
             nint grants = Allocate(8), policy = Allocate(12 * 8), modes = Allocate(8), bank = Allocate(32 * 8);
             long PolicyInvoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long effectCells = PolicyInvoke("TemporalTypedEffectCells", Address(functions));
             nint inferred = origins + checked((int)((1000000 - effectCells) * 8));
@@ -1682,9 +1655,7 @@ public sealed class PortableSelfHostedTemporalTests
                 Marshal.Copy(original, 0, row + 8, original.Length);
                 Marshal.WriteInt64(row, 65 * 8, 123456);
                 string[] args = [Address(row), (depth + 1).ToString(), floor.ToString(), op.ToString(), index.ToString()];
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedFlowStack"])}\nadd rsp, {args.Length * 8}\npush rax";
-                long height = Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                long height = unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedFlowStack"], args));
                 if (!valid)
                 {
                     Assert.Equal(0L, height);
@@ -1731,9 +1702,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(binding, 0, trusted, binding.Length);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long Run(byte[] candidate)
             {
@@ -1783,9 +1752,7 @@ public sealed class PortableSelfHostedTemporalTests
                 Marshal.WriteInt64(state, 66 * 8, survivingOrigin);
                 Marshal.WriteInt64(state, 67 * 8, 123456);
                 string[] args = [Address(bytes), Address(lexical), "8", "1", to.ToString(), Address(state), "2"];
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedOriginRetire"])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedOriginRetire"], args));
             }
             Assert.Equal(0L, Retire(2, 2, 1)); // old local survives on stack
             Assert.Equal(0L, Retire(2, 1, 2)); // old local survives in root binding
@@ -1837,9 +1804,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(binding, 0, trusted, binding.Length);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(1L, Invoke("TemporalTypedReadFunctions", Address(input), bytes.Length.ToString(), Address(types), "128", Address(functions), "128", Address(trusted), binding.Length.ToString()));
             Assert.Equal(1L, Invoke("TemporalTypedBuildSites", Address(input), bytes.Length.ToString(), Address(types), Address(functions), Address(sites), "128"));
@@ -1862,9 +1827,7 @@ public sealed class PortableSelfHostedTemporalTests
         var runtime = NativeRuntime.Value;
         long Invoke(string name, params string[] args)
         {
-            string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-            return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
         }
         long Union(long a, long b) => Invoke("TemporalTypedOriginJoin", a.ToString(), b.ToString());
         long first = Union(4098, 2);
@@ -1931,9 +1894,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(binding, 0, trusted, binding.Length);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(1L, Invoke("TemporalTypedReadFunctions", Address(input), bytes.Length.ToString(), Address(types), "128", Address(functions), "128", Address(trusted), binding.Length.ToString()));
             Assert.Equal(1L, Invoke("TemporalTypedBuildSites", Address(input), bytes.Length.ToString(), Address(types), Address(functions), Address(sites), "128"));
@@ -1958,9 +1919,7 @@ public sealed class PortableSelfHostedTemporalTests
         var runtime = NativeRuntime.Value;
         long Invoke(string name, params long[] args)
         {
-            string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-            return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+            return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
         }
         long Kind(long status, long depth) => Invoke("TemporalTypedStepEventKind", status, depth);
         long Phase(long kind, long denialPhase) => Invoke("TemporalTypedStepPhase", kind, denialPhase);
@@ -1990,9 +1949,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long Create(long region, long binding, long key, long bits) =>
                 Invoke("TemporalTypedIndividualCreate", Address(arena), "0", "1", region.ToString(), binding.ToString(), key.ToString(), bits.ToString());
@@ -2044,9 +2001,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long Enter(int caller, int borrower, int mask, int ceiling = 3) =>
                 Invoke("TemporalTypedLoanEnter", Address(arena), Address(ledger), "1", caller.ToString(), borrower.ToString(), "1", "11", mask.ToString(), "0", "0", ceiling.ToString());
@@ -2110,9 +2065,7 @@ public sealed class PortableSelfHostedTemporalTests
             nint frames = Alloc(17), arena = Alloc(28), ledger = Alloc(32), args = Alloc(10), output = Alloc(2);
             long Invoke(string name, params string[] operands)
             {
-                string body = string.Join("\n", operands.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {operands.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], operands));
             }
             long Call(int target, long site, int count) =>
                 Invoke("TemporalTypedActivationCall", Address(frames), Address(arena), Address(ledger), "0", "0", "0",
@@ -2194,9 +2147,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(new long[] { 0,2,0,0,5,0,8,45 }, 0, function, 8);
             long Invoke(string name, params string[] operands)
             {
-                string body = string.Join("\n", operands.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {operands.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], operands));
             }
             long Transition(int from, int to) => Invoke("TemporalTypedScopeTransition", Address(bytes), Address(function),
                 from.ToString(), to.ToString(), Address(scope), Address(arena), "1", "1");
@@ -2240,9 +2191,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             long Invoke(string name, params string[] operands)
             {
-                string body = string.Join("\n", operands.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {operands.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], operands));
             }
             byte[] block = [2, 2,0,0,0, 7,4, 0,1];
             Marshal.Copy(block, 0, wire, block.Length);
@@ -2284,9 +2233,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             long Invoke(string name, params string[] operands)
             {
-                string body = string.Join("\n", operands.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {operands.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], operands));
             }
             long Init() => Invoke("TemporalTypedPipeInit", Address(queue), "33", "3", "4", Address(relations), "2", "6");
             long Send(int from, int to, int type, long bits, long clock, long commit) =>
@@ -2404,9 +2351,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(bytes, 0, input, bytes.Length);
             long Invoke(string name, params string[] operands)
             {
-                string body = string.Join("\n", operands.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {operands.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], operands));
             }
             long Read(int length, int relationExtent = 3) => Invoke("TemporalTypedReadBatch", Address(input), length.ToString(),
                 Address(types), "128", Address(functions), "19", Address(topology), "8",
@@ -2479,9 +2424,7 @@ public sealed class PortableSelfHostedTemporalTests
                 string[] args = [Address(input), bytes.Length.ToString(), Address(types), "128",
                     Address(functions), "27", Address(topology), "8", Address(relations), "3",
                     Address(trusted), binding.Length.ToString(), Address(sites), "13", Address(work), extent.ToString()];
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries["TemporalTypedCheckBatchRelations"])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries["TemporalTypedCheckBatchRelations"], args));
             }
             Marshal.WriteInt64(work, 6 * 8, 123456);
             Marshal.WriteInt64(sites, 13 * 8, 123456);
@@ -2541,9 +2484,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(binding, 0, trusted, binding.Length);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             string[] common = [Address(input), bytes.Length.ToString(), Address(types), "128",
                 Address(functions), "19", Address(topology), "8", Address(relations), "3",
@@ -2812,9 +2753,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(1L, Invoke("TemporalTypedAdmitBatch", Address(input), bytes.Length.ToString(), Address(digest),
                 Address(scratch), "352", Address(types), "128", Address(functions), "19", Address(topology), "8",
@@ -3009,9 +2948,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(1L, Invoke("TemporalTypedAdmitBatch", Address(input), bytes.Length.ToString(), Address(digest),
                 Address(scratch), "352", Address(types), "128", Address(directory), "27", Address(topology), "8",
@@ -3102,9 +3039,7 @@ public sealed class PortableSelfHostedTemporalTests
             }, 0, grants, 24);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long Init(int extent = 47) => Invoke("TemporalTypedMediumInit", Address(table), extent.ToString(), "3", "2",
                 Address(locations), "3", "9", Address(grants), "4", "24");
@@ -3168,9 +3103,7 @@ public sealed class PortableSelfHostedTemporalTests
             }, 0, grants, 30);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(1L, Invoke("TemporalTypedMediumInit", Address(table), "47", "3", "1",
                 Address(locations), "2", "6", Address(grants), "5", "30"));
@@ -3247,9 +3180,7 @@ public sealed class PortableSelfHostedTemporalTests
             }, 0, grants, 28);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(1L, Invoke("TemporalTypedMediumInit", Address(table), "23", "3", "2",
                 Address(initial), "2", "6", Address(staticGrants), "1", "6"));
@@ -3325,9 +3256,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(new long[] { 1, 2, 10, 1, 10, 20, 30, 40 }, 0, edges, 8);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(1L, Invoke("TemporalTypedMediumInit", Address(table), "41", "2", "1",
                 Address(initial), "2", "6", Address(grants), "4", "24"));
@@ -3457,9 +3386,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(binding, 0, trusted, binding.Length);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long Read(int length, int grantExtent = 12) => Invoke("TemporalTypedReadMediumBatch",
                 Address(input), length.ToString(), Address(types), "128", Address(functions), "19",
@@ -3529,9 +3456,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(bytes, 0, input, bytes.Length);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long Prefix(int profile) => Invoke("TemporalTypedReadPrefixCore", Address(input), bytes.Length.ToString(),
                 Address(types), "37", profile.ToString());
@@ -3630,9 +3555,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(bytes, 0, input, bytes.Length);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(1L, Invoke("TemporalTypedReadPrefixCore", Address(input), bytes.Length.ToString(),
                 Address(types), "9", "2"));
@@ -3770,9 +3693,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(bytes, 0, input, bytes.Length);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long Verify()
             {
@@ -3846,9 +3767,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(binding, 0, trusted, binding.Length);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long Read() => Invoke("TemporalTypedReadMediumBatch", Address(input), bytes.Length.ToString(), Address(types), "17",
                 Address(functions), "19", Address(topology), "8", Address(header), Address(names), "2304",
@@ -4496,9 +4415,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long Admit() => Invoke("TemporalTypedAdmitMediumBatch", Address(input), bytes.Length.ToString(), Address(digest),
                 Address(hashScratch), "352", Address(types), "64", Address(functions), "19",
@@ -4883,9 +4800,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             void PrepareRun()
             {
@@ -7151,9 +7066,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(System.Security.Cryptography.SHA256.HashData(bytes), 0, digest, 32);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             void PrepareRun()
             {
@@ -7508,9 +7421,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long Pack(int extent, nint output) => Invoke("TemporalTypedJournalPack", Address(row),
                 width.ToString(), Address(output), extent.ToString());
@@ -7590,9 +7501,7 @@ public sealed class PortableSelfHostedTemporalTests
                 request = Alloc(12), receipt = Alloc(12), scratch = Alloc(44);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInit", Address(control), "20"));
             // Trusted fixture models the status-5 root batch.
@@ -7717,9 +7626,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             if (entry == "TemporalTypedVectorSegmentRecordRead" && ++recordDecodes == failDecodeAt)
                 return 0;
-            string body = string.Join("\n", args.ToArray().Select(arg => $"mov rax, 0x{arg:X16}\npush rax")) +
-                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[entry])}\nadd rsp, {args.Length * 8}\npush rax";
-            return unchecked((ulong)Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly)));
+            return runtime.Image.Invoke(runtime.AuthorityEntries[entry], args);
         }
         string directory = Directory.CreateTempSubdirectory("ubytec-secret-vectors-").FullName;
         try
@@ -8010,9 +7917,7 @@ public sealed class PortableSelfHostedTemporalTests
         var runtime = NativeRuntime.Value;
         ulong Invoke(string entry, ReadOnlySpan<ulong> args)
         {
-            string body = string.Join("\n", args.ToArray().Select(arg => $"mov rax, 0x{arg:X16}\npush rax")) +
-                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[entry])}\nadd rsp, {args.Length * 8}\npush rax";
-            return unchecked((ulong)Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly)));
+            return runtime.Image.Invoke(runtime.AuthorityEntries[entry], args);
         }
         Guid session = Guid.NewGuid();
         var memory = ConfidentialPlaintextMemory.Guarded;
@@ -8059,9 +7964,7 @@ public sealed class PortableSelfHostedTemporalTests
         var runtime = NativeRuntime.Value;
         ulong Invoke(string entry, ReadOnlySpan<ulong> args)
         {
-            string body = string.Join("\n", args.ToArray().Select(arg => $"mov rax, 0x{arg:X16}\npush rax")) +
-                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[entry])}\nadd rsp, {args.Length * 8}\npush rax";
-            return unchecked((ulong)Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly)));
+            return runtime.Image.Invoke(runtime.AuthorityEntries[entry], args);
         }
         var memory = ConfidentialPlaintextMemory.Guarded;
         Guid source = Guid.NewGuid(), archive = Guid.NewGuid(), domain = Guid.NewGuid();
@@ -8115,9 +8018,7 @@ public sealed class PortableSelfHostedTemporalTests
         var runtime = NativeRuntime.Value;
         ulong Invoke(string entry, ReadOnlySpan<ulong> args)
         {
-            string body = string.Join("\n", args.ToArray().Select(arg => $"mov rax, 0x{arg:X16}\npush rax")) +
-                $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[entry])}\nadd rsp, {args.Length * 8}\npush rax";
-            return unchecked((ulong)Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly)));
+            return runtime.Image.Invoke(runtime.AuthorityEntries[entry], args);
         }
         Guid session = Guid.NewGuid();
         var zero = PortableVectorClock.Empty(session);
@@ -8166,9 +8067,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(session.ToByteArray(), 0, identity, 16);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             var empty = PortableVectorClock.Empty(session);
             var dense = empty;
@@ -8272,9 +8171,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(session.ToByteArray(), 0, identity, 16);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             var empty = PortableVectorClock.Empty(session);
             var prior = empty.Tick(0).Tick(9);
@@ -8335,9 +8232,7 @@ public sealed class PortableSelfHostedTemporalTests
             nint basis = Alloc(128), target = Alloc(128), output = Alloc(128), encoded = Alloc(256);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long[] Cells(PortableVectorClock clock)
             {
@@ -8420,9 +8315,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(session.ToByteArray(), 0, identity, 16);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             var empty = PortableVectorClock.Empty(session);
             var dense = empty;
@@ -8490,9 +8383,7 @@ public sealed class PortableSelfHostedTemporalTests
             Marshal.Copy(session.ToByteArray(), 0, identity, 16);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             var empty = PortableVectorClock.Empty(session);
             byte[] header = empty.Encode()[..20];
@@ -8580,9 +8471,7 @@ public sealed class PortableSelfHostedTemporalTests
             }
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Write(a, left); Write(b, right);
             string[] pair = [Address(a), "16", "3", Address(b), "16", "2"];
@@ -8637,9 +8526,7 @@ public sealed class PortableSelfHostedTemporalTests
                 run = Alloc(11), receipt = Alloc(18);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(1L, Invoke(confidential ? "TemporalTypedMediumPagedInitConfidentialReplay" : "TemporalTypedMediumPagedInitReplay", Address(control), "20"));
             void Pending(long ordinal)
@@ -8685,9 +8572,7 @@ public sealed class PortableSelfHostedTemporalTests
                 request = Alloc(12), scratch = Alloc(44);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInitConfidential", Address(control), "20"));
             Marshal.WriteInt64(control, 0, 5);
@@ -8730,9 +8615,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             Assert.Equal(1L, Invoke("TemporalTypedMediumPagedInitConfidential", Address(control), "20"));
             Marshal.WriteInt64(control, 0, 5);
@@ -8791,9 +8674,7 @@ public sealed class PortableSelfHostedTemporalTests
         {
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long Init(nint chunk, ulong first) => Invoke("TemporalTypedJournalSegmentInit", Address(chunk),
                 extent.ToString(), width.ToString(), first.ToString());
@@ -8874,9 +8755,7 @@ public sealed class PortableSelfHostedTemporalTests
                 page = Alloc(pageExtent), next = Alloc(pageExtent), descriptor = Alloc(3);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long Init(nint catalog, ulong first) => Invoke("TemporalTypedJournalCatalogInit", Address(catalog),
                 pageExtent.ToString(), width.ToString(), first.ToString());
@@ -8973,9 +8852,7 @@ public sealed class PortableSelfHostedTemporalTests
                 moved = Alloc(nodeExtent), childRef = Alloc(4), descriptor = Alloc(3);
             long Invoke(string name, params string[] args)
             {
-                string body = string.Join("\n", args.Select(arg => $"mov rax, {arg}\npush rax")) +
-                    $"\ncall {runtime.Native.GetFunctionLabel(runtime.AuthorityEntries[name])}\nadd rsp, {args.Length * 8}\npush rax";
-                return Assert.Single(NativeStack.Run(body, 1, runtime.Native.Assembly));
+                return unchecked((long)runtime.Image.Invoke(runtime.AuthorityEntries[name], args));
             }
             long[] Snapshot(nint address, int cells)
             {
@@ -9068,7 +8945,7 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint address in buffers) Marshal.FreeHGlobal(address); }
     }
 
-    private sealed record RuntimeCompilation(PortableX64Compilation Native, int RawEntry, int ModuleEntry, int AdmissionEntry,
+    private sealed record RuntimeCompilation(NativeStack.Resident Image, int RawEntry, int ModuleEntry, int AdmissionEntry,
         IReadOnlyDictionary<string, int> AuthorityEntries);
 
     private static readonly Lazy<RuntimeCompilation> NativeRuntime = new(() =>
@@ -9093,7 +8970,11 @@ public sealed class PortableSelfHostedTemporalTests
         Assert.InRange(runtime.Length, 1, PortableModuleFormat.MaxModuleBytes);
         var authorityEntries = functions.Where(f => f.Name.StartsWith("TemporalAuthority", StringComparison.Ordinal) || f.Name.StartsWith("Sha", StringComparison.Ordinal) || f.Name.StartsWith("TemporalTyped", StringComparison.Ordinal) || f.Name == "TemporalRunPreparedOwned")
             .ToDictionary(f => f.Name, f => Entry(f.Name), StringComparer.Ordinal);
-        return new RuntimeCompilation(PortableX64Backend.Compile(runtime), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"), authorityEntries);
+        // The immutable RX mapping is owned by this process-wide lazy fixture. Each call
+        // retains the original caller-owned state and stack ABI. The OS retires the mapping
+        // at test-host exit; no mutable session memory is stored in the image.
+        var native = PortableX64Backend.Compile(runtime);
+        return new RuntimeCompilation(new NativeStack.Resident(native), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"), authorityEntries);
     });
 
     [Theory]

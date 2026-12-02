@@ -2,6 +2,10 @@ name: .NET
 permissions:
   contents: read
 
+concurrency:
+  group: dotnet-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 on:
   push:
     branches: [ "main" ]
@@ -51,7 +55,7 @@ jobs:
       run: |
         '{"maxParallelThreads": 2, "parallelizeTestCollections": false}' | Set-Content Ubytec.Tests/bin/Release/net9.0/xunit.runner.json
     - name: Test native core and complete source programs
-      run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj --configuration Release --no-build --verbosity normal --logger trx --results-directory artifacts/tests
+      run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj --configuration Release --no-build --verbosity normal --logger trx --logger "console;verbosity=detailed" --blame-hang --blame-hang-timeout 5m --blame-hang-dump-type none --results-directory artifacts/tests
     - name: Native bounded string corpus and unsigned integer reference
       if: runner.os == 'Linux'
       run: python3 corpus/libft/run_strings.py --output artifacts/libft-strings
