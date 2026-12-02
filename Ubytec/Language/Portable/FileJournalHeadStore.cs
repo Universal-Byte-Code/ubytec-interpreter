@@ -112,6 +112,20 @@ internal sealed class FileJournalHeadStore : IDisposable
         }
     }
 
+    // Internal offline maintenance boundary, using the exact provider
+    // owned by this head rather than an independently supplied store.
+    internal void RetireUnreferenced(JournalStorageReference expected,
+        JournalLiveReferenceIndex live, IJournalDirectoryBarrier barrier)
+    {
+        ArgumentNullException.ThrowIfNull(live);
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (!live.Contains(expected))
+                blocks.RetireUnreferenced(expected, barrier);
+        }
+    }
+
     internal JournalStorageBlock ReadBlock(JournalStorageReference expected)
     {
         lock (gate)
