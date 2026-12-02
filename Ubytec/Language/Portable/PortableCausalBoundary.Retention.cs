@@ -23,10 +23,10 @@ internal sealed partial class PortableCausalBoundary
             // be unsound: different slots can lead to different pages.
             byte[] Load(PublicPagePin current)
             {
-                int count = ValidatePagePin(current);
+                ValidatePagePin(current);
                 var bytes = store.ReadPublic(current.Page, data =>
                 {
-                    ValidatePage(data, session, current, count);
+                    ValidatePage(data, session, current);
                     return data.ToArray();
                 });
                 live.Mark(current.Page);

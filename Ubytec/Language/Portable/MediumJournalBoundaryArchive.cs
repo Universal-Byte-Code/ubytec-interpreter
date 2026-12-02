@@ -22,7 +22,7 @@ internal sealed class MediumJournalBoundaryArchive : IDisposable
     {
         this.source = source; this.sourcePin = sourcePin; this.heads = heads; this.pages = pages;
         Checkpoint = checkpoint;
-        writer = new(pages, source.JournalId);
+        writer = new(pages, source.JournalId, compact: true);
         RequireAnchor(checkpoint);
     }
 

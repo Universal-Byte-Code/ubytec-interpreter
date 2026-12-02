@@ -20,7 +20,7 @@ internal sealed partial class PortableCausalBoundary
     /// region deduplication. For retirement use format-aware registered pins
     /// under shared custody; raw stores must remain append-only. The caller
     /// must durably authenticate and pin returned roots before releasing custody.</summary>
-    internal sealed class PublicPageWriter(IJournalBlockStore store, Guid session)
+    internal sealed class PublicPageWriter(IJournalBlockStore store, Guid session, bool compact = false)
     {
         private sealed class Location(int slot)
         {
@@ -175,7 +175,10 @@ internal sealed partial class PortableCausalBoundary
             "UCP0"u8.CopyTo(staging);
             session.TryWriteBytes(staging.AsSpan(4, 16));
             BinaryPrimitives.WriteInt32LittleEndian(staging.AsSpan(20), pending.Count);
-            var block = JournalStorageBlock.FromPublic(staging.AsSpan(0, PageHeader + pending.Count * PageRecord));
+            var fixedPage = staging.AsSpan(0, PageHeader + pending.Count * PageRecord);
+            byte[]? packed = compact ? EncodeCompactPage(fixedPage) : null;
+            var block = JournalStorageBlock.FromPublic(packed is not null && packed.Length < fixedPage.Length
+                ? packed.AsSpan() : fixedPage);
             store.Put(block);
             foreach (var location in pending) location.Page = block.Reference;
             pending.Clear();
@@ -203,30 +206,41 @@ internal sealed partial class PortableCausalBoundary
                 throw new InvalidDataException("Invalid local causal page reference.");
             return new(owner.Page, slot);
         }
-        if (slot < 0 || slot >= PageCount(length))
+        if (!ValidPageExtent(length) || slot < 0 || slot >= RegionsPerPage)
             throw new InvalidDataException("Invalid external causal page slot.");
         return new(new JournalStorageReference(JournalStorageKind.Public, length,
             Convert.ToHexString(bytes[8..])), slot);
     }
 
-    private static int ValidatePagePin(PublicPagePin pin)
+    private static bool ValidPageExtent(int length) =>
+        length > PageHeader && length <= PageHeader + RegionsPerPage * PageRecord;
+
+    private static void ValidatePagePin(PublicPagePin pin)
     {
-        int count = PageCount(pin.Page.Length);
-        if (pin.Page.Kind != JournalStorageKind.Public || pin.Slot < 0 || pin.Slot >= count)
+        if (!ValidPageExtent(pin.Page.Length) || pin.Page.Kind != JournalStorageKind.Public ||
+            pin.Slot < 0 || pin.Slot >= RegionsPerPage)
             throw new InvalidDataException("Invalid public causal page pin.");
-        return count;
     }
 
-    private static void ValidatePage(ReadOnlySpan<byte> bytes, Guid session, PublicPagePin pin, int count)
+    private static void ValidatePage(ReadOnlySpan<byte> bytes, Guid session, PublicPagePin pin)
     {
-        if (bytes.Length != pin.Page.Length || !bytes[..4].SequenceEqual("UCP0"u8) ||
-            new Guid(bytes.Slice(4, 16)) != session ||
-            BinaryPrimitives.ReadInt32LittleEndian(bytes[20..]) != count)
+        ValidatePagePin(pin);
+        if (bytes.Length != pin.Page.Length || new Guid(bytes.Slice(4, 16)) != session)
+            throw new InvalidDataException("Invalid causal page header.");
+        int count = BinaryPrimitives.ReadInt32LittleEndian(bytes[20..]);
+        if (count < 1 || count > RegionsPerPage || pin.Slot >= count)
+            throw new InvalidDataException("Invalid causal page slot.");
+        if (bytes[..4].SequenceEqual("UCP1"u8)) ValidateCompactPage(bytes, count);
+        else if (!bytes[..4].SequenceEqual("UCP0"u8) || count != PageCount(bytes.Length))
             throw new InvalidDataException("Invalid causal page header.");
     }
 
     private static PageRegion DecodePageRegion(ReadOnlySpan<byte> bytes, PublicPagePin pin)
     {
+        int count = BinaryPrimitives.ReadInt32LittleEndian(bytes[20..]);
+        if (pin.Slot < 0 || pin.Slot >= count)
+            throw new InvalidDataException("Invalid causal page slot.");
+        if (bytes[..4].SequenceEqual("UCP1"u8)) return DecodeCompactRegion(bytes, pin, count);
         var record = bytes.Slice(PageHeader + pin.Slot * PageRecord, PageRecord);
         byte kind = record[0];
         int height = record[1];
@@ -274,12 +288,12 @@ internal sealed partial class PortableCausalBoundary
 
         byte[] ReadPage(PublicPagePin current)
         {
-            int count = ValidatePagePin(current);
+            ValidatePagePin(current);
             var key = (current.Page.Digest, current.Page.Length);
             if (cache.TryGetValue(key, out var saved)) return saved;
             byte[] owned = store.ReadPublic(current.Page, bytes =>
             {
-                ValidatePage(bytes, session, current, count);
+                ValidatePage(bytes, session, current);
                 return bytes.ToArray();
             });
             if (cache.Count == cachePages) cache.Remove(order.Dequeue());
@@ -333,13 +347,13 @@ internal sealed partial class PortableCausalBoundary
         bool right = false;
         while (true)
         {
-            int count = ValidatePagePin(pin);
+            ValidatePagePin(pin);
             // One authenticated borrow per consecutive run of local slots.
             // External references are returned to the caller; no provider
             // reentry and no borrowed span survives the callback.
             var result = store.ReadPublic(pin.Page, bytes =>
             {
-                ValidatePage(bytes, session, pin, count);
+                ValidatePage(bytes, session, pin);
                 var current = pin;
                 var region = DecodePageRegion(bytes, current);
                 if (parent is { } previous) RequirePageChild(previous, region, right);

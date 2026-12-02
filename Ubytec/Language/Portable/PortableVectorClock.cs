@@ -236,7 +236,7 @@ internal sealed partial class PortableVectorClock
         return new(admittedSession, lanes);
     }
 
-    private static void WriteVar(IBufferWriter<byte> writer, ulong value)
+    internal static void WriteVar(IBufferWriter<byte> writer, ulong value)
     {
         do
         {
@@ -247,7 +247,7 @@ internal sealed partial class PortableVectorClock
         } while (value != 0);
     }
 
-    private static ulong ReadVar(ReadOnlySpan<byte> bytes, ref int offset)
+    internal static ulong ReadVar(ReadOnlySpan<byte> bytes, ref int offset)
     {
         ulong value = 0;
         for (int i = 0; i < 10; i++)
