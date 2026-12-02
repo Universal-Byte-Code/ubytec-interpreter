@@ -80,15 +80,22 @@ internal sealed partial class MediumJournalBoundaryArchive
         {
             byte[]? encoded = FitAffineSurface(roots) is { } geometry
                 ? EncodeAffineTable(anchor, geometry)
-                : FitAffineStrips(roots) is { } strips ? EncodeStripTable(anchor, strips)
-                : FitPiecewiseTable(anchor, roots);
-            // Exact whole-table fits already have no exception overhead.
-            // Compare residuals against piecewise only if those fits fail.
-            if (encoded is null || encoded.AsSpan(0, 4).SequenceEqual("VBP9"u8))
+                : FitAffineStrips(roots) is { } strips ? EncodeStripTable(anchor, strips) : null;
+            if (encoded is null)
             {
-                var residual = FitResidualTable(anchor, roots);
-                if (residual is not null && (encoded is null || residual.Length < encoded.Length))
-                    encoded = residual;
+                encoded = FitPeriodicTable(anchor, roots);
+                // Compare exact periodic and piecewise candidate sizes.
+                var piece = FitPiecewiseTable(anchor, roots);
+                if (piece is not null && (encoded is null || piece.Length < encoded.Length))
+                    encoded = piece;
+                // Residual fitting creates temporary radix trees. Do not
+                // spend this work if a short exact periodic fit exists.
+                if (encoded is null || !encoded.AsSpan(0, 4).SequenceEqual("VBPB"u8))
+                {
+                    var residual = FitResidualTable(anchor, roots);
+                    if (residual is not null && (encoded is null || residual.Length < encoded.Length))
+                        encoded = residual;
+                }
             }
             // Conservative table lower bound; geometric encodings need
             // no extra pages. No speculative physical writes.
