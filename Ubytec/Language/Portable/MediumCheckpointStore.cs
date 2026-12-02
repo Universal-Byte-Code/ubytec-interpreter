@@ -519,6 +519,18 @@ internal sealed class MediumCheckpointStore : IDisposable
         return through;
     }
 
+    // Revalidate the exact semantic recovery anchor before physical sweep,
+    // without consulting retired event payloads.
+    internal void RequireRetirementAnchor(Guid journal, JournalHeadCheckpoint frontier,
+        Guid checkpointId, JournalHeadCheckpoint pin)
+    {
+        if (busy || source != journal || heads.JournalId != checkpointId ||
+            !SamePin(sourcePin, frontier) || vectorPin.LastOrdinal != frontier.LastOrdinal)
+            throw new InvalidDataException("Retirement recovery anchor differs.");
+        Visit(pin, (_, _) => { });
+        VisitRestoreEvidence(pin, _ => { });
+    }
+
     internal JournalHeadCheckpoint OpenComplete(JournalHeadCheckpoint pin)
     {
         RequireStateAuthority();
