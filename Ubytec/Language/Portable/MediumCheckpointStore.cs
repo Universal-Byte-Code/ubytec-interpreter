@@ -333,13 +333,13 @@ internal sealed class MediumCheckpointStore : IDisposable
                 !archive.TryRead(ordinal, out var clock) || clock is null || clock.Session != source)
                 throw new InvalidDataException("Missing pinned public checkpoint vector.");
             destination.Clear();
-            ulong previous = 0;
+            ulong previousDimension = 0;
             foreach (var lane in clock.Components)
             {
-                if (lane.Dimension <= previous || lane.Dimension > (ulong)destination.Length || lane.Counter == 0)
+                if (lane.Dimension <= previousDimension || lane.Dimension > (ulong)destination.Length || lane.Counter == 0)
                     throw new InvalidDataException("Invalid checkpoint vector dimension.");
                 destination[(int)lane.Dimension - 1] = lane.Counter;
-                previous = lane.Dimension;
+                previousDimension = lane.Dimension;
             }
         }
         return BuildCore(sourceHeads, session, Read, null, previous, previousPin);
