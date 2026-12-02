@@ -20,7 +20,7 @@ internal sealed partial class PortableCausalBoundary
     /// region deduplication. For retirement use format-aware registered pins
     /// under shared custody; raw stores must remain append-only. The caller
     /// must durably authenticate and pin returned roots before releasing custody.</summary>
-    internal sealed class PublicPageWriter(IJournalBlockStore store, Guid session, bool compact = false)
+    internal sealed partial class PublicPageWriter(IJournalBlockStore store, Guid session, bool compact = false)
     {
         private sealed class Location(int slot)
         {
@@ -65,7 +65,12 @@ internal sealed partial class PortableCausalBoundary
         {
             if (failed) throw new InvalidOperationException("Archive writer faulted; reopen it.");
             using var operation = EnterWrite();
-            try { return RestorePages(store, session, pin, FindRestored, RememberRestored); }
+            try
+            {
+                var result = RestorePages(store, session, pin, FindRestored, RememberRestored);
+                ++revision;
+                return result;
+            }
             catch { failed = true; throw; }
         }
         private readonly byte[] staging = new byte[PageHeader + RegionsPerPage * PageRecord];
@@ -103,6 +108,7 @@ internal sealed partial class PortableCausalBoundary
             {
                 var location = Write(boundary.root);
                 Flush();
+                ++revision;
                 return location.Pin();
             }
             catch { failed = true; throw; }
@@ -129,6 +135,7 @@ internal sealed partial class PortableCausalBoundary
                 Flush();
                 var pins = new PublicPagePin[locations.Length];
                 for (int i = 0; i < pins.Length; ++i) pins[i] = locations[i].Pin();
+                ++revision;
                 return pins;
             }
             catch { failed = true; throw; }
@@ -157,7 +164,11 @@ internal sealed partial class PortableCausalBoundary
 
         private Location Write(Node? node)
         {
-            if (node is not null && known.TryGetValue(node, out var saved)) return saved;
+            if (node is not null)
+            {
+                if (known.TryGetValue(node, out var saved)) return saved;
+                if (previewParent is { } parent && parent.known.TryGetValue(node, out saved)) return saved;
+            }
             Location? left = null, right = null;
             if (node is { Uniform: false })
             {
