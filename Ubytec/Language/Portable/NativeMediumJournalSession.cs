@@ -95,6 +95,14 @@ internal sealed unsafe class NativeMediumJournalSession
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, ulong context) =>
         CaptureCheckpointPart(heads, pin, memory, 4, context);
 
+    internal ConfidentialPlaintextBuffer CaptureCheckpointSharedStatic(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory) =>
+        CaptureCheckpointPart(heads, pin, memory, 5, 0);
+
+    internal ConfidentialPlaintextBuffer CaptureCheckpointSharedDynamic(FileJournalHeadStore heads,
+        JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory) =>
+        CaptureCheckpointPart(heads, pin, memory, 6, 1);
+
     private ConfidentialPlaintextBuffer CaptureCheckpointPart(FileJournalHeadStore heads,
         JournalHeadCheckpoint pin, ConfidentialPlaintextMemory memory, int part, ulong context = 0)
     {
@@ -153,6 +161,14 @@ internal sealed unsafe class NativeMediumJournalSession
                 throw new InvalidDataException("Invalid checkpoint individual stride.");
             return checked((int)stride);
         }
+        int SharedCells()
+        {
+            ulong count = invoke("TemporalTypedMediumCheckpointSharedCells",
+                [Address(control), 20, admitted.LastOrdinal, context]);
+            if (count == 0 || count > (context == 0 ? 30725UL : 475144UL))
+                throw new InvalidDataException("Invalid checkpoint shared medium extent.");
+            return checked((int)count);
+        }
         var (entry, cells) = part switch
         {
             0 => ("TemporalTypedMediumCheckpointFrontier", CheckpointFrontierCells),
@@ -160,6 +176,7 @@ internal sealed unsafe class NativeMediumJournalSession
             2 => ("TemporalTypedMediumCheckpointActivations", ActivationCells()),
             3 => ("TemporalTypedMediumCheckpointOperands", OperandCells()),
             4 => ("TemporalTypedMediumCheckpointIndividuals", IndividualCells()),
+            5 or 6 => ("TemporalTypedMediumCheckpointShared", SharedCells()),
             _ => throw new ArgumentOutOfRangeException(nameof(part))
         };
         var result = new ConfidentialPlaintextBuffer(cells * sizeof(ulong), memory);
@@ -167,7 +184,7 @@ internal sealed unsafe class NativeMediumJournalSession
         {
             fixed (byte* destination = result.Span)
             {
-                ulong status = part is 3 or 4
+                ulong status = part is 3 or 4 or 5 or 6
                     ? invoke(entry, [Address(control), 20, admitted.LastOrdinal, context, Address((nint)destination), (ulong)cells])
                     : invoke(entry, [Address(control), 20, admitted.LastOrdinal, Address((nint)destination), (ulong)cells]);
                 if (status != 1)

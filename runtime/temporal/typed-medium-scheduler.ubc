@@ -1453,4 +1453,161 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         end
         return 1
     }
+
+    // Public admitted capacities determine the two shared-medium section
+    // sizes. Private issued/resolved counts never determine allocations.
+    func TemporalTypedMediumCheckpointSharedCells(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 section) -> t_uint64
+    {
+        if @section > 1 || !TemporalTypedMediumCheckpointBoundary(@control, @extent, @ordinal)
+            return 0
+        end
+        t_uint64 run = TemporalCellGet(@control, 5)
+        t_uint64 receipt = TemporalCellGet(@control, 14)
+        if TemporalCellGet(@run, 0) != 1 || TemporalCellGet(@run, 1) != @receipt || TemporalCellGet(@receipt, 0) != 4 || TemporalCellGet(@run, 2) != TemporalCellGet(@control, 15)
+            return 0
+        end
+        t_uint64 table = TemporalCellGet(@receipt, 12)
+        t_uint64 dynamic = TemporalCellGet(@receipt, 13)
+        if @table == 0 || @dynamic == 0 || TemporalCellGet(@table, 0) != 1 || TemporalCellGet(@dynamic, 0) != 1 || TemporalCellGet(@dynamic, 1) != @table || TemporalCellGet(@table, 1) != TemporalCellGet(@control, 15) || TemporalCellGet(@table, 2) == 0 || TemporalCellGet(@table, 2) > 128
+            return 0
+        end
+        t_uint64 staticCells = TemporalTypedMediumCells(TemporalCellGet(@table, 3), TemporalCellGet(@table, 4))
+        t_uint64 dynamicCells = TemporalTypedDynamicCells(TemporalCellGet(@dynamic, 2), TemporalCellGet(@dynamic, 4), TemporalCellGet(@dynamic, 5))
+        if @staticCells == 0 || @dynamicCells == 0
+            return 0
+        end
+        if @section == 0
+            return @staticCells
+        end
+        return @dynamicCells
+    }
+
+    // Static locations/grants and dynamic lifetimes/authority/resolution
+    // are separate fixed-capacity sections. The dynamic table pointer is
+    // replaced by canonical zero; a restore must rebind the admitted table.
+    // These are captures of a trusted live run, not admission of new grants.
+    func TemporalTypedMediumCheckpointShared(t_uint64 control,t_uint64 extent,t_uint64 ordinal,t_uint64 section,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        t_uint64 staticCells = TemporalTypedMediumCheckpointSharedCells(@control, @extent, @ordinal, 0)
+        t_uint64 dynamicCells = TemporalTypedMediumCheckpointSharedCells(@control, @extent, @ordinal, 1)
+        if @staticCells == 0 || @dynamicCells == 0 || @section > 1 || (@section == 0 && @outputExtent != @staticCells) || (@section == 1 && @outputExtent != @dynamicCells) || !TemporalTypedMediumCheckpointOutput(@control, @output, @outputExtent)
+            return 0
+        end
+        t_uint64 run = TemporalCellGet(@control, 5)
+        t_uint64 receipt = TemporalCellGet(@control, 14)
+        t_uint64 table = TemporalCellGet(@receipt, 12)
+        t_uint64 dynamic = TemporalCellGet(@receipt, 13)
+        t_uint64 contexts = TemporalCellGet(@table, 1)
+        t_uint64 media = TemporalCellGet(@table, 2)
+        t_uint64 locations = TemporalCellGet(@table, 3)
+        if !TemporalTypedJournalDisjoint(@output, @outputExtent, @table, @staticCells) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @dynamic, @dynamicCells) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @run, 11) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @receipt, 18)
+            return 0
+        end
+        t_uint64 k = 0
+        while @k < 4
+            t_uint64 stride = TemporalCellGet(@run, 4 + @k * 2)
+            if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, TemporalCellGet(@run, 3 + @k * 2), @stride * @contexts)
+                return 0
+            end
+            ++k
+        end
+        local
+        {
+            t_uint64 i 0 t_uint64 row 0 t_uint64 identity 0 t_uint64 primitive 0
+            t_uint64 writer 0 t_uint64 retirement 0 t_uint64 version 0 t_uint64 issued 0
+            t_uint64 resolved 0 t_uint64 lifetime 0 t_uint64 offset 0 t_uint64 endUsed 0
+        }
+        // Validate static live rows/tombstones and immutable grant shape.
+        while @i < @locations
+            row = TemporalTypedMediumLocation(@table, @i + 1)
+            identity = TemporalCellGet(@row, 0)
+            primitive = TemporalCellGet(@row, 2)
+            writer = TemporalCellGet(@row, 5)
+            version = TemporalCellGet(@row, 4)
+            if (@identity != 0 && @identity != @i + 1) || TemporalCellGet(@row, 1) == 0 || TemporalCellGet(@row, 1) > @media || !TemporalTypedFlowPredicate(@primitive) || @writer > @ordinal || @version > @writer
+                return 0
+            end
+            if @identity == 0
+                if @writer == 0 || TemporalCellGet(@row, 3) != 0
+                    return 0
+                end
+            else
+                if (@version == 0 && @writer != 0) || (@version != 0 && @writer == 0) || TemporalTypedCanonical(@primitive, TemporalCellGet(@row, 3)) != TemporalCellGet(@row, 3)
+                    return 0
+                end
+            end
+            ++i
+        end
+        i = 0
+        while @i < TemporalCellGet(@table, 4)
+            row = TemporalTypedMediumGrant(@table, @i)
+            if TemporalCellGet(@row, 0) == 0 || TemporalCellGet(@row, 0) > @contexts || TemporalCellGet(@row, 1) >= 1024 || TemporalCellGet(@row, 2) == 0 || TemporalCellGet(@row, 2) > @locations || TemporalCellGet(@row, 3) > 15
+                return 0
+            end
+            ++i
+        end
+        issued = TemporalCellGet(@dynamic, 3)
+        resolved = TemporalCellGet(@dynamic, 6)
+        lifetime = TemporalCellGet(@dynamic, 7)
+        if @issued > TemporalCellGet(@dynamic, 2) || @resolved > TemporalCellGet(@dynamic, 5) || @resolved < @issued || @lifetime > @ordinal || (@issued == 0 && (@lifetime != 0 || @resolved != 0)) || (@issued != 0 && @lifetime == 0)
+            return 0
+        end
+        i = 0
+        while @i < @issued
+            row = TemporalTypedDynamicLocation(@dynamic, @i)
+            identity = TemporalCellGet(@row, 0)
+            primitive = TemporalCellGet(@row, 2)
+            writer = TemporalCellGet(@row, 5)
+            retirement = TemporalCellGet(@row, 6)
+            if (@identity != 0 && @identity != @locations + @i + 1) || TemporalCellGet(@row, 1) == 0 || TemporalCellGet(@row, 1) > @media || !TemporalTypedFlowPredicate(@primitive) || @writer == 0 || @writer > @ordinal || TemporalCellGet(@row, 4) >= @writer
+                return 0
+            end
+            if @identity == 0
+                if @retirement <= @writer || @retirement > @lifetime || TemporalCellGet(@row, 3) != 0
+                    return 0
+                end
+            else
+                if @retirement != 0 || TemporalTypedCanonical(@primitive, TemporalCellGet(@row, 3)) != TemporalCellGet(@row, 3)
+                    return 0
+                end
+            end
+            ++i
+        end
+        i = 0
+        while @i < TemporalCellGet(@dynamic, 4)
+            row = TemporalTypedDynamicAuthority(@dynamic, @i)
+            if TemporalCellGet(@row, 0) == 0 || TemporalCellGet(@row, 0) > @contexts || TemporalCellGet(@row, 1) == 0 || TemporalCellGet(@row, 1) > @media || !TemporalTypedFlowPredicate(TemporalCellGet(@row, 2)) || TemporalCellGet(@row, 3) > 15 || (TemporalCellGet(@row, 4) == 0 && TemporalCellGet(@row, 5) == 0) || TemporalCellGet(@row, 6) > 1024 || TemporalCellGet(@row, 7) > 1 || (TemporalCellGet(@row, 7) == 0 && TemporalCellGet(@row, 6) != 0)
+                return 0
+            end
+            ++i
+        end
+        i = 0
+        while @i < @resolved
+            row = TemporalTypedDynamicResolution(@dynamic, @i)
+            identity = TemporalCellGet(@row, 1)
+            if TemporalCellGet(@row, 0) == 0 || TemporalCellGet(@row, 0) > @contexts || @identity <= @locations || @identity - @locations > @issued || (TemporalCellGet(@row, 2) == 0 && TemporalCellGet(@row, 3) == 0) || TemporalCellGet(@row, 4) > 15
+                return 0
+            end
+            ++i
+        end
+        // All checks above precede any output mutation. Authority and
+        // resolution provenance must be revalidated against fresh admission
+        // at restore; capture trusts the live transition invariants.
+        if @section == 0
+            call TemporalTypedFlowCopy(@table, @output, @staticCells)
+            return 1
+        end
+        i = 0
+        offset = 8 + TemporalCellGet(@dynamic, 2) * 7
+        endUsed = @offset + TemporalCellGet(@dynamic, 4) * 8 + @resolved * 5
+        while @i < @dynamicCells
+            if @i == 1 || (@i >= 8 + @issued * 7 && @i < @offset) || @i >= @endUsed
+                call TemporalCellSet(@output, @i, 0)
+            else
+                call TemporalCellSet(@output, @i, TemporalCellGet(@dynamic, @i))
+            end
+            ++i
+        end
+        return 1
+    }
 }

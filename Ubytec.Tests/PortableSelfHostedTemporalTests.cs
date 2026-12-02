@@ -4692,6 +4692,24 @@ public sealed class PortableSelfHostedTemporalTests
                     Assert.Equal(2UL, bridge.Publish(ReadWindow(2), 2).LastOrdinal);
                     Assert.Equal(1L, Ack(2));
                     int accepted = 2;
+                    nint staticCapture = Alloc(128), dynamicCapture = Alloc(128);
+                    long staticCells = Invoke("TemporalTypedMediumCheckpointSharedCells", Address(continuation), "20", "2", "0");
+                    long dynamicCells = Invoke("TemporalTypedMediumCheckpointSharedCells", Address(continuation), "20", "2", "1");
+                    Assert.InRange(staticCells, 1L, 128L);
+                    Assert.InRange(dynamicCells, 1L, 128L);
+                    void CheckSharedCapture(ulong ordinal)
+                    {
+                        Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpointShared", Address(continuation), "20",
+                            ordinal.ToString(), "0", Address(staticCapture), staticCells.ToString()));
+                        Assert.Equal(1L, Invoke("TemporalTypedMediumCheckpointShared", Address(continuation), "20",
+                            ordinal.ToString(), "1", Address(dynamicCapture), dynamicCells.ToString()));
+                        for (int j = 0; j < staticCells; j++)
+                            Assert.Equal(Marshal.ReadInt64(table, j * 8), Marshal.ReadInt64(staticCapture, j * 8));
+                        Assert.Equal(0L, Marshal.ReadInt64(dynamicCapture, 8)); // no static table address
+                        for (int j = 0; j < dynamicCells; j++)
+                            if (j != 1) Assert.Equal(Marshal.ReadInt64(dynamicTable, j * 8), Marshal.ReadInt64(dynamicCapture, j * 8));
+                    }
+                    CheckSharedCapture(2);
                     for (int attempts = 0; attempts < 64; attempts++)
                     {
                         long status = ContinuePage(1);
@@ -4730,6 +4748,7 @@ public sealed class PortableSelfHostedTemporalTests
                         Assert.Equal(ordinal, bridge.Publish(ReadWindow(1), ordinal).LastOrdinal);
                         accepted++;
                         Assert.Equal(1L, Ack(ordinal));
+                        CheckSharedCapture(ordinal);
                     }
                     Assert.Equal(2L, Marshal.ReadInt64(continuation));
                     count = accepted;
@@ -4921,6 +4940,11 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
                         using var capturedOtherOperands = rootRecovery.CaptureCheckpointOperands(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2);
+                        using var capturedStatic = rootRecovery.CaptureCheckpointSharedStatic(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
+                        using var capturedDynamic = rootRecovery.CaptureCheckpointSharedDynamic(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded);
+                        Assert.Equal(0UL, MemoryMarshal.Cast<byte, ulong>(capturedDynamic.ReadOnlySpan)[1]);
                         using var capturedIndividuals = rootRecovery.CaptureCheckpointIndividuals(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 1);
                         using var capturedOtherIndividuals = rootRecovery.CaptureCheckpointIndividuals(
@@ -5015,6 +5039,12 @@ public sealed class PortableSelfHostedTemporalTests
                         using (var replayedOtherIndividuals = restarted.CaptureCheckpointIndividuals(
                             secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded, 2))
                             Assert.True(capturedOtherIndividuals.ReadOnlySpan.SequenceEqual(replayedOtherIndividuals.ReadOnlySpan));
+                        using (var replayedStatic = restarted.CaptureCheckpointSharedStatic(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
+                            Assert.True(capturedStatic.ReadOnlySpan.SequenceEqual(replayedStatic.ReadOnlySpan));
+                        using (var replayedDynamic = restarted.CaptureCheckpointSharedDynamic(
+                            secondHeads, interrupted, ConfidentialPlaintextMemory.Guarded))
+                            Assert.True(capturedDynamic.ReadOnlySpan.SequenceEqual(replayedDynamic.ReadOnlySpan));
                         Assert.Equal(3UL, resumed.Acknowledged);
                         recorded = MediumPublicationProgress.Advanced;
                         for (int i = 0; i < 256 && recorded == MediumPublicationProgress.Advanced; i++)
