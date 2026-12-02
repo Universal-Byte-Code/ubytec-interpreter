@@ -35,6 +35,7 @@ internal sealed class PublicJournalWriter : IDisposable
             throw new InvalidOperationException("Recover the latest journal checkpoint before opening a writer.");
     }
 
+    internal Guid JournalId => heads.JournalId;
     internal JournalHeadCheckpoint Published => checkpoint;
     internal ulong LastAccepted => active is { Count: > 0 } chunk
         ? chunk.First + ((ulong)chunk.Count - 1) : checkpoint.LastOrdinal;

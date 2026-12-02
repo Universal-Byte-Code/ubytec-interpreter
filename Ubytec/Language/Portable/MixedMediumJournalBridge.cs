@@ -27,6 +27,7 @@ internal sealed class MixedMediumJournalBridge : IDisposable
         this.writer = writer;
     }
 
+    internal Guid JournalId => writer.JournalId;
     internal ulong PublishedOrdinal => writer.Published.LastOrdinal;
     internal JournalHeadCheckpoint CleanCheckpoint => pending is null && writer.LastAccepted == PublishedOrdinal
         ? writer.Published : throw new InvalidOperationException("Publication bridge has pending rows.");
