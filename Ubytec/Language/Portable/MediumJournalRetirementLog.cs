@@ -370,7 +370,10 @@ internal sealed class MediumJournalRetirementLog : IDisposable
             throw new InvalidDataException("Retirement queue cursor is not an ancestor of the active intent.");
         VisitHistory(intent, sourceHeads, (_, historical) => VerifyCandidates(sourceHeads, historical, staged), cursor);
 
-        using var live = new JournalLiveReferenceIndex(scratchDirectory);
+        // Only candidate digests can affect the deletion decision. A
+        // conservative fixed-size filter avoids unrelated marker writes.
+        var filter = MediumJournalRetirementQueue.FilterStage(staged);
+        using var live = new JournalLiveReferenceIndex(scratchDirectory, filter);
         sourceHeads.Custody?.MarkRegisteredRoots(live);
         markAllOtherLive(live);
         checkpoint.MarkRetirementAnchorLive(record.Manifest, live);

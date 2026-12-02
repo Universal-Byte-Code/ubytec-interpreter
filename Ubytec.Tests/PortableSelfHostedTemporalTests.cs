@@ -5858,6 +5858,31 @@ public sealed class PortableSelfHostedTemporalTests
                                     Assert.True(liveIndex.Contains(retiredPayload));
                                     Assert.True(liveIndex.Contains(lastRange.Block));
                                 }
+                                // Candidate-projected marking is conservative
+                                // across classification aliases; unrelated
+                                // metadata need not create a disk marker.
+                                var candidateFilter = new JournalRetirementCandidateFilter();
+                                candidateFilter.Add(retiredPayload);
+                                candidateFilter.Seal();
+                                var aliasPayload = new JournalStorageReference(JournalStorageKind.Confidential,
+                                    retiredPayload.Length, retiredPayload.Digest);
+                                Assert.True(candidateFilter.MayContain(aliasPayload));
+                                Assert.Throws<InvalidOperationException>(() => candidateFilter.Add(lastRange.Block));
+                                using (var projected = new JournalLiveReferenceIndex(journalPath, candidateFilter))
+                                {
+                                    projected.MarkMediumHead(secondHeads, interrupted, 0);
+                                    projected.Mark(aliasPayload);
+                                    Assert.True(projected.SkippedNonCandidates > 0);
+                                    projected.Seal();
+                                    Assert.True(projected.Contains(retiredPayload));
+                                    Assert.True(projected.Contains(aliasPayload));
+                                }
+                                using (var projected = new JournalLiveReferenceIndex(journalPath, candidateFilter))
+                                {
+                                    projected.MarkMediumHead(secondHeads, interrupted, 2);
+                                    projected.Seal();
+                                    Assert.False(projected.Contains(retiredPayload));
+                                }
                                 var secondRecord = retirement.Read(secondRetirement)!;
                                 Assert.Equal(2UL, secondRecord.PreviousThrough);
                                 Assert.Equal(3UL, secondRecord.Through);

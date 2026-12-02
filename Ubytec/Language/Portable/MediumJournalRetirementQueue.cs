@@ -112,6 +112,16 @@ internal sealed class MediumJournalRetirementQueue
         }
     }
 
+    internal static JournalRetirementCandidateFilter FilterStage(Stream staged)
+    {
+        var filter = new JournalRetirementCandidateFilter();
+        staged.Position = 0;
+        while (staged.Position < staged.Length)
+            filter.Add(ReadReference(staged));
+        filter.Seal();
+        return filter;
+    }
+
     // The stage contains only authenticated old pending entries and newly
     // verified candidates. A failure during retirement or file publication
     // leaves the preceding cache sufficient for an idempotent retry.

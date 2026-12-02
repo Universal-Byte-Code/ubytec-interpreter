@@ -11,12 +11,18 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
 {
     private readonly string directory;
     private bool sealedIndex, disposed;
-    private readonly Dictionary<(FileJournalHeadStore, bool), string> traversalScopes = new();
+    private readonly JournalRetirementCandidateFilter? candidates;
+    private readonly Coverage?[] coverage = new Coverage?[4096];
+    private readonly record struct TraversalKey(FileJournalHeadStore Heads, bool Medium,
+        ulong First, ulong Last, int Level, JournalStorageKind Kind, int Length, string Digest);
+    private readonly record struct Coverage(TraversalKey Key, bool Full);
     internal ulong ReusedSubtrees { get; private set; }
+    internal ulong SkippedNonCandidates { get; private set; }
 
-    internal JournalLiveReferenceIndex(string stagingDirectory)
+    internal JournalLiveReferenceIndex(string stagingDirectory, JournalRetirementCandidateFilter? candidates = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(stagingDirectory);
+        this.candidates = candidates;
         string parent = Path.GetFullPath(stagingDirectory);
         Directory.CreateDirectory(parent);
         directory = Path.Combine(parent, "live-" + Guid.NewGuid().ToString("N"));
@@ -50,6 +56,12 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (sealedIndex) throw new InvalidOperationException("Live reference index is sealed.");
+        ArgumentNullException.ThrowIfNull(reference);
+        if (candidates is not null && !candidates.MayContain(reference))
+        {
+            SkippedNonCandidates = checked(SkippedNonCandidates + 1);
+            return;
+        }
         using var stream = new FileStream(Marker(reference), FileMode.OpenOrCreate,
             FileAccess.Write, FileShare.None);
         if (stream.Length != 0)
@@ -96,42 +108,27 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
     {
         ObjectDisposedException.ThrowIf(disposed, this);
         if (sealedIndex) throw new InvalidOperationException("Live reference index is sealed.");
-        var key = (heads, medium);
-        if (!traversalScopes.TryGetValue(key, out string? scope))
-        {
-            scope = Guid.NewGuid().ToString("N");
-            traversalScopes.Add(key, scope);
-        }
-
-        string Certificate(JournalRangeReference range, bool full) => Path.Combine(directory,
-            range.Block.Digest[..2], FormattableString.Invariant(
-                $"walk-{scope}-{range.Block.Digest}-{range.First:X16}-{range.Last:X16}-{range.Level:X2}-{(int)range.Block.Kind:X2}-{range.Block.Length:X8}-{(full ? 'F' : 'M')}"));
-
-        bool Exists(string path)
-        {
-            try
-            {
-                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
-                if (stream.Length != 0) throw new InvalidDataException("Invalid traversal certificate.");
-                return true;
-            }
-            catch (FileNotFoundException failure) when (string.Equals(failure.FileName, path, StringComparison.Ordinal))
-            { return false; }
-        }
+        // Bounded direct-mapped memo. A collision or eviction can
+        // only trigger another traversal, never establish coverage.
+        TraversalKey Key(JournalRangeReference range) => new(heads, medium,
+            range.First, range.Last, range.Level, range.Block.Kind, range.Block.Length, range.Block.Digest);
+        int Slot(TraversalKey key) => (int)((uint)key.GetHashCode() & (uint)(coverage.Length - 1));
 
         bool AlreadyComplete(JournalRangeReference range, bool full)
         {
-            bool found = Exists(Certificate(range, true)) ||
-                (!full && Exists(Certificate(range, false)));
+            var key = Key(range);
+            var entry = coverage[Slot(key)];
+            bool found = entry is { } hit && hit.Key == key && (hit.Full || !full);
             if (found) ReusedSubtrees = checked(ReusedSubtrees + 1);
             return found;
         }
 
         void Complete(JournalRangeReference range, bool full)
         {
-            using var stream = new FileStream(Certificate(range, full), FileMode.OpenOrCreate,
-                FileAccess.Write, FileShare.None);
-            if (stream.Length != 0) throw new InvalidDataException("Invalid traversal certificate.");
+            var key = Key(range);
+            int slot = Slot(key);
+            if (coverage[slot] is { } hit && hit.Key == key && hit.Full) return;
+            coverage[slot] = new Coverage(key, full);
         }
 
         void Leaf(JournalRangeReference range)
@@ -162,6 +159,8 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
         sealedIndex = true;
     }
 
+    // In a candidate-projected inventory only candidate membership is
+    // guaranteed; noncandidate marks may intentionally be omitted.
     internal bool Contains(JournalStorageReference reference)
     {
         ObjectDisposedException.ThrowIf(disposed, this);
@@ -189,6 +188,7 @@ internal sealed class JournalLiveReferenceIndex : IDisposable
     {
         if (disposed) return;
         disposed = true;
+        Array.Clear(coverage);
         Directory.Delete(directory, recursive: true);
     }
 }
