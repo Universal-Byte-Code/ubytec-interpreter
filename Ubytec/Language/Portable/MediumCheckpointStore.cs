@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Security.Cryptography;
+using System.Runtime.InteropServices;
 
 namespace Ubytec.Language.Portable;
 
@@ -56,7 +57,7 @@ internal sealed class MediumCheckpointStore : IDisposable
         // Bind only public admission metadata and authenticated pins. The
         // source and vector payloads need not exist to reopen this store.
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V0\0"u8);
+        hash.AppendData("UBYTEC-MEDIUM-CHECKPOINT-MANIFEST-V1\0"u8);
         Span<byte> id = stackalloc byte[16];
         foreach (Guid value in new[] { source, checkpointId, evidence.JournalId })
         {
@@ -130,6 +131,51 @@ internal sealed class MediumCheckpointStore : IDisposable
         return SHA256.HashData(fields);
     }
 
+
+    // Authenticated source scan under the existing complete-state and
+    // per-event authority. No public substitute for a protected row.
+    private void VerifyTransportHistory(FileJournalHeadStore sourceHeads,
+        MediumCheckpointTransportHistory history)
+    {
+        using var owner = new ConfidentialPlaintextBuffer(PublicMediumJournalBridge.Width * sizeof(ulong), memory);
+        for (ulong ordinal = 1; ; ++ordinal)
+        {
+            var range = sourceHeads.FindRange(sourcePin, ordinal)
+                ?? throw new InvalidDataException("Missing checkpoint transport source event.");
+            var block = sourceHeads.ReadBlock(range.Block);
+            ulong count = range.Last - range.First + 1;
+            var row = MemoryMarshal.Cast<byte, ulong>(owner.Span);
+            row.Clear();
+            if (access is not null && !access.AuthorizeOrdinal(ordinal))
+                throw new UnauthorizedAccessException("Checkpoint transport event denied.");
+            if (ConfidentialJournalRange.IsDescriptor(block))
+            {
+                if (access is null)
+                    throw new UnauthorizedAccessException("Public checkpoint cannot inspect secret transport history.");
+                var descriptor = ConfidentialJournalRange.Decode(block, source, PublicMediumJournalBridge.Width, range.First, count);
+                if (descriptor.Domain != access.Domain || descriptor.PolicyDigest != access.Policy.Digest)
+                    throw new UnauthorizedAccessException("Transport history domain differs.");
+                var projection = sourceHeads.ReadBlock(descriptor.Projection);
+                JournalSegmentCodec.Validate(projection.Bytes, PublicMediumJournalBridge.Width, range.First, count);
+                if (!ConfidentialJournalSegment.TryRead(sourceHeads.ReadBlock(descriptor.Ciphertext),
+                    descriptor.Ciphertext, source, access.Domain, PublicMediumJournalBridge.Width, range.First, count,
+                    descriptor.BlockBytes, Convert.FromHexString(descriptor.Projection.Digest), access.Policy,
+                    access.Device, access.Authority, access.AuthorizeOpen, memory, ordinal, row))
+                    throw new InvalidDataException("Missing protected checkpoint transport event.");
+            }
+            else
+            {
+                if (!new PublicJournalSegment.Reader(block, PublicMediumJournalBridge.Width, range.First, count).TryRead(ordinal, row) ||
+                    (access is not null && (row[5] != 8 || row[2] != 1 || row[0] != 0)))
+                    throw new InvalidDataException("Invalid public transport history event.");
+            }
+            history.Apply(row);
+            row.Clear();
+            if (ordinal == sourcePin.LastOrdinal) break;
+        }
+        history.RequireFrontier(sourcePin.LastOrdinal);
+    }
+
     // One new checkpoint identity per transaction attempt. If interrupted,
     // a partial head cannot pass OpenComplete. A final rename with an
     // uncertain barrier can be recovered using its exact external pin.
@@ -147,6 +193,12 @@ internal sealed class MediumCheckpointStore : IDisposable
             session.RequireCheckpointVisibility(access is not null);
             sourceHeads.SynchronizeCheckpoint(sourcePin, barrier);
             evidence.SynchronizeComplete(evidencePin, barrier);
+            using var scalarHeader = session.CaptureCheckpointQueueChunk(sourceHeads, sourcePin, memory, false, 0);
+            using var designationHeader = session.CaptureCheckpointQueueChunk(sourceHeads, sourcePin, memory, true, 0);
+            var scalarCells = MemoryMarshal.Cast<byte, ulong>(scalarHeader.ReadOnlySpan);
+            using var history = new MediumCheckpointTransportHistory(layout.Contexts, checked((int)scalarCells[2]),
+                MemoryMarshal.Cast<byte, ulong>(designationHeader.ReadOnlySpan), memory);
+            VerifyTransportHistory(sourceHeads, history);
             var current = heads.Create();
             int index = 0;
             session.VisitCheckpointSections(sourceHeads, sourcePin, memory, layout, (section, bytes) =>
@@ -154,6 +206,8 @@ internal sealed class MediumCheckpointStore : IDisposable
                 if (index >= layout.Count || section != layout[index] ||
                     bytes.Length != checked(section.Cells * sizeof(ulong)))
                     throw new InvalidDataException("Unexpected checkpoint section.");
+                if (section.Kind is MediumCheckpointSectionKind.ScalarQueue or MediumCheckpointSectionKind.DesignationQueue)
+                    history.Compare(section, MemoryMarshal.Cast<byte, ulong>(bytes));
                 ulong ordinal = (ulong)index + 1;
                 var block = access is null ? JournalStorageBlock.FromPublic(bytes) :
                     JournalStorageBlock.SealSecret(bytes, heads.JournalId, access.Domain, ordinal, 1, Width,
@@ -171,7 +225,7 @@ internal sealed class MediumCheckpointStore : IDisposable
             evidence.SynchronizeComplete(evidencePin, barrier);
             RequireStateAuthority();
             byte[] marker = new byte[68];
-            "MCP0"u8.CopyTo(marker);
+            "MCP1"u8.CopyTo(marker);
             binding.CopyTo(marker, 4);
             Convert.FromHexString(current.Digest).CopyTo(marker, 36);
             return heads.Append(current, (ulong)layout.Count + 1, 1,
@@ -192,7 +246,7 @@ internal sealed class MediumCheckpointStore : IDisposable
             ?? throw new InvalidDataException("Missing checkpoint manifest.");
         var marker = heads.ReadBlock(range.Block);
         if (range.First != final || range.Last != final || marker.Reference.Kind != JournalStorageKind.Public ||
-            marker.Bytes.Length != 68 || !marker.Bytes[..4].SequenceEqual("MCP0"u8) ||
+            marker.Bytes.Length != 68 || !marker.Bytes[..4].SequenceEqual("MCP1"u8) ||
             !CryptographicOperations.FixedTimeEquals(marker.Bytes[4..36], binding))
             throw new InvalidDataException("Invalid checkpoint manifest binding.");
         var previous = heads.OpenCheckpoint(final - 1, Convert.ToHexString(marker.Bytes[36..]));

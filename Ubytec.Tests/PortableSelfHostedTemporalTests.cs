@@ -6119,6 +6119,46 @@ public sealed class PortableSelfHostedTemporalTests
         finally { foreach (nint p in buffers) Marshal.FreeHGlobal(p); }
     }
 
+    [Fact]
+    public void CheckpointTransportHistoryRejectsConsumedOrReorderedMessages()
+    {
+        using var history = new MediumCheckpointTransportHistory(2, 2, new ulong[] { 0 },
+            ConfidentialPlaintextMemory.Guarded);
+        ulong[] Event(ulong ordinal, ulong context, ulong kind, ulong peer = 0, ulong bits = 0, ulong dependency = 0)
+        {
+            var row = new ulong[39];
+            row[1] = context; row[2] = ordinal <= 2 ? 1UL : ordinal - 1; row[3] = ordinal;
+            row[4] = ordinal; row[5] = kind;
+            if (kind is 16 or 17)
+            {
+                row[15] = kind == 16 ? 512UL : 514UL;
+                row[16] = kind - 15; row[17] = peer; row[18] = 10;
+                row[19] = bits; row[20] = ordinal; row[21] = dependency; row[23] = ordinal;
+                if (kind == 17) { row[25] = 3; row[26] = bits; row[28] = dependency; }
+            }
+            return row;
+        }
+        history.Apply(Event(1, 1, 8));
+        history.Apply(Event(2, 2, 8));
+        history.Apply(Event(3, 1, 16, 2, 42));
+        history.Apply(Event(4, 1, 16, 2, 99));
+        Assert.Throws<InvalidDataException>(() => history.Apply(Event(5, 2, 17, 1, 99, 4)));
+        history.Apply(Event(5, 2, 17, 1, 42, 3));
+        history.RequireFrontier(5);
+        var header = new MediumCheckpointSection(MediumCheckpointSectionKind.ScalarQueue, 0, 5);
+        var page = new MediumCheckpointSection(MediumCheckpointSectionKind.ScalarQueue, 1, 14);
+        history.Compare(header, new ulong[] { 1, 2, 2, 1, 4 });
+        history.Compare(page, new ulong[] { 1, 1, 2, 10, 99, 4, 4, 0, 0, 0, 0, 0, 0, 0 });
+        Assert.Throws<InvalidDataException>(() => history.Compare(header, new ulong[] { 1, 2, 2, 2, 4 }));
+        Assert.Throws<InvalidDataException>(() => history.Compare(page,
+            new ulong[] { 1, 1, 2, 10, 42, 3, 3, 0, 0, 0, 0, 0, 0, 0 }));
+        Assert.Throws<InvalidDataException>(() => history.Apply(Event(6, 2, 17, 1, 42, 3)));
+        history.Apply(Event(6, 2, 4));
+        history.Compare(header, new ulong[] { 1, 2, 2, 0, 4 });
+        history.Compare(page, new ulong[14]);
+        Assert.Throws<InvalidDataException>(() => history.Apply(Event(7, 1, 16, 2, 123)));
+    }
+
     [Theory]
     [InlineData(10)]
     [InlineData(12)]

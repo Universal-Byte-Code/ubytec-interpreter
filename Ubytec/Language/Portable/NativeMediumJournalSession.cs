@@ -604,8 +604,18 @@ internal sealed unsafe class NativeMediumJournalSession
                 CheckpointCausalRole.ContextLast => row[9] == Read(states, offset + 1) &&
                     (Read(states, offset) != 2 || (row[5] == 4 &&
                         row[10] == Read(states, offset + 4) && row[11] == Read(states, offset + 5))) &&
-                    (Read(states, offset) != 6 || row[5] == 12),
-                CheckpointCausalRole.Wait => row[5] == 12,
+                    (Read(states, offset) switch
+                    {
+                        1 => row[5] is 1 or 2 or 3 or 8 or >= 16 and <= 24,
+                        2 => row[5] == 4,
+                        3 => row[5] is 5 or 6 or 25,
+                        5 => row[5] == 7,
+                        6 => row[5] == 12,
+                        7 => row[5] is 13 or 14,
+                        _ => false
+                    }),
+                CheckpointCausalRole.Wait => row[5] == 12 && row[15] == Read(states, offset + 9) &&
+                    row[17] == Read(states, offset + 6),
                 CheckpointCausalRole.StaticWriterOrRetirement => Read(table, offset) == 0
                     ? MatchesRetirement(row, table, offset, (ulong)((offset - 5) / 6 + 1), false)
                     : MatchesWrite(row, table, offset, (ulong)((offset - 5) / 6 + 1)),
