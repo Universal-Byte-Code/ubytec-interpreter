@@ -5880,12 +5880,28 @@ public sealed class PortableSelfHostedTemporalTests
                                 string deferredPath = Path.Combine(journalPath, "blocks", retiredPayload.Digest + ".block");
                                 byte[] deferredBytes = File.ReadAllBytes(deferredPath);
                                 var newestPayload = secondHeads.FindRange(interrupted, 3)!.Block;
+                                string queuePath = Path.Combine(retirementPath, "retirement.pending-index");
+                                byte[] initialQueue = File.ReadAllBytes(queuePath);
+                                Assert.Equal(124 + 2 * 40, initialQueue.Length);
+                                byte[] corruptQueue = (byte[])initialQueue.Clone();
+                                corruptQueue[100] ^= 1;
+                                File.WriteAllBytes(queuePath, corruptQueue);
+                                try
+                                {
+                                    using (blocks.EnterSweep())
+                                        Assert.Throws<System.Security.Cryptography.CryptographicException>(() =>
+                                            retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
+                                                journalPath, barrier, _ => { }));
+                                    Assert.True(File.Exists(deferredPath));
+                                }
+                                finally { File.WriteAllBytes(queuePath, initialQueue); }
                                 try
                                 {
                                     using (blocks.EnterSweep())
                                         retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
                                             journalPath, barrier, live => live.Mark(newestPayload));
                                     Assert.False(File.Exists(deferredPath));
+                                    Assert.Equal(124 + 40, new FileInfo(queuePath).Length);
                                     Assert.Throws<FileNotFoundException>(() => secondHeads.ReadBlock(retiredPayload));
                                     Assert.True(secondWriter.TryRead(3, new ulong[39]));
                                     // Already deleted candidates must be harmless
@@ -5894,6 +5910,17 @@ public sealed class PortableSelfHostedTemporalTests
                                         retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
                                             journalPath, barrier, live => live.Mark(newestPayload));
                                     Assert.False(File.Exists(deferredPath));
+                                    Assert.Equal(124 + 40, new FileInfo(queuePath).Length);
+                                    // Losing the optimization state is not
+                                    // losing retirement authority. Rebuild
+                                    // from the authenticated log, without
+                                    // requiring the already missing payload.
+                                    File.Delete(queuePath);
+                                    using (blocks.EnterSweep())
+                                        retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
+                                            journalPath, barrier, live => live.Mark(newestPayload));
+                                    Assert.False(File.Exists(deferredPath));
+                                    Assert.Equal(124 + 40, new FileInfo(queuePath).Length);
                                 }
                                 finally
                                 {

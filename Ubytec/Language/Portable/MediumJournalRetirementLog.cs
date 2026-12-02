@@ -274,7 +274,7 @@ internal sealed class MediumJournalRetirementLog : IDisposable
     // The full successor chain must terminate at that exact latest pin.
     private void VisitHistory(JournalHeadCheckpoint intent, FileJournalHeadStore sourceHeads,
         Action<JournalHeadCheckpoint, MediumJournalRetirementRecord> visit,
-        JournalHeadCheckpoint? after = null)
+        JournalHeadCheckpoint? after = null, Action<JournalStorageReference>? markSourceRoot = null)
     {
         // The latest head's tree commits every earlier retirement record.
         // Read records from that authenticated tree, not unauthenticated
@@ -293,9 +293,13 @@ internal sealed class MediumJournalRetirementLog : IDisposable
             var record = DecodeRecord(heads.ReadBlock(range.Block), ordinal);
             RequireSuccessor(previous, record);
             ancestor ??= sourceHeads.OpenCheckpoint(record.Source.Generation, record.Source.Digest);
+            markSourceRoot?.Invoke(ancestor.Root);
             while (ancestor.Generation < record.Source.Generation)
+            {
                 ancestor = sourceHeads.ReadNext(ancestor)
                     ?? throw new InvalidDataException("Retirement source ancestry incomplete.");
+                markSourceRoot?.Invoke(ancestor.Root);
+            }
             if (!Same(ancestor, record.Source))
                 throw new InvalidDataException("Retirement source history differs.");
             visit(ancestor, record);
@@ -374,7 +378,7 @@ internal sealed class MediumJournalRetirementLog : IDisposable
         // intermediate roots needed by authenticated successor traversal.
         // No retired payload is marked merely because its identity is
         // present in an old root.
-        VisitHistory(intent, sourceHeads, (pin, _) => live.Mark(pin.Root));
+        VisitHistory(intent, sourceHeads, (_, _) => { }, markSourceRoot: live.Mark);
         // Automatically protect the source suffix, all its routing nodes,
         // and auxiliary objects in still-live confidential ranges.
         live.MarkHead(sourceHeads, record.Source, record.Through, (range, mark) =>
