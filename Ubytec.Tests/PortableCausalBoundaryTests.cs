@@ -55,6 +55,22 @@ public sealed class PortableCausalBoundaryTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public void NestedRegionComparisonAllocatesNothingAfterWarmup()
+    {
+        var session = Guid.NewGuid();
+        var a = PortableCausalBoundary.Empty(session).Tick(ulong.MaxValue);
+        var b = a.Tick(0).Tick(ulong.MaxValue - 1);
+        for (int i = 0; i < 128; ++i) _ = a.Compare(b);
+        long start = GC.GetAllocatedBytesForCurrentThread();
+        var relation = CausalRelation.Equal;
+        for (int i = 0; i < 1024; ++i) relation = a.Compare(b);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - start;
+        Assert.Equal(CausalRelation.Before, relation);
+        Assert.Equal(0L, allocated);
+        Assert.Equal(CausalRelation.After, b.Compare(a));
+    }
+
+    [Fact]
     public void ExactCausalMaximaRecoverHistoryAndMatchSparseOracle()
     {
         var session = Guid.NewGuid();

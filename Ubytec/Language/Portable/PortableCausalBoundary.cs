@@ -132,13 +132,36 @@ internal sealed class PortableCausalBoundary
             : new(Session, merged, Align(origin, bits), bits);
     }
 
-    private static void Compare(Node? a, Node? b, ref bool less, ref bool greater)
+    // Virtual zero padding: an occupied dyadic subregion can be compared
+    // inside a larger interval without allocating any alignment nodes.
+    private readonly record struct Slice(Node? Node, ulong Origin, int Height)
     {
-        if (ReferenceEquals(a, b) || less && greater) return;
-        if (High(a) <= Low(b)) { less |= Low(a) < High(b); return; }
-        if (High(b) <= Low(a)) { greater |= Low(b) < High(a); return; }
-        Compare(Left(a), Left(b), ref less, ref greater);
-        Compare(Right(a), Right(b), ref less, ref greater);
+        internal ulong MinAt(int extent) => Height < extent ? 0 : Low(Node);
+        internal ulong Max => High(Node);
+
+        internal Slice Child(ulong start, int extent)
+        {
+            if (Node is null) return default;
+            if (Height < extent)
+                return Align(Origin, extent) == start ? this : default;
+            if (Height == extent) return this;
+            var child = ((start >> extent) & 1) == 0 ? Left(Node) : Right(Node);
+            return new(child, start, extent);
+        }
+    }
+
+    private static void Compare(Slice a, Slice b, ulong start, int bits,
+        ref bool less, ref bool greater)
+    {
+        if (less && greater) return;
+        if (ReferenceEquals(a.Node, b.Node) && a.Origin == b.Origin && a.Height == b.Height) return;
+        ulong amin = a.MinAt(bits), amax = a.Max, bmin = b.MinAt(bits), bmax = b.Max;
+        if (amax <= bmin) { less |= amin < bmax; return; }
+        if (bmax <= amin) { greater |= bmin < amax; return; }
+        int childBits = bits - 1;
+        ulong right = start | (1UL << childBits);
+        Compare(a.Child(start, childBits), b.Child(start, childBits), start, childBits, ref less, ref greater);
+        Compare(a.Child(right, childBits), b.Child(right, childBits), right, childBits, ref less, ref greater);
     }
 
     internal CausalRelation Compare(PortableCausalBoundary other)
@@ -152,8 +175,8 @@ internal sealed class PortableCausalBoundary
             : Align(origin, other.height) != other.origin) return CausalRelation.Concurrent;
         int bits = SharedHeight(other);
         bool less = false, greater = false;
-        Compare(Lift(root, origin, height, bits), Lift(other.root, other.origin, other.height, bits),
-            ref less, ref greater);
+        Compare(new(root, origin, height), new(other.root, other.origin, other.height),
+            Align(origin, bits), bits, ref less, ref greater);
         return less && greater ? CausalRelation.Concurrent : less ? CausalRelation.Before
             : greater ? CausalRelation.After : CausalRelation.Equal;
     }
