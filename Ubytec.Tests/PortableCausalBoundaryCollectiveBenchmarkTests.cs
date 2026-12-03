@@ -1116,9 +1116,10 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
     }
 
     [Theory]
-    [InlineData(256)]
-    [InlineData(1024)]
-    public void IncrementalResidueDispatchTradeoff(int rows)
+    [InlineData(256, false)]
+    [InlineData(1024, false)]
+    [InlineData(1024, true)]
+    public void IncrementalResidueDispatchTradeoff(int rows, bool recurrent)
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
         const int updates = 256, probes = 8, samples = 7;
@@ -1136,7 +1137,8 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
             ulong first = (ulong)rng.Next(split * 3);
             return new PortableCausalTopologyMemo.Row(first, first + 512, 64);
         }).ToArray();
-        var dimensions = Enumerable.Range(0, updates * probes).Select(i => (ulong)rng.Next(split * 3 + 512)).ToArray();
+        var domain = Enumerable.Range(0, 16).Select(i => (ulong)rng.Next(split * 3 + 512)).ToArray();
+        var dimensions = Enumerable.Range(0, updates * probes).Select(i => recurrent ? domain[i % domain.Length] : (ulong)rng.Next(split * 3 + 512)).ToArray();
         var expected = new ulong[dimensions.Length];
         var source = (PortableCausalTopologyMemo.Row[])initial.Clone();
         for (int n = 0; n < updates; ++n)
@@ -1155,13 +1157,13 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 expected[n * probes + k] = Math.Min(left, right);
             }
         }
-        var times = new double[4, samples];
-        var alloc = new long[4, samples];
+        var times = new double[6, samples];
+        var alloc = new long[6, samples];
         var observed = new ulong[dimensions.Length];
         for (int sample = 0; sample < samples; ++sample)
-            for (int offset = 0; offset < 4; ++offset)
+            for (int offset = 0; offset < 6; ++offset)
             {
-                int mode = (sample + offset) % 4;
+                int mode = (sample + offset) % 6;
                 var memo = new PortableCausalTopologyMemo();
                 var state = memo.CompileMutableDagMeet(initial, split, values);
                 if (mode is 1 or 2) _ = state.CounterDispatched(64);
@@ -1172,20 +1174,20 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                     for (int k = 0; k < probes; ++k)
                     {
                         int index = n * probes + k;
-                        observed[index] = mode == 0 ? state.Counter(dimensions[index]) : mode == 3 ? state.CounterSelected(dimensions[index]) : state.CounterDispatched(dimensions[index]);
+                        observed[index] = mode == 0 ? state.Counter(dimensions[index]) : mode == 3 ? state.CounterSelected(dimensions[index]) : mode == 4 ? state.CounterHybrid(dimensions[index]) : mode == 5 ? state.CounterLocalHybrid(dimensions[index]) : state.CounterDispatched(dimensions[index]);
                     }
                 }
                 times[mode, sample] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / updates;
                 alloc[mode, sample] = GC.GetAllocatedBytesForCurrentThread() - before;
                 Assert.Equal(expected, observed);
             }
-        for (int mode = 0; mode < 4; ++mode)
+        for (int mode = 0; mode < 6; ++mode)
         {
             int m = mode;
             double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
             long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
             output.WriteLine(FormattableString.Invariant(
-                $"dispatch-update,rows={rows},mode={(mode == 0 ? "dag" : mode == 1 ? "rebuild" : mode == 2 ? "repair" : "selected")},updates={updates},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+                $"dispatch-update,rows={rows},recurrent={recurrent},mode={(mode == 0 ? "dag" : mode == 1 ? "rebuild" : mode == 2 ? "repair" : mode == 3 ? "selected" : mode == 4 ? "hybrid" : "local_hybrid")},updates={updates},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
 }

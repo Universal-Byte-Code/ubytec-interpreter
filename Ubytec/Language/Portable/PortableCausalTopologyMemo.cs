@@ -1276,7 +1276,17 @@ internal sealed class PortableCausalTopologyMemo
         private DagMeet geometry;
         private readonly int[] canonicalToInput, inputToCanonical;
         private readonly ulong[] counters;
-        private sealed record Probe(ulong Epoch, ulong Dimension, int LeftCount, int[]? Slots);
+        private sealed class Probe(ulong epoch, ulong dimension, int leftCount, int[]? slots, bool stableSlots = false)
+        {
+            internal ulong Epoch = epoch;
+            internal readonly ulong Dimension = dimension;
+            internal readonly int LeftCount = leftCount;
+            internal readonly int[]? Slots = slots;
+            internal readonly bool StableSlots = stableSlots;
+        }
+        private readonly record struct GeometryEdit(Row Before, Row After);
+        private GeometryEdit[]? edits;
+        internal long RetainedProbeHits { get; private set; }
         private Probe?[]? probes;
         private readonly record struct Observation(ulong Epoch, ulong Dimension, bool Valid);
         private Observation[]? observations;
@@ -1389,7 +1399,7 @@ internal sealed class PortableCausalTopologyMemo
             return EvaluateProbe(entry, dimension);
         }
 
-        private Probe BuildProbe(ulong dimension, bool useDispatch = false)
+        private Probe BuildProbe(ulong dimension, bool useDispatch = false, bool stableSlots = false)
         {
             Span<int> scratch = stackalloc int[64];
             int used = 0, leftCount = 0;
@@ -1414,7 +1424,9 @@ internal sealed class PortableCausalTopologyMemo
                     selected = used == leftCount ? [] : scratch[..used].ToArray();
             }
             if (selected is { Length: 0 }) leftCount = 0;
-            return new Probe(epoch, dimension, leftCount, selected);
+            if (stableSlots && selected is not null)
+                for (int i = 0; i < selected.Length; ++i) selected[i] = canonicalToInput[selected[i]];
+            return new Probe(epoch, dimension, leftCount, selected, stableSlots);
         }
 
         // Two-touch admission; four ways per set prevent a small recurrent
@@ -1433,7 +1445,42 @@ internal sealed class PortableCausalTopologyMemo
             return CounterAdaptiveCore(dimension, true);
         }
 
-        private ulong CounterAdaptiveCore(ulong dimension, bool useDispatch)
+        // Stable input identities let a probe survive edits outside its
+        // actual membership. The bounded history is a cache policy, not a
+        // bound on geometry changes; expired entries are compiled afresh.
+        internal ulong CounterLocalHybrid(ulong dimension)
+        {
+            if (!geometry.MayMeet(dimension)) return 0;
+            edits ??= new GeometryEdit[32];
+            if (!dispatchAttempted)
+            {
+                dispatch = ResidueDispatch.TryBuild(geometry);
+                dispatchAttempted = true;
+            }
+            return CounterAdaptiveCore(dimension, true, stableSlots: true);
+        }
+
+        private static bool Includes(Row row, ulong dimension) =>
+            dimension >= row.First && dimension <= row.Last &&
+            (row.Step == 0 || (dimension - row.First) % row.Step == 0);
+
+        private bool RetainProbe(Probe entry)
+        {
+            if (entry.Epoch == epoch) return true;
+            if (!entry.StableSlots || edits is null || epoch < entry.Epoch ||
+                epoch - entry.Epoch > (ulong)edits.Length) return false;
+            for (ulong age = epoch - entry.Epoch; age != 0; --age)
+            {
+                var edit = edits[(int)((epoch - age + 1) & 31UL)];
+                if (Includes(edit.Before, entry.Dimension) != Includes(edit.After, entry.Dimension))
+                    return false;
+            }
+            entry.Epoch = epoch;
+            ++RetainedProbeHits;
+            return true;
+        }
+
+        private ulong CounterAdaptiveCore(ulong dimension, bool useDispatch, bool stableSlots = false)
         {
             if (!geometry.MayMeet(dimension)) return 0;
             ulong mixed = unchecked((dimension ^ (dimension >> 32)) * 0x9E3779B97F4A7C15UL);
@@ -1444,13 +1491,14 @@ internal sealed class PortableCausalTopologyMemo
             for (int i = first; i < first + 4; ++i)
             {
                 var entry = directory[i];
-                if (entry is null || entry.Epoch != epoch)
+                if (entry is null || entry.StableSlots != stableSlots || (!stableSlots && entry.Epoch != epoch))
                 {
                     if (free < 0) free = i;
                     continue;
                 }
                 if (entry.Dimension == dimension)
                 {
+                    if (!RetainProbe(entry)) { free = i; continue; }
                     ++AdaptiveHits;
                     return EvaluateProbe(entry, dimension, useDispatch);
                 }
@@ -1459,13 +1507,13 @@ internal sealed class PortableCausalTopologyMemo
             var seen = observations ??= new Observation[512];
             int observed = (int)(mixed & 511UL);
             var prior = seen[observed];
-            if (!prior.Valid || prior.Epoch != epoch || prior.Dimension != dimension)
+            if (!prior.Valid || (!stableSlots && prior.Epoch != epoch) || prior.Dimension != dimension)
             {
                 seen[observed] = new Observation(epoch, dimension, true);
                 return ColdCounter(dimension, useDispatch);
             }
 
-            var compiled = BuildProbe(dimension, useDispatch);
+            var compiled = BuildProbe(dimension, useDispatch, stableSlots);
             ++AdaptiveAdmissions;
             if (free < 0)
             {
@@ -1485,6 +1533,19 @@ internal sealed class PortableCausalTopologyMemo
         {
             if (entry.Slots is not { } slots) return ColdCounter(dimension, useDispatch);
             if (slots.Length == 0) return 0;
+            if (entry.StableSlots)
+            {
+                ulong left = 0, right = 0;
+                for (int i = 0; i < entry.LeftCount; ++i)
+                    left = Math.Max(left, counters[inputToCanonical[slots[i]]]);
+                if (left == 0) return 0;
+                for (int i = entry.LeftCount; i < slots.Length; ++i)
+                {
+                    right = Math.Max(right, counters[inputToCanonical[slots[i]]]);
+                    if (right >= left) return left;
+                }
+                return right;
+            }
             ulong maximum = 0, other = 0;
             for (int i = 0; i < entry.LeftCount; ++i) maximum = Math.Max(maximum, counters[slots[i]]);
             if (maximum == 0) return 0;
@@ -1505,9 +1566,30 @@ internal sealed class PortableCausalTopologyMemo
             LastReboundSlots = 1;
         }
 
+
+        private Row ReadOriginalRow(int slot)
+        {
+            bool left = slot < geometry.split;
+            var binding = left ? AbsoluteBinding(geometry.LeftRoot!, geometry.leftPlacement) :
+                AbsoluteBinding(geometry.RightRoot!, geometry.rightPlacement);
+            int offset = left ? 0 : geometry.split;
+            while (binding.Node.Leaf is null)
+            {
+                int middle = offset + binding.Node.Left.Node.Count;
+                if (slot < middle) binding = ChildBinding(binding, binding.Node.Left);
+                else { offset = middle; binding = ChildBinding(binding, binding.Node.Right); }
+            }
+            var row = binding.Node.Leaf!.GeometryAt(inputToCanonical[slot] - offset);
+            return new Row(
+                checked(binding.Placement.Anchor + row.First * binding.Placement.Scale),
+                checked(binding.Placement.Anchor + row.Last * binding.Placement.Scale),
+                checked(row.Step * binding.Placement.Scale));
+        }
+
         internal void ReplaceRow(int slot, Row replacement, ulong? value = null, bool useCache = true, bool retainDispatch = true)
         {
             if ((uint)slot >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(slot));
+            Row oldRow = edits is null ? default : ReadOriginalRow(slot);
             int offset = slot < geometry.split ? 0 : geometry.split;
             var node = slot < geometry.split ? geometry.LeftRoot! : geometry.RightRoot!;
             while (node.Leaf is null)
@@ -1538,6 +1620,7 @@ internal sealed class PortableCausalTopologyMemo
                 dispatchAttempted = false;
             }
             epoch = unchecked(epoch + 1);
+            if (edits is not null) edits[(int)(epoch & 31UL)] = new GeometryEdit(oldRow, replacement);
             if (epoch == 0)
             {
                 if (probes is not null) Array.Clear(probes);

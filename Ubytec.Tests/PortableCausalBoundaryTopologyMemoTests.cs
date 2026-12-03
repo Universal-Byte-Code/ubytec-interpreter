@@ -979,4 +979,50 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Equal(256UL, dense.CounterHybrid(50));
         Assert.Equal(0UL, memo.CompileMutableDagMeet([], 0, []).CounterHybrid(0));
     }
+
+    [Fact]
+    public void LocalHybridKeepsUnchangedMembershipAcrossCanonicalReorderingAndHistoryExpiry()
+    {
+        var memo = new PortableCausalTopologyMemo(32);
+        var state = memo.CompileMutableDagMeet([new(0, 100, 4), new(1, 101, 4),
+            new(0, 100, 4), new(1, 101, 4)], 2, [5, 7, 9, 11], 2);
+        Assert.Equal(5UL, state.CounterLocalHybrid(4));
+        Assert.Equal(5UL, state.CounterLocalHybrid(4));
+        state.ReplaceRow(1, new Row(0, 0, 0)); // canonical permutation changes, membership at 4 does not
+        Assert.Equal(5UL, state.CounterLocalHybrid(4));
+        Assert.Equal(1L, state.RetainedProbeHits);
+        state.SetCounter(0, 20);
+        Assert.Equal(9UL, state.CounterLocalHybrid(4));
+        state.ReplaceRow(1, new Row(4, 4, 0), ulong.MaxValue);
+        Assert.Equal(9UL, state.CounterLocalHybrid(4));
+        state.SetCounter(0, 1);
+        Assert.Equal(9UL, state.CounterLocalHybrid(4));
+        for (int i = 0; i < 40; ++i)
+            state.ReplaceRow(1, new Row((ulong)i + 100, (ulong)i + 100, 0));
+        Assert.Equal(1UL, state.CounterLocalHybrid(4));
+        Assert.Equal(1UL, state.CounterLocalHybrid(4));
+
+        const int count = 256, split = 128;
+        var rows = Enumerable.Range(0, count).Select(i =>
+        {
+            ulong first = (ulong)(i % split) * 3;
+            return new Row(first, first + 512, 64);
+        }).ToArray();
+        var values = Enumerable.Range(1, count).Select(i => (ulong)i).ToArray();
+        var wide = memo.CompileMutableDagMeet(rows, split, values);
+        var rng = new Random(71090);
+        for (int n = 0; n < 128; ++n)
+        {
+            int slot = rng.Next(count);
+            ulong first = (ulong)rng.Next(512);
+            wide.ReplaceRow(slot, new Row(first, first + 512, 64));
+            wide.SetCounter(rng.Next(count), (ulong)rng.Next(1000));
+            for (ulong dim = 0; dim < 512; dim += 17)
+            {
+                Assert.Equal(wide.Counter(dim), wide.CounterLocalHybrid(dim));
+                Assert.Equal(wide.Counter(dim), wide.CounterLocalHybrid(dim));
+            }
+        }
+        Assert.True(wide.RetainedProbeHits > 0);
+    }
 }
