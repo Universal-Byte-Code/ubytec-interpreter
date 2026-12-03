@@ -42,6 +42,56 @@ public sealed class PortableRuntimeIdentityTests
     }
 
     [Fact]
+    public void PublishedObservationStoragePreservesRecordAndBinaryContracts()
+    {
+        var session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        var id = new PortableRuntimeEventId(context, 1);
+        var active = new PortableActivationId(context, 1);
+        var instance = new PortableLoadedInstanceId(session, 1);
+        var occurrence = new PortableInstructionOccurrence(new string('A', 64), 0, 4);
+        var lifecycle = new PortableLifecycleEvent(id, active, instance, 0, PortableLifecycleKind.Enter);
+        var instruction = new PortableRuntimeEvent(id, active, instance, occurrence);
+        var fault = new PortableRuntimeFault(id, active, instance, occurrence.ExecutableDigest, 4, 11, null);
+        var scope = new PortableObservedScopeEvent(id, new(active, 1), instance, 0, true);
+
+        var empty = new PortablePublishedEvent(1, 1, id, null, null, null, null);
+        var cases = new[]
+        {
+            empty,
+            empty with { Lifecycle = lifecycle },
+            empty with { Instruction = instruction },
+            empty with { Fault = fault },
+            empty with { Scope = scope }
+        };
+        foreach (var value in cases)
+        {
+            var copy = new PortablePublishedEvent(value.CommitSequence, value.LogicalTime, value.Id,
+                value.Lifecycle, value.Instruction, value.Fault, value.Dependency, Scope: value.Scope);
+            Assert.Equal(value, copy);
+            Assert.Equal(value.GetHashCode(), copy.GetHashCode());
+            Assert.Equal(value, PortableEventBinaryCodec.Decode(PortableEventBinaryCodec.Encode(value)));
+            var (_, _, _, l, i, f, _, _, _, _, s) = value;
+            Assert.Equal(value.Lifecycle, l);
+            Assert.Equal(value.Instruction, i);
+            Assert.Equal(value.Fault, f);
+            Assert.Equal(value.Scope, s);
+            Assert.Equal(empty, value with { Lifecycle = null, Instruction = null, Fault = null, Scope = null });
+            Assert.Same(value, value.ProjectPublic().PublicEvent);
+            Assert.Null((value with { Visibility = PortableEventVisibility.Secret }).ProjectPublic().PublicEvent);
+        }
+        Assert.NotEqual(cases[1], cases[2]);
+        Assert.Equal(lifecycle, cases[1].Lifecycle!.Value);
+        Assert.Equal(instruction, cases[2].Instruction!.Value);
+        Assert.Equal(fault, cases[3].Fault!.Value);
+        Assert.Equal(scope, cases[4].Scope!.Value);
+        Assert.Null(empty.Lifecycle);
+        Assert.Null(empty.Instruction);
+        Assert.Null(empty.Fault);
+        Assert.Null(empty.Scope);
+    }
+
+    [Fact]
     public void GuardedIdentityEvidenceMatchesVerifiedSitesAndRejectsInteriorOffsets()
     {
         if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) return;

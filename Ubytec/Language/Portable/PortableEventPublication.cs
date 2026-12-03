@@ -42,6 +42,37 @@ public sealed record PortablePublishedEvent(
     PortableEventDomain Domain = PortableEventDomain.Diagnostic, PortableScalarEventData? Scalar = null,
     PortableObservedScopeEvent? Scope = null)
 {
+    // Most semantic events carry an Effect, not a native observation.
+    // Nullable observation structs otherwise reserve hundreds of bytes in
+    // every event, even when absent. Box only present observations; the
+    // immutable boxes preserve value equality, with-expressions and the
+    // positional public record contract. Do not box the separate causal edge.
+    private readonly object? _lifecycle = Lifecycle;
+    private readonly object? _instruction = Instruction;
+    private readonly object? _fault = Fault;
+    private readonly object? _scope = Scope;
+
+    public PortableLifecycleEvent? Lifecycle
+    {
+        get => (PortableLifecycleEvent?)_lifecycle;
+        init => _lifecycle = value;
+    }
+    public PortableRuntimeEvent? Instruction
+    {
+        get => (PortableRuntimeEvent?)_instruction;
+        init => _instruction = value;
+    }
+    public PortableRuntimeFault? Fault
+    {
+        get => (PortableRuntimeFault?)_fault;
+        init => _fault = value;
+    }
+    public PortableObservedScopeEvent? Scope
+    {
+        get => (PortableObservedScopeEvent?)_scope;
+        init => _scope = value;
+    }
+
     public PortableEventVisibility Visibility { get; init; } = PortableEventVisibility.Public;
 
     // A secret event is still an event in the same order. The unprivileged
