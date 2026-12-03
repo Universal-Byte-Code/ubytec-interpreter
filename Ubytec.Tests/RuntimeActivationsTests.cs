@@ -50,6 +50,59 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void PrimitiveScalarTypingMatchesSemanticRulesAndCanonicalizationPreservesVisibility()
+    {
+        var types = new[]
+        {
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Bool,
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Byte,
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int16,
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64
+        };
+        foreach (var left in types)
+            foreach (var right in types)
+                for (int i = 0; i <= 255; i++)
+                {
+                    byte opcode = (byte)i;
+                    var l = Ubytec.Language.Syntax.TypeSystem.EntityType.Of(left);
+                    var r = Ubytec.Language.Syntax.TypeSystem.EntityType.Of(right);
+                    if (RuntimeCellOperand.IsScalar(opcode) && left == right &&
+                        (RuntimeCellOperand.IsInteger(left) || (left == types[0] && opcode is 0x40 or 0x41)))
+                    {
+                        var expected = opcode is >= 0x40 and <= 0x49 ? types[0] : left;
+                        Assert.Equal(expected, RuntimeOperandTypes.ScalarResult(opcode, l, r));
+                        Assert.Equal(expected, RuntimeOperandTypes.ScalarResult(opcode, left, right));
+                    }
+                    else
+                    {
+                        Assert.Throws<InvalidDataException>(() => RuntimeOperandTypes.ScalarResult(opcode, l, r));
+                        Assert.Throws<InvalidDataException>(() => RuntimeOperandTypes.ScalarResult(opcode, left, right));
+                    }
+                }
+        foreach (var visibility in new[] { Ubytec.Language.Portable.PortableEventVisibility.Public,
+            Ubytec.Language.Portable.PortableEventVisibility.Secret })
+        {
+            var value = RuntimeCellOperand.Typed(types[1], 42, visibility);
+            Assert.Same(value, RuntimeCellOperand.CanonicalizeTyped(value));
+            Assert.True(RuntimeCellOperand.TryConvert(value, types[1], true, out var same));
+            Assert.Same(value, same);
+            var noncanonical = RuntimeCellOperand.Typed(types[1], 256, visibility);
+            var canonical = RuntimeCellOperand.CanonicalizeTyped(noncanonical);
+            Assert.NotSame(noncanonical, canonical);
+            Assert.Equal(0UL, RuntimeCellOperand.Bits(canonical));
+            Assert.Equal(visibility, RuntimeCellOperand.Scalar(canonical).Visibility);
+            Assert.False(RuntimeCellOperand.TryConvert(noncanonical, types[1], true, out var unchanged));
+            Assert.Same(noncanonical, unchanged);
+            Assert.True(RuntimeCellOperand.TryConvert(noncanonical, types[1], false, out var truncated));
+            Assert.Equal(canonical, truncated);
+        }
+        var designation = new EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId,
+            RuntimeCellValue>.Designation(default);
+        Assert.Same(designation, RuntimeCellOperand.CanonicalizeTyped(designation));
+    }
+
+    [Fact]
     public void ScalarKernelPreservesExplicitResultTypingAndFaultAtomicity()
     {
         const Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType signed =

@@ -75,9 +75,15 @@ internal static class RuntimeCellOperand
 
     // Intermediate arithmetic remains in the 64-bit cell domain; declared
     // storage and return boundaries canonicalize. Designations pass unchanged.
-    internal static Operand CanonicalizeTyped(Operand operand) => operand is Operand.Value value
-        ? Typed(value.Content.Type, Canonical(value.Content.Type, value.Content.UnsignedBits), value.Content.Visibility)
-        : operand;
+    internal static Operand CanonicalizeTyped(Operand operand)
+    {
+        if (operand is not Operand.Value value) return operand;
+        ulong original = value.Content.UnsignedBits;
+        ulong canonical = Canonical(value.Content.Type, original);
+        // Keep the exact immutable operand when no conversion is required.
+        // No cache, visibility change, or cross-context interning.
+        return canonical == original ? operand : Typed(value.Content.Type, canonical, value.Content.Visibility);
+    }
 
     internal static ulong Bits(Operand operand) => Scalar(operand).UnsignedBits;
 
@@ -228,7 +234,7 @@ internal static class RuntimeCellOperand
             converted = operand;
             return false;
         }
-        converted = new Operand.Value(value);
+        converted = value == Scalar(operand) ? operand : new Operand.Value(value);
         return true;
     }
 

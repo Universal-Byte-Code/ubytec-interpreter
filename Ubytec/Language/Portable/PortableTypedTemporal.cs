@@ -439,6 +439,8 @@ internal static class PortableTypedTemporal
     private sealed class Frame(int function, IReadOnlyList<Operand> arguments) : RuntimeFrame<int, Operand>(function, arguments, reuseManagedScratch: true)
     {
         internal RuntimeEntityAuthority Authority = null!;
+        private Func<Id, EntityAccess>? access;
+        internal Func<Id, EntityAccess> AccessBinding => access ??= Authority.Access;
         internal PortableNominalRuntimeAuthority.Activation? CapabilityFrame;
         internal int? Reentry;
         internal int LoanRows;
@@ -833,7 +835,7 @@ internal static class PortableTypedTemporal
                                     RuntimeEntityAuthority.Target.ForSelection(s.Parent, s.Selection))));
                                 allocation = bytes;
                             }
-                            else stack.Add(bindings.Read(Target(target), frame.Authority.Access));
+                            else stack.Add(bindings.Read(Target(target), frame.AccessBinding));
                             break;
                         }
                         case PortableTypedOperation.Initialize:
@@ -889,7 +891,7 @@ internal static class PortableTypedTemporal
                                     RuntimeEntityAuthority.Target.ForSelection(s.Parent, s.Selection)));
                                 allocation = bytes;
                             }
-                            else stored = bindings.Write(Target(target), value, frame.Authority.Access);
+                            else stored = bindings.Write(Target(target), value, frame.AccessBinding);
                             if (ins.Operation == PortableTypedOperation.StoreResult) stack.Add(stored);
                             break;
                         }
@@ -900,7 +902,7 @@ internal static class PortableTypedTemporal
                         {
                             var right = RuntimeCellOperand.Scalar(stack[^1]);
                             var left = RuntimeCellOperand.IsUnary(ins.Opcode) ? right : RuntimeCellOperand.Scalar(stack[^2]);
-                            var type = RuntimeOperandTypes.ScalarResult(ins.Opcode, EntityType.Of(left.Type), EntityType.Of(right.Type));
+                            var type = RuntimeOperandTypes.ScalarResult(ins.Opcode, left.Type, right.Type);
                             if (!RuntimeCellOperand.TryApplyScalar(stack, ins.Opcode, type))
                                 throw new InvalidDataException("Typed reference scalar trap.");
                             break;

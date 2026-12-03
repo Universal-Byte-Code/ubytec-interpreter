@@ -52,14 +52,20 @@ internal static class RuntimeOperandTypes
 
     internal static PrimitiveType ScalarResult(byte opcode, EntityType left, EntityType right)
     {
-        if (!RuntimeCellOperand.IsScalar(opcode) ||
-            left is not EntityType.Ordinary l || right is not EntityType.Ordinary r ||
-            l.Type.Modifiers != TypeModifiers.None || r.Type.Modifiers != TypeModifiers.None ||
-            l.Type.Type != r.Type.Type ||
-            (!RuntimeCellOperand.IsInteger(l.Type.Type) &&
-                !(l.Type.Type == PrimitiveType.Bool && opcode is 0x40 or 0x41)))
+        if (left is not EntityType.Ordinary l || right is not EntityType.Ordinary r ||
+            l.Type.Modifiers != TypeModifiers.None || r.Type.Modifiers != TypeModifiers.None)
             throw new InvalidDataException("Scalar opcode requires compatible ordinary operands.");
-        return opcode is >= 0x40 and <= 0x49 ? PrimitiveType.Bool : l.Type.Type;
+        return ScalarResult(opcode, l.Type.Type, r.Type.Type);
+    }
+
+    // Already materialized scalar cells have no designation or shape
+    // modifiers. Share the same primitive rule with the semantic verifier.
+    internal static PrimitiveType ScalarResult(byte opcode, PrimitiveType left, PrimitiveType right)
+    {
+        if (!RuntimeCellOperand.IsScalar(opcode) || left != right ||
+            (!RuntimeCellOperand.IsInteger(left) && !(left == PrimitiveType.Bool && opcode is 0x40 or 0x41)))
+            throw new InvalidDataException("Scalar opcode requires compatible ordinary operands.");
+        return opcode is >= 0x40 and <= 0x49 ? PrimitiveType.Bool : left;
     }
 
     // Bottom-to-top stack types. An invalid operation cannot consume even
