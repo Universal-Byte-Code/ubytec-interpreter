@@ -39,7 +39,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
 
     // A chain of fresh, increasing context identities can carry its
     // entire exact history as a finite arithmetic progression of unit
-    // counters. Prefix length is derived from the admitted commit ordinal.
+    // counters. Prefix length is derived from the admitted context identity.
     internal readonly record struct AffinePrefix(ulong First, ulong Step, ulong Length)
     {
         internal ulong Last => checked(First + Step * (Length - 1));
@@ -106,51 +106,64 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
 
     private Dictionary<ulong, BaseHistory>? histories;
 
-    private readonly record struct AffineRun(ulong FirstCommit, ulong LastCommit, AffinePrefix LastPrefix);
-    private List<AffineRun>? affineRuns;
-    internal int StoredAffineRuns => affineRuns?.Count ?? 0;
+    // Index by actual identity geometry, not adjacency in global commit
+    // order. Every stored progression member was explicitly admitted.
+    // Roots are excluded from the directory; a root may seed many branches.
+    // Bound the number of stride probes, not events or individuals:
+    // unsupported new strides use the exact general representation.
+    private const int AffineStrideBudget = 16;
+    private readonly Dictionary<ulong, Dictionary<ulong, SortedList<ulong, AffinePrefix>>> affineFamilies = [];
+    internal int StoredAffineRuns { get; private set; }
 
     private AffinePrefix? FindAffine(PortableOrderedEvent order)
     {
-        if (order.Id.Sequence != 1 || affineRuns is not { Count: > 0 } runs) return null;
-        int lo = 0, hi = runs.Count;
-        while (lo < hi)
+        if (order.Id.Sequence != 1) return null;
+        ulong dimension = order.Id.Context.Ordinal;
+        foreach (var (step, residues) in affineFamilies)
         {
-            int mid = lo + ((hi - lo) >> 1);
-            if (runs[mid].FirstCommit <= order.CommitSequence) lo = mid + 1;
-            else hi = mid;
+            if (!residues.TryGetValue(dimension % step, out var runs)) continue;
+            var keys = runs.Keys;
+            int lo = 0, hi = keys.Count;
+            while (lo < hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                if (keys[mid] <= dimension) lo = mid + 1;
+                else hi = mid;
+            }
+            if (lo == 0) continue;
+            var run = runs.Values[lo - 1];
+            if (dimension > run.Last) continue;
+            // Each coordinate in this range with matching residue is an
+            // actual committed member; no gap, approximation or alias.
+            return run with { Length = checked((dimension - run.First) / step + 1) };
         }
-        if (lo == 0) return null;
-        var run = runs[lo - 1];
-        if (order.CommitSequence > run.LastCommit) return null;
-        var prefix = run.LastPrefix with { Length = run.LastPrefix.Length - (run.LastCommit - order.CommitSequence) };
-        if (prefix.Last != order.Id.Context.Ordinal)
-            throw new InvalidDataException("Affine causal identity disagrees with ledger.");
-        return prefix;
+        return null;
     }
 
     private AffinePrefix? TryAffine(PortableOrderedEvent order,
         Func<PortableRuntimeEventId, PortableOrderedEvent> resolve)
     {
         if (order.Id.Sequence != 1 || order.Dependencies.Count == 0) return null;
-        Row parent = default;
-        bool found = false;
+        PortableOrderedEvent? latest = null;
         foreach (var edge in order.Dependencies)
         {
             var admitted = resolve(edge);
-            if (admitted.CommitSequence != order.CommitSequence - 1 || admitted.Id.Sequence != 1) continue;
-            parent = Resolve(admitted);
-            found = true;
-            break;
+            if (latest is null || admitted.CommitSequence > latest.CommitSequence)
+                latest = admitted;
         }
-        if (!found) return null;
+        // A predecessor covering all other edges must be at least as
+        // recent in the admitted topological order as any of those edges.
+        if (latest is null || latest.Id.Sequence != 1) return null;
+        var parent = Resolve(latest);
         AffinePrefix prefix;
         if (parent.Affine is { } existing) prefix = existing;
         else if (parent.State.IsEmpty) prefix = new(parent.Id.Context.Ordinal, 1, 1);
         else return null;
         if (prefix.Extend(order.Id.Context.Ordinal) is not { } next) return null;
-        // The immediate parent must cover every other admitted dependency.
-        // This is an exact proof of the complete incoming union.
+        if (!affineFamilies.ContainsKey(next.Step) && affineFamilies.Count >= AffineStrideBudget)
+            return null;
+        // Exact proof of the complete incoming union. Independent branches
+        // and any unexpected counter use the general causal representation.
         foreach (var edge in order.Dependencies)
         {
             var admitted = resolve(edge);
@@ -159,21 +172,26 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         return next;
     }
 
-    private void AppendAffine(ulong commit, AffinePrefix prefix)
+    private void AppendAffine(AffinePrefix prefix)
     {
-        var runs = affineRuns ??= [];
-        if (runs.Count != 0)
+        if (!affineFamilies.TryGetValue(prefix.Step, out var residues))
+            affineFamilies.Add(prefix.Step, residues = []);
+        ulong residue = prefix.First % prefix.Step;
+        if (!residues.TryGetValue(residue, out var runs))
+            residues.Add(residue, runs = new());
+        ulong firstMember = checked(prefix.First + prefix.Step);
+        if (runs.TryGetValue(firstMember, out var existing))
         {
-            var last = runs[^1];
-            if (last.LastCommit + 1 == commit && last.LastPrefix.First == prefix.First &&
-                last.LastPrefix.Step == prefix.Step && last.LastPrefix.Length + 1 == prefix.Length)
-            {
-                runs[^1] = last with { LastCommit = commit, LastPrefix = prefix };
-                return;
-            }
+            if (existing.Length + 1 != prefix.Length)
+                throw new InvalidDataException("Nonmonotonic affine causal extension.");
+            runs[firstMember] = prefix;
+            return;
         }
         if (prefix.Length != 2) throw new InvalidDataException("Missing affine causal prefix.");
-        runs.Add(new(commit, commit, prefix));
+        // Fresh admitted identities prohibit overlapping stored members,
+        // even if distinct progressions share a root or spatial envelope.
+        runs.Add(firstMember, prefix);
+        StoredAffineRuns++;
     }
     // Keep an independent event-indexed sparse oracle in Sparse/Verify.
     // Adaptive itself never allocates a per-event causal row.
@@ -266,7 +284,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         foreach (var edge in order.Dependencies) parents[i++] = edge;
         frontier.Advance(row.Id, parents);
         if (row.Affine is { } prefix)
-            AppendAffine(order.CommitSequence, prefix);
+            AppendAffine(prefix);
         else if (row.BaseChanged)
         {
             var change = new Change(row.Id.Sequence, row.State);

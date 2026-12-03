@@ -209,6 +209,56 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Equal(length + 3, ledger.VerifiedCausalCount);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LiveCausalAffineFamiliesSurviveInterleavedAndIrregularCommitOrder(bool verify)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 10000, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(verify ? PortableLiveCausalMode.Verify : PortableLiveCausalMode.Adaptive);
+        const int length = 128;
+        PortableRuntimeEventId A(int i) => new(new(session, 1000UL + 8UL * (ulong)i), 1);
+        PortableRuntimeEventId B(int i) => new(new(session, 1001UL + 8UL * (ulong)i), 1);
+        PortableRuntimeEventId C(int i) => new(new(session, 10000UL + 3UL * (ulong)i), 1);
+        void Emit(PortableRuntimeEventId id, params PortableRuntimeEventId[] parents) =>
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0, parents));
+        Emit(A(0)); Emit(B(0)); Emit(C(0));
+        for (int i = 1; i < length; ++i)
+        {
+            if (i % 3 == 0)
+            {
+                Emit(C(i), C(i - 1));
+                Emit(B(i), B(i - 1));
+                Emit(A(i), A(i - 1), A(0));
+            }
+            else
+            {
+                Emit(A(i), A(i - 1));
+                Emit(B(i), B(i - 1));
+                Emit(C(i), C(i - 1));
+            }
+        }
+        Assert.Equal(3, ledger.StoredCausalAffineRuns);
+        Assert.Equal(0, ledger.StoredCausalBases);
+        for (int i = 0; i < length; i += 5)
+            for (int j = 0; j < length; j += 7)
+            {
+                Assert.Equal(i == j ? CausalRelation.Equal : i < j ? CausalRelation.Before : CausalRelation.After,
+                    ledger.CompareCausal(A(i), A(j)));
+                Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(A(i), B(j)));
+                Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(B(i), C(j)));
+            }
+        // A real join cannot be mistaken for an interleaved chain.
+        var join = new PortableRuntimeEventId(new(session, 20000), 1);
+        Emit(join, A(length - 1), B(length - 1));
+        Assert.Equal(3, ledger.StoredCausalAffineRuns);
+        Assert.Equal(1, ledger.StoredCausalBases);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(A(90), join));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(B(90), join));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(C(90), join));
+    }
+
     [Fact]
     public void LiveCausalImplicitLocalAdvancesPreserveOldCrossContextKnowledge()
     {

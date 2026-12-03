@@ -29,7 +29,7 @@ public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper o
             for (int n = 0; n < count; ++n)
             {
                 int slot = n % slots;
-                bool fresh = pattern is "churn" or "periodic";
+                bool fresh = pattern is "churn" or "periodic" or "interleaved";
                 ulong dimension = pattern == "periodic" ? checked((ulong)n * 8 + 3) :
                     fresh ? (ulong)n + (ulong)slots : (ulong)slot;
                 ulong sequence = fresh ? 1 : ++sequences[slot];
@@ -97,6 +97,7 @@ public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper o
     [InlineData("fan")]
     [InlineData("churn")]
     [InlineData("periodic")]
+    [InlineData("interleaved")]
     public void LiveLedgerTopology(string pattern)
     {
         bool extended = Environment.GetEnvironmentVariable("UBYTEC_EXEC_PROFILE") == "1";
