@@ -10,7 +10,12 @@ internal sealed class PortableExecutionPhaseProfile : IDisposable
     internal enum Phase
     {
         Session, Round, Frontier, Prepare, Order, Validate, Commit,
-        Publish, Capture, CaptureTrace, ResultProjection
+        Publish, Capture, CaptureTrace, ResultProjection,
+        TurnPlanning, WorkspaceOpen, WorkspaceCommit, OpcodeEvaluation, ApplyState,
+        BindingLookup, EntityAuthority, NominalAuthority, LexicalScope, ActivationEnter,
+        MediumResolution, PipeCommit, PublicationCausality, PublicationProjection,
+        PublicationEncryption, PublicationStorage, VectorTick, VectorJoin, VectorCompare,
+        BoundaryTick, BoundaryJoin, BoundaryCompare
     }
 
     [ThreadStatic] private static PortableExecutionPhaseProfile? current;

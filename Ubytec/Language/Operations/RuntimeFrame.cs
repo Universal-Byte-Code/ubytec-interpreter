@@ -142,6 +142,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> where TOperand : class
 
     internal RuntimeInstructionWorkspace<TOperand> OpenWorkspace()
     {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.WorkspaceOpen);
         RequireExecutable();
         ulong generation = checked(++workspaceGeneration);
         managedScratch?.Clear();
@@ -183,6 +184,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> where TOperand : class
 
     internal void CommitWorkspace(RuntimePreparedFrame<TOperand> prepared)
     {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.WorkspaceCommit);
         RequireExecutable();
         var values = prepared.Take(this, Pc);
         if (stackBacking is null)
@@ -259,6 +261,7 @@ internal sealed class RuntimePreparedTurn<TPlan, TOperand, TBindings, TMetadata>
     internal void ApplyState(RuntimeFrame<TPlan, TOperand> frame,
         Action<TBindings> validate, Action<TBindings> commit)
     {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.ApplyState);
         if (applied) throw new InvalidOperationException("Prepared turn already applied.");
         if (Workspace is null && pc is int expected && frame.Pc != expected)
             throw new InvalidOperationException("Lifecycle turn changed the program counter.");

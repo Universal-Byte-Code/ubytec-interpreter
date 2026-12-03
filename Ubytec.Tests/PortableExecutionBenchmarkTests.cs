@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Ubytec.Language.Portable;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
+using Op = Ubytec.Language.Portable.PortableTypedOperation;
 using Xunit;
 using Xunit.Abstractions;
 
@@ -170,6 +172,47 @@ public sealed class PortableExecutionBenchmarkTests(ITestOutputHelper output)
                     output.WriteLine(FormattableString.Invariant(
                         $"{item.Name},{sample},{item.Work},{elapsed:F0},{(process.TotalProcessorTime - cpu).TotalMilliseconds:F3},{allocationDelta},{process.WorkingSet64},{process.PeakWorkingSet64},{GC.CollectionCount(0)-g0},{GC.CollectionCount(1)-g1},{GC.CollectionCount(2)-g2},{value}"));
             }
+        }
+    }
+
+    [Fact]
+    public void SerialPhaseAllocationProfilePipes()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_EXEC_PROFILE") != "1") return;
+        const int messages = 256;
+        var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0);
+        PortableTypedInstruction Push(ulong value) => new(Op.Push, LiteralType: type, LiteralBits: value);
+        var sends = new List<PortableTypedInstruction>();
+        var receives = new List<PortableTypedInstruction>();
+        for (int i = 1; i <= messages; i++)
+        {
+            sends.Add(Push((ulong)i));
+            sends.Add(new(Op.Send, 1));
+            receives.Add(new(Op.Receive, 0));
+            if (i != messages) receives.Add(new(Op.Stack, Opcode: 0x12));
+        }
+        sends.Add(Push(0));
+        sends.Add(new(Op.Return));
+        receives.Add(new(Op.Return));
+        PortableTypedFunction[] functions = [new([], 0, type, sends.ToArray()), new([], 0, type, receives.ToArray())];
+        var warm = PortableTypedTemporal.Run(functions, [0, 1], fuel: 4096, pipes: [new(0, 1)]);
+        using var baseline = warm.Snapshot;
+        Assert.All(warm.Results, result => Assert.Null(result.Fault));
+        Assert.Equal((long)messages, warm.Results[1].Value!.Value.Bits);
+        Assert.Equal(messages, warm.Events.Count(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend));
+        Assert.Equal(messages, warm.Events.Count(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive));
+        for (int sample = 0; sample < 3; sample++)
+        {
+            using var profile = new PortableExecutionPhaseProfile();
+            var run = PortableTypedTemporal.Run(functions, [0, 1], fuel: 4096, pipes: [new(0, 1)]);
+            using var snapshot = run.Snapshot;
+            profile.Dispose();
+            Assert.All(run.Results, result => Assert.Null(result.Fault));
+            Assert.Equal((long)messages, run.Results[1].Value!.Value.Bits);
+            Assert.True(PortableSnapshotTrace.ReplayEquals(baseline.Trace, snapshot.Trace));
+            foreach (var row in profile.Rows())
+                output.WriteLine(FormattableString.Invariant(
+                    $"phase_profile_pipes_{row.Name},{sample},{row.Calls},{row.Ticks * (1e9 / Stopwatch.Frequency):F0},{row.Bytes},{run.Events.Count}"));
         }
     }
 }

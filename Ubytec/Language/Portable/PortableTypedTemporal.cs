@@ -493,6 +493,7 @@ internal static class PortableTypedTemporal
 
         private PortableSharedLocationId ResolveMedium(PortableMediumDesignation designation)
         {
+            using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.MediumResolution);
             if (designation.Location.Session != coordinator.Session ||
                 !dynamicDesignations.Contains(designation) && !aggregateSlots.Values.Contains(designation) &&
                 (!designation.IsScalar || !sharedSlots.Values.Any(s => s.Location == designation.Location &&
@@ -543,8 +544,10 @@ internal static class PortableTypedTemporal
 
         internal RuntimePreparedTurn<int, Operand, Update, Boundary> Prepare()
         {
-            var decision = execution.PlanTurn<int>(f => f,
-                f => new(dispatch.Sites[f.Plan].Topology.Path(f.Pc), Reenter: f.Reentry));
+            RuntimeTurnDecision decision;
+            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.TurnPlanning))
+                decision = execution.PlanTurn<int>(f => f,
+                    f => new(dispatch.Sites[f.Plan].Topology.Path(f.Pc), Reenter: f.Reentry));
             if (decision.Kind != RuntimeTurnKind.Execute || (fuel == 0 && pendingReceive is null))
                 return Proposal(decision, result: decision.Kind == RuntimeTurnKind.Return ? frames.Peek().Returned : null);
             var frame = frames.Peek();
@@ -554,6 +557,7 @@ internal static class PortableTypedTemporal
                 var workspace = frame.OpenWorkspace();
                 var stack = workspace.Stack;
                 var bindings = Storage.PrepareUpdate();
+                using var opcodeProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.OpcodeEvaluation);
                 var ins = function.Code[frame.Pc];
                 int next = frame.Pc + 1;
                 int allocation = 0;
@@ -1271,6 +1275,7 @@ internal static class PortableTypedTemporal
             PortableActivationId? caller = null, int? callerPc = null,
             PortableNominalRuntimeAuthority.Activation? callerCapability = null)
         {
+            using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.ActivationEnter);
             int requiredLoans = CountLoanRows(call.Arguments);
             RequireLocalCapacity(call.Arguments.Count, requiredLoans);
             var authorityFrame = runtimeAuthority?.Enter(call.Target, callerCapability, callerPc ?? -1);
@@ -1291,6 +1296,7 @@ internal static class PortableTypedTemporal
 
         private void Scope(PortableTurnKey key, Frame frame, RuntimeScopeStep step)
         {
+            using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.LexicalScope);
             var function = dispatch.Sites[frame.Plan].Function;
             frame.ScopeStack.Commit(step,
                 _ => coordinator.EnterScope(key, frame.Live),

@@ -200,10 +200,13 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 instance.Session != session || instance.Ordinal == 0)
                 throw new InvalidDataException("Event identity domains disagree.");
         }
+        ulong logical;
+        using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationCausality))
+        {
         _last.TryGetValue(id.Context, out var last);
         if (id.Sequence != checked((last?.Id.Sequence ?? 0) + 1))
             throw new InvalidDataException("Event sequence is duplicated or has a gap.");
-        ulong logical = last?.LogicalTime ?? 0;
+        logical = last?.LogicalTime ?? 0;
         if (last is null && _creation.TryGetValue(id.Context, out var creation))
         {
             if (effect is not null)
@@ -232,23 +235,34 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                     throw new InvalidDataException("Effect dependency has not committed.");
                 logical = Math.Max(logical, cause.LogicalTime);
             }
-        var entry = new PortablePublishedEvent((ulong)_events.Count + 1, checked(logical + 1),
+        }
+        PortablePublishedEvent entry;
+        PortableOrderedEvent order;
+        using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationProjection))
+        {
+        entry = new PortablePublishedEvent((ulong)_events.Count + 1, checked(logical + 1),
             id, lifecycle, instruction, fault, dependency, effect, domain, scalar, scope) { Visibility = visibility };
         // A committed effect's dependency list is now immutable. For the
         // common zero/single-edge case without a separate predecessor, its
         // public projection needs no LINQ traversal or second copy. Longer
         // lists still use the canonical stable distinct projection.
-        var order = dependency is null && (effect?.Dependencies.Count ?? 0) <= 1
+        order = dependency is null && (effect?.Dependencies.Count ?? 0) <= 1
             ? new PortableOrderedEvent(entry.CommitSequence, entry.LogicalTime, entry.Id, visibility,
                 effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>(),
                 visibility == PortableEventVisibility.Public ? entry : null)
             : entry.ProjectPublic();
-        var secret = visibility == PortableEventVisibility.Secret ? Encrypt(entry, order) : null;
+        }
+        PortableEncryptedEventPayload? secret;
+        using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationEncryption))
+            secret = visibility == PortableEventVisibility.Secret ? Encrypt(entry, order) : null;
         // Encryption and validation complete before the structural event
         // becomes visible. The serial coordinator owns publication order.
-        _committed.Add(id, order);
-        _last[id.Context] = order;
-        _events.Add(new Stored(order, secret));
+        using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationStorage))
+        {
+            _committed.Add(id, order);
+            _last[id.Context] = order;
+            _events.Add(new Stored(order, secret));
+        }
         return entry;
     }
 }

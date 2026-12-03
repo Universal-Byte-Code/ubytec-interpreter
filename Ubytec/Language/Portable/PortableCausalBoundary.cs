@@ -112,7 +112,11 @@ internal sealed partial class PortableCausalBoundary
             : Combine(Tick(left, dimension), other))!;
     }
 
-    internal PortableCausalBoundary Tick(ulong dimension) => new(Session, Tick(root, dimension));
+    internal PortableCausalBoundary Tick(ulong dimension)
+    {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.BoundaryTick);
+        return new(Session, Tick(root, dimension));
+    }
 
     private static Node? Join(Node? a, Node? b)
     {
@@ -148,6 +152,7 @@ internal sealed partial class PortableCausalBoundary
 
     internal PortableCausalBoundary Join(PortableCausalBoundary other)
     {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.BoundaryJoin);
         RequireSession(other);
         var merged = Join(root, other.root);
         return ReferenceEquals(merged, root) ? this : ReferenceEquals(merged, other.root) ? other : new(Session, merged);
@@ -186,6 +191,7 @@ internal sealed partial class PortableCausalBoundary
 
     internal CausalRelation Compare(PortableCausalBoundary other)
     {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.BoundaryCompare);
         RequireSession(other);
         bool less = false, greater = false;
         Compare(root, other.root, ref less, ref greater);

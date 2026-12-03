@@ -403,6 +403,7 @@ public sealed partial class PortableTemporalCoordinator
         PortableActivationId activation, int pc, PortableRuntimeContextId peer, bool send, ulong payload,
         bool blocking = false, PrimitiveType payloadType = PrimitiveType.UInt64)
     {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PipeCommit);
         RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context || peer.Session != Session)
             throw new InvalidDataException("Foreign typed pipe endpoint.");

@@ -1,4 +1,5 @@
 using Ubytec.Language.Exceptions;
+using Ubytec.Language.Portable;
 using Ubytec.Language.Syntax.TypeSystem;
 
 namespace Ubytec.Language.Operations;
@@ -203,6 +204,7 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
 
     private RuntimeBindingCell<EntityType, EntityOperand<TIdentity, TValue>> Get(TIdentity id, PreparedUpdate? update = null)
     {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.BindingLookup);
         RequireLive(id);
         bool found = update is not null ? update.TryGet(id, out var cell) : cells.TryGet(id, out cell);
         return found ? cell : throw Invalid("Entity storage is not declared.");

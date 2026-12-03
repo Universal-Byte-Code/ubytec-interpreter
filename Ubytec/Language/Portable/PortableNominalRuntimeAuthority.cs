@@ -176,6 +176,7 @@ internal sealed class PortableNominalRuntimeAuthority
 
     internal void Require(Activation activation, int pc)
     {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.NominalAuthority);
         lock (gate)
         {
             if (!liveActivations.Contains(activation) || revoked.Contains((activation.Function, pc)))

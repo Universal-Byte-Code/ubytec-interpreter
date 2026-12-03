@@ -71,6 +71,7 @@ internal sealed class RuntimeEntityAuthority
 
     internal EntityAccess Access(Target target)
     {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.EntityAuthority);
         if (!target.Valid || !Active || !Live(target.Parent)) return EntityAccess.None;
         var access = rights.GetValueOrDefault(target);
         if (!target.IsComponent) return access;

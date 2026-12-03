@@ -80,6 +80,7 @@ internal sealed partial class PortableVectorClock
     // Allocate the final extent exactly once; retain every prior vector.
     internal PortableVectorClock Tick(ulong dimension)
     {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.VectorTick);
         int index = Find(dimension);
         if (index >= 0)
         {
@@ -98,6 +99,7 @@ internal sealed partial class PortableVectorClock
 
     internal PortableVectorClock Join(PortableVectorClock other)
     {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.VectorJoin);
         RequireSession(other);
         if (ReferenceEquals(this, other) || other.lanes.Length == 0) return this;
         if (lanes.Length == 0) return other;
@@ -147,6 +149,7 @@ internal sealed partial class PortableVectorClock
 
     internal CausalRelation Compare(PortableVectorClock other)
     {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.VectorCompare);
         RequireSession(other);
         if (ReferenceEquals(this, other)) return CausalRelation.Equal;
         bool less = false, greater = false;
