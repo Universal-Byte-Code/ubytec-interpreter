@@ -1060,4 +1060,58 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Equal(5UL, state.CounterLocalHybrid(64));
         Assert.Equal(state.Counter(64), state.CounterLocalHybrid(64));
     }
+
+    [Fact]
+    public void StableValuePlaneStaysSynchronizedAcrossAllMutationAndQueryModes()
+    {
+        var memo = new PortableCausalTopologyMemo(32);
+        const int count = 129, split = 63;
+        var rng = new Random(71091);
+        var rows = Enumerable.Range(0, count).Select(i =>
+        {
+            ulong first = (ulong)(i % 63) * 3;
+            return new Row(first, first + 512, 64);
+        }).ToArray();
+        ulong[] values = Enumerable.Range(1, count).Select(i => (ulong)i).ToArray();
+        var state = memo.CompileMutableDagMeet(rows, split, values);
+        for (int pass = 0; pass < 128; ++pass)
+        {
+            int slot = rng.Next(count);
+            ulong value = pass % 7 == 0 ? ulong.MaxValue : (ulong)rng.Next(1000);
+            if (pass % 3 == 0)
+            {
+                ulong first = (ulong)rng.Next(512);
+                rows[slot] = new Row(first, first + 512, 64);
+                state.ReplaceRow(slot, rows[slot], value);
+            }
+            else if (pass % 3 == 1) state.SetCounter(slot, value);
+            else
+            {
+                ulong first = (ulong)rng.Next(512);
+                rows[slot] = new Row(first, first + 512, 64);
+                state.ReplaceRow(slot, rows[slot]);
+                value = values[slot];
+            }
+            values[slot] = value;
+            for (ulong d = 0; d < 768; d += 11)
+            {
+                ulong l = 0, r = 0;
+                for (int i = 0; i < count; ++i)
+                {
+                    Row row = rows[i];
+                    if (d < row.First || d > row.Last || (d - row.First) % row.Step != 0) continue;
+                    if (i < split) l = Math.Max(l, values[i]);
+                    else r = Math.Max(r, values[i]);
+                }
+                ulong expected = Math.Min(l, r);
+                Assert.Equal(expected, pass < 4 ? state.CounterLocalHybrid(d) : state.CounterStableHybrid(d));
+                Assert.Equal(expected, state.CounterStableHybrid(d));
+                Assert.Equal(expected, state.CounterHybrid(d));
+                Assert.Equal(expected, state.Counter(d));
+            }
+        }
+        Assert.Throws<ArgumentException>(() => state.ReplaceRow(0, new Row(0, 3, 2), 77));
+        Assert.Equal(values[0], state.ValueAt(0));
+        Assert.Equal(state.Counter(64), state.CounterStableHybrid(64));
+    }
 }

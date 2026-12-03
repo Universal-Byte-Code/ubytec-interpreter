@@ -1276,6 +1276,7 @@ internal sealed class PortableCausalTopologyMemo
         private DagMeet geometry;
         private readonly int[] canonicalToInput, inputToCanonical;
         private readonly ulong[] counters;
+        private ulong[]? stableCounters;
         private sealed class Probe(ulong epoch, ulong dimension, int leftCount, int[]? slots, bool stableSlots = false)
         {
             internal ulong Epoch = epoch;
@@ -1450,6 +1451,20 @@ internal sealed class PortableCausalTopologyMemo
         // Stable input identities let a probe survive edits outside its
         // actual membership. The bounded history is a cache policy, not a
         // bound on geometry changes; expired entries are compiled afresh.
+        // Optional dense value plane indexed by stable input identity.
+        // Allocated only for this experimental policy, never for the DAG.
+        internal ulong CounterStableHybrid(ulong dimension)
+        {
+            if (!geometry.MayMeet(dimension)) return 0;
+            if (stableCounters is null)
+            {
+                var plane = new ulong[Count];
+                for (int i = 0; i < Count; ++i) plane[i] = counters[inputToCanonical[i]];
+                stableCounters = plane;
+            }
+            return CounterLocalHybrid(dimension);
+        }
+
         internal ulong CounterLocalHybrid(ulong dimension)
         {
             if (!geometry.MayMeet(dimension)) return 0;
@@ -1565,7 +1580,7 @@ internal sealed class PortableCausalTopologyMemo
         {
             if (entry.Slots is not { } slots) return ColdCounter(dimension, useDispatch);
             if (slots.Length == 0) return 0;
-            if (entry.StableSlots)
+            if (entry.StableSlots && stableCounters is null)
             {
                 ulong left = 0, right = 0;
                 for (int i = 0; i < entry.LeftCount; ++i)
@@ -1578,12 +1593,13 @@ internal sealed class PortableCausalTopologyMemo
                 }
                 return right;
             }
+            var plane = entry.StableSlots ? stableCounters! : counters;
             ulong maximum = 0, other = 0;
-            for (int i = 0; i < entry.LeftCount; ++i) maximum = Math.Max(maximum, counters[slots[i]]);
+            for (int i = 0; i < entry.LeftCount; ++i) maximum = Math.Max(maximum, plane[slots[i]]);
             if (maximum == 0) return 0;
             for (int i = entry.LeftCount; i < slots.Length; ++i)
             {
-                other = Math.Max(other, counters[slots[i]]);
+                other = Math.Max(other, plane[slots[i]]);
                 if (other >= maximum) return maximum;
             }
             return other;
@@ -1594,24 +1610,15 @@ internal sealed class PortableCausalTopologyMemo
         internal void SetCounter(int slot, ulong value)
         {
             counters[inputToCanonical[slot]] = value;
+            if (stableCounters is not null) stableCounters[slot] = value;
             LastGeometryNodes = 0;
             LastReboundSlots = 1;
         }
 
 
-        private Row ReadOriginalRow(int slot)
+        private static Row ReadOriginalRow(DagBinding binding, int canonicalSlot)
         {
-            bool left = slot < geometry.split;
-            var binding = left ? AbsoluteBinding(geometry.LeftRoot!, geometry.leftPlacement) :
-                AbsoluteBinding(geometry.RightRoot!, geometry.rightPlacement);
-            int offset = left ? 0 : geometry.split;
-            while (binding.Node.Leaf is null)
-            {
-                int middle = offset + binding.Node.Left.Node.Count;
-                if (slot < middle) binding = ChildBinding(binding, binding.Node.Left);
-                else { offset = middle; binding = ChildBinding(binding, binding.Node.Right); }
-            }
-            var row = binding.Node.Leaf!.GeometryAt(inputToCanonical[slot] - offset);
+            var row = binding.Node.Leaf!.GeometryAt(canonicalSlot);
             return new Row(
                 checked(binding.Placement.Anchor + row.First * binding.Placement.Scale),
                 checked(binding.Placement.Anchor + row.Last * binding.Placement.Scale),
@@ -1621,15 +1628,22 @@ internal sealed class PortableCausalTopologyMemo
         internal void ReplaceRow(int slot, Row replacement, ulong? value = null, bool useCache = true, bool retainDispatch = true)
         {
             if ((uint)slot >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(slot));
-            Row oldRow = edits is null ? default : ReadOriginalRow(slot);
-            int offset = slot < geometry.split ? 0 : geometry.split;
-            var node = slot < geometry.split ? geometry.LeftRoot! : geometry.RightRoot!;
+            bool left = slot < geometry.split;
+            int offset = left ? 0 : geometry.split;
+            var node = left ? geometry.LeftRoot! : geometry.RightRoot!;
+            // Reuse the leaf search for edit history instead of walking
+            // the same path a second time. Without history, skip affine work.
+            bool track = edits is not null;
+            DagBinding binding = track ? AbsoluteBinding(node, left ? geometry.leftPlacement : geometry.rightPlacement) : default;
             while (node.Leaf is null)
             {
                 int middle = offset + node.Left.Node.Count;
-                if (slot < middle) node = node.Left.Node;
-                else { offset = middle; node = node.Right.Node; }
+                var edge = slot < middle ? node.Left : node.Right;
+                if (slot >= middle) offset = middle;
+                if (track) binding = ChildBinding(binding, edge);
+                node = edge.Node;
             }
+            Row oldRow = track ? ReadOriginalRow(binding, inputToCanonical[slot] - offset) : default;
             int length = node.Count;
             Span<ulong> original = stackalloc ulong[length];
             for (int i = 0; i < length; ++i)
@@ -1644,6 +1658,7 @@ internal sealed class PortableCausalTopologyMemo
                 inputToCanonical[source] = i;
                 counters[i] = original[source - offset];
             }
+            if (value is { } changed && stableCounters is not null) stableCounters[slot] = changed;
             geometry = next;
             if (recent is not null && profileEdits < 64) ++profileEdits;
             if (!retainDispatch || dispatch is null || !dispatch.Repair(next, offset))
