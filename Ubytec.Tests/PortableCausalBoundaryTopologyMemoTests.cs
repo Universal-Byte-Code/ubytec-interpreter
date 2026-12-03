@@ -244,4 +244,34 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.False(live.IsProvenEmpty);
         Assert.Equal(5UL, live.Counter(q, [5, 7], 514));
     }
+
+    [Fact]
+    public void PreparedProofAndSpecializationAreSharedButProfilesRemainLocal()
+    {
+        var memo = new PortableCausalTopologyMemo();
+        Row[] rows = [new(0, 400, 4), new(1, 401, 4), new(0, 400, 8), new(3, 403, 4)];
+        var plan = memo.Compile(rows, out var p, out _);
+        var prep = plan.PrepareMeet(2);
+        Assert.Same(prep, plan.PrepareMeet(2));
+        var first = plan.CreateAdaptiveMeet(2, 1);
+        var second = plan.CreateAdaptiveMeet(2, 8);
+        Assert.Equal(5UL, first.Counter(p, [5, 2, 7, 9], 16));
+        Assert.True(first.IsSpecialized);
+        Assert.False(second.PromotionAttempted);
+        var compiled = prep.GetSparse();
+        Assert.Equal(1, compiled.IntersectionCount);
+        Parallel.For(0, 128, _ => Assert.Same(compiled, prep.GetSparse()));
+        for (int i = 0; i < 8; ++i)
+            Assert.Equal(3UL, second.Counter(p, [9, 2, 3, 7], 16));
+        Assert.True(second.IsSpecialized);
+        Assert.NotSame(prep, plan.PrepareMeet(1));
+        Assert.Equal(5UL, first.Counter(p, [5, 2, 7, 9], 16));
+
+        var dense = memo.Compile(Enumerable.Repeat(new Row(0, 100, 1), 8).ToArray(), out p, out _);
+        var rejected = dense.PrepareMeet(4);
+        var result = rejected.GetSparse();
+        Assert.Equal(-1, result.IntersectionCount);
+        Assert.Same(result, rejected.GetSparse());
+        Assert.NotSame(rejected, dense.PrepareMeet(4, reuse: false));
+    }
 }

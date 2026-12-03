@@ -630,4 +630,58 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 $"adaptive-meet,pattern={pattern},rows={rows},mode={names[mode]},probes={probes},promoted={promoted},proven_empty={provenEmpty},ns={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
+
+    [Theory]
+    [InlineData("disjoint")]
+    [InlineData("sparse")]
+    [InlineData("dense")]
+    public void SharedMeetPreparationTradeoff(string pattern)
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
+        const int rows = 32, split = 16, instances = 512, probes = 8, samples = 7;
+        var input = new PortableCausalTopologyMemo.Row[rows];
+        var values = new ulong[rows];
+        for (int i = 0; i < rows; ++i)
+        {
+            ulong first = pattern == "dense" ? 0UL : pattern == "sparse" && i == split ? 0UL : (ulong)i;
+            ulong stride = pattern == "dense" ? 1UL : 32UL;
+            input[i] = new(first, first + stride * 256, stride);
+            values[i] = (ulong)(i + 1);
+        }
+        var memo = new PortableCausalTopologyMemo();
+        var oracle = memo.Compile(input, out var placement, out _).CompileMeet(split, out _);
+        var dimensions = Enumerable.Range(0, instances * probes).Select(i => (ulong)i).ToArray();
+        var expected = dimensions.Select(d => oracle.CounterGeneric(placement, values, d)).ToArray();
+        var observed = new ulong[dimensions.Length];
+        var times = new double[2, samples];
+        var allocations = new long[2, samples];
+        for (int i = 0; i < samples; ++i)
+            for (int offset = 0; offset < 2; ++offset)
+            {
+                int mode = (i + offset) % 2;
+                var fresh = new PortableCausalTopologyMemo();
+                var plan = fresh.Compile(input, out var p, out _);
+                long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                for (int j = 0; j < instances; ++j)
+                {
+                    var handle = plan.CreateAdaptiveMeet(split, 4, reusePreparation: mode == 0);
+                    for (int k = 0; k < probes; ++k)
+                    {
+                        int index = j * probes + k;
+                        observed[index] = handle.Counter(p, values, dimensions[index]);
+                    }
+                }
+                times[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / instances;
+                allocations[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.Equal(expected, observed);
+            }
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            int m = mode;
+            double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
+            long bytes = Enumerable.Range(0, samples).Select(i => allocations[m, i]).Order().ElementAt(3);
+            output.WriteLine(FormattableString.Invariant(
+                $"shared-meet,pattern={pattern},rows={rows},mode={(mode == 0 ? "shared" : "private")},instances={instances},probes_per_instance={probes},ns_per_instance={ns:F1},alloc={bytes},samples={samples}"));
+        }
+    }
 }

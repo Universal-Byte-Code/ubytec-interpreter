@@ -26,6 +26,7 @@ internal sealed class PortableCausalTopologyMemo
         private readonly Row[] rows;
         private readonly ulong[]? candidates;
         private MeetPlan? meet;
+        private MeetPreparation? preparation;
         internal ulong Hash { get; }
         internal int Count => rows.Length;
 
@@ -86,38 +87,85 @@ internal sealed class PortableCausalTopologyMemo
         }
 
 
+
+        // One cached split per topology, independently of eager plans.
+        // Rejected specializations are memoized too, so no instance has
+        // to repeat a previously unsuccessful geometric compilation.
+        internal MeetPreparation PrepareMeet(int split, bool reuse = true)
+        {
+            if ((uint)split > (uint)rows.Length) throw new ArgumentOutOfRangeException(nameof(split));
+            if (!reuse || rows.Length > 64) return new MeetPreparation(rows, split, candidates);
+            while (true)
+            {
+                var old = System.Threading.Volatile.Read(ref preparation);
+                if (old is not null && old.Generic.Split == split) return old;
+                var created = new MeetPreparation(rows, split, candidates);
+                if (ReferenceEquals(System.Threading.Interlocked.CompareExchange(ref preparation, created, old), old))
+                    return created;
+            }
+        }
+
+        internal sealed class MeetPreparation
+        {
+            private readonly object gate = new();
+            private MeetPlan? sparse;
+            internal MeetPlan Generic { get; }
+
+            internal MeetPreparation(Row[] rows, int split, ulong[]? candidates)
+            {
+                Generic = new MeetPlan(rows, split, compile: false, candidates: candidates);
+            }
+
+            // Only a completed immutable result (including rejection) is
+            // published. Cold contention serializes compilation, not queries.
+            internal MeetPlan GetSparse()
+            {
+                if (Generic.IsProvenEmpty) return Generic;
+                var existing = System.Threading.Volatile.Read(ref sparse);
+                if (existing is not null) return existing;
+                lock (gate)
+                {
+                    if (sparse is not null) return sparse;
+                    var compiled = Generic.Specialize();
+                    System.Threading.Volatile.Write(ref sparse, compiled);
+                    return compiled;
+                }
+            }
+        }
+
         // Profiling is owned by an execution-local handle, not the shared
         // topology. Admission depends only on geometry and call count.
-        internal AdaptiveMeet CreateAdaptiveMeet(int split, int promotionUses = 128)
+        internal AdaptiveMeet CreateAdaptiveMeet(int split, int promotionUses = 128, bool reusePreparation = true)
         {
             if ((uint)split > (uint)rows.Length) throw new ArgumentOutOfRangeException(nameof(split));
             if (promotionUses < 1) throw new ArgumentOutOfRangeException(nameof(promotionUses));
-            return new AdaptiveMeet(rows, split, promotionUses, candidates);
+            return new AdaptiveMeet(PrepareMeet(split, reusePreparation), rows.Length, promotionUses);
         }
 
         internal sealed class AdaptiveMeet
         {
-            private readonly Row[] source;
+            private readonly int count;
+            private readonly MeetPreparation preparation;
             private readonly MeetPlan generic;
             private readonly int threshold;
-            private readonly ulong[]? candidates;
             private int uses, attempted;
             private MeetPlan? specialized;
             internal bool IsProvenEmpty => generic.IsProvenEmpty;
             internal bool IsSpecialized => System.Threading.Volatile.Read(ref specialized) is not null;
             internal bool PromotionAttempted => System.Threading.Volatile.Read(ref attempted) != 0;
 
-            internal AdaptiveMeet(Row[] source, int split, int threshold, ulong[]? candidates)
+            internal AdaptiveMeet(MeetPreparation preparation, int count, int threshold)
             {
-                this.source = source; this.threshold = threshold; this.candidates = candidates;
-                generic = new MeetPlan(source, split, compile: false, candidates: candidates);
+                this.preparation = preparation; this.count = count; this.threshold = threshold;
+                generic = preparation.Generic;
+                int split = generic.Split;
                 // No reason to promote an oversized cross product.
-                if (!generic.IsProvenEmpty && (long)split * (source.Length - split) > 1024) attempted = 1;
+                if (!generic.IsProvenEmpty && (long)split * (count - split) > 1024) attempted = 1;
             }
 
             internal ulong Counter(Placement placement, ReadOnlySpan<ulong> values, ulong dimension)
             {
-                if (values.Length != source.Length) throw new ArgumentException("Counter slots do not match topology.");
+                if (values.Length != count) throw new ArgumentException("Counter slots do not match topology.");
                 if (generic.IsProvenEmpty) return 0;
                 var plan = System.Threading.Volatile.Read(ref specialized);
                 if (plan is not null) return plan.Counter(placement, values, dimension);
@@ -128,8 +176,7 @@ internal sealed class PortableCausalTopologyMemo
                     // Conservative static admission: at most half as many
                     // intersection rows as input rows. Dense cases stop
                     // compiling early rather than allocating a quadratic plan.
-                    var candidate = new MeetPlan(source, generic.Split,
-                        maxIntersections: source.Length / 2, candidates: candidates);
+                    var candidate = preparation.GetSparse();
                     if (candidate.IntersectionCount >= 0)
                     {
                         System.Threading.Volatile.Write(ref specialized, candidate);
@@ -175,16 +222,32 @@ internal sealed class PortableCausalTopologyMemo
                 // conditions for any positive meet. No counter is inspected.
                 IsProvenEmpty = empty;
                 if (empty) { intersections = []; return; }
-                if (!compile || (long)split * (source.Length - split) > 1024) return;
+                if (compile) intersections = CompilePairs(maxIntersections);
+            }
+
+            // Reuse every geometry-only proof instead of recomputing hulls.
+            private MeetPlan(MeetPlan prepared, int maxIntersections)
+            {
+                source = prepared.source; Split = prepared.Split; candidates = prepared.candidates;
+                leftMask = prepared.leftMask; lower = prepared.lower; upper = prepared.upper;
+                IsProvenEmpty = prepared.IsProvenEmpty;
+                intersections = IsProvenEmpty ? [] : CompilePairs(maxIntersections);
+            }
+
+            internal MeetPlan Specialize() => new(this, source.Length / 2);
+
+            private Pair[]? CompilePairs(int maxIntersections)
+            {
+                if ((long)Split * (source.Length - Split) > 1024) return null;
                 var pairs = new List<Pair>();
-                for (int i = 0; i < split; ++i)
-                    for (int j = split; j < source.Length; ++j)
+                for (int i = 0; i < Split; ++i)
+                    for (int j = Split; j < source.Length; ++j)
                         if (Intersect(source[i], source[j]) is { } overlap)
                         {
-                            if (pairs.Count == maxIntersections) return;
+                            if (pairs.Count == maxIntersections) return null;
                             pairs.Add(new(overlap, i, j));
                         }
-                intersections = pairs.ToArray();
+                return pairs.ToArray();
             }
 
             private static (ulong Min, ulong Max, ulong Modulus) Hull(ReadOnlySpan<Row> rows)
