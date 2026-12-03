@@ -171,13 +171,14 @@ internal interface IRuntimeWorkspaceGeneration
 /// Adapters resolve reads and writes against their own admitted workspace.
 /// Source execution uses this inside its authorized commit; wire preparation
 /// uses only its forked binding bank. A sealed workspace cannot be reused.</summary>
-internal sealed class RuntimeInstructionWorkspace<T> where T : class
+internal sealed class RuntimeInstructionWorkspace<T> : IList<T> where T : class
 {
     private IList<T>? working;
     private readonly object owner;
     private readonly int startPc;
     private readonly Func<bool>? current;
     private readonly ulong generation;
+    private readonly bool leaseStack;
 
     internal RuntimeInstructionWorkspace(IReadOnlyList<T> stack, object owner, int startPc)
     {
@@ -194,18 +195,56 @@ internal sealed class RuntimeInstructionWorkspace<T> where T : class
         this.current = current;
     }
 
-    internal RuntimeInstructionWorkspace(IList<T> scratch, IRuntimeWorkspaceGeneration owner, int startPc, ulong generation)
+    internal RuntimeInstructionWorkspace(IList<T> scratch, IRuntimeWorkspaceGeneration owner, int startPc, ulong generation,
+        bool leaseStack = false)
     {
         if (generation == 0) throw new ArgumentOutOfRangeException(nameof(generation));
         working = scratch;
         this.owner = owner;
         this.startPc = startPc;
         this.generation = generation;
+        this.leaseStack = leaseStack;
     }
 
-    internal IList<T> Stack => (generation == 0 || ((IRuntimeWorkspaceGeneration)owner).IsCurrent(generation)) &&
+    private IList<T> CheckedValues => (generation == 0 || ((IRuntimeWorkspaceGeneration)owner).IsCurrent(generation)) &&
         current?.Invoke() != false && working is { } values ? values
         : throw new InvalidOperationException("Workspace already sealed or superseded.");
+
+    internal IList<T> Stack
+    {
+        get
+        {
+            var values = CheckedValues;
+            return leaseStack ? this : values;
+        }
+    }
+
+    // For reusable storage, return the workspace itself as the list lease.
+    // Even an IList captured before Seal cannot write into a later turn.
+    T IList<T>.this[int index] { get => CheckedValues[index]; set => CheckedValues[index] = value; }
+    int ICollection<T>.Count => CheckedValues.Count;
+    bool ICollection<T>.IsReadOnly => CheckedValues.IsReadOnly;
+    void ICollection<T>.Add(T item) => CheckedValues.Add(item);
+    void ICollection<T>.Clear() => CheckedValues.Clear();
+    bool ICollection<T>.Contains(T item) => CheckedValues.Contains(item);
+    void ICollection<T>.CopyTo(T[] array, int index) => CheckedValues.CopyTo(array, index);
+    bool ICollection<T>.Remove(T item) => CheckedValues.Remove(item);
+    int IList<T>.IndexOf(T item) => CheckedValues.IndexOf(item);
+    void IList<T>.Insert(int index, T item) => CheckedValues.Insert(index, item);
+    void IList<T>.RemoveAt(int index) => CheckedValues.RemoveAt(index);
+    IEnumerator<T> IEnumerable<T>.GetEnumerator() => Enumerate().GetEnumerator();
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => Enumerate().GetEnumerator();
+
+    private IEnumerable<T> Enumerate()
+    {
+        using var iterator = CheckedValues.GetEnumerator();
+        while (true)
+        {
+            _ = CheckedValues;
+            if (!iterator.MoveNext()) yield break;
+            yield return iterator.Current;
+        }
+    }
 
     internal RuntimeInstructionResult<T> Execute(CoreInstruction operation, int nextPc,
         int limit = int.MaxValue, Func<T>? input = null, Func<T>? read = null,
@@ -225,7 +264,7 @@ internal sealed class RuntimeInstructionWorkspace<T> where T : class
 
     internal RuntimePreparedFrame<T> Seal(int nextPc)
     {
-        var values = Stack;
+        var values = CheckedValues;
         working = null;
         return new(owner, startPc, nextPc, values, current, generation);
     }

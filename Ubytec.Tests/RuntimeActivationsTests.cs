@@ -247,7 +247,7 @@ public sealed class RuntimeActivationsTests
         Assert.Equal(99, Assert.Single(stack));
     }
 
-    private sealed class TestFrame() : RuntimeFrame<string, string>("test", []) { }
+    private sealed class TestFrame(bool reuse = false) : RuntimeFrame<string, string>("test", [], reuseManagedScratch: reuse) { }
 
     [Theory]
     [InlineData(false)]
@@ -311,6 +311,52 @@ public sealed class RuntimeActivationsTests
         Assert.Equal(RuntimeExecutionPhase.Terminated, execution.Phase);
         Assert.Equal(new[] { "apply", "validate:42", "retire", "resume:42", "apply", "abort", "terminate" }, events);
         Assert.Throws<InvalidOperationException>(() => Commit(RuntimeTurnKind.Terminate));
+    }
+
+    [Fact]
+    public void ReusableManagedScratchRevokesCapturedListsAcrossCommitAndDiscard()
+    {
+        var frame = new TestFrame(reuse: true);
+        var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new Ubytec.Language.Portable.PortableActivationId(context, 1);
+        frame.Activation = activation;
+        frame.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1), _ => new(activation, 1), (_, _) => { });
+        frame.CompleteEntry();
+        frame.Stack.Add("live");
+        var first = frame.OpenWorkspace();
+        var old = first.Stack;
+        old.Add("first");
+        using var iterator = old.GetEnumerator();
+        Assert.True(iterator.MoveNext());
+        var prepared = first.Seal(0);
+        Assert.Throws<InvalidOperationException>(() => old.Add("late"));
+        Assert.Throws<InvalidOperationException>(() => iterator.MoveNext());
+        Assert.Equal("live", Assert.Single(frame.Stack));
+        frame.CommitWorkspace(prepared);
+        Assert.Equal(new[] { "live", "first" }, frame.Stack);
+        var second = frame.OpenWorkspace();
+        var current = second.Stack;
+        Assert.Throws<InvalidOperationException>(() => old.Clear());
+        Assert.Throws<InvalidOperationException>(() => { _ = old[0]; });
+        current[0] = "speculative";
+        frame.DiscardWorkspace();
+        Assert.Throws<InvalidOperationException>(() => current.Add("late"));
+        Assert.Equal(new[] { "live", "first" }, frame.Stack);
+
+        var abandoned = frame.OpenWorkspace();
+        var abandonedList = abandoned.Stack;
+        abandonedList.Clear();
+        var stale = abandoned.Seal(0);
+        var latest = frame.OpenWorkspace();
+        Assert.Throws<InvalidOperationException>(() => frame.CommitWorkspace(stale));
+        Assert.Equal(new[] { "live", "first" }, latest.Stack);
+        latest.Stack.RemoveAt(1);
+        frame.CommitWorkspace(latest.Seal(0));
+        Assert.Equal("live", Assert.Single(frame.Stack));
+        var last = frame.OpenWorkspace().Stack;
+        frame.RetireManagedReferences();
+        Assert.Throws<InvalidOperationException>(() => last.Clear());
+        Assert.Empty(frame.Stack);
     }
 
     [Fact]

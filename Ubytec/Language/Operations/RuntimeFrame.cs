@@ -19,10 +19,13 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
 {
     internal readonly TPlan Plan;
     private TOperand[]? ownedArguments;
+    private readonly bool reuseManagedScratch;
 
-    protected RuntimeFrame(TPlan plan, IReadOnlyList<TOperand> arguments, bool borrowArguments = false)
+    protected RuntimeFrame(TPlan plan, IReadOnlyList<TOperand> arguments, bool borrowArguments = false,
+        bool reuseManagedScratch = false)
     {
         Plan = plan;
+        this.reuseManagedScratch = reuseManagedScratch;
         Arguments = borrowArguments ? arguments : Array.AsReadOnly(ownedArguments = arguments.ToArray());
     }
 
@@ -147,6 +150,14 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         RequireExecutable();
         ulong generation = checked(++workspaceGeneration);
         managedScratch?.Clear();
+        if (reuseManagedScratch && stackBacking is null)
+        {
+            // The private list never becomes the committed stack. Every
+            // exposed operation is mediated by this turn's revocable lease.
+            managedScratch ??= new List<TOperand>();
+            managedScratch.AddRange(Stack);
+            return new(managedScratch, this, Pc, generation, leaseStack: true);
+        }
         managedScratch = null;
         if (stackScratch is null)
         {
@@ -165,7 +176,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         workspaceGeneration = checked(workspaceGeneration + 1);
         stackScratch?.Clear();
         managedScratch?.Clear();
-        managedScratch = null;
+        if (!reuseManagedScratch || stackBacking is not null) managedScratch = null;
     }
 
     // Session owner calls this only after the continuation's return value
@@ -190,10 +201,24 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         var values = prepared.Take(this, Pc);
         if (stackBacking is null)
         {
-            Stack.Clear();
-            Stack = (List<TOperand>)values;
-            managedScratch = null; // ownership transferred, not erased
-            workspaceGeneration = checked(workspaceGeneration + 1);
+            if (reuseManagedScratch)
+            {
+                if (!ReferenceEquals(values, managedScratch) || ReferenceEquals(values, Stack))
+                    throw new InvalidOperationException("Prepared scratch does not belong to this frame.");
+                // Revoke the lease before touching either list. Copy into the
+                // stable live list; the old scratch never aliases live state.
+                workspaceGeneration = checked(workspaceGeneration + 1);
+                Stack.Clear();
+                Stack.AddRange((List<TOperand>)values);
+                values.Clear();
+            }
+            else
+            {
+                Stack.Clear();
+                Stack = (List<TOperand>)values;
+                managedScratch = null; // ownership transferred, not erased
+                workspaceGeneration = checked(workspaceGeneration + 1);
+            }
         }
         else if (ReferenceEquals(values, stackScratch))
         {

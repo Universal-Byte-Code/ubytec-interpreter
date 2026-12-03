@@ -436,7 +436,7 @@ internal static class PortableTypedTemporal
             }, resolveQuiescence: coordinator.ResolveTypedQuiescence);
     }
 
-    private sealed class Frame(int function, IReadOnlyList<Operand> arguments) : RuntimeFrame<int, Operand>(function, arguments)
+    private sealed class Frame(int function, IReadOnlyList<Operand> arguments) : RuntimeFrame<int, Operand>(function, arguments, reuseManagedScratch: true)
     {
         internal RuntimeEntityAuthority Authority = null!;
         internal PortableNominalRuntimeAuthority.Activation? CapabilityFrame;
