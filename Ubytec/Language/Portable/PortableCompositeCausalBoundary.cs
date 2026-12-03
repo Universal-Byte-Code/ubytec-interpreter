@@ -157,4 +157,32 @@ internal readonly struct PortableCompositeCausalBoundary
         }
         return mask;
     }
+
+    internal static ulong Gcd(ulong a, ulong b)
+    {
+        while (b != 0) (a, b) = (b, a % b);
+        return a;
+    }
+
+    // Largest modulus shared by all occupied coordinates. Modulus zero
+    // denotes a singleton (or an empty surface, distinguished by Ceiling).
+    // Finite runs with one point contribute no stride constraint.
+    internal (ulong Anchor, ulong Modulus) AffineHull()
+    {
+        ulong anchor = 0, modulus = 0;
+        bool seen = false;
+        for (int i = 0; i < ComponentCount; ++i)
+        {
+            var part = Component(i);
+            foreach (var run in part.Runs)
+            {
+                ulong start = (ulong)(run.Start * part.Stride + part.Residue);
+                if (!seen) { anchor = start; seen = true; }
+                else modulus = Gcd(modulus, start >= anchor ? start - anchor : anchor - start);
+                if (run.End - run.Start > 1) modulus = Gcd(modulus, part.Stride);
+                if (modulus == 1) return (anchor, 1);
+            }
+        }
+        return (anchor, modulus);
+    }
 }

@@ -83,4 +83,39 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
             [new(ulong.MaxValue, (UInt128)ulong.MaxValue + 1, 1)]);
         Assert.Equal(1UL << 63, new PortableCompositeCausalBoundary(end).ResidueMask64());
     }
+
+    [Fact]
+    public void AffineHullUsesFiniteOccupiedPointsRatherThanDeclaredStride()
+    {
+        var session = Guid.NewGuid();
+        var a = PortableSymbolicCausalBoundary.Create(session, 1, 0,
+            [new(1, 2, 1), new(258, 259, 1), new(515, 516, 1)]);
+        var hull = new PortableCompositeCausalBoundary(a).AffineHull();
+        Assert.Equal(1UL, hull.Anchor);
+        Assert.Equal(257UL, hull.Modulus);
+
+        var b = PortableSymbolicCausalBoundary.Create(session, ulong.MaxValue, 0,
+            [new(0, 2, 1)]);
+        Assert.Equal(ulong.MaxValue, new PortableCompositeCausalBoundary(b).AffineHull().Modulus);
+
+        var state = PortableHierarchicalCausalBoundary.Empty(session);
+        var parts = new List<PortableSymbolicCausalBoundary>();
+        for (ulong i = 0; i < 64; ++i)
+        {
+            var part = Part(session, 257 * 128, i * 257, 32, i + 1);
+            parts.Add(part);
+            state = state.Join(part);
+        }
+        for (ulong i = 0; i < 128; ++i)
+        {
+            ulong point = 17 * 257 * 128 + i * 257;
+            foreach (ulong dimension in new[] { point, point + 1, point - 1 })
+            {
+                ulong expected = parts.Max(p => p.Counter(dimension));
+                Assert.Equal(expected, state.Counter(dimension));
+                Assert.Equal(expected, state.CounterWithResidueMaskOnly(dimension));
+                Assert.Equal(expected, state.CounterWithoutResiduePruning(dimension));
+            }
+        }
+    }
 }

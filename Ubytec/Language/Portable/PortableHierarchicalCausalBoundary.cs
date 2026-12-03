@@ -11,13 +11,17 @@ internal sealed class PortableHierarchicalCausalBoundary
         internal readonly Node? Left, Right;
         internal readonly PortableCompositeCausalBoundary Block;
         internal readonly int Height;
-        internal readonly ulong Min, Max, Ceiling, Residues;
+        internal readonly bool UsefulModulus;
+        internal readonly ulong Min, Max, Ceiling, Residues, Modulus;
 
         internal Node(PortableCompositeCausalBoundary block)
         {
             Block = block;
             (Min, Max, Ceiling) = block.Bounds();
             Residues = block.ResidueMask64();
+            // Min is itself occupied, hence interchangeable with the hull anchor.
+            Modulus = block.AffineHull().Modulus;
+            UsefulModulus = Modulus > 1 && 64UL % Modulus != 0;
         }
 
         internal Node(Node left, Node right)
@@ -28,17 +32,24 @@ internal sealed class PortableHierarchicalCausalBoundary
             Max = Math.Max(left.Max, right.Max);
             Ceiling = Math.Max(left.Ceiling, right.Ceiling);
             Residues = left.Residues | right.Residues;
+            ulong delta = left.Min >= right.Min ? left.Min - right.Min : right.Min - left.Min;
+            Modulus = PortableCompositeCausalBoundary.Gcd(
+                PortableCompositeCausalBoundary.Gcd(left.Modulus, right.Modulus), delta);
+            UsefulModulus = Modulus > 1 && 64UL % Modulus != 0;
         }
 
-        internal ulong Counter(ulong dimension, ulong known, ulong residueBit, bool pruneResidues)
+        internal ulong Counter(ulong dimension, ulong known, ulong residueBit, int pruning)
         {
             if (Ceiling <= known || dimension < Min || dimension > Max ||
-                (pruneResidues && (Residues & residueBit) == 0)) return known;
+                (pruning != 0 && (Residues & residueBit) == 0)) return known;
+            // A modulus dividing 64 adds no discrimination beyond the mask.
+            if (pruning == 2 && UsefulModulus &&
+                (dimension - Min) % Modulus != 0) return known;
             if (Left is null) return Math.Max(known, Block.Counter(dimension));
             // Visit the stronger bound first to maximize pruning.
             return Left.Ceiling >= Right!.Ceiling
-                ? Right.Counter(dimension, Left.Counter(dimension, known, residueBit, pruneResidues), residueBit, pruneResidues)
-                : Left.Counter(dimension, Right.Counter(dimension, known, residueBit, pruneResidues), residueBit, pruneResidues);
+                ? Right.Counter(dimension, Left.Counter(dimension, known, residueBit, pruning), residueBit, pruning)
+                : Left.Counter(dimension, Right.Counter(dimension, known, residueBit, pruning), residueBit, pruning);
         }
 
         internal PortableCausalBoundary Materialize(PortableCausalBoundary radix) =>
@@ -61,16 +72,18 @@ internal sealed class PortableHierarchicalCausalBoundary
     internal static PortableHierarchicalCausalBoundary Empty(Guid session) =>
         new(PortableCausalBoundary.Empty(session), PortableCompositeCausalBoundary.Empty(session), null, 0);
 
-    internal ulong Counter(ulong dimension) => CounterCore(dimension, true);
+    internal ulong Counter(ulong dimension) => CounterCore(dimension, 2);
 
-    internal ulong CounterWithoutResiduePruning(ulong dimension) => CounterCore(dimension, false);
+    internal ulong CounterWithoutResiduePruning(ulong dimension) => CounterCore(dimension, 0);
 
-    private ulong CounterCore(ulong dimension, bool pruneResidues)
+    internal ulong CounterWithResidueMaskOnly(ulong dimension) => CounterCore(dimension, 1);
+
+    private ulong CounterCore(ulong dimension, int pruning)
     {
         ulong bit = 1UL << (int)(dimension & 63);
         ulong known = Math.Max(radix.Counter(dimension), active.Counter(dimension));
         for (var root = roots; root is not null; root = root.Next)
-            known = root.Tree.Counter(dimension, known, bit, pruneResidues);
+            known = root.Tree.Counter(dimension, known, bit, pruning);
         return known;
     }
 
