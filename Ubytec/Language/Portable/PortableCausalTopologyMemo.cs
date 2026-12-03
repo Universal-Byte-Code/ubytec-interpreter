@@ -85,6 +85,58 @@ internal sealed class PortableCausalTopologyMemo
             for (int i = 0; i < rows.Length; ++i) result[i] = Math.Max(left[i], right[i]);
         }
 
+
+        // Profiling is owned by an execution-local handle, not the shared
+        // topology. Admission depends only on geometry and call count.
+        internal AdaptiveMeet CreateAdaptiveMeet(int split, int promotionUses = 128)
+        {
+            if ((uint)split > (uint)rows.Length) throw new ArgumentOutOfRangeException(nameof(split));
+            if (promotionUses < 1) throw new ArgumentOutOfRangeException(nameof(promotionUses));
+            return new AdaptiveMeet(rows, split, promotionUses);
+        }
+
+        internal sealed class AdaptiveMeet
+        {
+            private readonly Row[] source;
+            private readonly MeetPlan generic;
+            private readonly int threshold;
+            private int uses, attempted;
+            private MeetPlan? specialized;
+            internal bool IsSpecialized => System.Threading.Volatile.Read(ref specialized) is not null;
+            internal bool PromotionAttempted => System.Threading.Volatile.Read(ref attempted) != 0;
+
+            internal AdaptiveMeet(Row[] source, int split, int threshold)
+            {
+                this.source = source; this.threshold = threshold;
+                generic = new MeetPlan(source, split, compile: false);
+                // No reason to promote an oversized cross product.
+                if ((long)split * (source.Length - split) > 1024) attempted = 1;
+            }
+
+            internal ulong Counter(Placement placement, ReadOnlySpan<ulong> values, ulong dimension)
+            {
+                if (values.Length != source.Length) throw new ArgumentException("Counter slots do not match topology.");
+                var plan = System.Threading.Volatile.Read(ref specialized);
+                if (plan is not null) return plan.Counter(placement, values, dimension);
+                if (System.Threading.Volatile.Read(ref attempted) == 0 &&
+                    System.Threading.Interlocked.Increment(ref uses) >= threshold &&
+                    System.Threading.Interlocked.CompareExchange(ref attempted, 1, 0) == 0)
+                {
+                    // Conservative static admission: at most half as many
+                    // intersection rows as input rows. Dense cases stop
+                    // compiling early rather than allocating a quadratic plan.
+                    var candidate = new MeetPlan(source, generic.Split,
+                        maxIntersections: source.Length / 2);
+                    if (candidate.IntersectionCount >= 0)
+                    {
+                        System.Threading.Volatile.Write(ref specialized, candidate);
+                        return candidate.Counter(placement, values, dimension);
+                    }
+                }
+                return generic.CounterGeneric(placement, values, dimension);
+            }
+        }
+
         internal sealed class MeetPlan
         {
             private readonly record struct Pair(Row Region, int Left, int Right);
@@ -93,17 +145,20 @@ internal sealed class PortableCausalTopologyMemo
             internal int Split { get; }
             internal int IntersectionCount => intersections?.Length ?? -1;
 
-            internal MeetPlan(Row[] source, int split)
+            internal MeetPlan(Row[] source, int split, bool compile = true, int maxIntersections = 1024)
             {
                 this.source = source; Split = split;
                 // Large or expensive plans use the exact generic path. This
                 // budget limits compilation work only, never logical history.
-                if ((long)split * (source.Length - split) > 1024) return;
+                if (!compile || (long)split * (source.Length - split) > 1024) return;
                 var pairs = new List<Pair>();
                 for (int i = 0; i < split; ++i)
                     for (int j = split; j < source.Length; ++j)
                         if (Intersect(source[i], source[j]) is { } overlap)
+                        {
+                            if (pairs.Count == maxIntersections) return;
                             pairs.Add(new(overlap, i, j));
+                        }
                 intersections = pairs.ToArray();
             }
 

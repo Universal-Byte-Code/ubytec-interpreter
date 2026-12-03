@@ -143,4 +143,46 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Equal(0UL, intersection.Counter(p, [7, 5, 9], a));
         Assert.Equal(0UL, intersection.Counter(p, [7, 5, 9], ulong.MaxValue));
     }
+
+    [Fact]
+    public void AdaptivePromotionIsLocalExactAndRejectsDensePlans()
+    {
+        var memo = new PortableCausalTopologyMemo();
+        Row[] disjoint = [new(0, 100, 4), new(1, 101, 4), new(2, 102, 4), new(3, 103, 4)];
+        var plan = memo.Compile(disjoint, out var p, out _);
+        var adaptive = plan.CreateAdaptiveMeet(2, 4);
+        var independent = plan.CreateAdaptiveMeet(2, 4);
+        ulong[] values = [2, 3, 4, 5];
+        for (ulong i = 0; i < 3; ++i) Assert.Equal(0UL, adaptive.Counter(p, values, i));
+        Assert.False(adaptive.PromotionAttempted);
+        Assert.Equal(0UL, adaptive.Counter(p, values, 3));
+        Assert.True(adaptive.IsSpecialized);
+        Assert.False(independent.PromotionAttempted);
+
+        Row[] dense = Enumerable.Range(0, 8).Select(i => new Row(0, 100, 1)).ToArray();
+        var densePlan = memo.Compile(dense, out p, out _);
+        var rejected = densePlan.CreateAdaptiveMeet(4, 1);
+        Assert.Equal(4UL, rejected.Counter(p, [1, 2, 3, 4, 5, 6, 7, 8], 50));
+        Assert.True(rejected.PromotionAttempted);
+        Assert.False(rejected.IsSpecialized);
+        Assert.Equal(0UL, rejected.Counter(p, [8, 7, 6, 5, 4, 3, 2, 1], 101));
+        Assert.Throws<ArgumentException>(() => rejected.Counter(p, [1], 0));
+    }
+
+    [Fact]
+    public void AdaptiveConcurrentQueriesAgreeWithGenericOracle()
+    {
+        var memo = new PortableCausalTopologyMemo();
+        Row[] rows = [new(0, 400, 4), new(1, 401, 4), new(0, 400, 8), new(3, 403, 4)];
+        var plan = memo.Compile(rows, out var p, out _);
+        var adaptive = plan.CreateAdaptiveMeet(2, 16);
+        var generic = plan.CompileMeet(2, out _);
+        Parallel.For(0, 4096, i =>
+        {
+            ulong d = (ulong)(i % 512);
+            ulong[] values = [(ulong)i, 5, 7, 9];
+            Assert.Equal(generic.CounterGeneric(p, values, d), adaptive.Counter(p, values, d));
+        });
+        Assert.True(adaptive.IsSpecialized);
+    }
 }

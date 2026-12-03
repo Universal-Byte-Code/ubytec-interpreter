@@ -571,4 +571,61 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 $"topology-meet,pattern={pattern},rows={rows},pairs={compiled.IntersectionCount},mode={(mode == 0 ? "compiled" : "generic")},build_us={buildUs:F1},build_alloc={buildAlloc},query_ns={ns:F1},query_alloc={bytes},probes={probes},samples={samples}"));
         }
     }
+
+    [Theory]
+    [InlineData(32, "disjoint", 32)]
+    [InlineData(32, "disjoint", 8192)]
+    [InlineData(32, "overlap", 32)]
+    [InlineData(32, "overlap", 8192)]
+    [InlineData(64, "overlap", 8192)]
+    public void AdaptiveMeetLifecycleTradeoff(int rows, string pattern, int probes)
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
+        var memo = new PortableCausalTopologyMemo();
+        var input = new PortableCausalTopologyMemo.Row[rows];
+        var values = new ulong[rows];
+        int split = rows / 2;
+        for (int i = 0; i < rows; ++i)
+        {
+            ulong first = pattern == "disjoint" ? (ulong)i : (ulong)(i % split);
+            ulong step = pattern == "disjoint" ? (ulong)rows : (ulong)(i % 7 + 2);
+            input[i] = new(first, first + step * 256, step);
+            values[i] = (ulong)(i + 1);
+        }
+        var plan = memo.Compile(input, out var placement, out _);
+        var oracle = plan.CompileMeet(split, out _);
+        var rng = new Random(71073);
+        var dimensions = Enumerable.Range(0, probes).Select(i => (ulong)rng.Next(0, rows * 256)).ToArray();
+        var expected = dimensions.Select(d => oracle.CounterGeneric(placement, values, d)).ToArray();
+        var observed = new ulong[probes];
+        const int samples = 7, modes = 3;
+        var times = new double[modes, samples];
+        var allocations = new long[modes, samples];
+        bool promoted = false;
+        for (int i = 0; i < samples; ++i)
+            for (int offset = 0; offset < modes; ++offset)
+            {
+                int mode = (i + offset) % modes;
+                long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                var adaptive = mode == 0 ? plan.CreateAdaptiveMeet(split) : null;
+                var eager = mode == 1 ? plan.CompileMeet(split, out _, useCache: false) : null;
+                for (int j = 0; j < probes; ++j)
+                    observed[j] = adaptive is not null ? adaptive.Counter(placement, values, dimensions[j])
+                        : eager is not null ? eager.Counter(placement, values, dimensions[j])
+                        : oracle.CounterGeneric(placement, values, dimensions[j]);
+                times[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / probes;
+                allocations[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
+                if (adaptive is not null) promoted = adaptive.IsSpecialized;
+                Assert.Equal(expected, observed);
+            }
+        string[] names = ["adaptive", "eager", "generic"];
+        for (int mode = 0; mode < modes; ++mode)
+        {
+            int m = mode;
+            double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
+            long bytes = Enumerable.Range(0, samples).Select(i => allocations[m, i]).Order().ElementAt(3);
+            output.WriteLine(FormattableString.Invariant(
+                $"adaptive-meet,pattern={pattern},rows={rows},mode={names[mode]},probes={probes},promoted={promoted},ns={ns:F1},alloc={bytes},samples={samples}"));
+        }
+    }
 }
