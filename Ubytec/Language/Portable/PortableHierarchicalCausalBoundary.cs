@@ -127,20 +127,70 @@ internal sealed class PortableHierarchicalCausalBoundary
         if (incoming.Session != radix.Session) throw new InvalidOperationException("Incompatible causal sessions.");
         if (incoming.Stride == 1 && incoming.Runs.Length >= 8)
             return new(incoming.JoinIntoRadix(radix), active, roots, SealedBlocks);
-        var block = new PortableCompositeCausalBoundary(incoming);
+        return JoinComposite(new PortableCompositeCausalBoundary(incoming));
+    }
+
+    internal PortableHierarchicalCausalBoundary JoinComposite(PortableCompositeCausalBoundary block)
+    {
+        if (block.Session != radix.Session) throw new InvalidOperationException("Incompatible causal sessions.");
         if (active.TryJoin(block) is { } joined)
             return new(radix, joined, roots, SealedBlocks);
 
-        // Seal the active block, not the entire causal history. Equal
-        // height trees combine exactly like carry in a binary counter.
-        var node = new Node(active);
-        var rest = roots;
+        // Seal the active block, not the entire causal history.
+        return new(radix, block, CarryLeaf(roots, new Node(active)), checked(SealedBlocks + 1));
+    }
+
+    // Existing leaf identity is preserved across carries and joins.
+    private static Root CarryLeaf(Root? rest, Node leaf)
+    {
+        var node = leaf;
         while (rest is not null && rest.Tree.Height == node.Height)
         {
             node = new Node(rest.Tree, node);
             rest = rest.Next;
         }
-        return new(radix, block, new Root(node, rest), checked(SealedBlocks + 1));
+        return new Root(node, rest);
+    }
+
+    internal PortableHierarchicalCausalBoundary JoinHierarchy(PortableHierarchicalCausalBoundary other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        if (radix.Session != other.radix.Session)
+            throw new InvalidOperationException("Incompatible causal sessions.");
+        if (ReferenceEquals(this, other)) return this;
+        if (SealedBlocks < other.SealedBlocks) return other.JoinHierarchy(this);
+        var merged = JoinRadix(other.radix);
+        // Shared immutable leaves already represent exactly the same max
+        // terms. Skip them even when different carries rearranged roots.
+        // The temporary set scales with symbolic blocks, never coordinates.
+        if (other.roots is not null && !ReferenceEquals(roots, other.roots))
+        {
+            var known = new HashSet<Node>();
+            void Remember(Node node)
+            {
+                if (!known.Add(node) || node.Left is null) return;
+                Remember(node.Left);
+                Remember(node.Right!);
+            }
+            for (var root = roots; root is not null; root = root.Next) Remember(root.Tree);
+            Root? forest = merged.roots;
+            long sealedCount = merged.SealedBlocks;
+            void Include(Node node)
+            {
+                if (!known.Add(node)) return;
+                if (node.Left is not null)
+                {
+                    Include(node.Left);
+                    Include(node.Right!);
+                    return;
+                }
+                forest = CarryLeaf(forest, node);
+                sealedCount = checked(sealedCount + 1);
+            }
+            for (var root = other.roots; root is not null; root = root.Next) Include(root.Tree);
+            merged = new(merged.radix, merged.active, forest, sealedCount);
+        }
+        return merged.JoinComposite(other.active);
     }
 
     internal PortableHierarchicalCausalBoundary Tick(ulong dimension)

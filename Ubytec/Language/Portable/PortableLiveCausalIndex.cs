@@ -7,20 +7,35 @@ internal enum PortableLiveCausalMode { Disabled, Sparse, Adaptive, Verify }
 
 internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMode mode)
 {
-    internal readonly record struct Surface(PortableCompositeCausalBoundary? Symbolic, PortableCausalBoundary? Radix)
+    internal readonly record struct Surface(PortableCompositeCausalBoundary? Symbolic, PortableCausalBoundary? Radix,
+        PortableHierarchicalCausalBoundary? Hierarchy = null)
     {
-        internal bool IsEmpty => Symbolic is null && Radix is null;
-        internal ulong Counter(ulong dimension) => Symbolic is { } symbolic
-            ? symbolic.Counter(dimension) : Radix?.Counter(dimension) ?? 0;
-        internal PortableCausalBoundary ToRadix(Guid session) => Symbolic is { } symbolic
-            ? symbolic.ToRadix() : Radix ?? PortableCausalBoundary.Empty(session);
+        internal bool IsEmpty => Symbolic is null && Radix is null && Hierarchy is null;
+        internal ulong Counter(ulong dimension) => Hierarchy is { } hierarchy ? hierarchy.Counter(dimension) :
+            Symbolic is { } symbolic ? symbolic.Counter(dimension) : Radix?.Counter(dimension) ?? 0;
+        internal PortableCausalBoundary ToRadix(Guid session) => Hierarchy is { } hierarchy ? hierarchy.ToRadix() :
+            Symbolic is { } symbolic ? symbolic.ToRadix() : Radix ?? PortableCausalBoundary.Empty(session);
+        private PortableHierarchicalCausalBoundary ToHierarchy(Guid session) =>
+            Hierarchy ?? (Symbolic is { } symbolic
+                ? PortableHierarchicalCausalBoundary.Empty(session).JoinComposite(symbolic)
+                : PortableHierarchicalCausalBoundary.Empty(session).JoinRadix(Radix ?? PortableCausalBoundary.Empty(session)));
         internal Surface Join(Surface other, Guid session)
         {
             if (IsEmpty) return other;
             if (other.IsEmpty) return this;
             if (Symbolic is { } a && other.Symbolic is { } b && a.TryJoin(b) is { } joined)
                 return new(joined, null);
-            return new(null, ToRadix(session).Join(other.ToRadix(session)));
+            if (Radix is { } left && other.Radix is { } right)
+                return new(null, left.Join(right));
+            // Preserve incompatible lattices as sealed symbolic blocks.
+            // Never expand a sparse progression just because the active
+            // composite has exceeded its representation budget.
+            if (Hierarchy is null && other.Hierarchy is not null) return other.Join(this, session);
+            var hierarchy = ToHierarchy(session);
+            if (other.Symbolic is { } block) hierarchy = hierarchy.JoinComposite(block);
+            else if (other.Radix is { } radix) hierarchy = hierarchy.JoinRadix(radix);
+            else hierarchy = hierarchy.JoinHierarchy(other.Hierarchy!);
+            return new(null, null, hierarchy);
         }
 
         // Materialize the source row's implicit local coordinate only at

@@ -260,6 +260,38 @@ public sealed class PortableTemporalCoordinatorTests
     }
 
     [Fact]
+    public void LiveCausalHierarchyRetainsIndependentFamiliesThroughFanIn()
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 4096, PortableEventDomain.Semantic);
+        ledger.EnableCausalVerification();
+        const int families = 20, length = 32;
+        PortableRuntimeEventId At(int family, int i) => new(new(session, 257UL * (ulong)i + (ulong)family), 1);
+        void Emit(PortableRuntimeEventId id, params PortableRuntimeEventId[] parents) =>
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0, parents));
+        for (int i = 0; i < length; ++i)
+            for (int family = 0; family < families; ++family)
+            {
+                if (i == 0) Emit(At(family, i));
+                else Emit(At(family, i), At(family, i - 1));
+            }
+        var a = new PortableRuntimeEventId(new(session, 100000), 1);
+        var b = new PortableRuntimeEventId(new(session, 100001), 1);
+        var join = new PortableRuntimeEventId(new(session, 100002), 1);
+        Emit(a, Enumerable.Range(0, 12).Select(f => At(f, length - 1)).ToArray());
+        Emit(b, Enumerable.Range(8, 12).Select(f => At(f, length - 1)).ToArray());
+        Emit(join, a, b);
+        Assert.Equal(families * length + 3, ledger.VerifiedCausalCount);
+        for (int f = 0; f < families; ++f)
+        {
+            Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(f, 15), join));
+            Assert.Equal(f < 12 ? CausalRelation.Before : CausalRelation.Concurrent, ledger.CompareCausal(At(f, 15), a));
+            Assert.Equal(f >= 8 ? CausalRelation.Before : CausalRelation.Concurrent, ledger.CompareCausal(At(f, 15), b));
+        }
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(a, b));
+    }
+
+    [Fact]
     public void LiveCausalImplicitLocalAdvancesPreserveOldCrossContextKnowledge()
     {
         Guid session = Guid.NewGuid();

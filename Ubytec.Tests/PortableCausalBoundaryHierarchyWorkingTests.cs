@@ -31,6 +31,58 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
     }
 
     [Fact]
+    public void LiveSurfacePromotesHugeResiduesWithoutExpandingAndMergesSharedForests()
+    {
+        Guid session = Guid.NewGuid();
+        UInt128 length = (UInt128)1 << 58;
+        PortableLiveCausalIndex.Surface state = default;
+        PortableLiveCausalIndex.Surface Add(PortableLiveCausalIndex.Surface basis, ulong residue, ulong counter) =>
+            basis.Join(new(new PortableCompositeCausalBoundary(Part(session, 64, residue, length, counter)), null), session);
+        for (ulong i = 0; i < 32; ++i) state = Add(state, i, i + 1);
+        Assert.NotNull(state.Hierarchy);
+        var left = state;
+        var right = state;
+        for (ulong i = 32; i < 48; ++i) left = Add(left, i, i + 1);
+        for (ulong i = 48; i < 64; ++i) right = Add(right, i, i + 1);
+        var joined = left.Join(right, session);
+        Assert.NotNull(joined.Hierarchy);
+        Assert.True(joined.Hierarchy!.SealedBlocks <= left.Hierarchy!.SealedBlocks + right.Hierarchy!.SealedBlocks + 1);
+        for (ulong i = 0; i < 64; ++i)
+        {
+            Assert.Equal(i + 1, joined.Counter(i));
+            Assert.Equal(i + 1, joined.Counter(ulong.MaxValue - 63 + i));
+            Assert.Equal(i < 32 ? i + 1 : 0UL, state.Counter(i));
+        }
+        Assert.Equal(0UL, left.Counter(63));
+        Assert.Equal(0UL, right.Counter(32));
+        var again = joined.Join(joined, session);
+        Assert.Same(joined.Hierarchy, again.Hierarchy);
+    }
+
+    [Fact]
+    public void FiniteLiveHierarchyUnionsMatchRadixAcrossSharedBranches()
+    {
+        Guid session = Guid.NewGuid();
+        PortableLiveCausalIndex.Surface basis = default;
+        var oracle = PortableCausalBoundary.Empty(session);
+        for (ulong i = 0; i < 32; ++i)
+        {
+            var part = Part(session, 128, i, 16, i + 1);
+            basis = basis.Join(new(new PortableCompositeCausalBoundary(part), null), session);
+            oracle = oracle.Join(part.ToRadix());
+        }
+        var leftPart = Part(session, 128, 40, 16, 99);
+        var rightPart = Part(session, 128, 90, 16, 100);
+        var left = basis.Join(new(new PortableCompositeCausalBoundary(leftPart), null), session);
+        var right = basis.Join(new(new PortableCompositeCausalBoundary(rightPart), null), session);
+        var actual = left.Join(right, session);
+        var expected = oracle.Join(leftPart.ToRadix()).Join(rightPart.ToRadix());
+        Assert.Equal(CausalRelation.Equal, expected.Compare(actual.ToRadix(session)));
+        Assert.Equal(CausalRelation.Equal, expected.Compare(right.Join(left, session).ToRadix(session)));
+        Assert.Equal(CausalRelation.Equal, oracle.Compare(basis.ToRadix(session)));
+    }
+
+    [Fact]
     public void ForestCarryAndRandomOperationsMatchRadix()
     {
         var session = Guid.NewGuid();
