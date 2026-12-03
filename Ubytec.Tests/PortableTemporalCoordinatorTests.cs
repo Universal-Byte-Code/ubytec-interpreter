@@ -94,6 +94,45 @@ public sealed class PortableTemporalCoordinatorTests
     }
 
     [Fact]
+    public void LiveCausalImplicitLocalAdvancesPreserveOldCrossContextKnowledge()
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        ledger.EnableCausalVerification();
+        ulong[] lanes = [0, 1, 2, 17, ulong.MaxValue];
+        ulong[] sequences = new ulong[lanes.Length];
+        var random = new Random(173);
+        var ids = new List<PortableRuntimeEventId>();
+        var ancestors = new Dictionary<PortableRuntimeEventId, HashSet<PortableRuntimeEventId>>();
+        var last = new Dictionary<PortableRuntimeContextId, PortableRuntimeEventId>();
+        for (int i = 0; i < 300; ++i)
+        {
+            int lane = (i / 12) % lanes.Length;
+            var id = new PortableRuntimeEventId(new(session, lanes[lane]), ++sequences[lane]);
+            PortableRuntimeEventId[] edges = i == 0 || i % 12 != 0 ? [] :
+                [ids[random.Next(ids.Count)], ids[random.Next(ids.Count)]];
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0, edges));
+            var past = new HashSet<PortableRuntimeEventId>();
+            void Include(PortableRuntimeEventId parent)
+            {
+                past.Add(parent);
+                past.UnionWith(ancestors[parent]);
+            }
+            if (last.TryGetValue(id.Context, out var previous)) Include(previous);
+            foreach (var edge in edges) Include(edge);
+            ancestors.Add(id, past);
+            ids.Add(id);
+            last[id.Context] = id;
+        }
+        foreach (var left in ids)
+            foreach (var right in ids)
+                Assert.Equal(left == right ? CausalRelation.Equal :
+                    ancestors[right].Contains(left) ? CausalRelation.Before :
+                    ancestors[left].Contains(right) ? CausalRelation.After : CausalRelation.Concurrent,
+                    ledger.CompareCausal(left, right));
+    }
+
+    [Fact]
     public void ClosingDestinationReclaimsBudgetWithoutDiscardingRetiredSenderMessages()
     {
         using var c = new PortableTemporalCoordinator(maxMessages: 1);
