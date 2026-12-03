@@ -351,6 +351,26 @@ internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : c
     // One commit dispatcher for all admitted representations. Adapter callbacks
     // supply storage policy, frame construction and ledger publication; the
     // kernel owns ordering, stack lifetime and continuation delivery.
+    // Ordinary Execute has no lifecycle transition. Pass the adapter's
+    // commit-local state by value instead of constructing a callback bundle.
+    // The full dispatcher uses the same phase-checked execution primitive.
+    internal void CommitExecuteTurn<TPlan, TBindings, TMetadata, TState>(
+        RuntimePreparedTurn<TPlan, TOperand, TBindings, TMetadata> proposal,
+        TState state, Action<TState, TFrame> apply)
+        where TBindings : class
+    {
+        if (proposal.Decision.Kind != RuntimeTurnKind.Execute)
+            throw new InvalidOperationException("Expected an ordinary execute turn.");
+        RequireRunningForInstruction();
+        apply(state, Frames.Peek());
+    }
+
+    private void RequireRunningForInstruction()
+    {
+        if (Phase != RuntimeExecutionPhase.Running)
+            throw new InvalidOperationException("Cannot execute during abort.");
+    }
+
     internal void CommitTurn<TPlan, TBindings, TMetadata>(
         RuntimePreparedTurn<TPlan, TOperand, TBindings, TMetadata> proposal,
         Func<TFrame, RuntimeFrame<TPlan, TOperand>> view, int maxDepth,
@@ -425,8 +445,7 @@ internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : c
             case RuntimeTurnKind.ScopeTransfer:
             case RuntimeTurnKind.Trap:
             case RuntimeTurnKind.Execute:
-                if (Phase != RuntimeExecutionPhase.Running)
-                    throw new InvalidOperationException("Cannot execute during abort.");
+                RequireRunningForInstruction();
                 apply(active);
                 if (proposal.Decision.Kind == RuntimeTurnKind.ReturnPending) frame.RequestReturn(ResolveResult());
                 if (proposal.Decision.Kind == RuntimeTurnKind.Trap)

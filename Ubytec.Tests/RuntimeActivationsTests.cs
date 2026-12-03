@@ -277,6 +277,38 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void DirectExecuteDispatchRejectsLifecycleAndFaultedContexts()
+    {
+        var execution = new RuntimeExecutionContext<TestFrame, string>();
+        var frame = new TestFrame();
+        var proposal = new RuntimePreparedTurn<string, string, object, string>(
+            new(RuntimeTurnKind.Execute), "execute");
+        var enter = new RuntimePreparedTurn<string, string, object, string>(
+            new(RuntimeTurnKind.Enter), "enter");
+        int calls = 0;
+        Action<int, TestFrame> apply = (state, active) =>
+        {
+            Assert.Same(frame, active);
+            calls += state;
+        };
+        Assert.Throws<InvalidOperationException>(() => execution.CommitExecuteTurn(proposal, 1, apply));
+        execution.Start(frame, 1);
+        Assert.Throws<InvalidOperationException>(() => execution.CommitExecuteTurn(enter, 1, apply));
+        execution.CommitExecuteTurn(proposal, 3, apply);
+        Assert.Equal(3, calls);
+        Assert.Equal(RuntimeExecutionPhase.Running, execution.Phase);
+        Assert.Same(frame, execution.Frames.Peek());
+        Assert.Throws<InvalidDataException>(() =>
+            execution.CommitExecuteTurn(proposal, 1, static (_, _) => throw new InvalidDataException()));
+        Assert.Equal(RuntimeExecutionPhase.Running, execution.Phase);
+        execution.RequestFault();
+        Assert.Throws<InvalidOperationException>(() => execution.CommitExecuteTurn(proposal, 1, apply));
+        execution.CommitFault();
+        Assert.Throws<InvalidOperationException>(() => execution.CommitExecuteTurn(proposal, 1, apply));
+        Assert.Equal(3, calls);
+    }
+
+    [Fact]
     public void CommonCommitDispatcherOrdersCallReturnFaultAndTermination()
     {
         var execution = new RuntimeExecutionContext<TestFrame, string>();

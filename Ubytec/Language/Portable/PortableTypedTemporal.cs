@@ -1016,9 +1016,6 @@ internal static class PortableTypedTemporal
             bool cleanup = decision.Kind is RuntimeTurnKind.Fault or RuntimeTurnKind.Terminate ||
                 execution.Phase == RuntimeExecutionPhase.Aborting;
             int before = coordinator.Events.Count;
-            // Capture the caller PC before committing the advanced continuation.
-            var caller = decision.Kind == RuntimeTurnKind.Call ? frames.Peek() : null;
-            int? callerPc = caller?.Pc;
             try
             {
                 // The portable fuel unit is an attempted guest instruction,
@@ -1054,217 +1051,11 @@ internal static class PortableTypedTemporal
                     if (current.CapabilityFrame is { } authorityFrame)
                         runtimeAuthority!.Require(authorityFrame, current.Pc);
                 }
-                execution.CommitTurn(proposal, f => f, maxDepth,
-                    () => Enter(key, new(root, [])),
-                    _ => throw new InvalidOperationException("Typed activation must enter at call admission."),
-                    (frame, step) => Scope(key, frame, step),
-                    frame =>
-                    {
-                        // CALL publishes the callee entry as its primary event.
-                        if (proposal.Metadata.Aggregate is { } aggregate)
-                        {
-                            proposal.Bindings?.Validate(Storage);
-                            var typed = coordinator.AggregateInstruction(key, frame.Live, frame.Pc, aggregate.Operation);
-                            Operand? result = null;
-                            if (aggregate.Creation is { } creation)
-                            {
-                                var created = coordinator.CommitAggregateCreation(key, creation, typed);
-                                dynamicDesignations.Add(created);
-                                result = new Operand.MediumDesignation(created);
-                            }
-                            else if (aggregate.Operation == PortableTypedOperation.RetireDesignation)
-                                _ = coordinator.CommitAggregate(key, new(PortableAggregateOperation.Retire, aggregate.Target!), typed);
-                            else if (aggregate.Leaf is int leaf)
-                            {
-                                bool read = aggregate.Operation == PortableTypedOperation.Evaluate;
-                                var value = coordinator.CommitAggregate(key, new(read ? PortableAggregateOperation.Read : PortableAggregateOperation.Write,
-                                    aggregate.Target!, aggregate.LeafContract!.PathForLeaf(leaf), aggregate.LeafValue), typed);
-                                if (read) result = new Operand.Value(value!.Value);
-                                else if (aggregate.Operation == PortableTypedOperation.StoreResult)
-                                    result = new Operand.Value(aggregate.LeafValue!.Value);
-                            }
-                            else
-                            {
-                                var value = coordinator.CommitWholeAggregate(key, aggregate.Target!, aggregate.Value, typed);
-                                if (aggregate.Operation is PortableTypedOperation.Evaluate or PortableTypedOperation.StoreResult)
-                                    result = new Operand.AggregateValue(value);
-                            }
-                            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
-                            if (result is not null) frame.AppendStack(result);
-                            aggregateAllocatedBytes += proposal.Metadata.AggregateBytes;
-                        }
-                        else if (proposal.Metadata.Pipe is { IsAggregateValue: true } valuePipe)
-                        {
-                            proposal.Bindings?.Validate(Storage);
-                            var instruction = dispatch.Sites[frame.Plan].Function.Code[frame.Pc];
-                            var typed = coordinator.AggregateInstruction(key, frame.Live, frame.Pc, instruction.Operation);
-                            var received = coordinator.CommitAggregateValuePipe(key, peers[valuePipe.Peer], valuePipe.Send,
-                                instruction.AggregateContract!, valuePipe.Value, typed);
-                            if (received.Waiting)
-                            {
-                                // Retain the already-charged instruction across suspension.
-                                pendingReceive = (frame.Live, frame.Pc);
-                                frame.DiscardWorkspace();
-                                return;
-                            }
-                            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
-                            if (received.Value is { } content) frame.AppendStack(new Operand.AggregateValue(content));
-                        }
-                        else if (proposal.Metadata.Pipe is { AggregateContract: { } contract } aggregatePipe)
-                        {
-                            proposal.Bindings?.Validate(Storage);
-                            var typed = coordinator.AggregateInstruction(key, frame.Live, frame.Pc,
-                                aggregatePipe.Component ? (aggregatePipe.Send ? PortableTypedOperation.SendComponent : PortableTypedOperation.ReceiveComponent) :
-                                (aggregatePipe.Send ? PortableTypedOperation.SendDesignation : PortableTypedOperation.ReceiveDesignation));
-                            var received = coordinator.CommitAggregatePipe(key, peers[aggregatePipe.Peer], aggregatePipe.Send,
-                                aggregatePipe.Domain!.Binder, contract, aggregatePipe.Designation as PortableAggregateDesignation, typed, aggregatePipe.Component, aggregatePipe.Leaf);
-                            if (received.Status == PortableAggregateDeliveryStatus.Waiting)
-                            {
-                                // Retain the already-charged instruction across suspension.
-                                pendingReceive = (frame.Live, frame.Pc);
-                                frame.DiscardWorkspace();
-                                return;
-                            }
-                            if (received.Status == PortableAggregateDeliveryStatus.Invalidated)
-                                throw new InvalidDataException("Retired aggregate identity cannot be delivered.");
-                            var receivedContract = dispatch.Sites[frame.Plan].Function.Code[frame.Pc].AggregateContract!;
-                            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
-                            if (received.Designation is { } designation)
-                            {
-                                if (received.Leaf is int leaf)
-                                {
-                                    var component = new Operand.MediumElementDesignation(designation, receivedContract, leaf);
-                                    receivedComponents.Add((component.Parent, component.Contract.Fingerprint, component.Leaf)); frame.AppendStack(component);
-                                }
-                                else
-                                {
-                                    dynamicDesignations.Add(designation);
-                                    frame.AppendStack(new Operand.MediumDesignation(designation));
-                                }
-                            }
-                        }
-                        else if (proposal.Metadata.Shared is { } shared)
-                        {
-                            proposal.Bindings?.Validate(Storage);
-                            if (shared.Operation == PortableTypedOperation.CreateDesignation)
-                            {
-                                var created = coordinator.CommitTypedCreation(key, frame.Live, frame.Pc,
-                                    shared.CreationDomain!, shared.Operand, shared.Primitive);
-                                dynamicDesignations.Add(created);
-                                proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
-                                frame.AppendStack(new Operand.MediumDesignation(created));
-                            }
-                            else if (shared.Operation == PortableTypedOperation.RetireDesignation)
-                            {
-                                coordinator.CommitTypedRetirement(key, frame.Live, frame.Pc, shared.Location, shared.Primitive);
-                                proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
-                            }
-                            else
-                            {
-                                var effect = coordinator.CommitTypedShared(key, frame.Live, frame.Pc,
-                                    shared.Operation, shared.Location, shared.Operand, shared.Expected, shared.Occurrence, shared.Primitive);
-                                proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
-                                if (shared.Operation == PortableTypedOperation.SharedCompareExchange)
-                                    frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, effect.Written ? 1UL : 0UL));
-                                else if (shared.Operation != PortableTypedOperation.SharedWrite)
-                                    frame.AppendStack(RuntimeCellOperand.Typed(shared.Primitive, effect.After));
-                                else if (shared.StoreResult is { } stored) frame.AppendStack(stored);
-                            }
-                        }
-                        else if (proposal.Metadata.Pipe is { Domain: { } domain } designationPipe)
-                        {
-                            proposal.Bindings?.Validate(Storage);
-                            var received = coordinator.CommitTypedDesignationPipe(key, frame.Live, frame.Pc,
-                                peers[designationPipe.Peer], designationPipe.Send, domain, designationPipe.Designation, designationPipe.PayloadType);
-                            if (received.Waiting)
-                            {
-                                // Retain the already-charged instruction across suspension.
-                                pendingReceive = (frame.Live, frame.Pc);
-                                frame.DiscardWorkspace();
-                                return;
-                            }
-                            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
-                            if (received.Designation is { } designation)
-                            {
-                                dynamicDesignations.Add(designation);
-                                frame.AppendStack(new Operand.MediumDesignation(designation));
-                            }
-                        }
-                        else if (proposal.Metadata.Pipe is { } pipe)
-                        {
-                            // Resource effects are ordered exclusively at commit.
-                            // A receive appends its result only after publication.
-                            proposal.Bindings?.Validate(Storage);
-                            var received = coordinator.CommitTypedPipe(key, frame.Live, frame.Pc,
-                                peers[pipe.Peer], pipe.Send, pipe.Payload, pipe.Blocking, pipe.PayloadType);
-                            if (received.Waiting)
-                            {
-                                // Leave PC, stack and binding bank unchanged.
-                                // A later eligible turn prepares this same occurrence anew.
-                                // Retain the already-charged instruction across suspension.
-                                pendingReceive = (frame.Live, frame.Pc);
-                                frame.DiscardWorkspace();
-                                return;
-                            }
-                            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
-                            if (!pipe.Send)
-                            {
-                                frame.AppendStack(RuntimeCellOperand.Typed(pipe.PayloadType, received.Payload));
-                                if (!pipe.Blocking)
-                                    frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, received.Received ? 1UL : 0UL));
-                            }
-                        }
-                        else
-                        {
-                            var instruction = dispatch.Sites[frame.Plan].Function.Code[frame.Pc];
-                            bool? capabilityActive = null;
-                            if (instruction.Operation == PortableTypedOperation.CapabilityActive && proposal.Metadata.Error is null)
-                            {
-                                if (frame.CapabilityFrame is not { } queryFrame || runtimeAuthority is null)
-                                    throw new InvalidDataException("CAPABILITY_ACTIVE requires owned authority.");
-                                proposal.Bindings?.Validate(Storage);
-                                capabilityActive = coordinator.CommitCapabilityQuery(key, frame.Live, frame.Pc, instruction.Argument,
-                                    () => runtimeAuthority.IsActive(queryFrame, instruction.Argument));
-                            }
-                            else if (instruction.Operation == PortableTypedOperation.Surrender && proposal.Metadata.Error is null)
-                            {
-                                if (frame.CapabilityFrame is not { } authorityFrame || runtimeAuthority is null)
-                                    throw new InvalidDataException("SURRENDER requires owned authority.");
-                                proposal.Bindings?.Validate(Storage);
-                                coordinator.CommitCapabilitySurrender(key, frame.Live, frame.Pc, instruction.Argument,
-                                    () => runtimeAuthority.Surrender(authorityFrame, instruction.Argument));
-                            }
-                            else if (decision.Kind != RuntimeTurnKind.Call)
-                                coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc);
-                            if (proposal.Metadata.Error is { } error) throw error;
-                            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
-                            if (instruction.Operation == PortableTypedOperation.Initialize)
-                                initializedIndividuals.Add(frame.Owned[instruction.Argument]);
-                            if (capabilityActive is bool active)
-                                frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, active ? 1UL : 0UL));
-                            if (instruction.Operation == PortableTypedOperation.Pack)
-                                aggregateAllocatedBytes += instruction.AggregateContract!.ByteCount;
-                            aggregateAllocatedBytes += proposal.Metadata.AggregateBytes;
-                        }
-                        frame.Reentry = proposal.Metadata.Reentry;
-                    },
-                    call => Enter(key, call, caller?.Live, callerPc, caller?.CapabilityFrame),
-                    (caller, result) => { if (result is not null) caller.AppendStack(result); },
-                    (caller, result) => { if (result is not null) caller.ReserveStack(1, maxStack); },
-                    (frame, aborted) =>
-                    {
-                        coordinator.LeaveTyped(key, frame.Live, aborted);
-                        var address = dispatch.Sites[frame.Plan].Address;
-                        activations.Add(new(coordinator.Events[^1].Id, frame.Live,
-                            dispatch.Residences[address.Module].Instance, (uint)address.Function,
-                            aborted ? PortableLifecycleKind.Abort : PortableLifecycleKind.Leave));
-                        frame.Authority.Close();
-                        loanRows -= frame.LoanRows;
-                        if (frame.CapabilityFrame is { } authorityFrame)
-                            runtimeAuthority!.Close(authorityFrame);
-                    },
-                    () => coordinator.RecordTypedFault(key),
-                    () => coordinator.TerminateSource(key, fault is not null));
+                if (decision.Kind == RuntimeTurnKind.Execute)
+                    execution.CommitExecuteTurn(proposal, (Context: this, Key: key, Proposal: proposal),
+                        static (state, frame) => state.Context.ApplyPrepared(state.Key, frame, state.Proposal));
+                else
+                    CommitBoundary(key, proposal);
             }
             catch (Exception error) when (!cleanup && (error is SyntaxException or InvalidDataException))
             {
@@ -1276,6 +1067,227 @@ internal static class PortableTypedTemporal
                     execution.CommitFault();
                 }
             }
+        }
+
+        private void CommitBoundary(PortableTurnKey key, RuntimePreparedTurn<int, Operand, Update, Boundary> proposal)
+        {
+            // Capture the caller PC before committing the advanced continuation.
+            var caller = proposal.Decision.Kind == RuntimeTurnKind.Call ? frames.Peek() : null;
+            int? callerPc = caller?.Pc;
+            execution.CommitTurn(proposal, f => f, maxDepth,
+                () => Enter(key, new(root, [])),
+                _ => throw new InvalidOperationException("Typed activation must enter at call admission."),
+                (frame, step) => Scope(key, frame, step),
+                frame => ApplyPrepared(key, frame, proposal),
+                call => Enter(key, call, caller?.Live, callerPc, caller?.CapabilityFrame),
+                (caller, result) => { if (result is not null) caller.AppendStack(result); },
+                (caller, result) => { if (result is not null) caller.ReserveStack(1, maxStack); },
+                (frame, aborted) =>
+                {
+                    coordinator.LeaveTyped(key, frame.Live, aborted);
+                    var address = dispatch.Sites[frame.Plan].Address;
+                    activations.Add(new(coordinator.Events[^1].Id, frame.Live,
+                        dispatch.Residences[address.Module].Instance, (uint)address.Function,
+                        aborted ? PortableLifecycleKind.Abort : PortableLifecycleKind.Leave));
+                    frame.Authority.Close();
+                    loanRows -= frame.LoanRows;
+                    if (frame.CapabilityFrame is { } authorityFrame)
+                        runtimeAuthority!.Close(authorityFrame);
+                },
+                () => coordinator.RecordTypedFault(key),
+                () => coordinator.TerminateSource(key, fault is not null));
+        }
+
+        private void ApplyPrepared(PortableTurnKey key, Frame frame, RuntimePreparedTurn<int, Operand, Update, Boundary> proposal)
+        {
+            var decision = proposal.Decision;
+        // CALL publishes the callee entry as its primary event.
+        if (proposal.Metadata.Aggregate is { } aggregate)
+        {
+            proposal.Bindings?.Validate(Storage);
+            var typed = coordinator.AggregateInstruction(key, frame.Live, frame.Pc, aggregate.Operation);
+            Operand? result = null;
+            if (aggregate.Creation is { } creation)
+            {
+                var created = coordinator.CommitAggregateCreation(key, creation, typed);
+                dynamicDesignations.Add(created);
+                result = new Operand.MediumDesignation(created);
+            }
+            else if (aggregate.Operation == PortableTypedOperation.RetireDesignation)
+                _ = coordinator.CommitAggregate(key, new(PortableAggregateOperation.Retire, aggregate.Target!), typed);
+            else if (aggregate.Leaf is int leaf)
+            {
+                bool read = aggregate.Operation == PortableTypedOperation.Evaluate;
+                var value = coordinator.CommitAggregate(key, new(read ? PortableAggregateOperation.Read : PortableAggregateOperation.Write,
+                    aggregate.Target!, aggregate.LeafContract!.PathForLeaf(leaf), aggregate.LeafValue), typed);
+                if (read) result = new Operand.Value(value!.Value);
+                else if (aggregate.Operation == PortableTypedOperation.StoreResult)
+                    result = new Operand.Value(aggregate.LeafValue!.Value);
+            }
+            else
+            {
+                var value = coordinator.CommitWholeAggregate(key, aggregate.Target!, aggregate.Value, typed);
+                if (aggregate.Operation is PortableTypedOperation.Evaluate or PortableTypedOperation.StoreResult)
+                    result = new Operand.AggregateValue(value);
+            }
+            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
+            if (result is not null) frame.AppendStack(result);
+            aggregateAllocatedBytes += proposal.Metadata.AggregateBytes;
+        }
+        else if (proposal.Metadata.Pipe is { IsAggregateValue: true } valuePipe)
+        {
+            proposal.Bindings?.Validate(Storage);
+            var instruction = dispatch.Sites[frame.Plan].Function.Code[frame.Pc];
+            var typed = coordinator.AggregateInstruction(key, frame.Live, frame.Pc, instruction.Operation);
+            var received = coordinator.CommitAggregateValuePipe(key, peers[valuePipe.Peer], valuePipe.Send,
+                instruction.AggregateContract!, valuePipe.Value, typed);
+            if (received.Waiting)
+            {
+                // Retain the already-charged instruction across suspension.
+                pendingReceive = (frame.Live, frame.Pc);
+                frame.DiscardWorkspace();
+                return;
+            }
+            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
+            if (received.Value is { } content) frame.AppendStack(new Operand.AggregateValue(content));
+        }
+        else if (proposal.Metadata.Pipe is { AggregateContract: { } contract } aggregatePipe)
+        {
+            proposal.Bindings?.Validate(Storage);
+            var typed = coordinator.AggregateInstruction(key, frame.Live, frame.Pc,
+                aggregatePipe.Component ? (aggregatePipe.Send ? PortableTypedOperation.SendComponent : PortableTypedOperation.ReceiveComponent) :
+                (aggregatePipe.Send ? PortableTypedOperation.SendDesignation : PortableTypedOperation.ReceiveDesignation));
+            var received = coordinator.CommitAggregatePipe(key, peers[aggregatePipe.Peer], aggregatePipe.Send,
+                aggregatePipe.Domain!.Binder, contract, aggregatePipe.Designation as PortableAggregateDesignation, typed, aggregatePipe.Component, aggregatePipe.Leaf);
+            if (received.Status == PortableAggregateDeliveryStatus.Waiting)
+            {
+                // Retain the already-charged instruction across suspension.
+                pendingReceive = (frame.Live, frame.Pc);
+                frame.DiscardWorkspace();
+                return;
+            }
+            if (received.Status == PortableAggregateDeliveryStatus.Invalidated)
+                throw new InvalidDataException("Retired aggregate identity cannot be delivered.");
+            var receivedContract = dispatch.Sites[frame.Plan].Function.Code[frame.Pc].AggregateContract!;
+            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
+            if (received.Designation is { } designation)
+            {
+                if (received.Leaf is int leaf)
+                {
+                    var component = new Operand.MediumElementDesignation(designation, receivedContract, leaf);
+                    receivedComponents.Add((component.Parent, component.Contract.Fingerprint, component.Leaf)); frame.AppendStack(component);
+                }
+                else
+                {
+                    dynamicDesignations.Add(designation);
+                    frame.AppendStack(new Operand.MediumDesignation(designation));
+                }
+            }
+        }
+        else if (proposal.Metadata.Shared is { } shared)
+        {
+            proposal.Bindings?.Validate(Storage);
+            if (shared.Operation == PortableTypedOperation.CreateDesignation)
+            {
+                var created = coordinator.CommitTypedCreation(key, frame.Live, frame.Pc,
+                    shared.CreationDomain!, shared.Operand, shared.Primitive);
+                dynamicDesignations.Add(created);
+                proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
+                frame.AppendStack(new Operand.MediumDesignation(created));
+            }
+            else if (shared.Operation == PortableTypedOperation.RetireDesignation)
+            {
+                coordinator.CommitTypedRetirement(key, frame.Live, frame.Pc, shared.Location, shared.Primitive);
+                proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
+            }
+            else
+            {
+                var effect = coordinator.CommitTypedShared(key, frame.Live, frame.Pc,
+                    shared.Operation, shared.Location, shared.Operand, shared.Expected, shared.Occurrence, shared.Primitive);
+                proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
+                if (shared.Operation == PortableTypedOperation.SharedCompareExchange)
+                    frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, effect.Written ? 1UL : 0UL));
+                else if (shared.Operation != PortableTypedOperation.SharedWrite)
+                    frame.AppendStack(RuntimeCellOperand.Typed(shared.Primitive, effect.After));
+                else if (shared.StoreResult is { } stored) frame.AppendStack(stored);
+            }
+        }
+        else if (proposal.Metadata.Pipe is { Domain: { } domain } designationPipe)
+        {
+            proposal.Bindings?.Validate(Storage);
+            var received = coordinator.CommitTypedDesignationPipe(key, frame.Live, frame.Pc,
+                peers[designationPipe.Peer], designationPipe.Send, domain, designationPipe.Designation, designationPipe.PayloadType);
+            if (received.Waiting)
+            {
+                // Retain the already-charged instruction across suspension.
+                pendingReceive = (frame.Live, frame.Pc);
+                frame.DiscardWorkspace();
+                return;
+            }
+            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
+            if (received.Designation is { } designation)
+            {
+                dynamicDesignations.Add(designation);
+                frame.AppendStack(new Operand.MediumDesignation(designation));
+            }
+        }
+        else if (proposal.Metadata.Pipe is { } pipe)
+        {
+            // Resource effects are ordered exclusively at commit.
+            // A receive appends its result only after publication.
+            proposal.Bindings?.Validate(Storage);
+            var received = coordinator.CommitTypedPipe(key, frame.Live, frame.Pc,
+                peers[pipe.Peer], pipe.Send, pipe.Payload, pipe.Blocking, pipe.PayloadType);
+            if (received.Waiting)
+            {
+                // Leave PC, stack and binding bank unchanged.
+                // A later eligible turn prepares this same occurrence anew.
+                // Retain the already-charged instruction across suspension.
+                pendingReceive = (frame.Live, frame.Pc);
+                frame.DiscardWorkspace();
+                return;
+            }
+            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
+            if (!pipe.Send)
+            {
+                frame.AppendStack(RuntimeCellOperand.Typed(pipe.PayloadType, received.Payload));
+                if (!pipe.Blocking)
+                    frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, received.Received ? 1UL : 0UL));
+            }
+        }
+        else
+        {
+            var instruction = dispatch.Sites[frame.Plan].Function.Code[frame.Pc];
+            bool? capabilityActive = null;
+            if (instruction.Operation == PortableTypedOperation.CapabilityActive && proposal.Metadata.Error is null)
+            {
+                if (frame.CapabilityFrame is not { } queryFrame || runtimeAuthority is null)
+                    throw new InvalidDataException("CAPABILITY_ACTIVE requires owned authority.");
+                proposal.Bindings?.Validate(Storage);
+                capabilityActive = coordinator.CommitCapabilityQuery(key, frame.Live, frame.Pc, instruction.Argument,
+                    () => runtimeAuthority.IsActive(queryFrame, instruction.Argument));
+            }
+            else if (instruction.Operation == PortableTypedOperation.Surrender && proposal.Metadata.Error is null)
+            {
+                if (frame.CapabilityFrame is not { } authorityFrame || runtimeAuthority is null)
+                    throw new InvalidDataException("SURRENDER requires owned authority.");
+                proposal.Bindings?.Validate(Storage);
+                coordinator.CommitCapabilitySurrender(key, frame.Live, frame.Pc, instruction.Argument,
+                    () => runtimeAuthority.Surrender(authorityFrame, instruction.Argument));
+            }
+            else if (decision.Kind != RuntimeTurnKind.Call)
+                coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc);
+            if (proposal.Metadata.Error is { } error) throw error;
+            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
+            if (instruction.Operation == PortableTypedOperation.Initialize)
+                initializedIndividuals.Add(frame.Owned[instruction.Argument]);
+            if (capabilityActive is bool active)
+                frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, active ? 1UL : 0UL));
+            if (instruction.Operation == PortableTypedOperation.Pack)
+                aggregateAllocatedBytes += instruction.AggregateContract!.ByteCount;
+            aggregateAllocatedBytes += proposal.Metadata.AggregateBytes;
+        }
+        frame.Reentry = proposal.Metadata.Reentry;
         }
 
         private Frame Enter(PortableTurnKey key, RuntimeCall<int, Operand> call,
