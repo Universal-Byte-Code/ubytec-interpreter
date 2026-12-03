@@ -274,4 +274,77 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Same(result, rejected.GetSparse());
         Assert.NotSame(rejected, dense.PrepareMeet(4, reuse: false));
     }
+
+    [Fact]
+    public void CanonicalPermutationsPreserveOperandMembershipAndIndependentCounters()
+    {
+        var memo = new PortableCausalTopologyMemo();
+        Row[] original = [new(0, 100, 4), new(1, 100, 3), new(2, 98, 6), new(3, 99, 8)];
+        Row[] reordered = [original[1], original[0], original[3], original[2]];
+        int[] firstMap = new int[4], secondMap = new int[4];
+        var first = memo.CompileCanonical(original, 2, firstMap, out var p, out bool hit);
+        Assert.False(hit);
+        var second = memo.CompileCanonical(reordered, 2, secondMap, out var q, out hit);
+        Assert.True(hit);
+        Assert.Same(first, second);
+        ulong[] a = [5, 11, 19, 23], b = [11, 5, 23, 19];
+        ulong[] canonicalA = new ulong[4], canonicalB = new ulong[4];
+        PortableCausalTopologyMemo.BindCanonicalValues(a, firstMap, canonicalA);
+        PortableCausalTopologyMemo.BindCanonicalValues(b, secondMap, canonicalB);
+        Assert.Equal(canonicalA, canonicalB);
+        var oracle = memo.Compile(original, out var reference, out _).CompileMeet(2, out _);
+        var meet = first.CompileMeet(2, out _);
+        for (ulong d = 0; d < 128; ++d)
+        {
+            ulong expected = oracle.CounterGeneric(reference, a, d);
+            Assert.Equal(expected, meet.Counter(p, canonicalA, d));
+            Assert.Equal(expected, meet.Counter(q, canonicalB, d));
+        }
+        Assert.Throws<ArgumentException>(() =>
+            PortableCausalTopologyMemo.BindCanonicalValues(a, firstMap, a));
+
+        Row[] cross = [original[0], original[2], original[1], original[3]];
+        Assert.NotSame(first, memo.CompileCanonical(cross, 2, secondMap, out _, out _));
+    }
+
+    [Fact]
+    public void CanonicalBindingHandlesDuplicatesWidePlansAndAffineCopies()
+    {
+        var memo = new PortableCausalTopologyMemo();
+        var rng = new Random(71074);
+        foreach (int count in new[] { 0, 1, 8, 64, 65, 129 })
+        {
+            int split = count / 2;
+            var input = Enumerable.Range(0, count).Select(i =>
+            {
+                ulong first = (ulong)(i % 7), step = (ulong)(i % 5 + 1);
+                return new Row(first, first + step * 25, step);
+            }).ToArray();
+            ulong[] values = Enumerable.Range(0, count).Select(i => (ulong)rng.Next(0, 1000)).ToArray();
+            int[] map = new int[count];
+            ulong[] bound = new ulong[count];
+            var plan = memo.CompileCanonical(input, split, map, out var p, out _);
+            PortableCausalTopologyMemo.BindCanonicalValues(values, map, bound);
+            Assert.Equal(Enumerable.Range(0, count).ToArray(), map.Order().ToArray());
+            var oracle = memo.Compile(input, out var q, out _).CompileMeet(split, out _);
+            var compiled = plan.CompileMeet(split, out _);
+            var transformed = input.Select(r => new Row(100 + r.First * 7, 100 + r.Last * 7, r.Step * 7)).ToArray();
+            Array.Reverse(transformed, 0, split);
+            Array.Reverse(transformed, split, count - split);
+            ulong[] permutedValues = (ulong[])values.Clone();
+            Array.Reverse(permutedValues, 0, split);
+            Array.Reverse(permutedValues, split, count - split);
+            var shared = memo.CompileCanonical(transformed, split, map, out var placed, out _);
+            ulong[] transformedBound = new ulong[count];
+            PortableCausalTopologyMemo.BindCanonicalValues(permutedValues, map, transformedBound);
+            var transformedMeet = shared.CompileMeet(split, out _);
+            if (count <= 64) Assert.Same(plan, shared);
+            for (ulong d = 0; d < 200; ++d)
+            {
+                ulong expected = oracle.CounterGeneric(q, values, d);
+                Assert.Equal(expected, compiled.CounterIndexed(p, bound, d));
+                Assert.Equal(expected, transformedMeet.CounterIndexed(placed, transformedBound, 100 + d * 7));
+            }
+        }
+    }
 }

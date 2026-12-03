@@ -684,4 +684,89 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 $"shared-meet,pattern={pattern},rows={rows},mode={(mode == 0 ? "shared" : "private")},instances={instances},probes_per_instance={probes},ns_per_instance={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
+
+    [Theory]
+    [InlineData(8, false)]
+    [InlineData(32, false)]
+    [InlineData(64, false)]
+    [InlineData(32, true)]
+    public void CanonicalTopologyPermutationTradeoff(int rows, bool shuffled)
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
+        const int instances = 2048, samples = 7;
+        int split = rows / 2;
+        var rng = new Random(71075);
+        var inputs = new PortableCausalTopologyMemo.Row[instances][];
+        var counters = new ulong[instances][];
+        var dimensions = new ulong[instances];
+        var expected = new ulong[instances];
+        for (int j = 0; j < instances; ++j)
+        {
+            ulong anchor = (ulong)j * 65536, scale = (ulong)(j % 7 + 1);
+            var input = new PortableCausalTopologyMemo.Row[rows];
+            var values = new ulong[rows];
+            for (int i = 0; i < rows; ++i)
+            {
+                ulong first = (ulong)i * 3, step = (ulong)(i % 7 + 2);
+                input[i] = new(anchor + first * scale, anchor + (first + step * 256) * scale, step * scale);
+                values[i] = (ulong)rng.Next(1, 1000);
+            }
+            if (shuffled)
+                for (int i = rows - 1; i > 0; --i)
+                {
+                    if (i == split) continue;
+                    int k = rng.Next(i >= split ? split : 0, i + 1);
+                    (input[i], input[k]) = (input[k], input[i]);
+                    (values[i], values[k]) = (values[k], values[i]);
+                }
+            ulong d = anchor + (ulong)(j % 512) * scale;
+            ulong left = 0, right = 0;
+            for (int i = 0; i < rows; ++i)
+            {
+                var row = input[i];
+                if (d < row.First || d > row.Last || (d - row.First) % row.Step != 0) continue;
+                if (i < split) left = Math.Max(left, values[i]);
+                else right = Math.Max(right, values[i]);
+            }
+            inputs[j] = input; counters[j] = values; dimensions[j] = d;
+            expected[j] = Math.Min(left, right);
+        }
+
+        var times = new double[2, samples];
+        var allocations = new long[2, samples];
+        var hits = new int[2, samples];
+        var actual = new ulong[instances];
+        int[] map = new int[rows];
+        ulong[] bound = new ulong[rows];
+        for (int i = 0; i < samples; ++i)
+            for (int offset = 0; offset < 2; ++offset)
+            {
+                int mode = (i + offset) % 2, found = 0;
+                var memo = new PortableCausalTopologyMemo();
+                long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                for (int j = 0; j < instances; ++j)
+                {
+                    PortableCausalTopologyMemo.Placement placement;
+                    bool hit;
+                    var plan = mode == 0 ? memo.CompileCanonical(inputs[j], split, map, out placement, out hit)
+                        : memo.Compile(inputs[j], out placement, out hit);
+                    if (hit) ++found;
+                    if (mode == 0) PortableCausalTopologyMemo.BindCanonicalValues(counters[j], map, bound);
+                    actual[j] = plan.PrepareMeet(split).Generic.CounterIndexed(placement,
+                        mode == 0 ? bound : counters[j], dimensions[j]);
+                }
+                times[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / instances;
+                allocations[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
+                hits[mode, i] = found;
+                Assert.Equal(expected, actual);
+            }
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            int m = mode;
+            double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
+            long bytes = Enumerable.Range(0, samples).Select(i => allocations[m, i]).Order().ElementAt(3);
+            output.WriteLine(FormattableString.Invariant(
+                $"canonical-topology,rows={rows},shuffled={shuffled},mode={(mode == 0 ? "canonical" : "ordered")},instances={instances},hits={hits[m,3]},ns_per_instance={ns:F1},alloc={bytes},samples={samples}"));
+        }
+    }
 }

@@ -464,9 +464,65 @@ internal sealed class PortableCausalTopologyMemo
     {
         Span<Row> scratch = input.Length <= 64 ? stackalloc Row[input.Length] : new Row[input.Length];
         ulong hash = Normalize(input, scratch, out placement);
+        return Lookup(scratch, hash, out hit, useCache);
+    }
+
+    private readonly record struct CanonicalEntry(Row Geometry, int InputSlot) : IComparable<CanonicalEntry>
+    {
+        public int CompareTo(CanonicalEntry other)
+        {
+            int order = Geometry.First.CompareTo(other.Geometry.First);
+            if (order == 0) order = Geometry.Last.CompareTo(other.Geometry.Last);
+            if (order == 0) order = Geometry.Step.CompareTo(other.Geometry.Step);
+            return order == 0 ? InputSlot.CompareTo(other.InputSlot) : order;
+        }
+    }
+
+    // Sort only within each operand. A meet's split remains semantically
+    // significant. Return an explicit canonical-slot -> original-slot map;
+    // never intern the map or any of the caller's causal values.
+    internal Plan CompileCanonical(ReadOnlySpan<Row> input, int split,
+        Span<int> canonicalToInput, out Placement placement, out bool hit, bool useCache = true)
+    {
+        if ((uint)split > (uint)input.Length) throw new ArgumentOutOfRangeException(nameof(split));
+        if (canonicalToInput.Length != input.Length)
+            throw new ArgumentException("Permutation slots do not match topology.");
+        Span<Row> normalized = input.Length <= 64 ? stackalloc Row[input.Length] : new Row[input.Length];
+        Normalize(input, normalized, out placement);
+        Span<CanonicalEntry> entries = input.Length <= 64
+            ? stackalloc CanonicalEntry[input.Length] : new CanonicalEntry[input.Length];
+        for (int i = 0; i < entries.Length; ++i) entries[i] = new(normalized[i], i);
+        entries[..split].Sort();
+        entries[split..].Sort();
+        ulong hash = Mix(14695981039346656037UL, (ulong)input.Length);
+        for (int i = 0; i < entries.Length; ++i)
+        {
+            Row row = entries[i].Geometry;
+            normalized[i] = row;
+            canonicalToInput[i] = entries[i].InputSlot;
+            hash = Mix(Mix(Mix(hash, row.First), row.Last), row.Step);
+        }
+        return Lookup(normalized, hash, out hit, useCache);
+    }
+
+    // Caller-owned buffers avoid allocations in the common small-plan case.
+    // Overlap is rejected to avoid clobbering source slots during permutation.
+    internal static void BindCanonicalValues(ReadOnlySpan<ulong> source,
+        ReadOnlySpan<int> canonicalToInput, Span<ulong> destination)
+    {
+        if (source.Length != canonicalToInput.Length || destination.Length != source.Length)
+            throw new ArgumentException("Counter slots do not match permutation.");
+        if (source.Overlaps(destination))
+            throw new ArgumentException("Canonical binding requires non-overlapping buffers.");
+        for (int i = 0; i < destination.Length; ++i)
+            destination[i] = source[canonicalToInput[i]];
+    }
+
+    private Plan Lookup(ReadOnlySpan<Row> scratch, ulong hash, out bool hit, bool useCache)
+    {
         hit = false;
         // Large plans still work, but are never admitted to this cache.
-        if (!useCache || input.Length > 64) return new Plan(scratch, hash);
+        if (!useCache || scratch.Length > 64) return new Plan(scratch, hash);
         int index = (int)(hash & (ulong)(slots.Length - 1));
         var existing = System.Threading.Volatile.Read(ref slots[index]);
         if (existing is not null && existing.Hash == hash && existing.Matches(scratch))
