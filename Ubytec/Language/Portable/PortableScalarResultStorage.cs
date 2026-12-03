@@ -7,7 +7,7 @@ namespace Ubytec.Language.Portable;
 /// public projection never distinguishes void/trap/value.</summary>
 internal sealed class PortableScalarResultStorage : IReadOnlyList<ulong?>, IDisposable
 {
-    private sealed record Cell(ulong? Value);
+    internal sealed record Cell(ulong? Value);
     private readonly PortableProtectedSequence<Cell> cells = new();
     internal IReadOnlyList<PortableScalarResultProjection> PublicResults { get; }
 

@@ -386,9 +386,12 @@ public sealed class PortableTemporalSharedEffectsTests
         using var replay = Run(true, replayCoordinator);
         replayCoordinator.VerifyReplayComplete(serial);
         Assert.Equal(serial.Resources.ToArray(), replay.Resources.ToArray());
-        Assert.IsType<PortableProtectedSequence<string>>(serial.Resources);
+        Assert.IsType<PortableSnapshotResources>(serial.Resources);
         serialCoordinator.Dispose();
         Assert.Contains(serial.Resources, row => row.Contains("\"Value\":42"));
+        var retained = serial.Resources;
+        serial.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => { _ = retained[0]; });
     }
 
     [Fact]

@@ -139,6 +139,26 @@ public sealed class PortableTemporalScalarReferenceTests
     }
 
     [Fact]
+    public void ProtectedScalarResultCodecHasCanonicalFixedExtent()
+    {
+        foreach (ulong? value in new ulong?[] { null, 0, 42, ulong.MaxValue })
+        {
+            var cell = new PortableScalarResultStorage.Cell(value);
+            byte[] bytes = PortableEventBinaryCodec.EncodeProtected(cell);
+            Assert.Equal(9, bytes.Length);
+            Assert.Equal(cell, PortableEventBinaryCodec.DecodeProtected<PortableScalarResultStorage.Cell>(bytes));
+            Assert.Throws<InvalidDataException>(() => PortableEventBinaryCodec.DecodeProtected<PortableScalarResultStorage.Cell>(bytes[..8]));
+            Assert.Throws<InvalidDataException>(() => PortableEventBinaryCodec.DecodeProtected<PortableScalarResultStorage.Cell>(bytes.Concat(new byte[] { 0 }).ToArray()));
+        }
+        byte[] noncanonical = new byte[9];
+        noncanonical[1] = 1;
+        Assert.Throws<InvalidDataException>(() => PortableEventBinaryCodec.DecodeProtected<PortableScalarResultStorage.Cell>(noncanonical));
+        noncanonical[0] = 2;
+        Assert.Throws<InvalidDataException>(() => PortableEventBinaryCodec.DecodeProtected<PortableScalarResultStorage.Cell>(noncanonical));
+        Assert.Throws<NotSupportedException>(() => PortableEventBinaryCodec.EncodeProtected(new object()));
+    }
+
+    [Fact]
     public void ProtectedHistorySerializesLogicalValuesAndRetiresSecretReads()
     {
         using var first = new PortableProtectedSequence<string>();

@@ -276,6 +276,11 @@ internal static class PortableEventBinaryCodec
                 if (row.Occurrence is { } occurrence) WritePortableInstructionOccurrence(w, occurrence);
                 WriteOptionalU64(w, row.Result);
                 break;
+            case PortableScalarResultStorage.Cell row:
+                // Fixed extent: secret null and value results have identical ciphertext lengths.
+                w.Bool(row.Value.HasValue);
+                w.U64(row.Value.GetValueOrDefault());
+                break;
             case PortableSnapshotContext row:
                 WriteSnapshotContext(w, row);
                 break;
@@ -298,6 +303,13 @@ internal static class PortableEventBinaryCodec
                 ReadPortablePublishedEvent(r), r.U64(),
                 r.Bool() ? ReadPortableInstructionOccurrence(r) : (PortableInstructionOccurrence?)null,
                 r.Bool() ? r.U64() : (ulong?)null);
+        else if (typeof(T) == typeof(PortableScalarResultStorage.Cell))
+        {
+            bool present = r.Bool();
+            ulong bits = r.U64();
+            if (!present && bits != 0) throw new InvalidDataException("Noncanonical absent scalar result.");
+            value = new PortableScalarResultStorage.Cell(present ? bits : (ulong?)null);
+        }
         else if (typeof(T) == typeof(PortableSnapshotContext))
             value = new PortableSnapshotContext(r.U64(),
                 r.String() ?? throw new InvalidDataException("Null context status."), r.Bool(), r.Bool(),
