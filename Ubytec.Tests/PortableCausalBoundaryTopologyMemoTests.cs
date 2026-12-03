@@ -77,4 +77,70 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Equal(2UL, wide.Counter(p, [2, 9], ulong.MaxValue - 1));
         Assert.Throws<ArgumentException>(() => memo.Compile([new(1, 4, 2)], out _, out _));
     }
+
+    [Fact]
+    public void CompiledMeetIsExactAndReusableAcrossAffinePlacements()
+    {
+        var memo = new PortableCausalTopologyMemo();
+        Row[] rows = [new(0, 100, 4), new(1, 100, 3), new(2, 98, 6), new(3, 99, 8)];
+        var plan = memo.Compile(rows, out var placement, out _);
+        var meet = plan.CompileMeet(2, out bool hit);
+        Assert.False(hit);
+        Assert.Same(meet, plan.CompileMeet(2, out hit));
+        Assert.True(hit);
+        var shifted = rows.Select(r => new Row(1000 + 7 * r.First, 1000 + 7 * r.Last, 7 * r.Step)).ToArray();
+        var shared = memo.Compile(shifted, out var shiftedPlacement, out hit);
+        Assert.True(hit);
+        Assert.Same(meet, shared.CompileMeet(2, out hit));
+        Assert.True(hit);
+        for (ulong d = 0; d < 120; ++d)
+            foreach (ulong[] values in new ulong[][] { [2, 8, 5, 1], [99, 0, 2, 50], [0, 0, 7, 9] })
+            {
+                ulong expected = meet.CounterGeneric(placement, values, d);
+                Assert.Equal(expected, meet.Counter(placement, values, d));
+                Assert.Equal(expected, meet.Counter(shiftedPlacement, values, 1000 + 7 * d));
+                Assert.Equal(0UL, meet.Counter(shiftedPlacement, values, 1001 + 7 * d));
+            }
+        Assert.NotSame(meet, plan.CompileMeet(1, out hit));
+        Assert.False(hit);
+        Assert.Equal(0UL, plan.CompileMeet(0, out _).Counter(placement, [1, 2, 3, 4], 4));
+        ulong[] joined = new ulong[4];
+        plan.JoinValues([1, 9, 0, 7], [5, 1, 2, 7], joined);
+        Assert.Equal(new ulong[] { 5, 9, 2, 7 }, joined);
+        plan.JoinValues(joined, [1, 10, 0, 8], joined);
+        Assert.Equal(new ulong[] { 5, 10, 2, 8 }, joined);
+    }
+
+    [Fact]
+    public void CompiledMeetMatchesRandomFiniteProgressionsAndWidePeriods()
+    {
+        var memo = new PortableCausalTopologyMemo();
+        var rng = new Random(71071);
+        for (int trial = 0; trial < 96; ++trial)
+        {
+            int count = trial % 8 == 0 ? 70 : rng.Next(2, 25);
+            var rows = new Row[count];
+            var values = new ulong[count];
+            for (int i = 0; i < count; ++i)
+            {
+                ulong start = (ulong)rng.Next(100);
+                ulong step = (ulong)rng.Next(1, 90);
+                rows[i] = new(start, start + step * (ulong)rng.Next(0, 50), step);
+                values[i] = (ulong)rng.Next(0, 100);
+            }
+            var plan = memo.Compile(rows, out var placement, out _);
+            int split = count / 2;
+            var meet = plan.CompileMeet(split, out _);
+            for (ulong d = 0; d < 4500; d += 11)
+                Assert.Equal(meet.CounterGeneric(placement, values, d), meet.Counter(placement, values, d));
+        }
+        ulong a = ulong.MaxValue - 2, b = ulong.MaxValue - 4;
+        var wide = memo.Compile([new(0, a, a), new(0, b, b), new(ulong.MaxValue, ulong.MaxValue, 0)],
+            out var p, out _);
+        var intersection = wide.CompileMeet(1, out _);
+        Assert.Equal(1, intersection.IntersectionCount);
+        Assert.Equal(5UL, intersection.Counter(p, [7, 5, 9], 0));
+        Assert.Equal(0UL, intersection.Counter(p, [7, 5, 9], a));
+        Assert.Equal(0UL, intersection.Counter(p, [7, 5, 9], ulong.MaxValue));
+    }
 }

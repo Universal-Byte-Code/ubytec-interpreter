@@ -25,6 +25,7 @@ internal sealed class PortableCausalTopologyMemo
     {
         private readonly Row[] rows;
         private readonly ulong[]? candidates;
+        private MeetPlan? meet;
         internal ulong Hash { get; }
         internal int Count => rows.Length;
 
@@ -50,6 +51,134 @@ internal sealed class PortableCausalTopologyMemo
                     residue = (residue + step) & 63;
                     if (residue == initial) break;
                 }
+            }
+        }
+
+
+        // A single cached split per topology, bounded by the plan's admission
+        // policy. Replacing it does not invalidate previously returned plans.
+        internal MeetPlan CompileMeet(int split, out bool hit, bool useCache = true)
+        {
+            if ((uint)split > (uint)rows.Length) throw new ArgumentOutOfRangeException(nameof(split));
+            var existing = System.Threading.Volatile.Read(ref meet);
+            if (useCache && existing is not null && existing.Split == split)
+            {
+                hit = true;
+                return existing;
+            }
+            hit = false;
+            var compiled = new MeetPlan(rows, split);
+            if (useCache && rows.Length <= 64)
+                System.Threading.Volatile.Write(ref meet, compiled);
+            return compiled;
+        }
+
+        // Join of two states sharing exactly the same geometry and placement.
+        // Caller owns the destination; all values are freshly evaluated.
+        internal void JoinValues(ReadOnlySpan<ulong> left, ReadOnlySpan<ulong> right, Span<ulong> result)
+        {
+            if (left.Length != rows.Length || right.Length != rows.Length || result.Length != rows.Length)
+                throw new ArgumentException("Counter slots do not match topology.");
+            if ((left.Overlaps(result, out int a) && a != 0) ||
+                (right.Overlaps(result, out int b) && b != 0))
+                throw new ArgumentException("Partially overlapping counter slots.");
+            for (int i = 0; i < rows.Length; ++i) result[i] = Math.Max(left[i], right[i]);
+        }
+
+        internal sealed class MeetPlan
+        {
+            private readonly record struct Pair(Row Region, int Left, int Right);
+            private readonly Row[] source;
+            private readonly Pair[]? intersections;
+            internal int Split { get; }
+            internal int IntersectionCount => intersections?.Length ?? -1;
+
+            internal MeetPlan(Row[] source, int split)
+            {
+                this.source = source; Split = split;
+                // Large or expensive plans use the exact generic path. This
+                // budget limits compilation work only, never logical history.
+                if ((long)split * (source.Length - split) > 1024) return;
+                var pairs = new List<Pair>();
+                for (int i = 0; i < split; ++i)
+                    for (int j = split; j < source.Length; ++j)
+                        if (Intersect(source[i], source[j]) is { } overlap)
+                            pairs.Add(new(overlap, i, j));
+                intersections = pairs.ToArray();
+            }
+
+            internal ulong Counter(Placement placement, ReadOnlySpan<ulong> values, ulong dimension)
+            {
+                if (values.Length != source.Length) throw new ArgumentException("Counter slots do not match topology.");
+                if (!placement.TryNormalize(dimension, out ulong coordinate)) return 0;
+                if (intersections is null) return Generic(coordinate, values);
+                ulong result = 0;
+                foreach (var pair in intersections)
+                {
+                    ulong value = Math.Min(values[pair.Left], values[pair.Right]);
+                    if (value > result && Contains(pair.Region, coordinate)) result = value;
+                }
+                return result;
+            }
+
+            internal ulong CounterGeneric(Placement placement, ReadOnlySpan<ulong> values, ulong dimension)
+            {
+                if (values.Length != source.Length) throw new ArgumentException("Counter slots do not match topology.");
+                return placement.TryNormalize(dimension, out ulong coordinate) ? Generic(coordinate, values) : 0;
+            }
+
+            private ulong Generic(ulong coordinate, ReadOnlySpan<ulong> values)
+            {
+                ulong left = 0, right = 0;
+                for (int i = 0; i < Split; ++i)
+                    if (values[i] > left && Contains(source[i], coordinate)) left = values[i];
+                if (left == 0) return 0;
+                for (int i = Split; i < source.Length; ++i)
+                    if (values[i] > right && Contains(source[i], coordinate)) right = values[i];
+                return Math.Min(left, right);
+            }
+
+            private static BigInteger Mod(BigInteger value, BigInteger divisor)
+            {
+                var result = value % divisor;
+                return result.Sign < 0 ? result + divisor : result;
+            }
+
+            private static BigInteger Inverse(BigInteger value, BigInteger modulus)
+            {
+                BigInteger r = modulus, nextR = Mod(value, modulus), t = 0, nextT = 1;
+                while (nextR != 0)
+                {
+                    BigInteger q = r / nextR;
+                    (r, nextR) = (nextR, r - q * nextR);
+                    (t, nextT) = (nextT, t - q * nextT);
+                }
+                return Mod(t, modulus);
+            }
+
+            // CRT is compiled once with wide arithmetic. A period exceeding
+            // u64 can contribute at most one point in a u64 interval.
+            private static Row? Intersect(Row a, Row b)
+            {
+                ulong lower = Math.Max(a.First, b.First), upper = Math.Min(a.Last, b.Last);
+                if (lower > upper) return null;
+                if (a.Step == 0) return Contains(b, a.First) ? a : null;
+                if (b.Step == 0) return Contains(a, b.First) ? b : null;
+                if (lower == upper) return Contains(a, lower) && Contains(b, lower)
+                    ? new Row(lower, lower, 0) : null;
+
+                ulong gcd = Gcd(a.Step, b.Step);
+                BigInteger delta = (BigInteger)b.First - a.First;
+                if (delta % gcd != 0) return null;
+                BigInteger modulus = b.Step / gcd;
+                BigInteger multiplier = modulus == 1 ? 0 :
+                    Mod((delta / gcd) * Inverse(a.Step / gcd, modulus), modulus);
+                BigInteger period = (BigInteger)a.Step * modulus;
+                BigInteger residue = Mod((BigInteger)a.First + a.Step * multiplier, period);
+                BigInteger first = (BigInteger)lower + Mod(residue - lower, period);
+                if (first > upper) return null;
+                BigInteger last = first + ((upper - first) / period) * period;
+                return new Row((ulong)first, (ulong)last, first == last ? 0 : (ulong)period);
             }
         }
 
