@@ -307,4 +307,35 @@ public sealed class PortableRuntimeIdentityTests
         Assert.Throws<InvalidOperationException>(() => runtime.Enter(c, newInstance, 0));
         Assert.True(runtime.CreateContext().Ordinal > c.Ordinal);
     }
+
+    [Fact]
+    public void TypedOccurrenceCachePreservesCurrentActivationAndFullInstructionOrdinal()
+    {
+        var runtime = new PortableRuntimeIdentity();
+        var type = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var code = Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 130).ToArray();
+        PortableTypedFunction[] functions = [new([], 0, type, code)];
+        var instance = runtime.RegisterManagedTyped(functions, new string('A', 64));
+        var context = runtime.CreateContext();
+        var first = runtime.Enter(context, instance, 0);
+        var zero = runtime.CurrentTypedInstructionEvent(first, 0);
+        Assert.Same(zero, runtime.CurrentTypedInstructionEvent(first, 0));
+        Assert.Same(zero.Activation, runtime.CurrentTypedActivation(first));
+        var collided = runtime.CurrentTypedInstructionEvent(first, 64);
+        Assert.Equal(64, collided.Instruction!.InstructionOrdinal);
+        Assert.Equal(zero, runtime.CurrentTypedInstructionEvent(first, 0));
+        Assert.Throws<InvalidDataException>(() => runtime.CurrentTypedInstructionEvent(first, 130));
+        Assert.Throws<InvalidDataException>(() => runtime.CurrentTypedInstructionEvent(first, -1));
+        var nested = runtime.Enter(context, instance, 0);
+        Assert.Throws<InvalidOperationException>(() => runtime.CurrentTypedInstructionEvent(first, 0));
+        Assert.NotEqual(zero.Activation, runtime.CurrentTypedInstructionEvent(nested, 0).Activation);
+        runtime.Leave(nested);
+        Assert.Equal(zero, runtime.CurrentTypedInstructionEvent(first, 0));
+        runtime.Leave(first);
+        Assert.Throws<InvalidOperationException>(() => runtime.CurrentTypedInstructionEvent(first, 0));
+        runtime.Unload(instance);
+        runtime.RetireContext(context);
+    }
 }

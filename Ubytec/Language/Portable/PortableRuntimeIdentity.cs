@@ -85,7 +85,13 @@ public sealed class PortableRuntimeIdentity
             Guarded is not null ? Guarded.TryFind(function, offset, out occurrence) :
                 Sites!.TryGetValue((function, offset), out occurrence);
     }
-    private sealed record Activation(PortableActivationId Id, PortableLoadedInstanceId Instance, uint Function);
+    private sealed record Activation(PortableActivationId Id, PortableLoadedInstanceId Instance, uint Function)
+    {
+        // Private, activation-local cache. Neither static opcode metadata nor
+        // cached event descriptions grant authority to enter another activation.
+        internal PortableTypedActivationSite? TypedSite;
+        internal PortableTypedEventData?[]? TypedEvents;
+    }
     private sealed class Context
     {
         internal ulong LastActivation;
@@ -183,26 +189,46 @@ public sealed class PortableRuntimeIdentity
             throw new InvalidOperationException("Loaded instance is not the admitted typed artifact.");
     }
 
-    internal PortableTypedActivationSite CurrentTypedActivation(PortableActivationId id)
+    private Activation RequireCurrentTyped(PortableActivationId id)
     {
         var context = GetContext(id.Context);
         if (!context.Stack.TryPeek(out var active) || active.Id != id)
             throw new InvalidOperationException("Typed activation is not current.");
-        var loaded = Instance(active.Instance);
-        if (loaded.TypedDigest is not { } digest || loaded.TypedOpcodes is null)
-            throw new InvalidOperationException("Activation has no admitted typed occurrences.");
-        return new(active.Instance.Ordinal, id.Ordinal, active.Function, digest);
+        return active;
     }
 
-    internal PortableTypedInstructionSite CurrentTypedInstruction(PortableActivationId id, int pc)
+    private PortableTypedActivationSite TypedSite(Activation active, Loaded loaded)
     {
-        var site = CurrentTypedActivation(id);
-        var active = GetContext(id.Context).Stack.Peek();
-        var opcodes = Instance(active.Instance).TypedOpcodes![active.Function];
+        if (loaded.TypedDigest is not { } digest || loaded.TypedOpcodes is null)
+            throw new InvalidOperationException("Activation has no admitted typed occurrences.");
+        return active.TypedSite ??= new(active.Instance.Ordinal, active.Id.Ordinal, active.Function, digest);
+    }
+
+    internal PortableTypedActivationSite CurrentTypedActivation(PortableActivationId id)
+    {
+        var active = RequireCurrentTyped(id);
+        return TypedSite(active, Instance(active.Instance));
+    }
+
+    internal PortableTypedEventData CurrentTypedInstructionEvent(PortableActivationId id, int pc)
+    {
+        var active = RequireCurrentTyped(id);
+        var loaded = Instance(active.Instance);
+        var site = TypedSite(active, loaded);
+        var opcodes = loaded.TypedOpcodes![active.Function];
         if ((uint)pc >= (uint)opcodes.Length)
             throw new InvalidDataException("Typed instruction ordinal is outside the admitted function.");
-        return new(site, pc, opcodes[pc]);
+        // Small functions get exact indexing. Large functions use a bounded
+        // direct-mapped cache and validate the full PC on every hit.
+        var cache = active.TypedEvents ??= new PortableTypedEventData?[Math.Min(opcodes.Length, 64)];
+        int index = pc % cache.Length;
+        var cached = cache[index];
+        if (cached?.Instruction?.InstructionOrdinal == pc) return cached;
+        return cache[index] = new(site, new PortableTypedInstructionSite(site, pc, opcodes[pc]));
     }
+
+    internal PortableTypedInstructionSite CurrentTypedInstruction(PortableActivationId id, int pc) =>
+        CurrentTypedInstructionEvent(id, pc).Instruction!;
 
     internal void RequireManagedSource(PortableLoadedInstanceId id)
     {

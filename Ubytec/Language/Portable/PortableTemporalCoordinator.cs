@@ -650,10 +650,10 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     {
         RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign typed activation.");
-        var site = Identity.CurrentTypedInstruction(activation, pc);
+        var typed = Identity.CurrentTypedInstructionEvent(activation, pc);
         Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
             PortableTemporalEffectKind.TypedInstruction, key.Round, (ulong)pc, NominalAdmissionDependencies(), activation.Ordinal,
-            Typed: new(site.Activation, site)));
+            Typed: typed));
     }
 
     internal void CommitCapabilitySurrender(PortableTurnKey key, PortableActivationId activation,
