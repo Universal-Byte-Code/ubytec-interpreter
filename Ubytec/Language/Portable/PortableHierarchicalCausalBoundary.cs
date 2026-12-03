@@ -11,11 +11,12 @@ internal sealed class PortableHierarchicalCausalBoundary
         internal readonly Node? Left, Right;
         internal readonly PortableCompositeCausalBoundary Block;
         internal readonly PortableCompositeCausalBoundary.PackedRun[]? Packed;
+        internal readonly PortableCompositeCausalBoundary.TopologyBinding? Topology;
         internal readonly int Height;
         internal readonly bool UsefulModulus;
         internal readonly ulong Min, Max, Ceiling, Residues, Modulus;
 
-        internal Node(PortableCompositeCausalBoundary block)
+        internal Node(PortableCompositeCausalBoundary block, PortableCausalTopologyMemo? memo)
         {
             Block = block;
             (Min, Max, Ceiling) = block.Bounds();
@@ -24,7 +25,8 @@ internal sealed class PortableHierarchicalCausalBoundary
             Modulus = block.AffineHull().Modulus;
             UsefulModulus = Modulus > 1 && 64UL % Modulus != 0;
             // Focus extra storage on leaves without a useful common modulus.
-            if (Modulus == 1) Packed = block.TryPackRuns();
+            if (memo is not null) Topology = block.TryBindTopology(memo);
+            if (Topology is null && Modulus == 1) Packed = block.TryPackRuns();
         }
 
         internal Node(Node left, Node right)
@@ -49,9 +51,13 @@ internal sealed class PortableHierarchicalCausalBoundary
             if (pruning >= 2 && UsefulModulus &&
                 (dimension - Min) % Modulus != 0) return known;
             if (Left is null)
+            {
+                if (pruning >= 3 && Topology is not null)
+                    return Math.Max(known, Topology.Counter(dimension));
                 return pruning >= 3 && Packed is not null
                     ? PortableCompositeCausalBoundary.PackedCounter(Packed, dimension, known)
                     : Math.Max(known, Block.Counter(dimension));
+            }
             // Visit the stronger bound first to maximize pruning.
             return Left.Ceiling >= Right!.Ceiling
                 ? Right.Counter(dimension, Left.Counter(dimension, known, residueBit, pruning), residueBit, pruning)
@@ -66,17 +72,20 @@ internal sealed class PortableHierarchicalCausalBoundary
     private readonly PortableCausalBoundary radix;
     private readonly PortableCompositeCausalBoundary active;
     private readonly Root? roots;
+    private readonly PortableCausalTopologyMemo? topologyMemo;
     internal long SealedBlocks { get; }
 
     private PortableHierarchicalCausalBoundary(PortableCausalBoundary radix,
-        PortableCompositeCausalBoundary active, Root? roots, long sealedBlocks)
+        PortableCompositeCausalBoundary active, Root? roots, long sealedBlocks,
+        PortableCausalTopologyMemo? topologyMemo)
     {
         this.radix = radix; this.active = active; this.roots = roots;
         SealedBlocks = sealedBlocks;
+        this.topologyMemo = topologyMemo;
     }
 
-    internal static PortableHierarchicalCausalBoundary Empty(Guid session) =>
-        new(PortableCausalBoundary.Empty(session), PortableCompositeCausalBoundary.Empty(session), null, 0);
+    internal static PortableHierarchicalCausalBoundary Empty(Guid session, PortableCausalTopologyMemo? memo = null) =>
+        new(PortableCausalBoundary.Empty(session), PortableCompositeCausalBoundary.Empty(session), null, 0, memo);
 
 
     // Experimental bulk construction. Ordering is permitted because pointwise
@@ -102,6 +111,21 @@ internal sealed class PortableHierarchicalCausalBoundary
         return (x << 32) | (x >> 32);
     }
 
+    // Diagnostic counts for validation, not a hot-path traversal.
+    internal (long Bound, long Reused) TopologyBindings()
+    {
+        long bound = 0, reused = 0;
+        void Count(Node node)
+        {
+            if (node.Left is not null) { Count(node.Left); Count(node.Right!); return; }
+            if (node.Topology is not { } binding) return;
+            bound++;
+            if (binding.CacheHit) reused++;
+        }
+        for (var root = roots; root is not null; root = root.Next) Count(root.Tree);
+        return (bound, reused);
+    }
+
     internal ulong Counter(ulong dimension) => CounterCore(dimension, 3);
 
     internal ulong CounterWithAffineHullOnly(ulong dimension) => CounterCore(dimension, 2);
@@ -120,13 +144,13 @@ internal sealed class PortableHierarchicalCausalBoundary
     }
 
     internal PortableHierarchicalCausalBoundary JoinRadix(PortableCausalBoundary other) =>
-        new(radix.Join(other), active, roots, SealedBlocks);
+        new(radix.Join(other), active, roots, SealedBlocks, topologyMemo);
 
     internal PortableHierarchicalCausalBoundary Join(PortableSymbolicCausalBoundary incoming)
     {
         if (incoming.Session != radix.Session) throw new InvalidOperationException("Incompatible causal sessions.");
         if (incoming.Stride == 1 && incoming.Runs.Length >= 8)
-            return new(incoming.JoinIntoRadix(radix), active, roots, SealedBlocks);
+            return new(incoming.JoinIntoRadix(radix), active, roots, SealedBlocks, topologyMemo);
         return JoinComposite(new PortableCompositeCausalBoundary(incoming));
     }
 
@@ -134,10 +158,11 @@ internal sealed class PortableHierarchicalCausalBoundary
     {
         if (block.Session != radix.Session) throw new InvalidOperationException("Incompatible causal sessions.");
         if (active.TryJoin(block) is { } joined)
-            return new(radix, joined, roots, SealedBlocks);
+            return new(radix, joined, roots, SealedBlocks, topologyMemo);
 
         // Seal the active block, not the entire causal history.
-        return new(radix, block, CarryLeaf(roots, new Node(active)), checked(SealedBlocks + 1));
+        return new(radix, block, CarryLeaf(roots, new Node(active, topologyMemo)),
+            checked(SealedBlocks + 1), topologyMemo);
     }
 
     // Existing leaf identity is preserved across carries and joins.
@@ -188,7 +213,7 @@ internal sealed class PortableHierarchicalCausalBoundary
                 sealedCount = checked(sealedCount + 1);
             }
             for (var root = other.roots; root is not null; root = root.Next) Include(root.Tree);
-            merged = new(merged.radix, merged.active, forest, sealedCount);
+            merged = new(merged.radix, merged.active, forest, sealedCount, merged.topologyMemo);
         }
         return merged.JoinComposite(other.active);
     }
@@ -197,7 +222,7 @@ internal sealed class PortableHierarchicalCausalBoundary
     {
         ulong value = checked(Counter(dimension) + 1);
         return new(radix.JoinSymbolic(1, 0, [new(dimension, (UInt128)dimension + 1, value)]),
-            active, roots, SealedBlocks);
+            active, roots, SealedBlocks, topologyMemo);
     }
 
     // Explicit finite materialization for differential testing only.

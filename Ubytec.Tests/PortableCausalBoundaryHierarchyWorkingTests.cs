@@ -83,6 +83,49 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
     }
 
     [Fact]
+    public void SealedTopologyReusesGeometryWithoutSharingValuesOrPlacement()
+    {
+        Guid session = Guid.NewGuid();
+        var memo = new PortableCausalTopologyMemo(64);
+        PortableCompositeCausalBoundary Block(ulong anchor, ulong scale, ulong value)
+        {
+            var part = PortableSymbolicCausalBoundary.Create(session, scale, anchor % scale,
+                Enumerable.Range(0, 8).Select(i =>
+                {
+                    UInt128 start = (UInt128)(anchor / scale) + (ulong)i * 3;
+                    return new PortableCausalBoundary.UniformInterval(start, start + 2, value + (ulong)i);
+                }).ToArray());
+            return new(part);
+        }
+        var a = Block(0, 1, 10);
+        var b = Block(100, 5, 100);
+        var first = a.TryBindTopology(memo)!;
+        var second = b.TryBindTopology(memo)!;
+        Assert.False(first.CacheHit);
+        Assert.True(second.CacheHit);
+        Assert.Same(first.Plan, second.Plan);
+        for (ulong i = 0; i < 30; ++i)
+        {
+            Assert.Equal(a.Counter(i), first.Counter(i));
+            Assert.Equal(b.Counter(100 + i * 5), second.Counter(100 + i * 5));
+            Assert.Equal(0UL, second.Counter(101 + i * 5));
+        }
+        // Force sealing via incompatible high-run blocks; the hierarchy
+        // must keep its old values after another binding hits the cache.
+        var left = PortableHierarchicalCausalBoundary.Empty(session, memo).JoinComposite(a);
+        for (ulong i = 1; i < 24; ++i)
+            left = left.JoinComposite(Block(i * 1000, 257, 10 + i));
+        var diagnostic = left.TopologyBindings();
+        Assert.True(diagnostic.Bound > 0);
+        Assert.True(diagnostic.Reused > 0);
+        var oracle = left.ToRadix();
+        for (ulong i = 0; i < 40000; i += 17)
+            Assert.Equal(oracle.Counter(i), left.Counter(i));
+        Assert.Equal(10UL, first.Counter(0));
+        Assert.Equal(100UL, second.Counter(100));
+    }
+
+    [Fact]
     public void ForestCarryAndRandomOperationsMatchRadix()
     {
         var session = Guid.NewGuid();

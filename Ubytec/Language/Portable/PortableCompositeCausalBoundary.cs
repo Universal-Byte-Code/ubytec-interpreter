@@ -186,6 +186,47 @@ internal readonly struct PortableCompositeCausalBoundary
         return (anchor, modulus);
     }
 
+    // Only the normalized geometry is interned. Placement and counters
+    // are owned by this immutable leaf binding, never by the shared plan.
+    internal sealed class TopologyBinding(PortableCausalTopologyMemo.Plan plan,
+        PortableCausalTopologyMemo.Placement placement, ulong[] values, bool hit)
+    {
+        internal PortableCausalTopologyMemo.Plan Plan { get; } = plan;
+        internal bool CacheHit { get; } = hit;
+        internal ulong Counter(ulong dimension) => Plan.Counter(placement, values, dimension);
+    }
+
+    internal TopologyBinding? TryBindTopology(PortableCausalTopologyMemo memo)
+    {
+        const int minimum = 4, maximum = 16;
+        int count = 0;
+        for (int i = 0; i < ComponentCount; ++i)
+        {
+            int length = Component(i).Runs.Length;
+            if (length > maximum - count) return null;
+            count += length;
+        }
+        if (count < minimum) return null;
+        Span<PortableCausalTopologyMemo.Row> rows = stackalloc PortableCausalTopologyMemo.Row[count];
+        Span<ulong> source = stackalloc ulong[count];
+        Span<int> permutation = stackalloc int[count];
+        int used = 0;
+        for (int i = 0; i < ComponentCount; ++i)
+        {
+            var part = Component(i);
+            foreach (var run in part.Runs)
+            {
+                rows[used] = new((ulong)(run.Start * part.Stride + part.Residue),
+                    (ulong)((run.End - 1) * part.Stride + part.Residue), part.Stride);
+                source[used++] = run.Counter;
+            }
+        }
+        var plan = memo.CompileCanonical(rows, count, permutation, out var placement, out bool hit);
+        var values = new ulong[count];
+        PortableCausalTopologyMemo.BindCanonicalValues(source, permutation, values);
+        return new(plan, placement, values, hit);
+    }
+
     // Compact exact disjunction for sealed leaves, useful when a union
     // has no shared modulus. Rows are ordered by descending counter;
     // the first matching row already supplies the exact local maximum.

@@ -15,11 +15,11 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             Symbolic is { } symbolic ? symbolic.Counter(dimension) : Radix?.Counter(dimension) ?? 0;
         internal PortableCausalBoundary ToRadix(Guid session) => Hierarchy is { } hierarchy ? hierarchy.ToRadix() :
             Symbolic is { } symbolic ? symbolic.ToRadix() : Radix ?? PortableCausalBoundary.Empty(session);
-        private PortableHierarchicalCausalBoundary ToHierarchy(Guid session) =>
+        private PortableHierarchicalCausalBoundary ToHierarchy(Guid session, PortableCausalTopologyMemo? memo) =>
             Hierarchy ?? (Symbolic is { } symbolic
-                ? PortableHierarchicalCausalBoundary.Empty(session).JoinComposite(symbolic)
-                : PortableHierarchicalCausalBoundary.Empty(session).JoinRadix(Radix ?? PortableCausalBoundary.Empty(session)));
-        internal Surface Join(Surface other, Guid session)
+                ? PortableHierarchicalCausalBoundary.Empty(session, memo).JoinComposite(symbolic)
+                : PortableHierarchicalCausalBoundary.Empty(session, memo).JoinRadix(Radix ?? PortableCausalBoundary.Empty(session)));
+        internal Surface Join(Surface other, Guid session, PortableCausalTopologyMemo? memo = null)
         {
             if (IsEmpty) return other;
             if (other.IsEmpty) return this;
@@ -30,8 +30,8 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             // Preserve incompatible lattices as sealed symbolic blocks.
             // Never expand a sparse progression just because the active
             // composite has exceeded its representation budget.
-            if (Hierarchy is null && other.Hierarchy is not null) return other.Join(this, session);
-            var hierarchy = ToHierarchy(session);
+            if (Hierarchy is null && other.Hierarchy is not null) return other.Join(this, session, memo);
+            var hierarchy = ToHierarchy(session, memo);
             if (other.Symbolic is { } block) hierarchy = hierarchy.JoinComposite(block);
             else if (other.Radix is { } radix) hierarchy = hierarchy.JoinRadix(radix);
             else hierarchy = hierarchy.JoinHierarchy(other.Hierarchy!);
@@ -40,7 +40,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
 
         // Materialize the source row's implicit local coordinate only at
         // a cross-context join (or an explicit verification boundary).
-        internal Surface Include(PortableRuntimeEventId id)
+        internal Surface Include(PortableRuntimeEventId id, PortableCausalTopologyMemo? memo = null)
         {
             ulong known = Counter(id.Context.Ordinal);
             if (known > id.Sequence)
@@ -48,7 +48,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             if (known == id.Sequence) return this;
             var point = PortableSymbolicCausalBoundary.Create(id.Context.Session, 1, 0,
                 [new(id.Context.Ordinal, (UInt128)id.Context.Ordinal + 1, id.Sequence)]);
-            return Join(new(new PortableCompositeCausalBoundary(point), null), id.Context.Session);
+            return Join(new(new PortableCompositeCausalBoundary(point), null), id.Context.Session, memo);
         }
     }
 
@@ -85,8 +85,13 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     {
         internal ulong Counter(ulong dimension) => dimension == Id.Context.Ordinal
             ? Id.Sequence : Affine is { } prefix ? prefix.Counter(dimension) : State.Counter(dimension);
-        internal Surface Complete() => Affine is { } prefix ? prefix.ToSurface(Id.Context.Session) : State.Include(Id);
+        internal Surface Complete(PortableCausalTopologyMemo? memo = null) =>
+            Affine is { } prefix ? prefix.ToSurface(Id.Context.Session) : State.Include(Id, memo);
     }
+    // Session-local geometry cache. No causal values or identities are
+    // shared through it; bounded eviction never invalidates existing plans.
+    private readonly PortableCausalTopologyMemo? topologyMemo =
+        mode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify ? new(64) : null;
     private readonly bool useSurface = mode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify;
     private readonly bool useOracle = mode is PortableLiveCausalMode.Sparse or PortableLiveCausalMode.Verify;
     // The local coordinate is an affine function of the admitted local
@@ -253,7 +258,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         // its original complete prefix as a normal immutable base. Store
         // that transition even if there is no new external dependency.
         bool baseChanged = useSurface && local.Affine is not null;
-        Surface state = useSurface ? baseChanged ? local.Complete() : local.State : default;
+        Surface state = useSurface ? baseChanged ? local.Complete(topologyMemo) : local.State : default;
         AffinePrefix? affine = useSurface ? TryAffine(order, resolve) : null;
         PortableVectorClock? oracle = useOracle ? local.Oracle ?? PortableVectorClock.Empty(session) : null;
         foreach (var edge in order.Dependencies)
@@ -268,7 +273,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             if (useSurface && affine is null && row.Id.Context != order.Id.Context &&
                 state.Counter(row.Id.Context.Ordinal) < row.Id.Sequence)
             {
-                state = state.Join(row.Complete(), session);
+                state = state.Join(row.Complete(topologyMemo), session, topologyMemo);
                 baseChanged = true;
             }
         }
