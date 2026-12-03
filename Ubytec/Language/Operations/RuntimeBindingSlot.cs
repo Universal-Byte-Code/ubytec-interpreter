@@ -157,11 +157,54 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
         IRuntimeBindingBacking<TIdentity, TContent, TValue>? scratch)
     {
         private readonly ulong startVersion = owner.version;
-        // A read-only turn needs the version receipt, not a hash table.
-        // Allocate the overlay only for the first successfully validated write.
-        private Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>>? changed;
+        // Most turns write zero or one binding. Keep a single sparse
+        // change until a second distinct identity requires a dictionary.
+        private sealed class SingleChange(TIdentity identity, RuntimeBindingCell<TContent, TValue> cell)
+        {
+            internal readonly TIdentity Identity = identity;
+            internal RuntimeBindingCell<TContent, TValue> Cell = cell;
+        }
+
+        private object? changed;
         private bool consumed;
-        internal int ChangedCount => changed?.Count ?? 0;
+        internal int ChangedCount => changed switch
+        {
+            null => 0,
+            SingleChange => 1,
+            Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>> many => many.Count,
+            _ => throw new InvalidOperationException("Invalid binding overlay.")
+        };
+
+        private bool TryChanged(TIdentity identity, out RuntimeBindingCell<TContent, TValue> cell)
+        {
+            if (changed is SingleChange single && owner.cells.Comparer.Equals(single.Identity, identity))
+            {
+                cell = single.Cell;
+                return true;
+            }
+            if (changed is Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>> many)
+                return many.TryGetValue(identity, out cell);
+            cell = default;
+            return false;
+        }
+
+        private void RecordChange(TIdentity identity, RuntimeBindingCell<TContent, TValue> cell)
+        {
+            if (changed is null)
+                changed = new SingleChange(identity, cell);
+            else if (changed is SingleChange single)
+            {
+                if (owner.cells.Comparer.Equals(single.Identity, identity))
+                    single.Cell = cell;
+                else
+                    changed = new Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>>(owner.cells.Comparer)
+                    {
+                        [single.Identity] = single.Cell,
+                        [identity] = cell
+                    };
+            }
+            else ((Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>>)changed)[identity] = cell;
+        }
 
         private void RequireCurrent()
         {
@@ -172,7 +215,7 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
         internal bool TryGet(TIdentity identity, out RuntimeBindingCell<TContent, TValue> cell)
         {
             RequireCurrent();
-            if (changed is null || !changed.TryGetValue(identity, out cell)) return owner.TryGet(identity, out cell);
+            if (!TryChanged(identity, out cell)) return owner.TryGet(identity, out cell);
             if (scratch is not null && cell.Slot.Initialized)
                 cell.Slot.Set(scratch.Read(identity, cell.Content));
             return true;
@@ -185,7 +228,7 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
         private RuntimeBindingCell<TContent, TValue> Metadata(TIdentity identity)
         {
             RequireCurrent();
-            if (changed is not null && changed.TryGetValue(identity, out var cell)) return cell;
+            if (TryChanged(identity, out var cell)) return cell;
             if (owner.cells.TryGetValue(identity, out cell)) return cell;
             throw new InvalidOperationException("Binding storage is not declared.");
         }
@@ -203,10 +246,10 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
                 // Reserve metadata before writing so Discard can erase a slot
                 // even if its storage write fails and the session aborts.
                 cell.Slot.MarkExternallyInitialized();
-                (changed ??= new(owner.cells.Comparer))[identity] = cell;
+                RecordChange(identity, cell);
                 scratch.Write(identity, cell.Content, value);
             }
-            else (changed ??= new(owner.cells.Comparer))[identity] = cell;
+            else RecordChange(identity, cell);
         }
 
         internal void Validate(RuntimeBindingBank<TIdentity, TContent, TValue> target)
@@ -222,17 +265,21 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
             Validate(target);
             try
             {
-                if (changed is null || changed.Count == 0) return;
-                foreach (var pair in changed)
-                {
-                    var cell = pair.Value;
-                    if (scratch is not null && cell.Slot.Initialized)
-                        cell.Slot.Set(scratch.Read(pair.Key, cell.Content));
-                    owner.Publish(pair.Key, cell);
-                }
+                if (changed is null) return;
+                if (changed is SingleChange single) PublishChange(single.Identity, single.Cell);
+                else
+                    foreach (var pair in (Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>>)changed)
+                        PublishChange(pair.Key, pair.Value);
                 owner.version++;
             }
             finally { Discard(); }
+        }
+
+        private void PublishChange(TIdentity identity, RuntimeBindingCell<TContent, TValue> cell)
+        {
+            if (scratch is not null && cell.Slot.Initialized)
+                cell.Slot.Set(scratch.Read(identity, cell.Content));
+            owner.Publish(identity, cell);
         }
 
         // Never publishes or changes the owner's version. Safe after a stale
@@ -241,10 +288,17 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
         {
             if (consumed) return;
             consumed = true;
-            if (changed is null) return;
-            if (scratch is not null)
-                foreach (var key in changed.Keys) scratch.Erase(key);
-            changed.Clear();
+            if (changed is SingleChange single)
+            {
+                if (scratch is not null) scratch.Erase(single.Identity);
+                single.Cell = default;
+            }
+            else if (changed is Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>> many)
+            {
+                if (scratch is not null)
+                    foreach (var key in many.Keys) scratch.Erase(key);
+                many.Clear();
+            }
             changed = null;
         }
     }

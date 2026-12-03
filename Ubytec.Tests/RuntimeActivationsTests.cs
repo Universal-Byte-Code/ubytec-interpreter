@@ -206,6 +206,86 @@ public sealed class RuntimeActivationsTests
         Assert.Equal(42UL, next);
     }
 
+    private sealed class OverlayTestBacking : IRuntimeBindingBacking<int, string, int>
+    {
+        internal readonly Dictionary<int, int> Values = new();
+        internal readonly List<int> Erased = [];
+        internal int? FailWrite;
+        public void Validate(int identity, string content, int value) { }
+        public void Write(int identity, string content, int value)
+        {
+            Values[identity] = value;
+            if (FailWrite == identity) throw new InvalidDataException("Test scratch write failed.");
+        }
+        public int Read(int identity, string content) => Values[identity];
+        public void Erase(int identity)
+        {
+            Values.Remove(identity);
+            Erased.Add(identity);
+        }
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void BindingOverlayPromotesSingleChangeWithoutLosingWritesOrErasure(bool backed)
+    {
+        var storage = new OverlayTestBacking();
+        var scratch = new OverlayTestBacking();
+        var bank = new RuntimeBindingBank<int, string, int>(backed ? storage : null);
+        bank.TryDeclare(1, "i64");
+        bank.TryDeclare(2, "i64");
+        bank.Set(1, 10);
+        bank.Set(2, 20);
+
+        var single = bank.BeginUpdate(backed ? scratch : null);
+        single.Set(1, 11);
+        single.Set(1, 12);
+        Assert.Equal(1, single.ChangedCount);
+        Assert.True(single.Get(1).Slot.TryRead(out int local));
+        Assert.Equal(12, local);
+        Assert.True(bank.Get(1).Slot.TryRead(out int original));
+        Assert.Equal(10, original);
+        single.Commit(bank);
+        Assert.Equal(0, single.ChangedCount);
+        Assert.True(bank.Get(1).Slot.TryRead(out int committed));
+        Assert.Equal(12, committed);
+        Assert.Empty(scratch.Values);
+
+        var many = bank.BeginUpdate(backed ? scratch : null);
+        many.Set(2, 21);
+        many.Set(1, 13);
+        many.Set(2, 22);
+        Assert.Equal(2, many.ChangedCount);
+        Assert.True(many.Get(2).Slot.TryRead(out int promoted));
+        Assert.Equal(22, promoted);
+        many.Commit(bank);
+        Assert.True(bank.Get(1).Slot.TryRead(out int a));
+        Assert.True(bank.Get(2).Slot.TryRead(out int b));
+        Assert.Equal(13, a);
+        Assert.Equal(22, b);
+        Assert.Empty(scratch.Values);
+        if (backed) Assert.Equal(new[] { 1, 2, 1 }, scratch.Erased);
+
+        var abandoned = bank.BeginUpdate(backed ? scratch : null);
+        abandoned.Set(1, 99);
+        abandoned.Discard();
+        Assert.Throws<InvalidOperationException>(() => abandoned.Commit(bank));
+        Assert.Empty(scratch.Values);
+        if (backed)
+        {
+            var failed = bank.BeginUpdate(scratch);
+            failed.Set(1, 101);
+            scratch.FailWrite = 2;
+            Assert.Throws<InvalidDataException>(() => failed.Set(2, 102));
+            Assert.Equal(2, failed.ChangedCount);
+            failed.Discard();
+            Assert.Empty(scratch.Values);
+        }
+        Assert.True(bank.Get(1).Slot.TryRead(out int stillCommitted));
+        Assert.Equal(13, stillCommitted);
+    }
+
     [Fact]
     public void EmptyBindingOverlayPreservesVersionAndSingleUseWithoutPublishing()
     {
