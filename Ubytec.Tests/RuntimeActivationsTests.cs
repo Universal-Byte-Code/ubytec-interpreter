@@ -521,6 +521,31 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void WorkspaceSealReusesReceiptWithoutAllowingUnsealedOrRepeatedTransfer()
+    {
+        var owner = new object();
+        var workspace = new RuntimeInstructionWorkspace<string>(new List<string> { "original" }, owner, 4);
+        RuntimePreparedFrame<string> receipt = workspace;
+        Assert.Throws<InvalidOperationException>(() => receipt.Take(owner, 4));
+        Assert.Throws<InvalidOperationException>(() => { _ = receipt.NextPc; });
+        workspace.Stack.Add("prepared");
+        Assert.Same(workspace, workspace.Seal(5));
+        Assert.Equal(5, receipt.NextPc);
+        Assert.Throws<InvalidOperationException>(() => workspace.Seal(6));
+        Assert.Throws<InvalidOperationException>(() => workspace.Stack.Clear());
+        Assert.Throws<InvalidOperationException>(() => receipt.Take(new object(), 4));
+        Assert.Throws<InvalidOperationException>(() => receipt.Take(owner, 5));
+        Assert.Equal(new[] { "original", "prepared" }, receipt.Take(owner, 4));
+        Assert.Equal(5, receipt.NextPc);
+        Assert.Throws<InvalidOperationException>(() => receipt.Take(owner, 4));
+
+        var standalone = new RuntimePreparedFrame<string>(owner, 4, 5, new List<string> { "direct" });
+        Assert.Equal(5, standalone.NextPc);
+        Assert.Equal("direct", Assert.Single(standalone.Take(owner, 4)));
+        Assert.Throws<InvalidOperationException>(() => standalone.Take(owner, 4));
+    }
+
+    [Fact]
     public void ReusableManagedScratchRevokesCapturedListsAcrossCommitAndDiscard()
     {
         var frame = new TestFrame(reuse: true);

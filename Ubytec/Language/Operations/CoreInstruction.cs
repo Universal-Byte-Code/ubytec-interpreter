@@ -171,44 +171,23 @@ internal interface IRuntimeWorkspaceGeneration
 /// Adapters resolve reads and writes against their own admitted workspace.
 /// Source execution uses this inside its authorized commit; wire preparation
 /// uses only its forked binding bank. A sealed workspace cannot be reused.</summary>
-internal sealed class RuntimeInstructionWorkspace<T> : IList<T> where T : class
+internal sealed class RuntimeInstructionWorkspace<T> : RuntimePreparedFrame<T>, IList<T> where T : class
 {
-    private IList<T>? working;
-    private readonly object owner;
-    private readonly int startPc;
-    private readonly Func<bool>? current;
-    private readonly ulong generation;
     private readonly bool leaseStack;
 
     internal RuntimeInstructionWorkspace(IReadOnlyList<T> stack, object owner, int startPc)
-    {
-        working = new List<T>(stack);
-        this.owner = owner;
-        this.startPc = startPc;
-    }
+        : base(owner, startPc, new List<T>(stack), null, 0) { }
 
     internal RuntimeInstructionWorkspace(IList<T> scratch, object owner, int startPc, Func<bool> current)
-    {
-        working = scratch;
-        this.owner = owner;
-        this.startPc = startPc;
-        this.current = current;
-    }
+        : base(owner, startPc, scratch, current, 0) { }
 
     internal RuntimeInstructionWorkspace(IList<T> scratch, IRuntimeWorkspaceGeneration owner, int startPc, ulong generation,
         bool leaseStack = false)
+        : base(owner, startPc, scratch, null, generation)
     {
         if (generation == 0) throw new ArgumentOutOfRangeException(nameof(generation));
-        working = scratch;
-        this.owner = owner;
-        this.startPc = startPc;
-        this.generation = generation;
         this.leaseStack = leaseStack;
     }
-
-    private IList<T> CheckedValues => (generation == 0 || ((IRuntimeWorkspaceGeneration)owner).IsCurrent(generation)) &&
-        current?.Invoke() != false && working is { } values ? values
-        : throw new InvalidOperationException("Workspace already sealed or superseded.");
 
     internal IList<T> Stack
     {
@@ -264,26 +243,65 @@ internal sealed class RuntimeInstructionWorkspace<T> : IList<T> where T : class
 
     internal RuntimePreparedFrame<T> Seal(int nextPc)
     {
-        var values = CheckedValues;
-        working = null;
-        return new(owner, startPc, nextPc, values, current, generation);
+        SealForTransfer(nextPc);
+        return this;
     }
 }
 
 /// <summary>Single-use transfer of a prepared operand stack to its originating frame.
-/// The original program counter guards against accidental stale or foreign commits.
-/// The coordinator additionally authorizes the exact logical turn.</summary>
-internal sealed class RuntimePreparedFrame<T>(object owner, int startPc, int nextPc, IList<T> stack,
-    Func<bool>? current = null, ulong generation = 0) where T : class
+/// Open workspaces transition into this receipt without allocating another object.
+/// The original PC and generation guard against stale or foreign commits.</summary>
+internal class RuntimePreparedFrame<T> where T : class
 {
-    private IList<T>? working = stack;
-    internal int NextPc { get; } = nextPc;
+    private readonly object owner;
+    private readonly int startPc;
+    private readonly Func<bool>? current;
+    private readonly ulong generation;
+    private IList<T>? working;
+    private int nextPc;
+    private bool sealedForTransfer;
+
+    private protected RuntimePreparedFrame(object owner, int startPc, IList<T> stack,
+        Func<bool>? current, ulong generation)
+    {
+        this.owner = owner;
+        this.startPc = startPc;
+        working = stack;
+        this.current = current;
+        this.generation = generation;
+    }
+
+    // Preserve the standalone already-sealed receipt constructor.
+    internal RuntimePreparedFrame(object owner, int startPc, int nextPc, IList<T> stack,
+        Func<bool>? current = null, ulong generation = 0)
+        : this(owner, startPc, stack, current, generation)
+    {
+        this.nextPc = nextPc;
+        sealedForTransfer = true;
+    }
+
+    private bool IsCurrent() =>
+        (generation == 0 || ((IRuntimeWorkspaceGeneration)owner).IsCurrent(generation)) &&
+        current?.Invoke() != false;
+
+    private protected IList<T> CheckedValues =>
+        !sealedForTransfer && IsCurrent() && working is { } values ? values
+        : throw new InvalidOperationException("Workspace already sealed or superseded.");
+
+    private protected void SealForTransfer(int targetPc)
+    {
+        _ = CheckedValues;
+        nextPc = targetPc;
+        sealedForTransfer = true;
+    }
+
+    internal int NextPc => sealedForTransfer ? nextPc :
+        throw new InvalidOperationException("Workspace has not been sealed.");
 
     internal IList<T> Take(object target, int currentPc)
     {
-        if (!ReferenceEquals(owner, target) || currentPc != startPc ||
-            (generation != 0 && !((IRuntimeWorkspaceGeneration)owner).IsCurrent(generation)) || current?.Invoke() == false)
-            throw new InvalidOperationException("Prepared frame is stale or foreign.");
+        if (!sealedForTransfer || !ReferenceEquals(owner, target) || currentPc != startPc || !IsCurrent())
+            throw new InvalidOperationException("Prepared frame is unsealed, stale or foreign.");
         var values = working ?? throw new InvalidOperationException("Prepared frame already committed.");
         working = null;
         return values;
