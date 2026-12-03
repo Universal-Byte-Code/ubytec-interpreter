@@ -389,15 +389,19 @@ internal sealed class PortableCausalTopologyMemo
             coordinate >= row.First && coordinate <= row.Last &&
             (row.Step == 0 || row.Step == 1 || (coordinate - row.First) % row.Step == 0);
 
-        internal ulong Counter(Placement placement, ReadOnlySpan<ulong> values, ulong dimension)
+        internal ulong Counter(Placement placement, ReadOnlySpan<ulong> values, ulong dimension, ulong limit = ulong.MaxValue)
         {
             if (values.Length != rows.Length) throw new ArgumentException("Counter slots do not match topology.");
-            if (!placement.TryNormalize(dimension, out ulong coordinate)) return 0;
+            if (limit == 0 || !placement.TryNormalize(dimension, out ulong coordinate)) return 0;
             ulong result = 0;
             if (candidates is null)
             {
                 for (int i = 0; i < rows.Length; ++i)
-                    if (values[i] > result && Contains(rows[i], coordinate)) result = values[i];
+                    if (values[i] > result && Contains(rows[i], coordinate))
+                    {
+                        if (values[i] >= limit) return limit;
+                        result = values[i];
+                    }
                 return result;
             }
             ulong bits = candidates[coordinate & 63];
@@ -817,16 +821,39 @@ internal sealed class PortableCausalTopologyMemo
         internal DagBinding Binding { get; }
         internal BoundNode? Left { get; }
         internal BoundNode? Right { get; }
-        private readonly int[]? map;
+        private readonly ulong packedMap;
+        private readonly byte[]? wideMap;
         private readonly ulong[]? values;
         internal ulong Ceiling { get; }
         internal int Count => Binding.Node.Count;
 
-        internal BoundNode(DagBinding binding, int[] map, ulong[] values)
+        internal BoundNode(DagBinding binding, ReadOnlySpan<int> map, ulong[] values)
         {
-            Binding = binding; this.map = map; this.values = values;
+            Binding = binding; this.values = values;
+            // Up to sixteen four-bit leaf-local slots fit in one word.
+            // Larger leaves keep a compact byte map, not an int array.
+            if (map.Length <= 16)
+            {
+                ulong packed = 0;
+                for (int i = 0; i < map.Length; ++i) packed |= (ulong)map[i] << (i * 4);
+                packedMap = packed;
+            }
+            else
+            {
+                wideMap = new byte[map.Length];
+                for (int i = 0; i < map.Length; ++i) wideMap[i] = checked((byte)map[i]);
+            }
             foreach (ulong value in values) Ceiling = Math.Max(Ceiling, value);
         }
+
+        private BoundNode(DagBinding binding, ulong packedMap, byte[]? wideMap, ulong[] values)
+        {
+            Binding = binding; this.packedMap = packedMap; this.wideMap = wideMap; this.values = values;
+            foreach (ulong value in values) Ceiling = Math.Max(Ceiling, value);
+        }
+
+        private int InputSlot(int canonical) => wideMap is null
+            ? (int)((packedMap >> (canonical * 4)) & 15) : wideMap[canonical];
 
         internal BoundNode(DagBinding binding, BoundNode left, BoundNode right)
         {
@@ -834,23 +861,25 @@ internal sealed class PortableCausalTopologyMemo
             Ceiling = Math.Max(left.Ceiling, right.Ceiling);
         }
 
-        internal int[] CopyMap() => (int[])map!.Clone();
-
-        internal ulong[] OriginalValues()
+        internal void DecodeBinding(Span<int> map, Span<ulong> original)
         {
-            var result = new ulong[Count];
-            for (int i = 0; i < Count; ++i) result[map![i]] = values![i];
-            return result;
+            for (int i = 0; i < Count; ++i)
+            {
+                int slot = InputSlot(i);
+                map[i] = slot;
+                original[slot] = values![i];
+            }
         }
 
         internal BoundNode ReplaceValue(int slot, ulong value)
         {
-            int index = Array.IndexOf(map!, slot);
-            if (index < 0) throw new InvalidOperationException("Missing local counter binding.");
+            int index = 0;
+            while (index < Count && InputSlot(index) != slot) ++index;
+            if (index == Count) throw new InvalidOperationException("Missing local counter binding.");
             if (values![index] == value) return this;
             var next = (ulong[])values.Clone();
             next[index] = value;
-            return new BoundNode(Binding, map!, next);
+            return new BoundNode(Binding, packedMap, wideMap, next);
         }
 
         internal ulong Counter(ulong dimension, ulong limit)
@@ -858,7 +887,9 @@ internal sealed class PortableCausalTopologyMemo
             if (limit == 0 || Ceiling == 0 || dimension < Binding.Placement.Anchor ||
                 dimension > Binding.Maximum) return 0;
             if (Binding.Node.Leaf is { } leaf)
-                return Math.Min(limit, leaf.Counter(Binding.Placement, values!, dimension));
+                return leaf.Counter(Binding.Placement, values!, dimension, limit);
+            if (Binding.Placement.Scale != 1 && (dimension - Binding.Placement.Anchor) % Binding.Placement.Scale != 0)
+                return 0;
             BoundNode first = Left!, second = Right!;
             if (first.Ceiling < second.Ceiling) (first, second) = (second, first);
             ulong known = first.Counter(dimension, limit);
@@ -896,7 +927,7 @@ internal sealed class PortableCausalTopologyMemo
     {
         if (input.Length <= fragmentSize)
         {
-            var map = new int[input.Length];
+            Span<int> map = stackalloc int[input.Length];
             var bound = new ulong[input.Length];
             var binding = BuildDag(input, map, 0, fragmentSize, useCache, ref hits, ref visited);
             BindCanonicalValues(values, map, bound);
@@ -927,8 +958,9 @@ internal sealed class PortableCausalTopologyMemo
         if (previous.Left is not { } left)
         {
             if (replacement is not { } row) return previous.ReplaceValue(slot, value!.Value);
-            var map = previous.CopyMap();
-            var original = previous.OriginalValues();
+            Span<int> map = stackalloc int[previous.Count];
+            Span<ulong> original = stackalloc ulong[previous.Count];
+            previous.DecodeBinding(map, original);
             if (value is { } counter) original[slot] = counter;
             var binding = ReplaceDagRow(previous.Binding, 0, slot, row, map, useCache, ref hits, ref geometry);
             var bound = new ulong[map.Length];

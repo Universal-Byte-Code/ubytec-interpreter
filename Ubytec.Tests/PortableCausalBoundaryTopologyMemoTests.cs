@@ -586,4 +586,36 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Throws<ArgumentException>(() => memo.UpdateBoundDag(first, 0, new Row(0, 3, 2)));
         Assert.Equal(5UL, first.Counter(ulong.MaxValue));
     }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(8)]
+    [InlineData(16)]
+    [InlineData(17)]
+    [InlineData(64)]
+    public void CompactBindingsRemainExactAcrossPackedAndWideLeafSizes(int fragmentSize)
+    {
+        var memo = new PortableCausalTopologyMemo(32);
+        const int count = 128, split = 64;
+        var rng = new Random(71082);
+        var rows = Enumerable.Range(0, count).Select(i =>
+        {
+            ulong first = (ulong)(count - i), step = (ulong)(i % 5 + 1);
+            return new Row(first, first + step * 128, step);
+        }).ToArray();
+        var values = Enumerable.Range(0, count).Select(i => (ulong)i + 1).ToArray();
+        var state = memo.CompileBoundDagMeet(rows, split, values, fragmentSize);
+        for (int n = 0; n < 32; ++n)
+        {
+            int slot = rng.Next(count);
+            ulong first = (ulong)rng.Next(200), step = (ulong)rng.Next(1, 16);
+            Row? replacement = n % 2 == 0 ? new Row(first, first + step * 32, step) : null;
+            if (replacement is { } row) rows[slot] = row;
+            values[slot] = n % 7 == 0 ? ulong.MaxValue : (ulong)rng.Next(100);
+            state = memo.UpdateBoundDag(state, slot, replacement, values[slot]);
+            var oracle = memo.Compile(rows, out var p, out _).CompileMeet(split, out _);
+            for (ulong d = 0; d < 600; d += 11)
+                Assert.Equal(oracle.CounterGeneric(p, values, d), state.Counter(d));
+        }
+    }
 }

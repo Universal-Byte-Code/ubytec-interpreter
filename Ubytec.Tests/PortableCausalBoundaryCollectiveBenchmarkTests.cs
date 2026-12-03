@@ -957,4 +957,76 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 $"dag-update,rows={rows},mode={(mode == 0 ? "incremental" : mode == 1 ? "rebuild" : "persistent_binding")},updates={updates},nodes={nodes[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
+
+    [Theory]
+    [InlineData(128, 8)]
+    [InlineData(1024, 8)]
+    [InlineData(1024, 16)]
+    [InlineData(1024, 32)]
+    public void BoundDagCounterOnlyTradeoff(int rows, int fragmentSize)
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
+        const int updates = 512, probes = 8, samples = 7;
+        int split = rows / 2;
+        var rng = new Random(71083);
+        var input = Enumerable.Range(0, rows).Select(i =>
+            new PortableCausalTopologyMemo.Row((ulong)i * 3, (ulong)i * 3 + 256, 2)).ToArray();
+        var initial = Enumerable.Range(0, rows).Select(i => (ulong)rng.Next(1000)).ToArray();
+        var slots = Enumerable.Range(0, updates).Select(i => rng.Next(rows)).ToArray();
+        var replacements = slots.Select(i => (ulong)rng.Next(1000)).ToArray();
+        var dimensions = Enumerable.Range(0, updates * probes).Select(i => (ulong)rng.Next(rows * 3 + 256)).ToArray();
+        var expected = new ulong[dimensions.Length];
+        var values = (ulong[])initial.Clone();
+        var oracleMemo = new PortableCausalTopologyMemo();
+        var oracle = oracleMemo.Compile(input, out var p, out _).PrepareMeet(split).Generic;
+        for (int j = 0; j < updates; ++j)
+        {
+            values[slots[j]] = replacements[j];
+            for (int k = 0; k < probes; ++k)
+                expected[j * probes + k] = oracle.CounterGeneric(p, values, dimensions[j * probes + k]);
+        }
+        var times = new double[2, samples];
+        var alloc = new long[2, samples];
+        var observed = new ulong[dimensions.Length];
+        for (int sample = 0; sample < samples; ++sample)
+            for (int offset = 0; offset < 2; ++offset)
+            {
+                int mode = (sample + offset) % 2;
+                initial.CopyTo(values, 0);
+                var memo = new PortableCausalTopologyMemo();
+                var state = memo.CompileBoundDagMeet(input, split, values, fragmentSize);
+                int[] map = new int[rows];
+                ulong[] bound = new ulong[rows];
+                var external = memo.CompileDagMeet(input, split, map, fragmentSize);
+                PortableCausalTopologyMemo.BindCanonicalValues(values, map, bound);
+                long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                for (int j = 0; j < updates; ++j)
+                {
+                    if (mode == 0)
+                    {
+                        state = memo.UpdateBoundDag(state, slots[j], value: replacements[j]);
+                        for (int k = 0; k < probes; ++k)
+                            observed[j * probes + k] = state.Counter(dimensions[j * probes + k]);
+                    }
+                    else
+                    {
+                        values[slots[j]] = replacements[j];
+                        PortableCausalTopologyMemo.BindCanonicalValues(values, map, bound);
+                        for (int k = 0; k < probes; ++k)
+                            observed[j * probes + k] = external.Counter(bound, dimensions[j * probes + k]);
+                    }
+                }
+                times[mode, sample] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / updates;
+                alloc[mode, sample] = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.Equal(expected, observed);
+            }
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            int m = mode;
+            double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
+            long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
+            output.WriteLine(FormattableString.Invariant(
+                $"bound-counter-update,rows={rows},fragment={fragmentSize},mode={(mode == 0 ? "persistent" : "external_rebind")},updates={updates},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+        }
+    }
 }
