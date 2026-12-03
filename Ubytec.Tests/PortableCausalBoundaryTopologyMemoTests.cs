@@ -160,7 +160,10 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         for (ulong i = 0; i < 3; ++i) Assert.Equal(0UL, adaptive.Counter(p, values, i));
         Assert.False(adaptive.PromotionAttempted);
         Assert.Equal(0UL, adaptive.Counter(p, values, 3));
-        Assert.True(adaptive.IsSpecialized);
+        Assert.True(adaptive.IsProvenEmpty);
+        Assert.False(adaptive.IsSpecialized);
+        Assert.False(adaptive.PromotionAttempted);
+        Assert.True(independent.IsProvenEmpty);
         Assert.False(independent.PromotionAttempted);
 
         Row[] dense = Enumerable.Range(0, 8).Select(i => new Row(0, 100, 1)).ToArray();
@@ -210,5 +213,35 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         var empty = separated.CompileMeet(1, out _);
         Assert.Equal(0, empty.IntersectionCount);
         Assert.Equal(0UL, empty.CounterIndexed(placement, [ulong.MaxValue, ulong.MaxValue], 128));
+    }
+
+    [Fact]
+    public void EmptyMeetProofsAvoidPromotionEvenOutsideFixedResidueMask()
+    {
+        var memo = new PortableCausalTopologyMemo();
+        Row[][] shapes =
+        [
+            [new(0, 2570, 257), new(1, 2571, 257)],
+            [new(0, 64, 1), new(65, 130, 1)],
+            [new(0, 1024, 2), new(1, 1025, 2)]
+        ];
+        foreach (var shape in shapes)
+        {
+            var plan = memo.Compile(shape, out var p, out _);
+            var adaptive = plan.CreateAdaptiveMeet(1, 1);
+            var eager = plan.CompileMeet(1, out _);
+            Assert.True(adaptive.IsProvenEmpty);
+            Assert.True(eager.IsProvenEmpty);
+            for (ulong d = 0; d < 3000; d += 11)
+                Assert.Equal(eager.CounterGeneric(p, [ulong.MaxValue, 7], d), adaptive.Counter(p, [ulong.MaxValue, 7], d));
+            Assert.False(adaptive.PromotionAttempted);
+            Assert.False(adaptive.IsSpecialized);
+        }
+        // Hulls overlap and congruences agree; a true singleton intersection
+        // must not be excluded by any early proof.
+        var overlap = memo.Compile([new(0, 514, 257), new(514, 1028, 257)], out var q, out _);
+        var live = overlap.CreateAdaptiveMeet(1, 1);
+        Assert.False(live.IsProvenEmpty);
+        Assert.Equal(5UL, live.Counter(q, [5, 7], 514));
     }
 }

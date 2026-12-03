@@ -602,7 +602,7 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
         const int samples = 7, modes = 4;
         var times = new double[modes, samples];
         var allocations = new long[modes, samples];
-        bool promoted = false;
+        bool promoted = false, provenEmpty = false;
         for (int i = 0; i < samples; ++i)
             for (int offset = 0; offset < modes; ++offset)
             {
@@ -617,7 +617,7 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                         : oracle.CounterIndexed(placement, values, dimensions[j]);
                 times[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / probes;
                 allocations[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
-                if (adaptive is not null) promoted = adaptive.IsSpecialized;
+                if (adaptive is not null) { promoted = adaptive.IsSpecialized; provenEmpty = adaptive.IsProvenEmpty; }
                 Assert.Equal(expected, observed);
             }
         string[] names = ["adaptive", "eager", "generic", "indexed"];
@@ -627,7 +627,7 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
             double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
             long bytes = Enumerable.Range(0, samples).Select(i => allocations[m, i]).Order().ElementAt(3);
             output.WriteLine(FormattableString.Invariant(
-                $"adaptive-meet,pattern={pattern},rows={rows},mode={names[mode]},probes={probes},promoted={promoted},ns={ns:F1},alloc={bytes},samples={samples}"));
+                $"adaptive-meet,pattern={pattern},rows={rows},mode={names[mode]},probes={probes},promoted={promoted},proven_empty={provenEmpty},ns={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
 }

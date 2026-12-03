@@ -103,6 +103,7 @@ internal sealed class PortableCausalTopologyMemo
             private readonly ulong[]? candidates;
             private int uses, attempted;
             private MeetPlan? specialized;
+            internal bool IsProvenEmpty => generic.IsProvenEmpty;
             internal bool IsSpecialized => System.Threading.Volatile.Read(ref specialized) is not null;
             internal bool PromotionAttempted => System.Threading.Volatile.Read(ref attempted) != 0;
 
@@ -111,12 +112,13 @@ internal sealed class PortableCausalTopologyMemo
                 this.source = source; this.threshold = threshold; this.candidates = candidates;
                 generic = new MeetPlan(source, split, compile: false, candidates: candidates);
                 // No reason to promote an oversized cross product.
-                if ((long)split * (source.Length - split) > 1024) attempted = 1;
+                if (!generic.IsProvenEmpty && (long)split * (source.Length - split) > 1024) attempted = 1;
             }
 
             internal ulong Counter(Placement placement, ReadOnlySpan<ulong> values, ulong dimension)
             {
                 if (values.Length != source.Length) throw new ArgumentException("Counter slots do not match topology.");
+                if (generic.IsProvenEmpty) return 0;
                 var plan = System.Threading.Volatile.Read(ref specialized);
                 if (plan is not null) return plan.Counter(placement, values, dimension);
                 if (System.Threading.Volatile.Read(ref attempted) == 0 &&
@@ -144,7 +146,8 @@ internal sealed class PortableCausalTopologyMemo
             private readonly Row[] source;
             private readonly Pair[]? intersections;
             private readonly ulong[]? candidates;
-            private readonly ulong leftMask;
+            private readonly ulong leftMask, lower, upper;
+            internal bool IsProvenEmpty { get; }
             internal int Split { get; }
             internal int IntersectionCount => intersections?.Length ?? -1;
 
@@ -152,19 +155,27 @@ internal sealed class PortableCausalTopologyMemo
             {
                 this.source = source; Split = split; this.candidates = candidates;
                 leftMask = split >= 64 ? ulong.MaxValue : (1UL << split) - 1;
-                // Large or expensive plans use the exact generic path. This
-                // budget limits compilation work only, never logical history.
-                if (!compile || (long)split * (source.Length - split) > 1024) return;
-                // If no modular bucket can contain both operands, the
-                // exact meet is empty. No CRT product is required.
-                if (candidates is not null)
+                var left = Hull(source.AsSpan(0, split));
+                var right = Hull(source.AsSpan(split));
+                lower = Math.Max(left.Min, right.Min);
+                upper = Math.Min(left.Max, right.Max);
+                ulong divisor = Gcd(left.Modulus, right.Modulus);
+                ulong delta = left.Min >= right.Min ? left.Min - right.Min : right.Min - left.Min;
+                bool empty = split == 0 || split == source.Length || lower > upper ||
+                    (divisor != 0 && delta % divisor != 0);
+                if (!empty && candidates is not null)
                 {
                     bool possible = false;
                     foreach (ulong mask in candidates)
                         if ((mask & leftMask) != 0 && (mask & ~leftMask) != 0)
                         { possible = true; break; }
-                    if (!possible) { intersections = []; return; }
+                    empty = !possible;
                 }
+                // Independent of profiling: these are necessary geometric
+                // conditions for any positive meet. No counter is inspected.
+                IsProvenEmpty = empty;
+                if (empty) { intersections = []; return; }
+                if (!compile || (long)split * (source.Length - split) > 1024) return;
                 var pairs = new List<Pair>();
                 for (int i = 0; i < split; ++i)
                     for (int j = split; j < source.Length; ++j)
@@ -176,11 +187,26 @@ internal sealed class PortableCausalTopologyMemo
                 intersections = pairs.ToArray();
             }
 
+            private static (ulong Min, ulong Max, ulong Modulus) Hull(ReadOnlySpan<Row> rows)
+            {
+                if (rows.IsEmpty) return (0, 0, 0);
+                ulong min = rows[0].First, max = rows[0].Last, modulus = 0;
+                foreach (var row in rows)
+                {
+                    min = Math.Min(min, row.First);
+                    max = Math.Max(max, row.Last);
+                    ulong delta = row.First >= rows[0].First ? row.First - rows[0].First : rows[0].First - row.First;
+                    modulus = Gcd(Gcd(modulus, delta), row.Step);
+                }
+                return (min, max, modulus);
+            }
+
             internal ulong Counter(Placement placement, ReadOnlySpan<ulong> values, ulong dimension)
             {
                 if (values.Length != source.Length) throw new ArgumentException("Counter slots do not match topology.");
-                if (!placement.TryNormalize(dimension, out ulong coordinate)) return 0;
-                if (intersections is null) return CounterIndexed(placement, values, dimension);
+                if (IsProvenEmpty) return 0;
+                if (!placement.TryNormalize(dimension, out ulong coordinate) || coordinate < lower || coordinate > upper) return 0;
+                if (intersections is null) return Indexed(coordinate, values);
                 ulong result = 0;
                 foreach (var pair in intersections)
                 {
@@ -197,7 +223,13 @@ internal sealed class PortableCausalTopologyMemo
             internal ulong CounterIndexed(Placement placement, ReadOnlySpan<ulong> values, ulong dimension)
             {
                 if (values.Length != source.Length) throw new ArgumentException("Counter slots do not match topology.");
-                if (!placement.TryNormalize(dimension, out ulong coordinate)) return 0;
+                if (IsProvenEmpty) return 0;
+                if (!placement.TryNormalize(dimension, out ulong coordinate) || coordinate < lower || coordinate > upper) return 0;
+                return Indexed(coordinate, values);
+            }
+
+            private ulong Indexed(ulong coordinate, ReadOnlySpan<ulong> values)
+            {
                 if (candidates is null) return Generic(coordinate, values);
                 ulong bits = candidates[coordinate & 63];
                 ulong left = bits & leftMask, right = bits & ~leftMask;
