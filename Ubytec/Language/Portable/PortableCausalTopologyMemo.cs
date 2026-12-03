@@ -662,6 +662,8 @@ internal sealed class PortableCausalTopologyMemo
         internal DagNode? RightRoot { get; }
         internal readonly Placement leftPlacement, rightPlacement;
         internal readonly int split, count;
+        private readonly ulong lower, upper;
+        internal bool IsProvenEmpty { get; }
         internal int ReusedNodes { get; }
         internal int VisitedNodes { get; }
 
@@ -672,9 +674,25 @@ internal sealed class PortableCausalTopologyMemo
             leftPlacement = lp; rightPlacement = rp;
             this.split = split; this.count = count;
             ReusedNodes = hits; VisitedNodes = visited;
+            if (left is null || right is null) { IsProvenEmpty = true; return; }
+            lower = Math.Max(lp.Anchor, rp.Anchor);
+            upper = Math.Min(checked(lp.Anchor + left.Extent * lp.Scale),
+                checked(rp.Anchor + right.Extent * rp.Scale));
+            ulong divisor = Gcd(left.Extent == 0 ? 0 : lp.Scale, right.Extent == 0 ? 0 : rp.Scale);
+            ulong delta = lp.Anchor >= rp.Anchor ? lp.Anchor - rp.Anchor : rp.Anchor - lp.Anchor;
+            IsProvenEmpty = lower > upper || (divisor != 0 && delta % divisor != 0);
         }
 
+        internal bool MayMeet(ulong dimension) => !IsProvenEmpty && dimension >= lower && dimension <= upper;
+
         internal ulong Counter(ReadOnlySpan<ulong> values, ulong dimension)
+        {
+            if (values.Length != count) throw new ArgumentException("Counter slots do not match topology.");
+            if (!MayMeet(dimension)) return 0;
+            return CounterUnpruned(values, dimension);
+        }
+
+        internal ulong CounterUnpruned(ReadOnlySpan<ulong> values, ulong dimension)
         {
             if (values.Length != count) throw new ArgumentException("Counter slots do not match topology.");
             if (LeftRoot is not { } left || RightRoot is not { } right) return 0;
@@ -932,6 +950,8 @@ internal sealed class PortableCausalTopologyMemo
         internal BoundNode? Right { get; }
         internal int Split { get; }
         internal int Count { get; }
+        private readonly ulong lower, upper;
+        internal bool IsProvenEmpty { get; }
         internal int GeometryNodes { get; }
         internal int BindingNodes { get; }
 
@@ -940,11 +960,18 @@ internal sealed class PortableCausalTopologyMemo
         {
             Left = left; Right = right; Split = split; Count = count;
             GeometryNodes = geometryNodes; BindingNodes = bindingNodes;
+            if (left is null || right is null) { IsProvenEmpty = true; return; }
+            var a = left.Binding; var b = right.Binding;
+            lower = Math.Max(a.Placement.Anchor, b.Placement.Anchor);
+            upper = Math.Min(a.Maximum, b.Maximum);
+            ulong divisor = Gcd(a.Node.Extent == 0 ? 0 : a.Placement.Scale, b.Node.Extent == 0 ? 0 : b.Placement.Scale);
+            ulong delta = a.Placement.Anchor >= b.Placement.Anchor ? a.Placement.Anchor - b.Placement.Anchor : b.Placement.Anchor - a.Placement.Anchor;
+            IsProvenEmpty = lower > upper || (divisor != 0 && delta % divisor != 0);
         }
 
         internal ulong Counter(ulong dimension)
         {
-            if (Left is not { } left || Right is not { } right) return 0;
+            if (IsProvenEmpty || dimension < lower || dimension > upper || Left is not { } left || Right is not { } right) return 0;
             if (left.Ceiling > right.Ceiling) (left, right) = (right, left);
             return right.Counter(dimension, left.Counter(dimension, ulong.MaxValue));
         }
@@ -1054,6 +1081,7 @@ internal sealed class PortableCausalTopologyMemo
         }
 
         internal ulong Counter(ulong dimension) => geometry.Counter(counters, dimension);
+        internal ulong CounterWithoutMeetPruning(ulong dimension) => geometry.CounterUnpruned(counters, dimension);
 
 
         // Optional execution-local inline cache for repeated coordinates.
@@ -1073,7 +1101,7 @@ internal sealed class PortableCausalTopologyMemo
                 Span<int> scratch = stackalloc int[64];
                 int used = 0, leftCount = 0;
                 int[]? selected = null;
-                if (geometry.LeftRoot is not { } left || geometry.RightRoot is not { } right)
+                if (!geometry.MayMeet(dimension) || geometry.LeftRoot is not { } left || geometry.RightRoot is not { } right)
                     selected = [];
                 else if (left.CollectSlots(geometry.leftPlacement, dimension, 0, scratch, ref used))
                 {

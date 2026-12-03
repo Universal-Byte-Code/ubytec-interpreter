@@ -711,4 +711,39 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
             Assert.Equal(sparse.Counter(d), sparse.CounterCached(d));
         Assert.Equal(0UL, memo.CompileMutableDagMeet([], 0, []).CounterCached(ulong.MaxValue));
     }
+
+    [Fact]
+    public void DagRootProofsRemainExactAcrossDisjointCongruentAndSingletonSupports()
+    {
+        var memo = new PortableCausalTopologyMemo(16);
+        Row[][] shapes =
+        [
+            [new(0, 100, 2), new(1, 101, 2)],
+            [new(0, 100, 1), new(101, 200, 1)],
+            [new(0, 100, 2), new(100, 200, 2)],
+            [new(0, ulong.MaxValue, 1), new(ulong.MaxValue, ulong.MaxValue, 0)],
+            [new(17, 17, 0), new(17, 17, 0)],
+            [new(17, 17, 0), new(18, 18, 0)]
+        ];
+        for (int i = 0; i < shapes.Length; ++i)
+        {
+            int[] map = new int[2];
+            var dag = memo.CompileDagMeet(shapes[i], 1, map, 1);
+            var bound = memo.CompileBoundDagMeet(shapes[i], 1, [5, 9], 1);
+            var mutable = memo.CompileMutableDagMeet(shapes[i], 1, [5, 9], 1);
+            Assert.Equal(i is 0 or 1 or 5, dag.IsProvenEmpty);
+            Assert.Equal(dag.IsProvenEmpty, bound.IsProvenEmpty);
+            foreach (ulong dimension in Enumerable.Range(0, 210).Select(d => (ulong)d).Append(ulong.MaxValue))
+            {
+                ulong expected = dag.CounterUnpruned([5, 9], dimension);
+                Assert.Equal(expected, dag.Counter([5, 9], dimension));
+                Assert.Equal(expected, bound.Counter(dimension));
+                Assert.Equal(expected, mutable.CounterCached(dimension));
+            }
+        }
+        var state = memo.CompileMutableDagMeet(shapes[0], 1, [5, 9], 1);
+        Assert.Equal(0UL, state.Counter(4));
+        state.ReplaceRow(1, new Row(0, 100, 2));
+        Assert.Equal(5UL, state.Counter(4));
+    }
 }
