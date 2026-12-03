@@ -746,4 +746,35 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         state.ReplaceRow(1, new Row(0, 100, 2));
         Assert.Equal(5UL, state.Counter(4));
     }
+
+    [Fact]
+    public void AdaptiveCoordinateCacheAdmitsOnSecondTouchAndInvalidatesGeometry()
+    {
+        var memo = new PortableCausalTopologyMemo();
+        var state = memo.CompileMutableDagMeet([new(0, 100, 4), new(1, 101, 4),
+            new(0, 100, 4), new(1, 101, 4)], 2, [5, 7, 9, 11], 2);
+        Assert.Equal(0UL, state.CounterAdaptive(200));
+        Assert.Equal(0L, state.AdaptiveAdmissions);
+        Assert.Equal(5UL, state.CounterAdaptive(4));
+        Assert.Equal(0L, state.AdaptiveAdmissions);
+        Assert.Equal(5UL, state.CounterAdaptive(4));
+        Assert.Equal(1L, state.AdaptiveAdmissions);
+        state.SetCounter(0, 20);
+        Assert.Equal(9UL, state.CounterAdaptive(4));
+        Assert.Equal(1L, state.AdaptiveHits);
+        state.ReplaceRow(2, new Row(2, 102, 4));
+        Assert.Equal(0UL, state.CounterAdaptive(4));
+        Assert.Equal(1L, state.AdaptiveHits);
+        Assert.Equal(0UL, state.CounterAdaptive(4));
+        Assert.Equal(2L, state.AdaptiveAdmissions);
+        for (int pass = 0; pass < 3; ++pass)
+            for (ulong d = 0; d < 256; ++d)
+                Assert.Equal(state.Counter(d), state.CounterAdaptive(d));
+
+        var dense = memo.CompileMutableDagMeet(Enumerable.Repeat(new Row(0, 100, 1), 128).ToArray(),
+            64, Enumerable.Range(1, 128).Select(i => (ulong)i).ToArray());
+        for (int i = 0; i < 3; ++i) Assert.Equal(64UL, dense.CounterAdaptive(50));
+        dense.SetCounter(0, ulong.MaxValue);
+        Assert.Equal(128UL, dense.CounterAdaptive(50));
+    }
 }

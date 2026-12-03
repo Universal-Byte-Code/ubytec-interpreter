@@ -1061,7 +1061,13 @@ internal sealed class PortableCausalTopologyMemo
         private readonly ulong[] counters;
         private sealed record Probe(ulong Epoch, ulong Dimension, int LeftCount, int[]? Slots);
         private Probe?[]? probes;
+        private readonly record struct Observation(ulong Epoch, ulong Dimension, bool Valid);
+        private Observation[]? observations;
+        private Probe?[]? adaptiveProbes;
+        private byte[]? replacementWays;
         private ulong epoch;
+        internal long AdaptiveHits { get; private set; }
+        internal long AdaptiveAdmissions { get; private set; }
         internal long ProbeHits { get; private set; }
         internal long ProbeMisses { get; private set; }
         internal int Count => counters.Length;
@@ -1098,22 +1104,80 @@ internal sealed class PortableCausalTopologyMemo
             else
             {
                 ++ProbeMisses;
-                Span<int> scratch = stackalloc int[64];
-                int used = 0, leftCount = 0;
-                int[]? selected = null;
-                if (!geometry.MayMeet(dimension) || geometry.LeftRoot is not { } left || geometry.RightRoot is not { } right)
-                    selected = [];
-                else if (left.CollectSlots(geometry.leftPlacement, dimension, 0, scratch, ref used))
-                {
-                    leftCount = used;
-                    if (leftCount == 0) selected = [];
-                    else if (right.CollectSlots(geometry.rightPlacement, dimension, geometry.split, scratch, ref used))
-                        selected = used == leftCount ? [] : scratch[..used].ToArray();
-                }
-                if (selected is { Length: 0 }) leftCount = 0;
-                entry = new Probe(epoch, dimension, leftCount, selected);
+                entry = BuildProbe(dimension);
                 directory[index] = entry;
             }
+            return EvaluateProbe(entry, dimension);
+        }
+
+        private Probe BuildProbe(ulong dimension)
+        {
+        Span<int> scratch = stackalloc int[64];
+        int used = 0, leftCount = 0;
+        int[]? selected = null;
+        if (!geometry.MayMeet(dimension) || geometry.LeftRoot is not { } left || geometry.RightRoot is not { } right)
+            selected = [];
+        else if (left.CollectSlots(geometry.leftPlacement, dimension, 0, scratch, ref used))
+        {
+            leftCount = used;
+            if (leftCount == 0) selected = [];
+            else if (right.CollectSlots(geometry.rightPlacement, dimension, geometry.split, scratch, ref used))
+                selected = used == leftCount ? [] : scratch[..used].ToArray();
+        }
+        if (selected is { Length: 0 }) leftCount = 0;
+        return new Probe(epoch, dimension, leftCount, selected);
+        }
+
+        // Two-touch admission; four ways per set prevent a small recurrent
+        // working set from thrashing on a direct-mapped collision. A miss
+        // is always evaluated exactly, even when never admitted.
+        internal ulong CounterAdaptive(ulong dimension)
+        {
+            if (!geometry.MayMeet(dimension)) return 0;
+            ulong mixed = unchecked((dimension ^ (dimension >> 32)) * 0x9E3779B97F4A7C15UL);
+            mixed ^= mixed >> 32;
+            int first = (int)(mixed & 63UL) * 4;
+            var directory = adaptiveProbes ??= new Probe?[256];
+            int free = -1;
+            for (int i = first; i < first + 4; ++i)
+            {
+                var entry = directory[i];
+                if (entry is null || entry.Epoch != epoch)
+                {
+                    if (free < 0) free = i;
+                    continue;
+                }
+                if (entry.Dimension == dimension)
+                {
+                    ++AdaptiveHits;
+                    return EvaluateProbe(entry, dimension);
+                }
+            }
+
+            var seen = observations ??= new Observation[512];
+            int observed = (int)(mixed & 511UL);
+            var prior = seen[observed];
+            if (!prior.Valid || prior.Epoch != epoch || prior.Dimension != dimension)
+            {
+                seen[observed] = new Observation(epoch, dimension, true);
+                return Counter(dimension);
+            }
+
+            var compiled = BuildProbe(dimension);
+            ++AdaptiveAdmissions;
+            if (free < 0)
+            {
+                var ways = replacementWays ??= new byte[64];
+                int set = first / 4;
+                free = first + ways[set];
+                ways[set] = (byte)((ways[set] + 1) & 3);
+            }
+            directory[free] = compiled;
+            return EvaluateProbe(compiled, dimension);
+        }
+
+        private ulong EvaluateProbe(Probe entry, ulong dimension)
+        {
             if (entry.Slots is not { } slots) return Counter(dimension);
             if (slots.Length == 0) return 0;
             ulong maximum = 0, other = 0;
@@ -1163,7 +1227,12 @@ internal sealed class PortableCausalTopologyMemo
             }
             geometry = next;
             epoch = unchecked(epoch + 1);
-            if (epoch == 0 && probes is not null) Array.Clear(probes);
+            if (epoch == 0)
+            {
+                if (probes is not null) Array.Clear(probes);
+                if (adaptiveProbes is not null) Array.Clear(adaptiveProbes);
+                if (observations is not null) Array.Clear(observations);
+            }
             LastGeometryNodes = next.VisitedNodes;
             LastReboundSlots = length;
         }
