@@ -320,6 +320,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         ulong logical;
         ContextIndex? index;
         PortableOrderedEvent? last;
+        var causal = _causal;
+        PortableOrderedEvent? latestDependency = null;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationCausality))
         {
         _indices.TryGetValue(id.Context.Ordinal, out index);
@@ -339,6 +341,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             if (!TryGetOrder(predecessor, out var cause))
                 throw new InvalidDataException("Dependency has not committed.");
             logical = Math.Max(logical, cause.LogicalTime);
+            if (causal is not null) latestDependency = cause;
         }
         // A canonical empty array cannot contain mutable dependency data.
         // Reuse the immutable effect itself in this common case. Do not
@@ -356,6 +359,9 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 if (!TryGetOrder(effect.Dependencies[i], out var cause))
                     throw new InvalidDataException("Effect dependency has not committed.");
                 logical = Math.Max(logical, cause.LogicalTime);
+                if (causal is not null && (latestDependency is null ||
+                    cause.CommitSequence > latestDependency.CommitSequence))
+                    latestDependency = cause;
             }
         }
         PortablePublishedEvent entry;
@@ -376,8 +382,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         }
         // Only the already-public structural graph is passed to the shadow.
         // Do not open encrypted payloads or export a new causal observation API.
-        var causal = _causal;
-        var causalRow = causal is null ? default : causal.Prepare(order, last, RequireOrder);
+        var causalRow = causal is null ? default : causal.Prepare(order, last, latestDependency, RequireOrder);
         PortableEncryptedEventPayload? secret;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationEncryption))
             secret = visibility == PortableEventVisibility.Secret ? Encrypt(entry, order) : null;

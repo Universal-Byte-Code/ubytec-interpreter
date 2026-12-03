@@ -348,6 +348,36 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.True(ledger.CausalCompletionCache.Misses > 64);
     }
 
+    [Theory]
+    [InlineData((int)PortableLiveCausalMode.Sparse)]
+    [InlineData((int)PortableLiveCausalMode.Adaptive)]
+    [InlineData((int)PortableLiveCausalMode.Verify)]
+    public void LiveCausalAdmittedSeedIncludesCreationDuplicatesAndSecretEdges(int mode)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 32, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex((PortableLiveCausalMode)mode);
+        PortableRuntimeEventId At(ulong lane, ulong seq = 1) => new(new(session, lane), seq);
+        void Emit(PortableRuntimeEventId id, params PortableRuntimeEventId[] parents) =>
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0, parents),
+                PortableEventVisibility.Secret);
+        Emit(At(1)); Emit(At(2)); Emit(At(1, 2), At(2));
+        // Creation edge is injected by publication, after the caller
+        // supplies a duplicate older explicit dependency.
+        ledger.RegisterCreation(At(3).Context, At(1, 2));
+        Emit(At(3), At(1), At(1));
+        Assert.Equal(new[] { At(1), At(1, 2) }, ledger.ProjectPublicTimeline()[3].Dependencies.ToArray());
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(2), At(3)));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(1, 2), At(3)));
+        Assert.Equal(new[] { At(3) }, ledger.CausalFrontier());
+        Assert.All(ledger.ProjectPublicTimeline(), order => Assert.Null(order.PublicEvent));
+        Assert.Throws<InvalidDataException>(() => Emit(At(3, 2), At(1, 3)));
+        Assert.Equal(4, ledger.VerifiedCausalCount);
+        Emit(At(3, 2), At(2));
+        Assert.Equal(5, ledger.VerifiedCausalCount);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(2), At(3, 2)));
+    }
+
     [Fact]
     public void LiveCausalImplicitLocalAdvancesPreserveOldCrossContextKnowledge()
     {

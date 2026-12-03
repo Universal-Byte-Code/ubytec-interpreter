@@ -266,7 +266,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     }
 
     internal Row Prepare(PortableOrderedEvent order, PortableOrderedEvent? previous,
-        Func<PortableRuntimeEventId, PortableOrderedEvent> resolve)
+        PortableOrderedEvent? latest, Func<PortableRuntimeEventId, PortableOrderedEvent> resolve)
     {
         if (order.Id.Context.Session != session || order.CommitSequence != (ulong)committedCount + 1)
             throw new InvalidDataException("Live causal order disagrees with ledger.");
@@ -281,18 +281,13 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         // that transition even if there is no new external dependency.
         bool baseChanged = useSurface && local.Affine is not null;
         Surface state = useSurface ? baseChanged ? CompleteCommitted(local) : local.State : default;
-        // The owner has admitted every immutable edge before Prepare.
-        // Prefer a latest topological predecessor as a union seed: it
-        // may already cover earlier edges. Commit order alone never
-        // proves coverage; every skipped edge is checked by exact counter.
-        PortableOrderedEvent? latest = null;
-        if (useSurface && (order.Id.Sequence == 1 || order.Dependencies.Count > 1))
-            for (int i = 0; i < order.Dependencies.Count; ++i)
-            {
-                var parent = resolve(order.Dependencies[i]);
-                if (latest is null || parent.CommitSequence > latest.CommitSequence)
-                    latest = parent;
-            }
+        // The publication owner selects the latest explicit predecessor
+        // while validating edges and computing logical time. No second
+        // ledger scan is needed. Commit order alone never proves coverage.
+        if ((latest is null) != (order.Dependencies.Count == 0) ||
+            (latest is not null && (latest.Id.Context.Session != session ||
+                latest.CommitSequence == 0 || latest.CommitSequence >= order.CommitSequence)))
+            throw new InvalidDataException("Invalid admitted causal seed.");
         AffinePrefix? affine = useSurface ? TryAffine(order, latest) : null;
         PortableVectorClock? oracle = useOracle ? local.Oracle ?? PortableVectorClock.Empty(session) : null;
         if (useSurface && affine is null && order.Dependencies.Count > 1 &&
