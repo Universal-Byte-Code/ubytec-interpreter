@@ -27,6 +27,32 @@ internal sealed class PortableCausalFrontier(Guid session)
         maxima.Add(id);
     }
 
+    // Publication has already validated and frozen the complete incoming
+    // graph. Keep the defensive identity checks, but avoid copying the
+    // local and explicit predecessors into a temporary contiguous buffer.
+    internal void AdvanceAdmitted(PortableRuntimeEventId id, PortableRuntimeEventId? local,
+        IReadOnlyList<PortableRuntimeEventId> incoming)
+    {
+        if (session == Guid.Empty || id.Context.Session != session || id.Sequence == 0 || maxima.Contains(id))
+            throw new InvalidDataException("Invalid causal frontier admission.");
+        if (local is { } predecessor &&
+            (predecessor.Context != id.Context || predecessor.Sequence == 0 ||
+                predecessor.Sequence != id.Sequence - 1))
+            throw new InvalidDataException("Invalid local causal frontier predecessor.");
+        if (local is null && id.Sequence != 1)
+            throw new InvalidDataException("Missing local causal frontier predecessor.");
+        for (int i = 0; i < incoming.Count; ++i)
+        {
+            var parent = incoming[i];
+            if (parent.Context.Session != session || parent.Sequence == 0 || parent == id)
+                throw new InvalidDataException("Invalid causal frontier predecessor.");
+        }
+        // Validate every incoming identity before mutating the frontier.
+        if (local is { } previous) maxima.Remove(previous);
+        for (int i = 0; i < incoming.Count; ++i) maxima.Remove(incoming[i]);
+        maxima.Add(id);
+    }
+
     // Hash iteration order is not a deterministic journal format.
     // Canonicalize only at the explicit observation boundary.
     internal PortableRuntimeEventId[] Snapshot() =>

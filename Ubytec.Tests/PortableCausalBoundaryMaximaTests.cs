@@ -29,6 +29,43 @@ public sealed class PortableCausalBoundaryMaximaTests
     }
 
     [Fact]
+    public void AdmittedFrontierMatchesSpanPathAndRejectsInvalidEdgesAtomically()
+    {
+        Guid session = Guid.NewGuid();
+        var reference = new PortableCausalFrontier(session);
+        var actual = new PortableCausalFrontier(session);
+        var ids = new List<PortableRuntimeEventId>();
+        var latest = new Dictionary<ulong, PortableRuntimeEventId>();
+        var random = new Random(7154);
+        for (int i = 0; i < 2048; ++i)
+        {
+            ulong lane = (ulong)random.Next(32);
+            PortableRuntimeEventId? local = latest.TryGetValue(lane, out var previous) ? previous : null;
+            var id = new PortableRuntimeEventId(new(session, lane), (local?.Sequence ?? 0) + 1);
+            var incoming = i == 0 || i % 3 == 0 ? [] :
+                Enumerable.Range(0, i % 23).Select(_ => ids[random.Next(ids.Count)]).ToArray();
+            if (i % 31 == 0)
+            {
+                var before = actual.Snapshot();
+                var invalid = incoming.Append(new PortableRuntimeEventId(new(Guid.NewGuid(), lane), 1)).ToArray();
+                Assert.Throws<InvalidDataException>(() => actual.AdvanceAdmitted(id, local, invalid));
+                Assert.Equal(before, actual.Snapshot());
+            }
+            reference.Advance(id, local is { } p ? incoming.Prepend(p).ToArray() : incoming);
+            actual.AdvanceAdmitted(id, local, incoming);
+            Assert.Equal(reference.Snapshot(), actual.Snapshot());
+            latest[lane] = id;
+            ids.Add(id);
+        }
+        var last = latest[0];
+        var next = new PortableRuntimeEventId(last.Context, last.Sequence + 1);
+        var unchanged = actual.Snapshot();
+        Assert.Throws<InvalidDataException>(() => actual.AdvanceAdmitted(next, null, []));
+        Assert.Throws<InvalidDataException>(() => actual.AdvanceAdmitted(next, next, []));
+        Assert.Equal(unchanged, actual.Snapshot());
+    }
+
+    [Fact]
     public void RandomizedAdmittedDagMatchesIndependentSparseOracleWithColdRoots()
     {
         var session = Guid.NewGuid();

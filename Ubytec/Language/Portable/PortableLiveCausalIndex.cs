@@ -296,13 +296,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         if (row.Id != order.Id || order.CommitSequence != (ulong)committedCount + 1 ||
             (oracles is not null && oracles.Count != committedCount))
             throw new InvalidDataException("Live causal append disagrees with ledger.");
-        int parentCount = checked(order.Dependencies.Count + (previous is null ? 0 : 1));
-        Span<PortableRuntimeEventId> parents = parentCount <= 16
-            ? stackalloc PortableRuntimeEventId[parentCount] : new PortableRuntimeEventId[parentCount];
-        int i = 0;
-        if (previous is not null) parents[i++] = previous.Id;
-        foreach (var edge in order.Dependencies) parents[i++] = edge;
-        frontier.Advance(row.Id, parents);
+        frontier.AdvanceAdmitted(row.Id, previous?.Id, order.Dependencies);
         if (row.Affine is { } prefix)
             AppendAffine(prefix);
         else if (row.BaseChanged)
