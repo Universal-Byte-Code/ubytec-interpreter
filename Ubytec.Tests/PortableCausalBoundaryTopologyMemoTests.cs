@@ -521,4 +521,69 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Throws<ArgumentException>(() => memo.UpdateDagRow(state, 0, new Row(0, 3, 2), map));
         Assert.Equal(savedMap, map);
     }
+
+    [Fact]
+    public void PersistentBindingsUpdateOnlyOnePathAndKeepCounterSnapshots()
+    {
+        var memo = new PortableCausalTopologyMemo(16);
+        const int count = 128, split = 64;
+        var rng = new Random(71081);
+        var rows = Enumerable.Range(0, count).Select(i => new Row((ulong)i, (ulong)i + 128, 2)).ToArray();
+        var values = Enumerable.Range(0, count).Select(i => (ulong)i + 1).ToArray();
+        var state = memo.CompileBoundDagMeet(rows, split, values);
+        for (int iteration = 0; iteration < 128; ++iteration)
+        {
+            int slot = rng.Next(count);
+            var old = state;
+            ulong before = old.Counter(90);
+            ulong nextValue = iteration % 9 == 0 ? ulong.MaxValue : (ulong)rng.Next(1000);
+            Row? replacement = null;
+            if (iteration % 2 == 0)
+            {
+                ulong start = (ulong)rng.Next(200), stride = (ulong)rng.Next(1, 25);
+                replacement = new Row(start, start + stride * (ulong)rng.Next(0, 25), stride);
+                rows[slot] = replacement.Value;
+            }
+            values[slot] = nextValue;
+            state = memo.UpdateBoundDag(state, slot, replacement, nextValue);
+            Assert.Equal(4, state.BindingNodes);
+            Assert.Equal(replacement.HasValue ? 4 : 0, state.GeometryNodes);
+            if (slot < split)
+            {
+                Assert.Same(old.Right, state.Right);
+                if (!replacement.HasValue) Assert.Same(old.Left!.Binding.Node, state.Left!.Binding.Node);
+            }
+            else
+            {
+                Assert.Same(old.Left, state.Left);
+                if (!replacement.HasValue) Assert.Same(old.Right!.Binding.Node, state.Right!.Binding.Node);
+            }
+            Assert.Equal(before, old.Counter(90));
+            var oracle = memo.Compile(rows, out var p, out _).CompileMeet(split, out _);
+            for (ulong d = 0; d < 800; d += 7)
+                Assert.Equal(oracle.CounterGeneric(p, values, d), state.Counter(d));
+        }
+    }
+
+    [Fact]
+    public void PersistentBindingsDoNotShareValuesAndHandleEmptyAndExtremeDomains()
+    {
+        var memo = new PortableCausalTopologyMemo(1);
+        Row[] rows = [new(0, ulong.MaxValue, 1), new(ulong.MaxValue, ulong.MaxValue, 0)];
+        ulong[] values = [5, 9];
+        var first = memo.CompileBoundDagMeet(rows, 1, values);
+        values[0] = 3;
+        var second = memo.CompileBoundDagMeet(rows, 1, values);
+        Assert.Equal(5UL, first.Counter(ulong.MaxValue));
+        Assert.Equal(3UL, second.Counter(ulong.MaxValue));
+        var third = memo.UpdateBoundDag(first, 1, value: 0);
+        Assert.Equal(0UL, third.Counter(ulong.MaxValue));
+        Assert.Equal(5UL, first.Counter(ulong.MaxValue));
+        var fourth = memo.UpdateBoundDag(first, 1, new Row(0, 0, 0), ulong.MaxValue);
+        Assert.Equal(5UL, fourth.Counter(0));
+        Assert.Equal(0UL, fourth.Counter(ulong.MaxValue));
+        Assert.Equal(0UL, memo.CompileBoundDagMeet(rows, 0, values).Counter(0));
+        Assert.Throws<ArgumentException>(() => memo.UpdateBoundDag(first, 0, new Row(0, 3, 2)));
+        Assert.Equal(5UL, first.Counter(ulong.MaxValue));
+    }
 }

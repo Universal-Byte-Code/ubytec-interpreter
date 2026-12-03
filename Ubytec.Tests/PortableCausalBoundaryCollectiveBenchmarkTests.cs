@@ -909,24 +909,33 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 expected[j * probes + k] = Math.Min(left, right);
             }
         }
-        var times = new double[2, samples];
-        var alloc = new long[2, samples];
-        var nodes = new long[2, samples];
+        var times = new double[3, samples];
+        var alloc = new long[3, samples];
+        var nodes = new long[3, samples];
         var observed = new ulong[dimensions.Length];
         var map = new int[rows];
         var bound = new ulong[rows];
         for (int sample = 0; sample < samples; ++sample)
-            for (int offset = 0; offset < 2; ++offset)
+            for (int offset = 0; offset < 3; ++offset)
             {
-                int mode = (sample + offset) % 2;
+                int mode = (sample + offset) % 3;
                 var memo = new PortableCausalTopologyMemo();
                 initial.CopyTo(source, 0);
                 var state = memo.CompileDagMeet(source, split, map);
+                var persistent = mode == 2 ? memo.CompileBoundDagMeet(source, split, values) : null;
                 long visited = 0;
                 long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
                 for (int j = 0; j < updates; ++j)
                 {
                     source[slots[j]] = replacements[j];
+                    if (mode == 2)
+                    {
+                        persistent = memo.UpdateBoundDag(persistent!, slots[j], replacements[j]);
+                        visited += persistent.GeometryNodes;
+                        for (int k = 0; k < probes; ++k)
+                            observed[j * probes + k] = persistent.Counter(dimensions[j * probes + k]);
+                        continue;
+                    }
                     state = mode == 0 ? memo.UpdateDagRow(state, slots[j], replacements[j], map)
                         : memo.CompileDagMeet(source, split, map);
                     visited += state.VisitedNodes;
@@ -939,13 +948,13 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 nodes[mode, sample] = visited;
                 Assert.Equal(expected, observed);
             }
-        for (int mode = 0; mode < 2; ++mode)
+        for (int mode = 0; mode < 3; ++mode)
         {
             int m = mode;
             double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
             long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
             output.WriteLine(FormattableString.Invariant(
-                $"dag-update,rows={rows},mode={(mode == 0 ? "incremental" : "rebuild")},updates={updates},nodes={nodes[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+                $"dag-update,rows={rows},mode={(mode == 0 ? "incremental" : mode == 1 ? "rebuild" : "persistent_binding")},updates={updates},nodes={nodes[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
 }

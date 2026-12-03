@@ -622,7 +622,7 @@ internal sealed class PortableCausalTopologyMemo
         }
     }
 
-    private readonly record struct DagBinding(DagNode Node, Placement Placement, ulong Maximum);
+    internal readonly record struct DagBinding(DagNode Node, Placement Placement, ulong Maximum);
 
     internal sealed class DagMeet
     {
@@ -806,6 +806,159 @@ internal sealed class PortableCausalTopologyMemo
             right = next.Node; rp = next.Placement;
         }
         return new DagMeet(left, lp, right, rp, previous.split, previous.count, hits, visited);
+    }
+
+
+    // Occurrence-local persistent bindings: geometry is interned, maps and
+    // counters never are. Children retain absolute placements, so rebasing
+    // a parent requires no changes to any unaffected child.
+    internal sealed class BoundNode
+    {
+        internal DagBinding Binding { get; }
+        internal BoundNode? Left { get; }
+        internal BoundNode? Right { get; }
+        private readonly int[]? map;
+        private readonly ulong[]? values;
+        internal ulong Ceiling { get; }
+        internal int Count => Binding.Node.Count;
+
+        internal BoundNode(DagBinding binding, int[] map, ulong[] values)
+        {
+            Binding = binding; this.map = map; this.values = values;
+            foreach (ulong value in values) Ceiling = Math.Max(Ceiling, value);
+        }
+
+        internal BoundNode(DagBinding binding, BoundNode left, BoundNode right)
+        {
+            Binding = binding; Left = left; Right = right;
+            Ceiling = Math.Max(left.Ceiling, right.Ceiling);
+        }
+
+        internal int[] CopyMap() => (int[])map!.Clone();
+
+        internal ulong[] OriginalValues()
+        {
+            var result = new ulong[Count];
+            for (int i = 0; i < Count; ++i) result[map![i]] = values![i];
+            return result;
+        }
+
+        internal BoundNode ReplaceValue(int slot, ulong value)
+        {
+            int index = Array.IndexOf(map!, slot);
+            if (index < 0) throw new InvalidOperationException("Missing local counter binding.");
+            if (values![index] == value) return this;
+            var next = (ulong[])values.Clone();
+            next[index] = value;
+            return new BoundNode(Binding, map!, next);
+        }
+
+        internal ulong Counter(ulong dimension, ulong limit)
+        {
+            if (limit == 0 || Ceiling == 0 || dimension < Binding.Placement.Anchor ||
+                dimension > Binding.Maximum) return 0;
+            if (Binding.Node.Leaf is { } leaf)
+                return Math.Min(limit, leaf.Counter(Binding.Placement, values!, dimension));
+            BoundNode first = Left!, second = Right!;
+            if (first.Ceiling < second.Ceiling) (first, second) = (second, first);
+            ulong known = first.Counter(dimension, limit);
+            if (known == limit || second.Ceiling <= known) return known;
+            return Math.Max(known, second.Counter(dimension, limit));
+        }
+    }
+
+    internal sealed class BoundDagMeet
+    {
+        internal BoundNode? Left { get; }
+        internal BoundNode? Right { get; }
+        internal int Split { get; }
+        internal int Count { get; }
+        internal int GeometryNodes { get; }
+        internal int BindingNodes { get; }
+
+        internal BoundDagMeet(BoundNode? left, BoundNode? right, int split, int count,
+            int geometryNodes, int bindingNodes)
+        {
+            Left = left; Right = right; Split = split; Count = count;
+            GeometryNodes = geometryNodes; BindingNodes = bindingNodes;
+        }
+
+        internal ulong Counter(ulong dimension)
+        {
+            if (Left is not { } left || Right is not { } right) return 0;
+            if (left.Ceiling > right.Ceiling) (left, right) = (right, left);
+            return right.Counter(dimension, left.Counter(dimension, ulong.MaxValue));
+        }
+    }
+
+    private BoundNode BuildBound(ReadOnlySpan<Row> input, ReadOnlySpan<ulong> values, int fragmentSize,
+        bool useCache, ref int hits, ref int visited)
+    {
+        if (input.Length <= fragmentSize)
+        {
+            var map = new int[input.Length];
+            var bound = new ulong[input.Length];
+            var binding = BuildDag(input, map, 0, fragmentSize, useCache, ref hits, ref visited);
+            BindCanonicalValues(values, map, bound);
+            return new BoundNode(binding, map, bound);
+        }
+        int middle = input.Length / 2;
+        var left = BuildBound(input[..middle], values[..middle], fragmentSize, useCache, ref hits, ref visited);
+        var right = BuildBound(input[middle..], values[middle..], fragmentSize, useCache, ref hits, ref visited);
+        return new BoundNode(ComposeDag(left.Binding, right.Binding, useCache, ref hits, ref visited), left, right);
+    }
+
+    internal BoundDagMeet CompileBoundDagMeet(ReadOnlySpan<Row> input, int split, ReadOnlySpan<ulong> values,
+        int fragmentSize = 8, bool useCache = true)
+    {
+        if ((uint)split > (uint)input.Length) throw new ArgumentOutOfRangeException(nameof(split));
+        if (values.Length != input.Length) throw new ArgumentException("Counter slots do not match topology.");
+        if (fragmentSize < 1 || fragmentSize > 64) throw new ArgumentOutOfRangeException(nameof(fragmentSize));
+        int hits = 0, visited = 0;
+        var left = split == 0 ? null : BuildBound(input[..split], values[..split], fragmentSize, useCache, ref hits, ref visited);
+        var right = split == input.Length ? null : BuildBound(input[split..], values[split..], fragmentSize, useCache, ref hits, ref visited);
+        return new BoundDagMeet(left, right, split, input.Length, visited, visited);
+    }
+
+    private BoundNode UpdateBound(BoundNode previous, int slot, Row? replacement, ulong? value,
+        bool useCache, ref int hits, ref int geometry, ref int bindings)
+    {
+        ++bindings;
+        if (previous.Left is not { } left)
+        {
+            if (replacement is not { } row) return previous.ReplaceValue(slot, value!.Value);
+            var map = previous.CopyMap();
+            var original = previous.OriginalValues();
+            if (value is { } counter) original[slot] = counter;
+            var binding = ReplaceDagRow(previous.Binding, 0, slot, row, map, useCache, ref hits, ref geometry);
+            var bound = new ulong[map.Length];
+            BindCanonicalValues(original, map, bound);
+            return new BoundNode(binding, map, bound);
+        }
+        var right = previous.Right!;
+        if (slot < left.Count)
+            left = UpdateBound(left, slot, replacement, value, useCache, ref hits, ref geometry, ref bindings);
+        else
+            right = UpdateBound(right, slot - left.Count, replacement, value, useCache, ref hits, ref geometry, ref bindings);
+        if (ReferenceEquals(left, previous.Left) && ReferenceEquals(right, previous.Right)) return previous;
+        var next = replacement.HasValue ? ComposeDag(left.Binding, right.Binding, useCache, ref hits, ref geometry)
+            : previous.Binding;
+        return new BoundNode(next, left, right);
+    }
+
+    internal BoundDagMeet UpdateBoundDag(BoundDagMeet previous, int slot, Row? replacement = null,
+        ulong? value = null, bool useCache = true)
+    {
+        if ((uint)slot >= (uint)previous.Count) throw new ArgumentOutOfRangeException(nameof(slot));
+        if (!replacement.HasValue && !value.HasValue) return previous;
+        int hits = 0, geometry = 0, bindings = 0;
+        var left = previous.Left;
+        var right = previous.Right;
+        if (slot < previous.Split)
+            left = UpdateBound(left!, slot, replacement, value, useCache, ref hits, ref geometry, ref bindings);
+        else
+            right = UpdateBound(right!, slot - previous.Split, replacement, value, useCache, ref hits, ref geometry, ref bindings);
+        return new BoundDagMeet(left, right, previous.Split, previous.Count, geometry, bindings);
     }
 
     private Plan Lookup(ReadOnlySpan<Row> scratch, ulong hash, out bool hit, bool useCache)
