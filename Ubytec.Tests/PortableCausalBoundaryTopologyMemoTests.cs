@@ -940,4 +940,43 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Equal(0, dense.DispatchEntries);
         Assert.Equal(0UL, memo.CompileMutableDagMeet([], 0, []).CounterSelected(ulong.MaxValue));
     }
+
+    [Fact]
+    public void HybridQueriesStayExactWithSparseDenseAndEditedDispatch()
+    {
+        var memo = new PortableCausalTopologyMemo(32);
+        const int count = 256, split = 128;
+        var rows = Enumerable.Range(0, count).Select(i =>
+        {
+            ulong first = (ulong)(i % split) * 3;
+            return new Row(first, first + 512, 64);
+        }).ToArray();
+        var values = Enumerable.Range(1, count).Select(i => (ulong)i).ToArray();
+        var state = memo.CompileMutableDagMeet(rows, split, values);
+        for (int pass = 0; pass < 3; ++pass)
+            for (ulong d = 0; d < 256; d += 7)
+                Assert.Equal(state.Counter(d), state.CounterHybrid(d));
+        Assert.True(state.DispatchEntries > 0);
+        Assert.True(state.AdaptiveHits > 0);
+        var rng = new Random(71089);
+        for (int n = 0; n < 128; ++n)
+        {
+            int slot = rng.Next(count);
+            ulong first = (ulong)rng.Next(512);
+            state.ReplaceRow(slot, new Row(first, first + 512, 64));
+            state.SetCounter(rng.Next(count), ulong.MaxValue);
+            for (ulong d = 0; d < 1024; d += 13)
+            {
+                ulong expected = state.Counter(d);
+                Assert.Equal(expected, state.CounterHybrid(d));
+                Assert.Equal(expected, state.CounterHybrid(d));
+            }
+        }
+        var dense = memo.CompileMutableDagMeet(Enumerable.Repeat(new Row(0, 100, 1), count).ToArray(), split, values);
+        for (int n = 0; n < 3; ++n) Assert.Equal(128UL, dense.CounterHybrid(50));
+        Assert.Equal(0, dense.DispatchEntries);
+        dense.SetCounter(0, ulong.MaxValue);
+        Assert.Equal(256UL, dense.CounterHybrid(50));
+        Assert.Equal(0UL, memo.CompileMutableDagMeet([], 0, []).CounterHybrid(0));
+    }
 }

@@ -1214,6 +1214,32 @@ internal sealed class PortableCausalTopologyMemo
             ? System.Runtime.InteropServices.CollectionsMarshal.AsSpan(changed)
             : indices.AsSpan(offsets[bucket], offsets[bucket + 1] - offsets[bucket]);
 
+
+        // Compile exact coordinate candidates using the same sparse leaf
+        // directory as the cold evaluator. Indices remain canonical slots.
+        internal bool CollectSlots(ulong dimension, bool right, Span<int> slots, ref int used)
+        {
+            int bucket = (int)(dimension & 63) + (right ? 64 : 0);
+            foreach (int i in Bucket(bucket))
+            {
+                var leaf = leaves[i];
+                if (dimension > leaf.Maximum ||
+                    !leaf.Placement.TryNormalize(dimension, out ulong coordinate)) continue;
+                ulong bits = leaf.Plan.CandidateSlots(coordinate);
+                while (bits != 0)
+                {
+                    int slot = BitOperations.TrailingZeroCount(bits);
+                    bits &= bits - 1;
+                    Row row = leaf.Plan.GeometryAt(slot);
+                    if (coordinate < row.First || coordinate > row.Last ||
+                        (row.Step > 1 && (coordinate - row.First) % row.Step != 0)) continue;
+                    if (used == slots.Length) return false;
+                    slots[used++] = leaf.Offset + slot;
+                }
+            }
+            return true;
+        }
+
         private ulong Maximum(int bucket, ReadOnlySpan<ulong> values, ulong dimension, ulong limit)
         {
             ulong result = 0;
@@ -1333,7 +1359,7 @@ internal sealed class PortableCausalTopologyMemo
             }
             return SelectedStrategy switch
             {
-                QueryStrategy.Adaptive => CounterAdaptive(dimension),
+                QueryStrategy.Adaptive => CounterAdaptiveCore(dimension, dispatch is not null),
                 QueryStrategy.Dispatched when dispatch is { } compiled => compiled.Counter(counters, dimension),
                 _ => Counter(dimension)
             };
@@ -1363,13 +1389,23 @@ internal sealed class PortableCausalTopologyMemo
             return EvaluateProbe(entry, dimension);
         }
 
-        private Probe BuildProbe(ulong dimension)
+        private Probe BuildProbe(ulong dimension, bool useDispatch = false)
         {
             Span<int> scratch = stackalloc int[64];
             int used = 0, leftCount = 0;
             int[]? selected = null;
             if (!geometry.MayMeet(dimension) || geometry.LeftRoot is not { } left || geometry.RightRoot is not { } right)
                 selected = [];
+            else if (useDispatch && dispatch is { } compiled)
+            {
+                if (compiled.CollectSlots(dimension, false, scratch, ref used))
+                {
+                    leftCount = used;
+                    if (leftCount == 0) selected = [];
+                    else if (compiled.CollectSlots(dimension, true, scratch, ref used))
+                        selected = used == leftCount ? [] : scratch[..used].ToArray();
+                }
+            }
             else if (left.CollectSlots(geometry.leftPlacement, dimension, 0, scratch, ref used))
             {
                 leftCount = used;
@@ -1384,7 +1420,20 @@ internal sealed class PortableCausalTopologyMemo
         // Two-touch admission; four ways per set prevent a small recurrent
         // working set from thrashing on a direct-mapped collision. A miss
         // is always evaluated exactly, even when never admitted.
-        internal ulong CounterAdaptive(ulong dimension)
+        internal ulong CounterAdaptive(ulong dimension) => CounterAdaptiveCore(dimension, false);
+
+        internal ulong CounterHybrid(ulong dimension)
+        {
+            if (!geometry.MayMeet(dimension)) return 0;
+            if (!dispatchAttempted)
+            {
+                dispatch = ResidueDispatch.TryBuild(geometry);
+                dispatchAttempted = true;
+            }
+            return CounterAdaptiveCore(dimension, true);
+        }
+
+        private ulong CounterAdaptiveCore(ulong dimension, bool useDispatch)
         {
             if (!geometry.MayMeet(dimension)) return 0;
             ulong mixed = unchecked((dimension ^ (dimension >> 32)) * 0x9E3779B97F4A7C15UL);
@@ -1403,7 +1452,7 @@ internal sealed class PortableCausalTopologyMemo
                 if (entry.Dimension == dimension)
                 {
                     ++AdaptiveHits;
-                    return EvaluateProbe(entry, dimension);
+                    return EvaluateProbe(entry, dimension, useDispatch);
                 }
             }
 
@@ -1413,10 +1462,10 @@ internal sealed class PortableCausalTopologyMemo
             if (!prior.Valid || prior.Epoch != epoch || prior.Dimension != dimension)
             {
                 seen[observed] = new Observation(epoch, dimension, true);
-                return Counter(dimension);
+                return ColdCounter(dimension, useDispatch);
             }
 
-            var compiled = BuildProbe(dimension);
+            var compiled = BuildProbe(dimension, useDispatch);
             ++AdaptiveAdmissions;
             if (free < 0)
             {
@@ -1426,12 +1475,15 @@ internal sealed class PortableCausalTopologyMemo
                 ways[set] = (byte)((ways[set] + 1) & 3);
             }
             directory[free] = compiled;
-            return EvaluateProbe(compiled, dimension);
+            return EvaluateProbe(compiled, dimension, useDispatch);
         }
 
-        private ulong EvaluateProbe(Probe entry, ulong dimension)
+        private ulong ColdCounter(ulong dimension, bool useDispatch) =>
+            useDispatch && dispatch is { } compiled ? compiled.Counter(counters, dimension) : Counter(dimension);
+
+        private ulong EvaluateProbe(Probe entry, ulong dimension, bool useDispatch = false)
         {
-            if (entry.Slots is not { } slots) return Counter(dimension);
+            if (entry.Slots is not { } slots) return ColdCounter(dimension, useDispatch);
             if (slots.Length == 0) return 0;
             ulong maximum = 0, other = 0;
             for (int i = 0; i < entry.LeftCount; ++i) maximum = Math.Max(maximum, counters[slots[i]]);
