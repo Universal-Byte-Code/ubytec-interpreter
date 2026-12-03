@@ -110,8 +110,48 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     PortableEventDomain domain = PortableEventDomain.Diagnostic) : IDisposable
 {
     private readonly record struct Stored(PortableOrderedEvent Order, PortableEncryptedEventPayload? Secret);
-    private readonly Dictionary<PortableRuntimeContextId, PortableOrderedEvent> _last = new();
-    private readonly Dictionary<PortableRuntimeEventId, PortableOrderedEvent> _committed = new();
+    // Local event sequences are dense and start at one. Store a contiguous
+    // prefix implicitly and allocate only global offsets after interleaving.
+    // The session is checked before looking up any context ordinal.
+    private sealed class ContextIndex(int first)
+    {
+        private int prefix;
+        private List<int>? tail;
+        internal int Count => prefix + (tail?.Count ?? 0);
+        internal int Last => tail is { Count: > 0 } ? tail[^1] : first + prefix - 1;
+
+        internal void Append(int index)
+        {
+            if (tail is null && index == first + prefix) prefix++;
+            else (tail ??= []).Add(index);
+        }
+
+        internal bool TryResolve(ulong sequence, out int index)
+        {
+            if (sequence == 0 || sequence > (ulong)Count)
+            {
+                index = -1;
+                return false;
+            }
+            int offset = (int)(sequence - 1);
+            index = offset < prefix ? first + offset : tail![offset - prefix];
+            return true;
+        }
+    }
+
+    private readonly Dictionary<ulong, ContextIndex> _indices = new();
+
+    private bool TryGetOrder(PortableRuntimeEventId id, out PortableOrderedEvent order)
+    {
+        if (id.Context.Session == session && _indices.TryGetValue(id.Context.Ordinal, out var index) &&
+            index.TryResolve(id.Sequence, out int position))
+        {
+            order = _events[position].Order;
+            return true;
+        }
+        order = null!;
+        return false;
+    }
     private readonly List<Stored> _events = new();
     private AesGcm? _cipher;
     private ulong _nonceOrdinal;
@@ -122,7 +162,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     internal void RegisterCreation(PortableRuntimeContextId context, PortableRuntimeEventId cause)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (context.Session != session || !_committed.ContainsKey(cause) || _last.ContainsKey(context))
+        if (context.Session != session || !TryGetOrder(cause, out _) || _indices.ContainsKey(context.Ordinal))
             throw new InvalidDataException("Invalid creation dependency.");
         _creation.Add(context, cause);
     }
@@ -140,7 +180,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // Resolve only an already committed event in this exact session.
     internal PortablePublishedEvent ReadCommitted(PortableRuntimeEventId id)
     {
-        if (!_committed.TryGetValue(id, out var order))
+        if (!TryGetOrder(id, out var order))
             throw new UnauthorizedAccessException("Unknown source event.");
         return Read(checked((int)order.CommitSequence - 1));
     }
@@ -244,9 +284,11 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 throw new InvalidDataException("Event identity domains disagree.");
         }
         ulong logical;
+        ContextIndex? index;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationCausality))
         {
-        _last.TryGetValue(id.Context, out var last);
+        _indices.TryGetValue(id.Context.Ordinal, out index);
+        var last = index is null ? null : _events[index.Last].Order;
         if (id.Sequence != checked((last?.Id.Sequence ?? 0) + 1))
             throw new InvalidDataException("Event sequence is duplicated or has a gap.");
         logical = last?.LogicalTime ?? 0;
@@ -259,7 +301,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         }
         if (dependency is { } predecessor)
         {
-            if (!_committed.TryGetValue(predecessor, out var cause))
+            if (!TryGetOrder(predecessor, out var cause))
                 throw new InvalidDataException("Dependency has not committed.");
             logical = Math.Max(logical, cause.LogicalTime);
         }
@@ -276,7 +318,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         if (effect is not null)
             for (int i = 0; i < effect.Dependencies.Count; ++i)
             {
-                if (!_committed.TryGetValue(effect.Dependencies[i], out var cause))
+                if (!TryGetOrder(effect.Dependencies[i], out var cause))
                     throw new InvalidDataException("Effect dependency has not committed.");
                 logical = Math.Max(logical, cause.LogicalTime);
             }
@@ -304,8 +346,13 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         // becomes visible. The serial coordinator owns publication order.
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationStorage))
         {
-            _committed.Add(id, order);
-            _last[id.Context] = order;
+            int position = _events.Count;
+            if (index is null)
+            {
+                index = new ContextIndex(position);
+                _indices.Add(id.Context.Ordinal, index);
+            }
+            index.Append(position);
             _events.Add(new Stored(order, secret));
         }
         return entry;

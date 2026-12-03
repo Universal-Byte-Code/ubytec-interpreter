@@ -54,7 +54,7 @@ jobs:
       - run: sudo apt-get update && sudo apt-get install -y nasm gcc clang time
       - run: dotnet build Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false
       - name: Causal representation correctness and recovery
-        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~PortableCausalBoundary|FullyQualifiedName~SegmentedCausalPageStoreTests|FullyQualifiedName~PortableRuntimeIdentityTests|FullyQualifiedName~RuntimeActivationsTests|FullyQualifiedName~PortableTemporalCoordinatorTests.SingleContextFrontierMatchesParallelAndRejectsStaleProposal" --logger "console;verbosity=normal" --logger "trx;LogFileName=causal-correctness.trx" --results-directory artifacts/causal-archive
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~PortableCausalBoundary|FullyQualifiedName~SegmentedCausalPageStoreTests|FullyQualifiedName~PortableRuntimeIdentityTests|FullyQualifiedName~RuntimeActivationsTests|FullyQualifiedName~PortableTemporalCoordinatorTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=causal-correctness.trx" --results-directory artifacts/causal-archive
       - name: Protected history and resource replay correctness
         run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~PortableTemporalScalarReferenceTests|FullyQualifiedName~PortableTemporalSharedEffectsTests|FullyQualifiedName~ConfidentialInvocationTests|FullyQualifiedName~ConfidentialPartitionTests" --logger "console;verbosity=normal" --logger "trx;LogFileName=protected-history.trx" --results-directory artifacts/execution
       - name: Managed JIT, typed and temporal execution comparison

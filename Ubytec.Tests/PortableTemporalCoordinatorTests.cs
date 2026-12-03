@@ -107,6 +107,62 @@ public sealed class PortableTemporalCoordinatorTests
     }
 
     [Fact]
+    public void DenseContextIndexResolvesContiguousAndInterleavedEventsWithoutIdentityAliases()
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        ulong[] ordinals = [0, 1, 9000000, ulong.MaxValue];
+        var sequences = new ulong[ordinals.Length];
+        var expected = new List<PortablePublishedEvent>();
+        var random = new Random(7921);
+
+        void Append(int context, bool secret)
+        {
+            var id = new PortableRuntimeEventId(new(session, ordinals[context]), ++sequences[context]);
+            PortableRuntimeEventId[] edges = expected.Count == 0 ? [] : [expected[random.Next(expected.Count)].Id];
+            var effect = new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, (ulong)expected.Count, edges);
+            var entry = ledger.Publish(effect, secret ? PortableEventVisibility.Secret : PortableEventVisibility.Public);
+            if (edges.Length != 0)
+                Assert.True(entry.LogicalTime > ledger.ReadCommitted(edges[0]).LogicalTime);
+            expected.Add(entry);
+        }
+
+        for (int i = 0; i < 128; i++) Append(1, i % 17 == 0);
+        for (int i = 0; i < 512; i++) Append(random.Next(ordinals.Length), i % 19 == 0);
+        for (int i = 0; i < 128; i++) Append(1, i % 13 == 0);
+        foreach (var value in expected)
+        {
+            var actual = ledger.ReadCommitted(value.Id);
+            Assert.Equal(value.CommitSequence, actual.CommitSequence);
+            Assert.Equal(value.LogicalTime, actual.LogicalTime);
+            Assert.Equal(value.Id, actual.Id);
+            Assert.Equal(value.Effect!.Value, actual.Effect!.Value);
+            Assert.Equal(value.Visibility, actual.Visibility);
+            Assert.Equal(value.Effect.Dependencies.ToArray(), actual.Effect.Dependencies.ToArray());
+        }
+        var contextId = new PortableRuntimeContextId(session, ordinals[1]);
+        var first = new PortableRuntimeEventId(contextId, 1);
+        var foreign = new PortableRuntimeEventId(new(Guid.NewGuid(), ordinals[1]), 1);
+        var next = new PortableRuntimeEventId(contextId, sequences[1] + 1);
+        Assert.Throws<UnauthorizedAccessException>(() => ledger.ReadCommitted(foreign));
+        Assert.Throws<UnauthorizedAccessException>(() => ledger.ReadCommitted(new(contextId, 0)));
+        Assert.Throws<UnauthorizedAccessException>(() => ledger.ReadCommitted(next));
+        Assert.Throws<UnauthorizedAccessException>(() => ledger.ReadCommitted(new(contextId, ulong.MaxValue)));
+        Assert.Throws<InvalidDataException>(() => ledger.Publish(new PortableTemporalEffect(first, PortableTemporalEffectKind.Yield, 1, 0, [])));
+        Assert.Throws<InvalidDataException>(() => ledger.Publish(new PortableTemporalEffect(next with { Sequence = next.Sequence + 1 }, PortableTemporalEffectKind.Yield, 1, 0, [])));
+        Assert.Throws<InvalidDataException>(() => ledger.Publish(new PortableTemporalEffect(next, PortableTemporalEffectKind.Yield, 1, 0, [foreign])));
+        Assert.Throws<InvalidDataException>(() => ledger.Publish(new PortableTemporalEffect(next, PortableTemporalEffectKind.Yield, 1, 0, [next])));
+        Assert.Equal(expected.Count, ledger.EventCount);
+        Append(1, false);
+        var orders = ledger.ProjectPublicTimeline();
+        Assert.Equal(expected.Select(e => e.Id).ToArray(), orders.Select(e => e.Id).ToArray());
+        Assert.All(orders.Where(o => o.Visibility == PortableEventVisibility.Secret), o => Assert.Null(o.PublicEvent));
+        ledger.Dispose();
+        Assert.Equal(expected.Count, ledger.ProjectPublicTimeline().Count);
+        Assert.Throws<ObjectDisposedException>(() => ledger.ReadCommitted(first));
+    }
+
+    [Fact]
     public void PublicationEncryptsSecretPayloadsAndOrdersDependenciesWithoutDisclosure()
     {
         var session = Guid.NewGuid();
