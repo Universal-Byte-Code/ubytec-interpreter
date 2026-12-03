@@ -81,7 +81,11 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             if (useOracle) oracle = oracle!.Join(row.Oracle!);
             // The local chain already covers older local edges. Never
             // discard an edge from the ledger or the maximal frontier.
-            if (useSurface && row.Id.Context != order.Id.Context)
+            // Exact coverage of an admitted emitting identity implies
+            // coverage of its entire past. Avoid materializing a redundant
+            // parent, but retain every original structural edge.
+            if (useSurface && row.Id.Context != order.Id.Context &&
+                state.Counter(row.Id.Context.Ordinal) < row.Id.Sequence)
                 state = state.Join(row.Complete(), session);
         }
         if ((useSurface && state.Counter(dimension) > order.Id.Sequence - 1) ||

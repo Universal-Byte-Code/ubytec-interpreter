@@ -1,0 +1,157 @@
+using System.Diagnostics;
+using Ubytec.Language.Portable;
+using Xunit;
+using Xunit.Abstractions;
+
+namespace Ubytec.Tests;
+
+public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper output)
+{
+    private sealed record Work(PortableTemporalEffect Effect, int[] Parents);
+    private sealed class Graph
+    {
+        internal readonly Work[] Rows;
+        internal readonly (int A, int B)[] Queries;
+        internal readonly CausalRelation[] Answers;
+        internal readonly PortableRuntimeEventId[] Frontier;
+        private readonly int[] marks;
+        private readonly List<int> stack = [];
+        private int epoch;
+
+        internal Graph(int count, int slots, string pattern)
+        {
+            Guid session = Guid.NewGuid();
+            Rows = new Work[count];
+            marks = new int[count];
+            int[] latest = Enumerable.Repeat(-1, slots).ToArray();
+            ulong[] sequences = new ulong[slots];
+            var maximal = new HashSet<int>();
+            for (int n = 0; n < count; ++n)
+            {
+                int slot = n % slots;
+                bool fresh = pattern is "churn" or "periodic";
+                ulong dimension = pattern == "periodic" ? checked((ulong)n * 8 + 3) :
+                    fresh ? (ulong)n + (ulong)slots : (ulong)slot;
+                ulong sequence = fresh ? 1 : ++sequences[slot];
+                var parents = new List<int>();
+                void Add(int source)
+                {
+                    if (latest[source] >= 0 && !parents.Contains(latest[source])) parents.Add(latest[source]);
+                }
+                Add(slot);
+                if (pattern is "ring" or "churn" or "periodic") Add((slot + slots - 1) % slots);
+                if (pattern == "fan")
+                {
+                    if (slot == 0) for (int i = 1; i < slots; ++i) Add(i);
+                    else Add(0);
+                }
+                // Omit the implicit local edge from the publication input,
+                // but retain it in the independently indexed DAG.
+                int local = fresh ? -1 : latest[slot];
+                var edges = parents.Where(p => p != local).Select(p => Rows[p].Effect.Id).ToArray();
+                var id = new PortableRuntimeEventId(new(session, dimension), sequence);
+                Rows[n] = new(new(id, PortableTemporalEffectKind.Yield, (ulong)n + 1, 0, edges), parents.ToArray());
+                foreach (int p in parents) maximal.Remove(p);
+                maximal.Add(n);
+                latest[slot] = n;
+            }
+            var random = new Random(7921);
+            Queries = new (int, int)[512];
+            for (int i = 0; i < Queries.Length; ++i)
+                Queries[i] = i % 16 == 0 ? (count - 1, count - 1) : (random.Next(count), random.Next(count));
+            Answers = Queries.Select(q => Relation(q.A, q.B)).ToArray();
+            Frontier = maximal.Select(i => Rows[i].Effect.Id).OrderBy(id => id.Context.Ordinal)
+                .ThenBy(id => id.Sequence).ToArray();
+        }
+
+        private bool Reaches(int from, int to)
+        {
+            if (from >= to) return false;
+            ++epoch;
+            stack.Clear();
+            stack.Add(to);
+            marks[to] = epoch;
+            while (stack.Count != 0)
+            {
+                int current = stack[^1];
+                stack.RemoveAt(stack.Count - 1);
+                foreach (int p in Rows[current].Parents)
+                {
+                    if (p == from) return true;
+                    if (p < from || marks[p] == epoch) continue;
+                    marks[p] = epoch;
+                    stack.Add(p);
+                }
+            }
+            return false;
+        }
+
+        internal CausalRelation Relation(int a, int b) => a == b ? CausalRelation.Equal :
+            a < b ? (Reaches(a, b) ? CausalRelation.Before : CausalRelation.Concurrent) :
+            (Reaches(b, a) ? CausalRelation.After : CausalRelation.Concurrent);
+    }
+
+    [Theory]
+    [InlineData("local")]
+    [InlineData("ring")]
+    [InlineData("fan")]
+    [InlineData("churn")]
+    [InlineData("periodic")]
+    public void LiveLedgerTopology(string pattern)
+    {
+        bool extended = Environment.GetEnvironmentVariable("UBYTEC_EXEC_PROFILE") == "1";
+        // Small fully verified graph on every run, even without the benchmark flag.
+        var small = new Graph(96, 8, pattern);
+        Run(small, PortableLiveCausalMode.Verify, pattern, 8, -1);
+        if (!extended) return;
+        foreach (int slots in new[] { 32, 128 })
+        {
+            var graph = new Graph(4096, slots, pattern);
+            PortableLiveCausalMode[] modes = [PortableLiveCausalMode.Disabled,
+                PortableLiveCausalMode.Sparse, PortableLiveCausalMode.Adaptive];
+            for (int sample = -1; sample < 5; ++sample)
+                for (int offset = 0; offset < modes.Length; ++offset)
+                    Run(graph, modes[(sample + 1 + offset) % modes.Length], pattern, slots, sample);
+        }
+    }
+
+    private void Run(Graph graph, PortableLiveCausalMode mode, string pattern, int slots, int sample)
+    {
+        var session = graph.Rows[0].Effect.Id.Context.Session;
+        using var ledger = new PortableEventPublication(session, graph.Rows.Length, PortableEventDomain.Semantic);
+        if (mode != PortableLiveCausalMode.Disabled) ledger.EnableCausalIndex(mode);
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        long start = Stopwatch.GetTimestamp();
+        foreach (var row in graph.Rows) ledger.Publish(row.Effect);
+        double publishNs = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+        long publishBytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        Assert.Equal(graph.Rows.Length, ledger.EventCount);
+        var orders = ledger.ProjectPublicTimeline();
+        for (int i = 0; i < orders.Count; ++i)
+        {
+            Assert.Equal(graph.Rows[i].Effect.Id, orders[i].Id);
+            Assert.Equal(graph.Rows[i].Effect.Dependencies.ToArray(), orders[i].Dependencies.ToArray());
+            ulong expectedTime = 0;
+            foreach (int parent in graph.Rows[i].Parents)
+                expectedTime = Math.Max(expectedTime, orders[parent].LogicalTime);
+            Assert.Equal(expectedTime + 1, orders[i].LogicalTime);
+        }
+        if (mode != PortableLiveCausalMode.Disabled)
+            Assert.Equal(graph.Frontier, ledger.CausalFrontier());
+        var actual = new CausalRelation[graph.Queries.Length];
+        allocated = GC.GetAllocatedBytesForCurrentThread();
+        start = Stopwatch.GetTimestamp();
+        for (int i = 0; i < actual.Length; ++i)
+        {
+            var (a, b) = graph.Queries[i];
+            actual[i] = mode == PortableLiveCausalMode.Disabled ? graph.Relation(a, b) :
+                ledger.CompareCausal(graph.Rows[a].Effect.Id, graph.Rows[b].Effect.Id);
+        }
+        double queryNs = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+        long queryBytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+        Assert.Equal(graph.Answers, actual);
+        if (sample >= 0)
+            output.WriteLine(FormattableString.Invariant(
+                $"live_topology,{pattern},{slots},{mode},{sample},{graph.Rows.Length},{publishNs:F0},{publishBytes},{actual.Length},{queryNs:F0},{queryBytes}"));
+    }
+}
