@@ -131,4 +131,30 @@ internal readonly struct PortableCompositeCausalBoundary
         }
         return (min, max, ceiling);
     }
+
+    // Exact projection of occupied coordinates modulo 64. A progression
+    // repeats after at most 64 steps, independent of its total length.
+    internal ulong ResidueMask64()
+    {
+        ulong mask = 0;
+        for (int i = 0; i < ComponentCount; ++i)
+        {
+            var part = Component(i);
+            int step = (int)(part.Stride & 63);
+            foreach (var run in part.Runs)
+            {
+                int bit = (int)((run.Start * part.Stride + part.Residue) & 63);
+                int initial = bit;
+                int count = (int)UInt128.Min(run.End - run.Start, 64);
+                for (int j = 0; j < count; ++j)
+                {
+                    mask |= 1UL << bit;
+                    if (mask == ulong.MaxValue) return mask;
+                    bit = (bit + step) & 63;
+                    if (bit == initial) break;
+                }
+            }
+        }
+        return mask;
+    }
 }

@@ -11,12 +11,13 @@ internal sealed class PortableHierarchicalCausalBoundary
         internal readonly Node? Left, Right;
         internal readonly PortableCompositeCausalBoundary Block;
         internal readonly int Height;
-        internal readonly ulong Min, Max, Ceiling;
+        internal readonly ulong Min, Max, Ceiling, Residues;
 
         internal Node(PortableCompositeCausalBoundary block)
         {
             Block = block;
             (Min, Max, Ceiling) = block.Bounds();
+            Residues = block.ResidueMask64();
         }
 
         internal Node(Node left, Node right)
@@ -26,16 +27,18 @@ internal sealed class PortableHierarchicalCausalBoundary
             Min = Math.Min(left.Min, right.Min);
             Max = Math.Max(left.Max, right.Max);
             Ceiling = Math.Max(left.Ceiling, right.Ceiling);
+            Residues = left.Residues | right.Residues;
         }
 
-        internal ulong Counter(ulong dimension, ulong known)
+        internal ulong Counter(ulong dimension, ulong known, ulong residueBit, bool pruneResidues)
         {
-            if (Ceiling <= known || dimension < Min || dimension > Max) return known;
+            if (Ceiling <= known || dimension < Min || dimension > Max ||
+                (pruneResidues && (Residues & residueBit) == 0)) return known;
             if (Left is null) return Math.Max(known, Block.Counter(dimension));
             // Visit the stronger bound first to maximize pruning.
             return Left.Ceiling >= Right!.Ceiling
-                ? Right.Counter(dimension, Left.Counter(dimension, known))
-                : Left.Counter(dimension, Right.Counter(dimension, known));
+                ? Right.Counter(dimension, Left.Counter(dimension, known, residueBit, pruneResidues), residueBit, pruneResidues)
+                : Left.Counter(dimension, Right.Counter(dimension, known, residueBit, pruneResidues), residueBit, pruneResidues);
         }
 
         internal PortableCausalBoundary Materialize(PortableCausalBoundary radix) =>
@@ -58,11 +61,16 @@ internal sealed class PortableHierarchicalCausalBoundary
     internal static PortableHierarchicalCausalBoundary Empty(Guid session) =>
         new(PortableCausalBoundary.Empty(session), PortableCompositeCausalBoundary.Empty(session), null, 0);
 
-    internal ulong Counter(ulong dimension)
+    internal ulong Counter(ulong dimension) => CounterCore(dimension, true);
+
+    internal ulong CounterWithoutResiduePruning(ulong dimension) => CounterCore(dimension, false);
+
+    private ulong CounterCore(ulong dimension, bool pruneResidues)
     {
+        ulong bit = 1UL << (int)(dimension & 63);
         ulong known = Math.Max(radix.Counter(dimension), active.Counter(dimension));
         for (var root = roots; root is not null; root = root.Next)
-            known = root.Tree.Counter(dimension, known);
+            known = root.Tree.Counter(dimension, known, bit, pruneResidues);
         return known;
     }
 

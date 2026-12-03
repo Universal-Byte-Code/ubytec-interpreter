@@ -280,4 +280,70 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 $"adversarial-join,pattern={pattern},branches={count},runs_per_branch=16,mode={names[mode]},fallback_at={warm.FallbackAt},samples={samples},ms={ms:F3},alloc={bytes}"));
         }
     }
+
+    [Theory]
+    [InlineData(64, "separated")]
+    [InlineData(256, "separated")]
+    [InlineData(1024, "separated")]
+    [InlineData(256, "aliased")]
+    [InlineData(256, "coprime")]
+    public void HierarchicalResiduePointQueries(int branches, string pattern)
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
+        var session = Guid.NewGuid();
+        var state = PortableHierarchicalCausalBoundary.Empty(session);
+        var parts = new PortableSymbolicCausalBoundary[branches];
+        // Interleaving coordinate envelopes; separated uses only even residues
+        // while aliased gives every branch the same residue modulo 64.
+        for (int i = 0; i < branches; ++i)
+        {
+            ulong stride = pattern == "coprime" ? (ulong)(2 * branches + 1 + 2 * i)
+                : (ulong)branches * 64;
+            ulong residue = pattern == "aliased" ? (ulong)i * 64
+                : pattern == "separated" ? (ulong)i * 2 : (ulong)i;
+            parts[i] = Part(session, stride, residue, 256, (ulong)(i + 1));
+            state = state.Join(parts[i]);
+        }
+
+        const int probes = 8192, samples = 7;
+        var rng = new Random(71064);
+        var dimensions = Enumerable.Range(0, probes).Select(i =>
+        {
+            int branch = rng.Next(branches);
+            ulong stride = parts[branch].Stride, residue = parts[branch].Residue;
+            ulong point = (ulong)rng.Next(256) * stride + residue;
+            return (i & 1) == 0 ? point : point + 1;
+        }).ToArray();
+        var expected = new ulong[probes];
+        for (int i = 0; i < probes; ++i)
+        {
+            foreach (var part in parts) expected[i] = Math.Max(expected[i], part.Counter(dimensions[i]));
+            Assert.Equal(expected[i], state.Counter(dimensions[i]));
+            Assert.Equal(expected[i], state.CounterWithoutResiduePruning(dimensions[i]));
+        }
+
+        var times = new double[2, samples];
+        var allocations = new long[2, samples];
+        var observed = new ulong[probes];
+        for (int i = 0; i < samples; ++i)
+            for (int offset = 0; offset < 2; ++offset)
+            {
+                int mode = (i + offset) % 2;
+                long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                for (int j = 0; j < probes; ++j)
+                    observed[j] = mode == 0 ? state.Counter(dimensions[j])
+                        : state.CounterWithoutResiduePruning(dimensions[j]);
+                times[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / probes;
+                allocations[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.Equal(expected, observed);
+            }
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            int m = mode;
+            double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
+            long bytes = Enumerable.Range(0, samples).Select(i => allocations[m, i]).Order().ElementAt(3);
+            output.WriteLine(FormattableString.Invariant(
+                $"hierarchy-query,pattern={pattern},branches={branches},blocks={state.SealedBlocks},mode={(mode == 0 ? "residue64" : "envelope_only")},probes={probes},samples={samples},ns={ns:F1},alloc={bytes}"));
+        }
+    }
 }

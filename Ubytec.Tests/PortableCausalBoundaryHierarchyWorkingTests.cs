@@ -60,4 +60,27 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
         }
         Assert.Equal(1UL, previous.Counter(0));
     }
+
+    [Fact]
+    public void ResidueMaskHandlesFiniteRunsAndWraparoundExactly()
+    {
+        var session = Guid.NewGuid();
+        var rng = new Random(71065);
+        for (int i = 0; i < 256; ++i)
+        {
+            ulong stride = (ulong)rng.Next(1, 150);
+            ulong residue = (ulong)rng.Next((int)stride);
+            ulong start = (ulong)rng.Next(100);
+            ulong length = (ulong)rng.Next(1, 180);
+            var part = PortableSymbolicCausalBoundary.Create(session, stride, residue,
+                [new(start, (UInt128)start + length, 1)]);
+            ulong expected = 0;
+            for (ulong j = 0; j < length; ++j)
+                expected |= 1UL << (int)(((start + j) * stride + residue) & 63);
+            Assert.Equal(expected, new PortableCompositeCausalBoundary(part).ResidueMask64());
+        }
+        var end = PortableSymbolicCausalBoundary.Create(session, 1, 0,
+            [new(ulong.MaxValue, (UInt128)ulong.MaxValue + 1, 1)]);
+        Assert.Equal(1UL << 63, new PortableCompositeCausalBoundary(end).ResidueMask64());
+    }
 }
