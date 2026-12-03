@@ -841,7 +841,7 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Equal(state.Counter(64), state.CounterDispatched(64));
         Assert.Equal(entries, state.DispatchEntries);
         state.ReplaceRow(0, new Row(ulong.MaxValue - 128, ulong.MaxValue, 64));
-        Assert.Equal(0, state.DispatchEntries);
+        Assert.True(state.DispatchEntries > 0);
         for (ulong d = 0; d < 900; ++d)
             Assert.Equal(state.Counter(d), state.CounterDispatched(d));
 
@@ -858,5 +858,44 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Equal(0, dense.DispatchEntries);
         dense.SetCounter(0, ulong.MaxValue);
         Assert.Equal(128UL, dense.CounterDispatched(50));
+    }
+
+    [Fact]
+    public void IncrementalResidueDispatchMatchesRebuildAfterRepeatedMembershipChanges()
+    {
+        var memo = new PortableCausalTopologyMemo(32);
+        const int count = 256, split = 128;
+        var rng = new Random(71087);
+        var rows = Enumerable.Range(0, count).Select(i =>
+        {
+            ulong first = (ulong)(i % split) * 3;
+            return new Row(first, first + 512, 64);
+        }).ToArray();
+        var values = Enumerable.Range(1, count).Select(i => (ulong)i).ToArray();
+        var state = memo.CompileMutableDagMeet(rows, split, values);
+        var rebuilt = memo.CompileMutableDagMeet(rows, split, values);
+        Assert.Equal(state.Counter(64), state.CounterDispatched(64));
+        for (int n = 0; n < 128; ++n)
+        {
+            int slot = rng.Next(count);
+            ulong first = (ulong)rng.Next(512);
+            Row replacement = new(first, first + 512, 64);
+            ulong value = (ulong)rng.Next(1000);
+            state.ReplaceRow(slot, replacement, value);
+            rebuilt.ReplaceRow(slot, replacement, value, retainDispatch: false);
+            Assert.True(state.DispatchEntries > 0);
+            for (ulong dim = 0; dim < 1024; dim += 11)
+            {
+                ulong expected = state.Counter(dim);
+                Assert.Equal(expected, state.CounterDispatched(dim));
+                Assert.Equal(expected, rebuilt.CounterDispatched(dim));
+            }
+        }
+        // A sufficiently dense replacement set exceeds admission, not
+        // the represented state. Continue querying through the exact DAG.
+        for (int n = 0; n < count; ++n)
+            state.ReplaceRow(n, new Row(0, 100, 1));
+        Assert.Equal(state.Counter(50), state.CounterDispatched(50));
+        Assert.Equal(0, state.DispatchEntries);
     }
 }

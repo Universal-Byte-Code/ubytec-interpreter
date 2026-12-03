@@ -1087,11 +1087,14 @@ internal sealed class PortableCausalTopologyMemo
         private readonly record struct Leaf(Plan Plan, Placement Placement, ulong Maximum, int Offset, ulong Mask);
         private readonly Leaf[] leaves;
         private readonly int[] offsets, indices;
-        internal int Entries => indices.Length;
+        private List<int>?[]? changedBuckets;
+        private int entries;
+        internal int Entries => entries;
 
         private ResidueDispatch(Leaf[] leaves, int[] offsets, int[] indices)
         {
             this.leaves = leaves; this.offsets = offsets; this.indices = indices;
+            entries = indices.Length;
         }
 
         private static void Gather(DagBinding binding, int offset, List<Leaf> leaves)
@@ -1149,12 +1152,74 @@ internal sealed class PortableCausalTopologyMemo
             return new ResidueDispatch(leaves.ToArray(), offsets, indices);
         }
 
+
+        // Leaf boundaries do not change during row replacement. Update the
+        // descriptor in place and materialize only buckets whose membership
+        // changed. The original CSR remains the baseline for untouched buckets.
+        internal bool Repair(DagMeet geometry, int offset)
+        {
+            int lo = 0, hi = leaves.Length - 1;
+            while (lo < hi)
+            {
+                int middle = lo + (hi - lo) / 2;
+                if (leaves[middle].Offset < offset) lo = middle + 1;
+                else hi = middle;
+            }
+            int index = lo;
+            var old = leaves[index];
+            if (old.Offset != offset) return false;
+            bool left = offset < geometry.split;
+            var binding = left ? AbsoluteBinding(geometry.LeftRoot!, geometry.leftPlacement) :
+                AbsoluteBinding(geometry.RightRoot!, geometry.rightPlacement);
+            int start = left ? 0 : geometry.split;
+            while (binding.Node.Leaf is null)
+            {
+                int middle = start + binding.Node.Left.Node.Count;
+                if (offset < middle) binding = ChildBinding(binding, binding.Node.Left);
+                else { start = middle; binding = ChildBinding(binding, binding.Node.Right); }
+            }
+            if (start != offset || binding.Node.Count != old.Plan.Count) return false;
+            ulong mask = DagNode.TransformResidues(new DagNode.Edge(binding.Node, binding.Placement));
+            int nextEntries = entries - BitOperations.PopCount(old.Mask) + BitOperations.PopCount(mask);
+            if (nextEntries > 16L * leaves.Length || nextEntries > 65536) return false;
+            ulong changed = old.Mask ^ mask;
+            while (changed != 0)
+            {
+                int bit = BitOperations.TrailingZeroCount(changed);
+                changed &= changed - 1;
+                int bucket = (left ? 0 : 64) + bit;
+                var directory = changedBuckets ??= new List<int>?[128];
+                var list = directory[bucket];
+                if (list is null)
+                {
+                    list = new List<int>(offsets[bucket + 1] - offsets[bucket] + 1);
+                    for (int k = offsets[bucket]; k < offsets[bucket + 1]; ++k) list.Add(indices[k]);
+                    directory[bucket] = list;
+                }
+                if ((mask & (1UL << bit)) != 0) list.Add(index);
+                else
+                {
+                    int position = list.IndexOf(index);
+                    if (position < 0) throw new InvalidOperationException("Residue dispatch membership mismatch.");
+                    list[position] = list[^1];
+                    list.RemoveAt(list.Count - 1);
+                }
+            }
+            leaves[index] = new Leaf(binding.Node.Leaf!, binding.Placement, binding.Maximum, offset, mask);
+            entries = nextEntries;
+            return true;
+        }
+
+        private ReadOnlySpan<int> Bucket(int bucket) => changedBuckets?[bucket] is { } changed
+            ? System.Runtime.InteropServices.CollectionsMarshal.AsSpan(changed)
+            : indices.AsSpan(offsets[bucket], offsets[bucket + 1] - offsets[bucket]);
+
         private ulong Maximum(int bucket, ReadOnlySpan<ulong> values, ulong dimension, ulong limit)
         {
             ulong result = 0;
-            for (int i = offsets[bucket]; i < offsets[bucket + 1]; ++i)
+            foreach (int i in Bucket(bucket))
             {
-                var leaf = leaves[indices[i]];
+                var leaf = leaves[i];
                 if (dimension < leaf.Placement.Anchor || dimension > leaf.Maximum) continue;
                 result = Math.Max(result, leaf.Plan.Counter(leaf.Placement,
                     values.Slice(leaf.Offset, leaf.Plan.Count), dimension, limit));
@@ -1166,8 +1231,8 @@ internal sealed class PortableCausalTopologyMemo
         internal ulong Counter(ReadOnlySpan<ulong> values, ulong dimension)
         {
             int left = (int)(dimension & 63), right = left + 64;
-            int leftCount = offsets[left + 1] - offsets[left];
-            int rightCount = offsets[right + 1] - offsets[right];
+            int leftCount = Bucket(left).Length;
+            int rightCount = Bucket(right).Length;
             if (leftCount == 0 || rightCount == 0) return 0;
             if (leftCount > rightCount) (left, right) = (right, left);
             ulong limit = Maximum(left, values, dimension, ulong.MaxValue);
@@ -1342,7 +1407,7 @@ internal sealed class PortableCausalTopologyMemo
             LastReboundSlots = 1;
         }
 
-        internal void ReplaceRow(int slot, Row replacement, ulong? value = null, bool useCache = true)
+        internal void ReplaceRow(int slot, Row replacement, ulong? value = null, bool useCache = true, bool retainDispatch = true)
         {
             if ((uint)slot >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(slot));
             int offset = slot < geometry.split ? 0 : geometry.split;
@@ -1368,8 +1433,11 @@ internal sealed class PortableCausalTopologyMemo
                 counters[i] = original[source - offset];
             }
             geometry = next;
-            dispatch = null;
-            dispatchAttempted = false;
+            if (!retainDispatch || dispatch is null || !dispatch.Repair(next, offset))
+            {
+                dispatch = null;
+                dispatchAttempted = false;
+            }
             epoch = unchecked(epoch + 1);
             if (epoch == 0)
             {

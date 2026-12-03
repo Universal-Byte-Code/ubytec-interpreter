@@ -1114,4 +1114,78 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 $"coordinate-cache,rows={rows},distinct={distinct},overlap={overlap},mode={(mode == 0 ? "cached" : mode == 1 ? "dag" : mode == 2 ? "dag_unpruned" : mode == 3 ? "adaptive" : mode == 4 ? "dag_no_residues" : "residue_dispatch")},updates={updates},hits={hits[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
+
+    [Theory]
+    [InlineData(256)]
+    [InlineData(1024)]
+    public void IncrementalResidueDispatchTradeoff(int rows)
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
+        const int updates = 256, probes = 8, samples = 7;
+        int split = rows / 2;
+        var rng = new Random(71088);
+        var initial = Enumerable.Range(0, rows).Select(i =>
+        {
+            ulong first = (ulong)(i % split) * 3;
+            return new PortableCausalTopologyMemo.Row(first, first + 512, 64);
+        }).ToArray();
+        var values = Enumerable.Range(0, rows).Select(i => (ulong)rng.Next(1000)).ToArray();
+        var slots = Enumerable.Range(0, updates).Select(i => rng.Next(rows)).ToArray();
+        var replacements = slots.Select(i =>
+        {
+            ulong first = (ulong)rng.Next(split * 3);
+            return new PortableCausalTopologyMemo.Row(first, first + 512, 64);
+        }).ToArray();
+        var dimensions = Enumerable.Range(0, updates * probes).Select(i => (ulong)rng.Next(split * 3 + 512)).ToArray();
+        var expected = new ulong[dimensions.Length];
+        var source = (PortableCausalTopologyMemo.Row[])initial.Clone();
+        for (int n = 0; n < updates; ++n)
+        {
+            source[slots[n]] = replacements[n];
+            for (int k = 0; k < probes; ++k)
+            {
+                ulong dim = dimensions[n * probes + k], left = 0, right = 0;
+                for (int j = 0; j < rows; ++j)
+                {
+                    var row = source[j];
+                    if (dim < row.First || dim > row.Last || (dim - row.First) % row.Step != 0) continue;
+                    if (j < split) left = Math.Max(left, values[j]);
+                    else right = Math.Max(right, values[j]);
+                }
+                expected[n * probes + k] = Math.Min(left, right);
+            }
+        }
+        var times = new double[3, samples];
+        var alloc = new long[3, samples];
+        var observed = new ulong[dimensions.Length];
+        for (int sample = 0; sample < samples; ++sample)
+            for (int offset = 0; offset < 3; ++offset)
+            {
+                int mode = (sample + offset) % 3;
+                var memo = new PortableCausalTopologyMemo();
+                var state = memo.CompileMutableDagMeet(initial, split, values);
+                if (mode != 0) _ = state.CounterDispatched(64);
+                long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                for (int n = 0; n < updates; ++n)
+                {
+                    state.ReplaceRow(slots[n], replacements[n], retainDispatch: mode == 2);
+                    for (int k = 0; k < probes; ++k)
+                    {
+                        int index = n * probes + k;
+                        observed[index] = mode == 0 ? state.Counter(dimensions[index]) : state.CounterDispatched(dimensions[index]);
+                    }
+                }
+                times[mode, sample] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / updates;
+                alloc[mode, sample] = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.Equal(expected, observed);
+            }
+        for (int mode = 0; mode < 3; ++mode)
+        {
+            int m = mode;
+            double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
+            long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
+            output.WriteLine(FormattableString.Invariant(
+                $"dispatch-update,rows={rows},mode={(mode == 0 ? "dag" : mode == 1 ? "rebuild" : "repair")},updates={updates},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+        }
+    }
 }
