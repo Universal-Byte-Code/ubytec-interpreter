@@ -1062,7 +1062,7 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
     }
 
     [Fact]
-    public void StableValuePlaneStaysSynchronizedAcrossAllMutationAndQueryModes()
+    public void LocalProbeIdentitiesStaySynchronizedAcrossAllMutationAndQueryModes()
     {
         var memo = new PortableCausalTopologyMemo(32);
         const int count = 129, split = 63;
@@ -1104,14 +1104,44 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
                     else r = Math.Max(r, values[i]);
                 }
                 ulong expected = Math.Min(l, r);
-                Assert.Equal(expected, pass < 4 ? state.CounterLocalHybrid(d) : state.CounterStableHybrid(d));
-                Assert.Equal(expected, state.CounterStableHybrid(d));
+                Assert.Equal(expected, state.CounterLocalHybrid(d));
+                Assert.Equal(expected, state.CounterSelected(d));
                 Assert.Equal(expected, state.CounterHybrid(d));
                 Assert.Equal(expected, state.Counter(d));
             }
         }
         Assert.Throws<ArgumentException>(() => state.ReplaceRow(0, new Row(0, 3, 2), 77));
         Assert.Equal(values[0], state.ValueAt(0));
-        Assert.Equal(state.Counter(64), state.CounterStableHybrid(64));
+        Assert.Equal(state.Counter(64), state.CounterSelected(64));
+    }
+
+    [Fact]
+    public void StrategySelectorChoosesLocalHybridForRecurrentGeometryEdits()
+    {
+        var memo = new PortableCausalTopologyMemo(32);
+        const int count = 256, split = 128;
+        var rows = Enumerable.Range(0, count).Select(i =>
+        {
+            ulong first = (ulong)(i % split) * 3;
+            return new Row(first, first + 512, 64);
+        }).ToArray();
+        var values = Enumerable.Range(1, count).Select(i => (ulong)i).ToArray();
+        var state = memo.CompileMutableDagMeet(rows, split, values);
+        for (int n = 0; n < 128; ++n)
+        {
+            ulong first = (ulong)n * 64 + 1;
+            state.ReplaceRow(1, new Row(first, first + 512, 64));
+            for (int q = 0; q < 8; ++q)
+            {
+                ulong dimension = (ulong)(q % 4) * 64 + 64;
+                Assert.Equal(state.Counter(dimension), state.CounterSelected(dimension));
+            }
+        }
+        Assert.Equal(PortableCausalTopologyMemo.MutableDagMeet.QueryStrategy.LocalHybrid, state.SelectedStrategy);
+        Assert.True(state.ResidueCertifiedHits > 0);
+        // Stable phase does not pay for localized validation on every probe.
+        for (int n = 0; n < 256; ++n)
+            Assert.Equal(state.Counter(64), state.CounterSelected(64));
+        Assert.Equal(PortableCausalTopologyMemo.MutableDagMeet.QueryStrategy.Adaptive, state.SelectedStrategy);
     }
 }

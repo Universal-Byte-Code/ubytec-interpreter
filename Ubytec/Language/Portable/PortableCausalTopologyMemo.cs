@@ -1276,7 +1276,6 @@ internal sealed class PortableCausalTopologyMemo
         private DagMeet geometry;
         private readonly int[] canonicalToInput, inputToCanonical;
         private readonly ulong[] counters;
-        private ulong[]? stableCounters;
         private sealed class Probe(ulong epoch, ulong dimension, int leftCount, int[]? slots, bool stableSlots = false)
         {
             internal ulong Epoch = epoch;
@@ -1298,7 +1297,7 @@ internal sealed class PortableCausalTopologyMemo
         private ulong epoch;
         private ResidueDispatch? dispatch;
         private bool dispatchAttempted;
-        internal enum QueryStrategy : byte { Direct, Adaptive, Dispatched }
+        internal enum QueryStrategy : byte { Direct, Adaptive, Dispatched, LocalHybrid }
         private readonly record struct RecentCoordinate(ulong Dimension, bool Valid);
         private RecentCoordinate[]? recent;
         private int profileQueries, profileRepeats, profileEdits;
@@ -1355,17 +1354,23 @@ internal sealed class PortableCausalTopologyMemo
             if (++profileQueries == 64)
             {
                 var next = QueryStrategy.Direct;
-                if (profileRepeats >= 32 && profileEdits <= 8)
+                bool recurrent = profileRepeats >= 32;
+                // With recurrent edits, the canonical probe epoch invalidates
+                // otherwise useful plans. Prefer stable identities only when
+                // the sparse dispatch is admitted and can be repaired.
+                if (recurrent && profileEdits < 2)
                     next = QueryStrategy.Adaptive;
-                else if (Count >= 128)
+                else
                 {
-                    if (!dispatchAttempted)
+                    if (Count >= 128 && !dispatchAttempted)
                     {
                         dispatch = ResidueDispatch.TryBuild(geometry);
                         dispatchAttempted = true;
                     }
-                    if (dispatch is not null) next = QueryStrategy.Dispatched;
-                    else if (profileRepeats >= 32 && profileEdits <= 8) next = QueryStrategy.Adaptive;
+                    if (dispatch is not null)
+                        next = recurrent ? QueryStrategy.LocalHybrid : QueryStrategy.Dispatched;
+                    else if (recurrent && profileEdits <= 8)
+                        next = QueryStrategy.Adaptive;
                 }
                 if (SelectedStrategy != next) { SelectedStrategy = next; ++StrategyChanges; }
                 profileQueries = profileRepeats = profileEdits = 0;
@@ -1373,6 +1378,7 @@ internal sealed class PortableCausalTopologyMemo
             return SelectedStrategy switch
             {
                 QueryStrategy.Adaptive => CounterAdaptiveCore(dimension, dispatch is not null),
+                QueryStrategy.LocalHybrid => CounterLocalHybrid(dimension),
                 QueryStrategy.Dispatched when dispatch is { } compiled => compiled.Counter(counters, dimension),
                 _ => Counter(dimension)
             };
@@ -1451,20 +1457,6 @@ internal sealed class PortableCausalTopologyMemo
         // Stable input identities let a probe survive edits outside its
         // actual membership. The bounded history is a cache policy, not a
         // bound on geometry changes; expired entries are compiled afresh.
-        // Optional dense value plane indexed by stable input identity.
-        // Allocated only for this experimental policy, never for the DAG.
-        internal ulong CounterStableHybrid(ulong dimension)
-        {
-            if (!geometry.MayMeet(dimension)) return 0;
-            if (stableCounters is null)
-            {
-                var plane = new ulong[Count];
-                for (int i = 0; i < Count; ++i) plane[i] = counters[inputToCanonical[i]];
-                stableCounters = plane;
-            }
-            return CounterLocalHybrid(dimension);
-        }
-
         internal ulong CounterLocalHybrid(ulong dimension)
         {
             if (!geometry.MayMeet(dimension)) return 0;
@@ -1580,7 +1572,7 @@ internal sealed class PortableCausalTopologyMemo
         {
             if (entry.Slots is not { } slots) return ColdCounter(dimension, useDispatch);
             if (slots.Length == 0) return 0;
-            if (entry.StableSlots && stableCounters is null)
+            if (entry.StableSlots)
             {
                 ulong left = 0, right = 0;
                 for (int i = 0; i < entry.LeftCount; ++i)
@@ -1593,13 +1585,12 @@ internal sealed class PortableCausalTopologyMemo
                 }
                 return right;
             }
-            var plane = entry.StableSlots ? stableCounters! : counters;
             ulong maximum = 0, other = 0;
-            for (int i = 0; i < entry.LeftCount; ++i) maximum = Math.Max(maximum, plane[slots[i]]);
+            for (int i = 0; i < entry.LeftCount; ++i) maximum = Math.Max(maximum, counters[slots[i]]);
             if (maximum == 0) return 0;
             for (int i = entry.LeftCount; i < slots.Length; ++i)
             {
-                other = Math.Max(other, plane[slots[i]]);
+                other = Math.Max(other, counters[slots[i]]);
                 if (other >= maximum) return maximum;
             }
             return other;
@@ -1610,7 +1601,6 @@ internal sealed class PortableCausalTopologyMemo
         internal void SetCounter(int slot, ulong value)
         {
             counters[inputToCanonical[slot]] = value;
-            if (stableCounters is not null) stableCounters[slot] = value;
             LastGeometryNodes = 0;
             LastReboundSlots = 1;
         }
@@ -1658,7 +1648,6 @@ internal sealed class PortableCausalTopologyMemo
                 inputToCanonical[source] = i;
                 counters[i] = original[source - offset];
             }
-            if (value is { } changed && stableCounters is not null) stableCounters[slot] = changed;
             geometry = next;
             if (recent is not null && profileEdits < 64) ++profileEdits;
             if (!retainDispatch || dispatch is null || !dispatch.Repair(next, offset))

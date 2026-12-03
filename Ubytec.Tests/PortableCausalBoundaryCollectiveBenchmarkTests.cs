@@ -1157,15 +1157,15 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 expected[n * probes + k] = Math.Min(left, right);
             }
         }
-        var times = new double[7, samples];
-        var alloc = new long[7, samples];
-        var retained = new long[7, samples];
-        var certified = new long[7, samples];
+        var times = new double[6, samples];
+        var alloc = new long[6, samples];
+        var retained = new long[6, samples];
+        var certified = new long[6, samples];
         var observed = new ulong[dimensions.Length];
         for (int sample = 0; sample < samples; ++sample)
-            for (int offset = 0; offset < 7; ++offset)
+            for (int offset = 0; offset < 6; ++offset)
             {
-                int mode = (sample + offset) % 7;
+                int mode = (sample + offset) % 6;
                 var memo = new PortableCausalTopologyMemo();
                 var state = memo.CompileMutableDagMeet(initial, split, values);
                 if (mode is 1 or 2) _ = state.CounterDispatched(64);
@@ -1176,7 +1176,7 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                     for (int k = 0; k < probes; ++k)
                     {
                         int index = n * probes + k;
-                        observed[index] = mode == 0 ? state.Counter(dimensions[index]) : mode == 3 ? state.CounterSelected(dimensions[index]) : mode == 4 ? state.CounterHybrid(dimensions[index]) : mode == 5 ? state.CounterLocalHybrid(dimensions[index]) : mode == 6 ? state.CounterStableHybrid(dimensions[index]) : state.CounterDispatched(dimensions[index]);
+                        observed[index] = mode == 0 ? state.Counter(dimensions[index]) : mode == 3 ? state.CounterSelected(dimensions[index]) : mode == 4 ? state.CounterHybrid(dimensions[index]) : mode == 5 ? state.CounterLocalHybrid(dimensions[index]) : state.CounterDispatched(dimensions[index]);
                     }
                 }
                 times[mode, sample] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / updates;
@@ -1185,13 +1185,13 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 certified[mode, sample] = state.ResidueCertifiedHits;
                 Assert.Equal(expected, observed);
             }
-        for (int mode = 0; mode < 7; ++mode)
+        for (int mode = 0; mode < 6; ++mode)
         {
             int m = mode;
             double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
             long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
             output.WriteLine(FormattableString.Invariant(
-                $"dispatch-update,rows={rows},recurrent={recurrent},mode={(mode == 0 ? "dag" : mode == 1 ? "rebuild" : mode == 2 ? "repair" : mode == 3 ? "selected" : mode == 4 ? "hybrid" : mode == 5 ? "local_hybrid" : "stable_hybrid")},updates={updates},retained={retained[m,3]},certified={certified[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+                $"dispatch-update,rows={rows},recurrent={recurrent},mode={(mode == 0 ? "dag" : mode == 1 ? "rebuild" : mode == 2 ? "repair" : mode == 3 ? "selected" : mode == 4 ? "hybrid" : "local_hybrid")},updates={updates},retained={retained[m,3]},certified={certified[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
 }
