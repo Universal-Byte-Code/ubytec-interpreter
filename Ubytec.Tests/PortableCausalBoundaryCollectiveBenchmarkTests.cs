@@ -1080,14 +1080,14 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
             for (int k = 0; k < probes; ++k)
                 expected[j * probes + k] = oracle.CounterGeneric(p, values, dimensions[j * probes + k]);
         }
-        var times = new double[6, samples];
-        var alloc = new long[6, samples];
-        var hits = new long[6, samples];
+        var times = new double[7, samples];
+        var alloc = new long[7, samples];
+        var hits = new long[7, samples];
         var observed = new ulong[dimensions.Length];
         for (int sample = 0; sample < samples; ++sample)
-            for (int offset = 0; offset < 6; ++offset)
+            for (int offset = 0; offset < 7; ++offset)
             {
-                int mode = (sample + offset) % 6;
+                int mode = (sample + offset) % 7;
                 var memo = new PortableCausalTopologyMemo();
                 var state = memo.CompileMutableDagMeet(input, split, initial);
                 long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
@@ -1097,21 +1097,21 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                     for (int k = 0; k < probes; ++k)
                     {
                         int n = j * probes + k;
-                        observed[n] = mode == 0 ? state.CounterCached(dimensions[n]) : mode == 1 ? state.Counter(dimensions[n]) : mode == 2 ? state.CounterWithoutMeetPruning(dimensions[n]) : mode == 3 ? state.CounterAdaptive(dimensions[n]) : mode == 4 ? state.CounterWithoutResiduePruning(dimensions[n]) : state.CounterDispatched(dimensions[n]);
+                        observed[n] = mode == 0 ? state.CounterCached(dimensions[n]) : mode == 1 ? state.Counter(dimensions[n]) : mode == 2 ? state.CounterWithoutMeetPruning(dimensions[n]) : mode == 3 ? state.CounterAdaptive(dimensions[n]) : mode == 4 ? state.CounterWithoutResiduePruning(dimensions[n]) : mode == 5 ? state.CounterDispatched(dimensions[n]) : state.CounterSelected(dimensions[n]);
                     }
                 }
                 times[mode, sample] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / updates;
                 alloc[mode, sample] = GC.GetAllocatedBytesForCurrentThread() - before;
-                hits[mode, sample] = mode == 5 ? state.DispatchEntries : mode == 3 ? state.AdaptiveHits : state.ProbeHits;
+                hits[mode, sample] = mode == 6 ? state.StrategyChanges : mode == 5 ? state.DispatchEntries : mode == 3 ? state.AdaptiveHits : state.ProbeHits;
                 Assert.Equal(expected, observed);
             }
-        for (int mode = 0; mode < 6; ++mode)
+        for (int mode = 0; mode < 7; ++mode)
         {
             int m = mode;
             double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
             long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
             output.WriteLine(FormattableString.Invariant(
-                $"coordinate-cache,rows={rows},distinct={distinct},overlap={overlap},mode={(mode == 0 ? "cached" : mode == 1 ? "dag" : mode == 2 ? "dag_unpruned" : mode == 3 ? "adaptive" : mode == 4 ? "dag_no_residues" : "residue_dispatch")},updates={updates},hits={hits[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+                $"coordinate-cache,rows={rows},distinct={distinct},overlap={overlap},mode={(mode == 0 ? "cached" : mode == 1 ? "dag" : mode == 2 ? "dag_unpruned" : mode == 3 ? "adaptive" : mode == 4 ? "dag_no_residues" : mode == 5 ? "residue_dispatch" : "selected")},updates={updates},hits={hits[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
 
@@ -1155,37 +1155,37 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 expected[n * probes + k] = Math.Min(left, right);
             }
         }
-        var times = new double[3, samples];
-        var alloc = new long[3, samples];
+        var times = new double[4, samples];
+        var alloc = new long[4, samples];
         var observed = new ulong[dimensions.Length];
         for (int sample = 0; sample < samples; ++sample)
-            for (int offset = 0; offset < 3; ++offset)
+            for (int offset = 0; offset < 4; ++offset)
             {
-                int mode = (sample + offset) % 3;
+                int mode = (sample + offset) % 4;
                 var memo = new PortableCausalTopologyMemo();
                 var state = memo.CompileMutableDagMeet(initial, split, values);
-                if (mode != 0) _ = state.CounterDispatched(64);
+                if (mode is 1 or 2) _ = state.CounterDispatched(64);
                 long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
                 for (int n = 0; n < updates; ++n)
                 {
-                    state.ReplaceRow(slots[n], replacements[n], retainDispatch: mode == 2);
+                    state.ReplaceRow(slots[n], replacements[n], retainDispatch: mode >= 2);
                     for (int k = 0; k < probes; ++k)
                     {
                         int index = n * probes + k;
-                        observed[index] = mode == 0 ? state.Counter(dimensions[index]) : state.CounterDispatched(dimensions[index]);
+                        observed[index] = mode == 0 ? state.Counter(dimensions[index]) : mode == 3 ? state.CounterSelected(dimensions[index]) : state.CounterDispatched(dimensions[index]);
                     }
                 }
                 times[mode, sample] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / updates;
                 alloc[mode, sample] = GC.GetAllocatedBytesForCurrentThread() - before;
                 Assert.Equal(expected, observed);
             }
-        for (int mode = 0; mode < 3; ++mode)
+        for (int mode = 0; mode < 4; ++mode)
         {
             int m = mode;
             double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
             long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
             output.WriteLine(FormattableString.Invariant(
-                $"dispatch-update,rows={rows},mode={(mode == 0 ? "dag" : mode == 1 ? "rebuild" : "repair")},updates={updates},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+                $"dispatch-update,rows={rows},mode={(mode == 0 ? "dag" : mode == 1 ? "rebuild" : mode == 2 ? "repair" : "selected")},updates={updates},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
 }

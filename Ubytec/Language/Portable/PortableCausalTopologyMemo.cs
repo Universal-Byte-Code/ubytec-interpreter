@@ -1259,6 +1259,12 @@ internal sealed class PortableCausalTopologyMemo
         private ulong epoch;
         private ResidueDispatch? dispatch;
         private bool dispatchAttempted;
+        internal enum QueryStrategy : byte { Direct, Adaptive, Dispatched }
+        private readonly record struct RecentCoordinate(ulong Dimension, bool Valid);
+        private RecentCoordinate[]? recent;
+        private int profileQueries, profileRepeats, profileEdits;
+        internal QueryStrategy SelectedStrategy { get; private set; }
+        internal int StrategyChanges { get; private set; }
         internal int DispatchEntries => dispatch?.Entries ?? 0;
         internal long AdaptiveHits { get; private set; }
         internal long AdaptiveAdmissions { get; private set; }
@@ -1291,6 +1297,46 @@ internal sealed class PortableCausalTopologyMemo
                 dispatchAttempted = true;
             }
             return dispatch is { } compiled ? compiled.Counter(counters, dimension) : Counter(dimension);
+        }
+
+
+        // Deterministic online policy. Only queries surviving the root proof
+        // enter the profile. Exact tags avoid counting collisions as recurrence.
+        // Selection changes performance, never the meaning of a counter.
+        internal ulong CounterSelected(ulong dimension)
+        {
+            if (!geometry.MayMeet(dimension)) return 0;
+            if (Count < 64) return Counter(dimension);
+            var history = recent ??= new RecentCoordinate[128];
+            ulong mixed = unchecked((dimension ^ (dimension >> 32)) * 0x9E3779B97F4A7C15UL);
+            int index = (int)((mixed ^ (mixed >> 32)) & 127UL);
+            var previous = history[index];
+            if (previous.Valid && previous.Dimension == dimension) ++profileRepeats;
+            else history[index] = new RecentCoordinate(dimension, true);
+            if (++profileQueries == 64)
+            {
+                var next = QueryStrategy.Direct;
+                if (profileRepeats >= 32 && profileEdits <= 8)
+                    next = QueryStrategy.Adaptive;
+                else if (Count >= 128)
+                {
+                    if (!dispatchAttempted)
+                    {
+                        dispatch = ResidueDispatch.TryBuild(geometry);
+                        dispatchAttempted = true;
+                    }
+                    if (dispatch is not null) next = QueryStrategy.Dispatched;
+                    else if (profileRepeats >= 32 && profileEdits <= 8) next = QueryStrategy.Adaptive;
+                }
+                if (SelectedStrategy != next) { SelectedStrategy = next; ++StrategyChanges; }
+                profileQueries = profileRepeats = profileEdits = 0;
+            }
+            return SelectedStrategy switch
+            {
+                QueryStrategy.Adaptive => CounterAdaptive(dimension),
+                QueryStrategy.Dispatched when dispatch is { } compiled => compiled.Counter(counters, dimension),
+                _ => Counter(dimension)
+            };
         }
 
         internal ulong CounterWithoutResiduePruning(ulong dimension) => geometry.MayMeet(dimension)
@@ -1433,6 +1479,7 @@ internal sealed class PortableCausalTopologyMemo
                 counters[i] = original[source - offset];
             }
             geometry = next;
+            if (recent is not null && profileEdits < 64) ++profileEdits;
             if (!retainDispatch || dispatch is null || !dispatch.Repair(next, offset))
             {
                 dispatch = null;

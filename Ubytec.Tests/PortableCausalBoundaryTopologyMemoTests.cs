@@ -898,4 +898,46 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Equal(state.Counter(50), state.CounterDispatched(50));
         Assert.Equal(0, state.DispatchEntries);
     }
+
+    [Fact]
+    public void StrategySelectorAdaptsToPhaseChangesAndPreservesExactResults()
+    {
+        var memo = new PortableCausalTopologyMemo(32);
+        const int count = 256, split = 128;
+        var rows = Enumerable.Range(0, count).Select(i =>
+        {
+            ulong first = (ulong)(i % split) * 3;
+            return new Row(first, first + 512, 64);
+        }).ToArray();
+        var values = Enumerable.Range(1, count).Select(i => (ulong)i).ToArray();
+        var state = memo.CompileMutableDagMeet(rows, split, values);
+        for (int i = 0; i < 128; ++i)
+        {
+            state.SetCounter(i, (ulong)i + 100);
+            Assert.Equal(state.Counter(64), state.CounterSelected(64));
+        }
+        Assert.Equal(PortableCausalTopologyMemo.MutableDagMeet.QueryStrategy.Adaptive, state.SelectedStrategy);
+        for (ulong d = 0; d < 256; ++d)
+            Assert.Equal(state.Counter(d), state.CounterSelected(d));
+        Assert.Equal(PortableCausalTopologyMemo.MutableDagMeet.QueryStrategy.Dispatched, state.SelectedStrategy);
+        for (int i = 0; i < 128; ++i)
+        {
+            ulong first = (ulong)i + 5;
+            state.ReplaceRow(i, new Row(first, first + 512, 64), ulong.MaxValue);
+            Assert.Equal(state.Counter(64), state.CounterSelected(64));
+            Assert.Equal(state.Counter(first), state.CounterSelected(first));
+        }
+        for (int i = 0; i < 256; ++i)
+            Assert.Equal(state.Counter(64), state.CounterSelected(64));
+        Assert.Equal(PortableCausalTopologyMemo.MutableDagMeet.QueryStrategy.Adaptive, state.SelectedStrategy);
+        Assert.True(state.StrategyChanges >= 3);
+
+        var dense = memo.CompileMutableDagMeet(Enumerable.Repeat(new Row(0, 1000, 1), count).ToArray(),
+            split, values);
+        for (ulong d = 0; d < 256; ++d)
+            Assert.Equal(dense.Counter(d), dense.CounterSelected(d));
+        Assert.Equal(PortableCausalTopologyMemo.MutableDagMeet.QueryStrategy.Direct, dense.SelectedStrategy);
+        Assert.Equal(0, dense.DispatchEntries);
+        Assert.Equal(0UL, memo.CompileMutableDagMeet([], 0, []).CounterSelected(ulong.MaxValue));
+    }
 }
