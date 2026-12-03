@@ -157,6 +157,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // capacity; larger admitted graphs use temporary scratch, not a quota.
     private HashSet<PortableRuntimeEventId>? _projectionSeen;
     private PortableLiveCausalIndex? _causal;
+    private Func<PortableRuntimeEventId, PortableOrderedEvent>? _resolveCausalOrder;
 
     internal void EnableCausalVerification() => EnableCausalIndex(PortableLiveCausalMode.Verify);
 
@@ -168,6 +169,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         if (domain != PortableEventDomain.Semantic || _events.Count != 0 || _causal is not null)
             throw new InvalidOperationException("Causal indexing must be enabled before semantic publication.");
         _causal = new(session, mode);
+        _resolveCausalOrder = RequireOrder;
     }
 
     private PortableOrderedEvent RequireOrder(PortableRuntimeEventId id) =>
@@ -194,6 +196,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private bool _disposed;
     private readonly Dictionary<PortableRuntimeContextId, PortableRuntimeEventId> _creation = new();
     public PortableEventDomain Domain => domain;
+    internal int PendingCreationCount => _creation.Count;
 
     internal void RegisterCreation(PortableRuntimeContextId context, PortableRuntimeEventId cause)
     {
@@ -262,6 +265,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         if (_disposed) return;
         _disposed = true;
         _causal = null;
+        _resolveCausalOrder = null;
+        _creation.Clear();
         _cipher?.Dispose();
         _cipher = null;
         // Keep the payload-free causal history available after key retirement.
@@ -327,6 +332,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         PortableOrderedEvent? latestDependency = null;
         bool distinctEffectEdges = true;
         bool normalizedCreationEdges = false;
+        bool admittedCreation = false;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationCausality))
         {
         _indices.TryGetValue(id.Context.Ordinal, out index);
@@ -336,6 +342,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         logical = last?.LogicalTime ?? 0;
         if (last is null && _creation.TryGetValue(id.Context, out var creation))
         {
+            admittedCreation = true;
             if (effect is not null)
             {
                 // Creation normalization owns its result and already proves
@@ -352,7 +359,9 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         }
         if (dependency is { } predecessor)
         {
-            if (!TryGetOrder(predecessor, out var cause))
+            PortableOrderedEvent cause;
+            if (last is not null && last.Id == predecessor) cause = last;
+            else if (!TryGetOrder(predecessor, out cause))
                 throw new InvalidDataException("Dependency has not committed.");
             logical = Math.Max(logical, cause.LogicalTime);
             if (causal is not null) latestDependency = cause;
@@ -386,7 +395,9 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 for (int i = 0; i < edges.Count; ++i)
                 {
                     var edge = edges[i];
-                    if (!TryGetOrder(edge, out var cause))
+                    PortableOrderedEvent cause;
+                    if (last is not null && last.Id == edge) cause = last;
+                    else if (!TryGetOrder(edge, out cause))
                         throw new InvalidDataException("Effect dependency has not committed.");
                     logical = Math.Max(logical, cause.LogicalTime);
                     if (causal is not null && (latestDependency is null ||
@@ -421,7 +432,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         }
         // Only the already-public structural graph is passed to the shadow.
         // Do not open encrypted payloads or export a new causal observation API.
-        var causalRow = causal is null ? default : causal.Prepare(order, last, latestDependency, RequireOrder);
+        var causalRow = causal is null ? default : causal.Prepare(order, last, latestDependency, _resolveCausalOrder!);
         PortableEncryptedEventPayload? secret;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationEncryption))
             secret = visibility == PortableEventVisibility.Secret ? Encrypt(entry, order) : null;
@@ -438,6 +449,9 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             index.Append(position);
             _events.Add(new Stored(order, secret));
             causal?.Append(causalRow, order, last);
+            // Once the first event commits, the creation edge lives in the
+            // immutable journal. Failed admission must retain the pending edge.
+            if (admittedCreation) _creation.Remove(id.Context);
         }
         return entry;
     }

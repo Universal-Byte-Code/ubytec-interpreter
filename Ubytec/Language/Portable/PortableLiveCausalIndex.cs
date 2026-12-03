@@ -307,7 +307,11 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
                 bool merge = useSurface && affine is null && edge.Context != order.Id.Context &&
                     state.Counter(edge.Context.Ordinal) < edge.Sequence;
                 if (!merge && !useOracle) continue;
-                var row = Resolve(latest is not null && latest.Id == edge ? latest : resolve(edge));
+                // The exact immediately previous local row was already
+                // resolved. Reuse it for explicit local edges, including in
+                // the independent sparse join; older local edges still resolve.
+                var row = previous is not null && previous.Id == edge ? local :
+                    Resolve(latest is not null && latest.Id == edge ? latest : resolve(edge));
                 if (useOracle) oracle = oracle!.Join(row.Oracle!);
                 if (merge)
                 {

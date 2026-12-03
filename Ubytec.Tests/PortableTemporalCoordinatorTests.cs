@@ -454,6 +454,42 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Equal(secret, ledger.LastOrder.PublicEvent is null);
     }
 
+    [Theory]
+    [InlineData((int)PortableLiveCausalMode.Sparse)]
+    [InlineData((int)PortableLiveCausalMode.Adaptive)]
+    [InlineData((int)PortableLiveCausalMode.Verify)]
+    public void CreationReceiptsArePendingOnlyAndExplicitLocalEdgesRemainExact(int mode)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 32, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex((PortableLiveCausalMode)mode);
+        PortableRuntimeEventId At(ulong lane, ulong seq = 1) => new(new(session, lane), seq);
+        PortablePublishedEvent Emit(PortableRuntimeEventId id, params PortableRuntimeEventId[] parents) =>
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0, parents));
+        Emit(At(1)); Emit(At(2));
+        ledger.RegisterCreation(At(3).Context, At(1));
+        ledger.RegisterCreation(At(4).Context, At(2));
+        Assert.Equal(2, ledger.PendingCreationCount);
+        Assert.Throws<InvalidDataException>(() => Emit(At(3), At(999)));
+        Assert.Equal(2, ledger.PendingCreationCount);
+        var created = Emit(At(3));
+        Assert.Equal(At(1), Assert.Single(created.Effect!.Dependencies));
+        Assert.Equal(1, ledger.PendingCreationCount);
+        Assert.Throws<InvalidDataException>(() => ledger.RegisterCreation(At(3).Context, At(2)));
+        var next = Emit(At(3, 2), At(3), At(2), At(3));
+        Assert.Equal(new[] { At(3), At(2) }, ledger.LastOrder.Dependencies.ToArray());
+        Assert.Equal(3UL, next.LogicalTime);
+        Emit(At(3, 3), At(3), At(3, 2));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(1), At(3, 3)));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(2), At(3, 3)));
+        Emit(At(4));
+        Assert.Equal(0, ledger.PendingCreationCount);
+        Assert.Equal(At(2), Assert.Single(ledger.LastOrder.Dependencies));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(At(3, 3), At(4)));
+        Assert.Equal(6, ledger.VerifiedCausalCount);
+        Assert.Equal(At(1), Assert.Single(ledger.Events[2].Effect!.Dependencies));
+    }
+
     [Fact]
     public void LiveCausalImplicitLocalAdvancesPreserveOldCrossContextKnowledge()
     {
