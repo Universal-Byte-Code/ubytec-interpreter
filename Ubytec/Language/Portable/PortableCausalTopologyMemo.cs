@@ -626,7 +626,7 @@ internal sealed class PortableCausalTopologyMemo
 
         // Affine image of the child's exact residue support. Arithmetic is
         // performed modulo 64, so even full-domain placements cannot overflow.
-        private static ulong TransformResidues(Edge edge)
+        internal static ulong TransformResidues(Edge edge)
         {
             ulong mask = edge.Node.OccupiedResidues;
             int anchor = (int)(edge.Placement.Anchor & 63), scale = (int)(edge.Placement.Scale & 63);
@@ -1078,6 +1078,103 @@ internal sealed class PortableCausalTopologyMemo
     }
 
 
+
+    // Compressed sparse row dispatch: one descriptor per leaf occurrence,
+    // with an index into those descriptors for each absolute residue.
+    // No causal values are copied. The index is optional and immutable.
+    private sealed class ResidueDispatch
+    {
+        private readonly record struct Leaf(Plan Plan, Placement Placement, ulong Maximum, int Offset, ulong Mask);
+        private readonly Leaf[] leaves;
+        private readonly int[] offsets, indices;
+        internal int Entries => indices.Length;
+
+        private ResidueDispatch(Leaf[] leaves, int[] offsets, int[] indices)
+        {
+            this.leaves = leaves; this.offsets = offsets; this.indices = indices;
+        }
+
+        private static void Gather(DagBinding binding, int offset, List<Leaf> leaves)
+        {
+            if (binding.Node.Leaf is { } plan)
+            {
+                ulong mask = DagNode.TransformResidues(new DagNode.Edge(binding.Node, binding.Placement));
+                leaves.Add(new Leaf(plan, binding.Placement, binding.Maximum, offset, mask));
+                return;
+            }
+            Gather(ChildBinding(binding, binding.Node.Left), offset, leaves);
+            Gather(ChildBinding(binding, binding.Node.Right), offset + binding.Node.Left.Node.Count, leaves);
+        }
+
+        internal static ResidueDispatch? TryBuild(DagMeet geometry)
+        {
+            if (geometry.IsProvenEmpty || geometry.LeftRoot is not { } left ||
+                geometry.RightRoot is not { } right) return null;
+            var leaves = new List<Leaf>();
+            Gather(AbsoluteBinding(left, geometry.leftPlacement), 0, leaves);
+            int split = leaves.Count;
+            Gather(AbsoluteBinding(right, geometry.rightPlacement), geometry.split, leaves);
+            Span<int> counts = stackalloc int[128];
+            counts.Clear();
+            long total = 0;
+            for (int i = 0; i < leaves.Count; ++i)
+            {
+                ulong bits = leaves[i].Mask;
+                int side = i < split ? 0 : 64;
+                total += BitOperations.PopCount(bits);
+                // Admission policy only: dense geometry retains the exact DAG.
+                if (total > 16L * leaves.Count || total > 65536) return null;
+                while (bits != 0)
+                {
+                    int bit = BitOperations.TrailingZeroCount(bits);
+                    bits &= bits - 1;
+                    ++counts[side + bit];
+                }
+            }
+            var offsets = new int[129];
+            for (int i = 0; i < counts.Length; ++i) offsets[i + 1] = offsets[i] + counts[i];
+            var indices = new int[(int)total];
+            offsets.AsSpan(0, 128).CopyTo(counts);
+            for (int i = 0; i < leaves.Count; ++i)
+            {
+                ulong bits = leaves[i].Mask;
+                int side = i < split ? 0 : 64;
+                while (bits != 0)
+                {
+                    int bit = BitOperations.TrailingZeroCount(bits);
+                    bits &= bits - 1;
+                    indices[counts[side + bit]++] = i;
+                }
+            }
+            return new ResidueDispatch(leaves.ToArray(), offsets, indices);
+        }
+
+        private ulong Maximum(int bucket, ReadOnlySpan<ulong> values, ulong dimension, ulong limit)
+        {
+            ulong result = 0;
+            for (int i = offsets[bucket]; i < offsets[bucket + 1]; ++i)
+            {
+                var leaf = leaves[indices[i]];
+                if (dimension < leaf.Placement.Anchor || dimension > leaf.Maximum) continue;
+                result = Math.Max(result, leaf.Plan.Counter(leaf.Placement,
+                    values.Slice(leaf.Offset, leaf.Plan.Count), dimension, limit));
+                if (result == limit) break;
+            }
+            return result;
+        }
+
+        internal ulong Counter(ReadOnlySpan<ulong> values, ulong dimension)
+        {
+            int left = (int)(dimension & 63), right = left + 64;
+            int leftCount = offsets[left + 1] - offsets[left];
+            int rightCount = offsets[right + 1] - offsets[right];
+            if (leftCount == 0 || rightCount == 0) return 0;
+            if (leftCount > rightCount) (left, right) = (right, left);
+            ulong limit = Maximum(left, values, dimension, ulong.MaxValue);
+            return limit == 0 ? 0 : Maximum(right, values, dimension, limit);
+        }
+    }
+
     // Single-owner, mutable counter plane for workloads that do not need
     // persistent snapshots. Geometry remains immutable and internable.
     // The inverse permutation permits O(1) counter writes; a geometry
@@ -1095,6 +1192,9 @@ internal sealed class PortableCausalTopologyMemo
         private Probe?[]? adaptiveProbes;
         private byte[]? replacementWays;
         private ulong epoch;
+        private ResidueDispatch? dispatch;
+        private bool dispatchAttempted;
+        internal int DispatchEntries => dispatch?.Entries ?? 0;
         internal long AdaptiveHits { get; private set; }
         internal long AdaptiveAdmissions { get; private set; }
         internal long ProbeHits { get; private set; }
@@ -1117,6 +1217,17 @@ internal sealed class PortableCausalTopologyMemo
 
         internal ulong Counter(ulong dimension) => geometry.Counter(counters, dimension);
         internal ulong CounterWithoutMeetPruning(ulong dimension) => geometry.CounterUnpruned(counters, dimension);
+        internal ulong CounterDispatched(ulong dimension)
+        {
+            if (!geometry.MayMeet(dimension)) return 0;
+            if (!dispatchAttempted)
+            {
+                dispatch = ResidueDispatch.TryBuild(geometry);
+                dispatchAttempted = true;
+            }
+            return dispatch is { } compiled ? compiled.Counter(counters, dimension) : Counter(dimension);
+        }
+
         internal ulong CounterWithoutResiduePruning(ulong dimension) => geometry.MayMeet(dimension)
             ? geometry.CounterUnpruned(counters, dimension, pruneResidues: false) : 0;
 
@@ -1257,6 +1368,8 @@ internal sealed class PortableCausalTopologyMemo
                 counters[i] = original[source - offset];
             }
             geometry = next;
+            dispatch = null;
+            dispatchAttempted = false;
             epoch = unchecked(epoch + 1);
             if (epoch == 0)
             {

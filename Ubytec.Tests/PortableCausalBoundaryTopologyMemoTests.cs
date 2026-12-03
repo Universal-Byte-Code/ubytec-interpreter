@@ -820,4 +820,43 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Equal(5UL, wide.Counter([5, 9, 7, 7], 0));
         Assert.Equal(0UL, wide.Counter([5, 9, 7, 7], 1));
     }
+
+    [Fact]
+    public void ResidueDispatchPreservesValuesAndRepairsGeometryIncludingWideCoordinates()
+    {
+        var memo = new PortableCausalTopologyMemo(32);
+        const int split = 128, count = 256;
+        var rows = Enumerable.Range(0, count).Select(i =>
+        {
+            ulong first = (ulong)(i % split) * 3;
+            return new Row(first, first + 512, 64);
+        }).ToArray();
+        var values = Enumerable.Range(1, count).Select(i => (ulong)i).ToArray();
+        var state = memo.CompileMutableDagMeet(rows, split, values);
+        for (ulong d = 0; d < 900; ++d)
+            Assert.Equal(state.Counter(d), state.CounterDispatched(d));
+        Assert.True(state.DispatchEntries > 0);
+        int entries = state.DispatchEntries;
+        state.SetCounter(0, ulong.MaxValue);
+        Assert.Equal(state.Counter(64), state.CounterDispatched(64));
+        Assert.Equal(entries, state.DispatchEntries);
+        state.ReplaceRow(0, new Row(ulong.MaxValue - 128, ulong.MaxValue, 64));
+        Assert.Equal(0, state.DispatchEntries);
+        for (ulong d = 0; d < 900; ++d)
+            Assert.Equal(state.Counter(d), state.CounterDispatched(d));
+
+        var wide = memo.CompileMutableDagMeet([new(0, ulong.MaxValue - 63, 64),
+            new(ulong.MaxValue, ulong.MaxValue, 0), new(0, ulong.MaxValue - 63, 64),
+            new(ulong.MaxValue, ulong.MaxValue, 0)], 2, [5, 9, 7, 3], 1);
+        Assert.Equal(5UL, wide.CounterDispatched(0));
+        Assert.Equal(3UL, wide.CounterDispatched(ulong.MaxValue));
+        Assert.Equal(0UL, wide.CounterDispatched(ulong.MaxValue - 1));
+
+        var dense = memo.CompileMutableDagMeet(Enumerable.Repeat(new Row(0, 100, 1), 128).ToArray(),
+            64, Enumerable.Range(1, 128).Select(i => (ulong)i).ToArray());
+        Assert.Equal(64UL, dense.CounterDispatched(50));
+        Assert.Equal(0, dense.DispatchEntries);
+        dense.SetCounter(0, ulong.MaxValue);
+        Assert.Equal(128UL, dense.CounterDispatched(50));
+    }
 }
