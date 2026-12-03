@@ -489,6 +489,41 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void LiveScopePlanningMatchesArrayPathsWithoutAllocatingPerStep()
+    {
+        var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new Ubytec.Language.Portable.PortableActivationId(context, 1);
+        var scopes = new RuntimeScopeStack();
+        ulong ordinal = 0;
+        Ubytec.Language.Portable.PortableScopeInstanceId Admit(int _) => new(activation, ++ordinal);
+        void Retire(int _, Ubytec.Language.Portable.PortableScopeInstanceId scope) { }
+
+        int[][] paths = [[], [-1], [-1, 10], [-1, 10, 20], [-1, 10, 30], [-1, 40]];
+        foreach (var current in paths)
+        {
+            foreach (var step in scopes.Plan(current)) scopes.Commit(step, Admit, Retire);
+            foreach (var target in paths)
+                foreach (int? reentry in new int?[] { null, -1, 10, 20, 30, 40, 99 })
+                {
+                    Assert.Equal(RuntimeScopePath.Next(current, target, reentry), scopes.Next(target, reentry));
+                    Assert.Equal(RuntimeScopePath.Plan(current, target, reentry), scopes.Plan(target, reentry));
+                    Assert.Equal(current.Length, scopes.Count);
+                }
+        }
+        foreach (var step in scopes.Plan(paths[3])) scopes.Commit(step, Admit, Retire);
+        var stable = paths[3];
+        for (int i = 0; i < 4096; i++) _ = scopes.Next(stable);
+        long before = GC.GetAllocatedBytesForCurrentThread();
+        var last = default(RuntimeScopeStep);
+        for (int i = 0; i < 4096; i++) last = scopes.Next(stable);
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal(RuntimeScopeChange.None, last.Change);
+        Assert.Equal(0L, allocated);
+        Assert.Throws<InvalidOperationException>(() =>
+            scopes.Commit(new(RuntimeScopeChange.Enter, 10), Admit, Retire));
+    }
+
+    [Fact]
     public void LiveScopeFrontierSeparatesPlanningFromCommitAndReentry()
     {
         var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);

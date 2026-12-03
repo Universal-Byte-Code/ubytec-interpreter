@@ -52,17 +52,28 @@ internal static class RuntimeScopePath
 /// <summary>One activation's live lexical frontier. Scope identity and region
 /// are paired, never independently mutated by adapters. Planning is read-only;
 /// only commit invokes the identity publisher and storage lifetime callbacks.</summary>
-internal sealed class RuntimeScopeStack
+internal sealed class RuntimeScopeStack : IReadOnlyList<int>
 {
     private readonly List<(int Region, PortableScopeInstanceId Identity)> live = [];
     internal int Count => live.Count;
-    private int[] Path() => live.Select(scope => scope.Region).ToArray();
+
+    // The existing scope stack is its own read-only regional projection.
+    // The common path algorithms index it synchronously; no snapshot array,
+    // LINQ iterator or boxing is needed for a normal instruction turn.
+    int IReadOnlyCollection<int>.Count => live.Count;
+    int IReadOnlyList<int>.this[int index] => live[index].Region;
+    IEnumerator<int> IEnumerable<int>.GetEnumerator()
+    {
+        foreach (var scope in live) yield return scope.Region;
+    }
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() =>
+        ((IEnumerable<int>)this).GetEnumerator();
 
     internal RuntimeScopeStep Next(IReadOnlyList<int> target, int? reenter = null) =>
-        RuntimeScopePath.Next(Path(), target, reenter);
+        RuntimeScopePath.Next(this, target, reenter);
 
     internal RuntimeScopeStep[] Plan(IReadOnlyList<int> target, int? reenter = null) =>
-        RuntimeScopePath.Plan(Path(), target, reenter);
+        RuntimeScopePath.Plan(this, target, reenter);
 
     internal void Commit(RuntimeScopeStep step, Func<int, PortableScopeInstanceId> admit,
         Action<int, PortableScopeInstanceId> retire, Action<int, PortableScopeInstanceId>? declared = null)
@@ -77,8 +88,11 @@ internal sealed class RuntimeScopeStack
             live.RemoveAt(live.Count - 1);
             return;
         }
-        if (step.Change != RuntimeScopeChange.Enter || live.Any(scope => scope.Region == step.Region))
+        if (step.Change != RuntimeScopeChange.Enter)
             throw new InvalidOperationException("Invalid lexical admission.");
+        foreach (var scope in live)
+            if (scope.Region == step.Region)
+                throw new InvalidOperationException("Invalid lexical admission.");
         var identity = admit(step.Region);
         live.Add((step.Region, identity));
         declared?.Invoke(step.Region, identity);
