@@ -391,7 +391,7 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
             return state;
         }
 
-        const int probes = 8192, samples = 7, modes = 3;
+        const int probes = 8192, samples = 7, modes = 4;
         var dimensions = Enumerable.Range(0, probes).Select(i =>
         {
             var part = parts[rng.Next(branches)];
@@ -402,7 +402,15 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
         for (int i = 0; i < probes; ++i)
             foreach (var part in parts)
                 expected[i] = Math.Max(expected[i], part.Counter(dimensions[i]));
-        var warm = Enumerable.Range(0, modes).Select(Build).ToArray();
+        var warm = Enumerable.Range(0, modes - 1).Select(Build).ToArray();
+        PortableResidueCausalDirectory Directory()
+        {
+            var directory = PortableResidueCausalDirectory.Empty(session);
+            foreach (var part in parts) directory = directory.Join(part);
+            return directory;
+        }
+        var warmDirectory = Directory();
+        for (int i = 0; i < probes; ++i) Assert.Equal(expected[i], warmDirectory.Counter(dimensions[i]));
         foreach (var state in warm)
             for (int i = 0; i < probes; ++i)
                 Assert.Equal(expected[i], state.Counter(dimensions[i]));
@@ -417,18 +425,20 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
             {
                 int mode = (i + offset) % modes;
                 long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
-                var state = Build(mode);
+                var state = mode == 3 ? null : Build(mode);
+                var directory = mode == 3 ? Directory() : null;
                 buildMs[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
                 buildBytes[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
 
                 before = GC.GetAllocatedBytesForCurrentThread();
                 start = Stopwatch.GetTimestamp();
-                for (int j = 0; j < probes; ++j) observed[j] = state.Counter(dimensions[j]);
+                for (int j = 0; j < probes; ++j)
+                    observed[j] = directory is null ? state!.Counter(dimensions[j]) : directory.Counter(dimensions[j]);
                 queryNs[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / probes;
                 queryBytes[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
                 Assert.Equal(expected, observed);
             }
-        string[] names = ["insertion", "low_bits", "stride_residue"];
+        string[] names = ["insertion", "low_bits", "stride_residue", "incremental_directory"];
         for (int mode = 0; mode < modes; ++mode)
         {
             int m = mode;
@@ -437,7 +447,7 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
             double ns = Enumerable.Range(0, samples).Select(i => queryNs[m, i]).Order().ElementAt(3);
             long alloc = Enumerable.Range(0, samples).Select(i => queryBytes[m, i]).Order().ElementAt(3);
             output.WriteLine(FormattableString.Invariant(
-                $"algebraic-order,pattern={pattern},branches={branches},mode={names[mode]},blocks={warm[mode].SealedBlocks},build_ms={ms:F3},build_alloc={bytes},query_ns={ns:F1},query_alloc={alloc},samples={samples}"));
+                $"algebraic-order,pattern={pattern},branches={branches},mode={names[mode]},blocks={(mode == 3 ? -1 : warm[mode].SealedBlocks)},build_ms={ms:F3},build_alloc={bytes},query_ns={ns:F1},query_alloc={alloc},samples={samples}"));
         }
     }
 }
