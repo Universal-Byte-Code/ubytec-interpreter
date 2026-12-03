@@ -638,4 +638,34 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Throws<ArgumentOutOfRangeException>(() => PortableFixedSteps.Advance(0, 0, 0, 0));
         Assert.Throws<InvalidDataException>(() => PortableTemporalCoordinator.Elapsed(new(Guid.NewGuid(), 0), new(Guid.NewGuid(), 1)));
     }
+
+    [Fact]
+    public void SingleContextFrontierMatchesParallelAndRejectsStaleProposal()
+    {
+        using var serial = new PortableTemporalCoordinator();
+        using var parallel = new PortableTemporalCoordinator();
+        serial.CreateContext();
+        parallel.CreateContext();
+        for (int i = 0; i < 128; ++i)
+        {
+            Assert.Equal(PortableRoundState.Progressed,
+                serial.RunRound(key => Turn(key, PortableTurnKind.Yield)));
+            Assert.Equal(PortableRoundState.Progressed,
+                parallel.RunRound(key => Turn(key, PortableTurnKind.Yield), parallel: true));
+        }
+        Assert.Equal(PortableRoundState.Terminated,
+            serial.RunRound(key => Turn(key, PortableTurnKind.Terminate)));
+        Assert.Equal(PortableRoundState.Terminated,
+            parallel.RunRound(key => Turn(key, PortableTurnKind.Terminate), parallel: true));
+        using var left = serial.Capture();
+        using var right = parallel.Capture();
+        Assert.True(PortableSnapshotTrace.ReplayEquals(left.Trace, right.Trace));
+
+        using var stale = new PortableTemporalCoordinator();
+        stale.CreateContext();
+        int before = stale.Events.Count;
+        Assert.Throws<InvalidDataException>(() => stale.RunRound(key =>
+            Turn(key with { Round = key.Round + 1 }, PortableTurnKind.Yield)));
+        Assert.Equal(before, stale.Events.Count);
+    }
 }

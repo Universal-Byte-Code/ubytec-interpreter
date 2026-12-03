@@ -744,6 +744,14 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         Terminate(key.Context.Ordinal, aborted);
     }
 
+    private bool AnyProgress()
+    {
+        if (_live.Count == 1) return CanProgress(_live.Min);
+        foreach (ulong context in _live)
+            if (CanProgress(context)) return true;
+        return false;
+    }
+
     private PortableRoundState RunCore<T>(Func<PortableTurnKey, T> prepare, Action<PortableTurnKey, T> commit, bool parallel,
         Action<PortableTurnKey, T>? validate = null)
     {
@@ -755,12 +763,12 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             if (_admissions.PendingCount != 0) throw new InvalidDataException("Unused journal after termination.");
             return PortableRoundState.Terminated;
         }
-        if (!_live.Any(CanProgress) && _admissions.PendingCount == 0) return PortableRoundState.Quiescent;
+        if (_admissions.PendingCount == 0 && !AnyProgress()) return PortableRoundState.Quiescent;
         _started = true;
         try
         {
             ulong next = checked(Round + 1);
-            if (!_live.Any(CanProgress) && _admissions.NextRound is ulong future) next = future;
+            if (_admissions.NextRound is ulong future && !AnyProgress()) next = future;
             Round = next;
             _inRound = true;
             while (_admissions.NextRound == Round)
@@ -768,16 +776,31 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 Admit(_admissions.ReadNext());
                 _admissions.CommitNext();
             }
-            PortableTurnKey[] frontier;
+            PortableTurnKey[] frontier = [];
+            PortableTurnKey? single = null;
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Frontier))
-                frontier = _live.Where(c => !_timers.ContainsKey(c) && TypedCanProgress(c)).Select(c => new PortableTurnKey(Round, Id(c))).ToArray();
+            {
+                // Capture after admissions: a timer, cancellation or grant
+                // may have changed eligibility since the initial check.
+                if (!parallel && _live.Count == 1)
+                {
+                    ulong context = _live.Min;
+                    if (!_timers.ContainsKey(context) && TypedCanProgress(context))
+                        single = new PortableTurnKey(Round, Id(context));
+                }
+                else
+                {
+                    frontier = _live.Where(c => !_timers.ContainsKey(c) && TypedCanProgress(c))
+                        .Select(c => new PortableTurnKey(Round, Id(c))).ToArray();
+                    if (!parallel && frontier.Length == 1) single = frontier[0];
+                }
+            }
             // The coordinator owns the sorted, unique frontier. Each worker
             // writes exactly its assigned slot; arrival order has no authority.
             // Prepare the entire batch before validating or committing anything.
             // A serial single-context round needs no proposal collection.
-            if (!parallel && frontier.Length == 1)
+            if (single is { } key)
             {
-                var key = frontier[0];
                 T proposal;
                 using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Prepare))
                     proposal = prepare(key);
@@ -790,7 +813,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                     finally { _committing = null; }
                 }
             }
-            else
+            else if (frontier.Length != 0)
             {
                 T[] proposals;
                 using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Prepare))
