@@ -409,7 +409,11 @@ internal sealed class PortableCausalTopologyMemo
             {
                 int i = BitOperations.TrailingZeroCount(bits);
                 bits &= bits - 1;
-                if (values[i] > result && Contains(rows[i], coordinate)) result = values[i];
+                if (values[i] > result && Contains(rows[i], coordinate))
+                {
+                    if (values[i] >= limit) return limit;
+                    result = values[i];
+                }
             }
             return result;
         }

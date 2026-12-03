@@ -666,4 +666,20 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Throws<ArgumentException>(() => state.ReplaceRow(0, new Row(0, 3, 2), 77));
         Assert.Equal(preserved, Enumerable.Range(0, count).Select(state.ValueAt).ToArray());
     }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(64)]
+    [InlineData(65)]
+    public void QueryLimitAppliesToBothIndexedAndUnindexedPlans(int count)
+    {
+        var memo = new PortableCausalTopologyMemo();
+        var rows = Enumerable.Repeat(new Row(0, 100, 1), count).ToArray();
+        var values = Enumerable.Repeat(ulong.MaxValue, count).ToArray();
+        var plan = memo.Compile(rows, out var p, out _);
+        Assert.Equal(5UL, plan.Counter(p, values, 0, 5));
+        Assert.Equal(0UL, plan.Counter(p, values, 0, 0));
+        Assert.Equal(0UL, plan.Counter(p, values, 101, 5));
+        Assert.Equal(ulong.MaxValue, plan.Counter(p, values, 0));
+    }
 }
