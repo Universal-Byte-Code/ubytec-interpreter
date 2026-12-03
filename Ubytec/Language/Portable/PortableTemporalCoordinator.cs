@@ -151,6 +151,14 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     public IReadOnlyList<PortablePublishedEvent> Events => Publication.Events;
     public IReadOnlyList<PortableOrderedEvent> ProjectPublicTimeline() => Publication.ProjectPublicTimeline();
 
+    // Trusted experimental configuration only; it never changes the
+    // scheduler, journal, public projection or guest-visible authorities.
+    internal void EnableCausalVerification()
+    {
+        RequireBoundary();
+        Publication.EnableCausalVerification();
+    }
+
     /// <summary>Trusted-host issuance authority over the committed prefix at this boundary.
     /// Never hand the authority itself to an observer; hand out only its capabilities.</summary>
     public PortableEventObservationAuthority CreateObservationAuthority()

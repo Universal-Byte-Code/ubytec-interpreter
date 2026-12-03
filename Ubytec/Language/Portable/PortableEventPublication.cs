@@ -153,6 +153,31 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         return false;
     }
     private readonly List<Stored> _events = new();
+    private PortableLiveCausalIndex? _causal;
+
+    internal void EnableCausalVerification()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (domain != PortableEventDomain.Semantic || _events.Count != 0 || _causal is not null)
+            throw new InvalidOperationException("Causal verification must be enabled before semantic publication.");
+        _causal = new(session);
+    }
+
+    private PortableOrderedEvent RequireOrder(PortableRuntimeEventId id) =>
+        TryGetOrder(id, out var order) ? order : throw new InvalidDataException("Unknown committed causal identity.");
+
+    internal int VerifiedCausalCount => _causal?.Count ?? 0;
+    internal CausalRelation CompareCausal(PortableRuntimeEventId a, PortableRuntimeEventId b)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return (_causal ?? throw new InvalidOperationException("Causal verification is disabled."))
+            .Compare(RequireOrder(a), RequireOrder(b));
+    }
+    internal PortableRuntimeEventId[] CausalFrontier()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return (_causal ?? throw new InvalidOperationException("Causal verification is disabled.")).Frontier();
+    }
     private AesGcm? _cipher;
     private ulong _nonceOrdinal;
     private bool _disposed;
@@ -225,6 +250,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     {
         if (_disposed) return;
         _disposed = true;
+        _causal = null;
         _cipher?.Dispose();
         _cipher = null;
         // Keep the payload-free causal history available after key retirement.
@@ -285,10 +311,11 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         }
         ulong logical;
         ContextIndex? index;
+        PortableOrderedEvent? last;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationCausality))
         {
         _indices.TryGetValue(id.Context.Ordinal, out index);
-        var last = index is null ? null : _events[index.Last].Order;
+        last = index is null ? null : _events[index.Last].Order;
         if (id.Sequence != checked((last?.Id.Sequence ?? 0) + 1))
             throw new InvalidDataException("Event sequence is duplicated or has a gap.");
         logical = last?.LogicalTime ?? 0;
@@ -339,6 +366,10 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 visibility == PortableEventVisibility.Public ? entry : null)
             : entry.ProjectPublic();
         }
+        // Only the already-public structural graph is passed to the shadow.
+        // Do not open encrypted payloads or export a new causal observation API.
+        var causal = _causal;
+        var causalRow = causal is null ? default : causal.Prepare(order, last, RequireOrder);
         PortableEncryptedEventPayload? secret;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationEncryption))
             secret = visibility == PortableEventVisibility.Secret ? Encrypt(entry, order) : null;
@@ -354,6 +385,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             }
             index.Append(position);
             _events.Add(new Stored(order, secret));
+            causal?.Append(causalRow, order, last);
         }
         return entry;
     }

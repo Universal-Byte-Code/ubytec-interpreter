@@ -9,6 +9,85 @@ public sealed class PortableTemporalCoordinatorTests
         new(key, kind, value);
 
     [Fact]
+    public void LiveCausalVerificationFollowsActualCoordinatorPipeAndLocalOrder()
+    {
+        using var c = new PortableTemporalCoordinator();
+        c.EnableCausalVerification();
+        var a = c.CreateContext();
+        var b = c.CreateContext();
+        c.GrantChannel(a, b);
+        c.RunRound(k => k.Context == a
+            ? new(k, PortableTurnKind.Send, Message: new(b, 11))
+            : Turn(k, PortableTurnKind.Yield));
+        c.RunRound(k => k.Context == b
+            ? new(k, PortableTurnKind.Receive, Message: new(a))
+            : Turn(k, PortableTurnKind.Yield));
+        c.RunRound(k => Turn(k, PortableTurnKind.Terminate));
+        var send = Assert.Single(c.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+        var receive = Assert.Single(c.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+        Assert.Equal(c.Events.Count, c.Publication.VerifiedCausalCount);
+        Assert.Equal(CausalRelation.Before, c.Publication.CompareCausal(send.Id, receive.Id));
+        Assert.Equal(CausalRelation.After, c.Publication.CompareCausal(receive.Id, send.Id));
+        Assert.Equal(CausalRelation.Equal, c.Publication.CompareCausal(send.Id, send.Id));
+        // Independent graph traversal (including implicit local order)
+        // checks every pair and maximal frontier, not just selected sends.
+        var orders = c.ProjectPublicTimeline();
+        var ancestors = new Dictionary<PortableRuntimeEventId, HashSet<PortableRuntimeEventId>>();
+        var previous = new Dictionary<PortableRuntimeContextId, PortableRuntimeEventId>();
+        foreach (var order in orders)
+        {
+            var past = new HashSet<PortableRuntimeEventId>();
+            void Include(PortableRuntimeEventId parent)
+            {
+                past.Add(parent);
+                past.UnionWith(ancestors[parent]);
+            }
+            if (previous.TryGetValue(order.Id.Context, out var local)) Include(local);
+            foreach (var parent in order.Dependencies) Include(parent);
+            ancestors.Add(order.Id, past);
+            previous[order.Id.Context] = order.Id;
+        }
+        foreach (var left in orders)
+            foreach (var right in orders)
+                Assert.Equal(left.Id == right.Id ? CausalRelation.Equal :
+                    ancestors[right.Id].Contains(left.Id) ? CausalRelation.Before :
+                    ancestors[left.Id].Contains(right.Id) ? CausalRelation.After : CausalRelation.Concurrent,
+                    c.Publication.CompareCausal(left.Id, right.Id));
+        Assert.Equal(orders.Select(o => o.Id).Where(id => !ancestors.Values.Any(past => past.Contains(id)))
+            .OrderBy(id => id.Context.Ordinal).ThenBy(id => id.Sequence).ToArray(), c.Publication.CausalFrontier());
+        Assert.Throws<InvalidOperationException>(c.EnableCausalVerification);
+    }
+
+    [Fact]
+    public void LiveCausalVerificationIncludesCreationAndEncryptedStructuralEdges()
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 32, PortableEventDomain.Semantic);
+        ledger.EnableCausalVerification();
+        var a = new PortableRuntimeContextId(session, 1);
+        var b = new PortableRuntimeContextId(session, ulong.MaxValue);
+        var root = new PortableRuntimeEventId(a, 1);
+        var child = new PortableRuntimeEventId(b, 1);
+        var next = new PortableRuntimeEventId(a, 2);
+        ledger.Publish(new PortableTemporalEffect(root, PortableTemporalEffectKind.Yield, 1, 123, []),
+            PortableEventVisibility.Secret);
+        ledger.RegisterCreation(b, root);
+        ledger.Publish(new PortableTemporalEffect(child, PortableTemporalEffectKind.Yield, 2, 456, []),
+            PortableEventVisibility.Secret);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(root, child));
+        Assert.Throws<InvalidDataException>(() => ledger.Publish(new PortableTemporalEffect(next,
+            PortableTemporalEffectKind.Yield, 2, 0, [new(b, 2)])));
+        Assert.Equal(2, ledger.VerifiedCausalCount);
+        ledger.Publish(new PortableTemporalEffect(next, PortableTemporalEffectKind.Yield, 2, 0, [child, child]));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(child, next));
+        Assert.Equal(next, Assert.Single(ledger.CausalFrontier()));
+        Assert.Null(ledger.ProjectPublicTimeline()[0].PublicEvent);
+        Assert.Null(ledger.ProjectPublicTimeline()[1].PublicEvent);
+        ledger.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => ledger.CompareCausal(root, child));
+    }
+
+    [Fact]
     public void ClosingDestinationReclaimsBudgetWithoutDiscardingRetiredSenderMessages()
     {
         using var c = new PortableTemporalCoordinator(maxMessages: 1);
