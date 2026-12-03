@@ -93,6 +93,44 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Throws<ObjectDisposedException>(() => ledger.CompareCausal(root, child));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LiveCausalBaseHistoryStoresOnlyExternalKnowledgeChanges(bool verify)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 10000, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(verify ? PortableLiveCausalMode.Verify : PortableLiveCausalMode.Adaptive);
+        var a = new PortableRuntimeContextId(session, 0);
+        var b = new PortableRuntimeContextId(session, ulong.MaxValue);
+        PortableRuntimeEventId A(ulong seq) => new(a, seq);
+        PortableRuntimeEventId B(ulong seq) => new(b, seq);
+        void Emit(PortableRuntimeEventId id, params PortableRuntimeEventId[] parents) =>
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0, parents));
+        for (ulong i = 1; i <= 512; i++) Emit(A(i));
+        Assert.Equal(0, ledger.StoredCausalBases);
+        Emit(B(1));
+        Emit(B(2), A(100));
+        for (ulong i = 3; i <= 512; i++) Emit(B(i), A(100));
+        Assert.Equal(1, ledger.StoredCausalBases);
+        Emit(B(513), A(400));
+        Emit(B(514), A(512));
+        Emit(A(513), B(513));
+        for (ulong i = 515; i <= 1024; i++) Emit(B(i));
+        Assert.Equal(4, ledger.StoredCausalBases);
+        Assert.Equal(1537, ledger.VerifiedCausalCount);
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(A(100), B(1)));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(A(100), B(2)));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(A(101), B(512)));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(A(400), B(513)));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(A(401), B(513)));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(A(512), B(514)));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(B(513), A(513)));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(B(514), A(513)));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(A(512), B(1024)));
+        Assert.Throws<InvalidDataException>(() => ledger.CompareCausal(A(514), B(1)));
+    }
+
     [Fact]
     public void LiveCausalImplicitLocalAdvancesPreserveOldCrossContextKnowledge()
     {

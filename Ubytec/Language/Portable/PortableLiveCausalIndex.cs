@@ -39,7 +39,8 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
 
     // State is an immutable causal base. The row identity supplies its
     // exact local counter; local-only advances share the base verbatim.
-    internal readonly record struct Row(PortableRuntimeEventId Id, Surface State, PortableVectorClock? Oracle)
+    internal readonly record struct Row(PortableRuntimeEventId Id, Surface State, PortableVectorClock? Oracle,
+        bool BaseChanged = false)
     {
         internal ulong Counter(ulong dimension) => dimension == Id.Context.Ordinal
             ? Id.Sequence : State.Counter(dimension);
@@ -47,25 +48,71 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     }
     private readonly bool useSurface = mode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify;
     private readonly bool useOracle = mode is PortableLiveCausalMode.Sparse or PortableLiveCausalMode.Verify;
-    private readonly List<Row> rows = [];
+    // The local coordinate is an affine function of the admitted local
+    // sequence. Store only discontinuities of the external causal base.
+    // A context with no external knowledge needs no history entry at all.
+    private readonly record struct Change(ulong Sequence, Surface State);
+    private struct BaseHistory(Change first)
+    {
+        private readonly Change initial = first;
+        private List<Change>? tail;
+        internal Surface At(ulong sequence)
+        {
+            if (sequence < initial.Sequence) return default;
+            if (tail is null) return initial.State;
+            if (sequence >= tail[^1].Sequence) return tail[^1].State;
+            int lo = 0, hi = tail.Count;
+            while (lo < hi)
+            {
+                int mid = lo + ((hi - lo) >> 1);
+                if (tail[mid].Sequence <= sequence) lo = mid + 1;
+                else hi = mid;
+            }
+            return lo == 0 ? initial.State : tail[lo - 1].State;
+        }
+        internal void Append(Change change)
+        {
+            if (change.Sequence <= (tail is null ? initial.Sequence : tail[^1].Sequence))
+                throw new InvalidDataException("Nonmonotonic causal base change.");
+            (tail ??= []).Add(change);
+        }
+    }
+
+    private Dictionary<ulong, BaseHistory>? histories;
+    // Keep an independent event-indexed sparse oracle in Sparse/Verify.
+    // Adaptive itself never allocates a per-event causal row.
+    private readonly List<(PortableRuntimeEventId Id, PortableVectorClock Clock)>? oracles =
+        mode is PortableLiveCausalMode.Sparse or PortableLiveCausalMode.Verify ? [] : null;
     private readonly PortableCausalFrontier frontier = new(session);
-    internal int Count => rows.Count;
+    private int count;
+    internal int Count => count;
+    internal int StoredBases { get; private set; }
     internal PortableRuntimeEventId[] Frontier() => frontier.Snapshot();
 
     private Row Resolve(PortableOrderedEvent order)
     {
         if (order.Id.Context.Session != session || order.CommitSequence == 0 ||
-            order.CommitSequence > (ulong)rows.Count)
+            order.CommitSequence > (ulong)count || order.Id.Sequence == 0)
             throw new InvalidDataException("Unknown live causal predecessor.");
-        var row = rows[checked((int)order.CommitSequence - 1)];
-        if (row.Id != order.Id) throw new InvalidDataException("Live causal identity disagrees with ledger.");
-        return row;
+        // The owner supplies only exact committed orders from its existing
+        // identity index; do not duplicate that index in Adaptive.
+        PortableVectorClock? oracle = null;
+        if (oracles is not null)
+        {
+            var stored = oracles[checked((int)order.CommitSequence - 1)];
+            if (stored.Id != order.Id) throw new InvalidDataException("Live causal identity disagrees with ledger.");
+            oracle = stored.Clock;
+        }
+        Surface state = default;
+        if (histories is not null && histories.TryGetValue(order.Id.Context.Ordinal, out var history))
+            state = history.At(order.Id.Sequence);
+        return new(order.Id, state, oracle);
     }
 
     internal Row Prepare(PortableOrderedEvent order, PortableOrderedEvent? previous,
         Func<PortableRuntimeEventId, PortableOrderedEvent> resolve)
     {
-        if (order.Id.Context.Session != session || order.CommitSequence != (ulong)rows.Count + 1)
+        if (order.Id.Context.Session != session || order.CommitSequence != (ulong)count + 1)
             throw new InvalidDataException("Live causal order disagrees with ledger.");
         ulong dimension = order.Id.Context.Ordinal;
         if (order.Id.Sequence == 0 ||
@@ -74,6 +121,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             throw new InvalidDataException("Live causal predecessor sequence mismatch.");
         Row local = previous is null ? default : Resolve(previous);
         Surface state = useSurface ? local.State : default;
+        bool baseChanged = false;
         PortableVectorClock? oracle = useOracle ? local.Oracle ?? PortableVectorClock.Empty(session) : null;
         foreach (var edge in order.Dependencies)
         {
@@ -86,13 +134,16 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             // parent, but retain every original structural edge.
             if (useSurface && row.Id.Context != order.Id.Context &&
                 state.Counter(row.Id.Context.Ordinal) < row.Id.Sequence)
+            {
                 state = state.Join(row.Complete(), session);
+                baseChanged = true;
+            }
         }
         if ((useSurface && state.Counter(dimension) > order.Id.Sequence - 1) ||
             (useOracle && oracle!.Counter(dimension) != order.Id.Sequence - 1))
             throw new InvalidDataException("Live causal predecessor sequence mismatch.");
         if (useOracle) oracle = oracle!.Tick(dimension);
-        var result = new Row(order.Id, state, oracle);
+        var result = new Row(order.Id, state, oracle, baseChanged);
         // Only verification materializes both representations.
         if (mode == PortableLiveCausalMode.Verify &&
             result.Complete().ToRadix(session).ToVector().Compare(oracle!) != CausalRelation.Equal)
@@ -111,7 +162,20 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         if (previous is not null) parents[i++] = previous.Id;
         foreach (var edge in order.Dependencies) parents[i++] = edge;
         frontier.Advance(row.Id, parents);
-        rows.Add(row);
+        if (row.BaseChanged)
+        {
+            var change = new Change(row.Id.Sequence, row.State);
+            var map = histories ??= new();
+            if (map.TryGetValue(row.Id.Context.Ordinal, out var history))
+            {
+                history.Append(change);
+                map[row.Id.Context.Ordinal] = history;
+            }
+            else map.Add(row.Id.Context.Ordinal, new(change));
+            StoredBases++;
+        }
+        if (oracles is not null) oracles.Add((row.Id, row.Oracle!));
+        count++;
     }
 
     internal CausalRelation Compare(PortableOrderedEvent a, PortableOrderedEvent b)

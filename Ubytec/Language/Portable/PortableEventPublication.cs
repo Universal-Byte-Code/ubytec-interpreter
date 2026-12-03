@@ -171,6 +171,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         TryGetOrder(id, out var order) ? order : throw new InvalidDataException("Unknown committed causal identity.");
 
     internal int VerifiedCausalCount => _causal?.Count ?? 0;
+    internal int StoredCausalBases => _causal?.StoredBases ?? 0;
     internal CausalRelation CompareCausal(PortableRuntimeEventId a, PortableRuntimeEventId b)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
