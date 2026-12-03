@@ -10,6 +10,7 @@ internal sealed class PortableHierarchicalCausalBoundary
     {
         internal readonly Node? Left, Right;
         internal readonly PortableCompositeCausalBoundary Block;
+        internal readonly PortableCompositeCausalBoundary.PackedRun[]? Packed;
         internal readonly int Height;
         internal readonly bool UsefulModulus;
         internal readonly ulong Min, Max, Ceiling, Residues, Modulus;
@@ -22,6 +23,8 @@ internal sealed class PortableHierarchicalCausalBoundary
             // Min is itself occupied, hence interchangeable with the hull anchor.
             Modulus = block.AffineHull().Modulus;
             UsefulModulus = Modulus > 1 && 64UL % Modulus != 0;
+            // Focus extra storage on leaves without a useful common modulus.
+            if (Modulus == 1) Packed = block.TryPackRuns();
         }
 
         internal Node(Node left, Node right)
@@ -43,9 +46,12 @@ internal sealed class PortableHierarchicalCausalBoundary
             if (Ceiling <= known || dimension < Min || dimension > Max ||
                 (pruning != 0 && (Residues & residueBit) == 0)) return known;
             // A modulus dividing 64 adds no discrimination beyond the mask.
-            if (pruning == 2 && UsefulModulus &&
+            if (pruning >= 2 && UsefulModulus &&
                 (dimension - Min) % Modulus != 0) return known;
-            if (Left is null) return Math.Max(known, Block.Counter(dimension));
+            if (Left is null)
+                return pruning >= 3 && Packed is not null
+                    ? PortableCompositeCausalBoundary.PackedCounter(Packed, dimension, known)
+                    : Math.Max(known, Block.Counter(dimension));
             // Visit the stronger bound first to maximize pruning.
             return Left.Ceiling >= Right!.Ceiling
                 ? Right.Counter(dimension, Left.Counter(dimension, known, residueBit, pruning), residueBit, pruning)
@@ -72,7 +78,9 @@ internal sealed class PortableHierarchicalCausalBoundary
     internal static PortableHierarchicalCausalBoundary Empty(Guid session) =>
         new(PortableCausalBoundary.Empty(session), PortableCompositeCausalBoundary.Empty(session), null, 0);
 
-    internal ulong Counter(ulong dimension) => CounterCore(dimension, 2);
+    internal ulong Counter(ulong dimension) => CounterCore(dimension, 3);
+
+    internal ulong CounterWithAffineHullOnly(ulong dimension) => CounterCore(dimension, 2);
 
     internal ulong CounterWithoutResiduePruning(ulong dimension) => CounterCore(dimension, 0);
 

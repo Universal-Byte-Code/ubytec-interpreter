@@ -185,4 +185,46 @@ internal readonly struct PortableCompositeCausalBoundary
         }
         return (anchor, modulus);
     }
+
+    // Compact exact disjunction for sealed leaves, useful when a union
+    // has no shared modulus. Rows are ordered by descending counter;
+    // the first matching row already supplies the exact local maximum.
+    internal readonly record struct PackedRun(ulong First, ulong Last, ulong Step, ulong Counter);
+
+    internal PackedRun[]? TryPackRuns()
+    {
+        const int budget = 16;
+        int count = 0;
+        for (int i = 0; i < ComponentCount; ++i)
+        {
+            int length = Component(i).Runs.Length;
+            if (length > budget - count) return null;
+            count += length;
+        }
+        // Avoid duplicating a simple single-lattice representation.
+        if (ComponentCount < 2 || count < 2) return null;
+        var rows = new PackedRun[count];
+        int used = 0;
+        for (int i = 0; i < ComponentCount; ++i)
+        {
+            var part = Component(i);
+            foreach (var run in part.Runs)
+                rows[used++] = new((ulong)(run.Start * part.Stride + part.Residue),
+                    (ulong)((run.End - 1) * part.Stride + part.Residue), part.Stride, run.Counter);
+        }
+        Array.Sort(rows, static (a, b) => b.Counter.CompareTo(a.Counter));
+        return rows;
+    }
+
+    internal static ulong PackedCounter(ReadOnlySpan<PackedRun> rows, ulong dimension, ulong known)
+    {
+        foreach (var row in rows)
+        {
+            if (row.Counter <= known) break;
+            if (dimension < row.First || dimension > row.Last) continue;
+            if (row.Step == 1 || dimension == row.First || (dimension - row.First) % row.Step == 0)
+                return row.Counter;
+        }
+        return known;
+    }
 }

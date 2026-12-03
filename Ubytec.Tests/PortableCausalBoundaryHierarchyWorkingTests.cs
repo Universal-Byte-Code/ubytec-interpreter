@@ -118,4 +118,32 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
             }
         }
     }
+
+    [Fact]
+    public void PackedDisjunctionPreservesMaximumAndFiniteBounds()
+    {
+        var session = Guid.NewGuid();
+        var a = new PortableCompositeCausalBoundary(Part(session, 5, 1, 200, 11));
+        var b = new PortableCompositeCausalBoundary(Part(session, 7, 2, 200, 23));
+        var block = a.TryJoin(b)!.Value;
+        var rows = block.TryPackRuns();
+        Assert.NotNull(rows);
+        Assert.Equal(23UL, rows![0].Counter);
+        for (ulong i = 0; i < 1600; ++i)
+            foreach (ulong known in new ulong[] { 0, 12, 24 })
+                Assert.Equal(Math.Max(known, block.Counter(i)),
+                    PortableCompositeCausalBoundary.PackedCounter(rows, i, known));
+
+        var highA = PortableSymbolicCausalBoundary.Create(session, 2, 0,
+            [new(((UInt128)1 << 63) - 5, (UInt128)1 << 63, 7)]);
+        var highB = PortableSymbolicCausalBoundary.Create(session, 2, 1,
+            [new(((UInt128)1 << 63) - 5, (UInt128)1 << 63, 9)]);
+        var high = new PortableCompositeCausalBoundary(highA)
+            .TryJoin(new PortableCompositeCausalBoundary(highB))!.Value;
+        var highRows = high.TryPackRuns();
+        Assert.NotNull(highRows);
+        for (ulong i = 0; i < 16; ++i)
+            Assert.Equal(high.Counter(ulong.MaxValue - i),
+                PortableCompositeCausalBoundary.PackedCounter(highRows!, ulong.MaxValue - i, 0));
+    }
 }
