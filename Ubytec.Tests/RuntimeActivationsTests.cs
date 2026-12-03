@@ -154,6 +154,41 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void EmptyBindingOverlayPreservesVersionAndSingleUseWithoutPublishing()
+    {
+        var bank = new RuntimeBindingBank<int, string, int>();
+        bank.TryDeclare(1, "i64");
+        bank.Set(1, 42);
+        var readOnly = bank.BeginUpdate();
+        var independent = bank.BeginUpdate();
+        Assert.Equal(0, readOnly.ChangedCount);
+        Assert.True(readOnly.Get(1).Slot.TryRead(out int read));
+        Assert.Equal(42, read);
+        Assert.Throws<InvalidOperationException>(() => readOnly.Commit(new()));
+        readOnly.Commit(bank);
+        Assert.Throws<InvalidOperationException>(() => readOnly.Get(1));
+        Assert.Throws<InvalidOperationException>(() => readOnly.Commit(bank));
+        independent.Validate(bank);
+        Assert.True(independent.Get(1).Slot.TryRead(out int unchanged));
+        Assert.Equal(42, unchanged);
+
+        var stale = bank.BeginUpdate();
+        independent.Set(1, 99);
+        independent.Commit(bank);
+        Assert.Throws<InvalidOperationException>(() => stale.Get(1));
+        Assert.Throws<InvalidOperationException>(() => stale.Commit(bank));
+        stale.Discard();
+        var discarded = bank.BeginUpdate();
+        discarded.Set(1, 100);
+        discarded.Discard();
+        discarded.Discard();
+        Assert.Equal(0, discarded.ChangedCount);
+        Assert.Throws<InvalidOperationException>(() => discarded.Commit(bank));
+        Assert.True(bank.Get(1).Slot.TryRead(out int committed));
+        Assert.Equal(99, committed);
+    }
+
+    [Fact]
     public void BindingUpdatesAreSparseAndRejectStaleForeignAndRepeatedCommits()
     {
         var bank = new RuntimeBindingBank<int, string, int>();

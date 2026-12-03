@@ -490,6 +490,9 @@ internal static class PortableTypedTemporal
 
         private readonly HashSet<PortableMediumDesignation> dynamicDesignations = [];
         private EntityBindingStorage<Id, RuntimeCellValue>? bank;
+        private Action<Update>? validateUpdate, commitUpdate;
+        private Action<Update> ValidateUpdate => validateUpdate ??= update => update.Validate(Storage);
+        private Action<Update> CommitUpdate => commitUpdate ??= update => update.Commit(Storage);
         private EntityBindingStorage<Id, RuntimeCellValue> Storage =>
             bank ??= new(id => live.Contains(id) && coordinator.Identity.IsScopeLive(id.Scope),
                 value => EntityType.Of(value.Type), DescribeMedium, DescribeComponent);
@@ -1086,7 +1089,7 @@ internal static class PortableTypedTemporal
                                 if (aggregate.Operation is PortableTypedOperation.Evaluate or PortableTypedOperation.StoreResult)
                                     result = new Operand.AggregateValue(value);
                             }
-                            proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
                             if (result is not null) frame.AppendStack(result);
                             aggregateAllocatedBytes += proposal.Metadata.AggregateBytes;
                         }
@@ -1104,7 +1107,7 @@ internal static class PortableTypedTemporal
                                 frame.DiscardWorkspace();
                                 return;
                             }
-                            proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
                             if (received.Value is { } content) frame.AppendStack(new Operand.AggregateValue(content));
                         }
                         else if (proposal.Metadata.Pipe is { AggregateContract: { } contract } aggregatePipe)
@@ -1125,7 +1128,7 @@ internal static class PortableTypedTemporal
                             if (received.Status == PortableAggregateDeliveryStatus.Invalidated)
                                 throw new InvalidDataException("Retired aggregate identity cannot be delivered.");
                             var receivedContract = dispatch.Sites[frame.Plan].Function.Code[frame.Pc].AggregateContract!;
-                            proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
                             if (received.Designation is { } designation)
                             {
                                 if (received.Leaf is int leaf)
@@ -1148,19 +1151,19 @@ internal static class PortableTypedTemporal
                                 var created = coordinator.CommitTypedCreation(key, frame.Live, frame.Pc,
                                     shared.CreationDomain!, shared.Operand, shared.Primitive);
                                 dynamicDesignations.Add(created);
-                                proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                                proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
                                 frame.AppendStack(new Operand.MediumDesignation(created));
                             }
                             else if (shared.Operation == PortableTypedOperation.RetireDesignation)
                             {
                                 coordinator.CommitTypedRetirement(key, frame.Live, frame.Pc, shared.Location, shared.Primitive);
-                                proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                                proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
                             }
                             else
                             {
                                 var effect = coordinator.CommitTypedShared(key, frame.Live, frame.Pc,
                                     shared.Operation, shared.Location, shared.Operand, shared.Expected, shared.Occurrence, shared.Primitive);
-                                proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                                proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
                                 if (shared.Operation == PortableTypedOperation.SharedCompareExchange)
                                     frame.AppendStack(RuntimeCellOperand.Typed(PrimitiveType.Bool, effect.Written ? 1UL : 0UL));
                                 else if (shared.Operation != PortableTypedOperation.SharedWrite)
@@ -1180,7 +1183,7 @@ internal static class PortableTypedTemporal
                                 frame.DiscardWorkspace();
                                 return;
                             }
-                            proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
                             if (received.Designation is { } designation)
                             {
                                 dynamicDesignations.Add(designation);
@@ -1203,7 +1206,7 @@ internal static class PortableTypedTemporal
                                 frame.DiscardWorkspace();
                                 return;
                             }
-                            proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
                             if (!pipe.Send)
                             {
                                 frame.AppendStack(RuntimeCellOperand.Typed(pipe.PayloadType, received.Payload));
@@ -1234,7 +1237,7 @@ internal static class PortableTypedTemporal
                             else if (decision.Kind != RuntimeTurnKind.Call)
                                 coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc);
                             if (proposal.Metadata.Error is { } error) throw error;
-                            proposal.ApplyState(frame, update => update.Validate(Storage), update => update.Commit(Storage));
+                            proposal.ApplyState(frame, ValidateUpdate, CommitUpdate);
                             if (instruction.Operation == PortableTypedOperation.Initialize)
                                 initializedIndividuals.Add(frame.Owned[instruction.Argument]);
                             if (capabilityActive is bool active)

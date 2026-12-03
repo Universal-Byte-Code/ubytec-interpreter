@@ -157,10 +157,11 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
         IRuntimeBindingBacking<TIdentity, TContent, TValue>? scratch)
     {
         private readonly ulong startVersion = owner.version;
-        private readonly Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>> changed =
-            new(owner.cells.Comparer);
+        // A read-only turn needs the version receipt, not a hash table.
+        // Allocate the overlay only for the first successfully validated write.
+        private Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>>? changed;
         private bool consumed;
-        internal int ChangedCount => changed.Count;
+        internal int ChangedCount => changed?.Count ?? 0;
 
         private void RequireCurrent()
         {
@@ -171,7 +172,7 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
         internal bool TryGet(TIdentity identity, out RuntimeBindingCell<TContent, TValue> cell)
         {
             RequireCurrent();
-            if (!changed.TryGetValue(identity, out cell)) return owner.TryGet(identity, out cell);
+            if (changed is null || !changed.TryGetValue(identity, out cell)) return owner.TryGet(identity, out cell);
             if (scratch is not null && cell.Slot.Initialized)
                 cell.Slot.Set(scratch.Read(identity, cell.Content));
             return true;
@@ -184,7 +185,8 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
         private RuntimeBindingCell<TContent, TValue> Metadata(TIdentity identity)
         {
             RequireCurrent();
-            if (changed.TryGetValue(identity, out var cell) || owner.cells.TryGetValue(identity, out cell)) return cell;
+            if (changed is not null && changed.TryGetValue(identity, out var cell)) return cell;
+            if (owner.cells.TryGetValue(identity, out cell)) return cell;
             throw new InvalidOperationException("Binding storage is not declared.");
         }
 
@@ -201,10 +203,10 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
                 // Reserve metadata before writing so Discard can erase a slot
                 // even if its storage write fails and the session aborts.
                 cell.Slot.MarkExternallyInitialized();
-                changed[identity] = cell;
+                (changed ??= new(owner.cells.Comparer))[identity] = cell;
                 scratch.Write(identity, cell.Content, value);
             }
-            else changed[identity] = cell;
+            else (changed ??= new(owner.cells.Comparer))[identity] = cell;
         }
 
         internal void Validate(RuntimeBindingBank<TIdentity, TContent, TValue> target)
@@ -212,7 +214,7 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
             if (!ReferenceEquals(target, owner))
                 throw new InvalidOperationException("Foreign binding update.");
             RequireCurrent();
-            if (changed.Count != 0) _ = checked(owner.version + 1);
+            if (ChangedCount != 0) _ = checked(owner.version + 1);
         }
 
         internal void Commit(RuntimeBindingBank<TIdentity, TContent, TValue> target)
@@ -220,7 +222,7 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
             Validate(target);
             try
             {
-                if (changed.Count == 0) return;
+                if (changed is null || changed.Count == 0) return;
                 foreach (var pair in changed)
                 {
                     var cell = pair.Value;
@@ -239,9 +241,11 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
         {
             if (consumed) return;
             consumed = true;
+            if (changed is null) return;
             if (scratch is not null)
                 foreach (var key in changed.Keys) scratch.Erase(key);
             changed.Clear();
+            changed = null;
         }
     }
 }
