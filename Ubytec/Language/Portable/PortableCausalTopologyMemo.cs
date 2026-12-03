@@ -518,6 +518,76 @@ internal sealed class PortableCausalTopologyMemo
             destination[i] = source[canonicalToInput[i]];
     }
 
+
+    // Each fragment is normalized in its own coordinate system. Plans can
+    // therefore be shared across different surrounding topologies and
+    // different absolute placements. Only the binding owns placements.
+    internal sealed class FragmentedMeet
+    {
+        internal readonly record struct Fragment(Plan Plan, Placement Placement, int Offset);
+        private readonly Fragment[] fragments;
+        private readonly int split, leftFragments, count;
+        internal int FragmentCount => fragments.Length;
+        internal int ReusedFragments { get; }
+
+        internal FragmentedMeet(Fragment[] fragments, int split, int leftFragments, int count, int hits)
+        {
+            this.fragments = fragments; this.split = split; this.leftFragments = leftFragments;
+            this.count = count; ReusedFragments = hits;
+        }
+
+        internal Plan FragmentPlan(int index) => fragments[index].Plan;
+
+        internal ulong Counter(ReadOnlySpan<ulong> values, ulong dimension)
+        {
+            if (values.Length != count) throw new ArgumentException("Counter slots do not match topology.");
+            if (split == 0 || split == count) return 0;
+            ulong left = 0, right = 0;
+            for (int i = 0; i < leftFragments; ++i)
+            {
+                var f = fragments[i];
+                left = Math.Max(left, f.Plan.Counter(f.Placement, values.Slice(f.Offset, f.Plan.Count), dimension));
+                if (left == ulong.MaxValue) break;
+            }
+            if (left == 0) return 0;
+            for (int i = leftFragments; i < fragments.Length; ++i)
+            {
+                var f = fragments[i];
+                right = Math.Max(right, f.Plan.Counter(f.Placement, values.Slice(f.Offset, f.Plan.Count), dimension));
+                if (right >= left) return left;
+            }
+            return right;
+        }
+    }
+
+    // Chunk boundaries are an experimental policy, not a dimension or
+    // history limit. No fragment crosses the operand boundary.
+    internal FragmentedMeet CompileFragmentedMeet(ReadOnlySpan<Row> input, int split,
+        Span<int> canonicalToInput, int fragmentSize = 8, bool useCache = true)
+    {
+        if ((uint)split > (uint)input.Length) throw new ArgumentOutOfRangeException(nameof(split));
+        if (canonicalToInput.Length != input.Length) throw new ArgumentException("Permutation slots do not match topology.");
+        if (fragmentSize < 1 || fragmentSize > 64) throw new ArgumentOutOfRangeException(nameof(fragmentSize));
+        int leftCount = split / fragmentSize + (split % fragmentSize == 0 ? 0 : 1);
+        int right = input.Length - split;
+        int rightCount = right / fragmentSize + (right % fragmentSize == 0 ? 0 : 1);
+        var fragments = new FragmentedMeet.Fragment[leftCount + rightCount];
+        int offset = 0, index = 0, hits = 0;
+        while (offset < input.Length)
+        {
+            int end = offset < split ? split : input.Length;
+            int length = Math.Min(fragmentSize, end - offset);
+            var map = canonicalToInput.Slice(offset, length);
+            var plan = CompileCanonical(input.Slice(offset, length), length, map,
+                out var placement, out bool hit, useCache);
+            for (int i = 0; i < length; ++i) map[i] += offset;
+            fragments[index++] = new(plan, placement, offset);
+            if (hit) ++hits;
+            offset += length;
+        }
+        return new FragmentedMeet(fragments, split, leftCount, input.Length, hits);
+    }
+
     private Plan Lookup(ReadOnlySpan<Row> scratch, ulong hash, out bool hit, bool useCache)
     {
         hit = false;

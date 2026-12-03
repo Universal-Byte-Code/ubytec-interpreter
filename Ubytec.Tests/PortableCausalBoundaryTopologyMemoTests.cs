@@ -347,4 +347,61 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
             }
         }
     }
+
+    [Fact]
+    public void FragmentsShareGeometryAcrossDifferentSurroundingTopologies()
+    {
+        var memo = new PortableCausalTopologyMemo();
+        Row[] a = [new(0, 100, 4), new(1, 100, 3), new(2, 98, 6), new(3, 99, 8)];
+        Row[] b = [new(1000, 1700, 28), new(1007, 1700, 21), new(1200, 1240, 5), new(1201, 1241, 2)];
+        int[] ma = new int[4], mb = new int[4];
+        var first = memo.CompileFragmentedMeet(a, 2, ma, 2);
+        var second = memo.CompileFragmentedMeet(b, 2, mb, 2);
+        Assert.Same(first.FragmentPlan(0), second.FragmentPlan(0));
+        Assert.NotSame(first.FragmentPlan(1), second.FragmentPlan(1));
+        ulong[] values = [5, 11, 19, 23], va = new ulong[4], vb = new ulong[4];
+        PortableCausalTopologyMemo.BindCanonicalValues(values, ma, va);
+        PortableCausalTopologyMemo.BindCanonicalValues(values, mb, vb);
+        var oa = memo.Compile(a, out var pa, out _).CompileMeet(2, out _);
+        var ob = memo.Compile(b, out var pb, out _).CompileMeet(2, out _);
+        for (ulong d = 0; d < 1800; ++d)
+        {
+            Assert.Equal(oa.CounterGeneric(pa, values, d), first.Counter(va, d));
+            Assert.Equal(ob.CounterGeneric(pb, values, d), second.Counter(vb, d));
+        }
+    }
+
+    [Fact]
+    public void FragmentedMeetAgreesWithGenericAcrossUnevenSplitsAndWideDomain()
+    {
+        var memo = new PortableCausalTopologyMemo(16);
+        var rng = new Random(71076);
+        foreach (int count in new[] { 0, 1, 17, 64, 65, 129 })
+        {
+            var rows = new Row[count];
+            var values = new ulong[count];
+            for (int i = 0; i < count; ++i)
+            {
+                ulong first = (ulong)rng.Next(100), step = (ulong)rng.Next(1, 200);
+                rows[i] = new(first, first + step * (ulong)rng.Next(0, 50), step);
+                values[i] = i % 9 == 0 ? ulong.MaxValue : (ulong)rng.Next(0, 1000);
+            }
+            int[] map = new int[count];
+            ulong[] bound = new ulong[count];
+            var reference = memo.Compile(rows, out var p, out _);
+            foreach (int split in new[] { 0, count / 3, count })
+            {
+                var oracle = reference.CompileMeet(split, out _);
+                var fragmented = memo.CompileFragmentedMeet(rows, split, map, 8);
+                PortableCausalTopologyMemo.BindCanonicalValues(values, map, bound);
+                for (ulong d = 0; d < 10000; d += 23)
+                    Assert.Equal(oracle.CounterGeneric(p, values, d), fragmented.Counter(bound, d));
+            }
+        }
+        int[] wideMap = new int[2];
+        var wide = memo.CompileFragmentedMeet([new(0, ulong.MaxValue, 1), new(ulong.MaxValue, ulong.MaxValue, 0)],
+            1, wideMap, 1);
+        Assert.Equal(7UL, wide.Counter([7, 9], ulong.MaxValue));
+        Assert.Equal(0UL, wide.Counter([7, 9], ulong.MaxValue - 1));
+    }
 }

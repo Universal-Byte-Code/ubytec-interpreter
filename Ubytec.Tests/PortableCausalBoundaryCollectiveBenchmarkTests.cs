@@ -769,4 +769,97 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 $"canonical-topology,rows={rows},shuffled={shuffled},mode={(mode == 0 ? "canonical" : "ordered")},instances={instances},hits={hits[m,3]},ns_per_instance={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
+
+    [Theory]
+    [InlineData(32, 0)]
+    [InlineData(32, 1)]
+    [InlineData(128, 1)]
+    [InlineData(128, 4)]
+    public void FragmentedTopologyReuseTradeoff(int rows, int changedFragments)
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
+        const int instances = 512, probes = 8, samples = 7, fragmentSize = 8;
+        int split = rows / 2;
+        var rng = new Random(71077);
+        var inputs = new PortableCausalTopologyMemo.Row[instances][];
+        var counters = new ulong[instances][];
+        var dimensions = new ulong[instances * probes];
+        var expected = new ulong[dimensions.Length];
+        for (int j = 0; j < instances; ++j)
+        {
+            var input = new PortableCausalTopologyMemo.Row[rows];
+            var values = new ulong[rows];
+            ulong anchor = (ulong)j * 65536, scale = (ulong)(j % 7 + 1);
+            for (int i = 0; i < rows; ++i)
+            {
+                int fragment = i / fragmentSize, slot = i % fragmentSize;
+                ulong first = (ulong)(fragment * 11 + slot * 3);
+                ulong step = (ulong)(slot + 2);
+                ulong length = fragment < changedFragments ? (ulong)rng.Next(50, 200) : 128UL;
+                input[i] = new(anchor + first * scale, anchor + (first + step * length) * scale, step * scale);
+                values[i] = (ulong)rng.Next(0, 1000);
+            }
+            inputs[j] = input; counters[j] = values;
+            for (int k = 0; k < probes; ++k)
+            {
+                int index = j * probes + k;
+                ulong d = anchor + (ulong)rng.Next(0, 512) * scale;
+                dimensions[index] = d;
+                ulong left = 0, right = 0;
+                for (int i = 0; i < rows; ++i)
+                {
+                    var row = input[i];
+                    if (d < row.First || d > row.Last || (d - row.First) % row.Step != 0) continue;
+                    if (i < split) left = Math.Max(left, values[i]);
+                    else right = Math.Max(right, values[i]);
+                }
+                expected[index] = Math.Min(left, right);
+            }
+        }
+        var times = new double[3, samples];
+        var allocations = new long[3, samples];
+        var hits = new int[3, samples];
+        var observed = new ulong[dimensions.Length];
+        var map = new int[rows];
+        var bound = new ulong[rows];
+        for (int sample = 0; sample < samples; ++sample)
+            for (int offset = 0; offset < 3; ++offset)
+            {
+                int mode = (sample + offset) % 3, found = 0;
+                var memo = new PortableCausalTopologyMemo();
+                long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                for (int j = 0; j < instances; ++j)
+                {
+                    if (mode == 0)
+                    {
+                        var plan = memo.Compile(inputs[j], out var p, out bool hit);
+                        if (hit) ++found;
+                        var meet = plan.PrepareMeet(split).Generic;
+                        for (int k = 0; k < probes; ++k)
+                            observed[j * probes + k] = meet.CounterIndexed(p, counters[j], dimensions[j * probes + k]);
+                    }
+                    else
+                    {
+                        var fragmented = memo.CompileFragmentedMeet(inputs[j], split, map, fragmentSize, useCache: mode == 1);
+                        found += fragmented.ReusedFragments;
+                        PortableCausalTopologyMemo.BindCanonicalValues(counters[j], map, bound);
+                        for (int k = 0; k < probes; ++k)
+                            observed[j * probes + k] = fragmented.Counter(bound, dimensions[j * probes + k]);
+                    }
+                }
+                times[mode, sample] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / instances;
+                allocations[mode, sample] = GC.GetAllocatedBytesForCurrentThread() - before;
+                hits[mode, sample] = found;
+                Assert.Equal(expected, observed);
+            }
+        string[] names = ["whole", "fragments", "fragments_uncached"];
+        for (int mode = 0; mode < 3; ++mode)
+        {
+            int m = mode;
+            double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
+            long bytes = Enumerable.Range(0, samples).Select(i => allocations[m, i]).Order().ElementAt(3);
+            output.WriteLine(FormattableString.Invariant(
+                $"fragment-topology,rows={rows},changed={changedFragments},mode={names[mode]},instances={instances},hits={hits[m,3]},ns_per_instance={ns:F1},alloc={bytes},samples={samples}"));
+        }
+    }
 }
