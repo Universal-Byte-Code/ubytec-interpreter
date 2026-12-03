@@ -69,6 +69,60 @@ public sealed class PortableExecutionBenchmarkTests(ITestOutputHelper output)
         }
     }
 
+    [Fact]
+    public void LiveCausalBackendComparison()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_EXEC_PROFILE") != "1") return;
+        const string source = """
+            process A = Main
+            module (name:"live-causal",version:"0.1",author:"Ubytec")
+            {
+                func Main() -> t_uint64
+                {
+                    t_uint64 i 0
+                    t_uint64 x 123
+                    while @i < 2048UL
+                        x = (@x * 33UL + @i) & 1048575UL
+                        ++i
+                    end
+                    return @x
+                }
+            }
+            """;
+        var batch = PortableTypedProcessSource.Compile(source);
+        var plan = PortableTypedBinary.DecodeModule(batch.Image);
+        const int fuel = 2048 * 48 + 256;
+        PortableLiveCausalMode[] modes = [PortableLiveCausalMode.Disabled, PortableLiveCausalMode.Sparse,
+            PortableLiveCausalMode.Adaptive, PortableLiveCausalMode.Verify];
+        foreach (int contexts in new[] { 1, 2 })
+        {
+            var entries = Enumerable.Repeat(batch.Entries[0], contexts).ToArray();
+            var warm = PortableTypedTemporal.Run(plan.Functions, entries, fuel: fuel);
+            using var baseline = warm.Snapshot;
+            for (int sample = -1; sample < 5; sample++)
+                for (int offset = 0; offset < modes.Length; offset++)
+                {
+                    var mode = modes[(offset + sample + 1) % modes.Length];
+                    long allocated = GC.GetTotalAllocatedBytes(precise: true);
+                    long start = Stopwatch.GetTimestamp();
+                    var run = PortableTypedTemporal.Run(plan.Functions, entries, fuel: fuel, causalMode: mode);
+                    using var snapshot = run.Snapshot;
+                    double ns = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+                    long bytes = GC.GetTotalAllocatedBytes(precise: true) - allocated;
+                    Assert.All(run.Results, result =>
+                    {
+                        Assert.Null(result.Fault);
+                        Assert.Equal(Managed(2048), result.Value!.Value.Bits);
+                    });
+                    Assert.Equal(warm.Events.Count, run.Events.Count);
+                    Assert.True(PortableSnapshotTrace.ReplayEquals(baseline.Trace, snapshot.Trace));
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"live_causal,{contexts},{mode},{sample},{ns:F0},{bytes},{run.Events.Count}"));
+                }
+        }
+    }
+
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static long Managed(int count)
     {

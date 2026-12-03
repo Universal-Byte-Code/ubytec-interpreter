@@ -155,12 +155,16 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private readonly List<Stored> _events = new();
     private PortableLiveCausalIndex? _causal;
 
-    internal void EnableCausalVerification()
+    internal void EnableCausalVerification() => EnableCausalIndex(PortableLiveCausalMode.Verify);
+
+    internal void EnableCausalIndex(PortableLiveCausalMode mode)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (mode is not (PortableLiveCausalMode.Sparse or PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify))
+            throw new ArgumentOutOfRangeException(nameof(mode));
         if (domain != PortableEventDomain.Semantic || _events.Count != 0 || _causal is not null)
-            throw new InvalidOperationException("Causal verification must be enabled before semantic publication.");
-        _causal = new(session);
+            throw new InvalidOperationException("Causal indexing must be enabled before semantic publication.");
+        _causal = new(session, mode);
     }
 
     private PortableOrderedEvent RequireOrder(PortableRuntimeEventId id) =>

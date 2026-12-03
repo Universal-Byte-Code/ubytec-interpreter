@@ -57,7 +57,8 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null,
         IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null,
         IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
-        int maxMessages = 4096, int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue)
+        int maxMessages = 4096, int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
+        PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -78,6 +79,7 @@ internal static class PortableTypedTemporal
         var eventBound = EventBound(roots.Length, fuel, maxDepth, admitted);
         using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length,
             maxMessages: maxMessages);
+        if (causalMode != PortableLiveCausalMode.Disabled) coordinator.EnableCausalIndex(causalMode);
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes,
             maxIndividuals: maxIndividuals, maxLoans: maxLoans);
     }

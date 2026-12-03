@@ -153,10 +153,12 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
 
     // Trusted experimental configuration only; it never changes the
     // scheduler, journal, public projection or guest-visible authorities.
-    internal void EnableCausalVerification()
+    internal void EnableCausalVerification() => EnableCausalIndex(PortableLiveCausalMode.Verify);
+
+    internal void EnableCausalIndex(PortableLiveCausalMode mode)
     {
         RequireBoundary();
-        Publication.EnableCausalVerification();
+        Publication.EnableCausalIndex(mode);
     }
 
     /// <summary>Trusted-host issuance authority over the committed prefix at this boundary.

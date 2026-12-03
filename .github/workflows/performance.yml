@@ -65,7 +65,7 @@ jobs:
         if: always()
         env:
           UBYTEC_EXEC_PROFILE: '1'
-        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableExecutionBenchmarkTests.SerialPhaseAllocationProfile --logger "console;verbosity=detailed" --logger "trx;LogFileName=phase-profile.trx" --results-directory artifacts/execution
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter "FullyQualifiedName~PortableExecutionBenchmarkTests.SerialPhaseAllocationProfile|FullyQualifiedName~PortableExecutionBenchmarkTests.LiveCausalBackendComparison" --logger "console;verbosity=detailed" --logger "trx;LogFileName=phase-profile.trx" --results-directory artifacts/execution
       - name: Causal representation workload
         if: always()
         shell: bash

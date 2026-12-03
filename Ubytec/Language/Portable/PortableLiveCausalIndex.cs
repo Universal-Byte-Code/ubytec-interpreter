@@ -3,7 +3,9 @@ namespace Ubytec.Language.Portable;
 // Trusted, opt-in shadow of the admitted structural ledger. No payloads,
 // guest authority, persistence, or scheduling decisions enter this index.
 // Sparse vectors remain an independent oracle during integration.
-internal sealed class PortableLiveCausalIndex(Guid session)
+internal enum PortableLiveCausalMode { Disabled, Sparse, Adaptive, Verify }
+
+internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMode mode)
 {
     internal readonly record struct Surface(PortableCompositeCausalBoundary? Symbolic, PortableCausalBoundary? Radix)
     {
@@ -25,7 +27,9 @@ internal sealed class PortableLiveCausalIndex(Guid session)
         }
     }
 
-    internal readonly record struct Row(PortableRuntimeEventId Id, Surface State, PortableVectorClock Oracle);
+    internal readonly record struct Row(PortableRuntimeEventId Id, Surface State, PortableVectorClock? Oracle);
+    private readonly bool useSurface = mode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify;
+    private readonly bool useOracle = mode is PortableLiveCausalMode.Sparse or PortableLiveCausalMode.Verify;
     private readonly List<Row> rows = [];
     private readonly PortableCausalFrontier frontier = new(session);
     internal int Count => rows.Count;
@@ -46,25 +50,25 @@ internal sealed class PortableLiveCausalIndex(Guid session)
     {
         if (order.Id.Context.Session != session || order.CommitSequence != (ulong)rows.Count + 1)
             throw new InvalidDataException("Live causal order disagrees with ledger.");
-        var state = Surface.Empty(session);
-        var oracle = PortableVectorClock.Empty(session);
+        var state = useSurface ? Surface.Empty(session) : default;
+        var oracle = useOracle ? PortableVectorClock.Empty(session) : null;
         void Merge(PortableOrderedEvent parent)
         {
             var row = Resolve(parent);
-            state = state.Join(row.State);
-            oracle = oracle.Join(row.Oracle);
+            if (useSurface) state = state.Join(row.State);
+            if (useOracle) oracle = oracle!.Join(row.Oracle!);
         }
         if (previous is not null) Merge(previous);
         foreach (var edge in order.Dependencies) Merge(resolve(edge));
         ulong dimension = order.Id.Context.Ordinal;
-        if (order.Id.Sequence == 0 || state.Counter(dimension) != order.Id.Sequence - 1 ||
-            oracle.Counter(dimension) != order.Id.Sequence - 1)
+        if (order.Id.Sequence == 0 ||
+            (useSurface && state.Counter(dimension) != order.Id.Sequence - 1) ||
+            (useOracle && oracle!.Counter(dimension) != order.Id.Sequence - 1))
             throw new InvalidDataException("Live causal predecessor sequence mismatch.");
-        state = state.Tick(dimension);
-        oracle = oracle.Tick(dimension);
-        // Compare the entire surface, including implicit zero lanes, not
-        // just the emitting coordinate. Materialization is shadow-only.
-        if (state.ToRadix().ToVector().Compare(oracle) != CausalRelation.Equal)
+        if (useSurface) state = state.Tick(dimension);
+        if (useOracle) oracle = oracle!.Tick(dimension);
+        // Only verification materializes both representations.
+        if (mode == PortableLiveCausalMode.Verify && state.ToRadix().ToVector().Compare(oracle!) != CausalRelation.Equal)
             throw new InvalidDataException("Adaptive live causal surface differs from sparse oracle.");
         return new(order.Id, state, oracle);
     }
@@ -73,7 +77,9 @@ internal sealed class PortableLiveCausalIndex(Guid session)
     {
         // All edges were admitted and resolved before publication. Include
         // implicit local order, even when absent from the public edge list.
-        var parents = new PortableRuntimeEventId[order.Dependencies.Count + (previous is null ? 0 : 1)];
+        int count = order.Dependencies.Count + (previous is null ? 0 : 1);
+        Span<PortableRuntimeEventId> parents = count <= 16
+            ? stackalloc PortableRuntimeEventId[count] : new PortableRuntimeEventId[count];
         int i = 0;
         if (previous is not null) parents[i++] = previous.Id;
         foreach (var edge in order.Dependencies) parents[i++] = edge;
@@ -86,11 +92,12 @@ internal sealed class PortableLiveCausalIndex(Guid session)
         var left = Resolve(a);
         var right = Resolve(b);
         if (left.Id == right.Id) return CausalRelation.Equal;
+        if (!useSurface) return left.Oracle!.Compare(right.Oracle!);
         bool before = right.State.Counter(left.Id.Context.Ordinal) >= left.Id.Sequence;
         bool after = left.State.Counter(right.Id.Context.Ordinal) >= right.Id.Sequence;
         if (before && after) throw new InvalidDataException("Cyclic live causal stamps.");
         var actual = before ? CausalRelation.Before : after ? CausalRelation.After : CausalRelation.Concurrent;
-        if (actual != left.Oracle.Compare(right.Oracle))
+        if (useOracle && actual != left.Oracle!.Compare(right.Oracle!))
             throw new InvalidDataException("Live causal relation differs from sparse oracle.");
         return actual;
     }

@@ -8,11 +8,14 @@ public sealed class PortableTemporalCoordinatorTests
     private static PortableTurnProposal Turn(PortableTurnKey key, PortableTurnKind kind, ulong value = 0) =>
         new(key, kind, value);
 
-    [Fact]
-    public void LiveCausalVerificationFollowsActualCoordinatorPipeAndLocalOrder()
+    [Theory]
+    [InlineData((int)PortableLiveCausalMode.Sparse)]
+    [InlineData((int)PortableLiveCausalMode.Adaptive)]
+    [InlineData((int)PortableLiveCausalMode.Verify)]
+    public void LiveCausalVerificationFollowsActualCoordinatorPipeAndLocalOrder(int mode)
     {
         using var c = new PortableTemporalCoordinator();
-        c.EnableCausalVerification();
+        c.EnableCausalIndex((PortableLiveCausalMode)mode);
         var a = c.CreateContext();
         var b = c.CreateContext();
         c.GrantChannel(a, b);
@@ -58,12 +61,15 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Throws<InvalidOperationException>(c.EnableCausalVerification);
     }
 
-    [Fact]
-    public void LiveCausalVerificationIncludesCreationAndEncryptedStructuralEdges()
+    [Theory]
+    [InlineData((int)PortableLiveCausalMode.Sparse)]
+    [InlineData((int)PortableLiveCausalMode.Adaptive)]
+    [InlineData((int)PortableLiveCausalMode.Verify)]
+    public void LiveCausalVerificationIncludesCreationAndEncryptedStructuralEdges(int mode)
     {
         Guid session = Guid.NewGuid();
         using var ledger = new PortableEventPublication(session, 32, PortableEventDomain.Semantic);
-        ledger.EnableCausalVerification();
+        ledger.EnableCausalIndex((PortableLiveCausalMode)mode);
         var a = new PortableRuntimeContextId(session, 1);
         var b = new PortableRuntimeContextId(session, ulong.MaxValue);
         var root = new PortableRuntimeEventId(a, 1);
