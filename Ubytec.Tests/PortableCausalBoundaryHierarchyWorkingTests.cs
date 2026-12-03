@@ -110,13 +110,15 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
             Assert.Equal(b.Counter(100 + i * 5), second.Counter(100 + i * 5));
             Assert.Equal(0UL, second.Counter(101 + i * 5));
         }
-        // Force sealing via incompatible high-run blocks; the hierarchy
-        // must keep its old values after another binding hits the cache.
-        var left = PortableHierarchicalCausalBoundary.Empty(session, memo).JoinComposite(a);
-        for (ulong i = 1; i < 24; ++i)
-            left = left.JoinComposite(Block(i * 1000, 257, 10 + i));
+        // Eight incompatible single-run residues per sealed block.
+        // Unlike multi-run components, these blocks remain within the
+        // memo admission extent. Each block has a translated geometry.
+        var left = PortableHierarchicalCausalBoundary.Empty(session, memo);
+        for (ulong i = 0; i < 64; ++i)
+            left = left.Join(Part(session, 64, i, 128, i + 1));
+        Assert.Equal(7L, left.SealedBlocks);
         var diagnostic = left.TopologyBindings();
-        Assert.True(diagnostic.Bound > 0);
+        Assert.Equal(7L, diagnostic.Bound);
         Assert.True(diagnostic.Reused > 0);
         var oracle = left.ToRadix();
         for (ulong i = 0; i < 40000; i += 17)
@@ -264,5 +266,62 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
         Assert.Throws<InvalidOperationException>(() =>
             PortableHierarchicalCausalBoundary.BuildResidueOrdered(session,
                 parts.Append(Part(Guid.NewGuid(), 2, 1, 20, 1))));
+    }
+}
+
+
+// Compare identical sealed forests with and without normalized geometry
+// plans, rather than infer a speedup from cache-hit counts.
+public sealed class PortableLiveHierarchyMemoBenchmarkTests(Xunit.Abstractions.ITestOutputHelper output)
+{
+    [Fact]
+    public void MemoizedSealedLeafComparison()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_EXEC_PROFILE") != "1") return;
+        var session = Guid.NewGuid();
+        var parts = Enumerable.Range(0, 64).Select(i =>
+            PortableSymbolicCausalBoundary.Create(session, 64, (ulong)i,
+                [new(0, (UInt128)1 << 58, (ulong)i + 1)])).ToArray();
+        const int probes = 131072;
+        var queries = new ulong[probes];
+        ulong x = 71069, expected = 0;
+        for (int i = 0; i < probes; ++i)
+        {
+            x = unchecked(x * 6364136223846793005UL + 1442695040888963407UL);
+            queries[i] = x;
+            expected += (x & 63) + 1;
+        }
+        for (int sample = -2; sample < 7; ++sample)
+            for (int offset = 0; offset < 2; ++offset)
+            {
+                bool memoized = ((sample + 2 + offset) & 1) != 0;
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                var memo = memoized ? new PortableCausalTopologyMemo(64) : null;
+                var state = PortableHierarchicalCausalBoundary.Empty(session, memo);
+                foreach (var part in parts) state = state.Join(part);
+                double buildNs = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+                long buildBytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                Assert.Equal(7L, state.SealedBlocks);
+                var diagnostic = state.TopologyBindings();
+                Assert.Equal(memoized ? 7L : 0L, diagnostic.Bound);
+                if (memoized) Assert.True(diagnostic.Reused > 0);
+                ulong checksum = 0;
+                bytes = GC.GetAllocatedBytesForCurrentThread();
+                start = System.Diagnostics.Stopwatch.GetTimestamp();
+                foreach (ulong query in queries) checksum += state.Counter(query);
+                double queryNs = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+                long queryBytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                Assert.Equal(expected, checksum);
+                // Verify every residue, including both unsigned endpoints.
+                for (ulong residue = 0; residue < 64; ++residue)
+                {
+                    Assert.Equal(residue + 1, state.Counter(residue));
+                    Assert.Equal(residue + 1, state.Counter(ulong.MaxValue - 63 + residue));
+                }
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"live_memo,{memoized},{sample},{state.SealedBlocks},{diagnostic.Bound},{diagnostic.Reused},{buildNs:F0},{buildBytes},{probes},{queryNs:F0},{queryBytes}"));
+            }
     }
 }
