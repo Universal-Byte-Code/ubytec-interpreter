@@ -870,4 +870,82 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 $"fragment-topology,rows={rows},changed={changedFragments},mode={names[mode]},instances={instances},hits={hits[m,3]},ns_per_instance={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
+
+    [Theory]
+    [InlineData(32)]
+    [InlineData(128)]
+    [InlineData(1024)]
+    public void IncrementalDagUpdateTradeoff(int rows)
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
+        const int updates = 512, probes = 8, samples = 7;
+        int split = rows / 2;
+        var rng = new Random(71080);
+        var initial = Enumerable.Range(0, rows).Select(i =>
+            new PortableCausalTopologyMemo.Row((ulong)i * 3, (ulong)i * 3 + 256, 2)).ToArray();
+        var values = Enumerable.Range(0, rows).Select(i => (ulong)rng.Next(1, 1000)).ToArray();
+        var slots = Enumerable.Range(0, updates).Select(i => rng.Next(rows)).ToArray();
+        var replacements = slots.Select(i =>
+        {
+            ulong first = (ulong)rng.Next(0, rows * 3), stride = (ulong)rng.Next(1, 16);
+            return new PortableCausalTopologyMemo.Row(first, first + stride * (ulong)rng.Next(1, 128), stride);
+        }).ToArray();
+        var dimensions = Enumerable.Range(0, updates * probes).Select(i => (ulong)rng.Next(rows * 3 + 256)).ToArray();
+        var expected = new ulong[dimensions.Length];
+        var source = (PortableCausalTopologyMemo.Row[])initial.Clone();
+        for (int j = 0; j < updates; ++j)
+        {
+            source[slots[j]] = replacements[j];
+            for (int k = 0; k < probes; ++k)
+            {
+                ulong d = dimensions[j * probes + k], left = 0, right = 0;
+                for (int n = 0; n < rows; ++n)
+                {
+                    var row = source[n];
+                    if (d < row.First || d > row.Last || (d - row.First) % row.Step != 0) continue;
+                    if (n < split) left = Math.Max(left, values[n]);
+                    else right = Math.Max(right, values[n]);
+                }
+                expected[j * probes + k] = Math.Min(left, right);
+            }
+        }
+        var times = new double[2, samples];
+        var alloc = new long[2, samples];
+        var nodes = new long[2, samples];
+        var observed = new ulong[dimensions.Length];
+        var map = new int[rows];
+        var bound = new ulong[rows];
+        for (int sample = 0; sample < samples; ++sample)
+            for (int offset = 0; offset < 2; ++offset)
+            {
+                int mode = (sample + offset) % 2;
+                var memo = new PortableCausalTopologyMemo();
+                initial.CopyTo(source, 0);
+                var state = memo.CompileDagMeet(source, split, map);
+                long visited = 0;
+                long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                for (int j = 0; j < updates; ++j)
+                {
+                    source[slots[j]] = replacements[j];
+                    state = mode == 0 ? memo.UpdateDagRow(state, slots[j], replacements[j], map)
+                        : memo.CompileDagMeet(source, split, map);
+                    visited += state.VisitedNodes;
+                    PortableCausalTopologyMemo.BindCanonicalValues(values, map, bound);
+                    for (int k = 0; k < probes; ++k)
+                        observed[j * probes + k] = state.Counter(bound, dimensions[j * probes + k]);
+                }
+                times[mode, sample] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / updates;
+                alloc[mode, sample] = GC.GetAllocatedBytesForCurrentThread() - before;
+                nodes[mode, sample] = visited;
+                Assert.Equal(expected, observed);
+            }
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            int m = mode;
+            double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
+            long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
+            output.WriteLine(FormattableString.Invariant(
+                $"dag-update,rows={rows},mode={(mode == 0 ? "incremental" : "rebuild")},updates={updates},nodes={nodes[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+        }
+    }
 }

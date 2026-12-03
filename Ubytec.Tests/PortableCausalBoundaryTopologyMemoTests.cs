@@ -464,4 +464,61 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Equal(7UL, wide.Counter([7, 9, 7, 7], ulong.MaxValue));
         Assert.Equal(0UL, wide.Counter([7, 9, 7, 7], ulong.MaxValue - 1));
     }
+
+    [Fact]
+    public void IncrementalDagUpdatesPreserveOldSnapshotsAndOnlyVisitChangedPath()
+    {
+        var memo = new PortableCausalTopologyMemo(16);
+        const int count = 128, split = 64;
+        var rng = new Random(71079);
+        var rows = Enumerable.Range(0, count).Select(i => new Row((ulong)i, (ulong)i + 128, 2)).ToArray();
+        var values = Enumerable.Range(0, count).Select(i => (ulong)i + 1).ToArray();
+        int[] map = new int[count];
+        ulong[] bound = new ulong[count];
+        var state = memo.CompileDagMeet(rows, split, map, 8);
+        for (int iteration = 0; iteration < 128; ++iteration)
+        {
+            int slot = rng.Next(count);
+            var old = state;
+            var oldMap = (int[])map.Clone();
+            var oldValues = new ulong[count];
+            PortableCausalTopologyMemo.BindCanonicalValues(values, oldMap, oldValues);
+            ulong before = old.Counter(oldValues, 90);
+            ulong start = (ulong)rng.Next(0, 200);
+            ulong stride = (ulong)rng.Next(1, 25);
+            var replacement = new Row(start, start + stride * (ulong)rng.Next(0, 25), stride);
+            rows[slot] = replacement;
+            state = memo.UpdateDagRow(state, slot, replacement, map);
+            Assert.Equal(4, state.VisitedNodes);
+            if (slot < split) Assert.Same(old.RightRoot, state.RightRoot);
+            else Assert.Same(old.LeftRoot, state.LeftRoot);
+            Assert.Equal(before, old.Counter(oldValues, 90));
+            var oracle = memo.Compile(rows, out var p, out _).CompileMeet(split, out _);
+            PortableCausalTopologyMemo.BindCanonicalValues(values, map, bound);
+            for (ulong d = 0; d < 800; d += 7)
+                Assert.Equal(oracle.CounterGeneric(p, values, d), state.Counter(bound, d));
+            int[] rebuiltMap = new int[count];
+            var rebuilt = memo.CompileDagMeet(rows, split, rebuiltMap, 8);
+            Assert.Equal(rebuiltMap, map);
+            Assert.Equal(30, rebuilt.VisitedNodes);
+        }
+    }
+
+    [Fact]
+    public void IncrementalDagHandlesSingletonScaleChangesAndUnsignedExtremes()
+    {
+        var memo = new PortableCausalTopologyMemo(1);
+        int[] map = new int[4];
+        var state = memo.CompileDagMeet([new(0, 0, 0), new(10, 10, 0),
+            new(0, ulong.MaxValue, 1), new(0, 0, 0)], 2, map, 1);
+        state = memo.UpdateDagRow(state, 1, new Row(ulong.MaxValue, ulong.MaxValue, 0), map);
+        Assert.Equal(7UL, state.Counter([2, 9, 7, 1], ulong.MaxValue));
+        Assert.Equal(0UL, state.Counter([2, 9, 7, 1], 10));
+        state = memo.UpdateDagRow(state, 0, new Row(ulong.MaxValue - 2, ulong.MaxValue, 2), map);
+        Assert.Equal(2UL, state.Counter([2, 9, 7, 1], ulong.MaxValue - 2));
+        Assert.Equal(7UL, state.Counter([2, 9, 7, 1], ulong.MaxValue));
+        var savedMap = (int[])map.Clone();
+        Assert.Throws<ArgumentException>(() => memo.UpdateDagRow(state, 0, new Row(0, 3, 2), map));
+        Assert.Equal(savedMap, map);
+    }
 }

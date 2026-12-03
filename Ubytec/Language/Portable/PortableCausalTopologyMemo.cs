@@ -29,6 +29,7 @@ internal sealed class PortableCausalTopologyMemo
         private MeetPreparation? preparation;
         internal ulong Hash { get; }
         internal int Count => rows.Length;
+        internal Row GeometryAt(int slot) => rows[slot];
 
         internal Plan(ReadOnlySpan<Row> normalized, ulong hash)
         {
@@ -627,8 +628,8 @@ internal sealed class PortableCausalTopologyMemo
     {
         internal DagNode? LeftRoot { get; }
         internal DagNode? RightRoot { get; }
-        private readonly Placement leftPlacement, rightPlacement;
-        private readonly int split, count;
+        internal readonly Placement leftPlacement, rightPlacement;
+        internal readonly int split, count;
         internal int ReusedNodes { get; }
         internal int VisitedNodes { get; }
 
@@ -695,6 +696,11 @@ internal sealed class PortableCausalTopologyMemo
         int middle = input.Length / 2;
         var left = BuildDag(input[..middle], map[..middle], offset, fragmentSize, useCache, ref hits, ref visited);
         var right = BuildDag(input[middle..], map[middle..], offset + middle, fragmentSize, useCache, ref hits, ref visited);
+        return ComposeDag(left, right, useCache, ref hits, ref visited);
+    }
+
+    private DagBinding ComposeDag(DagBinding left, DagBinding right, bool useCache, ref int hits, ref int visited)
+    {
         ulong anchor = Math.Min(left.Placement.Anchor, right.Placement.Anchor);
         ulong maximum = Math.Max(left.Maximum, right.Maximum);
         ulong scale = Gcd(left.Node.Extent == 0 ? 0 : left.Placement.Scale,
@@ -724,6 +730,82 @@ internal sealed class PortableCausalTopologyMemo
             fragmentSize, useCache, ref hits, ref visited);
         return new DagMeet(left?.Node, left?.Placement ?? new Placement(0, 1),
             right?.Node, right?.Placement ?? new Placement(0, 1), split, input.Length, hits, visited);
+    }
+
+
+    private static DagBinding AbsoluteBinding(DagNode node, Placement placement) =>
+        new(node, placement, checked(placement.Anchor + node.Extent * placement.Scale));
+
+    private static DagBinding ChildBinding(DagBinding parent, DagNode.Edge edge)
+    {
+        ulong anchor = checked(parent.Placement.Anchor + edge.Placement.Anchor * parent.Placement.Scale);
+        ulong scale = edge.Node.Extent == 0 ? 1 : checked(edge.Placement.Scale * parent.Placement.Scale);
+        return AbsoluteBinding(edge.Node, new Placement(anchor, scale));
+    }
+
+    // Only the affected leaf is decoded. The caller's permutation must
+    // correspond to the supplied snapshot; a saved snapshot requires its
+    // saved binding. No other leaf is normalized or inspected.
+    private DagBinding ReplaceDagRow(DagBinding binding, int offset, int inputSlot, Row replacement,
+        Span<int> map, bool useCache, ref int hits, ref int visited)
+    {
+        if (binding.Node.Leaf is { } leaf)
+        {
+            int length = leaf.Count;
+            Span<Row> input = stackalloc Row[length];
+            Span<int> nextMap = stackalloc int[length];
+            ulong seen = 0;
+            for (int i = 0; i < length; ++i)
+            {
+                int slot = map[offset + i] - offset;
+                if ((uint)slot >= (uint)length || (seen & (1UL << slot)) != 0)
+                    throw new ArgumentException("Permutation does not match the leaf.");
+                seen |= 1UL << slot;
+                var row = leaf.GeometryAt(i);
+                input[slot] = new Row(
+                    checked(binding.Placement.Anchor + row.First * binding.Placement.Scale),
+                    checked(binding.Placement.Anchor + row.Last * binding.Placement.Scale),
+                    checked(row.Step * binding.Placement.Scale));
+            }
+            input[inputSlot - offset] = replacement;
+            var updated = BuildDag(input, nextMap, offset, length, useCache, ref hits, ref visited);
+            nextMap.CopyTo(map.Slice(offset, length));
+            return updated;
+        }
+
+        var left = ChildBinding(binding, binding.Node.Left);
+        var right = ChildBinding(binding, binding.Node.Right);
+        int middle = offset + left.Node.Count;
+        if (inputSlot < middle)
+            left = ReplaceDagRow(left, offset, inputSlot, replacement, map, useCache, ref hits, ref visited);
+        else
+            right = ReplaceDagRow(right, middle, inputSlot, replacement, map, useCache, ref hits, ref visited);
+        return ComposeDag(left, right, useCache, ref hits, ref visited);
+    }
+
+    internal DagMeet UpdateDagRow(DagMeet previous, int inputSlot, Row replacement,
+        Span<int> canonicalToInput, bool useCache = true)
+    {
+        if ((uint)inputSlot >= (uint)previous.count) throw new ArgumentOutOfRangeException(nameof(inputSlot));
+        if (canonicalToInput.Length != previous.count) throw new ArgumentException("Permutation slots do not match topology.");
+        int hits = 0, visited = 0;
+        var left = previous.LeftRoot;
+        var right = previous.RightRoot;
+        var lp = previous.leftPlacement;
+        var rp = previous.rightPlacement;
+        if (inputSlot < previous.split)
+        {
+            var next = ReplaceDagRow(AbsoluteBinding(left!, lp), 0, inputSlot, replacement,
+                canonicalToInput, useCache, ref hits, ref visited);
+            left = next.Node; lp = next.Placement;
+        }
+        else
+        {
+            var next = ReplaceDagRow(AbsoluteBinding(right!, rp), previous.split, inputSlot, replacement,
+                canonicalToInput, useCache, ref hits, ref visited);
+            right = next.Node; rp = next.Placement;
+        }
+        return new DagMeet(left, lp, right, rp, previous.split, previous.count, hits, visited);
     }
 
     private Plan Lookup(ReadOnlySpan<Row> scratch, ulong hash, out bool hit, bool useCache)
