@@ -9,7 +9,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
 {
     internal readonly record struct Surface(PortableCompositeCausalBoundary? Symbolic, PortableCausalBoundary? Radix)
     {
-        private bool IsEmpty => Symbolic is null && Radix is null;
+        internal bool IsEmpty => Symbolic is null && Radix is null;
         internal ulong Counter(ulong dimension) => Symbolic is { } symbolic
             ? symbolic.Counter(dimension) : Radix?.Counter(dimension) ?? 0;
         internal PortableCausalBoundary ToRadix(Guid session) => Symbolic is { } symbolic
@@ -37,14 +37,40 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         }
     }
 
+    // A chain of fresh, increasing context identities can carry its
+    // entire exact history as a finite arithmetic progression of unit
+    // counters. Prefix length is derived from the admitted commit ordinal.
+    internal readonly record struct AffinePrefix(ulong First, ulong Step, ulong Length)
+    {
+        internal ulong Last => checked(First + Step * (Length - 1));
+        internal ulong Counter(ulong dimension) =>
+            dimension >= First && dimension <= Last && (dimension - First) % Step == 0 ? 1UL : 0UL;
+        internal AffinePrefix? Extend(ulong dimension)
+        {
+            ulong last = Last;
+            if (dimension <= last) return null;
+            ulong step = dimension - last;
+            return Length == 1 || Step == step ? new(First, step, checked(Length + 1)) : null;
+        }
+        internal Surface ToSurface(Guid session)
+        {
+            ulong residue = First % Step;
+            UInt128 start = (First - residue) / Step;
+            var part = PortableSymbolicCausalBoundary.Create(session, Step, residue,
+                [new(start, start + Length, 1)]);
+            return new(new PortableCompositeCausalBoundary(part), null);
+        }
+    }
+
     // State is an immutable causal base. The row identity supplies its
     // exact local counter; local-only advances share the base verbatim.
+    // Affine is an alternate COMPLETE surface, not an additional edge.
     internal readonly record struct Row(PortableRuntimeEventId Id, Surface State, PortableVectorClock? Oracle,
-        bool BaseChanged = false)
+        bool BaseChanged = false, AffinePrefix? Affine = null)
     {
         internal ulong Counter(ulong dimension) => dimension == Id.Context.Ordinal
-            ? Id.Sequence : State.Counter(dimension);
-        internal Surface Complete() => State.Include(Id);
+            ? Id.Sequence : Affine is { } prefix ? prefix.Counter(dimension) : State.Counter(dimension);
+        internal Surface Complete() => Affine is { } prefix ? prefix.ToSurface(Id.Context.Session) : State.Include(Id);
     }
     private readonly bool useSurface = mode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify;
     private readonly bool useOracle = mode is PortableLiveCausalMode.Sparse or PortableLiveCausalMode.Verify;
@@ -79,6 +105,76 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     }
 
     private Dictionary<ulong, BaseHistory>? histories;
+
+    private readonly record struct AffineRun(ulong FirstCommit, ulong LastCommit, AffinePrefix LastPrefix);
+    private List<AffineRun>? affineRuns;
+    internal int StoredAffineRuns => affineRuns?.Count ?? 0;
+
+    private AffinePrefix? FindAffine(PortableOrderedEvent order)
+    {
+        if (order.Id.Sequence != 1 || affineRuns is not { Count: > 0 } runs) return null;
+        int lo = 0, hi = runs.Count;
+        while (lo < hi)
+        {
+            int mid = lo + ((hi - lo) >> 1);
+            if (runs[mid].FirstCommit <= order.CommitSequence) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo == 0) return null;
+        var run = runs[lo - 1];
+        if (order.CommitSequence > run.LastCommit) return null;
+        var prefix = run.LastPrefix with { Length = run.LastPrefix.Length - (run.LastCommit - order.CommitSequence) };
+        if (prefix.Last != order.Id.Context.Ordinal)
+            throw new InvalidDataException("Affine causal identity disagrees with ledger.");
+        return prefix;
+    }
+
+    private AffinePrefix? TryAffine(PortableOrderedEvent order,
+        Func<PortableRuntimeEventId, PortableOrderedEvent> resolve)
+    {
+        if (order.Id.Sequence != 1 || order.Dependencies.Count == 0) return null;
+        Row parent = default;
+        bool found = false;
+        foreach (var edge in order.Dependencies)
+        {
+            var admitted = resolve(edge);
+            if (admitted.CommitSequence != order.CommitSequence - 1 || admitted.Id.Sequence != 1) continue;
+            parent = Resolve(admitted);
+            found = true;
+            break;
+        }
+        if (!found) return null;
+        AffinePrefix prefix;
+        if (parent.Affine is { } existing) prefix = existing;
+        else if (parent.State.IsEmpty) prefix = new(parent.Id.Context.Ordinal, 1, 1);
+        else return null;
+        if (prefix.Extend(order.Id.Context.Ordinal) is not { } next) return null;
+        // The immediate parent must cover every other admitted dependency.
+        // This is an exact proof of the complete incoming union.
+        foreach (var edge in order.Dependencies)
+        {
+            var admitted = resolve(edge);
+            if (prefix.Counter(admitted.Id.Context.Ordinal) < admitted.Id.Sequence) return null;
+        }
+        return next;
+    }
+
+    private void AppendAffine(ulong commit, AffinePrefix prefix)
+    {
+        var runs = affineRuns ??= [];
+        if (runs.Count != 0)
+        {
+            var last = runs[^1];
+            if (last.LastCommit + 1 == commit && last.LastPrefix.First == prefix.First &&
+                last.LastPrefix.Step == prefix.Step && last.LastPrefix.Length + 1 == prefix.Length)
+            {
+                runs[^1] = last with { LastCommit = commit, LastPrefix = prefix };
+                return;
+            }
+        }
+        if (prefix.Length != 2) throw new InvalidDataException("Missing affine causal prefix.");
+        runs.Add(new(commit, commit, prefix));
+    }
     // Keep an independent event-indexed sparse oracle in Sparse/Verify.
     // Adaptive itself never allocates a per-event causal row.
     private readonly List<(PortableRuntimeEventId Id, PortableVectorClock Clock)>? oracles =
@@ -106,7 +202,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         Surface state = default;
         if (histories is not null && histories.TryGetValue(order.Id.Context.Ordinal, out var history))
             state = history.At(order.Id.Sequence);
-        return new(order.Id, state, oracle);
+        return new(order.Id, state, oracle, Affine: useSurface ? FindAffine(order) : null);
     }
 
     internal Row Prepare(PortableOrderedEvent order, PortableOrderedEvent? previous,
@@ -120,8 +216,12 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             (previous is not null && previous.Id.Context != order.Id.Context))
             throw new InvalidDataException("Live causal predecessor sequence mismatch.");
         Row local = previous is null ? default : Resolve(previous);
-        Surface state = useSurface ? local.State : default;
-        bool baseChanged = false;
+        // A later event in a previously fresh affine context inherits
+        // its original complete prefix as a normal immutable base. Store
+        // that transition even if there is no new external dependency.
+        bool baseChanged = useSurface && local.Affine is not null;
+        Surface state = useSurface ? baseChanged ? local.Complete() : local.State : default;
+        AffinePrefix? affine = useSurface ? TryAffine(order, resolve) : null;
         PortableVectorClock? oracle = useOracle ? local.Oracle ?? PortableVectorClock.Empty(session) : null;
         foreach (var edge in order.Dependencies)
         {
@@ -132,7 +232,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             // Exact coverage of an admitted emitting identity implies
             // coverage of its entire past. Avoid materializing a redundant
             // parent, but retain every original structural edge.
-            if (useSurface && row.Id.Context != order.Id.Context &&
+            if (useSurface && affine is null && row.Id.Context != order.Id.Context &&
                 state.Counter(row.Id.Context.Ordinal) < row.Id.Sequence)
             {
                 state = state.Join(row.Complete(), session);
@@ -143,7 +243,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             (useOracle && oracle!.Counter(dimension) != order.Id.Sequence - 1))
             throw new InvalidDataException("Live causal predecessor sequence mismatch.");
         if (useOracle) oracle = oracle!.Tick(dimension);
-        var result = new Row(order.Id, state, oracle, baseChanged);
+        var result = new Row(order.Id, state, oracle, baseChanged, affine);
         // Only verification materializes both representations.
         if (mode == PortableLiveCausalMode.Verify &&
             result.Complete().ToRadix(session).ToVector().Compare(oracle!) != CausalRelation.Equal)
@@ -165,7 +265,9 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         if (previous is not null) parents[i++] = previous.Id;
         foreach (var edge in order.Dependencies) parents[i++] = edge;
         frontier.Advance(row.Id, parents);
-        if (row.BaseChanged)
+        if (row.Affine is { } prefix)
+            AppendAffine(order.CommitSequence, prefix);
+        else if (row.BaseChanged)
         {
             var change = new Change(row.Id.Sequence, row.State);
             var map = histories ??= new();

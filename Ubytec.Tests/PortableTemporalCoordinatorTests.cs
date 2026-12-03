@@ -166,6 +166,49 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Throws<InvalidDataException>(() => ledger.CompareCausal(A(514), B(1)));
     }
 
+    [Theory]
+    [InlineData(false, 1UL)]
+    [InlineData(false, 8UL)]
+    [InlineData(true, 1UL)]
+    [InlineData(true, 8UL)]
+    public void LiveCausalAffineChainsRetainExactHistoricalPrefixes(bool verify, ulong stride)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 10000, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(verify ? PortableLiveCausalMode.Verify : PortableLiveCausalMode.Adaptive);
+        const int length = 256;
+        ulong first = ulong.MaxValue - (length - 1UL) * stride;
+        PortableRuntimeEventId At(int i, ulong seq = 1) => new(new(session, first + (ulong)i * stride), seq);
+        void Emit(PortableRuntimeEventId id, params PortableRuntimeEventId[] parents) =>
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0, parents));
+        Emit(At(0));
+        for (int i = 1; i < length; ++i)
+            Emit(At(i), At(i - 1), At(0));
+        Assert.Equal(1, ledger.StoredCausalAffineRuns);
+        Assert.Equal(0, ledger.StoredCausalBases);
+        for (int a = 0; a < length; a += 7)
+            for (int b = 0; b < length; b += 11)
+                Assert.Equal(a == b ? CausalRelation.Equal : a < b ? CausalRelation.Before : CausalRelation.After,
+                    ledger.CompareCausal(At(a), At(b)));
+        // A later local event must preserve exactly the inherited prefix,
+        // not the final chain or only its own coordinate.
+        Emit(At(100, 2));
+        Assert.Equal(1, ledger.StoredCausalBases);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(99), At(100, 2)));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(At(101), At(100, 2)));
+        // An independent incoming edge defeats the affine proof. Preserve
+        // both branches via the general representation instead.
+        var independent = new PortableRuntimeEventId(new(session, 1), 1);
+        var independent2 = new PortableRuntimeEventId(new(session, 2), 1);
+        Emit(independent);
+        Emit(independent2, independent, At(length - 1));
+        Assert.Equal(1, ledger.StoredCausalAffineRuns);
+        Assert.Equal(2, ledger.StoredCausalBases);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(length - 1), independent2));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(At(100, 2), independent2));
+        Assert.Equal(length + 3, ledger.VerifiedCausalCount);
+    }
+
     [Fact]
     public void LiveCausalImplicitLocalAdvancesPreserveOldCrossContextKnowledge()
     {
