@@ -173,6 +173,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     internal int VerifiedCausalCount => _causal?.Count ?? 0;
     internal int StoredCausalBases => _causal?.StoredBases ?? 0;
     internal int StoredCausalAffineRuns => _causal?.StoredAffineRuns ?? 0;
+    internal (long Hits, long Misses) CausalCompletionCache =>
+        (_causal?.CompletionHits ?? 0, _causal?.CompletionMisses ?? 0);
     internal CausalRelation CompareCausal(PortableRuntimeEventId a, PortableRuntimeEventId b)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

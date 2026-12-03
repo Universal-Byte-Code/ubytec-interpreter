@@ -316,6 +316,38 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Equal(1, ledger.StoredCausalAffineRuns);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LiveCausalCompletionCacheIsExactAcrossFanoutEvictionAndHistoricalReads(bool verify)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 4096, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(verify ? PortableLiveCausalMode.Verify : PortableLiveCausalMode.Adaptive);
+        PortableRuntimeEventId At(ulong lane, ulong seq = 1) => new(new(session, lane), seq);
+        void Emit(PortableRuntimeEventId id, params PortableRuntimeEventId[] parents) =>
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0, parents));
+        Emit(At(1)); Emit(At(2)); Emit(At(1, 2), At(2));
+        // Sequence two cannot enter the fresh affine specialization.
+        for (ulong lane = 100; lane < 228; ++lane) Emit(At(lane), At(1, 2));
+        Assert.Equal(127L, ledger.CausalCompletionCache.Hits);
+        Assert.Equal(2L, ledger.CausalCompletionCache.Misses); // includes the initial cross-context join
+        // More distinct sources than cache slots. Each old completion
+        // must remain exact after eviction, including historical reads.
+        for (ulong lane = 100; lane < 228; ++lane)
+            Emit(At(lane, 2));
+        for (ulong lane = 100; lane < 228; ++lane)
+            Emit(At(lane + 1000), At(lane, 2));
+        Emit(At(1, 3), At(100, 2));
+        Emit(At(3000), At(1, 2));
+        Emit(At(3001), At(1, 3));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(2), At(3000)));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(At(100, 2), At(3000)));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(100, 2), At(3001)));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(At(227, 2), At(3001)));
+        Assert.True(ledger.CausalCompletionCache.Misses > 64);
+    }
+
     [Fact]
     public void LiveCausalImplicitLocalAdvancesPreserveOldCrossContextKnowledge()
     {

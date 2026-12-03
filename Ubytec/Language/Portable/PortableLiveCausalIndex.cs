@@ -92,6 +92,35 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     // shared through it; bounded eviction never invalidates existing plans.
     private readonly PortableCausalTopologyMemo? topologyMemo =
         mode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify ? new(64) : null;
+    // A materialized committed source is immutable. Reuse it across
+    // consumers without retaining a second event-indexed history. This
+    // direct-mapped cache has exact identity checks on every hit.
+    private const int CompletionCacheSlots = 64;
+    private readonly record struct Completion(PortableRuntimeEventId Id, Surface State);
+    private Completion[]? completions;
+    internal long CompletionHits { get; private set; }
+    internal long CompletionMisses { get; private set; }
+
+    private Surface CompleteCommitted(Row row)
+    {
+        if (row.Id.Context.Session != session || row.Id.Sequence == 0)
+            throw new InvalidDataException("Invalid causal completion identity.");
+        var cache = completions ??= new Completion[CompletionCacheSlots];
+        ulong hash = unchecked(row.Id.Context.Ordinal * 11400714819323198485UL ^
+            row.Id.Sequence * 14029467366897019727UL);
+        int slot = (int)((hash ^ (hash >> 32)) & (CompletionCacheSlots - 1));
+        ref var entry = ref cache[slot];
+        if (entry.Id == row.Id)
+        {
+            CompletionHits++;
+            return entry.State;
+        }
+        CompletionMisses++;
+        var result = row.Complete(topologyMemo);
+        entry = new(row.Id, result);
+        return result;
+    }
+
     private readonly bool useSurface = mode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify;
     private readonly bool useOracle = mode is PortableLiveCausalMode.Sparse or PortableLiveCausalMode.Verify;
     // The local coordinate is an affine function of the admitted local
@@ -251,7 +280,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         // its original complete prefix as a normal immutable base. Store
         // that transition even if there is no new external dependency.
         bool baseChanged = useSurface && local.Affine is not null;
-        Surface state = useSurface ? baseChanged ? local.Complete(topologyMemo) : local.State : default;
+        Surface state = useSurface ? baseChanged ? CompleteCommitted(local) : local.State : default;
         // The owner has admitted every immutable edge before Prepare.
         // Prefer a latest topological predecessor as a union seed: it
         // may already cover earlier edges. Commit order alone never
@@ -270,7 +299,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             latest is not null && latest.Id.Context != order.Id.Context &&
             state.Counter(latest.Id.Context.Ordinal) < latest.Id.Sequence)
         {
-            state = state.Join(Resolve(latest).Complete(topologyMemo), session, topologyMemo);
+            state = state.Join(CompleteCommitted(Resolve(latest)), session, topologyMemo);
             baseChanged = true;
         }
         // Adaptive does not even resolve an already-covered edge's row.
@@ -287,7 +316,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
                 if (useOracle) oracle = oracle!.Join(row.Oracle!);
                 if (merge)
                 {
-                    state = state.Join(row.Complete(topologyMemo), session, topologyMemo);
+                    state = state.Join(CompleteCommitted(row), session, topologyMemo);
                     baseChanged = true;
                 }
             }

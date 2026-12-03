@@ -47,6 +47,11 @@ public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper o
                     // Preserve the full graph, including redundant edges.
                     for (int k = 1; k < slots; ++k) Add((slot + k) % slots);
                 }
+                if (pattern == "fanout")
+                {
+                    if (slot == 0) Add(slots - 1);
+                    else Add(0);
+                }
                 if (pattern == "fan")
                 {
                     if (slot == 0) for (int i = 1; i < slots; ++i) Add(i);
@@ -106,6 +111,7 @@ public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper o
     [InlineData("periodic")]
     [InlineData("interleaved")]
     [InlineData("redundant")]
+    [InlineData("fanout")]
     public void LiveLedgerTopology(string pattern)
     {
         bool extended = Environment.GetEnvironmentVariable("UBYTEC_EXEC_PROFILE") == "1";
@@ -160,7 +166,12 @@ public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper o
         long queryBytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
         Assert.Equal(graph.Answers, actual);
         if (sample >= 0)
+        {
             output.WriteLine(FormattableString.Invariant(
                 $"live_topology,{pattern},{slots},{mode},{sample},{graph.Rows.Length},{publishNs:F0},{publishBytes},{actual.Length},{queryNs:F0},{queryBytes}"));
+            var cache = ledger.CausalCompletionCache;
+            output.WriteLine(FormattableString.Invariant(
+                $"live_completion,{pattern},{slots},{mode},{sample},{cache.Hits},{cache.Misses}"));
+        }
     }
 }
