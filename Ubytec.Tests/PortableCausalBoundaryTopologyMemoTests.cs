@@ -404,4 +404,64 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Equal(7UL, wide.Counter([7, 9], ulong.MaxValue));
         Assert.Equal(0UL, wide.Counter([7, 9], ulong.MaxValue - 1));
     }
+
+    [Fact]
+    public void DagInternsAffineCompositionsAndRetainsUnchangedSubtrees()
+    {
+        var memo = new PortableCausalTopologyMemo(4096);
+        Row[] rows = [new(0, 100, 4), new(1, 100, 3), new(12, 112, 4), new(13, 112, 3),
+            new(2, 98, 6), new(3, 99, 8), new(14, 110, 6), new(15, 111, 8)];
+        int[] map = new int[8];
+        var first = memo.CompileDagMeet(rows, 4, map, 2);
+        var shifted = rows.Select(r => new Row(1000 + 7 * r.First, 1000 + 7 * r.Last, 7 * r.Step)).ToArray();
+        var second = memo.CompileDagMeet(shifted, 4, map, 2);
+        Assert.Same(first.LeftRoot, second.LeftRoot);
+        Assert.Same(first.RightRoot, second.RightRoot);
+        Assert.Equal(second.VisitedNodes, second.ReusedNodes);
+        shifted[0] = shifted[0] with { Last = shifted[0].Last + 28 };
+        var third = memo.CompileDagMeet(shifted, 4, map, 2);
+        Assert.NotSame(second.LeftRoot, third.LeftRoot);
+        Assert.Same(second.LeftRoot!.Right.Node, third.LeftRoot!.Right.Node);
+        Assert.Same(second.RightRoot, third.RightRoot);
+        ulong[] values = [5, 11, 19, 23, 7, 9, 13, 17], bound = new ulong[8];
+        PortableCausalTopologyMemo.BindCanonicalValues(values, map, bound);
+        var oracle = memo.Compile(shifted, out var p, out _).CompileMeet(4, out _);
+        for (ulong d = 900; d < 1900; ++d)
+            Assert.Equal(oracle.CounterGeneric(p, values, d), third.Counter(bound, d));
+    }
+
+    [Fact]
+    public void DagMatchesGenericWithEvictionSingletonsAndExtremeCoordinates()
+    {
+        var memo = new PortableCausalTopologyMemo(1);
+        var rng = new Random(71078);
+        foreach (int count in new[] { 0, 1, 17, 64, 65, 129 })
+        {
+            var rows = new Row[count];
+            var values = new ulong[count];
+            for (int i = 0; i < count; ++i)
+            {
+                ulong first = (ulong)rng.Next(100), step = (ulong)rng.Next(1, 200);
+                rows[i] = new(first, first + step * (ulong)rng.Next(0, 30), step);
+                values[i] = i % 9 == 0 ? ulong.MaxValue : (ulong)rng.Next(1000);
+            }
+            int[] map = new int[count];
+            ulong[] bound = new ulong[count];
+            var reference = memo.Compile(rows, out var p, out _);
+            foreach (int split in new[] { 0, count / 3, count })
+            {
+                var oracle = reference.CompileMeet(split, out _);
+                var dag = memo.CompileDagMeet(rows, split, map, 4);
+                PortableCausalTopologyMemo.BindCanonicalValues(values, map, bound);
+                for (ulong d = 0; d < 6000; d += 13)
+                    Assert.Equal(oracle.CounterGeneric(p, values, d), dag.Counter(bound, d));
+            }
+        }
+        int[] wideMap = new int[4];
+        var wide = memo.CompileDagMeet([new(0, ulong.MaxValue, 1), new(ulong.MaxValue, ulong.MaxValue, 0),
+            new(0, 0, 0), new(ulong.MaxValue, ulong.MaxValue, 0)], 2, wideMap, 1);
+        Assert.Equal(7UL, wide.Counter([7, 9, 7, 7], 0));
+        Assert.Equal(7UL, wide.Counter([7, 9, 7, 7], ulong.MaxValue));
+        Assert.Equal(0UL, wide.Counter([7, 9, 7, 7], ulong.MaxValue - 1));
+    }
 }

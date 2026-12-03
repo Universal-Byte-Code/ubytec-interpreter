@@ -816,16 +816,16 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 expected[index] = Math.Min(left, right);
             }
         }
-        var times = new double[3, samples];
-        var allocations = new long[3, samples];
-        var hits = new int[3, samples];
+        var times = new double[4, samples];
+        var allocations = new long[4, samples];
+        var hits = new int[4, samples];
         var observed = new ulong[dimensions.Length];
         var map = new int[rows];
         var bound = new ulong[rows];
         for (int sample = 0; sample < samples; ++sample)
-            for (int offset = 0; offset < 3; ++offset)
+            for (int offset = 0; offset < 4; ++offset)
             {
-                int mode = (sample + offset) % 3, found = 0;
+                int mode = (sample + offset) % 4, found = 0;
                 var memo = new PortableCausalTopologyMemo();
                 long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
                 for (int j = 0; j < instances; ++j)
@@ -837,6 +837,14 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                         var meet = plan.PrepareMeet(split).Generic;
                         for (int k = 0; k < probes; ++k)
                             observed[j * probes + k] = meet.CounterIndexed(p, counters[j], dimensions[j * probes + k]);
+                    }
+                    else if (mode == 3)
+                    {
+                        var dag = memo.CompileDagMeet(inputs[j], split, map, fragmentSize);
+                        found += dag.ReusedNodes;
+                        PortableCausalTopologyMemo.BindCanonicalValues(counters[j], map, bound);
+                        for (int k = 0; k < probes; ++k)
+                            observed[j * probes + k] = dag.Counter(bound, dimensions[j * probes + k]);
                     }
                     else
                     {
@@ -852,8 +860,8 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 hits[mode, sample] = found;
                 Assert.Equal(expected, observed);
             }
-        string[] names = ["whole", "fragments", "fragments_uncached"];
-        for (int mode = 0; mode < 3; ++mode)
+        string[] names = ["whole", "fragments", "fragments_uncached", "dag"];
+        for (int mode = 0; mode < 4; ++mode)
         {
             int m = mode;
             double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);

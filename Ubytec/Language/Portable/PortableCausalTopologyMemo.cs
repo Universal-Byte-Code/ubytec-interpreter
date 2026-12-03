@@ -411,6 +411,7 @@ internal sealed class PortableCausalTopologyMemo
     }
 
     private readonly Plan?[] slots;
+    private DagNode?[]? dagSlots;
     internal PortableCausalTopologyMemo(int capacity = 256)
     {
         if (capacity <= 0 || (capacity & (capacity - 1)) != 0)
@@ -586,6 +587,143 @@ internal sealed class PortableCausalTopologyMemo
             offset += length;
         }
         return new FragmentedMeet(fragments, split, leftCount, input.Length, hits);
+    }
+
+
+    // Geometry-only nodes; edges hold affine coordinates relative to parent.
+    internal sealed class DagNode
+    {
+        internal readonly record struct Edge(DagNode Node, Placement Placement);
+        internal Plan? Leaf { get; }
+        internal Edge Left { get; }
+        internal Edge Right { get; }
+        internal int Count { get; }
+        internal ulong Extent { get; }
+        internal ulong Hash { get; }
+
+        internal DagNode(Plan? leaf, Edge left, Edge right, ulong extent, ulong hash)
+        {
+            Leaf = leaf; Left = left; Right = right;
+            Count = leaf is not null ? leaf.Count : checked(left.Node.Count + right.Node.Count);
+            Extent = extent; Hash = hash;
+        }
+
+        internal ulong Counter(Placement placement, ReadOnlySpan<ulong> values, ulong dimension, ulong limit)
+        {
+            if (limit == 0 || !placement.TryNormalize(dimension, out ulong coordinate) || coordinate > Extent)
+                return 0;
+            if (Leaf is { } leaf)
+                return Math.Min(limit, leaf.Counter(new Placement(0, 1), values, coordinate));
+            int split = Left.Node.Count;
+            ulong left = Left.Node.Counter(Left.Placement, values[..split], coordinate, limit);
+            if (left == limit) return left;
+            return Math.Max(left, Right.Node.Counter(Right.Placement, values[split..], coordinate, limit));
+        }
+    }
+
+    private readonly record struct DagBinding(DagNode Node, Placement Placement, ulong Maximum);
+
+    internal sealed class DagMeet
+    {
+        internal DagNode? LeftRoot { get; }
+        internal DagNode? RightRoot { get; }
+        private readonly Placement leftPlacement, rightPlacement;
+        private readonly int split, count;
+        internal int ReusedNodes { get; }
+        internal int VisitedNodes { get; }
+
+        internal DagMeet(DagNode? left, Placement lp, DagNode? right, Placement rp,
+            int split, int count, int hits, int visited)
+        {
+            LeftRoot = left; RightRoot = right;
+            leftPlacement = lp; rightPlacement = rp;
+            this.split = split; this.count = count;
+            ReusedNodes = hits; VisitedNodes = visited;
+        }
+
+        internal ulong Counter(ReadOnlySpan<ulong> values, ulong dimension)
+        {
+            if (values.Length != count) throw new ArgumentException("Counter slots do not match topology.");
+            if (LeftRoot is not { } left || RightRoot is not { } right) return 0;
+            ulong limit = left.Counter(leftPlacement, values[..split], dimension, ulong.MaxValue);
+            return right.Counter(rightPlacement, values[split..], dimension, limit);
+        }
+    }
+
+    // Hash-consing: identity of interned children is a sufficient equality
+    // check. Eviction can reduce hits, but cannot change a live node.
+    private DagNode InternDag(Plan? leaf, DagNode.Edge left, DagNode.Edge right,
+        ulong extent, ulong hash, bool useCache, ref int hits, ref int visited)
+    {
+        ++visited;
+        if (!useCache) return new DagNode(leaf, left, right, extent, hash);
+        var directory = System.Threading.Volatile.Read(ref dagSlots);
+        if (directory is null)
+        {
+            var created = new DagNode?[slots.Length];
+            directory = System.Threading.Interlocked.CompareExchange(ref dagSlots, created, null) ?? created;
+        }
+        ulong mixed = unchecked((hash ^ (hash >> 32)) * 0x9E3779B97F4A7C15UL);
+        int index = (int)((mixed ^ (mixed >> 32)) & (ulong)(directory.Length - 1));
+        var existing = System.Threading.Volatile.Read(ref directory[index]);
+        if (existing is not null && existing.Hash == hash && existing.Extent == extent &&
+            ReferenceEquals(existing.Leaf, leaf) && existing.Left == left && existing.Right == right)
+        {
+            ++hits;
+            return existing;
+        }
+        var node = new DagNode(leaf, left, right, extent, hash);
+        System.Threading.Volatile.Write(ref directory[index], node);
+        return node;
+    }
+
+    private DagBinding BuildDag(ReadOnlySpan<Row> input, Span<int> map, int offset,
+        int fragmentSize, bool useCache, ref int hits, ref int visited)
+    {
+        if (input.Length <= fragmentSize)
+        {
+            var plan = CompileCanonical(input, input.Length, map, out var placement, out _, useCache);
+            ulong max = 0;
+            foreach (var row in input) max = Math.Max(max, row.Last);
+            for (int i = 0; i < map.Length; ++i) map[i] += offset;
+            ulong extent = (max - placement.Anchor) / placement.Scale;
+            var node = InternDag(plan, default, default, extent, Mix(plan.Hash, 0x4C454146UL),
+                useCache, ref hits, ref visited);
+            return new(node, placement, max);
+        }
+
+        int middle = input.Length / 2;
+        var left = BuildDag(input[..middle], map[..middle], offset, fragmentSize, useCache, ref hits, ref visited);
+        var right = BuildDag(input[middle..], map[middle..], offset + middle, fragmentSize, useCache, ref hits, ref visited);
+        ulong anchor = Math.Min(left.Placement.Anchor, right.Placement.Anchor);
+        ulong maximum = Math.Max(left.Maximum, right.Maximum);
+        ulong scale = Gcd(left.Node.Extent == 0 ? 0 : left.Placement.Scale,
+            right.Node.Extent == 0 ? 0 : right.Placement.Scale);
+        scale = Gcd(scale, Math.Max(left.Placement.Anchor, right.Placement.Anchor) - anchor);
+        if (scale == 0) scale = 1;
+        var le = new DagNode.Edge(left.Node, new Placement((left.Placement.Anchor - anchor) / scale,
+            left.Node.Extent == 0 ? 1 : left.Placement.Scale / scale));
+        var re = new DagNode.Edge(right.Node, new Placement((right.Placement.Anchor - anchor) / scale,
+            right.Node.Extent == 0 ? 1 : right.Placement.Scale / scale));
+        ulong hash = Mix(Mix(Mix(Mix(Mix(Mix(0x444147UL, le.Node.Hash), le.Placement.Anchor),
+            le.Placement.Scale), re.Node.Hash), re.Placement.Anchor), re.Placement.Scale);
+        var nodeParent = InternDag(null, le, re, (maximum - anchor) / scale, hash, useCache, ref hits, ref visited);
+        return new(nodeParent, new Placement(anchor, scale), maximum);
+    }
+
+    internal DagMeet CompileDagMeet(ReadOnlySpan<Row> input, int split,
+        Span<int> canonicalToInput, int fragmentSize = 8, bool useCache = true)
+    {
+        if ((uint)split > (uint)input.Length) throw new ArgumentOutOfRangeException(nameof(split));
+        if (canonicalToInput.Length != input.Length) throw new ArgumentException("Permutation slots do not match topology.");
+        if (fragmentSize < 1 || fragmentSize > 64) throw new ArgumentOutOfRangeException(nameof(fragmentSize));
+        int hits = 0, visited = 0;
+        DagBinding? left = split == 0 ? null : BuildDag(input[..split], canonicalToInput[..split], 0,
+            fragmentSize, useCache, ref hits, ref visited);
+        DagBinding? right = split == input.Length ? null : BuildDag(input[split..], canonicalToInput[split..], split,
+            fragmentSize, useCache, ref hits, ref visited);
+        return new DagMeet(left?.Node, left?.Placement ?? new Placement(0, 1),
+            right?.Node, right?.Placement ?? new Placement(0, 1), split, input.Length, hits, visited);
     }
 
     private Plan Lookup(ReadOnlySpan<Row> scratch, ulong hash, out bool hit, bool useCache)
