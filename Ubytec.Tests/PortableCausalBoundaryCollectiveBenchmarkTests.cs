@@ -353,4 +353,91 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 $"hierarchy-query,pattern={pattern},branches={branches},blocks={state.SealedBlocks},mode={(mode == 0 ? "packed_leaf" : mode == 1 ? "affine_hull" : mode == 2 ? "residue64" : "envelope_only")},probes={probes},samples={samples},ns={ns:F1},alloc={bytes}"));
         }
     }
+
+    [Theory]
+    [InlineData(256, "dyadic")]
+    [InlineData(1024, "dyadic")]
+    [InlineData(1024, "aliased")]
+    [InlineData(1024, "coprime")]
+    [InlineData(1024, "affine257")]
+    public void AlgebraicBulkOrderingTradeoff(int branches, string pattern)
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
+        var session = Guid.NewGuid();
+        var rng = new Random(71067);
+        var parts = Enumerable.Range(0, branches).Select(i =>
+        {
+            ulong stride = pattern == "coprime" ? (ulong)(2 * branches + 1 + 2 * i)
+                : (ulong)branches * (pattern == "affine257" ? 257UL : 64UL);
+            ulong residue = pattern == "aliased" ? (ulong)i * 64
+                : pattern == "affine257" ? (ulong)i * 257 : (ulong)i;
+            return Part(session, stride, residue, 256, (ulong)(i + 1));
+        }).ToArray();
+        // Shuffle deterministically so the baseline does not accidentally
+        // benefit from a favorable producer order.
+        for (int i = parts.Length - 1; i > 0; --i)
+        {
+            int j = rng.Next(i + 1);
+            (parts[i], parts[j]) = (parts[j], parts[i]);
+        }
+
+        PortableHierarchicalCausalBoundary Build(int mode)
+        {
+            if (mode == 1) return PortableHierarchicalCausalBoundary.BuildResidueOrdered(session, parts);
+            var state = PortableHierarchicalCausalBoundary.Empty(session);
+            IEnumerable<PortableSymbolicCausalBoundary> input = mode == 2
+                ? parts.OrderBy(p => p.Stride).ThenBy(p => p.Residue) : parts;
+            foreach (var part in input) state = state.Join(part);
+            return state;
+        }
+
+        const int probes = 8192, samples = 7, modes = 3;
+        var dimensions = Enumerable.Range(0, probes).Select(i =>
+        {
+            var part = parts[rng.Next(branches)];
+            ulong d = (ulong)rng.Next(256) * part.Stride + part.Residue;
+            return (i & 1) == 0 ? d : d + 1;
+        }).ToArray();
+        var expected = new ulong[probes];
+        for (int i = 0; i < probes; ++i)
+            foreach (var part in parts)
+                expected[i] = Math.Max(expected[i], part.Counter(dimensions[i]));
+        var warm = Enumerable.Range(0, modes).Select(Build).ToArray();
+        foreach (var state in warm)
+            for (int i = 0; i < probes; ++i)
+                Assert.Equal(expected[i], state.Counter(dimensions[i]));
+
+        var buildMs = new double[modes, samples];
+        var buildBytes = new long[modes, samples];
+        var queryNs = new double[modes, samples];
+        var queryBytes = new long[modes, samples];
+        var observed = new ulong[probes];
+        for (int i = 0; i < samples; ++i)
+            for (int offset = 0; offset < modes; ++offset)
+            {
+                int mode = (i + offset) % modes;
+                long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                var state = Build(mode);
+                buildMs[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                buildBytes[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
+
+                before = GC.GetAllocatedBytesForCurrentThread();
+                start = Stopwatch.GetTimestamp();
+                for (int j = 0; j < probes; ++j) observed[j] = state.Counter(dimensions[j]);
+                queryNs[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / probes;
+                queryBytes[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.Equal(expected, observed);
+            }
+        string[] names = ["insertion", "low_bits", "stride_residue"];
+        for (int mode = 0; mode < modes; ++mode)
+        {
+            int m = mode;
+            double ms = Enumerable.Range(0, samples).Select(i => buildMs[m, i]).Order().ElementAt(3);
+            long bytes = Enumerable.Range(0, samples).Select(i => buildBytes[m, i]).Order().ElementAt(3);
+            double ns = Enumerable.Range(0, samples).Select(i => queryNs[m, i]).Order().ElementAt(3);
+            long alloc = Enumerable.Range(0, samples).Select(i => queryBytes[m, i]).Order().ElementAt(3);
+            output.WriteLine(FormattableString.Invariant(
+                $"algebraic-order,pattern={pattern},branches={branches},mode={names[mode]},blocks={warm[mode].SealedBlocks},build_ms={ms:F3},build_alloc={bytes},query_ns={ns:F1},query_alloc={alloc},samples={samples}"));
+        }
+    }
 }

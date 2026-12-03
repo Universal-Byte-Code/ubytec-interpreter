@@ -135,9 +135,9 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
                     PortableCompositeCausalBoundary.PackedCounter(rows, i, known));
 
         var highA = PortableSymbolicCausalBoundary.Create(session, 2, 0,
-            [new(((UInt128)1 << 63) - 5, (UInt128)1 << 63, 7)]);
+            [new(((UInt128)1 << 63) - 32, (UInt128)1 << 63, 7)]);
         var highB = PortableSymbolicCausalBoundary.Create(session, 2, 1,
-            [new(((UInt128)1 << 63) - 5, (UInt128)1 << 63, 9)]);
+            [new(((UInt128)1 << 63) - 32, (UInt128)1 << 63, 9)]);
         var high = new PortableCompositeCausalBoundary(highA)
             .TryJoin(new PortableCompositeCausalBoundary(highB))!.Value;
         var highRows = high.TryPackRuns();
@@ -145,5 +145,29 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
         for (ulong i = 0; i < 16; ++i)
             Assert.Equal(high.Counter(ulong.MaxValue - i),
                 PortableCompositeCausalBoundary.PackedCounter(highRows!, ulong.MaxValue - i, 0));
+    }
+
+    [Fact]
+    public void ResidueOrderedBulkBuildAgreesWithArbitraryInsertionOrder()
+    {
+        var session = Guid.NewGuid();
+        var rng = new Random(71066);
+        var parts = Enumerable.Range(0, 128).Select(i =>
+        {
+            ulong stride = (ulong)rng.Next(32, 256);
+            return Part(session, stride, (ulong)rng.Next((int)stride),
+                (UInt128)rng.Next(1, 50), (ulong)(i + 1));
+        }).ToArray();
+        var expected = PortableCausalBoundary.Empty(session);
+        foreach (var part in parts) expected = expected.Join(part.ToRadix());
+        var ordered = PortableHierarchicalCausalBoundary.BuildResidueOrdered(session, parts);
+        var reversed = PortableHierarchicalCausalBoundary.BuildResidueOrdered(session, parts.Reverse());
+        Assert.Equal(CausalRelation.Equal, expected.Compare(ordered.ToRadix()));
+        Assert.Equal(CausalRelation.Equal, expected.Compare(reversed.ToRadix()));
+        for (ulong i = 0; i < 8192; i += 13)
+            Assert.Equal(expected.Counter(i), ordered.Counter(i));
+        Assert.Throws<InvalidOperationException>(() =>
+            PortableHierarchicalCausalBoundary.BuildResidueOrdered(session,
+                parts.Append(Part(Guid.NewGuid(), 2, 1, 20, 1))));
     }
 }

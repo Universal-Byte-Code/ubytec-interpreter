@@ -78,6 +78,30 @@ internal sealed class PortableHierarchicalCausalBoundary
     internal static PortableHierarchicalCausalBoundary Empty(Guid session) =>
         new(PortableCausalBoundary.Empty(session), PortableCompositeCausalBoundary.Empty(session), null, 0);
 
+
+    // Experimental bulk construction. Ordering is permitted because pointwise
+    // maximum is associative, commutative and idempotent. Low bits are the
+    // most significant sorting keys: nearby leaves share dyadic congruences.
+    // The sort does not change identities, counters or session boundaries.
+    internal static PortableHierarchicalCausalBoundary BuildResidueOrdered(
+        Guid session, IEnumerable<PortableSymbolicCausalBoundary> parts)
+    {
+        var state = Empty(session);
+        foreach (var part in parts.OrderBy(p => ReverseBits(p.Residue)).ThenBy(p => p.Stride))
+            state = state.Join(part);
+        return state;
+    }
+
+    private static ulong ReverseBits(ulong x)
+    {
+        x = ((x & 0x5555555555555555UL) << 1) | ((x >> 1) & 0x5555555555555555UL);
+        x = ((x & 0x3333333333333333UL) << 2) | ((x >> 2) & 0x3333333333333333UL);
+        x = ((x & 0x0F0F0F0F0F0F0F0FUL) << 4) | ((x >> 4) & 0x0F0F0F0F0F0F0F0FUL);
+        x = ((x & 0x00FF00FF00FF00FFUL) << 8) | ((x >> 8) & 0x00FF00FF00FF00FFUL);
+        x = ((x & 0x0000FFFF0000FFFFUL) << 16) | ((x >> 16) & 0x0000FFFF0000FFFFUL);
+        return (x << 32) | (x >> 32);
+    }
+
     internal ulong Counter(ulong dimension) => CounterCore(dimension, 3);
 
     internal ulong CounterWithAffineHullOnly(ulong dimension) => CounterCore(dimension, 2);
