@@ -132,7 +132,11 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
             int split = count / 2;
             var meet = plan.CompileMeet(split, out _);
             for (ulong d = 0; d < 4500; d += 11)
-                Assert.Equal(meet.CounterGeneric(placement, values, d), meet.Counter(placement, values, d));
+            {
+                ulong expected = meet.CounterGeneric(placement, values, d);
+                Assert.Equal(expected, meet.Counter(placement, values, d));
+                Assert.Equal(expected, meet.CounterIndexed(placement, values, d));
+            }
         }
         ulong a = ulong.MaxValue - 2, b = ulong.MaxValue - 4;
         var wide = memo.Compile([new(0, a, a), new(0, b, b), new(ulong.MaxValue, ulong.MaxValue, 0)],
@@ -184,5 +188,27 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
             Assert.Equal(generic.CounterGeneric(p, values, d), adaptive.Counter(p, values, d));
         });
         Assert.True(adaptive.IsSpecialized);
+    }
+
+    [Fact]
+    public void FactorizedMeetHandlesAllSplitBoundariesAndMaximumCounters()
+    {
+        var memo = new PortableCausalTopologyMemo();
+        foreach (int count in new[] { 0, 1, 63, 64, 65 })
+        {
+            var rows = Enumerable.Range(0, count).Select(i => new Row((ulong)i, (ulong)i + 128, 2)).ToArray();
+            var values = Enumerable.Range(0, count).Select(i => i % 3 == 0 ? ulong.MaxValue : (ulong)i).ToArray();
+            var plan = memo.Compile(rows, out var p, out _);
+            foreach (int split in new[] { 0, count / 2, count })
+            {
+                var meet = plan.CompileMeet(split, out _);
+                for (ulong d = 0; d < 256; ++d)
+                    Assert.Equal(meet.CounterGeneric(p, values, d), meet.CounterIndexed(p, values, d));
+            }
+        }
+        var separated = memo.Compile([new(0, 128, 2), new(1, 129, 2)], out var placement, out _);
+        var empty = separated.CompileMeet(1, out _);
+        Assert.Equal(0, empty.IntersectionCount);
+        Assert.Equal(0UL, empty.CounterIndexed(placement, [ulong.MaxValue, ulong.MaxValue], 128));
     }
 }

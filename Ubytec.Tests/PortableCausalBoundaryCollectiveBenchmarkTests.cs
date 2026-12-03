@@ -547,28 +547,29 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
         var dimensions = Enumerable.Range(0, probes).Select(i => (ulong)rng.Next(0, rows * 256)).ToArray();
         var expected = dimensions.Select(d => compiled.CounterGeneric(placement, values, d)).ToArray();
         var observed = new ulong[probes];
-        var times = new double[2, samples];
-        var allocations = new long[2, samples];
+        var times = new double[3, samples];
+        var allocations = new long[3, samples];
         for (int i = 0; i < samples; ++i)
-            for (int offset = 0; offset < 2; ++offset)
+            for (int offset = 0; offset < 3; ++offset)
             {
-                int mode = (i + offset) % 2;
+                int mode = (i + offset) % 3;
                 before = GC.GetAllocatedBytesForCurrentThread();
                 start = Stopwatch.GetTimestamp();
                 for (int j = 0; j < probes; ++j)
                     observed[j] = mode == 0 ? compiled.Counter(placement, values, dimensions[j])
+                        : mode == 1 ? compiled.CounterIndexed(placement, values, dimensions[j])
                         : compiled.CounterGeneric(placement, values, dimensions[j]);
                 times[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / probes;
                 allocations[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
                 Assert.Equal(expected, observed);
             }
-        for (int mode = 0; mode < 2; ++mode)
+        for (int mode = 0; mode < 3; ++mode)
         {
             int m = mode;
             double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
             long bytes = Enumerable.Range(0, samples).Select(i => allocations[m, i]).Order().ElementAt(3);
             output.WriteLine(FormattableString.Invariant(
-                $"topology-meet,pattern={pattern},rows={rows},pairs={compiled.IntersectionCount},mode={(mode == 0 ? "compiled" : "generic")},build_us={buildUs:F1},build_alloc={buildAlloc},query_ns={ns:F1},query_alloc={bytes},probes={probes},samples={samples}"));
+                $"topology-meet,pattern={pattern},rows={rows},pairs={compiled.IntersectionCount},mode={(mode == 0 ? "compiled" : mode == 1 ? "indexed" : "generic")},build_us={buildUs:F1},build_alloc={buildAlloc},query_ns={ns:F1},query_alloc={bytes},probes={probes},samples={samples}"));
         }
     }
 
@@ -598,7 +599,7 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
         var dimensions = Enumerable.Range(0, probes).Select(i => (ulong)rng.Next(0, rows * 256)).ToArray();
         var expected = dimensions.Select(d => oracle.CounterGeneric(placement, values, d)).ToArray();
         var observed = new ulong[probes];
-        const int samples = 7, modes = 3;
+        const int samples = 7, modes = 4;
         var times = new double[modes, samples];
         var allocations = new long[modes, samples];
         bool promoted = false;
@@ -612,13 +613,14 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 for (int j = 0; j < probes; ++j)
                     observed[j] = adaptive is not null ? adaptive.Counter(placement, values, dimensions[j])
                         : eager is not null ? eager.Counter(placement, values, dimensions[j])
-                        : oracle.CounterGeneric(placement, values, dimensions[j]);
+                        : mode == 2 ? oracle.CounterGeneric(placement, values, dimensions[j])
+                        : oracle.CounterIndexed(placement, values, dimensions[j]);
                 times[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / probes;
                 allocations[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
                 if (adaptive is not null) promoted = adaptive.IsSpecialized;
                 Assert.Equal(expected, observed);
             }
-        string[] names = ["adaptive", "eager", "generic"];
+        string[] names = ["adaptive", "eager", "generic", "indexed"];
         for (int mode = 0; mode < modes; ++mode)
         {
             int m = mode;

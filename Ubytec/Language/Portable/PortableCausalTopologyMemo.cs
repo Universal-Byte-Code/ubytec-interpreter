@@ -67,7 +67,7 @@ internal sealed class PortableCausalTopologyMemo
                 return existing;
             }
             hit = false;
-            var compiled = new MeetPlan(rows, split);
+            var compiled = new MeetPlan(rows, split, candidates: candidates);
             if (useCache && rows.Length <= 64)
                 System.Threading.Volatile.Write(ref meet, compiled);
             return compiled;
@@ -92,7 +92,7 @@ internal sealed class PortableCausalTopologyMemo
         {
             if ((uint)split > (uint)rows.Length) throw new ArgumentOutOfRangeException(nameof(split));
             if (promotionUses < 1) throw new ArgumentOutOfRangeException(nameof(promotionUses));
-            return new AdaptiveMeet(rows, split, promotionUses);
+            return new AdaptiveMeet(rows, split, promotionUses, candidates);
         }
 
         internal sealed class AdaptiveMeet
@@ -100,15 +100,16 @@ internal sealed class PortableCausalTopologyMemo
             private readonly Row[] source;
             private readonly MeetPlan generic;
             private readonly int threshold;
+            private readonly ulong[]? candidates;
             private int uses, attempted;
             private MeetPlan? specialized;
             internal bool IsSpecialized => System.Threading.Volatile.Read(ref specialized) is not null;
             internal bool PromotionAttempted => System.Threading.Volatile.Read(ref attempted) != 0;
 
-            internal AdaptiveMeet(Row[] source, int split, int threshold)
+            internal AdaptiveMeet(Row[] source, int split, int threshold, ulong[]? candidates)
             {
-                this.source = source; this.threshold = threshold;
-                generic = new MeetPlan(source, split, compile: false);
+                this.source = source; this.threshold = threshold; this.candidates = candidates;
+                generic = new MeetPlan(source, split, compile: false, candidates: candidates);
                 // No reason to promote an oversized cross product.
                 if ((long)split * (source.Length - split) > 1024) attempted = 1;
             }
@@ -126,14 +127,14 @@ internal sealed class PortableCausalTopologyMemo
                     // intersection rows as input rows. Dense cases stop
                     // compiling early rather than allocating a quadratic plan.
                     var candidate = new MeetPlan(source, generic.Split,
-                        maxIntersections: source.Length / 2);
+                        maxIntersections: source.Length / 2, candidates: candidates);
                     if (candidate.IntersectionCount >= 0)
                     {
                         System.Threading.Volatile.Write(ref specialized, candidate);
                         return candidate.Counter(placement, values, dimension);
                     }
                 }
-                return generic.CounterGeneric(placement, values, dimension);
+                return generic.CounterIndexed(placement, values, dimension);
             }
         }
 
@@ -142,15 +143,28 @@ internal sealed class PortableCausalTopologyMemo
             private readonly record struct Pair(Row Region, int Left, int Right);
             private readonly Row[] source;
             private readonly Pair[]? intersections;
+            private readonly ulong[]? candidates;
+            private readonly ulong leftMask;
             internal int Split { get; }
             internal int IntersectionCount => intersections?.Length ?? -1;
 
-            internal MeetPlan(Row[] source, int split, bool compile = true, int maxIntersections = 1024)
+            internal MeetPlan(Row[] source, int split, bool compile = true, int maxIntersections = 1024, ulong[]? candidates = null)
             {
-                this.source = source; Split = split;
+                this.source = source; Split = split; this.candidates = candidates;
+                leftMask = split >= 64 ? ulong.MaxValue : (1UL << split) - 1;
                 // Large or expensive plans use the exact generic path. This
                 // budget limits compilation work only, never logical history.
                 if (!compile || (long)split * (source.Length - split) > 1024) return;
+                // If no modular bucket can contain both operands, the
+                // exact meet is empty. No CRT product is required.
+                if (candidates is not null)
+                {
+                    bool possible = false;
+                    foreach (ulong mask in candidates)
+                        if ((mask & leftMask) != 0 && (mask & ~leftMask) != 0)
+                        { possible = true; break; }
+                    if (!possible) { intersections = []; return; }
+                }
                 var pairs = new List<Pair>();
                 for (int i = 0; i < split; ++i)
                     for (int j = split; j < source.Length; ++j)
@@ -166,12 +180,48 @@ internal sealed class PortableCausalTopologyMemo
             {
                 if (values.Length != source.Length) throw new ArgumentException("Counter slots do not match topology.");
                 if (!placement.TryNormalize(dimension, out ulong coordinate)) return 0;
-                if (intersections is null) return Generic(coordinate, values);
+                if (intersections is null) return CounterIndexed(placement, values, dimension);
                 ulong result = 0;
                 foreach (var pair in intersections)
                 {
                     ulong value = Math.Min(values[pair.Left], values[pair.Right]);
                     if (value > result && Contains(pair.Region, coordinate)) result = value;
+                }
+                return result;
+            }
+
+
+            // Factorized evaluation uses the already compiled modular
+            // candidate index, never a Cartesian product. Both masks
+            // are conservative; exact range and congruence checks follow.
+            internal ulong CounterIndexed(Placement placement, ReadOnlySpan<ulong> values, ulong dimension)
+            {
+                if (values.Length != source.Length) throw new ArgumentException("Counter slots do not match topology.");
+                if (!placement.TryNormalize(dimension, out ulong coordinate)) return 0;
+                if (candidates is null) return Generic(coordinate, values);
+                ulong bits = candidates[coordinate & 63];
+                ulong left = bits & leftMask, right = bits & ~leftMask;
+                if (left == 0 || right == 0) return 0;
+                // Evaluate the smaller candidate set first. Once the second
+                // reaches that maximum, its remaining rows cannot affect meet.
+                if (BitOperations.PopCount(left) > BitOperations.PopCount(right))
+                    (left, right) = (right, left);
+                ulong limit = Maximum(left, values, coordinate, ulong.MaxValue);
+                if (limit == 0) return 0;
+                return Maximum(right, values, coordinate, limit);
+            }
+
+            private ulong Maximum(ulong bits, ReadOnlySpan<ulong> values, ulong coordinate, ulong limit)
+            {
+                ulong result = 0;
+                while (bits != 0)
+                {
+                    int i = BitOperations.TrailingZeroCount(bits);
+                    bits &= bits - 1;
+                    ulong value = values[i];
+                    if (value <= result || !Contains(source[i], coordinate)) continue;
+                    if (value >= limit) return limit;
+                    result = value;
                 }
                 return result;
             }
