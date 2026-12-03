@@ -44,7 +44,7 @@ internal static partial class NativeStack
         private readonly ulong[] offsets;
         private bool disposed;
 
-        internal Resident(PortableX64Compilation compilation)
+        internal Resident(PortableX64Compilation compilation, bool minimalAssemblyOptimization = false)
         {
             ArgumentNullException.ThrowIfNull(compilation);
             if (RuntimeInformation.ProcessArchitecture != Architecture.X64 ||
@@ -105,7 +105,12 @@ internal static partial class NativeStack
                 {
                     RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true
                 };
+                // The very large self-hosted test image needs correctness,
+                // not size-minimal branch relaxation. Keep production and
+                // other resident fixtures on the normal NASM default.
+                if (minimalAssemblyOptimization) start.ArgumentList.Add("-O1");
                 foreach (string arg in new[] { "-f", "bin", "-o", binary, source }) start.ArgumentList.Add(arg);
+                Console.WriteLine($"resident-native-source: {new FileInfo(source).Length} bytes, NASM {(minimalAssemblyOptimization ? "-O1" : "default")}");
                 var timer = Stopwatch.StartNew();
                 RunAssembler(start);
                 code = File.ReadAllBytes(binary);

@@ -8,7 +8,9 @@ internal enum JournalStorageKind { Public = 1, Confidential = 2 }
 
 /// <summary>Trusted manifest reference. Digest and kind must be admitted by
 /// the caller, never inferred from untrusted file contents. No pointers.</summary>
-internal sealed class JournalStorageReference
+// Reference identity is the exact admitted (kind, extent, digest) tuple,
+// not the address of the managed wrapper. Reopening storage reconstructs it.
+internal sealed record JournalStorageReference
 {
     internal const int MaximumBytes = PortableConfidentialEnvelope.MaxPayloadBytes +
         PortableConfidentialEnvelope.HeaderBytes + 64;

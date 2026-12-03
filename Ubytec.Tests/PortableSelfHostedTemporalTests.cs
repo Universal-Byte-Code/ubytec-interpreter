@@ -298,6 +298,9 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("if !(0 == 1 && (1 / 0) == 1)\npush 42\nelse\npush 7\nend\nreturn", 42)]
     [InlineData("t_uint64 a 18446744073709551615\nif @a / 3 == 6148914691236517205 && (@a >>> 63) == 1\npush 42\nelse\npush 7\nend\nreturn", 42)]
     [InlineData("t_int64 i 0\nwhile @i + 1 < 4\nload i\ninc\nstore i\nend\nload i\nreturn", 3)]
+    [InlineData("t_uint64 stride 1028\nt_uint64 contexts 2\nif @stride > 0xFFFF_FFFF_FFFF_FFFFUL / 8 / @contexts\npush 7\nelse\npush 42\nend\nreturn", 42)]
+    [InlineData("t_uint64 stride 1152921504606846976\nt_uint64 contexts 2\nif @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts\npush 42\nelse\npush 7\nend\nreturn", 42)]
+    [InlineData("t_uint64 stride 1152921504606846975\nt_uint64 contexts 2\nif @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts\npush 7\nelse\npush 42\nend\nreturn", 42)]
     public void ScalarConditionsMatchNativeAndPortableLedger(string body, int expected) =>
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
 
@@ -314,6 +317,23 @@ public sealed class PortableSelfHostedTemporalTests
     [InlineData("t_int64 a 42\nt_int64 b 42\nreturn a != b", 1)]
     public void ScalarValueExpressionsMatchTemporalLedger(string body, int expected) =>
         TypedBlocksPreservePrefixAndMatchManagedLedger(body, expected);
+
+    [Fact]
+    public void JournalStorageReferenceUsesExactValueIdentityAfterReconstruction()
+    {
+        string digest = new('A', 64);
+        var original = new JournalStorageReference(JournalStorageKind.Confidential, 128, digest);
+        var reopened = new JournalStorageReference(JournalStorageKind.Confidential, 128, new string('A', 64));
+        Assert.NotSame(original, reopened);
+        Assert.Equal(original, reopened);
+        Assert.Equal(original.GetHashCode(), reopened.GetHashCode());
+        Assert.Equal(new JournalHeadCheckpoint(1, 2, original, digest),
+            new JournalHeadCheckpoint(1, 2, reopened, digest));
+        Assert.NotEqual(original, new JournalStorageReference(JournalStorageKind.Public, 128, digest));
+        Assert.NotEqual(original, new JournalStorageReference(JournalStorageKind.Confidential, 129, digest));
+        Assert.NotEqual(original, new JournalStorageReference(JournalStorageKind.Confidential, 128, new string('B', 64)));
+        Assert.Throws<InvalidDataException>(() => new JournalStorageReference(JournalStorageKind.Confidential, 128, new string('a', 64)));
+    }
 
     [Fact]
     public void ContractDescriptorSupportsMoreThanOneMachineWordOfTypes()
@@ -8974,7 +8994,7 @@ public sealed class PortableSelfHostedTemporalTests
         // retains the original caller-owned state and stack ABI. The OS retires the mapping
         // at test-host exit; no mutable session memory is stored in the image.
         var native = PortableX64Backend.Compile(runtime);
-        return new RuntimeCompilation(new NativeStack.Resident(native), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"), authorityEntries);
+        return new RuntimeCompilation(new NativeStack.Resident(native, minimalAssemblyOptimization: true), Entry("TemporalRun"), Entry("TemporalRunModule"), Entry("TemporalAdmit"), authorityEntries);
     });
 
     [Theory]

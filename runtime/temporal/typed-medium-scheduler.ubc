@@ -1083,7 +1083,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         while @k < 4
             t_uint64 storage = TemporalCellGet(@run, 3 + @k * 2)
             t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
-            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, @storage, @storageStride * @contexts)
+            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, @storage, @storageStride * @contexts)
                 return 0
             end
             ++k
@@ -1204,7 +1204,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         while @k < 4
             t_uint64 storage = TemporalCellGet(@run, 3 + @k * 2)
             t_uint64 stride = TemporalCellGet(@run, 4 + @k * 2)
-            if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, @storage, @stride * @contexts)
+            if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, @storage, @stride * @contexts)
                 return 0
             end
             ++k
@@ -1365,7 +1365,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         while @k < 4
             t_uint64 storage = TemporalCellGet(@run, 3 + @k * 2)
             t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
-            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, @storage, @storageStride * @contexts)
+            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, @storage, @storageStride * @contexts)
                 return 0
             end
             ++k
@@ -1512,7 +1512,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         t_uint64 k = 0
         while @k < 4
             t_uint64 stride = TemporalCellGet(@run, 4 + @k * 2)
-            if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, TemporalCellGet(@run, 3 + @k * 2), @stride * @contexts)
+            if @stride == 0 || @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, TemporalCellGet(@run, 3 + @k * 2), @stride * @contexts)
                 return 0
             end
             ++k
@@ -1641,7 +1641,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         t_uint64 k = 0
         while @k < 4
             t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
-            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, TemporalCellGet(@run, 3 + @k * 2), @storageStride * @contexts)
+            if @storageStride == 0 || @storageStride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, TemporalCellGet(@run, 3 + @k * 2), @storageStride * @contexts)
                 return 0
             end
             ++k
@@ -1798,7 +1798,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         t_uint64 k = 0
         while @k < 4
             t_uint64 stride = TemporalCellGet(@run, 4 + @k * 2)
-            if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, TemporalCellGet(@run, 3 + @k * 2), @stride * @contexts)
+            if @stride == 0 || @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@output, @outputExtent, TemporalCellGet(@run, 3 + @k * 2), @stride * @contexts)
                 return 0
             end
             ++k
@@ -2192,7 +2192,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         t_uint64 k = 0
         while @k < 4
             t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
-            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, TemporalCellGet(@run, 3 + @k * 2), @storageStride * @contexts)
+            if @storageStride == 0 || @storageStride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, TemporalCellGet(@run, 3 + @k * 2), @storageStride * @contexts)
                 return 0
             end
             ++k
@@ -2339,7 +2339,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         while @k < 4
             t_uint64 storage = TemporalCellGet(@run, 3 + @k * 2)
             t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
-            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, @storage, @storageStride * @contexts)
+            if @storageStride == 0 || @storageStride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, @storage, @storageStride * @contexts)
                 return 0
             end
             ++k
@@ -2526,7 +2526,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         while @k < 4
             t_uint64 base = TemporalCellGet(@run, 3 + @k * 2)
             t_uint64 stride = TemporalCellGet(@run, 4 + @k * 2)
-            if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@work, @workExtent, @base, @stride * @contexts) || !TemporalTypedJournalDisjoint(@scratchPool, @scratchExtent, @base, @stride * @contexts)
+            if @stride == 0 || @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@work, @workExtent, @base, @stride * @contexts) || !TemporalTypedJournalDisjoint(@scratchPool, @scratchExtent, @base, @stride * @contexts)
                 return 0
             end
             ++k
@@ -2730,7 +2730,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         while @k < 4
             t_uint64 storage = TemporalCellGet(@run, 3 + @k * 2)
             t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
-            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, @storage, @storageStride * @contexts) || !TemporalTypedJournalDisjoint(@work, @workExtent, @storage, @storageStride * @contexts)
+            if @storageStride == 0 || @storageStride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, @storage, @storageStride * @contexts) || !TemporalTypedJournalDisjoint(@work, @workExtent, @storage, @storageStride * @contexts)
                 return 0
             end
             ++k
@@ -3016,7 +3016,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         while @k < 4
             t_uint64 storage = TemporalCellGet(@run, 3 + @k * 2)
             t_uint64 storageStride = TemporalCellGet(@run, 4 + @k * 2)
-            if @storageStride == 0 || @storageStride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, @storage, @storageStride * @contexts) || !TemporalTypedJournalDisjoint(@work, @workExtent, @storage, @storageStride * @contexts)
+            if @storageStride == 0 || @storageStride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, @storage, @storageStride * @contexts) || !TemporalTypedJournalDisjoint(@work, @workExtent, @storage, @storageStride * @contexts)
                 return 0
             end
             ++k
@@ -3223,7 +3223,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             t_uint64 j 0
             while @j < 4
                 t_uint64 stride = TemporalCellGet(@run, 4 + @j * 2)
-                if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@address, @cells, TemporalCellGet(@run, 3 + @j * 2), @stride * @contexts)
+                if @stride == 0 || @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@address, @cells, TemporalCellGet(@run, 3 + @j * 2), @stride * @contexts)
                     return 0
                 end
                 ++j
@@ -3385,7 +3385,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         t_uint64 k 0
         while @k < 4
             t_uint64 stride = TemporalCellGet(@run, 4 + @k * 2)
-            if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, TemporalCellGet(@run, 3 + @k * 2), @stride * @contexts)
+            if @stride == 0 || @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@image, @cells, TemporalCellGet(@run, 3 + @k * 2), @stride * @contexts)
                 return 0
             end
             ++k
@@ -3529,7 +3529,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
             t_uint64 j 0
             while @j < 4
                 t_uint64 stride = TemporalCellGet(@run, 4 + @j * 2)
-                if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@address, @size, TemporalCellGet(@run, 3 + @j * 2), @stride * @contexts)
+                if @stride == 0 || @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@address, @size, TemporalCellGet(@run, 3 + @j * 2), @stride * @contexts)
                     return 0
                 end
                 ++j
@@ -3758,7 +3758,7 @@ module (name:"temporal_typed_medium_scheduler",version:"0.1",author:"Ubytec")
         t_uint64 k 0
         while @k < 4
             t_uint64 stride = TemporalCellGet(@run, 4 + @k * 2)
-            if @stride == 0 || @stride > 0xFFFF_FFFF_FFFF_FFFF / 8 / @contexts || !TemporalTypedJournalDisjoint(@buffer, @cells, TemporalCellGet(@run, 3 + @k * 2), @stride * @contexts)
+            if @stride == 0 || @stride > 0x1FFF_FFFF_FFFF_FFFFUL / @contexts || !TemporalTypedJournalDisjoint(@buffer, @cells, TemporalCellGet(@run, 3 + @k * 2), @stride * @contexts)
                 return 0
             end
             ++k
