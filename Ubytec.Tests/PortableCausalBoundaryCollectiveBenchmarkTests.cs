@@ -1045,4 +1045,67 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 $"bound-counter-update,rows={rows},fragment={fragmentSize},mode={(mode == 0 ? "persistent" : mode == 1 ? "external_rebind" : "mutable")},updates={updates},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
+
+    [Theory]
+    [InlineData(128, 16)]
+    [InlineData(1024, 16)]
+    [InlineData(1024, 128)]
+    [InlineData(1024, 4096)]
+    public void MutableCoordinateCacheTradeoff(int rows, int distinct)
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
+        const int updates = 512, probes = 8, samples = 7;
+        int split = rows / 2;
+        var rng = new Random(71085);
+        var input = Enumerable.Range(0, rows).Select(i =>
+            new PortableCausalTopologyMemo.Row((ulong)i * 3, (ulong)i * 3 + 256, 2)).ToArray();
+        var initial = Enumerable.Range(0, rows).Select(i => (ulong)rng.Next(1000)).ToArray();
+        var slots = Enumerable.Range(0, updates).Select(i => rng.Next(rows)).ToArray();
+        var replacements = slots.Select(i => (ulong)rng.Next(1000)).ToArray();
+        var domain = Enumerable.Range(0, distinct).Select(i => (ulong)rng.Next(rows * 3 + 256)).ToArray();
+        var dimensions = Enumerable.Range(0, updates * probes).Select(i => domain[i % distinct]).ToArray();
+        var expected = new ulong[dimensions.Length];
+        var values = (ulong[])initial.Clone();
+        var oracleMemo = new PortableCausalTopologyMemo();
+        var oracle = oracleMemo.Compile(input, out var p, out _).PrepareMeet(split).Generic;
+        for (int j = 0; j < updates; ++j)
+        {
+            values[slots[j]] = replacements[j];
+            for (int k = 0; k < probes; ++k)
+                expected[j * probes + k] = oracle.CounterGeneric(p, values, dimensions[j * probes + k]);
+        }
+        var times = new double[2, samples];
+        var alloc = new long[2, samples];
+        var hits = new long[2, samples];
+        var observed = new ulong[dimensions.Length];
+        for (int sample = 0; sample < samples; ++sample)
+            for (int offset = 0; offset < 2; ++offset)
+            {
+                int mode = (sample + offset) % 2;
+                var memo = new PortableCausalTopologyMemo();
+                var state = memo.CompileMutableDagMeet(input, split, initial);
+                long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                for (int j = 0; j < updates; ++j)
+                {
+                    state.SetCounter(slots[j], replacements[j]);
+                    for (int k = 0; k < probes; ++k)
+                    {
+                        int n = j * probes + k;
+                        observed[n] = mode == 0 ? state.CounterCached(dimensions[n]) : state.Counter(dimensions[n]);
+                    }
+                }
+                times[mode, sample] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / updates;
+                alloc[mode, sample] = GC.GetAllocatedBytesForCurrentThread() - before;
+                hits[mode, sample] = state.ProbeHits;
+                Assert.Equal(expected, observed);
+            }
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            int m = mode;
+            double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
+            long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
+            output.WriteLine(FormattableString.Invariant(
+                $"coordinate-cache,rows={rows},distinct={distinct},mode={(mode == 0 ? "cached" : "dag")},updates={updates},hits={hits[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+        }
+    }
 }

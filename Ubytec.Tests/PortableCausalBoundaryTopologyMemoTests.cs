@@ -682,4 +682,33 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.Equal(0UL, plan.Counter(p, values, 101, 5));
         Assert.Equal(ulong.MaxValue, plan.Counter(p, values, 0));
     }
+
+    [Fact]
+    public void CoordinateCachePreservesExactnessAcrossWritesGeometryChangesAndDenseFallback()
+    {
+        var memo = new PortableCausalTopologyMemo();
+        Row[] rows = Enumerable.Repeat(new Row(0, 100, 1), 128).ToArray();
+        ulong[] values = Enumerable.Range(1, 128).Select(i => (ulong)i).ToArray();
+        var state = memo.CompileMutableDagMeet(rows, 64, values);
+        Assert.Equal(64UL, state.CounterCached(50)); // exceeds sparse budget
+        Assert.Equal(64UL, state.CounterCached(50));
+        Assert.Equal(1L, state.ProbeHits);
+        state.SetCounter(0, ulong.MaxValue);
+        Assert.Equal(128UL, state.CounterCached(50));
+        Assert.Equal(2L, state.ProbeHits);
+        Assert.Equal(0UL, state.CounterCached(101));
+
+        var sparse = memo.CompileMutableDagMeet([new(0, 100, 4), new(1, 101, 4),
+            new(0, 100, 4), new(1, 101, 4)], 2, [5, 7, 9, 11], 2);
+        Assert.Equal(5UL, sparse.CounterCached(4));
+        sparse.SetCounter(0, 20);
+        Assert.Equal(9UL, sparse.CounterCached(4));
+        Assert.Equal(1L, sparse.ProbeHits);
+        sparse.ReplaceRow(2, new Row(2, 102, 4));
+        Assert.Equal(0UL, sparse.CounterCached(4));
+        Assert.Equal(2L, sparse.ProbeMisses);
+        for (ulong d = 0; d < 256; ++d)
+            Assert.Equal(sparse.Counter(d), sparse.CounterCached(d));
+        Assert.Equal(0UL, memo.CompileMutableDagMeet([], 0, []).CounterCached(ulong.MaxValue));
+    }
 }

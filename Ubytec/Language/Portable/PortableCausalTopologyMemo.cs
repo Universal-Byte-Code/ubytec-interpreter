@@ -617,6 +617,30 @@ internal sealed class PortableCausalTopologyMemo
             Extent = extent; Hash = hash;
         }
 
+
+        // Exact candidate slots for a single coordinate. A bounded scratch
+        // buffer limits cache admission, never evaluation or state size.
+        internal bool CollectSlots(Placement placement, ulong dimension, int offset,
+            Span<int> slots, ref int used)
+        {
+            if (!placement.TryNormalize(dimension, out ulong coordinate) || coordinate > Extent)
+                return true;
+            if (Leaf is { } leaf)
+            {
+                for (int i = 0; i < leaf.Count; ++i)
+                {
+                    Row row = leaf.GeometryAt(i);
+                    if (coordinate < row.First || coordinate > row.Last ||
+                        (row.Step > 1 && (coordinate - row.First) % row.Step != 0)) continue;
+                    if (used == slots.Length) return false;
+                    slots[used++] = offset + i;
+                }
+                return true;
+            }
+            return Left.Node.CollectSlots(Left.Placement, coordinate, offset, slots, ref used) &&
+                Right.Node.CollectSlots(Right.Placement, coordinate, offset + Left.Node.Count, slots, ref used);
+        }
+
         internal ulong Counter(Placement placement, ReadOnlySpan<ulong> values, ulong dimension, ulong limit)
         {
             if (limit == 0 || !placement.TryNormalize(dimension, out ulong coordinate) || coordinate > Extent)
@@ -1008,6 +1032,11 @@ internal sealed class PortableCausalTopologyMemo
         private DagMeet geometry;
         private readonly int[] canonicalToInput, inputToCanonical;
         private readonly ulong[] counters;
+        private sealed record Probe(ulong Epoch, ulong Dimension, int LeftCount, int[]? Slots);
+        private Probe?[]? probes;
+        private ulong epoch;
+        internal long ProbeHits { get; private set; }
+        internal long ProbeMisses { get; private set; }
         internal int Count => counters.Length;
         internal int LastGeometryNodes { get; private set; }
         internal int LastReboundSlots { get; private set; }
@@ -1025,6 +1054,50 @@ internal sealed class PortableCausalTopologyMemo
         }
 
         internal ulong Counter(ulong dimension) => geometry.Counter(counters, dimension);
+
+
+        // Optional execution-local inline cache for repeated coordinates.
+        // Entries describe only geometric membership; counter writes do
+        // not invalidate them. Dense probes retain an exact DAG fallback.
+        internal ulong CounterCached(ulong dimension)
+        {
+            var directory = probes ??= new Probe?[256];
+            ulong mixed = unchecked((dimension ^ (dimension >> 32)) * 0x9E3779B97F4A7C15UL);
+            int index = (int)((mixed ^ (mixed >> 32)) & 255UL);
+            var entry = directory[index];
+            if (entry is not null && entry.Epoch == epoch && entry.Dimension == dimension)
+                ++ProbeHits;
+            else
+            {
+                ++ProbeMisses;
+                Span<int> scratch = stackalloc int[64];
+                int used = 0, leftCount = 0;
+                int[]? selected = null;
+                if (geometry.LeftRoot is not { } left || geometry.RightRoot is not { } right)
+                    selected = [];
+                else if (left.CollectSlots(geometry.leftPlacement, dimension, 0, scratch, ref used))
+                {
+                    leftCount = used;
+                    if (leftCount == 0) selected = [];
+                    else if (right.CollectSlots(geometry.rightPlacement, dimension, geometry.split, scratch, ref used))
+                        selected = used == leftCount ? [] : scratch[..used].ToArray();
+                }
+                if (selected is { Length: 0 }) leftCount = 0;
+                entry = new Probe(epoch, dimension, leftCount, selected);
+                directory[index] = entry;
+            }
+            if (entry.Slots is not { } slots) return Counter(dimension);
+            if (slots.Length == 0) return 0;
+            ulong maximum = 0, other = 0;
+            for (int i = 0; i < entry.LeftCount; ++i) maximum = Math.Max(maximum, counters[slots[i]]);
+            if (maximum == 0) return 0;
+            for (int i = entry.LeftCount; i < slots.Length; ++i)
+            {
+                other = Math.Max(other, counters[slots[i]]);
+                if (other >= maximum) return maximum;
+            }
+            return other;
+        }
 
         internal ulong ValueAt(int slot) => counters[inputToCanonical[slot]];
 
@@ -1061,6 +1134,8 @@ internal sealed class PortableCausalTopologyMemo
                 counters[i] = original[source - offset];
             }
             geometry = next;
+            epoch = unchecked(epoch + 1);
+            if (epoch == 0 && probes is not null) Array.Clear(probes);
             LastGeometryNodes = next.VisitedNodes;
             LastReboundSlots = length;
         }
