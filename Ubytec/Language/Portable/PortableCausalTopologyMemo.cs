@@ -1284,8 +1284,10 @@ internal sealed class PortableCausalTopologyMemo
             internal readonly int[]? Slots = slots;
             internal readonly bool StableSlots = stableSlots;
         }
-        private readonly record struct GeometryEdit(Row Before, Row After);
+        private readonly record struct GeometryEdit(Row Before, Row After, ulong Residues);
         private GeometryEdit[]? edits;
+        private ulong[]? residueEpochs;
+        internal long ResidueCertifiedHits { get; private set; }
         internal long RetainedProbeHits { get; private set; }
         private Probe?[]? probes;
         private readonly record struct Observation(ulong Epoch, ulong Dimension, bool Valid);
@@ -1452,6 +1454,7 @@ internal sealed class PortableCausalTopologyMemo
         {
             if (!geometry.MayMeet(dimension)) return 0;
             edits ??= new GeometryEdit[32];
+            residueEpochs ??= new ulong[64];
             if (!dispatchAttempted)
             {
                 dispatch = ResidueDispatch.TryBuild(geometry);
@@ -1464,15 +1467,44 @@ internal sealed class PortableCausalTopologyMemo
             dimension >= row.First && dimension <= row.Last &&
             (row.Step == 0 || (dimension - row.First) % row.Step == 0);
 
+        private static ulong RowResidues(Row row)
+        {
+            int residue = (int)(row.First & 63UL), first = residue;
+            int step = (int)(row.Step & 63UL);
+            UInt128 length = row.Step == 0 ? 1 :
+                (UInt128)(row.Last - row.First) / row.Step + 1;
+            ulong mask = 0;
+            for (int i = 0; i < (int)UInt128.Min(length, 64); ++i)
+            {
+                mask |= 1UL << residue;
+                residue = (residue + step) & 63;
+                if (residue == first) break;
+            }
+            return mask;
+        }
+
         private bool RetainProbe(Probe entry)
         {
             if (entry.Epoch == epoch) return true;
-            if (!entry.StableSlots || edits is null || epoch < entry.Epoch ||
-                epoch - entry.Epoch > (ulong)edits.Length) return false;
+            if (!entry.StableSlots || edits is null || residueEpochs is null || epoch < entry.Epoch)
+                return false;
+            int residue = (int)(entry.Dimension & 63UL);
+            // No edit could have changed membership in this residue since
+            // compilation. This proof survives even beyond the history ring.
+            if (residueEpochs[residue] <= entry.Epoch)
+            {
+                entry.Epoch = epoch;
+                ++RetainedProbeHits;
+                ++ResidueCertifiedHits;
+                return true;
+            }
+            if (epoch - entry.Epoch > (ulong)edits.Length) return false;
+            ulong bit = 1UL << residue;
             for (ulong age = epoch - entry.Epoch; age != 0; --age)
             {
                 var edit = edits[(int)((epoch - age + 1) & 31UL)];
-                if (Includes(edit.Before, entry.Dimension) != Includes(edit.After, entry.Dimension))
+                if ((edit.Residues & bit) != 0 &&
+                    Includes(edit.Before, entry.Dimension) != Includes(edit.After, entry.Dimension))
                     return false;
             }
             entry.Epoch = epoch;
@@ -1620,12 +1652,23 @@ internal sealed class PortableCausalTopologyMemo
                 dispatchAttempted = false;
             }
             epoch = unchecked(epoch + 1);
-            if (edits is not null) edits[(int)(epoch & 31UL)] = new GeometryEdit(oldRow, replacement);
+            if (edits is not null && residueEpochs is not null)
+            {
+                ulong mask = oldRow == replacement ? 0 : RowResidues(oldRow) | RowResidues(replacement);
+                edits[(int)(epoch & 31UL)] = new GeometryEdit(oldRow, replacement, mask);
+                while (mask != 0)
+                {
+                    int bit = BitOperations.TrailingZeroCount(mask);
+                    mask &= mask - 1;
+                    residueEpochs[bit] = epoch;
+                }
+            }
             if (epoch == 0)
             {
                 if (probes is not null) Array.Clear(probes);
                 if (adaptiveProbes is not null) Array.Clear(adaptiveProbes);
                 if (observations is not null) Array.Clear(observations);
+                if (residueEpochs is not null) Array.Clear(residueEpochs);
             }
             LastGeometryNodes = next.VisitedNodes;
             LastReboundSlots = length;

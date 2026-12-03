@@ -1025,4 +1025,39 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         }
         Assert.True(wide.RetainedProbeHits > 0);
     }
+
+    [Fact]
+    public void ResidueCertificatesSurviveHistoryExpiryAndRejectRelevantEdits()
+    {
+        var memo = new PortableCausalTopologyMemo(32);
+        var state = memo.CompileMutableDagMeet([new(0, 256, 64), new(1, 1, 0),
+            new(0, 256, 64), new(1, 1, 0)], 2, [5, 100, 9, 100], 2);
+        Assert.Equal(5UL, state.CounterLocalHybrid(64));
+        Assert.Equal(5UL, state.CounterLocalHybrid(64));
+        long admissions = state.AdaptiveAdmissions;
+        for (int i = 0; i < 80; ++i)
+        {
+            ulong first = (ulong)i * 64 + 1;
+            state.ReplaceRow(1, new Row(first, first, 0));
+        }
+        Assert.Equal(5UL, state.CounterLocalHybrid(64));
+        Assert.Equal(admissions, state.AdaptiveAdmissions);
+        Assert.Equal(1L, state.ResidueCertifiedHits);
+        // Same residue, different coordinate: use the exact short history.
+        state.ReplaceRow(1, new Row(128, 128, 0));
+        Assert.Equal(5UL, state.CounterLocalHybrid(64));
+        Assert.Equal(admissions, state.AdaptiveAdmissions);
+        // A newly relevant slot must invalidate the old candidate set.
+        state.ReplaceRow(1, new Row(64, 64, 0));
+        Assert.Equal(9UL, state.CounterLocalHybrid(64));
+        Assert.True(state.AdaptiveAdmissions > admissions);
+        // Relevant history expires; a stale plan is never used.
+        for (int i = 0; i < 80; ++i)
+        {
+            ulong first = (ulong)(i + 2) * 64;
+            state.ReplaceRow(1, new Row(first, first, 0));
+        }
+        Assert.Equal(5UL, state.CounterLocalHybrid(64));
+        Assert.Equal(state.Counter(64), state.CounterLocalHybrid(64));
+    }
 }

@@ -1159,6 +1159,8 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
         }
         var times = new double[6, samples];
         var alloc = new long[6, samples];
+        var retained = new long[6, samples];
+        var certified = new long[6, samples];
         var observed = new ulong[dimensions.Length];
         for (int sample = 0; sample < samples; ++sample)
             for (int offset = 0; offset < 6; ++offset)
@@ -1179,6 +1181,8 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 }
                 times[mode, sample] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / updates;
                 alloc[mode, sample] = GC.GetAllocatedBytesForCurrentThread() - before;
+                retained[mode, sample] = state.RetainedProbeHits;
+                certified[mode, sample] = state.ResidueCertifiedHits;
                 Assert.Equal(expected, observed);
             }
         for (int mode = 0; mode < 6; ++mode)
@@ -1187,7 +1191,7 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
             double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
             long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
             output.WriteLine(FormattableString.Invariant(
-                $"dispatch-update,rows={rows},recurrent={recurrent},mode={(mode == 0 ? "dag" : mode == 1 ? "rebuild" : mode == 2 ? "repair" : mode == 3 ? "selected" : mode == 4 ? "hybrid" : "local_hybrid")},updates={updates},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+                $"dispatch-update,rows={rows},recurrent={recurrent},mode={(mode == 0 ? "dag" : mode == 1 ? "rebuild" : mode == 2 ? "repair" : mode == 3 ? "selected" : mode == 4 ? "hybrid" : "local_hybrid")},updates={updates},retained={retained[m,3]},certified={certified[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
 }
