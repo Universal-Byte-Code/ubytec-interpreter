@@ -130,4 +130,106 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 $"collective-join,mode={names[mode]},lanes={lanesPerBranch * 8},branches=8,samples={samples},ms={ms:F3},alloc={bytes}"));
         }
     }
+
+    // These cases deliberately do not share the regular eight-residue geometry.
+    // The hybrid path switches permanently to radix for this batch on a failed
+    // symbolic join; this measures the real cost of an unsuccessful attempt.
+    [Theory]
+    [InlineData("fragmented", 8)]
+    [InlineData("fragmented", 9)]
+    [InlineData("fragmented", 16)]
+    [InlineData("coprime", 8)]
+    [InlineData("coprime", 16)]
+    [InlineData("irregular", 16)]
+    public void AdversarialGeometryPareto(string pattern, int count)
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
+        var session = Guid.NewGuid();
+        ulong[] primes = [17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59, 61, 67, 71, 73, 79];
+        var random = new Random(0x554243);
+        var branches = new PortableSymbolicCausalBoundary[count];
+        for (int i = 0; i < count; ++i)
+        {
+            ulong stride = pattern == "coprime" ? primes[i] : 1;
+            ulong residue = pattern == "coprime" ? (ulong)i : 0;
+            var runs = new PortableCausalBoundary.UniformInterval[16];
+            ulong cursor = pattern == "fragmented" ? (ulong)i * 2048 : 0;
+            for (int j = 0; j < runs.Length; ++j)
+            {
+                ulong length = pattern == "irregular" ? (ulong)random.Next(1, 25) : 32;
+                cursor += pattern == "irregular" ? (ulong)random.Next(1, 65) : 32;
+                runs[j] = new(cursor, (UInt128)cursor + length, (ulong)(i + 1));
+                cursor += length;
+            }
+            branches[i] = PortableSymbolicCausalBoundary.Create(session, stride, residue, runs);
+        }
+
+        var radixBranches = branches.Select(x => x.ToRadix()).ToArray();
+        PortableCausalBoundary Radix()
+        {
+            var state = PortableCausalBoundary.Empty(session);
+            foreach (var branch in radixBranches) state = state.Join(branch);
+            return state;
+        }
+
+        (PortableCompositeCausalBoundary Symbolic, PortableCausalBoundary? Radix, int FallbackAt) Hybrid()
+        {
+            var symbolic = PortableCompositeCausalBoundary.Empty(session);
+            PortableCausalBoundary? radix = null;
+            int fallbackAt = 0;
+            for (int i = 0; i < branches.Length; ++i)
+            {
+                if (radix is not null) { radix = radix.Join(radixBranches[i]); continue; }
+                if (symbolic.TryJoin(new PortableCompositeCausalBoundary(branches[i])) is { } next)
+                    symbolic = next;
+                else
+                {
+                    fallbackAt = i + 1;
+                    radix = symbolic.ToRadix().Join(radixBranches[i]);
+                }
+            }
+            return (symbolic, radix, fallbackAt);
+        }
+
+        var oracle = Radix();
+        var warm = Hybrid();
+        Assert.Equal(CausalRelation.Equal, oracle.Compare(warm.Radix ?? warm.Symbolic.ToRadix()));
+        // Disjoint 16-run components cannot pairwise fuse within the
+        // run budget, nor can they collectively cover one another.
+        if (pattern == "fragmented")
+            Assert.Equal(count <= 8 ? 0 : 9, warm.FallbackAt);
+
+        const int samples = 7;
+        var times = new double[3, samples];
+        var allocations = new long[3, samples];
+        for (int i = 0; i < samples; ++i)
+            for (int offset = 0; offset < 3; ++offset)
+            {
+                int mode = (i + offset) % 3;
+                long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                PortableCausalBoundary? result = null;
+                var state = warm;
+                if (mode == 2) result = Radix();
+                else
+                {
+                    state = Hybrid();
+                    if (mode == 1) result = state.Radix ?? state.Symbolic.ToRadix();
+                }
+                times[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                allocations[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.Equal(CausalRelation.Equal,
+                    oracle.Compare(result ?? state.Radix ?? state.Symbolic.ToRadix()));
+                if (mode != 2) Assert.Equal(warm.FallbackAt, state.FallbackAt);
+            }
+
+        string[] names = ["hybrid", "hybrid_materialized", "radix_hot"];
+        for (int mode = 0; mode < names.Length; ++mode)
+        {
+            int m = mode;
+            double ms = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
+            long bytes = Enumerable.Range(0, samples).Select(i => allocations[m, i]).Order().ElementAt(3);
+            output.WriteLine(FormattableString.Invariant(
+                $"adversarial-join,pattern={pattern},branches={count},runs_per_branch=16,mode={names[mode]},fallback_at={warm.FallbackAt},samples={samples},ms={ms:F3},alloc={bytes}"));
+        }
+    }
 }
