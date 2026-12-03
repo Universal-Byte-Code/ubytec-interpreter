@@ -287,6 +287,48 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void BindingFreeTurnsPreserveTypedTraceWithInterleavedBindingWrites()
+    {
+        const string source = """
+            process A = Main
+            module (name:"binding-free-turns",version:"0.1",author:"Ubytec")
+            {
+                func Main() -> t_uint64
+                {
+                    t_uint64 i 0
+                    t_uint64 x 123
+                    while @i < 32UL
+                        x = (@x * 33UL + @i) & 1048575UL
+                        ++i
+                    end
+                    return @x
+                }
+            }
+            """;
+        var batch = Ubytec.Language.Portable.PortableTypedProcessSource.Compile(source);
+        var plan = Ubytec.Language.Portable.PortableTypedBinary.DecodeModule(batch.Image);
+        int entry = batch.Entries[0];
+        var serial = Ubytec.Language.Portable.PortableTypedTemporal.Run(plan.Functions,
+            [entry, entry], fuel: 2048);
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = Ubytec.Language.Portable.PortableTypedTemporal.Run(plan.Functions,
+            [entry, entry], fuel: 2048, parallel: true);
+        using var parallelSnapshot = parallel.Snapshot;
+        ulong expected = 123;
+        for (ulong i = 0; i < 32; ++i) expected = (expected * 33 + i) & 1048575;
+        foreach (var run in new[] { serial, parallel })
+            Assert.All(run.Results, result =>
+            {
+                Assert.Null(result.Fault);
+                Assert.Equal(expected, result.Value!.Value.UnsignedBits);
+            });
+        Assert.Equal(serial.Results.Select(r => r.RemainingFuel), parallel.Results.Select(r => r.RemainingFuel));
+        Assert.Equal(serial.Events.Count, parallel.Events.Count);
+        Assert.True(Ubytec.Language.Portable.PortableSnapshotTrace.ReplayEquals(
+            serialSnapshot.Trace, parallelSnapshot.Trace));
+    }
+
+    [Fact]
     public void EmptyBindingOverlayPreservesVersionAndSingleUseWithoutPublishing()
     {
         var bank = new RuntimeBindingBank<int, string, int>();

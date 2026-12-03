@@ -565,9 +565,22 @@ internal static class PortableTypedTemporal
                 var function = dispatch.Sites[frame.Plan].Function;
                 var workspace = frame.OpenWorkspace();
                 var stack = workspace.Stack;
-                var bindings = Storage.PrepareUpdate();
-                using var opcodeProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.OpcodeEvaluation);
                 var ins = function.Code[frame.Pc];
+                // Only an explicitly closed set of stack-local operations
+                // can omit the binding-version receipt. Unknown/new opcodes,
+                // authority checks, and all identity-bearing boundary turns
+                // retain the original validation path.
+                var bindings = ins.Operation switch
+                {
+                    PortableTypedOperation.Nop or PortableTypedOperation.Push or
+                    PortableTypedOperation.Stack or PortableTypedOperation.Scalar or
+                    PortableTypedOperation.Power or PortableTypedOperation.EnterBlock or
+                    PortableTypedOperation.Pack or PortableTypedOperation.Project or
+                    PortableTypedOperation.Select or PortableTypedOperation.BranchFalse or
+                    PortableTypedOperation.Jump => null,
+                    _ => Storage.PrepareUpdate()
+                };
+                using var opcodeProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.OpcodeEvaluation);
                 int next = frame.Pc + 1;
                 int allocation = 0;
                 Operand Pop() => CoreInstruction.Pop(stack);
@@ -821,7 +834,7 @@ internal static class PortableTypedTemporal
                                         0, 0, ins.Operation, Primitive: medium.Identity.Primitive));
                             if (target is Operand.ElementDesignation element)
                             {
-                                if (bindings.Read(element.Parent, _ => frame.Authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf))) is not Operand.AggregateValue parent ||
+                                if (bindings!.Read(element.Parent, _ => frame.Authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf))) is not Operand.AggregateValue parent ||
                                     parent.Content.Fingerprint != element.Contract.Fingerprint)
                                     throw new InvalidDataException("Element parent content mismatch.");
                                 stack.Add(new Operand.Value(parent.Content.Read(element.Leaf)));
@@ -831,16 +844,16 @@ internal static class PortableTypedTemporal
                                 int bytes = subtree.Selection.Contract!.ByteCount;
                                 if (bytes > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
                                     throw new InvalidDataException("Aggregate value lifetime allocation limit.");
-                                stack.Add(bindings.ReadSubtree(subtree, s => frame.Authority.Access(
+                                stack.Add(bindings!.ReadSubtree(subtree, s => frame.Authority.Access(
                                     RuntimeEntityAuthority.Target.ForSelection(s.Parent, s.Selection))));
                                 allocation = bytes;
                             }
-                            else stack.Add(bindings.Read(Target(target), frame.AccessBinding));
+                            else stack.Add(bindings!.Read(Target(target), frame.AccessBinding));
                             break;
                         }
                         case PortableTypedOperation.Initialize:
                             RequireLocalCapacity(1, 0);
-                            bindings.Initialize(frame.Owned[ins.Argument], RuntimeCellOperand.CanonicalizeTyped(Pop())); break;
+                            bindings!.Initialize(frame.Owned[ins.Argument], RuntimeCellOperand.CanonicalizeTyped(Pop())); break;
                         case PortableTypedOperation.Store:
                         case PortableTypedOperation.StoreResult:
                         {
@@ -877,7 +890,7 @@ internal static class PortableTypedTemporal
                                 allocation = element.Contract.ByteCount;
                                 if (allocation > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
                                     throw new InvalidDataException("Aggregate value lifetime allocation limit.");
-                                _ = bindings.Transform(element.Parent, old => old is Operand.AggregateValue parent && parent.Content.Fingerprint == element.Contract.Fingerprint
+                                _ = bindings!.Transform(element.Parent, old => old is Operand.AggregateValue parent && parent.Content.Fingerprint == element.Contract.Fingerprint
                                     ? new Operand.AggregateValue(parent.Content.Replace(element.Leaf, RuntimeCellOperand.Scalar(value)))
                                     : throw new InvalidDataException("Element parent content mismatch."), _ => frame.Authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf)));
                                 stored = value;
@@ -887,11 +900,11 @@ internal static class PortableTypedTemporal
                                 int bytes = subtree.Selection.ParentByteCount;
                                 if (bytes > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
                                     throw new InvalidDataException("Aggregate value lifetime allocation limit.");
-                                stored = bindings.WriteSubtree(subtree, value, s => frame.Authority.Access(
+                                stored = bindings!.WriteSubtree(subtree, value, s => frame.Authority.Access(
                                     RuntimeEntityAuthority.Target.ForSelection(s.Parent, s.Selection)));
                                 allocation = bytes;
                             }
-                            else stored = bindings.Write(Target(target), value, frame.AccessBinding);
+                            else stored = bindings!.Write(Target(target), value, frame.AccessBinding);
                             if (ins.Operation == PortableTypedOperation.StoreResult) stack.Add(stored);
                             break;
                         }
