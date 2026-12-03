@@ -191,6 +191,47 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Same(events, ledger.Events);
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void PublicationReusesCanonicalEmptyEffectButSnapshotsMutableEmptyAndCreationEdges(bool secret)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 16, PortableEventDomain.Semantic);
+        var parent = new PortableRuntimeContextId(session, 1);
+        var child = new PortableRuntimeContextId(session, 2);
+        var visibility = secret ? PortableEventVisibility.Secret : PortableEventVisibility.Public;
+        var empty = Array.Empty<PortableRuntimeEventId>();
+        var root = new PortableTemporalEffect(new(parent, 1), PortableTemporalEffectKind.Yield, 1, 0, empty);
+        var first = ledger.Publish(root, visibility);
+        Assert.Same(root, first.Effect);
+        Assert.Same(empty, first.ProjectPublic().Dependencies);
+        Assert.Empty(ledger.Events[0].Effect!.Dependencies);
+
+        var mutable = new List<PortableRuntimeEventId>();
+        var original = new PortableTemporalEffect(new(parent, 2), PortableTemporalEffectKind.Yield, 2, 0, mutable);
+        var second = ledger.Publish(original, visibility);
+        Assert.NotSame(original, second.Effect);
+        mutable.Add(root.Id);
+        Assert.Empty(second.Effect!.Dependencies);
+        Assert.Empty(ledger.Events[1].Effect!.Dependencies);
+
+        ledger.RegisterCreation(child, root.Id);
+        var created = new PortableTemporalEffect(new(child, 1), PortableTemporalEffectKind.Yield, 2, 0, empty);
+        var third = ledger.Publish(created, visibility);
+        Assert.NotSame(created, third.Effect);
+        Assert.Equal(root.Id, Assert.Single(third.Effect!.Dependencies));
+        Assert.Equal(root.Id, Assert.Single(ledger.Events[2].Effect!.Dependencies));
+        Assert.Equal(2UL, third.LogicalTime);
+        Assert.Equal(root.Id, Assert.Single(ledger.ProjectPublicTimeline()[2].Dependencies));
+        Assert.Empty(created.Dependencies);
+
+        var external = new PortablePublishedEvent(1, 1, root.Id, null, null, null, root.Id, root)
+            { Visibility = visibility };
+        Assert.Equal(root.Id, Assert.Single(external.ProjectPublic().Dependencies));
+        if (secret) Assert.All(ledger.ProjectPublicTimeline(), order => Assert.Null(order.PublicEvent));
+    }
+
     [Fact]
     public void StructuralReplayPreservesLegacyNormalizationAndDependencyMultiplicity()
     {

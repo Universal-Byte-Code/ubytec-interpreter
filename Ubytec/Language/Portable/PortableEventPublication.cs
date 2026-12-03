@@ -77,10 +77,22 @@ public sealed record PortablePublishedEvent(
 
     // A secret event is still an event in the same order. The unprivileged
     // projection includes causal identities, never its semantic payload.
-    public PortableOrderedEvent ProjectPublic() => new(CommitSequence, LogicalTime, Id, Visibility,
-        Array.AsReadOnly((Effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>())
-            .Concat(Dependency is { } cause ? new[] { cause } : Array.Empty<PortableRuntimeEventId>())
-            .Distinct().ToArray()), Visibility == PortableEventVisibility.Public ? this : null);
+    public PortableOrderedEvent ProjectPublic()
+    {
+        var edges = Effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>();
+        // External records may contain caller-owned collections. Only the
+        // canonical empty array can be reused without a defensive copy.
+        IReadOnlyList<PortableRuntimeEventId> projected =
+            ReferenceEquals(edges, Array.Empty<PortableRuntimeEventId>())
+                ? Dependency is { } single
+                    ? Array.AsReadOnly(new[] { single })
+                    : Array.Empty<PortableRuntimeEventId>()
+                : Array.AsReadOnly(edges
+                    .Concat(Dependency is { } cause ? new[] { cause } : Array.Empty<PortableRuntimeEventId>())
+                    .Distinct().ToArray());
+        return new(CommitSequence, LogicalTime, Id, Visibility, projected,
+            Visibility == PortableEventVisibility.Public ? this : null);
+    }
 }
 
 /// <summary>Public structural view, not authority to retrieve a secret event.
@@ -251,18 +263,20 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 throw new InvalidDataException("Dependency has not committed.");
             logical = Math.Max(logical, cause.LogicalTime);
         }
-        if (effect is not null)
+        // A canonical empty array cannot contain mutable dependency data.
+        // Reuse the immutable effect itself in this common case. Do not
+        // trust an arbitrary caller-owned collection merely because it
+        // currently reports Count == 0 or implements IReadOnlyList.
+        if (effect is not null && !ReferenceEquals(effect.Dependencies, Array.Empty<PortableRuntimeEventId>()))
         {
-            // Snapshot caller-owned dependency data exactly once. Empty
-            // dependencies need neither an array allocation nor a wrapper.
             var dependencies = effect.Dependencies.ToArray();
             effect = effect with { Dependencies = dependencies.Length == 0
                 ? Array.Empty<PortableRuntimeEventId>() : Array.AsReadOnly(dependencies) };
         }
         if (effect is not null)
-            foreach (var predecessorId in effect.Dependencies)
+            for (int i = 0; i < effect.Dependencies.Count; ++i)
             {
-                if (!_committed.TryGetValue(predecessorId, out var cause))
+                if (!_committed.TryGetValue(effect.Dependencies[i], out var cause))
                     throw new InvalidDataException("Effect dependency has not committed.");
                 logical = Math.Max(logical, cause.LogicalTime);
             }
