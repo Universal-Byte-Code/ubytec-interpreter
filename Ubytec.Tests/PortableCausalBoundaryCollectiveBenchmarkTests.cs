@@ -450,4 +450,68 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 $"algebraic-order,pattern={pattern},branches={branches},mode={names[mode]},blocks={(mode == 3 ? -1 : warm[mode].SealedBlocks)},build_ms={ms:F3},build_alloc={bytes},query_ns={ns:F1},query_alloc={alloc},samples={samples}"));
         }
     }
+
+    [Theory]
+    [InlineData(8, 100)]
+    [InlineData(32, 100)]
+    [InlineData(64, 100)]
+    [InlineData(32, 90)]
+    [InlineData(32, 50)]
+    [InlineData(32, 0)]
+    public void AffineTopologyMemoTradeoff(int rows, int reusePercent)
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_COLLECTIVE_BENCH") != "1") return;
+        const int repeats = 2048, samples = 7;
+        var inputs = new PortableCausalTopologyMemo.Row[repeats][];
+        var values = new ulong[rows];
+        var rng = new Random(71070);
+        for (int i = 0; i < rows; ++i) values[i] = (ulong)(i + 1);
+        for (int j = 0; j < repeats; ++j)
+        {
+            bool reuse = j % 100 < reusePercent;
+            ulong scale = (ulong)(j % 7 + 1), anchor = (ulong)j * 65536;
+            var input = new PortableCausalTopologyMemo.Row[rows];
+            for (int i = 0; i < rows; ++i)
+            {
+                ulong first = (ulong)i * 3;
+                ulong step = (ulong)(i % 7 + 2);
+                ulong length = reuse ? 256UL : (ulong)rng.Next(1, 512);
+                input[i] = new(anchor + first * scale, anchor + (first + step * length) * scale, step * scale);
+            }
+            inputs[j] = input;
+        }
+
+        var times = new double[2, samples];
+        var allocations = new long[2, samples];
+        var hits = new int[samples];
+        ulong checksum = 0;
+        for (int i = 0; i < samples; ++i)
+            for (int offset = 0; offset < 2; ++offset)
+            {
+                int mode = (i + offset) % 2;
+                var memo = new PortableCausalTopologyMemo();
+                ulong sum = 0;
+                int found = 0;
+                long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
+                for (int j = 0; j < repeats; ++j)
+                {
+                    var plan = memo.Compile(inputs[j], out var placement, out bool hit, mode == 0);
+                    if (hit) ++found;
+                    sum += plan.Counter(placement, values, inputs[j][j % rows].First);
+                }
+                times[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / repeats;
+                allocations[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
+                if (mode == 0) hits[i] = found;
+                if (i == 0 && offset == 0) checksum = sum;
+                else Assert.Equal(checksum, sum);
+            }
+        for (int mode = 0; mode < 2; ++mode)
+        {
+            int m = mode;
+            double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
+            long bytes = Enumerable.Range(0, samples).Select(i => allocations[m, i]).Order().ElementAt(3);
+            output.WriteLine(FormattableString.Invariant(
+                $"topology-memo,rows={rows},reuse={reusePercent},mode={(mode == 0 ? "memo" : "uncached")},repeats={repeats},hits={(mode == 0 ? hits[3] : 0)},ns={ns:F1},alloc={bytes},samples={samples}"));
+        }
+    }
 }
