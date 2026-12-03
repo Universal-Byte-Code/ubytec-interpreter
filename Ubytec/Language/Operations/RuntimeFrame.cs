@@ -15,7 +15,7 @@ internal interface IRuntimeStackBacking<T> : IList<T> where T : class
 /// <summary>State common to every admitted managed activation. Backend-specific
 /// storage and continuations are separate from the program counter and operand
 /// stack. An unentered frame is a pending call, not a live identity.</summary>
-internal abstract class RuntimeFrame<TPlan, TOperand> where TOperand : class
+internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGeneration where TOperand : class
 {
     internal readonly TPlan Plan;
     private TOperand[]? ownedArguments;
@@ -35,6 +35,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> where TOperand : class
     private IRuntimeStackBacking<TOperand>? stackBacking;
     private IRuntimeStackBacking<TOperand>? stackScratch;
     private ulong workspaceGeneration;
+    bool IRuntimeWorkspaceGeneration.IsCurrent(ulong generation) => workspaceGeneration == generation;
     private List<TOperand>? managedScratch;
 
     internal void AttachStackBacking(IRuntimeStackBacking<TOperand> backing,
@@ -150,11 +151,11 @@ internal abstract class RuntimeFrame<TPlan, TOperand> where TOperand : class
         if (stackScratch is null)
         {
             managedScratch = stackBacking?.Snapshot() ?? new List<TOperand>(Stack);
-            return new(managedScratch, this, Pc, () => workspaceGeneration == generation);
+            return new(managedScratch, this, Pc, generation);
         }
         stackScratch.Clear();
         stackScratch.CopyFrom(stackBacking!);
-        return new(stackScratch, this, Pc, () => workspaceGeneration == generation);
+        return new(stackScratch, this, Pc, generation);
     }
 
     // Revocation/repreparation happens after workers have joined. Invalidate

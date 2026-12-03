@@ -35,12 +35,15 @@ internal static class RuntimeExecutionSession
             byContext.Add(context, states[i]);
         }
         admitResources?.Invoke(Array.AsReadOnly(byContext.Keys.ToArray()));
+        // One immutable dispatch pair for the entire session, not two
+        // new capturing delegates on every logical round.
+        Func<PortableTurnKey, TProposal> prepareRound = key => prepare(byContext[key.Context]);
+        Action<PortableTurnKey, TProposal> commitRound =
+            (key, proposal) => commit(key, byContext[key.Context], proposal);
         while (coordinator.LiveCount != 0)
         {
             beforeRound?.Invoke(coordinator);
-            var progress = coordinator.RunScalarRound(
-                key => prepare(byContext[key.Context]),
-                (key, proposal) => commit(key, byContext[key.Context], proposal), parallel);
+            var progress = coordinator.RunScalarRound(prepareRound, commitRound, parallel);
             if (progress == PortableRoundState.Quiescent && resolveQuiescence?.Invoke() != true)
                 throw new InvalidOperationException("Managed execution unexpectedly quiesced.");
         }

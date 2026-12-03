@@ -468,6 +468,9 @@ internal static class PortableTypedTemporal
         PortableNominalRuntimeAuthority? runtimeAuthority, int maxIndividuals, int maxLoans)
     {
         private readonly RuntimeExecutionContext<Frame, Operand> execution = new();
+        private static readonly Boundary EmptyBoundary = new();
+        private readonly Func<Frame, RuntimeFrameIntent> turnIntent = f =>
+            new(dispatch.Sites[f.Plan].Topology.Path(f.Pc), Reenter: f.Reentry);
         private RuntimeActivations<Frame> frames => execution.Frames;
         private readonly HashSet<Id> live = [];
         // A lexical declaration reserves metadata, not an initialized
@@ -540,14 +543,15 @@ internal static class PortableTypedTemporal
             RuntimeTurnDecision decision, int? pc = null, RuntimePreparedFrame<Operand>? workspace = null,
             Update? bindings = null, Operand? result = null, RuntimeCall<int, Operand>? invocation = null,
             Exception? error = null, int? reentry = null, Pipe? pipe = null, Shared? shared = null, AggregateBoundary? aggregate = null, int aggregateBytes = 0) =>
-            new(decision, new(error, reentry, pipe, shared, aggregate, aggregateBytes), pc, workspace, bindings, result, invocation);
+            new(decision, error is null && reentry is null && pipe is null && shared is null &&
+                aggregate is null && aggregateBytes == 0 ? EmptyBoundary :
+                new Boundary(error, reentry, pipe, shared, aggregate, aggregateBytes), pc, workspace, bindings, result, invocation);
 
         internal RuntimePreparedTurn<int, Operand, Update, Boundary> Prepare()
         {
             RuntimeTurnDecision decision;
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.TurnPlanning))
-                decision = execution.PlanTurn<int>(f => f,
-                    f => new(dispatch.Sites[f.Plan].Topology.Path(f.Pc), Reenter: f.Reentry));
+                decision = execution.PlanTurn<int>(static f => f, turnIntent);
             if (decision.Kind != RuntimeTurnKind.Execute || (fuel == 0 && pendingReceive is null))
                 return Proposal(decision, result: decision.Kind == RuntimeTurnKind.Return ? frames.Peek().Returned : null);
             var frame = frames.Peek();

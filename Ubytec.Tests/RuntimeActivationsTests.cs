@@ -279,6 +279,45 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void WorkspaceGenerationRejectsSupersededAndForeignTurnsAtSamePc()
+    {
+        TestFrame CreateFrame()
+        {
+            var frame = new TestFrame();
+            var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
+            var activation = new Ubytec.Language.Portable.PortableActivationId(context, 1);
+            frame.Activation = activation;
+            frame.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1), _ => new(activation, 1), (_, _) => { });
+            frame.CompleteEntry();
+            return frame;
+        }
+        var owner = CreateFrame();
+        var foreign = CreateFrame();
+        owner.Stack.Add("live");
+        var first = owner.OpenWorkspace();
+        first.Stack.Add("discarded");
+        var obsolete = first.Seal(0);
+        var second = owner.OpenWorkspace();
+        Assert.Equal("live", Assert.Single(second.Stack));
+        Assert.Throws<InvalidOperationException>(() => owner.CommitWorkspace(obsolete));
+        second.Stack.Add("current");
+        var prepared = second.Seal(0);
+        Assert.Throws<InvalidOperationException>(() => foreign.CommitWorkspace(prepared));
+        Assert.Equal("live", Assert.Single(owner.Stack));
+        owner.CommitWorkspace(prepared);
+        Assert.Equal(new[] { "live", "current" }, owner.Stack);
+        Assert.Throws<InvalidOperationException>(() => owner.CommitWorkspace(prepared));
+
+        var invalidated = owner.OpenWorkspace();
+        owner.DiscardWorkspace();
+        Assert.Throws<InvalidOperationException>(() => { _ = invalidated.Stack; });
+        var retired = owner.OpenWorkspace().Seal(0);
+        owner.RetireManagedReferences();
+        Assert.Throws<InvalidOperationException>(() => owner.CommitWorkspace(retired));
+        Assert.Empty(owner.Stack);
+    }
+
+    [Fact]
     public void PreparedTurnValidatesWritesBeforePublishingWorkspaceAndIsSingleUse()
     {
         var frame = new TestFrame();

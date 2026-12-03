@@ -160,6 +160,13 @@ internal readonly record struct CoreInstruction(CoreInstructionKind Kind, int Ar
 internal readonly record struct RuntimeInstructionResult<T>(int NextPc, bool Returning = false, T? Result = null, bool Faulted = false)
     where T : class;
 
+// A frame owns its monotonically increasing workspace generation. Carry the
+// exact token by value instead of allocating a closure for each instruction.
+internal interface IRuntimeWorkspaceGeneration
+{
+    bool IsCurrent(ulong generation);
+}
+
 /// <summary>One private operand stack per turn, independent of the instruction count.
 /// Adapters resolve reads and writes against their own admitted workspace.
 /// Source execution uses this inside its authorized commit; wire preparation
@@ -170,6 +177,7 @@ internal sealed class RuntimeInstructionWorkspace<T> where T : class
     private readonly object owner;
     private readonly int startPc;
     private readonly Func<bool>? current;
+    private readonly ulong generation;
 
     internal RuntimeInstructionWorkspace(IReadOnlyList<T> stack, object owner, int startPc)
     {
@@ -186,7 +194,17 @@ internal sealed class RuntimeInstructionWorkspace<T> where T : class
         this.current = current;
     }
 
-    internal IList<T> Stack => current?.Invoke() != false && working is { } values ? values
+    internal RuntimeInstructionWorkspace(IList<T> scratch, IRuntimeWorkspaceGeneration owner, int startPc, ulong generation)
+    {
+        if (generation == 0) throw new ArgumentOutOfRangeException(nameof(generation));
+        working = scratch;
+        this.owner = owner;
+        this.startPc = startPc;
+        this.generation = generation;
+    }
+
+    internal IList<T> Stack => (generation == 0 || ((IRuntimeWorkspaceGeneration)owner).IsCurrent(generation)) &&
+        current?.Invoke() != false && working is { } values ? values
         : throw new InvalidOperationException("Workspace already sealed or superseded.");
 
     internal RuntimeInstructionResult<T> Execute(CoreInstruction operation, int nextPc,
@@ -209,7 +227,7 @@ internal sealed class RuntimeInstructionWorkspace<T> where T : class
     {
         var values = Stack;
         working = null;
-        return new(owner, startPc, nextPc, values, current);
+        return new(owner, startPc, nextPc, values, current, generation);
     }
 }
 
@@ -217,14 +235,15 @@ internal sealed class RuntimeInstructionWorkspace<T> where T : class
 /// The original program counter guards against accidental stale or foreign commits.
 /// The coordinator additionally authorizes the exact logical turn.</summary>
 internal sealed class RuntimePreparedFrame<T>(object owner, int startPc, int nextPc, IList<T> stack,
-    Func<bool>? current = null) where T : class
+    Func<bool>? current = null, ulong generation = 0) where T : class
 {
     private IList<T>? working = stack;
     internal int NextPc { get; } = nextPc;
 
     internal IList<T> Take(object target, int currentPc)
     {
-        if (!ReferenceEquals(owner, target) || currentPc != startPc || current?.Invoke() == false)
+        if (!ReferenceEquals(owner, target) || currentPc != startPc ||
+            (generation != 0 && !((IRuntimeWorkspaceGeneration)owner).IsCurrent(generation)) || current?.Invoke() == false)
             throw new InvalidOperationException("Prepared frame is stale or foreign.");
         var values = working ?? throw new InvalidOperationException("Prepared frame already committed.");
         working = null;
