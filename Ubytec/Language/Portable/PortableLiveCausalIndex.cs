@@ -160,20 +160,11 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         return null;
     }
 
-    private AffinePrefix? TryAffine(PortableOrderedEvent order,
-        Func<PortableRuntimeEventId, PortableOrderedEvent> resolve)
+    private AffinePrefix? TryAffine(PortableOrderedEvent order, PortableOrderedEvent? latest)
     {
-        if (order.Id.Sequence != 1 || order.Dependencies.Count == 0) return null;
-        PortableOrderedEvent? latest = null;
-        foreach (var edge in order.Dependencies)
-        {
-            var admitted = resolve(edge);
-            if (latest is null || admitted.CommitSequence > latest.CommitSequence)
-                latest = admitted;
-        }
         // A predecessor covering all other edges must be at least as
         // recent in the admitted topological order as any of those edges.
-        if (latest is null || latest.Id.Sequence != 1) return null;
+        if (order.Id.Sequence != 1 || latest is null || latest.Id.Sequence != 1) return null;
         var parent = Resolve(latest);
         AffinePrefix prefix;
         if (parent.Affine is { } existing) prefix = existing;
@@ -184,10 +175,12 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             return null;
         // Exact proof of the complete incoming union. Independent branches
         // and any unexpected counter use the general causal representation.
-        foreach (var edge in order.Dependencies)
+        // All edge identities were validated by the owning publication
+        // ledger. Coverage can use the identities without resolving rows.
+        for (int i = 0; i < order.Dependencies.Count; ++i)
         {
-            var admitted = resolve(edge);
-            if (prefix.Counter(admitted.Id.Context.Ordinal) < admitted.Id.Sequence) return null;
+            var edge = order.Dependencies[i];
+            if (prefix.Counter(edge.Context.Ordinal) < edge.Sequence) return null;
         }
         return next;
     }
@@ -259,24 +252,45 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         // that transition even if there is no new external dependency.
         bool baseChanged = useSurface && local.Affine is not null;
         Surface state = useSurface ? baseChanged ? local.Complete(topologyMemo) : local.State : default;
-        AffinePrefix? affine = useSurface ? TryAffine(order, resolve) : null;
-        PortableVectorClock? oracle = useOracle ? local.Oracle ?? PortableVectorClock.Empty(session) : null;
-        foreach (var edge in order.Dependencies)
-        {
-            var row = Resolve(resolve(edge));
-            if (useOracle) oracle = oracle!.Join(row.Oracle!);
-            // The local chain already covers older local edges. Never
-            // discard an edge from the ledger or the maximal frontier.
-            // Exact coverage of an admitted emitting identity implies
-            // coverage of its entire past. Avoid materializing a redundant
-            // parent, but retain every original structural edge.
-            if (useSurface && affine is null && row.Id.Context != order.Id.Context &&
-                state.Counter(row.Id.Context.Ordinal) < row.Id.Sequence)
+        // The owner has admitted every immutable edge before Prepare.
+        // Prefer a latest topological predecessor as a union seed: it
+        // may already cover earlier edges. Commit order alone never
+        // proves coverage; every skipped edge is checked by exact counter.
+        PortableOrderedEvent? latest = null;
+        if (useSurface && (order.Id.Sequence == 1 || order.Dependencies.Count > 1))
+            for (int i = 0; i < order.Dependencies.Count; ++i)
             {
-                state = state.Join(row.Complete(topologyMemo), session, topologyMemo);
-                baseChanged = true;
+                var parent = resolve(order.Dependencies[i]);
+                if (latest is null || parent.CommitSequence > latest.CommitSequence)
+                    latest = parent;
             }
+        AffinePrefix? affine = useSurface ? TryAffine(order, latest) : null;
+        PortableVectorClock? oracle = useOracle ? local.Oracle ?? PortableVectorClock.Empty(session) : null;
+        if (useSurface && affine is null && order.Dependencies.Count > 1 &&
+            latest is not null && latest.Id.Context != order.Id.Context &&
+            state.Counter(latest.Id.Context.Ordinal) < latest.Id.Sequence)
+        {
+            state = state.Join(Resolve(latest).Complete(topologyMemo), session, topologyMemo);
+            baseChanged = true;
         }
+        // Adaptive does not even resolve an already-covered edge's row.
+        // Verify independently joins ALL sparse predecessors in original
+        // order. No edge is deleted from the ledger or the frontier.
+        if (useOracle || (useSurface && affine is null))
+            for (int i = 0; i < order.Dependencies.Count; ++i)
+            {
+                var edge = order.Dependencies[i];
+                bool merge = useSurface && affine is null && edge.Context != order.Id.Context &&
+                    state.Counter(edge.Context.Ordinal) < edge.Sequence;
+                if (!merge && !useOracle) continue;
+                var row = Resolve(latest is not null && latest.Id == edge ? latest : resolve(edge));
+                if (useOracle) oracle = oracle!.Join(row.Oracle!);
+                if (merge)
+                {
+                    state = state.Join(row.Complete(topologyMemo), session, topologyMemo);
+                    baseChanged = true;
+                }
+            }
         if ((useSurface && state.Counter(dimension) > order.Id.Sequence - 1) ||
             (useOracle && oracle!.Counter(dimension) != order.Id.Sequence - 1))
             throw new InvalidDataException("Live causal predecessor sequence mismatch.");

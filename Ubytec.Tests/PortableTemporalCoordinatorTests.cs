@@ -291,6 +291,31 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(a, b));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LiveCausalLatestSeedDoesNotConfuseCommitOrderWithCausalCoverage(bool verify)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 128, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(verify ? PortableLiveCausalMode.Verify : PortableLiveCausalMode.Adaptive);
+        PortableRuntimeEventId At(ulong lane, ulong seq = 1) => new(new(session, lane), seq);
+        void Emit(PortableRuntimeEventId id, params PortableRuntimeEventId[] parents) =>
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0, parents));
+        Emit(At(1)); Emit(At(2), At(1)); Emit(At(3), At(2));
+        Emit(At(10)); // later commit, independent causal history
+        Emit(At(20), At(1), At(2), At(3), At(10));
+        Emit(At(20, 2), At(2), At(10), At(3));
+        Assert.Equal(4, ledger.ProjectPublicTimeline()[4].Dependencies.Count);
+        Assert.Equal(3, ledger.ProjectPublicTimeline()[5].Dependencies.Count);
+        foreach (ulong lane in new ulong[] { 1, 2, 3, 10 })
+            Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(lane), At(20, 2)));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(At(3), At(10)));
+        Assert.Equal(new[] { At(20, 2) }, ledger.CausalFrontier());
+        Assert.Equal(1, ledger.StoredCausalBases);
+        Assert.Equal(1, ledger.StoredCausalAffineRuns);
+    }
+
     [Fact]
     public void LiveCausalImplicitLocalAdvancesPreserveOldCrossContextKnowledge()
     {

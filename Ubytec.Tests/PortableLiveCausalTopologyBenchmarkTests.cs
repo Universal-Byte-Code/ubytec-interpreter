@@ -40,6 +40,13 @@ public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper o
                 }
                 Add(slot);
                 if (pattern is "ring" or "churn" or "periodic") Add((slot + slots - 1) % slots);
+                if (pattern == "redundant")
+                {
+                    // Oldest-to-newest explicit edges. A ring chain makes
+                    // the latest committed predecessor dominate them all.
+                    // Preserve the full graph, including redundant edges.
+                    for (int k = 1; k < slots; ++k) Add((slot + k) % slots);
+                }
                 if (pattern == "fan")
                 {
                     if (slot == 0) for (int i = 1; i < slots; ++i) Add(i);
@@ -98,6 +105,7 @@ public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper o
     [InlineData("churn")]
     [InlineData("periodic")]
     [InlineData("interleaved")]
+    [InlineData("redundant")]
     public void LiveLedgerTopology(string pattern)
     {
         bool extended = Environment.GetEnvironmentVariable("UBYTEC_EXEC_PROFILE") == "1";
