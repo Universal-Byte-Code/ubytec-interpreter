@@ -378,6 +378,45 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(2), At(3, 2)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AdmittedDistinctDependenciesShareFrozenProjectionWithoutAliasingCaller(bool secret)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 128, PortableEventDomain.Semantic);
+        ledger.EnableCausalVerification();
+        PortableRuntimeEventId At(ulong lane, ulong seq = 1) => new(new(session, lane), seq);
+        PortablePublishedEvent Emit(PortableRuntimeEventId id, params PortableRuntimeEventId[] parents) =>
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0, parents),
+                secret ? PortableEventVisibility.Secret : PortableEventVisibility.Public);
+        Emit(At(1)); Emit(At(2)); Emit(At(3));
+        var input = new[] { At(3), At(1), At(2) };
+        var first = Emit(At(4), input);
+        var order = ledger.LastOrder;
+        Assert.Same(first.Effect!.Dependencies, order.Dependencies);
+        input[0] = At(999);
+        Assert.Equal(new[] { At(3), At(1), At(2) }, order.Dependencies.ToArray());
+        var duplicate = Emit(At(4, 2), At(2), At(1), At(2), At(3));
+        Assert.Equal(4, duplicate.Effect!.Dependencies.Count);
+        Assert.Equal(new[] { At(2), At(1), At(3) }, ledger.LastOrder.Dependencies.ToArray());
+        Assert.NotSame(duplicate.Effect.Dependencies, ledger.LastOrder.Dependencies);
+        Assert.Throws<InvalidDataException>(() => Emit(At(4, 3), At(1), At(999)));
+        var retry = Emit(At(4, 3), At(1), At(2));
+        Assert.Same(retry.Effect!.Dependencies, ledger.LastOrder.Dependencies);
+        Assert.Equal(new[] { At(1), At(2) }, ledger.LastOrder.Dependencies.ToArray());
+        Assert.Equal(6, ledger.VerifiedCausalCount);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(3), At(4, 3)));
+        Assert.Equal(secret, ledger.LastOrder.PublicEvent is null);
+        // The separately callable public projection must continue to
+        // defensively copy arbitrary external records.
+        var externalEdges = new[] { At(1), At(2) };
+        var external = retry with { Effect = retry.Effect with { Dependencies = externalEdges } };
+        var projection = external.ProjectPublic();
+        externalEdges[0] = At(999);
+        Assert.Equal(At(1), projection.Dependencies[0]);
+    }
+
     [Fact]
     public void LiveCausalImplicitLocalAdvancesPreserveOldCrossContextKnowledge()
     {

@@ -153,6 +153,9 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         return false;
     }
     private readonly List<Stored> _events = new();
+    // Serial publication owns this scratch. Retain only small fan-in
+    // capacity; larger admitted graphs use temporary scratch, not a quota.
+    private HashSet<PortableRuntimeEventId>? _projectionSeen;
     private PortableLiveCausalIndex? _causal;
 
     internal void EnableCausalVerification() => EnableCausalIndex(PortableLiveCausalMode.Verify);
@@ -322,6 +325,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         PortableOrderedEvent? last;
         var causal = _causal;
         PortableOrderedEvent? latestDependency = null;
+        bool distinctEffectEdges = true;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationCausality))
         {
         _indices.TryGetValue(id.Context.Ordinal, out index);
@@ -354,15 +358,35 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 ? Array.Empty<PortableRuntimeEventId>() : Array.AsReadOnly(dependencies) };
         }
         if (effect is not null)
-            for (int i = 0; i < effect.Dependencies.Count; ++i)
+        {
+            var edges = effect.Dependencies;
+            // Prove distinctness during the mandatory identity walk. Only
+            // the ledger-owned frozen list may subsequently be shared.
+            HashSet<PortableRuntimeEventId>? seen = dependency is null && edges.Count > 1
+                ? edges.Count <= 1024 ? (_projectionSeen ??= new()) : new()
+                : null;
+            try
             {
-                if (!TryGetOrder(effect.Dependencies[i], out var cause))
-                    throw new InvalidDataException("Effect dependency has not committed.");
-                logical = Math.Max(logical, cause.LogicalTime);
-                if (causal is not null && (latestDependency is null ||
-                    cause.CommitSequence > latestDependency.CommitSequence))
-                    latestDependency = cause;
+                for (int i = 0; i < edges.Count; ++i)
+                {
+                    var edge = edges[i];
+                    if (!TryGetOrder(edge, out var cause))
+                        throw new InvalidDataException("Effect dependency has not committed.");
+                    logical = Math.Max(logical, cause.LogicalTime);
+                    if (causal is not null && (latestDependency is null ||
+                        cause.CommitSequence > latestDependency.CommitSequence))
+                        latestDependency = cause;
+                    if (seen is not null && distinctEffectEdges && !seen.Add(edge))
+                        distinctEffectEdges = false;
+                }
             }
+            finally
+            {
+                // In particular, never contaminate the next admission
+                // after a failed validation halfway through an edge list.
+                seen?.Clear();
+            }
+        }
         }
         PortablePublishedEvent entry;
         PortableOrderedEvent order;
@@ -370,11 +394,10 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         {
         entry = new PortablePublishedEvent((ulong)_events.Count + 1, checked(logical + 1),
             id, lifecycle, instruction, fault, dependency, effect, domain, scalar, scope) { Visibility = visibility };
-        // A committed effect's dependency list is now immutable. For the
-        // common zero/single-edge case without a separate predecessor, its
-        // public projection needs no LINQ traversal or second copy. Longer
-        // lists still use the canonical stable distinct projection.
-        order = dependency is null && (effect?.Dependencies.Count ?? 0) <= 1
+        // A committed effect's dependency list is now immutable and
+        // distinctness was proven during admission. Share it directly;
+        // duplicates or separate predecessors need stable distinct projection.
+        order = dependency is null && distinctEffectEdges
             ? new PortableOrderedEvent(entry.CommitSequence, entry.LogicalTime, entry.Id, visibility,
                 effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>(),
                 visibility == PortableEventVisibility.Public ? entry : null)
