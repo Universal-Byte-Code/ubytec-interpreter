@@ -209,7 +209,17 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
             return state;
         }
 
+        PortableHierarchicalCausalBoundary Hierarchy()
+        {
+            var state = PortableHierarchicalCausalBoundary.Empty(session);
+            for (int i = 0; i < branches.Length; ++i)
+                state = branches[i].Stride == 1 && branches[i].Runs.Length >= 8
+                    ? state.JoinRadix(radixBranches[i]) : state.Join(branches[i]);
+            return state;
+        }
+
         var oracle = Radix();
+        Assert.Equal(CausalRelation.Equal, oracle.Compare(Hierarchy().ToRadix()));
         Assert.Equal(CausalRelation.Equal, oracle.Compare(Mixed(true).ToRadix()));
         Assert.Equal(CausalRelation.Equal, oracle.Compare(Mixed(false).ToRadix()));
         var warm = Hybrid();
@@ -220,16 +230,25 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
             Assert.Equal(count <= 8 ? 0 : 9, warm.FallbackAt);
 
         const int samples = 7;
-        var times = new double[7, samples];
-        var allocations = new long[7, samples];
+        var times = new double[9, samples];
+        var allocations = new long[9, samples];
         for (int i = 0; i < samples; ++i)
-            for (int offset = 0; offset < 7; ++offset)
+            for (int offset = 0; offset < 9; ++offset)
             {
-                int mode = (i + offset) % 7;
+                int mode = (i + offset) % 9;
                 long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
                 PortableCausalBoundary? result = null;
                 var state = warm;
                 if (mode == 2) result = Radix();
+                else if (mode >= 7)
+                {
+                    var hierarchy = Hierarchy();
+                    if (mode == 8) result = hierarchy.ToRadix();
+                    times[mode, i] = Stopwatch.GetElapsedTime(start).TotalMilliseconds;
+                    allocations[mode, i] = GC.GetAllocatedBytesForCurrentThread() - before;
+                    Assert.Equal(CausalRelation.Equal, oracle.Compare(result ?? hierarchy.ToRadix()));
+                    continue;
+                }
                 else if (mode >= 3)
                 {
                     var mixed = Mixed(mode is 3 or 4);
@@ -251,7 +270,7 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 if (mode != 2) Assert.Equal(warm.FallbackAt, state.FallbackAt);
             }
 
-        string[] names = ["hybrid", "hybrid_materialized", "radix_hot", "mixed_hot", "mixed_hot_materialized", "mixed_cold", "mixed_cold_materialized"];
+        string[] names = ["hybrid", "hybrid_materialized", "radix_hot", "mixed_hot", "mixed_hot_materialized", "mixed_cold", "mixed_cold_materialized", "hierarchy_hot", "hierarchy_materialized"];
         for (int mode = 0; mode < names.Length; ++mode)
         {
             int m = mode;

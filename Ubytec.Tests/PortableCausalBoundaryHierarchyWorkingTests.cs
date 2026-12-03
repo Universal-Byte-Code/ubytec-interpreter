@@ -1,0 +1,63 @@
+using Ubytec.Language.Portable;
+using Xunit;
+
+namespace Ubytec.Tests;
+
+public sealed class PortableCausalBoundaryHierarchyWorkingTests
+{
+    private static PortableSymbolicCausalBoundary Part(Guid session, ulong step, ulong residue,
+        UInt128 length, ulong counter) =>
+        PortableSymbolicCausalBoundary.Create(session, step, residue, [new(0, length, counter)]);
+
+    [Fact]
+    public void HugeIndependentResiduesSealWithoutMaterialization()
+    {
+        var session = Guid.NewGuid();
+        var state = PortableHierarchicalCausalBoundary.Empty(session);
+        UInt128 length = (UInt128)1 << 58;
+        for (ulong i = 0; i < 64; ++i)
+            state = state.Join(Part(session, 64, i, length, i + 1));
+        Assert.Equal(7L, state.SealedBlocks);
+        for (ulong i = 0; i < 64; ++i)
+        {
+            Assert.Equal(i + 1, state.Counter(i));
+            Assert.Equal(i + 1, state.Counter(ulong.MaxValue - 63 + i));
+        }
+        var next = state.Tick(ulong.MaxValue).Tick(0);
+        Assert.Equal(65UL, next.Counter(ulong.MaxValue));
+        Assert.Equal(2UL, next.Counter(0));
+        Assert.Equal(64UL, state.Counter(ulong.MaxValue));
+        Assert.Equal(1UL, state.Counter(0));
+    }
+
+    [Fact]
+    public void ForestCarryAndRandomOperationsMatchRadix()
+    {
+        var session = Guid.NewGuid();
+        var state = PortableHierarchicalCausalBoundary.Empty(session);
+        var oracle = PortableCausalBoundary.Empty(session);
+        for (ulong i = 0; i < 64; ++i)
+        {
+            var part = Part(session, 128, i, 16, i + 1);
+            state = state.Join(part);
+            oracle = oracle.Join(part.ToRadix());
+        }
+        Assert.Equal(7L, state.SealedBlocks);
+        var previous = state;
+        var random = new Random(71063);
+        for (int i = 0; i < 80; ++i)
+        {
+            ulong stride = (ulong)random.Next(1, 35);
+            var part = Part(session, stride, (ulong)random.Next((int)stride),
+                (UInt128)random.Next(1, 70), (ulong)random.Next(1, 100));
+            state = state.Join(part);
+            oracle = oracle.Join(part.ToRadix());
+            ulong lane = (ulong)random.Next(2048);
+            state = state.Tick(lane);
+            oracle = oracle.Tick(lane);
+            Assert.Equal(oracle.Counter(lane), state.Counter(lane));
+            Assert.Equal(CausalRelation.Equal, oracle.Compare(state.ToRadix()));
+        }
+        Assert.Equal(1UL, previous.Counter(0));
+    }
+}

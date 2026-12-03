@@ -1,0 +1,108 @@
+namespace Ubytec.Language.Portable;
+
+// Exact max overlay of a radix surface, a bounded active symbolic block,
+// and a persistent binomial forest of sealed symbolic blocks.
+// Appending a block copies only the carry path; point lookup prunes by
+// coordinate envelope and counter ceiling. No implicit sparse expansion.
+internal sealed class PortableHierarchicalCausalBoundary
+{
+    private sealed class Node
+    {
+        internal readonly Node? Left, Right;
+        internal readonly PortableCompositeCausalBoundary Block;
+        internal readonly int Height;
+        internal readonly ulong Min, Max, Ceiling;
+
+        internal Node(PortableCompositeCausalBoundary block)
+        {
+            Block = block;
+            (Min, Max, Ceiling) = block.Bounds();
+        }
+
+        internal Node(Node left, Node right)
+        {
+            Left = left; Right = right;
+            Height = left.Height + 1;
+            Min = Math.Min(left.Min, right.Min);
+            Max = Math.Max(left.Max, right.Max);
+            Ceiling = Math.Max(left.Ceiling, right.Ceiling);
+        }
+
+        internal ulong Counter(ulong dimension, ulong known)
+        {
+            if (Ceiling <= known || dimension < Min || dimension > Max) return known;
+            if (Left is null) return Math.Max(known, Block.Counter(dimension));
+            // Visit the stronger bound first to maximize pruning.
+            return Left.Ceiling >= Right!.Ceiling
+                ? Right.Counter(dimension, Left.Counter(dimension, known))
+                : Left.Counter(dimension, Right.Counter(dimension, known));
+        }
+
+        internal PortableCausalBoundary Materialize(PortableCausalBoundary radix) =>
+            Left is null ? radix.Join(Block.ToRadix()) : Right!.Materialize(Left.Materialize(radix));
+    }
+
+    private sealed record Root(Node Tree, Root? Next);
+    private readonly PortableCausalBoundary radix;
+    private readonly PortableCompositeCausalBoundary active;
+    private readonly Root? roots;
+    internal long SealedBlocks { get; }
+
+    private PortableHierarchicalCausalBoundary(PortableCausalBoundary radix,
+        PortableCompositeCausalBoundary active, Root? roots, long sealedBlocks)
+    {
+        this.radix = radix; this.active = active; this.roots = roots;
+        SealedBlocks = sealedBlocks;
+    }
+
+    internal static PortableHierarchicalCausalBoundary Empty(Guid session) =>
+        new(PortableCausalBoundary.Empty(session), PortableCompositeCausalBoundary.Empty(session), null, 0);
+
+    internal ulong Counter(ulong dimension)
+    {
+        ulong known = Math.Max(radix.Counter(dimension), active.Counter(dimension));
+        for (var root = roots; root is not null; root = root.Next)
+            known = root.Tree.Counter(dimension, known);
+        return known;
+    }
+
+    internal PortableHierarchicalCausalBoundary JoinRadix(PortableCausalBoundary other) =>
+        new(radix.Join(other), active, roots, SealedBlocks);
+
+    internal PortableHierarchicalCausalBoundary Join(PortableSymbolicCausalBoundary incoming)
+    {
+        if (incoming.Session != radix.Session) throw new InvalidOperationException("Incompatible causal sessions.");
+        if (incoming.Stride == 1 && incoming.Runs.Length >= 8)
+            return new(incoming.JoinIntoRadix(radix), active, roots, SealedBlocks);
+        var block = new PortableCompositeCausalBoundary(incoming);
+        if (active.TryJoin(block) is { } joined)
+            return new(radix, joined, roots, SealedBlocks);
+
+        // Seal the active block, not the entire causal history. Equal
+        // height trees combine exactly like carry in a binary counter.
+        var node = new Node(active);
+        var rest = roots;
+        while (rest is not null && rest.Tree.Height == node.Height)
+        {
+            node = new Node(rest.Tree, node);
+            rest = rest.Next;
+        }
+        return new(radix, block, new Root(node, rest), checked(SealedBlocks + 1));
+    }
+
+    internal PortableHierarchicalCausalBoundary Tick(ulong dimension)
+    {
+        ulong value = checked(Counter(dimension) + 1);
+        return new(radix.JoinSymbolic(1, 0, [new(dimension, (UInt128)dimension + 1, value)]),
+            active, roots, SealedBlocks);
+    }
+
+    // Explicit finite materialization for differential testing only.
+    internal PortableCausalBoundary ToRadix()
+    {
+        var result = radix.Join(active.ToRadix());
+        for (var root = roots; root is not null; root = root.Next)
+            result = root.Tree.Materialize(result);
+        return result;
+    }
+}

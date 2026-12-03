@@ -113,4 +113,22 @@ internal readonly struct PortableCompositeCausalBoundary
             result = Component(i).JoinIntoRadix(result);
         return result;
     }
+
+    // Conservative coordinate envelope and exact maximum counter for
+    // branch-and-bound point queries. No lattice is expanded.
+    internal (ulong Min, ulong Max, ulong Ceiling) Bounds()
+    {
+        ulong min = ulong.MaxValue, max = 0, ceiling = 0;
+        for (int i = 0; i < ComponentCount; ++i)
+        {
+            var part = Component(i);
+            foreach (var run in part.Runs)
+            {
+                min = Math.Min(min, (ulong)(run.Start * part.Stride + part.Residue));
+                max = Math.Max(max, (ulong)((run.End - 1) * part.Stride + part.Residue));
+                ceiling = Math.Max(ceiling, run.Counter);
+            }
+        }
+        return (min, max, ceiling);
+    }
 }
