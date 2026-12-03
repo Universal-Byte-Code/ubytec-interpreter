@@ -94,6 +94,41 @@ public sealed class PortableTemporalCoordinatorTests
     }
 
     [Theory]
+    [InlineData((int)PortableLiveCausalMode.Sparse)]
+    [InlineData((int)PortableLiveCausalMode.Adaptive)]
+    [InlineData((int)PortableLiveCausalMode.Verify)]
+    public void LiveCausalCommittedCountIsIndependentOfParentCount(int mode)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 32, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex((PortableLiveCausalMode)mode);
+        var a = new PortableRuntimeContextId(session, 1);
+        var b = new PortableRuntimeContextId(session, 2);
+        var first = new PortableRuntimeEventId(a, 1);
+        var second = new PortableRuntimeEventId(a, 2);
+        var third = new PortableRuntimeEventId(b, 1);
+        var fourth = new PortableRuntimeEventId(b, 2);
+        var fifth = new PortableRuntimeEventId(b, 3);
+        void Emit(PortableRuntimeEventId id, params PortableRuntimeEventId[] parents) =>
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0, parents));
+        Emit(first);
+        Assert.Equal(1, ledger.VerifiedCausalCount);
+        Emit(second);
+        Assert.Equal(2, ledger.VerifiedCausalCount);
+        Emit(third);
+        Assert.Equal(3, ledger.VerifiedCausalCount);
+        Emit(fourth, first, second);
+        Assert.Equal(4, ledger.VerifiedCausalCount);
+        Assert.Throws<InvalidDataException>(() => Emit(fifth, new PortableRuntimeEventId(a, 3)));
+        Assert.Equal(4, ledger.VerifiedCausalCount);
+        Emit(fifth);
+        Assert.Equal(5, ledger.VerifiedCausalCount);
+        Assert.Equal(5, ledger.EventCount);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(second, fifth));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(second, third));
+    }
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void LiveCausalBaseHistoryStoresOnlyExternalKnowledgeChanges(bool verify)

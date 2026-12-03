@@ -84,15 +84,15 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     private readonly List<(PortableRuntimeEventId Id, PortableVectorClock Clock)>? oracles =
         mode is PortableLiveCausalMode.Sparse or PortableLiveCausalMode.Verify ? [] : null;
     private readonly PortableCausalFrontier frontier = new(session);
-    private int count;
-    internal int Count => count;
+    private int committedCount;
+    internal int Count => committedCount;
     internal int StoredBases { get; private set; }
     internal PortableRuntimeEventId[] Frontier() => frontier.Snapshot();
 
     private Row Resolve(PortableOrderedEvent order)
     {
         if (order.Id.Context.Session != session || order.CommitSequence == 0 ||
-            order.CommitSequence > (ulong)count || order.Id.Sequence == 0)
+            order.CommitSequence > (ulong)committedCount || order.Id.Sequence == 0)
             throw new InvalidDataException("Unknown live causal predecessor.");
         // The owner supplies only exact committed orders from its existing
         // identity index; do not duplicate that index in Adaptive.
@@ -112,7 +112,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     internal Row Prepare(PortableOrderedEvent order, PortableOrderedEvent? previous,
         Func<PortableRuntimeEventId, PortableOrderedEvent> resolve)
     {
-        if (order.Id.Context.Session != session || order.CommitSequence != (ulong)count + 1)
+        if (order.Id.Context.Session != session || order.CommitSequence != (ulong)committedCount + 1)
             throw new InvalidDataException("Live causal order disagrees with ledger.");
         ulong dimension = order.Id.Context.Ordinal;
         if (order.Id.Sequence == 0 ||
@@ -155,9 +155,12 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     {
         // All edges were admitted and resolved before publication. Include
         // implicit local order, even when absent from the public edge list.
-        int count = order.Dependencies.Count + (previous is null ? 0 : 1);
-        Span<PortableRuntimeEventId> parents = count <= 16
-            ? stackalloc PortableRuntimeEventId[count] : new PortableRuntimeEventId[count];
+        if (row.Id != order.Id || order.CommitSequence != (ulong)committedCount + 1 ||
+            (oracles is not null && oracles.Count != committedCount))
+            throw new InvalidDataException("Live causal append disagrees with ledger.");
+        int parentCount = checked(order.Dependencies.Count + (previous is null ? 0 : 1));
+        Span<PortableRuntimeEventId> parents = parentCount <= 16
+            ? stackalloc PortableRuntimeEventId[parentCount] : new PortableRuntimeEventId[parentCount];
         int i = 0;
         if (previous is not null) parents[i++] = previous.Id;
         foreach (var edge in order.Dependencies) parents[i++] = edge;
@@ -175,7 +178,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             StoredBases++;
         }
         if (oracles is not null) oracles.Add((row.Id, row.Oracle!));
-        count++;
+        committedCount++;
     }
 
     internal CausalRelation Compare(PortableOrderedEvent a, PortableOrderedEvent b)
