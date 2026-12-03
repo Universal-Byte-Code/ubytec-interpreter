@@ -15,11 +15,18 @@ internal static partial class NativeStack
     {
         using var process = Process.Start(start)!;
         var error = process.StandardError.ReadToEndAsync();
-        if (!process.WaitForExit(30000))
+        // The shared self-hosted resident image is much larger than
+        // scalar fixtures. CI contention must not permanently poison its
+        // Lazy instance after an arbitrary 30-second assembler deadline.
+        // Keep a finite timeout below the test runner's hang deadline.
+        const int timeoutSeconds = 120;
+        if (!process.WaitForExit(timeoutSeconds * 1000))
         {
-            process.Kill(entireProcessTree: true);
+            try { process.Kill(entireProcessTree: true); }
+            catch (InvalidOperationException) when (process.HasExited) { }
             process.WaitForExit();
-            throw new TimeoutException("NASM did not finish within 30 seconds.");
+            throw new TimeoutException($"NASM did not finish within {timeoutSeconds} seconds. " +
+                $"Arguments: {string.Join(" ", start.ArgumentList)}; stderr: {error.GetAwaiter().GetResult()}");
         }
         Assert.True(process.ExitCode == 0, error.GetAwaiter().GetResult());
     }

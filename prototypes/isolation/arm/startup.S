@@ -91,10 +91,17 @@ module_start:
  pop {r4,lr}
  cmp r0, #0
  beq 9f
- /* Disable timer before switching to the supervisor thread. */
+ /* Stop SysTick and clear an already-pending tick before exception
+    return, not after returning to the inactive supervisor. Otherwise
+    a tick racing with SVC/fault completion can tail-chain here. */
  ldr r1, =0xe000e010
  movs r2, #0
  str r2, [r1]
+ ldr r1, =0xe000ed04
+ mov r2, #0x02000000
+ str r2, [r1]
+ dsb
+ isb
  movs r1, #0
  msr control, r1
  isb
