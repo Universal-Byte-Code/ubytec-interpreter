@@ -326,6 +326,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         var causal = _causal;
         PortableOrderedEvent? latestDependency = null;
         bool distinctEffectEdges = true;
+        bool normalizedCreationEdges = false;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationCausality))
         {
         _indices.TryGetValue(id.Context.Ordinal, out index);
@@ -336,7 +337,16 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         if (last is null && _creation.TryGetValue(id.Context, out var creation))
         {
             if (effect is not null)
-                effect = effect with { Dependencies = Array.AsReadOnly(effect.Dependencies.Append(creation).Distinct().ToArray()) };
+            {
+                // Creation normalization owns its result and already proves
+                // stable distinctness. Do not snapshot or hash it a second time.
+                var edges = effect.Dependencies;
+                var normalized = ReferenceEquals(edges, Array.Empty<PortableRuntimeEventId>())
+                    ? new[] { creation }
+                    : edges.Append(creation).Distinct().ToArray();
+                effect = effect with { Dependencies = Array.AsReadOnly(normalized) };
+                normalizedCreationEdges = true;
+            }
             else if (dependency is null || dependency == creation) dependency = creation;
             else throw new InvalidDataException("First lifecycle event must include creation dependency.");
         }
@@ -351,7 +361,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         // Reuse the immutable effect itself in this common case. Do not
         // trust an arbitrary caller-owned collection merely because it
         // currently reports Count == 0 or implements IReadOnlyList.
-        if (effect is not null && !ReferenceEquals(effect.Dependencies, Array.Empty<PortableRuntimeEventId>()))
+        if (effect is not null && !normalizedCreationEdges &&
+            !ReferenceEquals(effect.Dependencies, Array.Empty<PortableRuntimeEventId>()))
         {
             var dependencies = effect.Dependencies.ToArray();
             effect = effect with { Dependencies = dependencies.Length == 0
@@ -362,7 +373,12 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             var edges = effect.Dependencies;
             // Prove distinctness during the mandatory identity walk. Only
             // the ledger-owned frozen list may subsequently be shared.
-            HashSet<PortableRuntimeEventId>? seen = dependency is null && edges.Count > 1
+            // Two edges need only one exact comparison, not hash-table
+            // initialization and clearing. Creation edges are already distinct.
+            bool checkDistinct = dependency is null && !normalizedCreationEdges;
+            if (checkDistinct && edges.Count == 2)
+                distinctEffectEdges = edges[0] != edges[1];
+            HashSet<PortableRuntimeEventId>? seen = checkDistinct && edges.Count > 2
                 ? edges.Count <= 1024 ? (_projectionSeen ??= new()) : new()
                 : null;
             try
