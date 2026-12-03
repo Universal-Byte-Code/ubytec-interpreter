@@ -618,4 +618,52 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
                 Assert.Equal(oracle.CounterGeneric(p, values, d), state.Counter(d));
         }
     }
+
+    [Theory]
+    [InlineData(1)]
+    [InlineData(8)]
+    [InlineData(16)]
+    [InlineData(64)]
+    public void MutableBindingsRepairOnlyChangedLeafAndKeepInputSlotIdentity(int fragmentSize)
+    {
+        var memo = new PortableCausalTopologyMemo(32);
+        const int count = 129, split = 63;
+        var rng = new Random(71084);
+        var rows = Enumerable.Range(0, count).Select(i =>
+        {
+            ulong first = (ulong)(count - i), step = (ulong)(i % 7 + 1);
+            return new Row(first, first + step * 128, step);
+        }).ToArray();
+        var values = Enumerable.Range(0, count).Select(i => (ulong)i + 1).ToArray();
+        var state = memo.CompileMutableDagMeet(rows, split, values, fragmentSize);
+        var independent = memo.CompileMutableDagMeet(rows, split, values, fragmentSize);
+        ulong before = independent.Counter(129);
+        for (int n = 0; n < 128; ++n)
+        {
+            int slot = rng.Next(count);
+            ulong value = n % 7 == 0 ? ulong.MaxValue : (ulong)rng.Next(100);
+            if (n % 2 == 0)
+            {
+                ulong first = (ulong)rng.Next(200), step = (ulong)rng.Next(1, 16);
+                rows[slot] = new Row(first, first + step * (ulong)rng.Next(32), step);
+                state.ReplaceRow(slot, rows[slot], value);
+                Assert.InRange(state.LastReboundSlots, 1, fragmentSize);
+            }
+            else
+            {
+                state.SetCounter(slot, value);
+                Assert.Equal(0, state.LastGeometryNodes);
+                Assert.Equal(1, state.LastReboundSlots);
+            }
+            values[slot] = value;
+            for (int k = 0; k < count; ++k) Assert.Equal(values[k], state.ValueAt(k));
+            var oracle = memo.Compile(rows, out var p, out _).CompileMeet(split, out _);
+            for (ulong d = 0; d < 600; d += 11)
+                Assert.Equal(oracle.CounterGeneric(p, values, d), state.Counter(d));
+        }
+        Assert.Equal(before, independent.Counter(129));
+        var preserved = Enumerable.Range(0, count).Select(state.ValueAt).ToArray();
+        Assert.Throws<ArgumentException>(() => state.ReplaceRow(0, new Row(0, 3, 2), 77));
+        Assert.Equal(preserved, Enumerable.Range(0, count).Select(state.ValueAt).ToArray());
+    }
 }

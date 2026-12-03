@@ -993,6 +993,82 @@ internal sealed class PortableCausalTopologyMemo
         return new BoundDagMeet(left, right, previous.Split, previous.Count, geometry, bindings);
     }
 
+
+    // Single-owner, mutable counter plane for workloads that do not need
+    // persistent snapshots. Geometry remains immutable and internable.
+    // The inverse permutation permits O(1) counter writes; a geometry
+    // change repairs only its affected leaf. Not thread-safe.
+    internal sealed class MutableDagMeet
+    {
+        private readonly PortableCausalTopologyMemo memo;
+        private DagMeet geometry;
+        private readonly int[] canonicalToInput, inputToCanonical;
+        private readonly ulong[] counters;
+        internal int Count => counters.Length;
+        internal int LastGeometryNodes { get; private set; }
+        internal int LastReboundSlots { get; private set; }
+
+        internal MutableDagMeet(PortableCausalTopologyMemo memo, ReadOnlySpan<Row> input, int split,
+            ReadOnlySpan<ulong> values, int fragmentSize, bool useCache)
+        {
+            this.memo = memo;
+            canonicalToInput = new int[input.Length];
+            inputToCanonical = new int[input.Length];
+            counters = new ulong[input.Length];
+            geometry = memo.CompileDagMeet(input, split, canonicalToInput, fragmentSize, useCache);
+            BindCanonicalValues(values, canonicalToInput, counters);
+            for (int i = 0; i < Count; ++i) inputToCanonical[canonicalToInput[i]] = i;
+        }
+
+        internal ulong Counter(ulong dimension) => geometry.Counter(counters, dimension);
+
+        internal ulong ValueAt(int slot) => counters[inputToCanonical[slot]];
+
+        internal void SetCounter(int slot, ulong value)
+        {
+            counters[inputToCanonical[slot]] = value;
+            LastGeometryNodes = 0;
+            LastReboundSlots = 1;
+        }
+
+        internal void ReplaceRow(int slot, Row replacement, ulong? value = null, bool useCache = true)
+        {
+            if ((uint)slot >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(slot));
+            int offset = slot < geometry.split ? 0 : geometry.split;
+            var node = slot < geometry.split ? geometry.LeftRoot! : geometry.RightRoot!;
+            while (node.Leaf is null)
+            {
+                int middle = offset + node.Left.Node.Count;
+                if (slot < middle) node = node.Left.Node;
+                else { offset = middle; node = node.Right.Node; }
+            }
+            int length = node.Count;
+            Span<ulong> original = stackalloc ulong[length];
+            for (int i = 0; i < length; ++i)
+                original[i] = counters[inputToCanonical[offset + i]];
+            if (value is { } updated) original[slot - offset] = updated;
+
+            // UpdateDagRow validates the replacement before changing the map.
+            var next = memo.UpdateDagRow(geometry, slot, replacement, canonicalToInput, useCache);
+            for (int i = offset; i < offset + length; ++i)
+            {
+                int source = canonicalToInput[i];
+                inputToCanonical[source] = i;
+                counters[i] = original[source - offset];
+            }
+            geometry = next;
+            LastGeometryNodes = next.VisitedNodes;
+            LastReboundSlots = length;
+        }
+    }
+
+    internal MutableDagMeet CompileMutableDagMeet(ReadOnlySpan<Row> input, int split,
+        ReadOnlySpan<ulong> values, int fragmentSize = 8, bool useCache = true)
+    {
+        if (values.Length != input.Length) throw new ArgumentException("Counter slots do not match topology.");
+        return new MutableDagMeet(this, input, split, values, fragmentSize, useCache);
+    }
+
     private Plan Lookup(ReadOnlySpan<Row> scratch, ulong hash, out bool hit, bool useCache)
     {
         hit = false;

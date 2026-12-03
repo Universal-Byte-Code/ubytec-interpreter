@@ -909,25 +909,34 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 expected[j * probes + k] = Math.Min(left, right);
             }
         }
-        var times = new double[3, samples];
-        var alloc = new long[3, samples];
-        var nodes = new long[3, samples];
+        var times = new double[4, samples];
+        var alloc = new long[4, samples];
+        var nodes = new long[4, samples];
         var observed = new ulong[dimensions.Length];
         var map = new int[rows];
         var bound = new ulong[rows];
         for (int sample = 0; sample < samples; ++sample)
-            for (int offset = 0; offset < 3; ++offset)
+            for (int offset = 0; offset < 4; ++offset)
             {
-                int mode = (sample + offset) % 3;
+                int mode = (sample + offset) % 4;
                 var memo = new PortableCausalTopologyMemo();
                 initial.CopyTo(source, 0);
                 var state = memo.CompileDagMeet(source, split, map);
                 var persistent = mode == 2 ? memo.CompileBoundDagMeet(source, split, values) : null;
+                var mutable = mode == 3 ? memo.CompileMutableDagMeet(source, split, values) : null;
                 long visited = 0;
                 long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
                 for (int j = 0; j < updates; ++j)
                 {
                     source[slots[j]] = replacements[j];
+                    if (mode == 3)
+                    {
+                        mutable!.ReplaceRow(slots[j], replacements[j]);
+                        visited += mutable.LastGeometryNodes;
+                        for (int k = 0; k < probes; ++k)
+                            observed[j * probes + k] = mutable.Counter(dimensions[j * probes + k]);
+                        continue;
+                    }
                     if (mode == 2)
                     {
                         persistent = memo.UpdateBoundDag(persistent!, slots[j], replacements[j]);
@@ -948,13 +957,13 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 nodes[mode, sample] = visited;
                 Assert.Equal(expected, observed);
             }
-        for (int mode = 0; mode < 3; ++mode)
+        for (int mode = 0; mode < 4; ++mode)
         {
             int m = mode;
             double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
             long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
             output.WriteLine(FormattableString.Invariant(
-                $"dag-update,rows={rows},mode={(mode == 0 ? "incremental" : mode == 1 ? "rebuild" : "persistent_binding")},updates={updates},nodes={nodes[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+                $"dag-update,rows={rows},mode={(mode == 0 ? "incremental" : mode == 1 ? "rebuild" : mode == 2 ? "persistent_binding" : "mutable_binding")},updates={updates},nodes={nodes[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
 
@@ -985,13 +994,13 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
             for (int k = 0; k < probes; ++k)
                 expected[j * probes + k] = oracle.CounterGeneric(p, values, dimensions[j * probes + k]);
         }
-        var times = new double[2, samples];
-        var alloc = new long[2, samples];
+        var times = new double[3, samples];
+        var alloc = new long[3, samples];
         var observed = new ulong[dimensions.Length];
         for (int sample = 0; sample < samples; ++sample)
-            for (int offset = 0; offset < 2; ++offset)
+            for (int offset = 0; offset < 3; ++offset)
             {
-                int mode = (sample + offset) % 2;
+                int mode = (sample + offset) % 3;
                 initial.CopyTo(values, 0);
                 var memo = new PortableCausalTopologyMemo();
                 var state = memo.CompileBoundDagMeet(input, split, values, fragmentSize);
@@ -999,6 +1008,7 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 ulong[] bound = new ulong[rows];
                 var external = memo.CompileDagMeet(input, split, map, fragmentSize);
                 PortableCausalTopologyMemo.BindCanonicalValues(values, map, bound);
+                var mutable = mode == 2 ? memo.CompileMutableDagMeet(input, split, values, fragmentSize) : null;
                 long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
                 for (int j = 0; j < updates; ++j)
                 {
@@ -1007,6 +1017,12 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                         state = memo.UpdateBoundDag(state, slots[j], value: replacements[j]);
                         for (int k = 0; k < probes; ++k)
                             observed[j * probes + k] = state.Counter(dimensions[j * probes + k]);
+                    }
+                    else if (mode == 2)
+                    {
+                        mutable!.SetCounter(slots[j], replacements[j]);
+                        for (int k = 0; k < probes; ++k)
+                            observed[j * probes + k] = mutable.Counter(dimensions[j * probes + k]);
                     }
                     else
                     {
@@ -1020,13 +1036,13 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 alloc[mode, sample] = GC.GetAllocatedBytesForCurrentThread() - before;
                 Assert.Equal(expected, observed);
             }
-        for (int mode = 0; mode < 2; ++mode)
+        for (int mode = 0; mode < 3; ++mode)
         {
             int m = mode;
             double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
             long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
             output.WriteLine(FormattableString.Invariant(
-                $"bound-counter-update,rows={rows},fragment={fragmentSize},mode={(mode == 0 ? "persistent" : "external_rebind")},updates={updates},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+                $"bound-counter-update,rows={rows},fragment={fragmentSize},mode={(mode == 0 ? "persistent" : mode == 1 ? "external_rebind" : "mutable")},updates={updates},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
 }
