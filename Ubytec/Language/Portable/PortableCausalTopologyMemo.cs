@@ -30,6 +30,8 @@ internal sealed class PortableCausalTopologyMemo
         internal ulong Hash { get; }
         internal int Count => rows.Length;
         internal Row GeometryAt(int slot) => rows[slot];
+        internal ulong OccupiedResidues { get; }
+        internal ulong CandidateSlots(ulong coordinate) => candidates![coordinate & 63];
 
         internal Plan(ReadOnlySpan<Row> normalized, ulong hash)
         {
@@ -50,6 +52,7 @@ internal sealed class PortableCausalTopologyMemo
                 for (int j = 0; j < limit; ++j)
                 {
                     candidates[residue] |= bit;
+                    OccupiedResidues |= 1UL << residue;
                     residue = (residue + step) & 63;
                     if (residue == initial) break;
                 }
@@ -609,26 +612,51 @@ internal sealed class PortableCausalTopologyMemo
         internal int Count { get; }
         internal ulong Extent { get; }
         internal ulong Hash { get; }
+        internal ulong OccupiedResidues { get; }
 
         internal DagNode(Plan? leaf, Edge left, Edge right, ulong extent, ulong hash)
         {
             Leaf = leaf; Left = left; Right = right;
             Count = leaf is not null ? leaf.Count : checked(left.Node.Count + right.Node.Count);
             Extent = extent; Hash = hash;
+            OccupiedResidues = leaf is not null ? leaf.OccupiedResidues :
+                TransformResidues(left) | TransformResidues(right);
         }
 
+
+        // Affine image of the child's exact residue support. Arithmetic is
+        // performed modulo 64, so even full-domain placements cannot overflow.
+        private static ulong TransformResidues(Edge edge)
+        {
+            ulong mask = edge.Node.OccupiedResidues;
+            int anchor = (int)(edge.Placement.Anchor & 63), scale = (int)(edge.Placement.Scale & 63);
+            if (scale == 1) return BitOperations.RotateLeft(mask, anchor);
+            ulong result = 0;
+            while (mask != 0)
+            {
+                int bit = BitOperations.TrailingZeroCount(mask);
+                mask &= mask - 1;
+                result |= 1UL << ((anchor + bit * scale) & 63);
+            }
+            return result;
+        }
+
+        internal bool HasResidue(ulong coordinate) => (OccupiedResidues & (1UL << (int)(coordinate & 63))) != 0;
 
         // Exact candidate slots for a single coordinate. A bounded scratch
         // buffer limits cache admission, never evaluation or state size.
         internal bool CollectSlots(Placement placement, ulong dimension, int offset,
             Span<int> slots, ref int used)
         {
-            if (!placement.TryNormalize(dimension, out ulong coordinate) || coordinate > Extent)
+            if (!placement.TryNormalize(dimension, out ulong coordinate) || coordinate > Extent || !HasResidue(coordinate))
                 return true;
             if (Leaf is { } leaf)
             {
-                for (int i = 0; i < leaf.Count; ++i)
+                ulong bits = leaf.CandidateSlots(coordinate);
+                while (bits != 0)
                 {
+                    int i = BitOperations.TrailingZeroCount(bits);
+                    bits &= bits - 1;
                     Row row = leaf.GeometryAt(i);
                     if (coordinate < row.First || coordinate > row.Last ||
                         (row.Step > 1 && (coordinate - row.First) % row.Step != 0)) continue;
@@ -641,16 +669,17 @@ internal sealed class PortableCausalTopologyMemo
                 Right.Node.CollectSlots(Right.Placement, coordinate, offset + Left.Node.Count, slots, ref used);
         }
 
-        internal ulong Counter(Placement placement, ReadOnlySpan<ulong> values, ulong dimension, ulong limit)
+        internal ulong Counter(Placement placement, ReadOnlySpan<ulong> values, ulong dimension, ulong limit, bool pruneResidues = true)
         {
-            if (limit == 0 || !placement.TryNormalize(dimension, out ulong coordinate) || coordinate > Extent)
+            if (limit == 0 || !placement.TryNormalize(dimension, out ulong coordinate) || coordinate > Extent ||
+                (pruneResidues && !HasResidue(coordinate)))
                 return 0;
             if (Leaf is { } leaf)
-                return Math.Min(limit, leaf.Counter(new Placement(0, 1), values, coordinate));
+                return leaf.Counter(new Placement(0, 1), values, coordinate, limit);
             int split = Left.Node.Count;
-            ulong left = Left.Node.Counter(Left.Placement, values[..split], coordinate, limit);
+            ulong left = Left.Node.Counter(Left.Placement, values[..split], coordinate, limit, pruneResidues);
             if (left == limit) return left;
-            return Math.Max(left, Right.Node.Counter(Right.Placement, values[split..], coordinate, limit));
+            return Math.Max(left, Right.Node.Counter(Right.Placement, values[split..], coordinate, limit, pruneResidues));
         }
     }
 
@@ -692,12 +721,12 @@ internal sealed class PortableCausalTopologyMemo
             return CounterUnpruned(values, dimension);
         }
 
-        internal ulong CounterUnpruned(ReadOnlySpan<ulong> values, ulong dimension)
+        internal ulong CounterUnpruned(ReadOnlySpan<ulong> values, ulong dimension, bool pruneResidues = true)
         {
             if (values.Length != count) throw new ArgumentException("Counter slots do not match topology.");
             if (LeftRoot is not { } left || RightRoot is not { } right) return 0;
-            ulong limit = left.Counter(leftPlacement, values[..split], dimension, ulong.MaxValue);
-            return right.Counter(rightPlacement, values[split..], dimension, limit);
+            ulong limit = left.Counter(leftPlacement, values[..split], dimension, ulong.MaxValue, pruneResidues);
+            return right.Counter(rightPlacement, values[split..], dimension, limit, pruneResidues);
         }
     }
 
@@ -1088,6 +1117,8 @@ internal sealed class PortableCausalTopologyMemo
 
         internal ulong Counter(ulong dimension) => geometry.Counter(counters, dimension);
         internal ulong CounterWithoutMeetPruning(ulong dimension) => geometry.CounterUnpruned(counters, dimension);
+        internal ulong CounterWithoutResiduePruning(ulong dimension) => geometry.MayMeet(dimension)
+            ? geometry.CounterUnpruned(counters, dimension, pruneResidues: false) : 0;
 
 
         // Optional execution-local inline cache for repeated coordinates.
@@ -1112,20 +1143,20 @@ internal sealed class PortableCausalTopologyMemo
 
         private Probe BuildProbe(ulong dimension)
         {
-        Span<int> scratch = stackalloc int[64];
-        int used = 0, leftCount = 0;
-        int[]? selected = null;
-        if (!geometry.MayMeet(dimension) || geometry.LeftRoot is not { } left || geometry.RightRoot is not { } right)
-            selected = [];
-        else if (left.CollectSlots(geometry.leftPlacement, dimension, 0, scratch, ref used))
-        {
-            leftCount = used;
-            if (leftCount == 0) selected = [];
-            else if (right.CollectSlots(geometry.rightPlacement, dimension, geometry.split, scratch, ref used))
-                selected = used == leftCount ? [] : scratch[..used].ToArray();
-        }
-        if (selected is { Length: 0 }) leftCount = 0;
-        return new Probe(epoch, dimension, leftCount, selected);
+            Span<int> scratch = stackalloc int[64];
+            int used = 0, leftCount = 0;
+            int[]? selected = null;
+            if (!geometry.MayMeet(dimension) || geometry.LeftRoot is not { } left || geometry.RightRoot is not { } right)
+                selected = [];
+            else if (left.CollectSlots(geometry.leftPlacement, dimension, 0, scratch, ref used))
+            {
+                leftCount = used;
+                if (leftCount == 0) selected = [];
+                else if (right.CollectSlots(geometry.rightPlacement, dimension, geometry.split, scratch, ref used))
+                    selected = used == leftCount ? [] : scratch[..used].ToArray();
+            }
+            if (selected is { Length: 0 }) leftCount = 0;
+            return new Probe(epoch, dimension, leftCount, selected);
         }
 
         // Two-touch admission; four ways per set prevent a small recurrent

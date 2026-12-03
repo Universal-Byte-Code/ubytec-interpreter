@@ -777,4 +777,47 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         dense.SetCounter(0, ulong.MaxValue);
         Assert.Equal(128UL, dense.CounterAdaptive(50));
     }
+
+    [Fact]
+    public void DagResidueSupportIsExactUnderAffineCompositionAndUpdates()
+    {
+        var memo = new PortableCausalTopologyMemo(32);
+        var rng = new Random(71086);
+        const int count = 129, split = 63;
+        var rows = Enumerable.Range(0, count).Select(i =>
+        {
+            ulong first = (ulong)rng.Next(0, 128), step = (ulong)rng.Next(1, 150);
+            return new Row(first, first + step * (ulong)rng.Next(0, 12), step);
+        }).ToArray();
+        ulong[] values = Enumerable.Range(0, count).Select(i => (ulong)i + 1).ToArray();
+        var state = memo.CompileMutableDagMeet(rows, split, values, 8);
+        for (int pass = 0; pass < 24; ++pass)
+        {
+            int slot = rng.Next(count);
+            ulong first = (ulong)rng.Next(128), step = (ulong)rng.Next(1, 150);
+            rows[slot] = new Row(first, first + step * (ulong)rng.Next(0, 12), step);
+            state.ReplaceRow(slot, rows[slot]);
+            for (ulong d = 0; d < 1800; d += 7)
+            {
+                ulong left = 0, right = 0;
+                for (int n = 0; n < count; ++n)
+                {
+                    Row r = rows[n];
+                    if (d < r.First || d > r.Last || (r.Step != 0 && (d - r.First) % r.Step != 0)) continue;
+                    if (n < split) left = Math.Max(left, values[n]);
+                    else right = Math.Max(right, values[n]);
+                }
+                ulong expected = Math.Min(left, right);
+                Assert.Equal(expected, state.Counter(d));
+                Assert.Equal(expected, state.CounterWithoutResiduePruning(d));
+                Assert.Equal(expected, state.CounterAdaptive(d));
+            }
+        }
+        int[] map = new int[4];
+        var wide = memo.CompileDagMeet([new(0, ulong.MaxValue - 1, 2), new(1, ulong.MaxValue, 2),
+            new(ulong.MaxValue, ulong.MaxValue, 0), new(0, 0, 0)], 2, map, 1);
+        Assert.Equal(7UL, wide.Counter([5, 9, 7, 7], ulong.MaxValue));
+        Assert.Equal(5UL, wide.Counter([5, 9, 7, 7], 0));
+        Assert.Equal(0UL, wide.Counter([5, 9, 7, 7], 1));
+    }
 }

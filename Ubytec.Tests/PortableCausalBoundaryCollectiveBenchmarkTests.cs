@@ -1080,14 +1080,14 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
             for (int k = 0; k < probes; ++k)
                 expected[j * probes + k] = oracle.CounterGeneric(p, values, dimensions[j * probes + k]);
         }
-        var times = new double[4, samples];
-        var alloc = new long[4, samples];
-        var hits = new long[4, samples];
+        var times = new double[5, samples];
+        var alloc = new long[5, samples];
+        var hits = new long[5, samples];
         var observed = new ulong[dimensions.Length];
         for (int sample = 0; sample < samples; ++sample)
-            for (int offset = 0; offset < 4; ++offset)
+            for (int offset = 0; offset < 5; ++offset)
             {
-                int mode = (sample + offset) % 4;
+                int mode = (sample + offset) % 5;
                 var memo = new PortableCausalTopologyMemo();
                 var state = memo.CompileMutableDagMeet(input, split, initial);
                 long before = GC.GetAllocatedBytesForCurrentThread(), start = Stopwatch.GetTimestamp();
@@ -1097,7 +1097,7 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                     for (int k = 0; k < probes; ++k)
                     {
                         int n = j * probes + k;
-                        observed[n] = mode == 0 ? state.CounterCached(dimensions[n]) : mode == 1 ? state.Counter(dimensions[n]) : mode == 2 ? state.CounterWithoutMeetPruning(dimensions[n]) : state.CounterAdaptive(dimensions[n]);
+                        observed[n] = mode == 0 ? state.CounterCached(dimensions[n]) : mode == 1 ? state.Counter(dimensions[n]) : mode == 2 ? state.CounterWithoutMeetPruning(dimensions[n]) : mode == 3 ? state.CounterAdaptive(dimensions[n]) : state.CounterWithoutResiduePruning(dimensions[n]);
                     }
                 }
                 times[mode, sample] = Stopwatch.GetElapsedTime(start).TotalMilliseconds * 1000000 / updates;
@@ -1105,13 +1105,13 @@ public sealed class PortableCausalBoundaryCollectiveBenchmarkTests(ITestOutputHe
                 hits[mode, sample] = mode == 3 ? state.AdaptiveHits : state.ProbeHits;
                 Assert.Equal(expected, observed);
             }
-        for (int mode = 0; mode < 4; ++mode)
+        for (int mode = 0; mode < 5; ++mode)
         {
             int m = mode;
             double ns = Enumerable.Range(0, samples).Select(i => times[m, i]).Order().ElementAt(3);
             long bytes = Enumerable.Range(0, samples).Select(i => alloc[m, i]).Order().ElementAt(3);
             output.WriteLine(FormattableString.Invariant(
-                $"coordinate-cache,rows={rows},distinct={distinct},overlap={overlap},mode={(mode == 0 ? "cached" : mode == 1 ? "dag" : mode == 2 ? "dag_unpruned" : "adaptive")},updates={updates},hits={hits[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
+                $"coordinate-cache,rows={rows},distinct={distinct},overlap={overlap},mode={(mode == 0 ? "cached" : mode == 1 ? "dag" : mode == 2 ? "dag_unpruned" : mode == 3 ? "adaptive" : "dag_no_residues")},updates={updates},hits={hits[m,3]},ns_per_update={ns:F1},alloc={bytes},samples={samples}"));
         }
     }
 }
