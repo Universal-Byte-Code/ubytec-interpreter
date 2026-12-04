@@ -242,6 +242,49 @@ public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper o
         Assert.Throws<InvalidDataException>(() => ledger.CompareCausal(unknown, graph.Rows[0].Effect.Id));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OccurrenceAdmissionRejectsUnresolvedCyclesButAllowsRecurringContexts(bool verify)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 32, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(verify ? PortableLiveCausalMode.Verify : PortableLiveCausalMode.Adaptive);
+        PortableRuntimeEventId Id(ulong lane, ulong sequence) => new(new(session, lane), sequence);
+        var a1 = Id(0, 1);
+        var b1 = Id(1, 1);
+        var a2 = Id(0, 2);
+        var b2 = Id(1, 2);
+        PortableTemporalEffect Effect(PortableRuntimeEventId id, ulong ordinal,
+            params PortableRuntimeEventId[] predecessors) =>
+            new(id, PortableTemporalEffectKind.Yield, ordinal, 0, predecessors);
+        // Neither first occurrence of a mutual-dependency cycle is admitted.
+        Assert.Throws<InvalidDataException>(() => ledger.Publish(Effect(a1, 1, b1)));
+        Assert.Throws<InvalidDataException>(() => ledger.Publish(Effect(b1, 1, a1)));
+        Assert.Throws<InvalidDataException>(() => ledger.Publish(Effect(a1, 1, a1)));
+        Assert.Equal(0, ledger.VerifiedCausalCount);
+        Assert.Empty(ledger.CausalFrontier());
+        // Unfold recurrence over distinct occurrences, preserving the
+        // repeated A -> B -> A -> B topology at the context level.
+        ledger.Publish(Effect(a1, 1));
+        ledger.Publish(Effect(b1, 2, a1));
+        Assert.Throws<InvalidDataException>(() => ledger.Publish(Effect(a2, 3, b2)));
+        Assert.Equal(2, ledger.VerifiedCausalCount);
+        Assert.Equal(new[] { b1 }, ledger.CausalFrontier());
+        ledger.Publish(Effect(a2, 3, b1));
+        ledger.Publish(Effect(b2, 4, a2));
+        Assert.Equal(4, ledger.VerifiedCausalCount);
+        Assert.Equal(new[] { b2 }, ledger.CausalFrontier());
+        var chain = new[] { a1, b1, a2, b2 };
+        for (int i = 0; i < chain.Length; ++i)
+            for (int j = 0; j < chain.Length; ++j)
+            {
+                var expected = i == j ? CausalRelation.Equal : i < j ? CausalRelation.Before : CausalRelation.After;
+                Assert.Equal(expected, ledger.CompareCausal(chain[i], chain[j]));
+                Assert.Equal(expected, ledger.CompareCausal(chain[i], chain[j], useAdmissionOrder: false));
+            }
+    }
+
     [Fact]
     public void AdmissionOrderPairedQueries()
     {

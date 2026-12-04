@@ -2,6 +2,49 @@
  
 The implementation language of the runtime is Ubytec. The existing C# temporal reference is retained as an executable oracle, not a dependency of the native scheduler. Compose the files in `sources.txt` with `TemporalRuntimeSource.Compose`, then compile the resulting source via the normal semantic source -> indexed UBCM -> x64 pipeline. No Python, additional opcode encoding, or C# turn callback is involved in native execution.
 
+## Temporal topology versus committed occurrence admission
+
+The runtime must distinguish three layers:
+
+1. **Represented temporal topology:** the relation defined by a model, potentially cyclic, periodic or non-well-founded. This is not restricted by the journal's rank.
+2. **Operational realization:** concrete occurrences with identities, local sequences, and admitted dependencies. A recurring context is not a repeated occurrence identity.
+3. **Publication:** an authenticated record of the finite admitted realization. The present serial ledger requires each named predecessor and the immediate local predecessor to have committed before the next occurrence. This is a regime-specific contract, not an ontological axiom.
+
+In the current well-founded occurrence regime, for every predecessor edge u -> v,
+commit(u) < commit(v). The natural-number commit rank strictly increases along
+every finite causal path, so it rules out cycles and infinite predecessor chains
+within this admitted graph. It does not imply that every pair ordered by commit
+rank is causally related. The adaptive index may resolve only the later committed
+row and test its exact counter for the earlier occurrence; same-context local
+sequence gives exact local order. This shortcut is exposed internally through
+`CompareWellFoundedCommitted` and invoked by the owning publication ledger after
+exact identity lookup. Verify still checks the independent sparse and
+bidirectional results. Disabling the shortcut is a diagnostic comparison within
+the same regime, not support for a different temporal topology.
+
+The following are architectural constraints for future extensions, not implemented
+features of this slice:
+
+- Recurrence and periodicity can already be unfolded into distinct concrete
+  occurrences. A cycle among the very same occurrence identities cannot be
+  admitted one edge at a time under this contract. Do not silently drop a
+  dependency, collapse event identity, or confuse mutual reachability with
+  identity. Any future cyclic representation needs its own semantics; SCC
+  condensation is one possible abstraction, not a mandated execution model.
+- An acyclic graph can still have an infinite descending predecessor chain.
+  Condensation alone does not establish well-foundedness. A future intensional
+  or coinductive representation must not require enumerating an infinite past
+  before representing an occurrence. Any realized boundary needs explicit
+  semantics for what is known, unknown or summarized; absent history is not
+  automatically a zero vector.
+- Admission ranks, sparse vectors, affine compression, frontiers and the journal
+  are mechanisms for a particular realization. Do not generalize their
+  assumptions to abstract topology or expose the optimized comparison as a
+  general graph relation. New regimes require explicit admission, reachability,
+  identity, recovery and verification contracts before being connected to
+  executable scheduling. No new temporal wire form, regime selector or cyclic
+  execution semantics is introduced here.
+
 ## Scope lifecycle
 
 Dynamic lexical ownership is mandatory. The context owns a bounded stack of

@@ -105,6 +105,9 @@ public sealed record PortableOrderedEvent(ulong CommitSequence, ulong LogicalTim
 /// Serial reference publication ledger. Caller supplies an already admitted order; this class is
 /// not a deterministic scheduler and must never arbitrate parallel requests by arrival time.
 /// Logical time tracks local order and an explicitly named, previously committed dependency.
+/// This is a finite occurrence-publication regime: every causal predecessor must
+/// already be admitted. Recurring contexts are allowed with distinct occurrences.
+/// Its commit rank is not a universal temporal order or a topology declaration.
 /// </summary>
 public sealed class PortableEventPublication(Guid session, int maxEvents = 100_000,
     PortableEventDomain domain = PortableEventDomain.Diagnostic) : IDisposable
@@ -188,7 +191,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         return (_causal ?? throw new InvalidOperationException("Causal verification is disabled."))
-            .Compare(RequireOrder(a), RequireOrder(b), useAdmissionOrder);
+            .CompareWellFoundedCommitted(RequireOrder(a), RequireOrder(b), useAdmissionOrder);
     }
     internal PortableRuntimeEventId[] CausalFrontier()
     {

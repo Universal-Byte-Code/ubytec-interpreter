@@ -1,8 +1,10 @@
 namespace Ubytec.Language.Portable;
 
-// Trusted, opt-in shadow of the admitted structural ledger. No payloads,
-// guest authority, persistence, or scheduling decisions enter this index.
-// Sparse vectors remain an independent oracle during integration.
+// Trusted, opt-in shadow of the finite, well-founded committed occurrence
+// graph of PortableEventPublication. Not a general temporal topology engine:
+// commit positions are realization ranks, not universal temporal coordinates.
+// No payloads, guest authority, persistence, or scheduling decisions enter
+// this index. Sparse vectors remain an independent oracle during integration.
 internal enum PortableLiveCausalMode { Disabled, Sparse, Adaptive, Verify }
 
 internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMode mode,
@@ -447,10 +449,12 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         committedCount++;
     }
 
-    // The publication ledger admits only existing predecessors before
-    // appending the next event. Commit order rules out one causal
-    // direction, but never proves the remaining direction by itself.
-    private CausalRelation CompareAdmitted(PortableOrderedEvent a, PortableOrderedEvent b)
+    // Only the well-founded publication contract permits this pruning:
+    // each concrete occurrence's predecessors are already committed.
+    // Rank is a strictly increasing witness along admitted edges, not
+    // an axiom about abstract cyclic or non-well-founded temporal graphs.
+    // Rank alone never establishes reachability.
+    private CausalRelation CompareWellFoundedAdmission(PortableOrderedEvent a, PortableOrderedEvent b)
     {
         if (a.Id == b.Id) return CausalRelation.Equal;
         if (a.CommitSequence == b.CommitSequence)
@@ -468,12 +472,16 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         return !covered ? CausalRelation.Concurrent : forward ? CausalRelation.Before : CausalRelation.After;
     }
 
-    internal CausalRelation Compare(PortableOrderedEvent a, PortableOrderedEvent b, bool useAdmissionOrder = true)
+    // The owner must supply exact committed occurrences from this ledger.
+    // The reference path is bidirectional finite-vector comparison, NOT
+    // a fallback implementation for cyclic/non-well-founded topology.
+    internal CausalRelation CompareWellFoundedCommitted(PortableOrderedEvent a, PortableOrderedEvent b,
+        bool useAdmissionOrder = true)
     {
         ValidateOrder(a);
         ValidateOrder(b);
         if (mode == PortableLiveCausalMode.Adaptive && useAdmissionOrder)
-            return CompareAdmitted(a, b);
+            return CompareWellFoundedAdmission(a, b);
         var left = ResolveValidated(a);
         var right = ResolveValidated(b);
         if (left.Id == right.Id) return CausalRelation.Equal;
@@ -484,7 +492,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         var actual = before ? CausalRelation.Before : after ? CausalRelation.After : CausalRelation.Concurrent;
         if (useOracle && actual != left.Oracle!.Compare(right.Oracle!))
             throw new InvalidDataException("Live causal relation differs from sparse oracle.");
-        if (mode == PortableLiveCausalMode.Verify && actual != CompareAdmitted(a, b))
+        if (mode == PortableLiveCausalMode.Verify && actual != CompareWellFoundedAdmission(a, b))
             throw new InvalidDataException("Admission-order relation differs from bidirectional causal relation.");
         return actual;
     }
