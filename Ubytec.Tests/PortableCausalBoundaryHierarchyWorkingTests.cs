@@ -82,6 +82,67 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
         Assert.Equal(CausalRelation.Equal, oracle.Compare(basis.ToRadix(session)));
     }
 
+    [Theory]
+    [InlineData(31, 0)]
+    [InlineData(32, 32)]
+    [InlineData(63, 0)]
+    [InlineData(64, 64)]
+    public void SharedForestSuffixSkipsOnlyIdenticalPersistentRoots(int blocks, int expectedShared)
+    {
+        Guid session = Guid.NewGuid();
+        var basis = PortableHierarchicalCausalBoundary.Empty(session, new PortableCausalTopologyMemo(64));
+        var oracle = PortableCausalBoundary.Empty(session);
+        const ulong stride = 4096;
+        int prefix = (blocks + 1) * 8;
+        PortableSymbolicCausalBoundary At(int i) => Part(session, stride, (ulong)i, 4, (ulong)i + 1);
+        for (int i = 0; i < prefix; ++i)
+        {
+            var part = At(i);
+            basis = basis.Join(part);
+            oracle = oracle.Join(part.ToRadix());
+        }
+        Assert.Equal((long)blocks, basis.SealedBlocks);
+        var left = basis;
+        var right = basis;
+        var expected = oracle;
+        for (int i = 0; i < 8; ++i)
+        {
+            var a = At(prefix + i);
+            var b = At(prefix + 8 + i);
+            left = left.Join(a);
+            right = right.Join(b);
+            expected = expected.Join(a.ToRadix()).Join(b.ToRadix());
+        }
+        // Radix overlays must still be merged, even if the whole forest is shared.
+        left = left.Tick(ulong.MaxValue);
+        right = right.Tick(ulong.MaxValue - 1);
+        expected = expected.Tick(ulong.MaxValue).Tick(ulong.MaxValue - 1);
+        Assert.Equal((long)blocks + 1, left.SealedBlocks);
+        Assert.Equal((long)blocks + 1, right.SealedBlocks);
+        var actual = left.JoinHierarchy(right, out long shared);
+        var reference = left.JoinHierarchy(right, out _, skipSharedSuffix: false);
+        Assert.Equal((long)expectedShared, shared);
+        Assert.Equal(reference.SealedBlocks, actual.SealedBlocks);
+        Assert.Equal(CausalRelation.Equal, expected.Compare(actual.ToRadix()));
+        Assert.Equal(CausalRelation.Equal, expected.Compare(reference.ToRadix()));
+        Assert.Equal(CausalRelation.Equal, expected.Compare(right.JoinHierarchy(left).ToRadix()));
+        Assert.Equal(CausalRelation.Equal, oracle.Compare(basis.ToRadix()));
+
+        // Subsequent unions may rearrange roots. Rejoin a descendant and
+        // independently constructed equal geometry; reference identity,
+        // never geometry or counters, is the admission proof.
+        var extended = actual.Join(At(prefix + 16));
+        var union = extended.JoinHierarchy(left, out _);
+        var unionReference = extended.JoinHierarchy(left, out _, skipSharedSuffix: false);
+        Assert.Equal(unionReference.SealedBlocks, union.SealedBlocks);
+        Assert.Equal(CausalRelation.Equal, extended.ToRadix().Compare(union.ToRadix()));
+        var independent = PortableHierarchicalCausalBoundary.Empty(session);
+        for (int i = 0; i < prefix; ++i) independent = independent.Join(At(i));
+        var independentUnion = basis.JoinHierarchy(independent, out long independentShared);
+        Assert.Equal(0L, independentShared);
+        Assert.Equal(CausalRelation.Equal, oracle.Compare(independentUnion.ToRadix()));
+    }
+
     [Fact]
     public void SealedTopologyReusesGeometryWithoutSharingValuesOrPlacement()
     {
@@ -274,6 +335,66 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
 // plans, rather than infer a speedup from cache-hit counts.
 public sealed class PortableLiveHierarchyMemoBenchmarkTests(Xunit.Abstractions.ITestOutputHelper output)
 {
+    [Fact]
+    public void SharedSuffixJoinComparison()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_EXEC_PROFILE") != "1") return;
+        var session = Guid.NewGuid();
+        foreach (int blocks in new[] { 16, 64, 256 })
+        {
+            const ulong stride = 8192;
+            const int joins = 64;
+            UInt128 length = (UInt128)1 << 40;
+            int prefix = (blocks + 1) * 8;
+            PortableSymbolicCausalBoundary At(int i) =>
+                PortableSymbolicCausalBoundary.Create(session, stride, (ulong)i,
+                    [new(0, length, (ulong)i + 1)]);
+            var basis = PortableHierarchicalCausalBoundary.Empty(session);
+            for (int i = 0; i < prefix; ++i) basis = basis.Join(At(i));
+            var left = basis;
+            var right = basis;
+            for (int i = 0; i < 8; ++i)
+            {
+                left = left.Join(At(prefix + i));
+                right = right.Join(At(prefix + 8 + i));
+            }
+            Assert.Equal((long)blocks + 1, left.SealedBlocks);
+            var exact = left.JoinHierarchy(right, out long shared);
+            Assert.Equal((long)blocks, shared);
+            var reference = left.JoinHierarchy(right, out _, skipSharedSuffix: false);
+            Assert.Equal(reference.SealedBlocks, exact.SealedBlocks);
+            for (int i = 0; i < prefix + 16; ++i)
+            {
+                ulong lane = (ulong)i;
+                Assert.Equal(lane + 1, exact.Counter(lane));
+                Assert.Equal(reference.Counter(lane), exact.Counter(lane));
+                Assert.Equal(reference.Counter(((ulong)length - 1) * stride + lane),
+                    exact.Counter(((ulong)length - 1) * stride + lane));
+            }
+            for (int sample = -2; sample < 5; ++sample)
+                for (int offset = 0; offset < 2; ++offset)
+                {
+                    bool prune = ((sample + 2 + offset) & 1) != 0;
+                    long total = 0, skipped = 0;
+                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long start = System.Diagnostics.Stopwatch.GetTimestamp();
+                    for (int j = 0; j < joins; ++j)
+                    {
+                        var result = left.JoinHierarchy(right, out long common, prune);
+                        total += result.SealedBlocks;
+                        skipped += common;
+                    }
+                    double elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+                    long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                    Assert.Equal(exact.SealedBlocks * joins, total);
+                    Assert.Equal(prune ? (long)blocks * joins : 0L, skipped);
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"live_shared_suffix,{blocks},{prune},{sample},{joins},{skipped},{elapsed:F0},{allocated}"));
+                }
+        }
+    }
+
     [Fact]
     public void MemoizedSealedLeafComparison()
     {
