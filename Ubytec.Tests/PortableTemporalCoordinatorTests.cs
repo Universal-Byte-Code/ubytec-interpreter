@@ -8,6 +8,28 @@ public sealed class PortableTemporalCoordinatorTests
     private static PortableTurnProposal Turn(PortableTurnKey key, PortableTurnKind kind, ulong value = 0) =>
         new(key, kind, value);
 
+    [Fact]
+    public void CoordinatorPublishesCanonicalEmptyDependenciesAndRetainsCreationEdge()
+    {
+        using var c = new PortableTemporalCoordinator();
+        c.EnableCausalVerification();
+        var context = c.CreateContext();
+        c.RunRound(k => Turn(k, PortableTurnKind.Yield));
+        c.RunRound(k => Turn(k, PortableTurnKind.Yield));
+        c.RunRound(k => Turn(k, PortableTurnKind.Terminate));
+
+        var creation = Assert.Single(c.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.ContextCreated);
+        var yields = c.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.Yield).ToArray();
+        Assert.Equal(2, yields.Length);
+        Assert.Equal(context, yields[0].Id.Context);
+        Assert.Equal(creation.Id, Assert.Single(yields[0].Effect!.Dependencies));
+        Assert.Same(Array.Empty<PortableRuntimeEventId>(), yields[1].Effect!.Dependencies);
+        Assert.Same(Array.Empty<PortableRuntimeEventId>(), creation.Effect!.Dependencies);
+        Assert.Equal(CausalRelation.Before, c.Publication.CompareCausal(creation.Id, yields[1].Id));
+        Assert.Equal(CausalRelation.Before, c.Publication.CompareCausal(yields[0].Id, yields[1].Id));
+        Assert.Equal(c.Events.Count, c.Publication.VerifiedCausalCount);
+    }
+
     [Theory]
     [InlineData((int)PortableLiveCausalMode.Sparse)]
     [InlineData((int)PortableLiveCausalMode.Adaptive)]

@@ -285,8 +285,11 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         PortableTemporalEffectKind kind, ulong value, ulong auxiliary = 0, params PortableRuntimeEventId[] dependencies)
     {
         Publication.RequireCapacity();
+        // Publication snapshots every nonempty caller-owned dependency array
+        // before admission. Do not wrap the empty array and force an otherwise
+        // unnecessary effect clone on ordinary scope, yield and lifecycle turns.
         return Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(Id(context)), kind,
-            Round, value, Array.AsReadOnly(dependencies), auxiliary),
+            Round, value, dependencies.Length == 0 ? Array.Empty<PortableRuntimeEventId>() : dependencies, auxiliary),
             JoinVisibility(visibility, ContextVisibility(context)));
     }
 
