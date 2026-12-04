@@ -44,6 +44,54 @@ public sealed class PortableEventBinaryCodecTests
         Assert.ThrowsAny<CryptographicException>(() => sealedValue.Open(cipher, order));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OptionalPredecessorPreservesRecordContractAndPublicProjection(bool secret)
+    {
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var id = new PortableRuntimeEventId(ctx, 3);
+        var parent = new PortableRuntimeEventId(ctx, 2);
+        var other = new PortableRuntimeEventId(new(Guid.NewGuid(), 1), 2);
+        var visibility = secret ? PortableEventVisibility.Secret : PortableEventVisibility.Public;
+        PortablePublishedEvent Make(PortableRuntimeEventId? dependency) =>
+            new PortablePublishedEvent(3, 5, id, null, null, null, dependency)
+            { Visibility = visibility };
+
+        var value = Make(parent);
+        var equivalent = Make(parent);
+        Assert.Equal(value, equivalent);
+        Assert.Equal(value.GetHashCode(), equivalent.GetHashCode());
+        Assert.NotEqual(value, Make(null));
+        Assert.NotEqual(value, Make(other));
+        Assert.Equal(value, value with { Dependency = parent });
+        Assert.Equal(Make(null), value with { Dependency = null });
+        Assert.Equal(Make(other), value with { Dependency = other });
+        Assert.Equal(parent, value.Dependency);
+        var (_, _, _, _, _, _, dependency, _, _, _, _) = value;
+        Assert.Equal(parent, dependency);
+
+        // A public record can be copied with a different identity without
+        // rebasing its explicitly supplied predecessor.
+        var copied = value with { Id = other };
+        Assert.Equal(parent, copied.Dependency);
+        var order = copied.ProjectPublic();
+        Assert.Equal(parent, Assert.Single(order.Dependencies));
+        Assert.Equal(other, order.Id);
+        if (secret) Assert.Null(order.PublicEvent);
+        else Assert.Same(copied, order.PublicEvent);
+
+        byte[] bytes = PortableEventBinaryCodec.Encode(value);
+        try
+        {
+            var decoded = PortableEventBinaryCodec.Decode(bytes);
+            Assert.Equal(value, decoded);
+            Assert.Equal(bytes, PortableEventBinaryCodec.Encode(decoded));
+            Assert.Equal(value, JsonSerializer.Deserialize<PortablePublishedEvent>(JsonSerializer.Serialize(value)));
+        }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
     [Fact]
     public void ScalarLifecycleAndDiagnosticFieldsRoundTrip()
     {

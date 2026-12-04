@@ -46,11 +46,21 @@ public sealed record PortablePublishedEvent(
     // Nullable observation structs otherwise reserve hundreds of bytes in
     // every event, even when absent. Box only present observations; the
     // immutable boxes preserve value equality, with-expressions and the
-    // positional public record contract. Do not box the separate causal edge.
+    // positional public record contract. The separate optional predecessor
+    // is absent from ordinary temporal effects, which carry their own edges.
+    // Box it only when present: the rare diagnostic predecessor pays an
+    // extra allocation rather than reserving its full identity in every row.
+    private readonly object? _dependency = Dependency;
     private readonly object? _lifecycle = Lifecycle;
     private readonly object? _instruction = Instruction;
     private readonly object? _fault = Fault;
     private readonly object? _scope = Scope;
+
+    public PortableRuntimeEventId? Dependency
+    {
+        get => (PortableRuntimeEventId?)_dependency;
+        init => _dependency = value;
+    }
 
     public PortableLifecycleEvent? Lifecycle
     {

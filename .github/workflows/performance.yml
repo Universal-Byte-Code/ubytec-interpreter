@@ -65,6 +65,10 @@ jobs:
         env:
           UBYTEC_PROVENANCE_BENCH: '1'
         run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableProvenanceFlowMemoBenchmarkTests.CompareWithinSameProcess --logger "console;verbosity=detailed" --logger "trx;LogFileName=provenance-flow-memo.trx" --results-directory artifacts/execution
+      - name: Publication optional predecessor allocation
+        env:
+          UBYTEC_PUBLICATION_SHAPE_BENCH: '1'
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortablePublicationShapeBenchmarkTests.MeasureOptionalPredecessorAllocation --logger "console;verbosity=detailed" --logger "trx;LogFileName=publication-shape.trx" --results-directory artifacts/execution
       - name: Serial temporal phase allocation profile
         if: always()
         env:
