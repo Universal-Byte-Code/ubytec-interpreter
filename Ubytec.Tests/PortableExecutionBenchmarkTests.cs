@@ -255,6 +255,31 @@ public sealed class PortableExecutionBenchmarkTests(ITestOutputHelper output)
         Assert.Equal((long)messages, warm.Results[1].Value!.Value.Bits);
         Assert.Equal(messages, warm.Events.Count(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend));
         Assert.Equal(messages, warm.Events.Count(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive));
+        // Compare actual managed execution of cross-context messages, not
+        // only synthetic ledger publication. Preserve the existing profile.
+        PortableLiveCausalMode[] modes = [PortableLiveCausalMode.Disabled, PortableLiveCausalMode.Sparse,
+            PortableLiveCausalMode.Adaptive, PortableLiveCausalMode.Verify];
+        for (int sample = -2; sample < 7; ++sample)
+            for (int offset = 0; offset < modes.Length; ++offset)
+            {
+                var mode = modes[(offset + sample + 2) % modes.Length];
+                long bytes = GC.GetTotalAllocatedBytes(precise: true);
+                long start = Stopwatch.GetTimestamp();
+                var measured = PortableTypedTemporal.Run(functions, [0, 1], fuel: 4096,
+                    pipes: [new(0, 1)], causalMode: mode);
+                double elapsed = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+                long allocated = GC.GetTotalAllocatedBytes(precise: true) - bytes;
+                using var captured = measured.Snapshot;
+                Assert.All(measured.Results, result => Assert.Null(result.Fault));
+                Assert.Equal((long)messages, measured.Results[1].Value!.Value.Bits);
+                Assert.Equal(warm.Events.Count, measured.Events.Count);
+                Assert.Equal(mode == PortableLiveCausalMode.Disabled ? 0 : measured.Events.Count,
+                    measured.IndexedCausalEvents);
+                Assert.True(PortableSnapshotTrace.ReplayEquals(baseline.Trace, captured.Trace));
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"live_causal_pipes,{mode},{sample},{elapsed:F0},{allocated},{measured.Events.Count},{measured.IndexedCausalEvents}"));
+            }
         for (int sample = 0; sample < 3; sample++)
         {
             using var profile = new PortableExecutionPhaseProfile();

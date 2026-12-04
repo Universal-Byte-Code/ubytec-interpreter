@@ -58,6 +58,29 @@ public sealed class PortableTypedProcessSourceTests
         Assert.Equal(snapshot.Trace.ToArray(), serialSnapshot.Trace.ToArray());
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CompiledProcessExecutionIndexesRealPipeEventsWithoutChangingReplay(bool parallel)
+    {
+        var batch = PortableTypedProcessSource.Compile(Source);
+        var baseline = PortableTypedTemporal.RunProcessModule(batch.Image, parallel: parallel);
+        using var expected = baseline.Snapshot;
+        Assert.Equal(0, baseline.IndexedCausalEvents);
+        foreach (var mode in new[] { PortableLiveCausalMode.Sparse, PortableLiveCausalMode.Adaptive, PortableLiveCausalMode.Verify })
+        {
+            var run = PortableTypedProcessSource.Run(batch, parallel: parallel, causalMode: mode);
+            using var snapshot = run.Snapshot;
+            Assert.All(run.Results, result => Assert.Null(result.Fault));
+            Assert.Equal(73L, run.Results[1].Value!.Value.Bits);
+            Assert.Equal(baseline.Events.Count, run.IndexedCausalEvents);
+            Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, snapshot.Trace));
+            var sent = Assert.Single(run.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend));
+            var received = Assert.Single(run.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive));
+            Assert.Contains(sent.Id, received.Effect!.Dependencies);
+        }
+    }
+
     [Fact]
     public void BinaryTopologyIsVerifiedIndependentlyOfSource()
     {

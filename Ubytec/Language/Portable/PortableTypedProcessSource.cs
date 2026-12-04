@@ -456,6 +456,7 @@ internal static class PortableTypedProcessSource
     // Explicit host admission. The declarations do not create external
     // endpoints or confer access to any pre-existing session.
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> Run(Batch batch,
-        int fuel = 100_000, bool parallel = false) =>
-        PortableTypedTemporal.RunProcessModule(batch.Image, fuel: fuel, parallel: parallel);
+        int fuel = 100_000, bool parallel = false,
+        PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled) =>
+        PortableTypedTemporal.RunProcessModule(batch.Image, fuel: fuel, parallel: parallel, causalMode: causalMode);
 }

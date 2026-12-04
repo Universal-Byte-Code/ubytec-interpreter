@@ -151,7 +151,8 @@ internal static class PortableTypedTemporal
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunProcessModule(
         ReadOnlySpan<byte> image, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096,
         bool parallel = false, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
-        int maxMessages = 4096, int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue)
+        int maxMessages = 4096, int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
+        PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0)
             throw new InvalidDataException("Invalid typed resource budget.");
@@ -163,6 +164,7 @@ internal static class PortableTypedTemporal
         int bound = EventBound(roots.Length, fuel, maxDepth, plan.Functions);
         using var coordinator = new PortableTemporalCoordinator(maxEvents: bound, maxContexts: roots.Length,
             maxMessages: maxMessages);
+        if (causalMode != PortableLiveCausalMode.Disabled) coordinator.EnableCausalIndex(causalMode);
         return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
             closedDigest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot)),
             pipes: topology.Pipes, media: topology.Media?.Select(m => m.Runtime()).ToArray(), aggregateMedia: topology.AllAggregateMedia(), aggregateValuePipes: topology.AggregateValuePipes,

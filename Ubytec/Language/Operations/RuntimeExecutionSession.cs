@@ -8,7 +8,11 @@ namespace Ubytec.Language.Operations;
 internal static class RuntimeExecutionSession
 {
     internal sealed record Outcome<TResult>(IReadOnlyList<TResult> Results,
-        PortableTemporalSnapshot Snapshot, IReadOnlyList<PortablePublishedEvent> Events);
+        PortableTemporalSnapshot Snapshot, IReadOnlyList<PortablePublishedEvent> Events)
+    {
+        // Trusted diagnostic, not snapshot/replay state or guest authority.
+        internal int IndexedCausalEvents { get; init; }
+    }
 
     internal static Outcome<TResult> Run<TEntry, TState, TProposal, TResult>(
         PortableTemporalCoordinator coordinator, PortableLoadedInstanceId loaded,
@@ -60,7 +64,8 @@ internal static class RuntimeExecutionSession
                 ? Array.AsReadOnly(states.Select(result).ToArray())
                 : collectResults(states.Length, i => result(states[i]));
             return new(results, snapshot,
-                copyEvents ? Array.AsReadOnly(coordinator.Events.ToArray()) : Array.Empty<PortablePublishedEvent>());
+                copyEvents ? Array.AsReadOnly(coordinator.Events.ToArray()) : Array.Empty<PortablePublishedEvent>())
+            { IndexedCausalEvents = coordinator.Publication.VerifiedCausalCount };
         }
         catch
         {
