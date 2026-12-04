@@ -8,6 +8,88 @@ namespace Ubytec.Tests;
 public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper output)
 {
     [Fact]
+    public void PagedJournalPreservesExactPositionsAcrossGrowthAndReplacement()
+    {
+        var pages = new PortableJournalPages<object>();
+        var expected = new List<object>();
+        int count = PortableJournalPages<object>.PageSize * 3 + 1;
+        for (int i = 0; i < count; i++)
+        {
+            var value = new object();
+            pages.Add(value);
+            expected.Add(value);
+            Assert.Equal(i + 1, pages.Count);
+            Assert.Same(value, pages[i]);
+        }
+        foreach (int i in new[] { 0, 3, 4, 255, 256, 511, 512, count - 1 })
+            pages[i] = expected[i] = new object();
+        for (int i = 0; i < count; i++) Assert.Same(expected[i], pages[i]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => pages[-1]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => pages[count]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => pages[count] = new object());
+    }
+
+    [Fact]
+    public void PagedPublicationRetainsExactIdentityAndProjectionAcrossPageBoundaries()
+    {
+        const int count = 1025;
+        Guid session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        using var ledger = new PortableEventPublication(session, count, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(PortableLiveCausalMode.Adaptive);
+        var events = new PortablePublishedEvent[count];
+        for (int i = 0; i < count; i++)
+            events[i] = ledger.Publish(new PortableTemporalEffect(new(context, (ulong)i + 1),
+                PortableTemporalEffectKind.Yield, (ulong)i, 0, Array.Empty<PortableRuntimeEventId>()));
+        var order = ledger.ProjectPublicTimeline();
+        var repeated = ledger.ProjectPublicTimeline();
+        for (int i = 0; i < count; i++)
+        {
+            Assert.Same(events[i], ledger.ReadCommitted(events[i].Id));
+            Assert.Same(events[i], order[i].PublicEvent);
+            Assert.Same(order[i], repeated[i]);
+        }
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(events[255].Id, events[1024].Id));
+        Assert.Throws<InvalidOperationException>(() => ledger.Publish(new PortableTemporalEffect(
+            new(context, (ulong)count + 1), PortableTemporalEffectKind.Yield, (ulong)count, 0, [])));
+    }
+
+    [Fact]
+    public void ComparePagedStorageWithGrowingList()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var row = (new object(), new object());
+        output.WriteLine("journal_storage,sample,rows,elapsed_ns,allocated_bytes");
+        for (int sample = -2; sample < 7; sample++)
+            for (int turn = 0; turn < 2; turn++)
+            {
+                bool paged = ((sample + turn) & 1) != 0;
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                if (paged)
+                {
+                    var storage = new PortableJournalPages<(object, object)>();
+                    for (int i = 0; i < count; i++) storage.Add(row);
+                    if (storage[count - 1] != row) throw new InvalidDataException("Paged row mismatch.");
+                    GC.KeepAlive(storage);
+                }
+                else
+                {
+                    var storage = new List<(object, object)>();
+                    for (int i = 0; i < count; i++) storage.Add(row);
+                    if (storage[count - 1] != row) throw new InvalidDataException("List row mismatch.");
+                    GC.KeepAlive(storage);
+                }
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"journal_storage_{(paged ? "paged" : "list")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+            }
+    }
+
+    [Fact]
     public void MeasureOptionalPredecessorAllocation()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;

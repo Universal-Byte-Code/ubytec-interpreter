@@ -197,7 +197,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         order = default;
         return false;
     }
-    private readonly List<Stored> _events = new();
+    private readonly PortableJournalPages<Stored> _events = new();
     // Serial publication owns this scratch. Retain only small fan-in
     // capacity; larger admitted graphs use temporary scratch, not a quota.
     private HashSet<PortableRuntimeEventId>? _projectionSeen;
@@ -292,7 +292,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
 
     internal int EventCount => _events.Count;
     internal PortableOrderedEvent LastOrder => MaterializeOrderAt(_events.Count - 1);
-    internal PortableRuntimeEventId LastEventId => _events[^1].Order.Id;
+    internal PortableRuntimeEventId LastEventId => _events[_events.Count - 1].Order.Id;
 
     // Resolve only an already committed event in this exact session.
     internal PortablePublishedEvent ReadCommitted(PortableRuntimeEventId id)
