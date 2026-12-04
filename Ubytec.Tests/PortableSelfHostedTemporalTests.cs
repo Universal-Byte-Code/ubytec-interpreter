@@ -5872,8 +5872,30 @@ public sealed class PortableSelfHostedTemporalTests
                                 // Verify exact physical membership, not just the serialized extent.
                                 using (var staged = new MemoryStream())
                                 {
-                                    var queueIndex = new MediumJournalRetirementQueue(retirementPath, retirementKey);
-                                    Assert.Equal(secondRetirement, queueIndex.Load(staged));
+                                    // Independently derive the domain-separated queue key from the
+                                    // fixture master. Neither the runtime's key nor a new authority
+                                    // accessor is needed for this authenticated format check.
+                                    Span<byte> ids = stackalloc byte[32];
+                                    secondHeads.JournalId.TryWriteBytes(ids[..16]);
+                                    retirementId.TryWriteBytes(ids[16..]);
+                                    using var mac = System.Security.Cryptography.IncrementalHash.CreateHMAC(
+                                        System.Security.Cryptography.HashAlgorithmName.SHA256, retirementKey);
+                                    mac.AppendData("UBYTEC-MEDIUM-RETIREMENT-LOG-V0\0"u8);
+                                    mac.AppendData(ids);
+                                    byte[] logKey = mac.GetHashAndReset();
+                                    byte[] queueKey = new byte[32];
+                                    try
+                                    {
+                                        System.Security.Cryptography.HMACSHA256.HashData(logKey,
+                                            "UBYTEC-MEDIUM-RETIREMENT-QUEUE-KEY-V0\0"u8, queueKey);
+                                        var queueIndex = new MediumJournalRetirementQueue(retirementPath, queueKey);
+                                        Assert.Equal(secondRetirement, queueIndex.Load(staged));
+                                    }
+                                    finally
+                                    {
+                                        System.Security.Cryptography.CryptographicOperations.ZeroMemory(logKey);
+                                        System.Security.Cryptography.CryptographicOperations.ZeroMemory(queueKey);
+                                    }
                                     Assert.Equal(3L * 40, staged.Length);
                                     var actualDigests = new List<string>();
                                     byte[] entries = staged.ToArray();
@@ -5904,6 +5926,7 @@ public sealed class PortableSelfHostedTemporalTests
                                     Assert.False(File.Exists(secondDeferredPath));
                                     Assert.Equal(124 + 40, new FileInfo(queuePath).Length);
                                     Assert.Throws<FileNotFoundException>(() => secondHeads.ReadBlock(retiredPayload));
+                                    Assert.Throws<FileNotFoundException>(() => secondHeads.ReadBlock(secondRootPayload));
                                     Assert.True(secondWriter.TryRead(3, new ulong[39]));
                                     // Already deleted candidates must be harmless
                                     // on subsequent passes (including crash retry).
