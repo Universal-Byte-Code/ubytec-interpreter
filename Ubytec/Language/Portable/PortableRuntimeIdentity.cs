@@ -286,17 +286,33 @@ public sealed class PortableRuntimeIdentity
             context.Stack.Peek().Instance, region, false);
     }
 
+    // Enumerate the concrete stack: its struct enumerator avoids the
+    // capturing predicate and boxed LINQ enumerator on every authority check.
+    // Suspended ancestors remain live; only the exact dynamic ID matches.
+    private static Activation? FindActivation(Context context, PortableActivationId id)
+    {
+        foreach (var active in context.Stack)
+            if (active.Id == id) return active;
+        return null;
+    }
+
     internal bool IsActivationLive(PortableActivationId id) =>
         _contexts.TryGetValue(id.Context, out var context) &&
-        context.Stack.Any(active => active.Id == id);
+        FindActivation(context, id) is not null;
 
     // Call admission must use the actual immediately suspended invocation,
     // not an arbitrary live ancestor or a different execution context.
-    internal bool IsDirectCaller(PortableActivationId caller, PortableActivationId callee) =>
-        caller.Context == callee.Context &&
-        _contexts.TryGetValue(callee.Context, out var context) &&
-        context.Stack.Count >= 2 && context.Stack.Peek().Id == callee &&
-        context.Stack.Skip(1).First().Id == caller;
+    internal bool IsDirectCaller(PortableActivationId caller, PortableActivationId callee)
+    {
+        if (caller.Context != callee.Context ||
+            !_contexts.TryGetValue(callee.Context, out var context) ||
+            context.Stack.Count < 2 || context.Stack.Peek().Id != callee)
+            return false;
+        int depth = 0;
+        foreach (var active in context.Stack)
+            if (depth++ == 1) return active.Id == caller;
+        return false;
+    }
 
     internal bool IsScopeLive(PortableScopeInstanceId id) =>
         _contexts.TryGetValue(id.Activation.Context, out var context) && context.Scopes.Contains(id);
@@ -310,7 +326,7 @@ public sealed class PortableRuntimeIdentity
         var context = GetContext(scope.Activation.Context);
         if (!context.Scopes.Contains(scope))
             throw new InvalidOperationException("Scope is not live.");
-        var active = context.Stack.FirstOrDefault(activation => activation.Id == scope.Activation)
+        var active = FindActivation(context, scope.Activation)
             ?? throw new InvalidOperationException("Activation is not live.");
         if (bindingIndex >= Instance(active.Instance).BindingCounts[checked((int)active.Function)])
             throw new ArgumentOutOfRangeException(nameof(bindingIndex));
@@ -423,7 +439,7 @@ public sealed class PortableRuntimeIdentity
     public PortableBindingInstanceId ResolveBindingIdentity(PortableActivationId id, uint bindingIndex)
     {
         Context context = GetContext(id.Context);
-        var active = context.Stack.FirstOrDefault(activation => activation.Id == id)
+        var active = FindActivation(context, id)
             ?? throw new InvalidOperationException("Activation is not live.");
         if (Instance(active.Instance).ManagedSource)
             throw new InvalidOperationException("Managed source binding requires a dynamic scope identity.");

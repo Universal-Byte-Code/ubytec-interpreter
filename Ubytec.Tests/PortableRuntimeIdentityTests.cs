@@ -291,6 +291,46 @@ public sealed class PortableRuntimeIdentityTests
     }
 
     [Fact]
+    public void ActivationLookupPreservesSuspendedAncestorsAndExactDirectCaller()
+    {
+        var runtime = new PortableRuntimeIdentity();
+        var module = runtime.RegisterManagedSource([2u], [1]);
+        var context = runtime.CreateContext();
+        var outer = runtime.Enter(context, module, 0);
+        var scope = runtime.EnterScope(outer);
+        var child = runtime.Enter(context, module, 0);
+        var leaf = runtime.Enter(context, module, 0);
+        var otherContext = runtime.CreateContext();
+        var foreign = runtime.Enter(otherContext, module, 0);
+
+        Assert.True(runtime.IsActivationLive(outer));
+        Assert.True(runtime.IsActivationLive(child));
+        Assert.True(runtime.IsActivationLive(leaf));
+        Assert.True(runtime.IsActivationLive(foreign));
+        Assert.Equal(outer, runtime.ResolveScopedBindingIdentity(scope, 0).Activation);
+        Assert.True(runtime.IsDirectCaller(child, leaf));
+        Assert.False(runtime.IsDirectCaller(outer, leaf));
+        Assert.False(runtime.IsDirectCaller(outer, child));
+        Assert.False(runtime.IsDirectCaller(foreign, leaf));
+        Assert.False(runtime.IsDirectCaller(leaf, leaf));
+
+        runtime.Leave(leaf);
+        Assert.False(runtime.IsActivationLive(leaf));
+        Assert.False(runtime.IsDirectCaller(child, leaf));
+        Assert.True(runtime.IsDirectCaller(outer, child));
+        runtime.Leave(child);
+        runtime.LeaveScope(scope);
+        runtime.Leave(outer);
+        runtime.RetireContext(context);
+        Assert.False(runtime.IsActivationLive(outer));
+        Assert.False(runtime.IsDirectCaller(outer, child));
+
+        runtime.Leave(foreign);
+        runtime.RetireContext(otherContext);
+        runtime.Unload(module);
+    }
+
+    [Fact]
     public void RepeatedOccurrencesAndRecursionHaveDistinctEvents()
     {
         var runtime = new PortableRuntimeIdentity();
