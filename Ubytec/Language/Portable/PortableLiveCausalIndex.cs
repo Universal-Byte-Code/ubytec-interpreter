@@ -184,7 +184,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     private readonly Dictionary<ulong, Dictionary<ulong, SortedList<ulong, AffinePrefix>>> affineFamilies = [];
     internal int StoredAffineRuns { get; private set; }
 
-    private AffinePrefix? FindAffine(PortableOrderedEvent order)
+    private AffinePrefix? FindAffine(PortableAdmittedOrder order)
     {
         if (order.Id.Sequence != 1) return null;
         ulong dimension = order.Id.Context.Ordinal;
@@ -209,11 +209,11 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         return null;
     }
 
-    private AffinePrefix? TryAffine(PortableOrderedEvent order, PortableOrderedEvent? latest)
+    private AffinePrefix? TryAffine(PortableAdmittedOrder order, PortableAdmittedOrder latest)
     {
         // A predecessor covering all other edges must be at least as
         // recent in the admitted topological order as any of those edges.
-        if (order.Id.Sequence != 1 || latest is null || latest.Id.Sequence != 1) return null;
+        if (order.Id.Sequence != 1 || !latest.IsPresent || latest.Id.Sequence != 1) return null;
         var parent = Resolve(latest);
         AffinePrefix prefix;
         if (parent.Affine is { } existing) prefix = existing;
@@ -265,20 +265,20 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     internal int StoredBases { get; private set; }
     internal PortableRuntimeEventId[] Frontier() => frontier.Snapshot();
 
-    private void ValidateOrder(PortableOrderedEvent order)
+    private void ValidateOrder(PortableAdmittedOrder order)
     {
         if (order.Id.Context.Session != session || order.CommitSequence == 0 ||
             order.CommitSequence > (ulong)committedCount || order.Id.Sequence == 0)
             throw new InvalidDataException("Unknown live causal predecessor.");
     }
 
-    private Row Resolve(PortableOrderedEvent order)
+    private Row Resolve(PortableAdmittedOrder order)
     {
         ValidateOrder(order);
         return ResolveValidated(order);
     }
 
-    private Row ResolveValidated(PortableOrderedEvent order)
+    private Row ResolveValidated(PortableAdmittedOrder order)
     {
         // The owner supplies only exact committed orders from its existing
         // identity index; do not duplicate that index in Adaptive.
@@ -339,17 +339,17 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         origin = default;
     }
 
-    internal Row Prepare(PortableOrderedEvent order, PortableOrderedEvent? previous,
-        PortableOrderedEvent? latest, Func<PortableRuntimeEventId, PortableOrderedEvent> resolve)
+    internal Row Prepare(PortableAdmittedOrder order, PortableAdmittedOrder previous,
+        PortableAdmittedOrder latest, Func<PortableRuntimeEventId, PortableAdmittedOrder> resolve)
     {
         if (order.Id.Context.Session != session || order.CommitSequence != (ulong)committedCount + 1)
             throw new InvalidDataException("Live causal order disagrees with ledger.");
         ulong dimension = order.Id.Context.Ordinal;
         if (order.Id.Sequence == 0 ||
-            (previous is null ? 0UL : previous.Id.Sequence) != order.Id.Sequence - 1 ||
-            (previous is not null && previous.Id.Context != order.Id.Context))
+            (!previous.IsPresent ? 0UL : previous.Id.Sequence) != order.Id.Sequence - 1 ||
+            (previous.IsPresent && previous.Id.Context != order.Id.Context))
             throw new InvalidDataException("Live causal predecessor sequence mismatch.");
-        Row local = previous is null ? default : Resolve(previous);
+        Row local = !previous.IsPresent ? default : Resolve(previous);
         // A later event in a previously fresh affine context inherits
         // its original complete prefix as a normal immutable base. Store
         // that transition even if there is no new external dependency.
@@ -360,14 +360,14 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         // The publication owner selects the latest explicit predecessor
         // while validating edges and computing logical time. No second
         // ledger scan is needed. Commit order alone never proves coverage.
-        if ((latest is null) != (order.Dependencies.Count == 0) ||
-            (latest is not null && (latest.Id.Context.Session != session ||
+        if ((!latest.IsPresent) != (order.Dependencies.Count == 0) ||
+            (latest.IsPresent && (latest.Id.Context.Session != session ||
                 latest.CommitSequence == 0 || latest.CommitSequence >= order.CommitSequence)))
             throw new InvalidDataException("Invalid admitted causal seed.");
         AffinePrefix? affine = useSurface ? TryAffine(order, latest) : null;
         PortableVectorClock? oracle = useOracle ? local.Oracle ?? PortableVectorClock.Empty(session) : null;
         if (useSurface && affine is null && order.Dependencies.Count > 1 &&
-            latest is not null && latest.Id.Context != order.Id.Context &&
+            latest.IsPresent && latest.Id.Context != order.Id.Context &&
             BaseCounter(state, origin, latest.Id.Context.Ordinal) < latest.Id.Sequence)
         {
             if (!TryReuseLastCompletion(ref state, ref origin, latest.Id))
@@ -395,8 +395,8 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
                 // The exact immediately previous local row was already
                 // resolved. Reuse it for explicit local edges, including in
                 // the independent sparse join; older local edges still resolve.
-                var row = previous is not null && previous.Id == edge ? local :
-                    Resolve(latest is not null && latest.Id == edge ? latest : resolve(edge));
+                var row = previous.IsPresent && previous.Id == edge ? local :
+                    Resolve(latest.IsPresent && latest.Id == edge ? latest : resolve(edge));
                 if (useOracle) oracle = oracle!.Join(row.Oracle!);
                 if (merge)
                 {
@@ -423,14 +423,14 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         return result;
     }
 
-    internal void Append(Row row, PortableOrderedEvent order, PortableOrderedEvent? previous)
+    internal void Append(Row row, PortableAdmittedOrder order, PortableAdmittedOrder previous)
     {
         // All edges were admitted and resolved before publication. Include
         // implicit local order, even when absent from the public edge list.
         if (row.Id != order.Id || order.CommitSequence != (ulong)committedCount + 1 ||
             (oracles is not null && oracles.Count != committedCount))
             throw new InvalidDataException("Live causal append disagrees with ledger.");
-        frontier.AdvanceAdmitted(row.Id, previous?.Id, order.Dependencies);
+        frontier.AdvanceAdmitted(row.Id, previous.IsPresent ? previous.Id : (PortableRuntimeEventId?)null, order.Dependencies);
         if (row.Affine is { } prefix)
             AppendAffine(prefix);
         else if (row.BaseChanged)
@@ -454,7 +454,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     // Rank is a strictly increasing witness along admitted edges, not
     // an axiom about abstract cyclic or non-well-founded temporal graphs.
     // Rank alone never establishes reachability.
-    private CausalRelation CompareWellFoundedAdmission(PortableOrderedEvent a, PortableOrderedEvent b)
+    private CausalRelation CompareWellFoundedAdmission(PortableAdmittedOrder a, PortableAdmittedOrder b)
     {
         if (a.Id == b.Id) return CausalRelation.Equal;
         if (a.CommitSequence == b.CommitSequence)
@@ -475,7 +475,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     // The owner must supply exact committed occurrences from this ledger.
     // The reference path is bidirectional finite-vector comparison, NOT
     // a fallback implementation for cyclic/non-well-founded topology.
-    internal CausalRelation CompareWellFoundedCommitted(PortableOrderedEvent a, PortableOrderedEvent b,
+    internal CausalRelation CompareWellFoundedCommitted(PortableAdmittedOrder a, PortableAdmittedOrder b,
         bool useAdmissionOrder = true)
     {
         ValidateOrder(a);

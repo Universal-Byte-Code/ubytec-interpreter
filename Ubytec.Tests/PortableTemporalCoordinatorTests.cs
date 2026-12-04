@@ -378,6 +378,69 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Equal(CausalRelation.Before, ledger.CompareCausal(At(2), At(3, 2)));
     }
 
+
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void CompactOrderIsLazyAndMatchesEagerProjection(bool eager, bool verify)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 32, PortableEventDomain.Semantic);
+        if (eager) ledger.EnableEagerOrderProjection();
+        if (verify) ledger.EnableCausalVerification();
+        PortableRuntimeEventId At(ulong lane, ulong seq = 1) => new(new(session, lane), seq);
+        PortablePublishedEvent Emit(PortableRuntimeEventId id, PortableEventVisibility visibility,
+            params PortableRuntimeEventId[] edges) =>
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0, edges), visibility);
+
+        var root = Emit(At(1), PortableEventVisibility.Public);
+        var other = Emit(At(2), PortableEventVisibility.Public);
+        var parents = new[] { root.Id, other.Id };
+        var join = Emit(At(3), PortableEventVisibility.Public, parents);
+        parents[0] = At(999);
+        var duplicate = Emit(At(3, 2), PortableEventVisibility.Public, other.Id, other.Id);
+        var secret = Emit(At(4), PortableEventVisibility.Secret, join.Id);
+        var child = Emit(At(5), PortableEventVisibility.Public, secret.Id);
+        Assert.Equal(child.Id, ledger.LastEventId);
+        Assert.Same(join, ledger.ReadCommitted(join.Id));
+        Assert.Equal(join.Id, Assert.Single(ledger.ReadCommitted(secret.Id).Effect!.Dependencies));
+        Assert.Equal(eager, ledger.IsOrderMaterialized(0));
+        Assert.Equal(eager, ledger.IsOrderMaterialized(2));
+        Assert.True(ledger.IsOrderMaterialized(3)); // distinct public projection differs from effect
+        Assert.True(ledger.IsOrderMaterialized(4)); // secret always has independent order
+        Assert.Equal(eager, ledger.IsOrderMaterialized(5));
+        if (verify)
+        {
+            Assert.Equal(6, ledger.VerifiedCausalCount);
+            Assert.Equal(CausalRelation.Before, ledger.CompareCausal(root.Id, child.Id));
+            Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(duplicate.Id, child.Id));
+            Assert.Equal(eager, ledger.IsOrderMaterialized(2));
+        }
+        var projected = ledger.ProjectPublicTimeline();
+        var again = ledger.ProjectPublicTimeline();
+        Assert.Equal(6, projected.Count);
+        for (int i = 0; i < projected.Count; i++)
+        {
+            Assert.Same(projected[i], again[i]);
+            Assert.True(ledger.IsOrderMaterialized(i));
+            var expected = ledger.Events[i].ProjectPublic();
+            Assert.Equal(expected.Id, projected[i].Id);
+            Assert.Equal(expected.LogicalTime, projected[i].LogicalTime);
+            Assert.Equal(expected.CommitSequence, projected[i].CommitSequence);
+            Assert.Equal(expected.Visibility, projected[i].Visibility);
+            Assert.Equal(expected.Dependencies.ToArray(), projected[i].Dependencies.ToArray());
+        }
+        Assert.Same(join.Effect!.Dependencies, projected[2].Dependencies);
+        Assert.Equal(new[] { root.Id, other.Id }, projected[2].Dependencies.ToArray());
+        Assert.Null(projected[4].PublicEvent);
+        Assert.Same(child, projected[5].PublicEvent);
+        ledger.Dispose();
+        Assert.Null(ledger.ProjectPublicTimeline()[4].PublicEvent);
+        Assert.Throws<ObjectDisposedException>(() => ledger.ReadCommitted(secret.Id));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

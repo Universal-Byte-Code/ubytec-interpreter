@@ -770,7 +770,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             int before = requirePrimary ? Publication.EventCount : 0;
             commit(key, proposal);
             if (requirePrimary && (Publication.EventCount != before + 1 ||
-                Publication.LastOrder.Id.Context != key.Context))
+                Publication.LastEventId.Context != key.Context))
                 throw new InvalidDataException("Interpreter must commit exactly one primary boundary.");
         }
         finally { _committing = null; }

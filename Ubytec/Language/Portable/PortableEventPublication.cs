@@ -111,6 +111,38 @@ public sealed record PortableOrderedEvent(ulong CommitSequence, ulong LogicalTim
     PortableEventVisibility Visibility, IReadOnlyList<PortableRuntimeEventId> Dependencies,
     PortablePublishedEvent? PublicEvent);
 
+// One reference, either a public event whose frozen dependencies already
+// equal its projection, or the independent structural record. No secret
+// plaintext is ever a valid backing for this view. The default is absence.
+internal readonly struct PortableAdmittedOrder
+{
+    private readonly object? backing;
+
+    private PortableAdmittedOrder(object backing) => this.backing = backing;
+    internal static PortableAdmittedOrder FromPublic(PortablePublishedEvent entry)
+    {
+        if (entry.Visibility != PortableEventVisibility.Public || entry.Dependency is not null)
+            throw new InvalidDataException("Direct order requires an admitted public event without a separate predecessor.");
+        return new(entry);
+    }
+    internal static PortableAdmittedOrder FromProjection(PortableOrderedEvent order) => new(order);
+    internal bool IsPresent => backing is not null;
+    internal bool IsMaterialized => backing is PortableOrderedEvent;
+    internal ulong CommitSequence => backing is PortablePublishedEvent entry
+        ? entry.CommitSequence : ((PortableOrderedEvent)backing!).CommitSequence;
+    internal ulong LogicalTime => backing is PortablePublishedEvent entry
+        ? entry.LogicalTime : ((PortableOrderedEvent)backing!).LogicalTime;
+    internal PortableRuntimeEventId Id => backing is PortablePublishedEvent entry
+        ? entry.Id : ((PortableOrderedEvent)backing!).Id;
+    internal IReadOnlyList<PortableRuntimeEventId> Dependencies => backing is PortablePublishedEvent entry
+        ? entry.Effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>()
+        : ((PortableOrderedEvent)backing!).Dependencies;
+    internal PortablePublishedEvent? PublicEvent => backing is PortablePublishedEvent entry
+        ? entry : ((PortableOrderedEvent)backing!).PublicEvent;
+    internal PortableOrderedEvent Materialize() => backing is PortableOrderedEvent order
+        ? order : new(CommitSequence, LogicalTime, Id, PortableEventVisibility.Public, Dependencies, PublicEvent);
+}
+
 /// <summary>
 /// Serial reference publication ledger. Caller supplies an already admitted order; this class is
 /// not a deterministic scheduler and must never arbitrate parallel requests by arrival time.
@@ -122,7 +154,7 @@ public sealed record PortableOrderedEvent(ulong CommitSequence, ulong LogicalTim
 public sealed class PortableEventPublication(Guid session, int maxEvents = 100_000,
     PortableEventDomain domain = PortableEventDomain.Diagnostic) : IDisposable
 {
-    private readonly record struct Stored(PortableOrderedEvent Order, PortableEncryptedEventPayload? Secret);
+    private readonly record struct Stored(PortableAdmittedOrder Order, PortableEncryptedEventPayload? Secret);
     // Local event sequences are dense and start at one. Store a contiguous
     // prefix implicitly and allocate only global offsets after interleaving.
     // The session is checked before looking up any context ordinal.
@@ -154,7 +186,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
 
     private readonly Dictionary<ulong, ContextIndex> _indices = new();
 
-    private bool TryGetOrder(PortableRuntimeEventId id, out PortableOrderedEvent order)
+    private bool TryGetOrder(PortableRuntimeEventId id, out PortableAdmittedOrder order)
     {
         if (id.Context.Session == session && _indices.TryGetValue(id.Context.Ordinal, out var index) &&
             index.TryResolve(id.Sequence, out int position))
@@ -162,7 +194,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             order = _events[position].Order;
             return true;
         }
-        order = null!;
+        order = default;
         return false;
     }
     private readonly List<Stored> _events = new();
@@ -170,7 +202,19 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // capacity; larger admitted graphs use temporary scratch, not a quota.
     private HashSet<PortableRuntimeEventId>? _projectionSeen;
     private PortableLiveCausalIndex? _causal;
-    private Func<PortableRuntimeEventId, PortableOrderedEvent>? _resolveCausalOrder;
+    private Func<PortableRuntimeEventId, PortableAdmittedOrder>? _resolveCausalOrder;
+    private bool _eagerOrderProjection;
+
+    // Internal differential control: retain the original eager allocation
+    // policy without exposing a guest mode or changing causal semantics.
+    internal void EnableEagerOrderProjection()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _eagerOrderProjection = true;
+    }
+
+    internal bool IsOrderMaterialized(int index) => _events[index].Order.IsMaterialized;
 
     internal void EnableCausalVerification() => EnableCausalIndex(PortableLiveCausalMode.Verify);
 
@@ -186,7 +230,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         _resolveCausalOrder = RequireOrder;
     }
 
-    private PortableOrderedEvent RequireOrder(PortableRuntimeEventId id) =>
+    private PortableAdmittedOrder RequireOrder(PortableRuntimeEventId id) =>
         TryGetOrder(id, out var order) ? order : throw new InvalidDataException("Unknown committed causal identity.");
 
     internal int VerifiedCausalCount => _causal?.Count ?? 0;
@@ -227,11 +271,28 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // plaintext is retained by the publication ledger or its causal indices.
     private EventView? _eventView;
     public IReadOnlyList<PortablePublishedEvent> Events => _eventView ??= new EventView(this);
-    public IReadOnlyList<PortableOrderedEvent> ProjectPublicTimeline() =>
-        Array.AsReadOnly(_events.Select(e => e.Order).ToArray());
+    public IReadOnlyList<PortableOrderedEvent> ProjectPublicTimeline()
+    {
+        var projected = new PortableOrderedEvent[_events.Count];
+        for (int i = 0; i < projected.Length; i++)
+            projected[i] = MaterializeOrderAt(i);
+        return Array.AsReadOnly(projected);
+    }
+
+    // Preserve stable exported record identity across repeated projections.
+    // The serial ledger keeps this record only once someone requests it.
+    private PortableOrderedEvent MaterializeOrderAt(int index)
+    {
+        var stored = _events[index];
+        var order = stored.Order.Materialize();
+        if (!stored.Order.IsMaterialized)
+            _events[index] = stored with { Order = PortableAdmittedOrder.FromProjection(order) };
+        return order;
+    }
 
     internal int EventCount => _events.Count;
-    internal PortableOrderedEvent LastOrder => _events[^1].Order;
+    internal PortableOrderedEvent LastOrder => MaterializeOrderAt(_events.Count - 1);
+    internal PortableRuntimeEventId LastEventId => _events[^1].Order.Id;
 
     // Resolve only an already committed event in this exact session.
     internal PortablePublishedEvent ReadCommitted(PortableRuntimeEventId id)
@@ -245,7 +306,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var stored = _events[index];
-        return stored.Order.PublicEvent ?? stored.Secret!.Open(_cipher!, stored.Order);
+        return stored.Order.PublicEvent ?? stored.Secret!.Open(_cipher!, stored.Order.Materialize());
     }
 
     private sealed class EventView(PortableEventPublication owner) : IReadOnlyList<PortablePublishedEvent>
@@ -344,20 +405,20 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         }
         ulong logical;
         ContextIndex? index;
-        PortableOrderedEvent? last;
+        PortableAdmittedOrder last;
         var causal = _causal;
-        PortableOrderedEvent? latestDependency = null;
+        PortableAdmittedOrder latestDependency = default;
         bool distinctEffectEdges = true;
         bool normalizedCreationEdges = false;
         bool admittedCreation = false;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationCausality))
         {
         _indices.TryGetValue(id.Context.Ordinal, out index);
-        last = index is null ? null : _events[index.Last].Order;
-        if (id.Sequence != checked((last?.Id.Sequence ?? 0) + 1))
+        last = index is null ? default : _events[index.Last].Order;
+        if (id.Sequence != checked((last.IsPresent ? last.Id.Sequence : 0) + 1))
             throw new InvalidDataException("Event sequence is duplicated or has a gap.");
-        logical = last?.LogicalTime ?? 0;
-        if (last is null && _creation.TryGetValue(id.Context, out var creation))
+        logical = last.IsPresent ? last.LogicalTime : 0;
+        if (!last.IsPresent && _creation.TryGetValue(id.Context, out var creation))
         {
             admittedCreation = true;
             if (effect is not null)
@@ -376,8 +437,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         }
         if (dependency is { } predecessor)
         {
-            PortableOrderedEvent cause;
-            if (last is not null && last.Id == predecessor) cause = last;
+            PortableAdmittedOrder cause;
+            if (last.IsPresent && last.Id == predecessor) cause = last;
             else if (!TryGetOrder(predecessor, out cause))
                 throw new InvalidDataException("Dependency has not committed.");
             logical = Math.Max(logical, cause.LogicalTime);
@@ -412,12 +473,12 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 for (int i = 0; i < edges.Count; ++i)
                 {
                     var edge = edges[i];
-                    PortableOrderedEvent cause;
-                    if (last is not null && last.Id == edge) cause = last;
+                    PortableAdmittedOrder cause;
+                    if (last.IsPresent && last.Id == edge) cause = last;
                     else if (!TryGetOrder(edge, out cause))
                         throw new InvalidDataException("Effect dependency has not committed.");
                     logical = Math.Max(logical, cause.LogicalTime);
-                    if (causal is not null && (latestDependency is null ||
+                    if (causal is not null && (!latestDependency.IsPresent ||
                         cause.CommitSequence > latestDependency.CommitSequence))
                         latestDependency = cause;
                     if (seen is not null && distinctEffectEdges && !seen.Add(edge))
@@ -433,7 +494,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         }
         }
         PortablePublishedEvent entry;
-        PortableOrderedEvent order;
+        PortableAdmittedOrder order;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationProjection))
         {
         entry = new PortablePublishedEvent((ulong)_events.Count + 1, checked(logical + 1),
@@ -441,18 +502,21 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         // A committed effect's dependency list is now immutable and
         // distinctness was proven during admission. Share it directly;
         // duplicates or separate predecessors need stable distinct projection.
-        order = dependency is null && distinctEffectEdges
-            ? new PortableOrderedEvent(entry.CommitSequence, entry.LogicalTime, entry.Id, visibility,
-                effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>(),
-                visibility == PortableEventVisibility.Public ? entry : null)
-            : entry.ProjectPublic();
+        bool direct = dependency is null && distinctEffectEdges;
+        order = direct && visibility == PortableEventVisibility.Public && !_eagerOrderProjection
+            ? PortableAdmittedOrder.FromPublic(entry)
+            : PortableAdmittedOrder.FromProjection(direct
+                ? new PortableOrderedEvent(entry.CommitSequence, entry.LogicalTime, entry.Id, visibility,
+                    effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>(),
+                    visibility == PortableEventVisibility.Public ? entry : null)
+                : entry.ProjectPublic());
         }
         // Only the already-public structural graph is passed to the shadow.
         // Do not open encrypted payloads or export a new causal observation API.
         var causalRow = causal is null ? default : causal.Prepare(order, last, latestDependency, _resolveCausalOrder!);
         PortableEncryptedEventPayload? secret;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationEncryption))
-            secret = visibility == PortableEventVisibility.Secret ? Encrypt(entry, order) : null;
+            secret = visibility == PortableEventVisibility.Secret ? Encrypt(entry, order.Materialize()) : null;
         // Encryption and validation complete before the structural event
         // becomes visible. The serial coordinator owns publication order.
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationStorage))

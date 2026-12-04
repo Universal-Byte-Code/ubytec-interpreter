@@ -44,4 +44,45 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
             }
         GC.KeepAlive(rows);
     }
+
+    [Fact]
+    public void CompareCompactOrderAgainstEagerPublication()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var session = Guid.NewGuid();
+        var ctx = new PortableRuntimeContextId(session, 1);
+        // Prebuild effects outside measurement, to isolate publication.
+        var effects = Enumerable.Range(1, count).Select(i =>
+            new PortableTemporalEffect(new(ctx, (ulong)i), PortableTemporalEffectKind.Yield,
+                (ulong)i, 0, Array.Empty<PortableRuntimeEventId>())).ToArray();
+        void Run(bool eager, bool causal, int sample)
+        {
+            using var ledger = new PortableEventPublication(session, count, PortableEventDomain.Semantic);
+            if (eager) ledger.EnableEagerOrderProjection();
+            if (causal) ledger.EnableCausalIndex(PortableLiveCausalMode.Adaptive);
+            long bytes = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            foreach (var effect in effects) ledger.Publish(effect);
+            long elapsed = Stopwatch.GetTimestamp() - start;
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+            Assert.Equal(count, ledger.EventCount);
+            Assert.Equal(effects[^1].Id, ledger.LastEventId);
+            Assert.Equal(eager, ledger.IsOrderMaterialized(count - 1));
+            if (causal)
+            {
+                Assert.Equal(count, ledger.VerifiedCausalCount);
+                Assert.Equal(CausalRelation.Before, ledger.CompareCausal(effects[0].Id, effects[^1].Id));
+            }
+            if (sample >= 0)
+                output.WriteLine(FormattableString.Invariant(
+                    $"publication_order_{(causal ? "adaptive" : "disabled")}_{(eager ? "eager" : "compact")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+        }
+        output.WriteLine($"runtime={Environment.Version},assembly={typeof(PortableEventPublication).Assembly.Location},mvid={typeof(PortableEventPublication).Module.ModuleVersionId}");
+        output.WriteLine("publication_order,sample,events,elapsed_ns,thread_allocated_bytes");
+        foreach (bool causal in new[] { false, true })
+            for (int sample = -2; sample < 7; sample++)
+                for (int turn = 0; turn < 2; turn++)
+                    Run(((sample + turn) & 1) != 0, causal, sample);
+    }
 }
