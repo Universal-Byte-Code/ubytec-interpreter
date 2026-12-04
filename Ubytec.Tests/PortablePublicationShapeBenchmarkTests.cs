@@ -189,6 +189,38 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void MeasureSharedEffectIdentityAllocation()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var id = new PortableRuntimeEventId(ctx, 2);
+        var effect = new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0,
+            Array.Empty<PortableRuntimeEventId>());
+        var other = new PortableRuntimeEventId(ctx, 3);
+        var rows = new PortablePublishedEvent[count];
+        for (int sample = -2; sample < 7; sample++)
+            for (int turn = 0; turn < 3; turn++)
+            {
+                int mode = (sample + turn + 3) % 3;
+                var identity = mode == 2 ? other : id;
+                var payload = mode == 0 ? null : effect;
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                for (int i = 0; i < count; i++)
+                    rows[i] = new((ulong)i + 1, 2, identity, null, null, null, null, payload);
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                Assert.Equal(identity, rows[^1].Id);
+                Assert.Same(payload, rows[^1].Effect);
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"publication_identity_{mode},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+            }
+        GC.KeepAlive(rows);
+    }
+
+    [Fact]
     public void CompareCompactOrderAgainstEagerPublication()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;

@@ -121,6 +121,42 @@ public sealed record PortablePublishedEvent(
     PortableEventDomain Domain = PortableEventDomain.Diagnostic, PortableScalarEventData? Scalar = null,
     PortableObservedScopeEvent? Scope = null)
 {
+    // A semantic event normally shares its full identity with its effect.
+    // Store it once. Preserve the independent public record fields even
+    // for externally constructed mismatches or with-expressions.
+    private sealed record EffectIdentity(PortableRuntimeEventId Id, PortableTemporalEffect Effect);
+
+    private static object PackIdentity(PortableRuntimeEventId id, PortableTemporalEffect? effect)
+    {
+        if (effect is null) return id;
+        if (effect.Id == id) return effect;
+        return new EffectIdentity(id, effect);
+    }
+
+    private readonly object identity = PackIdentity(Id, Effect);
+
+    public PortableRuntimeEventId Id
+    {
+        get => identity switch
+        {
+            PortableTemporalEffect effect => effect.Id,
+            EffectIdentity pair => pair.Id,
+            _ => (PortableRuntimeEventId)identity
+        };
+        init => identity = PackIdentity(value, Effect);
+    }
+
+    public PortableTemporalEffect? Effect
+    {
+        get => identity switch
+        {
+            PortableTemporalEffect effect => effect,
+            EffectIdentity pair => pair.Effect,
+            _ => null
+        };
+        init => identity = PackIdentity(Id, value);
+    }
+
     // Ordinary semantic effects have no separate observation. A single
     // diagnostic observation stays boxed directly; only multiple independent
     // observations need a composite record. Every representation is canonical

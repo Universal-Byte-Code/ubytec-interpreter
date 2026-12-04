@@ -152,6 +152,46 @@ public sealed class PortableEventBinaryCodecTests
     }
 
     [Fact]
+    public void SharedEffectIdentityPreservesIndependentPublicRecordFields()
+    {
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var id = new PortableRuntimeEventId(ctx, 2);
+        var other = new PortableRuntimeEventId(ctx, 3);
+        var effect = new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0,
+            Array.Empty<PortableRuntimeEventId>());
+        var otherEffect = effect with { Id = other };
+        var plain = new PortablePublishedEvent(2, 2, id, null, null, null, null);
+        var common = plain with { Effect = effect };
+        var direct = new PortablePublishedEvent(2, 2, id, null, null, null, null, effect);
+        Assert.Equal(common, direct);
+        Assert.Equal(common.GetHashCode(), direct.GetHashCode());
+        Assert.Same(effect, common.Effect);
+        Assert.Equal(id, common.Id);
+        var mismatch = common with { Id = other };
+        Assert.Equal(other, mismatch.Id);
+        Assert.Same(effect, mismatch.Effect);
+        Assert.Equal(new PortablePublishedEvent(2, 2, other, null, null, null, null, effect), mismatch);
+        Assert.Equal(common, mismatch with { Id = id });
+        Assert.Equal(plain, common with { Effect = null });
+        var rebased = common with { Effect = otherEffect, Id = other };
+        Assert.Equal(rebased, common with { Id = other, Effect = otherEffect });
+        Assert.Equal(other, rebased.Id);
+        Assert.Same(otherEffect, rebased.Effect);
+        Assert.Equal(id, (common with { Effect = otherEffect }).Id);
+        Assert.Equal(id, common.ProjectPublic().Id);
+        Assert.Equal(other, mismatch.ProjectPublic().Id);
+        var secret = common with { Visibility = PortableEventVisibility.Secret };
+        Assert.Null(secret.ProjectPublic().PublicEvent);
+        Assert.Equal(id, secret.ProjectPublic().Id);
+        string json = JsonSerializer.Serialize(mismatch);
+        Assert.Equal(json, JsonSerializer.Serialize(JsonSerializer.Deserialize<PortablePublishedEvent>(json)));
+        byte[] bytes = PortableEventBinaryCodec.Encode(common);
+        try { Assert.Equal(JsonSerializer.Serialize(common),
+            JsonSerializer.Serialize(PortableEventBinaryCodec.Decode(bytes))); }
+        finally { CryptographicOperations.ZeroMemory(bytes); }
+    }
+
+    [Fact]
     public void ScalarLifecycleAndDiagnosticFieldsRoundTrip()
     {
         var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
