@@ -159,6 +159,36 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void MeasureCompactObservationAllocation()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var id = new PortableRuntimeEventId(ctx, 2);
+        var predecessor = new PortableRuntimeEventId(ctx, 1);
+        var lifecycle = new PortableLifecycleEvent(id, new(ctx, 1), new(ctx.Session, 1), 0, PortableLifecycleKind.Abort);
+        var rows = new PortablePublishedEvent[count];
+        for (int sample = -2; sample < 7; sample++)
+            for (int turn = 0; turn < 3; turn++)
+            {
+                int mode = (sample + turn + 3) % 3;
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                for (int i = 0; i < count; i++)
+                    rows[i] = new((ulong)i + 1, 2, id, mode == 2 ? lifecycle : null,
+                        null, null, mode != 0 ? predecessor : null);
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                Assert.Equal(mode != 0 ? predecessor : (PortableRuntimeEventId?)null, rows[^1].Dependency);
+                Assert.Equal(mode == 2 ? lifecycle : (PortableLifecycleEvent?)null, rows[^1].Lifecycle);
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"publication_observation_{mode},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+            }
+        GC.KeepAlive(rows);
+    }
+
+    [Fact]
     public void CompareCompactOrderAgainstEagerPublication()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;

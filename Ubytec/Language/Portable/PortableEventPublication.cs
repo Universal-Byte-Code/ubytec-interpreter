@@ -121,45 +121,67 @@ public sealed record PortablePublishedEvent(
     PortableEventDomain Domain = PortableEventDomain.Diagnostic, PortableScalarEventData? Scalar = null,
     PortableObservedScopeEvent? Scope = null)
 {
-    // Most semantic events carry an Effect, not a native observation.
-    // Nullable observation structs otherwise reserve hundreds of bytes in
-    // every event, even when absent. Box only present observations; the
-    // immutable boxes preserve value equality, with-expressions and the
-    // positional public record contract. The separate optional predecessor
-    // is absent from ordinary temporal effects, which carry their own edges.
-    // Box it only when present: the rare diagnostic predecessor pays an
-    // extra allocation rather than reserving its full identity in every row.
-    private readonly object? _dependency = Dependency;
-    private readonly object? _lifecycle = Lifecycle;
-    private readonly object? _instruction = Instruction;
-    private readonly object? _fault = Fault;
-    private readonly object? _scope = Scope;
+    // Ordinary semantic effects have no separate observation. A single
+    // diagnostic observation stays boxed directly; only multiple independent
+    // observations need a composite record. Every representation is canonical
+    // so synthesized record equality and with-expressions remain structural.
+    private sealed record ObservationFields(PortableRuntimeEventId? Dependency,
+        PortableLifecycleEvent? Lifecycle,
+        PortableRuntimeEvent? Instruction,
+        PortableRuntimeFault? Fault,
+        PortableObservedScopeEvent? Scope);
+
+    private static object? Pack(PortableRuntimeEventId? dependency,
+        PortableLifecycleEvent? lifecycle,
+        PortableRuntimeEvent? instruction,
+        PortableRuntimeFault? fault,
+        PortableObservedScopeEvent? scope)
+    {
+        int count = (dependency is null ? 0 : 1) +
+            (lifecycle is null ? 0 : 1) +
+            (instruction is null ? 0 : 1) +
+            (fault is null ? 0 : 1) +
+            (scope is null ? 0 : 1);
+        if (count > 1)
+            return new ObservationFields(dependency, lifecycle, instruction, fault, scope);
+        return (object?)dependency ?? (object?)lifecycle ?? (object?)instruction ?? (object?)fault ?? (object?)scope;
+    }
+
+    private readonly object? observations = Pack(Dependency, Lifecycle, Instruction, Fault, Scope);
 
     public PortableRuntimeEventId? Dependency
     {
-        get => (PortableRuntimeEventId?)_dependency;
-        init => _dependency = value;
+        get => observations is ObservationFields fields ? fields.Dependency :
+            observations is PortableRuntimeEventId single ? single : null;
+        init => observations = Pack(value, Lifecycle, Instruction, Fault, Scope);
     }
 
     public PortableLifecycleEvent? Lifecycle
     {
-        get => (PortableLifecycleEvent?)_lifecycle;
-        init => _lifecycle = value;
+        get => observations is ObservationFields fields ? fields.Lifecycle :
+            observations is PortableLifecycleEvent single ? single : null;
+        init => observations = Pack(Dependency, value, Instruction, Fault, Scope);
     }
+
     public PortableRuntimeEvent? Instruction
     {
-        get => (PortableRuntimeEvent?)_instruction;
-        init => _instruction = value;
+        get => observations is ObservationFields fields ? fields.Instruction :
+            observations is PortableRuntimeEvent single ? single : null;
+        init => observations = Pack(Dependency, Lifecycle, value, Fault, Scope);
     }
+
     public PortableRuntimeFault? Fault
     {
-        get => (PortableRuntimeFault?)_fault;
-        init => _fault = value;
+        get => observations is ObservationFields fields ? fields.Fault :
+            observations is PortableRuntimeFault single ? single : null;
+        init => observations = Pack(Dependency, Lifecycle, Instruction, value, Scope);
     }
+
     public PortableObservedScopeEvent? Scope
     {
-        get => (PortableObservedScopeEvent?)_scope;
-        init => _scope = value;
+        get => observations is ObservationFields fields ? fields.Scope :
+            observations is PortableObservedScopeEvent single ? single : null;
+        init => observations = Pack(Dependency, Lifecycle, Instruction, Fault, value);
     }
 
     public PortableEventVisibility Visibility { get; init; } = PortableEventVisibility.Public;

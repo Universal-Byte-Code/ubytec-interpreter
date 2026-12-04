@@ -121,6 +121,37 @@ public sealed class PortableEventBinaryCodecTests
     }
 
     [Fact]
+    public void CompactObservationsPreserveIndependentFieldsAndCanonicalEquality()
+    {
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var id = new PortableRuntimeEventId(ctx, 2);
+        var predecessor = new PortableRuntimeEventId(ctx, 1);
+        var activation = new PortableActivationId(ctx, 2);
+        var instance = new PortableLoadedInstanceId(ctx.Session, 3);
+        var lifecycle = new PortableLifecycleEvent(id, activation, instance, 4, PortableLifecycleKind.Abort);
+        var occurrence = new PortableInstructionOccurrence("digest", 4, 5);
+        var instruction = new PortableRuntimeEvent(id, activation, instance, occurrence);
+        var plain = new PortablePublishedEvent(2, 2, id, null, null, null, null);
+        var single = plain with { Dependency = predecessor };
+        var multiple = single with { Lifecycle = lifecycle, Instruction = instruction };
+        var direct = new PortablePublishedEvent(2, 2, id, lifecycle, instruction, null, predecessor);
+        Assert.Equal(direct, multiple);
+        Assert.Equal(direct.GetHashCode(), multiple.GetHashCode());
+        Assert.Equal(single, multiple with { Instruction = null, Lifecycle = null });
+        Assert.Equal(plain, multiple with { Lifecycle = null, Dependency = null, Instruction = null });
+        Assert.Equal(lifecycle, multiple.Lifecycle);
+        Assert.Equal(instruction, multiple.Instruction);
+        Assert.Equal(predecessor, multiple.Dependency);
+        Assert.Null(single.Lifecycle);
+        Assert.Null(plain.Dependency);
+        var copied = multiple with { Id = new(ctx, 3) };
+        Assert.Equal(predecessor, copied.Dependency);
+        Assert.Equal(lifecycle, copied.Lifecycle);
+        Assert.Equal(instruction, copied.Instruction);
+        Assert.Equal(direct, JsonSerializer.Deserialize<PortablePublishedEvent>(JsonSerializer.Serialize(multiple)));
+    }
+
+    [Fact]
     public void ScalarLifecycleAndDiagnosticFieldsRoundTrip()
     {
         var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
