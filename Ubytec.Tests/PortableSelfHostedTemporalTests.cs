@@ -5722,6 +5722,7 @@ public sealed class PortableSelfHostedTemporalTests
                                 var firstRecord = retirement.Read(firstRetirement)!;
                                 Assert.Equal(0UL, firstRecord.PreviousThrough);
                                 Assert.Equal(2UL, firstRecord.Through);
+                                Assert.Equal(2UL, firstRecord.CandidateCount); // separately repaired roots
                                 Assert.Equal(checkpointId, firstRecord.CheckpointId);
                                 Assert.Equal(interrupted.Digest, firstRecord.Source.Digest);
                                 Assert.Equal(checkpointPin.Digest, firstRecord.Manifest.Digest);
@@ -5854,13 +5855,33 @@ public sealed class PortableSelfHostedTemporalTests
                                 // Keep the newest candidate live, but release the
                                 // earlier candidate that was skipped in the first
                                 // sweep. Only the complete retirement history can
-                                // rediscover the root batch (ordinals 1..2).
+                                // rediscover both separately published roots (ordinals 1 and 2).
+                                var secondRootRange = secondHeads.FindRange(interrupted, 2)!;
+                                Assert.Equal(2UL, secondRootRange.First);
+                                Assert.Equal(2UL, secondRootRange.Last);
+                                var secondRootPayload = secondRootRange.Block;
+                                Assert.NotEqual(retiredPayload.Digest, secondRootPayload.Digest);
                                 string deferredPath = Path.Combine(journalPath, "blocks", retiredPayload.Digest + ".block");
                                 byte[] deferredBytes = File.ReadAllBytes(deferredPath);
+                                string secondDeferredPath = Path.Combine(journalPath, "blocks", secondRootPayload.Digest + ".block");
+                                byte[] secondDeferredBytes = File.ReadAllBytes(secondDeferredPath);
                                 var newestPayload = secondHeads.FindRange(interrupted, 3)!.Block;
                                 string queuePath = Path.Combine(retirementPath, "retirement.pending-index");
                                 byte[] initialQueue = File.ReadAllBytes(queuePath);
-                                Assert.Equal(124 + 2 * 40, initialQueue.Length);
+                                Assert.Equal(124 + 3 * 40, initialQueue.Length);
+                                // Verify exact physical membership, not just the serialized extent.
+                                using (var staged = new MemoryStream())
+                                {
+                                    var queueIndex = new MediumJournalRetirementQueue(retirementPath, retirementKey);
+                                    Assert.Equal(secondRetirement, queueIndex.Load(staged));
+                                    Assert.Equal(3L * 40, staged.Length);
+                                    var actualDigests = new List<string>();
+                                    byte[] entries = staged.ToArray();
+                                    for (int offset = 0; offset < entries.Length; offset += 40)
+                                        actualDigests.Add(Convert.ToHexString(entries.AsSpan(offset + 8, 32)));
+                                    Assert.Equal(new[] { retiredPayload.Digest, secondRootPayload.Digest, newestPayload.Digest }
+                                        .OrderBy(x => x, StringComparer.Ordinal), actualDigests.OrderBy(x => x, StringComparer.Ordinal));
+                                }
                                 byte[] corruptQueue = (byte[])initialQueue.Clone();
                                 corruptQueue[100] ^= 1;
                                 File.WriteAllBytes(queuePath, corruptQueue);
@@ -5871,6 +5892,7 @@ public sealed class PortableSelfHostedTemporalTests
                                             retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
                                                 journalPath, barrier, _ => { }));
                                     Assert.True(File.Exists(deferredPath));
+                                    Assert.True(File.Exists(secondDeferredPath));
                                 }
                                 finally { File.WriteAllBytes(queuePath, initialQueue); }
                                 try
@@ -5879,6 +5901,7 @@ public sealed class PortableSelfHostedTemporalTests
                                         retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
                                             journalPath, barrier, live => live.Mark(newestPayload));
                                     Assert.False(File.Exists(deferredPath));
+                                    Assert.False(File.Exists(secondDeferredPath));
                                     Assert.Equal(124 + 40, new FileInfo(queuePath).Length);
                                     Assert.Throws<FileNotFoundException>(() => secondHeads.ReadBlock(retiredPayload));
                                     Assert.True(secondWriter.TryRead(3, new ulong[39]));
@@ -5888,6 +5911,7 @@ public sealed class PortableSelfHostedTemporalTests
                                         retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
                                             journalPath, barrier, live => live.Mark(newestPayload));
                                     Assert.False(File.Exists(deferredPath));
+                                    Assert.False(File.Exists(secondDeferredPath));
                                     Assert.Equal(124 + 40, new FileInfo(queuePath).Length);
                                     // Losing the optimization state is not
                                     // losing retirement authority. Rebuild
@@ -5898,6 +5922,7 @@ public sealed class PortableSelfHostedTemporalTests
                                         retirement.SweepOffline(secondRetirement, secondHeads, reopenedCheckpoint,
                                             journalPath, barrier, live => live.Mark(newestPayload));
                                     Assert.False(File.Exists(deferredPath));
+                                    Assert.False(File.Exists(secondDeferredPath));
                                     Assert.Equal(124 + 40, new FileInfo(queuePath).Length);
                                 }
                                 finally
@@ -5906,6 +5931,7 @@ public sealed class PortableSelfHostedTemporalTests
                                     // oracle fixture; production never resurrects
                                     // a retired payload.
                                     blocks.Put(JournalStorageBlock.AdmitStored(retiredPayload, deferredBytes));
+                                    blocks.Put(JournalStorageBlock.AdmitStored(secondRootPayload, secondDeferredBytes));
                                 }
                                 // Independently exercise the physical provider
                                 // with a private test namespace, not the shared
