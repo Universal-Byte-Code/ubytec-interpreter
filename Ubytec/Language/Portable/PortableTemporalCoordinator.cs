@@ -768,16 +768,44 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // Session-local topology plan. Only capacity and participant ordering
     // are reused; every round constructs fresh dynamic keys and reevaluates
     // readiness after admissions. Proposals cannot survive the commit barrier.
-    internal sealed class RoundPlan<T>
+    internal sealed class RoundPlan<T>(bool persistentParallel = false) : IDisposable
     {
         internal PortableTurnKey[] Frontier = [];
         internal T[] Proposals = [];
+        private PortableRoundPairWorker<T>? pairWorker;
+        private bool disposed;
 
         internal void Reserve(int count)
         {
+            ObjectDisposedException.ThrowIf(disposed, this);
             if (Frontier.Length >= count) return;
             Frontier = new PortableTurnKey[count];
             Proposals = new T[count];
+        }
+
+        // Specialize the recurrent one/two-participant topology only.
+        // Wider frontiers retain the generic parallel scheduler.
+        internal bool TryPrepareParallel(int count, Func<PortableTurnKey, T> prepare)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (!persistentParallel || count > 2 || count < 1) return false;
+            if (count == 1)
+            {
+                try { Proposals[0] = prepare(Frontier[0]); }
+                catch (Exception error) { throw new AggregateException(error); }
+            }
+            else
+                (pairWorker ??= new()).Prepare(Frontier, Proposals, prepare);
+            return true;
+        }
+
+        public void Dispose()
+        {
+            if (disposed) return;
+            disposed = true;
+            pairWorker?.Dispose();
+            pairWorker = null;
+            Array.Clear(Proposals);
         }
     }
 
@@ -880,7 +908,10 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                     using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Prepare))
                     {
                         if (parallel)
-                            PrepareParallel(frontier, proposals, frontierCount, prepare);
+                        {
+                            if (plan?.TryPrepareParallel(frontierCount, prepare) != true)
+                                PrepareParallel(frontier, proposals, frontierCount, prepare);
+                        }
                         else
                             for (int i = 0; i < frontierCount; ++i) proposals[i] = prepare(frontier[i]);
                     }

@@ -444,7 +444,8 @@ internal static class PortableTypedTemporal
                             edge.From, edge.To, edge.Contract, common, edge.AllowCreated, edge.Component);
                     }
                 }
-            }, resolveQuiescence: coordinator.ResolveTypedQuiescence);
+            }, resolveQuiescence: coordinator.ResolveTypedQuiescence,
+            persistentParallel: !ownedAdmission && linked is null && persistent is null);
     }
 
     private sealed class Frame(int function, IReadOnlyList<Operand> arguments) : RuntimeFrame<int, Operand>(function, arguments, reuseManagedScratch: true)

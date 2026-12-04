@@ -1404,6 +1404,69 @@ public sealed class PortableTemporalCoordinatorTests
     }
 
     [Fact]
+    public void PersistentPairWorkerReusesThreadAndPreservesOrderedCommit()
+    {
+        using var coordinator = new PortableTemporalCoordinator();
+        using var plan = new PortableTemporalCoordinator.RoundPlan<int>(persistentParallel: true);
+        var first = coordinator.CreateContext();
+        var second = coordinator.CreateContext();
+        int owner = Environment.CurrentManagedThreadId;
+        int worker = 0;
+        for (int i = 0; i < 128; i++)
+        {
+            int before = coordinator.Events.Count;
+            coordinator.RunScalarRound(key => Environment.CurrentManagedThreadId, (key, prepared) =>
+            {
+                Assert.Equal(owner, Environment.CurrentManagedThreadId);
+                if (key.Context == first) Assert.Equal(owner, prepared);
+                else
+                {
+                    Assert.Equal(second, key.Context);
+                    Assert.NotEqual(owner, prepared);
+                    if (worker == 0) worker = prepared;
+                    Assert.Equal(worker, prepared);
+                }
+                if (key.Round == 128) coordinator.TerminateScalar(key);
+                else coordinator.RecordSourceFault(key);
+            }, true, plan);
+            Assert.Equal(first, coordinator.Events[before].Id.Context);
+            Assert.Equal(second, coordinator.Events[before + 1].Id.Context);
+            Assert.All(plan.Proposals, value => Assert.Equal(0, value));
+        }
+        Assert.Equal(0, coordinator.LiveCount);
+        Assert.NotEqual(0, worker);
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void PersistentPairFailureJoinsBothParticipantsBeforeReturning(bool failOwner, bool failWorker)
+    {
+        using var coordinator = new PortableTemporalCoordinator();
+        using var plan = new PortableTemporalCoordinator.RoundPlan<object>(persistentParallel: true);
+        var first = coordinator.CreateContext();
+        var second = coordinator.CreateContext();
+        int completed = 0;
+        int before = coordinator.Events.Count;
+        var error = Assert.Throws<AggregateException>(() => coordinator.RunScalarRound(key =>
+        {
+            try
+            {
+                if (key.Context == first ? failOwner : failWorker)
+                    throw new IOException("Synthetic pair failure.");
+                return new object();
+            }
+            finally { Interlocked.Increment(ref completed); }
+        }, (key, _) => coordinator.TerminateScalar(key), true, plan));
+        Assert.Equal((failOwner ? 1 : 0) + (failWorker ? 1 : 0), error.InnerExceptions.Count);
+        Assert.All(error.InnerExceptions, e => Assert.IsType<IOException>(e));
+        Assert.Equal(2, completed);
+        Assert.Equal(before, coordinator.Events.Count);
+        Assert.All(plan.Proposals, value => Assert.Null(value));
+    }
+
+    [Fact]
     public void SingleContextFrontierMatchesParallelAndRejectsStaleProposal()
     {
         using var serial = new PortableTemporalCoordinator();

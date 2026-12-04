@@ -23,7 +23,7 @@ internal static class RuntimeExecutionSession
         Func<int, Func<int, TResult>, IReadOnlyList<TResult>>? collectResults = null,
         Action? retireResidences = null, Func<PortableRuntimeContextId>? admitContext = null,
         Action<IReadOnlyList<PortableRuntimeContextId>>? admitResources = null,
-        Func<bool>? resolveQuiescence = null)
+        Func<bool>? resolveQuiescence = null, bool persistentParallel = false)
     {
         using var sessionProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Session);
         if (entries.Count == 0 || coordinator.LiveCount != 0)
@@ -44,7 +44,8 @@ internal static class RuntimeExecutionSession
         Func<PortableTurnKey, TProposal> prepareRound = key => prepare(byContext[key.Context]);
         Action<PortableTurnKey, TProposal> commitRound =
             (key, proposal) => commit(key, byContext[key.Context], proposal);
-        var roundPlan = new PortableTemporalCoordinator.RoundPlan<TProposal>();
+        using var roundPlan = new PortableTemporalCoordinator.RoundPlan<TProposal>(
+            persistentParallel && parallel && Environment.ProcessorCount > 1);
         while (coordinator.LiveCount != 0)
         {
             beforeRound?.Invoke(coordinator);
