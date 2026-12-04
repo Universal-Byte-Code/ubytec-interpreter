@@ -214,12 +214,15 @@ internal sealed class PortableHierarchicalCausalBoundary
         // Shared immutable leaves already represent exactly the same max
         // terms. Skip them even when different carries rearranged roots.
         // The temporary set scales with symbolic blocks, never coordinates.
-        if (other.roots is not null && !ReferenceEquals(roots, other.roots))
+        if (other.roots is not null && !ReferenceEquals(roots, other.roots) &&
+            !ReferenceEquals(other.roots, common))
         {
             // Each forest has unique leaf identities: CarryLeaf appends a
             // fresh leaf, and previous unions deduplicate before appending.
             // Therefore neither divergent prefix can contain a leaf of the
             // common suffix. The suffix is already present in merged.roots.
+            // If all incoming sealed roots belong to the common suffix,
+            // no identity set or traversal of the larger prefix is necessary.
             // Keep the full exact walk when a carry has rearranged all roots.
             var known = new HashSet<Node>();
             void Remember(Node node)

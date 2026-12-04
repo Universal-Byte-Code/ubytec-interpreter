@@ -128,6 +128,16 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
         Assert.Equal(CausalRelation.Equal, expected.Compare(right.JoinHierarchy(left).ToRadix()));
         Assert.Equal(CausalRelation.Equal, oracle.Compare(basis.ToRadix()));
 
+        // An entire incoming forest can be a strict suffix of a larger
+        // forest. Its active and radix overlays still require an exact join.
+        var ancestorOverlay = basis.Tick(ulong.MaxValue - 2);
+        var subset = left.JoinHierarchy(ancestorOverlay, out long subsetShared);
+        var subsetReference = left.JoinHierarchy(ancestorOverlay, out _, skipSharedSuffix: false);
+        Assert.Equal((long)expectedShared, subsetShared);
+        Assert.Equal(subsetReference.SealedBlocks, subset.SealedBlocks);
+        Assert.Equal(CausalRelation.Equal, left.ToRadix().Tick(ulong.MaxValue - 2).Compare(subset.ToRadix()));
+        Assert.Equal(CausalRelation.Equal, subsetReference.ToRadix().Compare(subset.ToRadix()));
+
         // Subsequent unions may rearrange roots. Rejoin a descendant and
         // independently constructed equal geometry; reference identity,
         // never geometry or counters, is the admission proof.
