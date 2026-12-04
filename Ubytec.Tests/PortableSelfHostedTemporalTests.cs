@@ -8127,6 +8127,40 @@ public sealed class PortableSelfHostedTemporalTests
     }
 
     [Fact]
+    public void NativeMediumProjectionBorrowsValidatedSeedAcrossEveryEdgeSlot()
+    {
+        var runtime = NativeRuntime.Value;
+        ulong Invoke(string entry, ReadOnlySpan<ulong> args) =>
+            runtime.Image.Invoke(runtime.AuthorityEntries[entry], args);
+        Guid session = Guid.NewGuid();
+        var zero = PortableVectorClock.Empty(session);
+        var dense = zero;
+        for (ulong i = 1; i <= 96; ++i) dense = dense.Tick(i * 3);
+        dense = dense.Tick(ulong.MaxValue);
+        var local = dense.Tick(1);
+        int[] fields = [13, 12, 14, 21, 22];
+        // All 32 combinations of the five evidence slots. A local
+        // predecessor determines whether this is a first or later tick.
+        for (int mask = 0; mask < 32; ++mask)
+        {
+            ulong sequence = (mask & 1) != 0 ? 2UL : 1UL;
+            ulong[] row = new ulong[39];
+            row[1] = 1; row[2] = sequence; row[3] = 2; row[4] = 6;
+            PortableVectorClock?[] parents = new PortableVectorClock?[5];
+            for (int i = 0; i < fields.Length; ++i)
+            {
+                if ((mask & (1 << i)) == 0) continue;
+                row[fields[i]] = (ulong)i + 1;
+                parents[i] = i == 0 ? local : dense.Tick((ulong)(1000 + i));
+            }
+            var expected = PortableVectorClock.Commit(new(new(session, 1), sequence),
+                parents.OfType<PortableVectorClock>());
+            var actual = NativeMediumVectorProjector.Project(Invoke, session, row, parents);
+            Assert.Equal(expected.Components.ToArray(), actual.Components.ToArray());
+        }
+    }
+
+    [Fact]
     public void NativeVectorSegmentStreamsExactManagedRecords()
     {
         var runtime = NativeRuntime.Value;

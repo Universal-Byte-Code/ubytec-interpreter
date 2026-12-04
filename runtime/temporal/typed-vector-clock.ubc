@@ -30,6 +30,33 @@ module (name:"temporal_typed_vector_clock",version:"0.1",author:"Ubytec")
         return 1
     }
 
+    // Internal search over already validated sorted pairs. Returns the
+    // insertion position, including count for a dimension past the end.
+    func TemporalTypedVectorLowerBoundCore(t_uint64 vector,t_uint64 count,t_uint64 dimension) -> t_uint64
+    {
+        t_uint64 lo = 0
+        t_uint64 hi = @count
+        while @lo < @hi
+            t_uint64 mid = @lo + (@hi - @lo) / 2
+            if TemporalCellGet(@vector, @mid * 2) < @dimension
+                lo = @mid + 1
+            else
+                hi = @mid
+            end
+        end
+        return @lo
+    }
+
+    // Only admitted or freshly merged buffers may enter this helper.
+    func TemporalTypedVectorCounterCore(t_uint64 vector,t_uint64 count,t_uint64 dimension) -> t_uint64
+    {
+        t_uint64 index = TemporalTypedVectorLowerBoundCore(@vector, @count, @dimension)
+        if @index < @count && TemporalCellGet(@vector, @index * 2) == @dimension
+            return TemporalCellGet(@vector, @index * 2 + 1)
+        end
+        return 0
+    }
+
     // 0 invalid, 1 equal, 2 before, 3 after, 4 concurrent.
     func TemporalTypedVectorCompare(t_uint64 lhs,t_uint64 lhsExtent,t_uint64 lhsCount,t_uint64 rhs,t_uint64 rhsExtent,t_uint64 rhsCount) -> t_uint64
     {
@@ -149,12 +176,7 @@ module (name:"temporal_typed_vector_clock",version:"0.1",author:"Ubytec")
             return 0
         end
         needed = @count + 1
-        while @index < @count
-            if TemporalCellGet(@vector, @index * 2) >= @dimension
-                break
-            end
-            ++index
-        end
+        index = TemporalTypedVectorLowerBoundCore(@vector, @count, @dimension)
         if @index < @count && TemporalCellGet(@vector, @index * 2) == @dimension
             exists = 1
             needed = @count

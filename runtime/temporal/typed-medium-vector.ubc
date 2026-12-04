@@ -30,7 +30,7 @@ module (name:"temporal_typed_medium_vector",version:"0.1",author:"Ubytec")
             t_uint64 i 0 t_uint64 edge 0 t_uint64 item 0 t_uint64 vector 0
             t_uint64 extent 0 t_uint64 count 0
             t_uint64 active 0 t_uint64 spare 0 t_uint64 merged 0 t_uint64 size 0
-            t_uint64 lane 0 t_uint64 localCount 0 t_uint64 swapBuffer 0
+            t_uint64 activeExtent 0 t_uint64 localCount 0
         }
         if @rowExtent != 39 || @evidenceExtent != 20 || !TemporalTypedVectorExtent(@row, @rowExtent) || !TemporalTypedVectorExtent(@evidence, @evidenceExtent) || !TemporalTypedVectorExtent(@workA, @workExtent) || !TemporalTypedVectorExtent(@workB, @workExtent) || !TemporalTypedVectorExtent(@output, @outputExtent)
             return 0
@@ -68,13 +68,7 @@ module (name:"temporal_typed_medium_vector",version:"0.1",author:"Ubytec")
                     return 0
                 end
                 if @i == 0
-                    lane = 0
-                    while @lane < @count
-                        if TemporalCellGet(@vector, @lane * 2) == @context
-                            localCount = TemporalCellGet(@vector, @lane * 2 + 1)
-                        end
-                        ++lane
-                    end
+                    localCount = TemporalTypedVectorCounterCore(@vector, @count, @context)
                     if @localCount != @sequence - 1
                         return 0
                     end
@@ -83,35 +77,52 @@ module (name:"temporal_typed_medium_vector",version:"0.1",author:"Ubytec")
             ++i
         end
         active = @workA
+        activeExtent = @workExtent
         spare = @workB
         i = 0
         while @i < 5
             item = TemporalCellAddress(@evidence, @i * 4)
             if TemporalCellGet(@item, 0) != 0
-                size = TemporalTypedVectorJoin(@active, @workExtent, @merged, TemporalCellGet(@item, 1), TemporalCellGet(@item, 2), TemporalCellGet(@item, 3), @spare, @workExtent)
-                if @size == 0
-                    return 0
+                vector = TemporalCellGet(@item, 1)
+                extent = TemporalCellGet(@item, 2)
+                count = TemporalCellGet(@item, 3)
+                if @merged == 0
+                    // Borrow the first validated input read-only. Retain
+                    // the old work-capacity admission even without copying.
+                    if @count > @workExtent / 2
+                        return 0
+                    end
+                    active = @vector
+                    activeExtent = @extent
+                    merged = @count
+                    spare = @workA
+                else
+                    // All evidence and disjointness were checked above;
+                    // a prior merge also produces canonical sorted pairs.
+                    // Size before writing; no repeated validation of inputs.
+                    size = TemporalTypedVectorMergeCore(@active, @merged, @vector, @count, 0)
+                    if @size == 0 || @size - 1 > @workExtent / 2
+                        return 0
+                    end
+                    merged = TemporalTypedVectorMergeCore(@active, @merged, @vector, @count, @spare) - 1
+                    active = @spare
+                    activeExtent = @workExtent
+                    // Never promote a borrowed evidence pointer to writable scratch.
+                    if @spare == @workA
+                        spare = @workB
+                    else
+                        spare = @workA
+                    end
                 end
-                merged = @size - 1
-                swapBuffer = @active
-                active = @spare
-                spare = @swapBuffer
             end
             ++i
         end
         // A remote predecessor cannot introduce a future local tick.
-        lane = 0
-        localCount = 0
-        while @lane < @merged
-            if TemporalCellGet(@active, @lane * 2) == @context
-                localCount = TemporalCellGet(@active, @lane * 2 + 1)
-            end
-            ++lane
-        end
+        localCount = TemporalTypedVectorCounterCore(@active, @merged, @context)
         if @localCount != @sequence - 1
             return 0
         end
-        return TemporalTypedVectorTick(@active, @workExtent, @merged, @context, @output, @outputExtent)
+        return TemporalTypedVectorTick(@active, @activeExtent, @merged, @context, @output, @outputExtent)
     }
 
     // Only the scheduler's resolved pending publication window is
