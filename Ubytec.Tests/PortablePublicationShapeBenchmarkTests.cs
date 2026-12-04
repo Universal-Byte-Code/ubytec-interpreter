@@ -121,6 +121,61 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void CompactSnapshotOwnsMixedHistoryAfterLedgerRetirement()
+    {
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        using var ledger = new PortableEventPublication(ctx.Session, 8, PortableEventDomain.Semantic);
+        var first = ledger.Publish(new PortableTemporalEffect(new(ctx, 1),
+            PortableTemporalEffectKind.Yield, 1, 0, Array.Empty<PortableRuntimeEventId>()));
+        var second = ledger.Publish(new PortableTemporalEffect(new(ctx, 2),
+            PortableTemporalEffectKind.Yield, 2, 42, Array.Empty<PortableRuntimeEventId>()),
+            PortableEventVisibility.Secret);
+        using var snapshot = new PortableSnapshotTrace(ledger.Events);
+        var third = ledger.Publish(new PortableTemporalEffect(new(ctx, 3),
+            PortableTemporalEffectKind.Yield, 3, 0, Array.Empty<PortableRuntimeEventId>()));
+        using var longer = new PortableSnapshotTrace(ledger.Events);
+        ledger.Dispose();
+        Assert.Equal(2, snapshot.Count);
+        Assert.Equal(3, longer.Count);
+        Assert.Same(first, snapshot.ReadEvent(0));
+        Assert.Same(third, longer.ReadEvent(2));
+        var secret = snapshot.ReadEvent(1);
+        Assert.NotSame(second, secret);
+        Assert.Null(secret.ProjectPublic().PublicEvent);
+        Assert.Equal(PortableSnapshotTrace.Format(second), snapshot[1]);
+        Assert.Equal(42UL, secret.Effect!.Value);
+        Assert.False(PortableSnapshotTrace.ReplayEquals(snapshot, longer));
+        snapshot.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => snapshot.ReadEvent(0));
+        Assert.Equal(PortableSnapshotTrace.Format(second), longer[1]);
+    }
+
+    [Fact]
+    public void MeasurePublicSnapshotAllocation()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var id = new PortableRuntimeEventId(new(Guid.NewGuid(), 1), 1);
+        var value = new PortablePublishedEvent(1, 1, id, null, null, null, null,
+            new(id, PortableTemporalEffectKind.Yield, 1, 0, Array.Empty<PortableRuntimeEventId>()),
+            PortableEventDomain.Semantic);
+        var rows = Enumerable.Repeat(value, count).ToArray();
+        for (int sample = -2; sample < 7; sample++)
+        {
+            long bytes = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            using var snapshot = new PortableSnapshotTrace(rows);
+            long elapsed = Stopwatch.GetTimestamp() - start;
+            long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+            Assert.Equal(count, snapshot.Count);
+            Assert.Same(value, snapshot.ReadEvent(count - 1));
+            if (sample >= 0)
+                output.WriteLine(FormattableString.Invariant(
+                    $"publication_snapshot_public,{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+        }
+    }
+
+    [Fact]
     public void MeasureOptionalPredecessorAllocation()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;

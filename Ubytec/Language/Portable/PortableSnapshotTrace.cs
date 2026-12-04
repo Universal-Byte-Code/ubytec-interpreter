@@ -12,8 +12,10 @@ namespace Ubytec.Language.Portable;
 /// </summary>
 internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
 {
-    private readonly record struct Entry(PortablePublishedEvent? Public, PortableOrderedEvent? Order, PortableEncryptedEventPayload? Secret);
-    private readonly Entry[] entries;
+    // Public rows require exactly one reference. Secret rows own a separate
+    // encrypted payload and a payload-free order, never a plaintext event.
+    private sealed record ProtectedEntry(PortableOrderedEvent Order, PortableEncryptedEventPayload Secret);
+    private readonly object[] entries;
     private AesGcm? cipher;
     private readonly object gate = new();
     private bool disposed;
@@ -21,14 +23,14 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
     internal PortableSnapshotTrace(IReadOnlyList<PortablePublishedEvent> committed)
     {
         ArgumentNullException.ThrowIfNull(committed);
-        entries = new Entry[committed.Count];
+        entries = new object[committed.Count];
         try
         {
             for (int i = 0; i < entries.Length; i++)
             {
                 var value = committed[i];
                 if (value.Visibility == PortableEventVisibility.Public)
-                    entries[i] = new(value, null, null);
+                    entries[i] = value;
                 else if (value.Visibility == PortableEventVisibility.Secret)
                 {
                     if (cipher is null)
@@ -38,7 +40,8 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
                         finally { CryptographicOperations.ZeroMemory(key); }
                     }
                     var order = value.ProjectPublic();
-                    entries[i] = new(null, order, PortableEncryptedEventPayload.Seal(cipher, value, order, checked((ulong)i + 1)));
+                    entries[i] = new ProtectedEntry(order,
+                        PortableEncryptedEventPayload.Seal(cipher, value, order, checked((ulong)i + 1)));
                 }
                 else throw new InvalidDataException("Unknown event visibility.");
             }
@@ -134,7 +137,12 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
         return true;
     }
 
-    private PortablePublishedEvent Open(Entry entry) => entry.Public ?? entry.Secret!.Open(cipher!, entry.Order!);
+    private PortablePublishedEvent Open(object entry) => entry switch
+    {
+        PortablePublishedEvent value => value,
+        ProtectedEntry secret => secret.Secret.Open(cipher!, secret.Order),
+        _ => throw new InvalidDataException("Unknown snapshot row representation.")
+    };
 
     internal PortablePublishedEvent ReadEvent(int index)
     {
