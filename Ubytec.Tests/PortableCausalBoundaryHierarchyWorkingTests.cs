@@ -94,7 +94,11 @@ public sealed class PortableCausalBoundaryHierarchyWorkingTests
         var oracle = PortableCausalBoundary.Empty(session);
         const ulong stride = 4096;
         int prefix = (blocks + 1) * 8;
-        PortableSymbolicCausalBoundary At(int i) => Part(session, stride, (ulong)i, 4, (ulong)i + 1);
+        // Short runs can rebase to singleton runs and fuse up to RunBudget
+        // terms. Force independent components while keeping the finite
+        // materialization small enough for a full radix oracle.
+        UInt128 length = (UInt128)PortableSymbolicCausalBoundary.RunBudget + 1;
+        PortableSymbolicCausalBoundary At(int i) => Part(session, stride, (ulong)i, length, (ulong)i + 1);
         for (int i = 0; i < prefix; ++i)
         {
             var part = At(i);
