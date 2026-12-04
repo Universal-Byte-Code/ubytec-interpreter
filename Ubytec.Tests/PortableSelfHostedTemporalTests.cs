@@ -4799,6 +4799,8 @@ public sealed class PortableSelfHostedTemporalTests
         byte[] image = PortableTypedBinary.EncodeModule(ast, plan);
         Assert.Equal(bytes, PortableTypedBinary.EncodePayload(PortableTypedBinary.DecodeModule(image)));
         byte[] binding = PortableTypedOpcodeCatalog.BindingFor(20).ToArray();
+        const int frameCapacity = 2, individualCapacity = 4, loanCapacity = 4;
+        const int activationStride = 5 + frameCapacity * 4;
         var runtime = NativeRuntime.Value;
         var buffers = new List<nint>();
         nint Alloc(int cells) { nint p = Marshal.AllocHGlobal(cells * 8); buffers.Add(p); return p; }
@@ -4833,7 +4835,8 @@ public sealed class PortableSelfHostedTemporalTests
                     Address(scratch), "128", Address(work), "16", Address(flow), "2048", Address(origins), "4096",
                     Address(effects), "32", Address(receipt), "18"));
                 Assert.Equal(2L, Invoke("TemporalTypedPrepareMediumBatch", Address(receipt), "18", Address(run), "11",
-                    "2", "4", "4", Address(frames), "64", Address(arenas), "128", Address(loans), "128", Address(operands), "2056"));
+                    frameCapacity.ToString(), individualCapacity.ToString(), loanCapacity.ToString(),
+                    Address(frames), "64", Address(arenas), "128", Address(loans), "128", Address(operands), "2056"));
             }
             PrepareRun();
             int count;
@@ -5166,17 +5169,18 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, repaired, ConfidentialPlaintextMemory.Guarded))
                         {
                             var cells = MemoryMarshal.Cast<byte, ulong>(initialActivations.ReadOnlySpan);
-                            const int stride = 13; // five header cells + four frames
+                            const int stride = activationStride; // five header cells + four cells per admitted frame
                             Assert.Equal(2 * stride, cells.Length);
                             for (int i = 0; i < 2; i++)
                             {
                                 int start = i * stride;
                                 Assert.Equal(1UL, cells[start]);
                                 Assert.Equal((ulong)i + 1, cells[start + 1]);
-                                Assert.Equal(4UL, cells[start + 2]);
+                                Assert.Equal((ulong)frameCapacity, cells[start + 2]);
                                 Assert.Equal(1UL, cells[start + 3]);
                                 Assert.Equal(1UL, cells[start + 4]);
                                 Assert.Equal(1UL, cells[start + 5]);
+                                Assert.Equal((ulong)i, cells[start + 6]); // admitted producer/consumer root function
                                 Assert.Equal(0UL, cells[start + 7]);
                                 Assert.Equal(0UL, cells[start + 8]);
                                 for (int j = 9; j < stride; j++) Assert.Equal(0UL, cells[start + j]);
@@ -5197,10 +5201,10 @@ public sealed class PortableSelfHostedTemporalTests
                             secondHeads, repaired, ConfidentialPlaintextMemory.Guarded, 1))
                         {
                             var cells = MemoryMarshal.Cast<byte, ulong>(initialIndividuals.ReadOnlySpan);
-                            Assert.Equal(28, cells.Length); // four header + four six-cell rows
+                            Assert.Equal(4 + individualCapacity * 6, cells.Length);
                             Assert.Equal(1UL, cells[0]);
                             Assert.Equal(1UL, cells[1]);
-                            Assert.Equal(4UL, cells[2]);
+                            Assert.Equal((ulong)individualCapacity, cells[2]);
                             for (int j = 3; j < cells.Length; j++) Assert.Equal(0UL, cells[j]);
                         }
                         Assert.Throws<ArgumentOutOfRangeException>(() => rootRecovery.CaptureCheckpointIndividuals(
