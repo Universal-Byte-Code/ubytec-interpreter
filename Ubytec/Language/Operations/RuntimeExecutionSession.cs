@@ -44,10 +44,11 @@ internal static class RuntimeExecutionSession
         Func<PortableTurnKey, TProposal> prepareRound = key => prepare(byContext[key.Context]);
         Action<PortableTurnKey, TProposal> commitRound =
             (key, proposal) => commit(key, byContext[key.Context], proposal);
+        var roundPlan = new PortableTemporalCoordinator.RoundPlan<TProposal>();
         while (coordinator.LiveCount != 0)
         {
             beforeRound?.Invoke(coordinator);
-            var progress = coordinator.RunScalarRound(prepareRound, commitRound, parallel);
+            var progress = coordinator.RunScalarRound(prepareRound, commitRound, parallel, roundPlan);
             if (progress == PortableRoundState.Quiescent && resolveQuiescence?.Invoke() != true)
                 throw new InvalidOperationException("Managed execution unexpectedly quiesced.");
         }

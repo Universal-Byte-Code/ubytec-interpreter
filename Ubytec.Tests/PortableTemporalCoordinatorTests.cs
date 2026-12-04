@@ -1342,6 +1342,67 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Throws<InvalidDataException>(() => PortableTemporalCoordinator.Elapsed(new(Guid.NewGuid(), 0), new(Guid.NewGuid(), 1)));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReusedRoundPlanMatchesGenericFrontierAcrossRetirement(bool parallel)
+    {
+        static PortableTemporalSnapshot Run(bool reuse, bool parallel)
+        {
+            using var coordinator = new PortableTemporalCoordinator();
+            var first = coordinator.CreateContext();
+            var second = coordinator.CreateContext();
+            var third = coordinator.CreateContext();
+            var plan = reuse ? new PortableTemporalCoordinator.RoundPlan<object>() : null;
+            PortableTurnKey[]? original = null;
+            for (int i = 0; i < 4; i++)
+            {
+                coordinator.RunScalarRound(key => (object)key, (key, prepared) =>
+                {
+                    Assert.Equal(key, Assert.IsType<PortableTurnKey>(prepared));
+                    if (key.Round == 1 && key.Context == second ||
+                        key.Round == 3 && key.Context == first || key.Round == 4 && key.Context == third)
+                        coordinator.TerminateScalar(key);
+                    else coordinator.RecordSourceFault(key);
+                }, parallel, plan);
+                if (plan is not null)
+                {
+                    original ??= plan.Frontier;
+                    Assert.Same(original, plan.Frontier);
+                    Assert.All(plan.Proposals, value => Assert.Null(value));
+                }
+            }
+            Assert.Equal(0, coordinator.LiveCount);
+            return coordinator.Capture();
+        }
+
+        using var generic = Run(false, parallel);
+        using var specialized = Run(true, parallel);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(generic.Trace, specialized.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(generic.Contexts, specialized.Contexts));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReusedRoundPlanClearsProposalsWhenPreparationFails(bool parallel)
+    {
+        using var coordinator = new PortableTemporalCoordinator();
+        coordinator.CreateContext();
+        var second = coordinator.CreateContext();
+        var plan = new PortableTemporalCoordinator.RoundPlan<object>();
+        int before = coordinator.Events.Count;
+        var error = Record.Exception(() => coordinator.RunScalarRound(key =>
+        {
+            if (key.Context == second) throw new IOException("Synthetic worker failure.");
+            return new object();
+        }, (key, _) => coordinator.TerminateScalar(key), parallel, plan));
+        if (parallel) Assert.IsType<AggregateException>(error);
+        else Assert.IsType<IOException>(error);
+        Assert.Equal(before, coordinator.Events.Count);
+        Assert.All(plan.Proposals, value => Assert.Null(value));
+    }
+
     [Fact]
     public void SingleContextFrontierMatchesParallelAndRejectsStaleProposal()
     {

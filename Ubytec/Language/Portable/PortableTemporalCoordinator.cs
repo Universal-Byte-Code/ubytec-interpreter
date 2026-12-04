@@ -103,6 +103,10 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
 
     private readonly SortedDictionary<ulong, Context> _contexts = new();
     private readonly SortedSet<ulong> _live = new();
+    // Cached structural participant order, not cached readiness or authority.
+    // Membership changes invalidate it before the next frontier is captured.
+    private ulong[]? _liveTopology;
+    private ulong[] LiveTopology() => _liveTopology ??= _live.ToArray();
     private readonly Dictionary<ulong, Timer> _timers = new();
     private readonly Func<ulong>? _source;
     private readonly Queue<PortableClockObservation>? _replay;
@@ -303,6 +307,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         Publication.RegisterCreation(id, created.Id);
         _contexts.Add(id.Ordinal, new(clock, timer));
         _live.Add(id.Ordinal);
+        _liveTopology = null;
         return id;
     }
 
@@ -338,6 +343,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             retainedSource, 0, dependencies ?? Array.Empty<PortableRuntimeEventId>());
         Identity.RetireContext(Id(ordinal));
         _live.Remove(ordinal);
+        _liveTopology = null;
         RetireInboundMessages(ordinal);
         _timers.Remove(ordinal);
         _blocked.Remove(ordinal);
@@ -541,8 +547,8 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // Internal verified interpreter bridge. Exactly one primary ledger event per turn.
     // No external callback may directly mutate identity/publication or use this bridge.
     internal PortableRoundState RunScalarRound<T>(Func<PortableTurnKey, T> prepare,
-        Action<PortableTurnKey, T> commit, bool parallel) =>
-        RunCore(prepare, commit, parallel, requirePrimary: true);
+        Action<PortableTurnKey, T> commit, bool parallel, RoundPlan<T>? plan = null) =>
+        RunCore(prepare, commit, parallel, requirePrimary: true, plan: plan);
 
     // Secret control never lowers a context label when its frame returns.
     // Called only by the verified serial scalar commit participant.
@@ -759,10 +765,26 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         return false;
     }
 
+    // Session-local topology plan. Only capacity and participant ordering
+    // are reused; every round constructs fresh dynamic keys and reevaluates
+    // readiness after admissions. Proposals cannot survive the commit barrier.
+    internal sealed class RoundPlan<T>
+    {
+        internal PortableTurnKey[] Frontier = [];
+        internal T[] Proposals = [];
+
+        internal void Reserve(int count)
+        {
+            if (Frontier.Length >= count) return;
+            Frontier = new PortableTurnKey[count];
+            Proposals = new T[count];
+        }
+    }
+
     // Keep the worker closure out of RunCore, including its serial fast path.
     private static void PrepareParallel<T>(PortableTurnKey[] frontier, T[] proposals,
-        Func<PortableTurnKey, T> prepare) =>
-        Parallel.For(0, frontier.Length, i => proposals[i] = prepare(frontier[i]));
+        int count, Func<PortableTurnKey, T> prepare) =>
+        Parallel.For(0, count, i => proposals[i] = prepare(frontier[i]));
 
     private void CommitTurn<T>(PortableTurnKey key, T proposal,
         Action<PortableTurnKey, T> commit, bool requirePrimary)
@@ -780,7 +802,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     }
 
     private PortableRoundState RunCore<T>(Func<PortableTurnKey, T> prepare, Action<PortableTurnKey, T> commit, bool parallel,
-        Action<PortableTurnKey, T>? validate = null, bool requirePrimary = false)
+        Action<PortableTurnKey, T>? validate = null, bool requirePrimary = false, RoundPlan<T>? plan = null)
     {
         using var roundProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Round);
         ArgumentNullException.ThrowIfNull(prepare);
@@ -804,6 +826,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 _admissions.CommitNext();
             }
             PortableTurnKey[] frontier = [];
+            int frontierCount = 0;
             PortableTurnKey? single = null;
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Frontier))
             {
@@ -817,9 +840,22 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 }
                 else
                 {
-                    frontier = _live.Where(c => !_timers.ContainsKey(c) && TypedCanProgress(c))
-                        .Select(c => new PortableTurnKey(Round, Id(c))).ToArray();
-                    if (!parallel && frontier.Length == 1) single = frontier[0];
+                    if (plan is null)
+                    {
+                        frontier = _live.Where(c => !_timers.ContainsKey(c) && TypedCanProgress(c))
+                            .Select(c => new PortableTurnKey(Round, Id(c))).ToArray();
+                        frontierCount = frontier.Length;
+                    }
+                    else
+                    {
+                        var participants = LiveTopology();
+                        plan.Reserve(participants.Length);
+                        frontier = plan.Frontier;
+                        foreach (ulong context in participants)
+                            if (!_timers.ContainsKey(context) && TypedCanProgress(context))
+                                frontier[frontierCount++] = new PortableTurnKey(Round, Id(context));
+                    }
+                    if (!parallel && frontierCount == 1) single = frontier[0];
                 }
             }
             // The coordinator owns the sorted, unique frontier. Each worker
@@ -836,24 +872,32 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Commit))
                     CommitTurn(key, proposal, commit, requirePrimary);
             }
-            else if (frontier.Length != 0)
+            else if (frontierCount != 0)
             {
-                T[] proposals;
-                using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Prepare))
+                T[] proposals = plan?.Proposals ?? new T[frontierCount];
+                try
                 {
-                    proposals = new T[frontier.Length];
-                    if (parallel)
-                        PrepareParallel(frontier, proposals, prepare);
-                    else
-                        for (int i = 0; i < frontier.Length; ++i) proposals[i] = prepare(frontier[i]);
+                    using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Prepare))
+                    {
+                        if (parallel)
+                            PrepareParallel(frontier, proposals, frontierCount, prepare);
+                        else
+                            for (int i = 0; i < frontierCount; ++i) proposals[i] = prepare(frontier[i]);
+                    }
+                    // Validate all external proposal identities before any commit.
+                    using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Validate))
+                        for (int i = 0; i < frontierCount; ++i)
+                            validate?.Invoke(frontier[i], proposals[i]);
+                    using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Commit))
+                        for (int i = 0; i < frontierCount; ++i)
+                            CommitTurn(frontier[i], proposals[i], commit, requirePrimary);
                 }
-                // Validate all external proposal identities before any commit.
-                using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Validate))
-                    for (int i = 0; i < frontier.Length; ++i)
-                        validate?.Invoke(frontier[i], proposals[i]);
-                using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Commit))
-                    for (int i = 0; i < frontier.Length; ++i)
-                        CommitTurn(frontier[i], proposals[i], commit, requirePrimary);
+                finally
+                {
+                    // Workers have joined even on failure. Do not retain
+                    // speculative operands, authority receipts or secrets.
+                    if (plan is not null) Array.Clear(proposals, 0, frontierCount);
+                }
             }
             if (_live.Count == 0)
             {
