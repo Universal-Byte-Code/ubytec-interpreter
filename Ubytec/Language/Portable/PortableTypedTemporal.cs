@@ -466,6 +466,16 @@ internal static class PortableTypedTemporal
         internal int? Reentry;
         internal int LoanRows;
         internal PortableActivationId Live => Activation!.Value;
+
+        internal (LocalWorkspaceReceipt Receipt, int? Result) PrepareRegion(PortableTypedRegionPlan regions, int maxStack) =>
+            PrepareLocalWorkspace<(PortableTypedRegionPlan Regions, int Pc, int Limit), int?>(
+                (regions, Pc, maxStack), static (state, stack) =>
+                {
+                    using var phase = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.OpcodeEvaluation);
+                    int destination = state.Regions.Apply(state.Pc, stack, state.Limit, out int? reentry);
+                    if (stack.Count > state.Limit) throw new InvalidDataException("Typed temporal stack limit.");
+                    return (destination, reentry);
+                });
     }
 
     private sealed record Pipe(bool Send, int Peer, ulong Payload, bool Blocking,
@@ -486,7 +496,7 @@ internal static class PortableTypedTemporal
     // A compact value receipt for stack-local turns; resource and lifecycle
     // transitions retain their full single-use proposal objects.
     private readonly record struct Prepared(RuntimePreparedTurn<int, Operand, Update, Boundary>? Generic,
-        RuntimePreparedFrame<Operand>? LocalWorkspace = null, int? Reentry = null,
+        RuntimeFrame<int, Operand>.LocalWorkspaceReceipt LocalWorkspace = default, int? Reentry = null,
         RuntimeLocalTurnGate? Owner = null, ulong Generation = 0)
     {
         public static implicit operator Prepared(RuntimePreparedTurn<int, Operand, Update, Boundary> proposal) => new(proposal);
@@ -617,15 +627,13 @@ internal static class PortableTypedTemporal
             {
                 var site = dispatch.Sites[frame.Plan];
                 var function = site.Function;
-                var workspace = frame.OpenWorkspace();
-                var stack = workspace.Stack;
                 if (site.Regions is { } regions && regions.Contains(frame.Pc))
                 {
-                    using var regionProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.OpcodeEvaluation);
-                    int destination = regions.Apply(frame.Pc, stack, maxStack, out int? reenter);
-                    if (stack.Count > maxStack) throw new InvalidDataException("Typed temporal stack limit.");
-                    return new Prepared(null, workspace.Seal(destination), reenter, localTurns, generation);
+                    var prepared = frame.PrepareRegion(regions, maxStack);
+                    return new Prepared(null, prepared.Receipt, prepared.Result, localTurns, generation);
                 }
+                var workspace = frame.OpenWorkspace();
+                var stack = workspace.Stack;
                 var ins = function.Code[frame.Pc];
                 // Only an explicitly closed set of stack-local operations
                 // can omit the binding-version receipt. Unknown/new opcodes,
@@ -1081,7 +1089,7 @@ internal static class PortableTypedTemporal
         internal void Commit(PortableTurnKey key, Prepared prepared)
         {
             if (key.Context != context) throw new InvalidOperationException("Foreign typed context.");
-            bool local = prepared.LocalWorkspace is not null;
+            bool local = prepared.LocalWorkspace.IsPresent;
             if (local)
             {
                 if (!ReferenceEquals(prepared.Owner, localTurns) || prepared.Generic is not null)
@@ -1160,9 +1168,10 @@ internal static class PortableTypedTemporal
             // workspace still enforces frame, PC, generation and ownership.
             if (dispatch.Sites[frame.Plan].Regions?.Contains(frame.Pc) != true)
                 throw new InvalidOperationException("Local turn left its admitted region.");
+            frame.ValidateLocalWorkspace(prepared.LocalWorkspace);
             coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc);
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.ApplyState))
-                frame.CommitWorkspace(prepared.LocalWorkspace!);
+                frame.CommitLocalWorkspace(prepared.LocalWorkspace);
             frame.Reentry = prepared.Reentry;
         }
 

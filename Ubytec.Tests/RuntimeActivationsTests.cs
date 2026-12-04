@@ -422,7 +422,17 @@ public sealed class RuntimeActivationsTests
         Assert.Equal(99, Assert.Single(stack));
     }
 
-    private sealed class TestFrame(bool reuse = false) : RuntimeFrame<string, string>("test", [], reuseManagedScratch: reuse) { }
+    private sealed class TestFrame(bool reuse = false) : RuntimeFrame<string, string>("test", [], reuseManagedScratch: reuse)
+    {
+        internal LocalWorkspaceReceipt PrepareLocal(string value, int nextPc, bool fail = false) =>
+            PrepareLocalWorkspace<(string Value, int NextPc, bool Fail), bool>(
+                (value, nextPc, fail), static (state, stack) =>
+                {
+                    stack.Add(state.Value);
+                    if (state.Fail) throw new InvalidDataException("Synthetic failure.");
+                    return (state.NextPc, true);
+                }).Receipt;
+    }
 
     [Theory]
     [InlineData(false)]
@@ -634,6 +644,53 @@ public sealed class RuntimeActivationsTests
         frame.RetireManagedReferences();
         Assert.Throws<InvalidOperationException>(() => last.Clear());
         Assert.Empty(frame.Stack);
+    }
+
+    [Fact]
+    public void LocalWorkspacePreservesIsolationAndRevokesAllReceiptCopies()
+    {
+        TestFrame CreateFrame(bool reuse = true)
+        {
+            var frame = new TestFrame(reuse);
+            var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
+            var activation = new Ubytec.Language.Portable.PortableActivationId(context, 1);
+            frame.Activation = activation;
+            frame.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1), _ => new(activation, 1), (_, _) => { });
+            frame.CompleteEntry();
+            frame.Stack.Add("live");
+            return frame;
+        }
+        var owner = CreateFrame();
+        var foreign = CreateFrame();
+        Assert.Throws<InvalidOperationException>(() => CreateFrame(false).PrepareLocal("x", 0));
+        var generic = owner.OpenWorkspace();
+        var oldLease = generic.Stack;
+        oldLease.Add("old");
+        var oldReceipt = generic.Seal(0);
+        var first = owner.PrepareLocal("first", 0);
+        Assert.Throws<InvalidOperationException>(() => oldLease.Add("late"));
+        Assert.Throws<InvalidOperationException>(() => owner.CommitWorkspace(oldReceipt));
+        Assert.Throws<InvalidOperationException>(() => foreign.CommitLocalWorkspace(first));
+        Assert.Equal("live", Assert.Single(owner.Stack));
+        var second = owner.PrepareLocal("second", 0);
+        Assert.Throws<InvalidOperationException>(() => owner.CommitLocalWorkspace(first));
+        owner.CommitLocalWorkspace(second);
+        Assert.Equal(new[] { "live", "second" }, owner.Stack);
+        Assert.Throws<InvalidOperationException>(() => owner.CommitLocalWorkspace(second));
+        var discarded = owner.PrepareLocal("discard", 0);
+        owner.DiscardWorkspace();
+        Assert.Throws<InvalidOperationException>(() => owner.CommitLocalWorkspace(discarded));
+        var superseded = owner.PrepareLocal("superseded", 0);
+        Assert.Throws<InvalidDataException>(() => owner.PrepareLocal("trap", 0, true));
+        Assert.Throws<InvalidOperationException>(() => owner.CommitLocalWorkspace(superseded));
+        Assert.Equal(new[] { "live", "second" }, owner.Stack);
+        var current = owner.PrepareLocal("current", 1);
+        owner.CommitLocalWorkspace(current);
+        Assert.Equal(1, owner.Pc);
+        Assert.Equal(new[] { "live", "second", "current" }, owner.Stack);
+        var retired = owner.PrepareLocal("retired", 1);
+        owner.RetireManagedReferences();
+        Assert.Throws<InvalidOperationException>(() => owner.CommitLocalWorkspace(retired));
     }
 
     [Fact]

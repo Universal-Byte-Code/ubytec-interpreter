@@ -40,6 +40,70 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     private ulong workspaceGeneration;
     bool IRuntimeWorkspaceGeneration.IsCurrent(ulong generation) => workspaceGeneration == generation;
     private List<TOperand>? managedScratch;
+    private ulong sealedLocalGeneration;
+
+    internal readonly record struct LocalWorkspaceReceipt(
+        RuntimeFrame<TPlan, TOperand>? Owner, ulong Generation, int StartPc, int NextPc)
+    {
+        internal bool IsPresent => Owner is not null;
+    }
+
+    // Only closed, trusted adapter operations may borrow this scratch.
+    // The static callback must not retain it, invoke host code, or expose
+    // it to a guest. The caller receives a value receipt, not the list.
+    protected (LocalWorkspaceReceipt Receipt, TResult Result) PrepareLocalWorkspace<TState, TResult>(
+        TState state, Func<TState, List<TOperand>, (int NextPc, TResult Result)> apply)
+    {
+        ulong generation;
+        int pc;
+        using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.WorkspaceOpen))
+        {
+            RequireExecutable();
+            if (!reuseManagedScratch || stackBacking is not null)
+                throw new InvalidOperationException("Local workspace requires managed reusable scratch.");
+            generation = checked(++workspaceGeneration);
+            sealedLocalGeneration = 0;
+            pc = Pc;
+            managedScratch ??= new List<TOperand>();
+            managedScratch.Clear();
+            managedScratch.AddRange(Stack);
+        }
+        try
+        {
+            var result = apply(state, managedScratch);
+            if (workspaceGeneration != generation || Pc != pc)
+                throw new InvalidOperationException("Local preparation changed its frame.");
+            sealedLocalGeneration = generation;
+            return (new(this, generation, pc, result.NextPc), result.Result);
+        }
+        catch
+        {
+            DiscardWorkspace();
+            throw;
+        }
+    }
+
+    internal void ValidateLocalWorkspace(LocalWorkspaceReceipt receipt)
+    {
+        RequireExecutable();
+        if (!reuseManagedScratch || stackBacking is not null || managedScratch is null ||
+            !ReferenceEquals(receipt.Owner, this) || receipt.Generation == 0 ||
+            receipt.Generation != workspaceGeneration || receipt.Generation != sealedLocalGeneration ||
+            receipt.StartPc != Pc)
+            throw new InvalidOperationException("Stale, foreign or consumed local workspace.");
+    }
+
+    internal void CommitLocalWorkspace(LocalWorkspaceReceipt receipt)
+    {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.WorkspaceCommit);
+        ValidateLocalWorkspace(receipt);
+        workspaceGeneration = checked(workspaceGeneration + 1);
+        sealedLocalGeneration = 0;
+        Stack.Clear();
+        Stack.AddRange(managedScratch!);
+        managedScratch!.Clear();
+        Pc = receipt.NextPc;
+    }
 
     internal void AttachStackBacking(IRuntimeStackBacking<TOperand> backing,
         IRuntimeStackBacking<TOperand>? scratch = null)
