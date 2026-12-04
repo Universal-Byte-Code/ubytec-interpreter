@@ -452,6 +452,12 @@ internal static class PortableTypedTemporal
         internal RuntimeEntityAuthority Authority = null!;
         private Func<Id, EntityAccess>? access;
         internal Func<Id, EntityAccess> AccessBinding => access ??= Authority.Access;
+        private Func<Operand.SubtreeDesignation, EntityAccess>? subtreeAccess;
+        internal Func<Operand.SubtreeDesignation, EntityAccess> AccessSubtree =>
+            subtreeAccess ??= AccessSelectedSubtree;
+
+        private EntityAccess AccessSelectedSubtree(Operand.SubtreeDesignation subtree) =>
+            Authority.Access(RuntimeEntityAuthority.Target.ForSelection(subtree.Parent, subtree.Selection));
         internal PortableNominalRuntimeAuthority.Activation? CapabilityFrame;
         internal int? Reentry;
         internal int LoanRows;
@@ -562,6 +568,26 @@ internal static class PortableTypedTemporal
             new(decision, error is null && reentry is null && pipe is null && shared is null &&
                 aggregate is null && aggregateBytes == 0 ? EmptyBoundary :
                 new Boundary(error, reentry, pipe, shared, aggregate, aggregateBytes), pc, workspace, bindings, result, invocation);
+
+        // Keep element-specific captures out of Prepare. Ordinary scalar
+        // turns must not allocate a closure for an aggregate-only path.
+        private static Operand ReadLocalElement(Frame frame, Update bindings, Operand.ElementDesignation element)
+        {
+            if (bindings.Read(element.Parent, _ => frame.Authority.Access(
+                new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf))) is not Operand.AggregateValue parent ||
+                parent.Content.Fingerprint != element.Contract.Fingerprint)
+                throw new InvalidDataException("Element parent content mismatch.");
+            return new Operand.Value(parent.Content.Read(element.Leaf));
+        }
+
+        private static void WriteLocalElement(Frame frame, Update bindings, Operand.ElementDesignation element, Operand value)
+        {
+            _ = bindings.Transform(element.Parent, old => old is Operand.AggregateValue parent &&
+                parent.Content.Fingerprint == element.Contract.Fingerprint
+                    ? new Operand.AggregateValue(parent.Content.Replace(element.Leaf, RuntimeCellOperand.Scalar(value)))
+                    : throw new InvalidDataException("Element parent content mismatch."),
+                _ => frame.Authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf)));
+        }
 
         internal RuntimePreparedTurn<int, Operand, Update, Boundary> Prepare()
         {
@@ -845,18 +871,14 @@ internal static class PortableTypedTemporal
                                         0, 0, ins.Operation, Primitive: medium.Identity.Primitive));
                             if (target is Operand.ElementDesignation element)
                             {
-                                if (bindings!.Read(element.Parent, _ => frame.Authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf))) is not Operand.AggregateValue parent ||
-                                    parent.Content.Fingerprint != element.Contract.Fingerprint)
-                                    throw new InvalidDataException("Element parent content mismatch.");
-                                stack.Add(new Operand.Value(parent.Content.Read(element.Leaf)));
+                                stack.Add(ReadLocalElement(frame, bindings!, element));
                             }
                             else if (target is Operand.SubtreeDesignation subtree)
                             {
                                 int bytes = subtree.Selection.Contract!.ByteCount;
                                 if (bytes > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
                                     throw new InvalidDataException("Aggregate value lifetime allocation limit.");
-                                stack.Add(bindings!.ReadSubtree(subtree, s => frame.Authority.Access(
-                                    RuntimeEntityAuthority.Target.ForSelection(s.Parent, s.Selection))));
+                                stack.Add(bindings!.ReadSubtree(subtree, frame.AccessSubtree));
                                 allocation = bytes;
                             }
                             else stack.Add(bindings!.Read(Target(target), frame.AccessBinding));
@@ -901,9 +923,7 @@ internal static class PortableTypedTemporal
                                 allocation = element.Contract.ByteCount;
                                 if (allocation > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
                                     throw new InvalidDataException("Aggregate value lifetime allocation limit.");
-                                _ = bindings!.Transform(element.Parent, old => old is Operand.AggregateValue parent && parent.Content.Fingerprint == element.Contract.Fingerprint
-                                    ? new Operand.AggregateValue(parent.Content.Replace(element.Leaf, RuntimeCellOperand.Scalar(value)))
-                                    : throw new InvalidDataException("Element parent content mismatch."), _ => frame.Authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf)));
+                                WriteLocalElement(frame, bindings!, element, value);
                                 stored = value;
                             }
                             else if (target is Operand.SubtreeDesignation subtree)
@@ -911,8 +931,7 @@ internal static class PortableTypedTemporal
                                 int bytes = subtree.Selection.ParentByteCount;
                                 if (bytes > PortableAggregateValue.MaxLifetimeBytes - aggregateAllocatedBytes)
                                     throw new InvalidDataException("Aggregate value lifetime allocation limit.");
-                                stored = bindings!.WriteSubtree(subtree, value, s => frame.Authority.Access(
-                                    RuntimeEntityAuthority.Target.ForSelection(s.Parent, s.Selection)));
+                                stored = bindings!.WriteSubtree(subtree, value, frame.AccessSubtree);
                                 allocation = bytes;
                             }
                             else stored = bindings!.Write(Target(target), value, frame.AccessBinding);

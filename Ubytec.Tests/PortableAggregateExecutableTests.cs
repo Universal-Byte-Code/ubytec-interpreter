@@ -321,6 +321,30 @@ public sealed class PortableAggregateExecutableTests
     }
 
     [Fact]
+    public void LocalElementUpdatesRemainContextLocalAcrossParallelPreparation()
+    {
+        var contract = Contract(2);
+        var type = PortableEntityTypeEntry.FromSemantic(new EntityType.Aggregate(contract.Fingerprint));
+        PortableTypedInstruction Push(long value) => new(Op.Push, LiteralType: I, LiteralBits: unchecked((ulong)value));
+        PortableTypedInstruction Select(int leaf) => new(Op.SelectElement, leaf, LiteralType: type, AggregateContract: contract);
+        PortableTypedFunction Root(long value) => new([type], 0, I,
+            [Push(-73), Push(42), new(Op.Pack, LiteralType: type, AggregateContract: contract),
+             new(Op.Initialize, 0), new(Op.Designate, 0), Select(1), Push(value), new(Op.Store),
+             new(Op.Designate, 0), Select(1), new(Op.Evaluate), new(Op.Return)]);
+        PortableTypedFunction[] functions = [Root(99), Root(123)];
+        var serial = PortableTypedTemporal.Run(functions, [0, 1]);
+        using var serialSnapshot = serial.Snapshot;
+        var parallel = PortableTypedTemporal.Run(functions, [0, 1], parallel: true);
+        using var parallelSnapshot = parallel.Snapshot;
+        Assert.All(serial.Results, result => Assert.Null(result.Fault));
+        Assert.All(parallel.Results, result => Assert.Null(result.Fault));
+        Assert.Equal(new long[] { 99, 123 }, serial.Results.Select(result => result.Value!.Value.Bits).ToArray());
+        Assert.Equal(new long[] { 99, 123 }, parallel.Results.Select(result => result.Value!.Value.Bits).ToArray());
+        Assert.Equal(serial.Results.Select(r => r.RemainingFuel), parallel.Results.Select(r => r.RemainingFuel));
+        Assert.True(PortableSnapshotTrace.ReplayEquals(serialSnapshot.Trace, parallelSnapshot.Trace));
+    }
+
+    [Fact]
     public void CommonMediumComponentEffectsUseParentIdentityAndIndependentRights()
     {
         var contract = Contract(2);
