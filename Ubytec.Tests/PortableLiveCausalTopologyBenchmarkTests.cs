@@ -142,6 +142,61 @@ public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper o
         Assert.Equal(new[] { b5 }, ledger.CausalFrontier());
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void ExactLastCompletionReusesRepeatedFanoutWithoutLosingHistory(bool verify, bool reuse)
+    {
+        var mode = verify ? PortableLiveCausalMode.Verify : PortableLiveCausalMode.Adaptive;
+        var graph = new Graph(192, 8, "fanout");
+        var session = graph.Rows[0].Effect.Id.Context.Session;
+        using var ledger = new PortableEventPublication(session, graph.Rows.Length, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(mode, reuseDominatedBase: true, reuseLastCompletion: reuse);
+        foreach (var row in graph.Rows) ledger.Publish(row.Effect);
+        if (reuse) Assert.True(ledger.CausalLastCompletionReuses > 0);
+        else Assert.Equal(0L, ledger.CausalLastCompletionReuses);
+        Assert.Equal(graph.Frontier, ledger.CausalFrontier());
+        // All pairs include old source generations and unrelated consumers.
+        for (int a = 0; a < graph.Rows.Length; ++a)
+            for (int b = 0; b < graph.Rows.Length; ++b)
+                Assert.Equal(graph.Relation(a, b), ledger.CompareCausal(graph.Rows[a].Effect.Id, graph.Rows[b].Effect.Id));
+    }
+
+    [Fact]
+    public void LastCompletionPairedFanout()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_EXEC_PROFILE") != "1") return;
+        foreach (string pattern in new[] { "fanout", "fan", "ring", "redundant", "churn" })
+        {
+            var graph = new Graph(4096, 128, pattern);
+            for (int sample = -2; sample < 7; ++sample)
+                for (int offset = 0; offset < 2; ++offset)
+                {
+                    bool reuse = ((sample + 2 + offset) & 1) != 0;
+                    var session = graph.Rows[0].Effect.Id.Context.Session;
+                    using var ledger = new PortableEventPublication(session, graph.Rows.Length, PortableEventDomain.Semantic);
+                    ledger.EnableCausalIndex(PortableLiveCausalMode.Adaptive, reuseDominatedBase: true, reuseLastCompletion: reuse);
+                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long start = Stopwatch.GetTimestamp();
+                    foreach (var row in graph.Rows) ledger.Publish(row.Effect);
+                    double elapsed = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+                    long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                    Assert.Equal(graph.Frontier, ledger.CausalFrontier());
+                    for (int i = 0; i < graph.Queries.Length; ++i)
+                    {
+                        var (a, b) = graph.Queries[i];
+                        Assert.Equal(graph.Answers[i], ledger.CompareCausal(graph.Rows[a].Effect.Id, graph.Rows[b].Effect.Id));
+                    }
+                    if (!reuse) Assert.Equal(0L, ledger.CausalLastCompletionReuses);
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"live_last_completion,{pattern},{reuse},{sample},{graph.Rows.Length},{ledger.CausalLastCompletionReuses},{elapsed:F0},{allocated}"));
+                }
+        }
+    }
+
     [Fact]
     public void DominatedBaseReplacementPairedFanout()
     {

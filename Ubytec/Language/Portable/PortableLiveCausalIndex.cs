@@ -5,7 +5,8 @@ namespace Ubytec.Language.Portable;
 // Sparse vectors remain an independent oracle during integration.
 internal enum PortableLiveCausalMode { Disabled, Sparse, Adaptive, Verify }
 
-internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMode mode, bool reuseDominatedBase = true)
+internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMode mode,
+    bool reuseDominatedBase = true, bool reuseLastCompletion = true)
 {
     internal readonly record struct Surface(PortableCompositeCausalBoundary? Symbolic, PortableCausalBoundary? Radix,
         PortableHierarchicalCausalBoundary? Hierarchy = null)
@@ -106,6 +107,8 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     private const int CompletionCacheSlots = 64;
     private readonly record struct Completion(PortableRuntimeEventId Id, Surface State);
     private Completion[]? completions;
+    private int lastCompletionSlot;
+    internal long LastCompletionReuses { get; private set; }
     internal long CompletionHits { get; private set; }
     internal long CompletionMisses { get; private set; }
 
@@ -118,6 +121,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             row.Id.Sequence * 14029467366897019727UL);
         int slot = (int)((hash ^ (hash >> 32)) & (CompletionCacheSlots - 1));
         ref var entry = ref cache[slot];
+        lastCompletionSlot = slot;
         if (entry.Id == row.Id)
         {
             CompletionHits++;
@@ -276,6 +280,27 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
 
     internal long DominatedBaseReplacements { get; private set; }
 
+    // Fan-out often requests the identical committed source repeatedly.
+    // Probe the last materialized cache slot directly, before resolving a
+    // history row or hashing the identity again. Only the exact admitted
+    // source identity and a same-lane origin (or an empty base) authorize
+    // replacement. Other origins and cache misses take the general path.
+    private bool TryReuseLastCompletion(ref Surface state, ref BaseOrigin origin, PortableRuntimeEventId source)
+    {
+        if (!reuseDominatedBase || !reuseLastCompletion || completions is null) return false;
+        ref var entry = ref completions[lastCompletionSlot];
+        if (entry.Id != source) return false;
+        bool empty = state.IsEmpty;
+        if (!empty && (origin.Sequence == 0 || origin.Dimension != source.Context.Ordinal ||
+            origin.Sequence > source.Sequence)) return false;
+        state = entry.State;
+        origin = BaseOrigin.Of(source);
+        CompletionHits++;
+        LastCompletionReuses++;
+        if (!empty) DominatedBaseReplacements++;
+        return true;
+    }
+
     private void MergeSource(ref Surface state, ref BaseOrigin origin, Row source)
     {
         if (reuseDominatedBase)
@@ -327,7 +352,8 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             latest is not null && latest.Id.Context != order.Id.Context &&
             state.Counter(latest.Id.Context.Ordinal) < latest.Id.Sequence)
         {
-            MergeSource(ref state, ref origin, Resolve(latest));
+            if (!TryReuseLastCompletion(ref state, ref origin, latest.Id))
+                MergeSource(ref state, ref origin, Resolve(latest));
             baseChanged = true;
         }
         // Adaptive does not even resolve an already-covered edge's row.
@@ -340,6 +366,14 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
                 bool merge = useSurface && affine is null && edge.Context != order.Id.Context &&
                     state.Counter(edge.Context.Ordinal) < edge.Sequence;
                 if (!merge && !useOracle) continue;
+                // In Adaptive the admitted edge plus exact cached completion
+                // is sufficient. Verify must still resolve and join its
+                // independent sparse predecessor, even on a surface hit.
+                if (merge && !useOracle && TryReuseLastCompletion(ref state, ref origin, edge))
+                {
+                    baseChanged = true;
+                    continue;
+                }
                 // The exact immediately previous local row was already
                 // resolved. Reuse it for explicit local edges, including in
                 // the independent sparse join; older local edges still resolve.
@@ -348,7 +382,8 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
                 if (useOracle) oracle = oracle!.Join(row.Oracle!);
                 if (merge)
                 {
-                    MergeSource(ref state, ref origin, row);
+                    if (!useOracle || !TryReuseLastCompletion(ref state, ref origin, edge))
+                        MergeSource(ref state, ref origin, row);
                     baseChanged = true;
                 }
             }
