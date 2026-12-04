@@ -76,7 +76,17 @@ internal sealed class RuntimeScopeStack : IReadOnlyList<int>
         RuntimeScopePath.Plan(this, target, reenter);
 
     internal void Commit(RuntimeScopeStep step, Func<int, PortableScopeInstanceId> admit,
-        Action<int, PortableScopeInstanceId> retire, Action<int, PortableScopeInstanceId>? declared = null)
+        Action<int, PortableScopeInstanceId> retire, Action<int, PortableScopeInstanceId>? declared = null) =>
+        Commit(step, (Admit: admit, Retire: retire, Declared: declared),
+            static (state, region) => state.Admit(region),
+            static (state, region, identity) => state.Retire(region, identity),
+            static (state, region, identity) => state.Declared?.Invoke(region, identity));
+
+    // The state is carried by value, not captured by per-transition delegates.
+    internal void Commit<TState>(RuntimeScopeStep step, TState state,
+        Func<TState, int, PortableScopeInstanceId> admit,
+        Action<TState, int, PortableScopeInstanceId> retire,
+        Action<TState, int, PortableScopeInstanceId> declared)
     {
         if (step.Change == RuntimeScopeChange.None) return;
         if (step.Change == RuntimeScopeChange.Leave)
@@ -84,7 +94,7 @@ internal sealed class RuntimeScopeStack : IReadOnlyList<int>
             if (live.Count == 0 || live[^1].Region != step.Region)
                 throw new InvalidOperationException("Non-LIFO lexical retirement.");
             var scope = live[^1];
-            retire(scope.Region, scope.Identity);
+            retire(state, scope.Region, scope.Identity);
             live.RemoveAt(live.Count - 1);
             return;
         }
@@ -93,8 +103,8 @@ internal sealed class RuntimeScopeStack : IReadOnlyList<int>
         foreach (var scope in live)
             if (scope.Region == step.Region)
                 throw new InvalidOperationException("Invalid lexical admission.");
-        var identity = admit(step.Region);
+        var identity = admit(state, step.Region);
         live.Add((step.Region, identity));
-        declared?.Invoke(step.Region, identity);
+        declared(state, step.Region, identity);
     }
 }

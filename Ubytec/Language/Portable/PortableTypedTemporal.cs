@@ -1370,42 +1370,68 @@ internal static class PortableTypedTemporal
             return frame;
         }
 
+        private void RetireBinding(Frame frame, int index, Id id)
+        {
+            frame.Owned.Remove(index);
+            frame.Authority.RetireOwned(id);
+            live.Remove(id);
+            initializedIndividuals.Remove(id);
+            Storage.Retire(id);
+        }
+
+        private void RetireScope(PortableTurnKey key, Frame frame, int region, PortableScopeInstanceId instance)
+        {
+            coordinator.LeaveScope(key, instance);
+            if (dispatch.Sites[frame.Plan].Regions is { } regions)
+            {
+                foreach (int index in regions.Bindings(region))
+                    // An aborted declaration may have admitted only a prefix.
+                    // Never retire a different dynamic scope's binding.
+                    if (frame.Owned.TryGetValue(index, out var id) && id.Scope == instance)
+                        RetireBinding(frame, index, id);
+            }
+            else
+                foreach (int index in frame.Owned.Where(p => p.Value.Scope == instance).Select(p => p.Key).ToArray())
+                    RetireBinding(frame, index, frame.Owned[index]);
+            // Reentry consumes the old dynamic iteration, not the next one.
+            if (frame.Reentry == region) frame.Reentry = null;
+        }
+
+        private void DeclareBinding(Frame frame, PortableTypedFunction function, int index, PortableScopeInstanceId instance)
+        {
+            var type = function.Bindings[index];
+            bool readOnly = (type.Modifiers & (TypeModifiers.ReadOnly | TypeModifiers.Const)) != 0;
+            Id id = coordinator.Identity.ResolveScopedBindingIdentity(instance, (uint)index);
+            frame.Owned.Add(index, id);
+            live.Add(id);
+            Storage.Declare(id, type.ToEntityType(), readOnly);
+            frame.Authority.AdmitOwned(id, readOnly);
+        }
+
+        private void DeclareScope(Frame frame, int region, PortableScopeInstanceId instance)
+        {
+            var site = dispatch.Sites[frame.Plan];
+            if (site.Regions is { } regions)
+            {
+                foreach (int index in regions.Bindings(region))
+                    DeclareBinding(frame, site.Function, index, instance);
+            }
+            else
+                for (int i = 0; i < site.Function.Bindings.Count; i++)
+                    if (site.Topology.Owner(i) == region)
+                        DeclareBinding(frame, site.Function, i, instance);
+        }
+
+        private PortableScopeInstanceId AdmitScope(PortableTurnKey key, Frame frame) =>
+            coordinator.EnterScope(key, frame.Live);
+
         private void Scope(PortableTurnKey key, Frame frame, RuntimeScopeStep step)
         {
             using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.LexicalScope);
-            var function = dispatch.Sites[frame.Plan].Function;
-            frame.ScopeStack.Commit(step,
-                _ => coordinator.EnterScope(key, frame.Live),
-                (region, instance) =>
-                {
-                    coordinator.LeaveScope(key, instance);
-                    foreach (int index in frame.Owned.Where(p => p.Value.Scope == instance).Select(p => p.Key).ToArray())
-                    {
-                        Id id = frame.Owned[index];
-                        frame.Owned.Remove(index);
-                        frame.Authority.RetireOwned(id);
-                        live.Remove(id);
-                        initializedIndividuals.Remove(id);
-                        Storage.Retire(id);
-                    }
-                    // Consume the forced reentry exactly when the old
-                    // iteration is retired, not when the new one is entered.
-                    if (frame.Reentry == region) frame.Reentry = null;
-                },
-                (region, instance) =>
-                {
-                    for (int i = 0; i < function.Bindings.Count; i++)
-                    {
-                        if (dispatch.Sites[frame.Plan].Topology.Owner(i) != region) continue;
-                        var type = function.Bindings[i];
-                        bool readOnly = (type.Modifiers & (TypeModifiers.ReadOnly | TypeModifiers.Const)) != 0;
-                        Id id = coordinator.Identity.ResolveScopedBindingIdentity(instance, (uint)i);
-                        frame.Owned.Add(i, id);
-                        live.Add(id);
-                        Storage.Declare(id, type.ToEntityType(), readOnly);
-                        frame.Authority.AdmitOwned(id, readOnly);
-                    }
-                });
+            frame.ScopeStack.Commit(step, (Context: this, Key: key, Frame: frame),
+                static (state, _) => state.Context.AdmitScope(state.Key, state.Frame),
+                static (state, region, instance) => state.Context.RetireScope(state.Key, state.Frame, region, instance),
+                static (state, region, instance) => state.Context.DeclareScope(state.Frame, region, instance));
             if (execution.Phase != RuntimeExecutionPhase.Aborting && frame.Arguments is { } args)
             {
                 var loans = args.Select(a => a switch

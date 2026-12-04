@@ -13,9 +13,14 @@ internal sealed class PortableTypedRegionPlan
     private readonly record struct Step(Kind Kind, int Argument = 0, byte Opcode = 0,
         Operand? Literal = null, int? TakenReentry = null);
     private readonly Step[] steps;
+    private readonly Dictionary<int, int[]> bindingsByRegion;
 
     internal PortableTypedRegionPlan(PortableTypedFunction function, PortableTypedLexicalTopology topology)
     {
+        // Binding indices are ordered exactly as in the admitted declaration.
+        // Only static ownership is cached, never a dynamic scope or binding ID.
+        bindingsByRegion = Enumerable.Range(0, function.Bindings.Count)
+            .GroupBy(topology.Owner).ToDictionary(group => group.Key, group => group.ToArray());
         steps = new Step[function.Code.Count];
         for (int pc = 0; pc < steps.Length; pc++)
         {
@@ -39,6 +44,9 @@ internal sealed class PortableTypedRegionPlan
     }
 
     internal bool Contains(int pc) => steps[pc].Kind != Kind.Generic;
+
+    internal ReadOnlySpan<int> Bindings(int region) =>
+        bindingsByRegion.TryGetValue(region, out var indices) ? indices : ReadOnlySpan<int>.Empty;
 
     internal int Apply(int pc, IList<Operand> stack, int maxStack, out int? reenter)
     {

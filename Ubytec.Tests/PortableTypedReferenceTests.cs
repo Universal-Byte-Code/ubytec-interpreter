@@ -106,6 +106,29 @@ public sealed class PortableTypedReferenceTests
     }
 
     [Fact]
+    public void SpecializedScopePlanPreservesNoncontiguousBindingIndicesAndEmptyRegions()
+    {
+        var root = new PortableTypedFunction([I(), I(), I(), I()], 0, I(),
+            [new(Op.Nop), new(Op.Nop), new(Op.Nop), Number(42), new(Op.Return)],
+            new PortableTypedLexicalLayout(
+                [new[] { -1 }, new[] { -1, 1 }, new[] { -1, 1, 2 }, new[] { -1 }, new[] { -1 }],
+                [1, -1, 1, -1], []));
+        var plan = new PortableTypedRegionPlan(root, new PortableTypedLexicalTopology(root));
+        Assert.Equal(new[] { 1, 3 }, plan.Bindings(-1).ToArray());
+        Assert.Equal(new[] { 0, 2 }, plan.Bindings(1).ToArray());
+        Assert.True(plan.Bindings(2).IsEmpty);
+        var generic = PortableTypedTemporal.Run([root], [0], specializeRegions: false);
+        using var baseline = generic.Snapshot;
+        var compiled = PortableTypedTemporal.Run([root], [0]);
+        using var actual = compiled.Snapshot;
+        Assert.Null(generic.Results[0].Fault);
+        Assert.Null(compiled.Results[0].Fault);
+        Assert.Equal(42L, compiled.Results[0].Value!.Value.Bits);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(baseline.Trace, actual.Trace));
+        Assert.Equal(generic.Results[0].RemainingFuel, compiled.Results[0].RemainingFuel);
+    }
+
+    [Fact]
     public void EqualValuesDoNotCollapseIdentities()
     {
         var root = new PortableTypedFunction([I(), I()], 0, new(PrimitiveType.Bool, TypeModifiers.None, 0),
