@@ -5556,9 +5556,8 @@ public sealed class PortableSelfHostedTemporalTests
                                         Assert.Throws<InvalidOperationException>(() => blocks.Put(
                                             JournalStorageBlock.FromPublic("must not publish during sweep"u8)));
                                         Assert.Throws<InvalidOperationException>(() => blocks.EnterSweep());
-                                        Task.Run(() => Assert.Throws<InvalidOperationException>(() =>
-                                            secondHeads.OpenCheckpoint(interrupted.Generation, interrupted.Digest)))
-                                            .GetAwaiter().GetResult();
+                                        JournalCustodyTests.AssertForeignThreadRejected(() =>
+                                            secondHeads.OpenCheckpoint(interrupted.Generation, interrupted.Digest));
                                         Assert.Throws<InvalidOperationException>(() => publication.Dispose());
                                         // No manual root inventory here: the
                                         // registered full-history pin protects the bytes.
