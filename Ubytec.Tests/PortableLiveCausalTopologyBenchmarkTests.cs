@@ -211,6 +211,72 @@ public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper o
                 Assert.Equal(graph.Relation(a, b), ledger.CompareCausal(graph.Rows[a].Effect.Id, graph.Rows[b].Effect.Id));
     }
 
+    [Theory]
+    [InlineData("local")]
+    [InlineData("fanout")]
+    [InlineData("fan")]
+    [InlineData("ring")]
+    [InlineData("churn")]
+    [InlineData("periodic")]
+    [InlineData("interleaved")]
+    [InlineData("redundant")]
+    public void AdmissionOrderQueriesMatchBothDirectionsAndDag(string pattern)
+    {
+        var graph = new Graph(96, 8, pattern);
+        var session = graph.Rows[0].Effect.Id.Context.Session;
+        using var ledger = new PortableEventPublication(session, graph.Rows.Length, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(PortableLiveCausalMode.Adaptive);
+        foreach (var row in graph.Rows) ledger.Publish(row.Effect);
+        for (int a = 0; a < graph.Rows.Length; ++a)
+            for (int b = 0; b < graph.Rows.Length; ++b)
+            {
+                var left = graph.Rows[a].Effect.Id;
+                var right = graph.Rows[b].Effect.Id;
+                var expected = graph.Relation(a, b);
+                Assert.Equal(expected, ledger.CompareCausal(left, right));
+                Assert.Equal(expected, ledger.CompareCausal(left, right, useAdmissionOrder: false));
+            }
+        var unknown = new PortableRuntimeEventId(new(session, ulong.MaxValue), 1);
+        Assert.Throws<InvalidDataException>(() => ledger.CompareCausal(unknown, unknown));
+        Assert.Throws<InvalidDataException>(() => ledger.CompareCausal(graph.Rows[0].Effect.Id, unknown));
+        Assert.Throws<InvalidDataException>(() => ledger.CompareCausal(unknown, graph.Rows[0].Effect.Id));
+    }
+
+    [Fact]
+    public void AdmissionOrderPairedQueries()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_EXEC_PROFILE") != "1") return;
+        foreach (string pattern in new[] { "local", "fanout", "fan", "ring", "churn", "periodic", "interleaved", "redundant" })
+        {
+            var graph = new Graph(4096, 128, pattern);
+            var session = graph.Rows[0].Effect.Id.Context.Session;
+            using var ledger = new PortableEventPublication(session, graph.Rows.Length, PortableEventDomain.Semantic);
+            ledger.EnableCausalIndex(PortableLiveCausalMode.Adaptive);
+            foreach (var row in graph.Rows) ledger.Publish(row.Effect);
+            // Keep publication, graph generation and assertions out of
+            // the timed region. Both query paths see the identical ledger.
+            var pairs = graph.Queries.Select(q => (A: graph.Rows[q.A].Effect.Id, B: graph.Rows[q.B].Effect.Id)).ToArray();
+            var actual = new CausalRelation[pairs.Length];
+            const int repetitions = 64;
+            for (int sample = -2; sample < 7; ++sample)
+                for (int offset = 0; offset < 2; ++offset)
+                {
+                    bool fast = ((sample + 2 + offset) & 1) != 0;
+                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long start = Stopwatch.GetTimestamp();
+                    for (int round = 0; round < repetitions; ++round)
+                        for (int i = 0; i < pairs.Length; ++i)
+                            actual[i] = ledger.CompareCausal(pairs[i].A, pairs[i].B, useAdmissionOrder: fast);
+                    double elapsed = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+                    long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                    Assert.Equal(graph.Answers, actual);
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"live_admission_query,{pattern},{fast},{sample},{pairs.Length * repetitions},{elapsed:F0},{allocated}"));
+                }
+        }
+    }
+
     [Fact]
     public void LastCompletionPairedFanout()
     {

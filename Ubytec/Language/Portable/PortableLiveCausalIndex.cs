@@ -263,11 +263,21 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     internal int StoredBases { get; private set; }
     internal PortableRuntimeEventId[] Frontier() => frontier.Snapshot();
 
-    private Row Resolve(PortableOrderedEvent order)
+    private void ValidateOrder(PortableOrderedEvent order)
     {
         if (order.Id.Context.Session != session || order.CommitSequence == 0 ||
             order.CommitSequence > (ulong)committedCount || order.Id.Sequence == 0)
             throw new InvalidDataException("Unknown live causal predecessor.");
+    }
+
+    private Row Resolve(PortableOrderedEvent order)
+    {
+        ValidateOrder(order);
+        return ResolveValidated(order);
+    }
+
+    private Row ResolveValidated(PortableOrderedEvent order)
+    {
         // The owner supplies only exact committed orders from its existing
         // identity index; do not duplicate that index in Adaptive.
         PortableVectorClock? oracle = null;
@@ -437,10 +447,35 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         committedCount++;
     }
 
-    internal CausalRelation Compare(PortableOrderedEvent a, PortableOrderedEvent b)
+    // The publication ledger admits only existing predecessors before
+    // appending the next event. Commit order rules out one causal
+    // direction, but never proves the remaining direction by itself.
+    private CausalRelation CompareAdmitted(PortableOrderedEvent a, PortableOrderedEvent b)
     {
-        var left = Resolve(a);
-        var right = Resolve(b);
+        if (a.Id == b.Id) return CausalRelation.Equal;
+        if (a.CommitSequence == b.CommitSequence)
+            throw new InvalidDataException("Distinct causal identities share a commit position.");
+        bool forward = a.CommitSequence < b.CommitSequence;
+        var earlier = forward ? a : b;
+        var later = forward ? b : a;
+        if (earlier.Id.Context == later.Id.Context)
+        {
+            if (earlier.Id.Sequence >= later.Id.Sequence)
+                throw new InvalidDataException("Local causal order disagrees with commit order.");
+            return forward ? CausalRelation.Before : CausalRelation.After;
+        }
+        bool covered = ResolveValidated(later).Counter(earlier.Id.Context.Ordinal) >= earlier.Id.Sequence;
+        return !covered ? CausalRelation.Concurrent : forward ? CausalRelation.Before : CausalRelation.After;
+    }
+
+    internal CausalRelation Compare(PortableOrderedEvent a, PortableOrderedEvent b, bool useAdmissionOrder = true)
+    {
+        ValidateOrder(a);
+        ValidateOrder(b);
+        if (mode == PortableLiveCausalMode.Adaptive && useAdmissionOrder)
+            return CompareAdmitted(a, b);
+        var left = ResolveValidated(a);
+        var right = ResolveValidated(b);
         if (left.Id == right.Id) return CausalRelation.Equal;
         if (!useSurface) return left.Oracle!.Compare(right.Oracle!);
         bool before = right.Counter(left.Id.Context.Ordinal) >= left.Id.Sequence;
@@ -449,6 +484,8 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         var actual = before ? CausalRelation.Before : after ? CausalRelation.After : CausalRelation.Concurrent;
         if (useOracle && actual != left.Oracle!.Compare(right.Oracle!))
             throw new InvalidDataException("Live causal relation differs from sparse oracle.");
+        if (mode == PortableLiveCausalMode.Verify && actual != CompareAdmitted(a, b))
+            throw new InvalidDataException("Admission-order relation differs from bidirectional causal relation.");
         return actual;
     }
 }

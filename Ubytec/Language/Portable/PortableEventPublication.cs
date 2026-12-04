@@ -183,11 +183,12 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     internal long CausalLastCompletionReuses => _causal?.LastCompletionReuses ?? 0;
     internal (long Hits, long Misses) CausalCompletionCache =>
         (_causal?.CompletionHits ?? 0, _causal?.CompletionMisses ?? 0);
-    internal CausalRelation CompareCausal(PortableRuntimeEventId a, PortableRuntimeEventId b)
+    internal CausalRelation CompareCausal(PortableRuntimeEventId a, PortableRuntimeEventId b,
+        bool useAdmissionOrder = true)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         return (_causal ?? throw new InvalidOperationException("Causal verification is disabled."))
-            .Compare(RequireOrder(a), RequireOrder(b));
+            .Compare(RequireOrder(a), RequireOrder(b), useAdmissionOrder);
     }
     internal PortableRuntimeEventId[] CausalFrontier()
     {
