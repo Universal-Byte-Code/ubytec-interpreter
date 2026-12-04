@@ -58,7 +58,7 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null,
         IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
         int maxMessages = 4096, int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
-        PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled)
+        PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled, bool specializeRegions = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -82,7 +82,7 @@ internal static class PortableTypedTemporal
             maxMessages: maxMessages);
         if (causalMode != PortableLiveCausalMode.Disabled) coordinator.EnableCausalIndex(causalMode);
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes,
-            maxIndividuals: maxIndividuals, maxLoans: maxLoans, decodedPayload: decoded);
+            maxIndividuals: maxIndividuals, maxLoans: maxLoans, decodedPayload: decoded, specializeRegions: specializeRegions);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -222,7 +222,7 @@ internal static class PortableTypedTemporal
     }
 
     private sealed record Site(PortableTypedLocalFunction Address, PortableTypedFunction Function,
-        PortableTypedLexicalTopology Topology);
+        PortableTypedLexicalTopology Topology, PortableTypedRegionPlan? Regions);
 
     private sealed class Dispatch
     {
@@ -232,7 +232,7 @@ internal static class PortableTypedTemporal
 
         internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
-            string? closedDigest)
+            string? closedDigest, bool specializeRegions)
         {
             Modules = linked?.Modules ?? [new(new("", closedDigest ?? throw new InvalidDataException("Missing typed payload digest."),
                 Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
@@ -263,7 +263,9 @@ internal static class PortableTypedTemporal
                         if (expected != projected.Code[pc])
                             throw new InvalidDataException("Typed temporal resident instruction differs from projection.");
                     }
-                    Sites[index] = new(new(m, f), local, new(local));
+                    var topology = new PortableTypedLexicalTopology(local);
+                    Sites[index] = new(new(m, f), local, topology,
+                        specializeRegions ? new PortableTypedRegionPlan(local, topology) : null);
                 }
             }
             if (Sites.Any(s => s is null)) throw new InvalidDataException("Incomplete typed temporal partition.");
@@ -311,7 +313,7 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null, bool ownedAdmission = false,
         PortableNominalRuntimeAuthority? runtimeAuthority = null,
         int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
-        PortableTypedBinary.DecodedPayload? decodedPayload = null)
+        PortableTypedBinary.DecodedPayload? decodedPayload = null, bool specializeRegions = true)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -367,7 +369,8 @@ internal static class PortableTypedTemporal
         var summaries = (!ownedAdmission && linked is null
             ? decodedPayload?.ClosedSummariesFor(admitted, maxStack) : null)
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
-        var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest);
+        var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
+            specializeRegions && !ownedAdmission && linked is null && persistent is null);
         return RuntimeExecutionSession.Run<int, Context, RuntimePreparedTurn<int, Operand, Update, Boundary>, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
@@ -600,9 +603,17 @@ internal static class PortableTypedTemporal
             var frame = frames.Peek();
             try
             {
-                var function = dispatch.Sites[frame.Plan].Function;
+                var site = dispatch.Sites[frame.Plan];
+                var function = site.Function;
                 var workspace = frame.OpenWorkspace();
                 var stack = workspace.Stack;
+                if (site.Regions is { } regions && regions.Contains(frame.Pc))
+                {
+                    using var regionProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.OpcodeEvaluation);
+                    int destination = regions.Apply(frame.Pc, stack, maxStack, out int? reenter);
+                    if (stack.Count > maxStack) throw new InvalidDataException("Typed temporal stack limit.");
+                    return Proposal(decision, pc: destination, workspace: workspace.Seal(destination), reentry: reenter);
+                }
                 var ins = function.Code[frame.Pc];
                 // Only an explicitly closed set of stack-local operations
                 // can omit the binding-version receipt. Unknown/new opcodes,

@@ -71,6 +71,40 @@ public sealed class PortableTypedReferenceTests
         Assert.Equal(0L, temporal.Results[0].Value!.Value.Bits);
     }
 
+    [Theory]
+    [InlineData(false, 128)]
+    [InlineData(true, 128)]
+    [InlineData(false, 10)]
+    [InlineData(true, 10)]
+    public void SpecializedRegionsPreserveLoopScopeReplayAndFuel(bool parallel, int fuel)
+    {
+        var root = new PortableTypedFunction([I(), I()], 0, I(),
+            [Number(2), new(Op.Initialize, 0),
+             Number(7), new(Op.Initialize, 1), new(Op.Designate, 0),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Scalar, Opcode: 0x26), new(Op.Store),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.BranchFalse, 13), new(Op.Jump, 2),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)],
+            new PortableTypedLexicalLayout(
+                Enumerable.Range(0, 16).Select(i => (IReadOnlyList<int>)(i >= 2 && i <= 12 ? new[] {-1,2} : new[] {-1})).ToArray(),
+                [-1,2], [2]));
+        var generic = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel, specializeRegions: false);
+        using var baseline = generic.Snapshot;
+        var compiled = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel);
+        using var actual = compiled.Snapshot;
+        Assert.Equal(generic.Events.Count, compiled.Events.Count);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(baseline.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(baseline.Contexts, actual.Contexts));
+        for (int i = 0; i < generic.Results.Count; i++)
+        {
+            Assert.Equal(generic.Results[i].Value, compiled.Results[i].Value);
+            Assert.Equal(generic.Results[i].RemainingFuel, compiled.Results[i].RemainingFuel);
+            Assert.Equal(generic.Results[i].Fault?.GetType(), compiled.Results[i].Fault?.GetType());
+            Assert.Equal(generic.Results[i].Fault?.Message, compiled.Results[i].Fault?.Message);
+        }
+        if (fuel == 128) Assert.All(compiled.Results, r => Assert.Equal(0L, r.Value!.Value.Bits));
+        else Assert.All(compiled.Results, r => Assert.IsType<InvalidDataException>(r.Fault));
+    }
+
     [Fact]
     public void EqualValuesDoNotCollapseIdentities()
     {

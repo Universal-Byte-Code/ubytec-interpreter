@@ -201,6 +201,14 @@ public sealed class PortableExecutionBenchmarkTests(ITestOutputHelper output)
             ("decode_and_verify", 1, () => PortableTypedBinary.DecodeModule(batch.Image).Functions.Count),
             ("typed_reference", count, Reference),
             ("temporal_plan_single", count, () => Temporal(1, false)),
+            ("temporal_generic_regions", count, () =>
+            {
+                var run = PortableTypedTemporal.Run(plan.Functions, [entry], fuel: fuel, specializeRegions: false);
+                using var snapshot = run.Snapshot;
+                if (run.Results[0].Fault is not null || run.Results[0].Value?.Bits != expected)
+                    throw new InvalidDataException("Generic region result mismatch.", run.Results[0].Fault);
+                return run.Events.Count;
+            }),
             ("temporal_plan_two_serial", 2L * count, () => Temporal(2, false)),
             ("temporal_plan_two_parallel", 2L * count, () => Temporal(2, true)),
             ("temporal_binary_single", count, BinaryTemporal)
