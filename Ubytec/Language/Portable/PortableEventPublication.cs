@@ -161,14 +161,14 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
 
     internal void EnableCausalVerification() => EnableCausalIndex(PortableLiveCausalMode.Verify);
 
-    internal void EnableCausalIndex(PortableLiveCausalMode mode)
+    internal void EnableCausalIndex(PortableLiveCausalMode mode, bool reuseDominatedBase = true)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (mode is not (PortableLiveCausalMode.Sparse or PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify))
             throw new ArgumentOutOfRangeException(nameof(mode));
         if (domain != PortableEventDomain.Semantic || _events.Count != 0 || _causal is not null)
             throw new InvalidOperationException("Causal indexing must be enabled before semantic publication.");
-        _causal = new(session, mode);
+        _causal = new(session, mode, reuseDominatedBase);
         _resolveCausalOrder = RequireOrder;
     }
 
@@ -178,6 +178,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     internal int VerifiedCausalCount => _causal?.Count ?? 0;
     internal int StoredCausalBases => _causal?.StoredBases ?? 0;
     internal int StoredCausalAffineRuns => _causal?.StoredAffineRuns ?? 0;
+    internal long CausalBaseReplacements => _causal?.DominatedBaseReplacements ?? 0;
     internal (long Hits, long Misses) CausalCompletionCache =>
         (_causal?.CompletionHits ?? 0, _causal?.CompletionMisses ?? 0);
     internal CausalRelation CompareCausal(PortableRuntimeEventId a, PortableRuntimeEventId b)

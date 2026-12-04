@@ -104,6 +104,79 @@ public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper o
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void DominatingSourceReplacesSingleOriginButNotMixedBase(bool reuse)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 32, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(PortableLiveCausalMode.Verify, reuse);
+        ulong ordinal = 0;
+        PortableRuntimeEventId Publish(ulong lane, ulong sequence, params PortableRuntimeEventId[] dependencies)
+        {
+            var id = new PortableRuntimeEventId(new(session, lane), sequence);
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, ++ordinal, 0, dependencies));
+            return id;
+        }
+        var a1 = Publish(0, 1);
+        var b1 = Publish(1, 1);
+        var c1 = Publish(2, 1);
+        var b2 = Publish(1, 2, a1);
+        var a2 = Publish(0, 2);
+        var b3 = Publish(1, 3, a2);
+        Assert.Equal(reuse ? 1L : 0L, ledger.CausalBaseReplacements);
+        // An incomparable predecessor makes the base a genuine union.
+        var b4 = Publish(1, 4, c1);
+        var a3 = Publish(0, 3);
+        var b5 = Publish(1, 5, a3);
+        Assert.Equal(reuse ? 1L : 0L, ledger.CausalBaseReplacements);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(c1, b5));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(a3, b5));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(a3, c1));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(a2, b2));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(b1, b5));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(b3, b4));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(a1, b2));
+        // Older base versions must not acquire future causal knowledge.
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(c1, b3));
+        Assert.Equal(new[] { b5 }, ledger.CausalFrontier());
+    }
+
+    [Fact]
+    public void DominatedBaseReplacementPairedFanout()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_EXEC_PROFILE") != "1") return;
+        foreach (string pattern in new[] { "fanout", "fan", "ring", "redundant" })
+        {
+            const int slots = 128;
+            var graph = new Graph(4096, slots, pattern);
+            for (int sample = -2; sample < 5; ++sample)
+                for (int offset = 0; offset < 2; ++offset)
+                {
+                    bool reuse = ((sample + 2 + offset) & 1) != 0;
+                    var session = graph.Rows[0].Effect.Id.Context.Session;
+                    using var ledger = new PortableEventPublication(session, graph.Rows.Length, PortableEventDomain.Semantic);
+                    ledger.EnableCausalIndex(PortableLiveCausalMode.Adaptive, reuse);
+                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long start = Stopwatch.GetTimestamp();
+                    foreach (var row in graph.Rows) ledger.Publish(row.Effect);
+                    double elapsed = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+                    long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                    Assert.Equal(graph.Frontier, ledger.CausalFrontier());
+                    for (int i = 0; i < graph.Queries.Length; ++i)
+                    {
+                        var (a, b) = graph.Queries[i];
+                        Assert.Equal(graph.Answers[i], ledger.CompareCausal(graph.Rows[a].Effect.Id, graph.Rows[b].Effect.Id));
+                    }
+                    if (!reuse) Assert.Equal(0L, ledger.CausalBaseReplacements);
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"live_base_origin,{pattern},{reuse},{sample},{graph.Rows.Length},{ledger.CausalBaseReplacements},{elapsed:F0},{allocated}"));
+                }
+        }
+    }
+
+    [Theory]
     [InlineData("local")]
     [InlineData("ring")]
     [InlineData("fan")]

@@ -5,7 +5,7 @@ namespace Ubytec.Language.Portable;
 // Sparse vectors remain an independent oracle during integration.
 internal enum PortableLiveCausalMode { Disabled, Sparse, Adaptive, Verify }
 
-internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMode mode)
+internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMode mode, bool reuseDominatedBase = true)
 {
     internal readonly record struct Surface(PortableCompositeCausalBoundary? Symbolic, PortableCausalBoundary? Radix,
         PortableHierarchicalCausalBoundary? Hierarchy = null)
@@ -80,8 +80,16 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     // State is an immutable causal base. The row identity supplies its
     // exact local counter; local-only advances share the base verbatim.
     // Affine is an alternate COMPLETE surface, not an additional edge.
+    // A nonzero sequence certifies that the entire base equals the exact
+    // completion of one admitted event in this session. A mixed base has
+    // no such certificate. These two cells live only with base changes.
+    internal readonly record struct BaseOrigin(ulong Dimension, ulong Sequence)
+    {
+        internal static BaseOrigin Of(PortableRuntimeEventId id) => new(id.Context.Ordinal, id.Sequence);
+    }
+
     internal readonly record struct Row(PortableRuntimeEventId Id, Surface State, PortableVectorClock? Oracle,
-        bool BaseChanged = false, AffinePrefix? Affine = null)
+        bool BaseChanged = false, AffinePrefix? Affine = null, BaseOrigin Origin = default)
     {
         internal ulong Counter(ulong dimension) => dimension == Id.Context.Ordinal
             ? Id.Sequence : Affine is { } prefix ? prefix.Counter(dimension) : State.Counter(dimension);
@@ -126,16 +134,16 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     // The local coordinate is an affine function of the admitted local
     // sequence. Store only discontinuities of the external causal base.
     // A context with no external knowledge needs no history entry at all.
-    private readonly record struct Change(ulong Sequence, Surface State);
+    private readonly record struct Change(ulong Sequence, Surface State, BaseOrigin Origin);
     private struct BaseHistory(Change first)
     {
         private readonly Change initial = first;
         private List<Change>? tail;
-        internal Surface At(ulong sequence)
+        internal Change At(ulong sequence)
         {
             if (sequence < initial.Sequence) return default;
-            if (tail is null) return initial.State;
-            if (sequence >= tail[^1].Sequence) return tail[^1].State;
+            if (tail is null) return initial;
+            if (sequence >= tail[^1].Sequence) return tail[^1];
             int lo = 0, hi = tail.Count;
             while (lo < hi)
             {
@@ -143,7 +151,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
                 if (tail[mid].Sequence <= sequence) lo = mid + 1;
                 else hi = mid;
             }
-            return lo == 0 ? initial.State : tail[lo - 1].State;
+            return lo == 0 ? initial : tail[lo - 1];
         }
         internal void Append(Change change)
         {
@@ -259,10 +267,33 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             if (stored.Id != order.Id) throw new InvalidDataException("Live causal identity disagrees with ledger.");
             oracle = stored.Clock;
         }
-        Surface state = default;
+        Change basis = default;
         if (histories is not null && histories.TryGetValue(order.Id.Context.Ordinal, out var history))
-            state = history.At(order.Id.Sequence);
-        return new(order.Id, state, oracle, Affine: useSurface ? FindAffine(order) : null);
+            basis = history.At(order.Id.Sequence);
+        return new(order.Id, basis.State, oracle, Affine: useSurface ? FindAffine(order) : null,
+            Origin: basis.Origin);
+    }
+
+    internal long DominatedBaseReplacements { get; private set; }
+
+    private void MergeSource(ref Surface state, ref BaseOrigin origin, Row source)
+    {
+        if (reuseDominatedBase)
+        {
+            // Coverage of an admitted event entails coverage of its whole
+            // causal past. Identity + exact local counter is sufficient;
+            // neither commit recency nor equal geometry is a proof.
+            bool empty = state.IsEmpty;
+            if (empty || (origin.Sequence != 0 && source.Counter(origin.Dimension) >= origin.Sequence))
+            {
+                state = CompleteCommitted(source);
+                origin = BaseOrigin.Of(source.Id);
+                if (!empty) DominatedBaseReplacements++;
+                return;
+            }
+        }
+        state = state.Join(CompleteCommitted(source), session, topologyMemo);
+        origin = default;
     }
 
     internal Row Prepare(PortableOrderedEvent order, PortableOrderedEvent? previous,
@@ -281,6 +312,8 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         // that transition even if there is no new external dependency.
         bool baseChanged = useSurface && local.Affine is not null;
         Surface state = useSurface ? baseChanged ? CompleteCommitted(local) : local.State : default;
+        BaseOrigin origin = reuseDominatedBase && useSurface
+            ? baseChanged ? BaseOrigin.Of(local.Id) : local.Origin : default;
         // The publication owner selects the latest explicit predecessor
         // while validating edges and computing logical time. No second
         // ledger scan is needed. Commit order alone never proves coverage.
@@ -294,7 +327,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             latest is not null && latest.Id.Context != order.Id.Context &&
             state.Counter(latest.Id.Context.Ordinal) < latest.Id.Sequence)
         {
-            state = state.Join(CompleteCommitted(Resolve(latest)), session, topologyMemo);
+            MergeSource(ref state, ref origin, Resolve(latest));
             baseChanged = true;
         }
         // Adaptive does not even resolve an already-covered edge's row.
@@ -315,7 +348,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
                 if (useOracle) oracle = oracle!.Join(row.Oracle!);
                 if (merge)
                 {
-                    state = state.Join(CompleteCommitted(row), session, topologyMemo);
+                    MergeSource(ref state, ref origin, row);
                     baseChanged = true;
                 }
             }
@@ -323,7 +356,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             (useOracle && oracle!.Counter(dimension) != order.Id.Sequence - 1))
             throw new InvalidDataException("Live causal predecessor sequence mismatch.");
         if (useOracle) oracle = oracle!.Tick(dimension);
-        var result = new Row(order.Id, state, oracle, baseChanged, affine);
+        var result = new Row(order.Id, state, oracle, baseChanged, affine, origin);
         // Only verification materializes both representations.
         if (mode == PortableLiveCausalMode.Verify &&
             result.Complete().ToRadix(session).ToVector().Compare(oracle!) != CausalRelation.Equal)
@@ -343,7 +376,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             AppendAffine(prefix);
         else if (row.BaseChanged)
         {
-            var change = new Change(row.Id.Sequence, row.State);
+            var change = new Change(row.Id.Sequence, row.State, row.Origin);
             var map = histories ??= new();
             if (map.TryGetValue(row.Id.Context.Ordinal, out var history))
             {
