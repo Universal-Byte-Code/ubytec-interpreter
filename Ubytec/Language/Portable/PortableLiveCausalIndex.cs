@@ -89,11 +89,17 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         internal static BaseOrigin Of(PortableRuntimeEventId id) => new(id.Context.Ordinal, id.Sequence);
     }
 
+    // A certified base is exactly the completion of its origin. On that
+    // dimension its counter is therefore the admitted sequence, not merely
+    // a lower bound. Empty and mixed bases keep the ordinary surface path.
+    private static ulong BaseCounter(in Surface state, BaseOrigin origin, ulong dimension) =>
+        origin.Sequence != 0 && origin.Dimension == dimension ? origin.Sequence : state.Counter(dimension);
+
     internal readonly record struct Row(PortableRuntimeEventId Id, Surface State, PortableVectorClock? Oracle,
         bool BaseChanged = false, AffinePrefix? Affine = null, BaseOrigin Origin = default)
     {
         internal ulong Counter(ulong dimension) => dimension == Id.Context.Ordinal
-            ? Id.Sequence : Affine is { } prefix ? prefix.Counter(dimension) : State.Counter(dimension);
+            ? Id.Sequence : Affine is { } prefix ? prefix.Counter(dimension) : BaseCounter(State, Origin, dimension);
         internal Surface Complete(PortableCausalTopologyMemo? memo = null) =>
             Affine is { } prefix ? prefix.ToSurface(Id.Context.Session) : State.Include(Id, memo);
     }
@@ -350,7 +356,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         PortableVectorClock? oracle = useOracle ? local.Oracle ?? PortableVectorClock.Empty(session) : null;
         if (useSurface && affine is null && order.Dependencies.Count > 1 &&
             latest is not null && latest.Id.Context != order.Id.Context &&
-            state.Counter(latest.Id.Context.Ordinal) < latest.Id.Sequence)
+            BaseCounter(state, origin, latest.Id.Context.Ordinal) < latest.Id.Sequence)
         {
             if (!TryReuseLastCompletion(ref state, ref origin, latest.Id))
                 MergeSource(ref state, ref origin, Resolve(latest));
@@ -364,7 +370,7 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
             {
                 var edge = order.Dependencies[i];
                 bool merge = useSurface && affine is null && edge.Context != order.Id.Context &&
-                    state.Counter(edge.Context.Ordinal) < edge.Sequence;
+                    BaseCounter(state, origin, edge.Context.Ordinal) < edge.Sequence;
                 if (!merge && !useOracle) continue;
                 // In Adaptive the admitted edge plus exact cached completion
                 // is sufficient. Verify must still resolve and join its
@@ -387,15 +393,21 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
                     baseChanged = true;
                 }
             }
+        // Retain the physical surface check at the local sequence safety
+        // boundary, independent of the certificate fast path.
         if ((useSurface && state.Counter(dimension) > order.Id.Sequence - 1) ||
             (useOracle && oracle!.Counter(dimension) != order.Id.Sequence - 1))
             throw new InvalidDataException("Live causal predecessor sequence mismatch.");
         if (useOracle) oracle = oracle!.Tick(dimension);
         var result = new Row(order.Id, state, oracle, baseChanged, affine, origin);
         // Only verification materializes both representations.
-        if (mode == PortableLiveCausalMode.Verify &&
-            result.Complete().ToRadix(session).ToVector().Compare(oracle!) != CausalRelation.Equal)
-            throw new InvalidDataException("Adaptive live causal surface differs from sparse oracle.");
+        if (mode == PortableLiveCausalMode.Verify)
+        {
+            if (origin.Sequence != 0 && state.Counter(origin.Dimension) != origin.Sequence)
+                throw new InvalidDataException("Live causal base origin differs from physical surface.");
+            if (result.Complete().ToRadix(session).ToVector().Compare(oracle!) != CausalRelation.Equal)
+                throw new InvalidDataException("Adaptive live causal surface differs from sparse oracle.");
+        }
         return result;
     }
 

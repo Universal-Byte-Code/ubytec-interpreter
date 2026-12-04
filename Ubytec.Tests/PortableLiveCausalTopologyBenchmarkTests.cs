@@ -143,6 +143,53 @@ public sealed class PortableLiveCausalTopologyBenchmarkTests(ITestOutputHelper o
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OriginCounterDistinguishesHistoricalCoveredAndNewerEdges(bool reuse)
+    {
+        Guid session = Guid.NewGuid();
+        using var ledger = new PortableEventPublication(session, 32, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(PortableLiveCausalMode.Verify, reuseDominatedBase: reuse);
+        ulong ordinal = 0;
+        PortableRuntimeEventId Emit(ulong lane, ulong sequence, params PortableRuntimeEventId[] edges)
+        {
+            var id = new PortableRuntimeEventId(new(session, lane), sequence);
+            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, ++ordinal, 0, edges));
+            return id;
+        }
+        var a1 = Emit(0, 1);
+        var b1 = Emit(1, 1);
+        var a2 = Emit(0, 2);
+        var b2 = Emit(1, 2, a2);
+        int changes = ledger.StoredCausalBases;
+        var b3 = Emit(1, 3, a1); // covered older event
+        var b4 = Emit(1, 4, a2); // exact origin
+        Assert.Equal(changes, ledger.StoredCausalBases);
+        var a3 = Emit(0, 3);
+        var b5 = Emit(1, 5, a3); // strictly newer origin
+        Assert.Equal(changes + 1, ledger.StoredCausalBases);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(a2, b4));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(a3, b4));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(a3, b5));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(a1, b1));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(b3, b5));
+
+        // A fresh affine chain becomes a stored base on its next local
+        // event. The local identity must override the older origin counter.
+        var c1 = Emit(10, 1);
+        var d1 = Emit(12, 1, c1);
+        var d2 = Emit(12, 2);
+        var c2 = Emit(10, 2);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(d1, d2));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(c2, d2));
+        var d3 = Emit(12, 3, c2);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(c2, d3));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(d2, d3));
+        Assert.Equal(CausalRelation.Concurrent, ledger.CompareCausal(c2, d1));
+        Assert.Equal(new[] { b5, d3 }, ledger.CausalFrontier());
+    }
+
+    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
