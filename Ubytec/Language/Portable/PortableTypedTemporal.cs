@@ -371,7 +371,7 @@ internal static class PortableTypedTemporal
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
             specializeRegions && !ownedAdmission && linked is null && persistent is null);
-        return RuntimeExecutionSession.Run<int, Context, RuntimePreparedTurn<int, Operand, Update, Boundary>, PortableTypedTemporalResult>(
+        return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
             {
@@ -483,6 +483,16 @@ internal static class PortableTypedTemporal
         int? Leaf = null, RuntimeCellValue? LeafValue = null,
         PortableAggregateContract? LeafContract = null);
 
+    // A compact value receipt for stack-local turns; resource and lifecycle
+    // transitions retain their full single-use proposal objects.
+    private readonly record struct Prepared(RuntimePreparedTurn<int, Operand, Update, Boundary>? Generic,
+        RuntimePreparedFrame<Operand>? LocalWorkspace = null, int? Reentry = null,
+        RuntimeLocalTurnGate? Owner = null, ulong Generation = 0)
+    {
+        public static implicit operator Prepared(RuntimePreparedTurn<int, Operand, Update, Boundary> proposal) => new(proposal);
+        internal RuntimeTurnDecision Decision => Generic?.Decision ?? new(RuntimeTurnKind.Execute);
+    }
+
     private sealed class Context(PortableTemporalCoordinator coordinator, Dispatch dispatch,
         IReadOnlyList<PortableLoanSummary> summaries, PortableRuntimeContextId context,
         int root, int initialFuel, int maxDepth, int maxStack, PortableRuntimeContextId[] peers,
@@ -491,6 +501,7 @@ internal static class PortableTypedTemporal
         PortableNominalRuntimeAuthority? runtimeAuthority, int maxIndividuals, int maxLoans)
     {
         private readonly RuntimeExecutionContext<Frame, Operand> execution = new();
+        private readonly RuntimeLocalTurnGate localTurns = new();
         private static readonly Boundary EmptyBoundary = new();
         private readonly Func<Frame, RuntimeFrameIntent> turnIntent = f =>
             new(dispatch.Sites[f.Plan].Topology.Path(f.Pc), Reenter: f.Reentry);
@@ -593,8 +604,9 @@ internal static class PortableTypedTemporal
                 _ => frame.Authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf)));
         }
 
-        internal RuntimePreparedTurn<int, Operand, Update, Boundary> Prepare()
+        internal Prepared Prepare()
         {
+            ulong generation = localTurns.Begin();
             RuntimeTurnDecision decision;
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.TurnPlanning))
                 decision = execution.PlanTurn<int>(static f => f, turnIntent);
@@ -612,7 +624,7 @@ internal static class PortableTypedTemporal
                     using var regionProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.OpcodeEvaluation);
                     int destination = regions.Apply(frame.Pc, stack, maxStack, out int? reenter);
                     if (stack.Count > maxStack) throw new InvalidDataException("Typed temporal stack limit.");
-                    return Proposal(decision, pc: destination, workspace: workspace.Seal(destination), reentry: reenter);
+                    return new Prepared(null, workspace.Seal(destination), reenter, localTurns, generation);
                 }
                 var ins = function.Code[frame.Pc];
                 // Only an explicitly closed set of stack-local operations
@@ -1066,10 +1078,20 @@ internal static class PortableTypedTemporal
             }
         }
 
-        internal void Commit(PortableTurnKey key, RuntimePreparedTurn<int, Operand, Update, Boundary> proposal)
+        internal void Commit(PortableTurnKey key, Prepared prepared)
         {
             if (key.Context != context) throw new InvalidOperationException("Foreign typed context.");
-            var decision = proposal.Decision;
+            bool local = prepared.LocalWorkspace is not null;
+            if (local)
+            {
+                if (!ReferenceEquals(prepared.Owner, localTurns) || prepared.Generic is not null)
+                    throw new InvalidOperationException("Foreign local turn.");
+                localTurns.Consume(prepared.Generation);
+            }
+            else if (prepared.Generic is null)
+                throw new InvalidOperationException("Missing prepared turn.");
+            var decision = prepared.Decision;
+            var proposal = prepared.Generic;
             bool cleanup = decision.Kind is RuntimeTurnKind.Fault or RuntimeTurnKind.Terminate ||
                 execution.Phase == RuntimeExecutionPhase.Aborting;
             int before = coordinator.Events.Count;
@@ -1108,14 +1130,17 @@ internal static class PortableTypedTemporal
                     if (current.CapabilityFrame is { } authorityFrame)
                         runtimeAuthority!.Require(authorityFrame, current.Pc);
                 }
-                if (decision.Kind == RuntimeTurnKind.Execute)
-                    execution.CommitExecuteTurn(proposal, (Context: this, Key: key, Proposal: proposal),
+                if (local)
+                    execution.CommitExecuteTurn(decision, (Context: this, Key: key, Prepared: prepared),
+                        static (state, frame) => state.Context.ApplyLocal(state.Key, frame, state.Prepared));
+                else if (decision.Kind == RuntimeTurnKind.Execute)
+                    execution.CommitExecuteTurn(proposal!, (Context: this, Key: key, Proposal: proposal!),
                         static (state, frame) => state.Context.ApplyPrepared(state.Key, frame, state.Proposal));
                 else if (decision.Kind == RuntimeTurnKind.Scope && dispatch.Sites[frames.Peek().Plan].Regions is not null)
-                    execution.CommitScopeTurn(proposal, (Context: this, Key: key),
+                    execution.CommitScopeTurn(proposal!, (Context: this, Key: key),
                         static (state, frame, step) => state.Context.Scope(state.Key, frame, step));
                 else
-                    CommitBoundary(key, proposal);
+                    CommitBoundary(key, proposal!);
             }
             catch (Exception error) when (!cleanup && (error is SyntaxException or InvalidDataException))
             {
@@ -1127,6 +1152,18 @@ internal static class PortableTypedTemporal
                     execution.CommitFault();
                 }
             }
+        }
+
+        private void ApplyLocal(PortableTurnKey key, Frame frame, Prepared prepared)
+        {
+            // The one-use receipt is consumed before publication. The
+            // workspace still enforces frame, PC, generation and ownership.
+            if (dispatch.Sites[frame.Plan].Regions?.Contains(frame.Pc) != true)
+                throw new InvalidOperationException("Local turn left its admitted region.");
+            coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc);
+            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.ApplyState))
+                frame.CommitWorkspace(prepared.LocalWorkspace!);
+            frame.Reentry = prepared.Reentry;
         }
 
         private void CommitBoundary(PortableTurnKey key, RuntimePreparedTurn<int, Operand, Update, Boundary> proposal)

@@ -452,6 +452,21 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void LocalTurnGateRejectsCopiesAndSupersededReceipts()
+    {
+        var gate = new RuntimeLocalTurnGate();
+        Assert.Throws<InvalidOperationException>(() => gate.Consume(0));
+        ulong old = gate.Begin();
+        ulong current = gate.Begin();
+        Assert.Throws<InvalidOperationException>(() => gate.Consume(old));
+        gate.Consume(current);
+        Assert.Throws<InvalidOperationException>(() => gate.Consume(current));
+        ulong next = gate.Begin();
+        Assert.Throws<InvalidOperationException>(() => gate.Consume(current));
+        gate.Consume(next);
+    }
+
+    [Fact]
     public void DirectExecuteDispatchRejectsLifecycleAndFaultedContexts()
     {
         var execution = new RuntimeExecutionContext<TestFrame, string>();

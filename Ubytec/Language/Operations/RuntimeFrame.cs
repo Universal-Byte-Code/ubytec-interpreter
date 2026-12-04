@@ -264,6 +264,26 @@ internal enum RuntimeTurnKind
 internal readonly record struct RuntimeTurnDecision(RuntimeTurnKind Kind, RuntimeScopeStep Scope = default);
 internal readonly record struct RuntimeFrameIntent(IReadOnlyList<int>? Target, bool ImplicitReturn = false, int? Reenter = null);
 
+// One gate per trusted context. A value receipt cannot be revived by
+// copying it, revisiting its PC, or opening another speculative turn.
+internal sealed class RuntimeLocalTurnGate
+{
+    private ulong generation;
+    private bool consumed;
+    internal ulong Begin()
+    {
+        generation = checked(generation + 1);
+        consumed = false;
+        return generation;
+    }
+    internal void Consume(ulong receipt)
+    {
+        if (receipt == 0 || receipt != generation || consumed)
+            throw new InvalidOperationException("Stale or consumed local turn.");
+        consumed = true;
+    }
+}
+
 /// <summary>One prepared semantic turn. Metadata belongs to the representation
 /// and its ledger projection; stack, writes, invocation and return operands
 /// belong to the execution kernel. Preparation never grants commit authority.</summary>
@@ -357,9 +377,13 @@ internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : c
     internal void CommitExecuteTurn<TPlan, TBindings, TMetadata, TState>(
         RuntimePreparedTurn<TPlan, TOperand, TBindings, TMetadata> proposal,
         TState state, Action<TState, TFrame> apply)
-        where TBindings : class
+        where TBindings : class =>
+        CommitExecuteTurn(proposal.Decision, state, apply);
+
+    internal void CommitExecuteTurn<TState>(RuntimeTurnDecision decision,
+        TState state, Action<TState, TFrame> apply)
     {
-        if (proposal.Decision.Kind != RuntimeTurnKind.Execute)
+        if (decision.Kind != RuntimeTurnKind.Execute)
             throw new InvalidOperationException("Expected an ordinary execute turn.");
         RequireRunningForInstruction();
         apply(state, Frames.Peek());
