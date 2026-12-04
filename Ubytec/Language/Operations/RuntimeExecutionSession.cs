@@ -31,19 +31,20 @@ internal static class RuntimeExecutionSession
         // Admission order is also the external result order. Repeated entry
         // points are distinct contexts, never deduplicated.
         var states = new TState[entries.Count];
-        var byContext = new Dictionary<PortableRuntimeContextId, TState>();
+        var participants = new PortableRuntimeContextId[entries.Count];
         for (int i = 0; i < states.Length; i++)
         {
             var context = admitContext is null ? coordinator.CreateContext() : admitContext();
             states[i] = create(context, entries[i]);
-            byContext.Add(context, states[i]);
+            participants[i] = context;
         }
-        admitResources?.Invoke(Array.AsReadOnly(byContext.Keys.ToArray()));
+        var dispatch = new RuntimeParticipantDispatch<TState>(participants, states);
+        admitResources?.Invoke(Array.AsReadOnly(participants));
         // One immutable dispatch pair for the entire session, not two
         // new capturing delegates on every logical round.
-        Func<PortableTurnKey, TProposal> prepareRound = key => prepare(byContext[key.Context]);
+        Func<PortableTurnKey, TProposal> prepareRound = key => prepare(dispatch.Resolve(key.Context));
         Action<PortableTurnKey, TProposal> commitRound =
-            (key, proposal) => commit(key, byContext[key.Context], proposal);
+            (key, proposal) => commit(key, dispatch.Resolve(key.Context), proposal);
         using var roundPlan = new PortableTemporalCoordinator.RoundPlan<TProposal>(
             persistentParallel && parallel && Environment.ProcessorCount > 1);
         while (coordinator.LiveCount != 0)

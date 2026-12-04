@@ -757,11 +757,17 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         Terminate(key.Context.Ordinal, aborted);
     }
 
-    private bool AnyProgress()
+    private bool AnyProgress(bool reuseTopology = false)
     {
         if (_live.Count == 1) return CanProgress(_live.Min);
-        foreach (ulong context in _live)
-            if (CanProgress(context)) return true;
+        if (reuseTopology)
+        {
+            foreach (ulong context in LiveTopology())
+                if (CanProgress(context)) return true;
+        }
+        else
+            foreach (ulong context in _live)
+                if (CanProgress(context)) return true;
         return false;
     }
 
@@ -840,12 +846,12 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             if (_admissions.PendingCount != 0) throw new InvalidDataException("Unused journal after termination.");
             return PortableRoundState.Terminated;
         }
-        if (_admissions.PendingCount == 0 && !AnyProgress()) return PortableRoundState.Quiescent;
+        if (_admissions.PendingCount == 0 && !AnyProgress(plan is not null)) return PortableRoundState.Quiescent;
         _started = true;
         try
         {
             ulong next = checked(Round + 1);
-            if (_admissions.NextRound is ulong future && !AnyProgress()) next = future;
+            if (_admissions.NextRound is ulong future && !AnyProgress(plan is not null)) next = future;
             Round = next;
             _inRound = true;
             while (_admissions.NextRound == Round)
