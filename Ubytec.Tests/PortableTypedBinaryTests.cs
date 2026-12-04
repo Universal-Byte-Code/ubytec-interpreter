@@ -36,6 +36,88 @@ public sealed class PortableTypedBinaryTests
         Assert.Equal(42L, PortableTypedReference.Run(plan.Functions, plan.Entry).Value!.Value.Bits);
     }
 
+
+    [Fact]
+    public void DecodedProvenanceIsBoundToExactPlanAndStackLimit()
+    {
+        var functions = LoanFunctions();
+        byte[] bytes = PortableTypedBinary.EncodePayload(new(0, functions));
+        var first = PortableTypedBinary.DecodedPayload.Decode(bytes);
+        var second = PortableTypedBinary.DecodedPayload.Decode(bytes);
+        var evidence = first.ClosedSummariesFor(first.Plan.Functions, 4096);
+        Assert.NotNull(evidence);
+        var independent = PortableDesignationProvenance.InferModule(first.Plan.Functions);
+        Assert.Equal(independent.Count, evidence!.Count);
+        for (int i = 0; i < independent.Count; i++)
+        {
+            Assert.Equal(independent[i].Access.ToArray(), evidence[i].Access.ToArray());
+            Assert.Equal(independent[i].ReturnArguments.ToArray(), evidence[i].ReturnArguments.ToArray());
+            Assert.Equal(independent[i].DerivedReturns.ToArray(), evidence[i].DerivedReturns.ToArray());
+        }
+        Assert.Equal(new[] { 0 }, evidence[1].ReturnArguments.ToArray());
+        Assert.Null(first.ClosedSummariesFor(functions, 4096));
+        Assert.Null(first.ClosedSummariesFor(second.Plan.Functions, 4096));
+        Assert.Null(first.ClosedSummariesFor(first.Plan.Functions, 4095));
+        Assert.Null(first.ClosedSummariesFor(first.Plan.Functions, 4097));
+        Assert.NotSame(evidence, second.ClosedSummariesFor(second.Plan.Functions, 4096));
+        Assert.Throws<InvalidDataException>(() =>
+            PortableTypedBinary.DecodedPayload.Decode([.. bytes, 0]));
+    }
+
+    [Fact]
+    public void ImportAssumptionsAreNotClosedExecutionEvidence()
+    {
+        var stub = new PortableTypedFunction([I(1)], 1, I(1), [new(Op.Trap)]);
+        var plan = new PortableTypedBinaryPlan(PortableTypedBinary.NoEntry, [stub],
+            [new(0, "provider", "forward", new([PortableLoanAccess.Read], [0]))]);
+        var decoded = PortableTypedBinary.DecodedPayload.Decode(PortableTypedBinary.EncodePayload(plan));
+        Assert.Single(decoded.Plan.Imports!);
+        Assert.Null(decoded.ClosedSummariesFor(decoded.Plan.Functions, 4096));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ReusedLoanAnalysisPreservesResultsFuelTraceAndFreshSession(bool parallel)
+    {
+        var functions = LoanFunctions();
+        var reused = PortableTypedTemporal.Run(functions, [0], parallel: parallel);
+        using var reusedSnapshot = reused.Snapshot;
+        // A nondefault stack bound forces the independently inferred path.
+        var fresh = PortableTypedTemporal.Run(functions, [0], parallel: parallel, maxStack: 64);
+        using var freshSnapshot = fresh.Snapshot;
+        var a = Assert.Single(reused.Results);
+        var b = Assert.Single(fresh.Results);
+        Assert.Null(a.Fault);
+        Assert.Null(b.Fault);
+        Assert.Equal(42L, a.Value!.Value.Bits);
+        Assert.Equal(a.Value, b.Value);
+        Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+        Assert.Equal(reusedSnapshot.Trace.ToArray(), freshSnapshot.Trace.ToArray());
+        Assert.NotEqual(reused.Events[0].Id.Context.Session, fresh.Events[0].Id.Context.Session);
+    }
+
+    [Fact]
+    public void DecodedEvidenceCannotBypassSmallerStackLimit()
+    {
+        var function = new PortableTypedFunction([], 0, I(),
+            [new(Op.Push, LiteralType: I(), LiteralBits: 42),
+             new(Op.Push, LiteralType: I(), LiteralBits: 7),
+             new(Op.Stack, Opcode: 0x12), new(Op.Return)]);
+        var valid = PortableTypedTemporal.Run([function], [0], maxStack: 2);
+        using var snapshot = valid.Snapshot;
+        Assert.Null(Assert.Single(valid.Results).Fault);
+        Assert.Equal(42L, valid.Results[0].Value!.Value.Bits);
+        Assert.Throws<InvalidDataException>(() => PortableTypedTemporal.Run([function], [0], maxStack: 1));
+    }
+
+    private static PortableTypedFunction[] LoanFunctions() =>
+        [new([I()], 0, I(),
+            [new(Op.Push, LiteralType: I(), LiteralBits: 42), new(Op.Initialize, 0),
+             new(Op.Designate, 0), new(Op.Call, 1), new(Op.Evaluate), new(Op.Return)]),
+         new([I(1)], 1, I(1),
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)])];
+
     [Fact]
     public void EveryTruncatedPrefixAndTrailingByteIsRejected()
     {

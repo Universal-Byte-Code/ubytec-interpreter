@@ -99,7 +99,7 @@ internal static class PortableTypedBinary
         return PortableTypedReference.RunOwnedModule(image, nominal, ownership, fuel, runtimeAuthority);
     }
 
-    private static void Verify(PortableTypedBinaryPlan plan)
+    private static IReadOnlyList<PortableLoanSummary> Verify(PortableTypedBinaryPlan plan)
     {
         if (plan.Entry != NoEntry &&
             ((uint)plan.Entry >= (uint)plan.Functions.Count ||
@@ -110,6 +110,7 @@ internal static class PortableTypedBinary
         if ((plan.Exports ?? []).Any(e => summaries[e.Function].DerivedReturns.Count != 0))
             throw new InvalidDataException("Derived designation return is not admitted across module boundaries.");
         PortableTypedProcessTopology.Verify(plan);
+        return summaries;
     }
 
     internal static byte[] EncodePayload(PortableTypedBinaryPlan plan)
@@ -399,10 +400,46 @@ internal static class PortableTypedBinary
         return DecodePreflightedPayload(bytes, trustedAggregates);
     }
 
+    // Static evidence is produced by the decoder itself, never by a caller.
+    // It is local to this exact decoded plan and carries no runtime authority.
+    internal readonly struct DecodedPayload
+    {
+        internal PortableTypedBinaryPlan Plan { get; }
+        private readonly IReadOnlyList<PortableLoanSummary> summaries;
+
+        private DecodedPayload(PortableTypedBinaryPlan plan, IReadOnlyList<PortableLoanSummary> summaries)
+        {
+            Plan = plan;
+            this.summaries = summaries;
+        }
+
+        internal static DecodedPayload Decode(ReadOnlySpan<byte> bytes,
+            IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
+        {
+            PortableTypedRawVerifier.Verify(bytes);
+            var plan = DecodePreflightedPayload(bytes, out var summaries, trustedAggregates);
+            return new(plan, summaries);
+        }
+
+        // Import assumptions and authority-specific analysis must never be
+        // substituted for the closed execution analysis. A different stack
+        // bound also needs its own verification, even if the code is identical.
+        internal IReadOnlyList<PortableLoanSummary>? ClosedSummariesFor(
+            IReadOnlyList<PortableTypedFunction> functions, int maxStack) =>
+            maxStack == 4096 && Plan is not null && ReferenceEquals(Plan.Functions, functions) &&
+            Plan.Imports is not { Count: > 0 } && Plan.AuthorityDigest is null
+                ? summaries : null;
+    }
+
     // Only the synchronous raw verifier may use this after its structural
     // preflight on the very same borrowed payload.
     internal static PortableTypedBinaryPlan DecodePreflightedPayload(ReadOnlySpan<byte> bytes,
-        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null) =>
+        DecodePreflightedPayload(bytes, out _, trustedAggregates);
+
+    private static PortableTypedBinaryPlan DecodePreflightedPayload(ReadOnlySpan<byte> bytes,
+        out IReadOnlyList<PortableLoanSummary> summaries,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates)
     {
         var read = new Reader(bytes);
         uint version = read.U32();
@@ -638,7 +675,7 @@ internal static class PortableTypedBinary
         if (usedTypes.Any(used => !used)) throw new InvalidDataException("Unused typed type table entry.");
         var plan = new PortableTypedBinaryPlan(entry, Array.AsReadOnly(functions),
             Array.AsReadOnly(imports), Array.AsReadOnly(exports), topology, contracts?.Contracts, authorityDigest);
-        Verify(plan);
+        summaries = Verify(plan);
         return plan;
     }
 

@@ -71,7 +71,8 @@ internal static class PortableTypedTemporal
             .Where(t => t.IsAggregate).Select(t => t.AggregateFingerprint!).ToHashSet(StringComparer.Ordinal);
         var evidence = trustedAggregates?.Values.Where(c => referenced.Contains(c.Fingerprint)).ToArray();
         var payload = PortableTypedBinary.EncodePayload(new(PortableTypedBinary.NoEntry, functions, AggregateContracts: evidence));
-        var plan = PortableTypedBinary.DecodePayload(payload, trustedAggregates);
+        var decoded = PortableTypedBinary.DecodedPayload.Decode(payload, trustedAggregates);
+        var plan = decoded.Plan;
         PortableNominalExecutionGate.RequireUnowned(plan.Functions, plan.AggregateContracts);
         string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(payload));
         var admitted = plan.Functions;
@@ -81,7 +82,7 @@ internal static class PortableTypedTemporal
             maxMessages: maxMessages);
         if (causalMode != PortableLiveCausalMode.Disabled) coordinator.EnableCausalIndex(causalMode);
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes,
-            maxIndividuals: maxIndividuals, maxLoans: maxLoans);
+            maxIndividuals: maxIndividuals, maxLoans: maxLoans, decodedPayload: decoded);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -309,7 +310,8 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableTypedCommonMedium>? media = null, PortableTypedAggregateMedium? aggregateMedium = null, IReadOnlyList<PortableTypedAggregateMedium>? aggregateMedia = null,
         IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null, bool ownedAdmission = false,
         PortableNominalRuntimeAuthority? runtimeAuthority = null,
-        int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue)
+        int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
+        PortableTypedBinary.DecodedPayload? decodedPayload = null)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -359,7 +361,12 @@ internal static class PortableTypedTemporal
             .Select(_ => new Dictionary<int, PortableAggregateDesignation>()).ToArray();
         var peers = new PortableRuntimeContextId[roots.Length];
         int admittedContexts = 0;
-        var summaries = PortableDesignationProvenance.InferModule(admitted, maxStack);
+        // Only the direct unowned binary roundtrip supplies this evidence.
+        // Session-local resources, identities and authority are still admitted
+        // independently above and by the runtime below.
+        var summaries = (!ownedAdmission && linked is null
+            ? decodedPayload?.ClosedSummariesFor(admitted, maxStack) : null)
+            ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest);
         return RuntimeExecutionSession.Run<int, Context, RuntimePreparedTurn<int, Operand, Update, Boundary>, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
