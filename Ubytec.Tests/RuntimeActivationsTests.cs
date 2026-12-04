@@ -484,6 +484,36 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void DirectScopeDispatchPreservesPhaseAndRejectsOtherKinds()
+    {
+        var execution = new RuntimeExecutionContext<TestFrame, string>();
+        var frame = new TestFrame();
+        var step = new RuntimeScopeStep(RuntimeScopeChange.Enter, -1);
+        var scope = new RuntimePreparedTurn<string, string, object, string>(
+            new(RuntimeTurnKind.Scope, step), "scope");
+        var execute = new RuntimePreparedTurn<string, string, object, string>(
+            new(RuntimeTurnKind.Execute), "execute");
+        int calls = 0;
+        Action<int, TestFrame, RuntimeScopeStep> apply = (state, active, observed) =>
+        {
+            Assert.Same(frame, active);
+            Assert.Equal(step, observed);
+            calls += state;
+        };
+        Assert.Throws<InvalidOperationException>(() => execution.CommitScopeTurn(scope, 1, apply));
+        execution.Start(frame, 1);
+        Assert.Throws<InvalidOperationException>(() => execution.CommitScopeTurn(execute, 1, apply));
+        execution.CommitScopeTurn(scope, 2, apply);
+        Assert.Equal(RuntimeExecutionPhase.Running, execution.Phase);
+        execution.RequestFault();
+        Assert.Throws<InvalidOperationException>(() => execution.CommitScopeTurn(scope, 1, apply));
+        execution.CommitFault();
+        execution.CommitScopeTurn(scope, 3, apply);
+        Assert.Equal(RuntimeExecutionPhase.Aborting, execution.Phase);
+        Assert.Equal(5, calls);
+    }
+
+    [Fact]
     public void CommonCommitDispatcherOrdersCallReturnFaultAndTermination()
     {
         var execution = new RuntimeExecutionContext<TestFrame, string>();

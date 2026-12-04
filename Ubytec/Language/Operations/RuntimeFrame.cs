@@ -365,6 +365,25 @@ internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : c
         apply(state, Frames.Peek());
     }
 
+    // Scope transitions occur in both running and aborting activations.
+    // Share the phase guard with the generic boundary dispatcher.
+    private void RequireLiveBoundary()
+    {
+        if (Phase is not (RuntimeExecutionPhase.Running or RuntimeExecutionPhase.Aborting))
+            throw new InvalidOperationException("Context has no executable frontier.");
+    }
+
+    internal void CommitScopeTurn<TPlan, TBindings, TMetadata, TState>(
+        RuntimePreparedTurn<TPlan, TOperand, TBindings, TMetadata> proposal,
+        TState state, Action<TState, TFrame, RuntimeScopeStep> scope)
+        where TBindings : class
+    {
+        if (proposal.Decision.Kind != RuntimeTurnKind.Scope)
+            throw new InvalidOperationException("Expected a scope turn.");
+        RequireLiveBoundary();
+        scope(state, Frames.Peek(), proposal.Decision.Scope);
+    }
+
     private void RequireRunningForInstruction()
     {
         if (Phase != RuntimeExecutionPhase.Running)
@@ -404,8 +423,7 @@ internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : c
                 Terminate();
                 return;
         }
-        if (Phase is not (RuntimeExecutionPhase.Running or RuntimeExecutionPhase.Aborting))
-            throw new InvalidOperationException("Context has no executable frontier.");
+        RequireLiveBoundary();
         var active = Frames.Peek();
         var frame = view(active);
         switch (proposal.Decision.Kind)

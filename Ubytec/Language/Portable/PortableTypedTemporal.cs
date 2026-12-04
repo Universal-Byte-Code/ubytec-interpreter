@@ -1111,6 +1111,9 @@ internal static class PortableTypedTemporal
                 if (decision.Kind == RuntimeTurnKind.Execute)
                     execution.CommitExecuteTurn(proposal, (Context: this, Key: key, Proposal: proposal),
                         static (state, frame) => state.Context.ApplyPrepared(state.Key, frame, state.Proposal));
+                else if (decision.Kind == RuntimeTurnKind.Scope && dispatch.Sites[frames.Peek().Plan].Regions is not null)
+                    execution.CommitScopeTurn(proposal, (Context: this, Key: key),
+                        static (state, frame, step) => state.Context.Scope(state.Key, frame, step));
                 else
                     CommitBoundary(key, proposal);
             }
