@@ -539,13 +539,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // No external callback may directly mutate identity/publication or use this bridge.
     internal PortableRoundState RunScalarRound<T>(Func<PortableTurnKey, T> prepare,
         Action<PortableTurnKey, T> commit, bool parallel) =>
-        RunCore(prepare, (key, proposal) =>
-        {
-            int before = Publication.EventCount;
-            commit(key, proposal);
-            if (Publication.EventCount != before + 1 || Publication.LastOrder.Id.Context != key.Context)
-                throw new InvalidDataException("Interpreter must commit exactly one primary boundary.");
-        }, parallel);
+        RunCore(prepare, commit, parallel, requirePrimary: true);
 
     // Secret control never lowers a context label when its frame returns.
     // Called only by the verified serial scalar commit participant.
@@ -762,8 +756,28 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         return false;
     }
 
+    // Keep the worker closure out of RunCore, including its serial fast path.
+    private static void PrepareParallel<T>(PortableTurnKey[] frontier, T[] proposals,
+        Func<PortableTurnKey, T> prepare) =>
+        Parallel.For(0, frontier.Length, i => proposals[i] = prepare(frontier[i]));
+
+    private void CommitTurn<T>(PortableTurnKey key, T proposal,
+        Action<PortableTurnKey, T> commit, bool requirePrimary)
+    {
+        _committing = key;
+        try
+        {
+            int before = requirePrimary ? Publication.EventCount : 0;
+            commit(key, proposal);
+            if (requirePrimary && (Publication.EventCount != before + 1 ||
+                Publication.LastOrder.Id.Context != key.Context))
+                throw new InvalidDataException("Interpreter must commit exactly one primary boundary.");
+        }
+        finally { _committing = null; }
+    }
+
     private PortableRoundState RunCore<T>(Func<PortableTurnKey, T> prepare, Action<PortableTurnKey, T> commit, bool parallel,
-        Action<PortableTurnKey, T>? validate = null)
+        Action<PortableTurnKey, T>? validate = null, bool requirePrimary = false)
     {
         using var roundProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Round);
         ArgumentNullException.ThrowIfNull(prepare);
@@ -817,11 +831,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Validate))
                     validate?.Invoke(key, proposal);
                 using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Commit))
-                {
-                    _committing = key;
-                    try { commit(key, proposal); }
-                    finally { _committing = null; }
-                }
+                    CommitTurn(key, proposal, commit, requirePrimary);
             }
             else if (frontier.Length != 0)
             {
@@ -830,7 +840,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 {
                     proposals = new T[frontier.Length];
                     if (parallel)
-                        Parallel.For(0, frontier.Length, i => proposals[i] = prepare(frontier[i]));
+                        PrepareParallel(frontier, proposals, prepare);
                     else
                         for (int i = 0; i < frontier.Length; ++i) proposals[i] = prepare(frontier[i]);
                 }
@@ -840,11 +850,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                         validate?.Invoke(frontier[i], proposals[i]);
                 using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Commit))
                     for (int i = 0; i < frontier.Length; ++i)
-                    {
-                        _committing = frontier[i];
-                        try { commit(frontier[i], proposals[i]); }
-                        finally { _committing = null; }
-                    }
+                        CommitTurn(frontier[i], proposals[i], commit, requirePrimary);
             }
             if (_live.Count == 0)
             {
