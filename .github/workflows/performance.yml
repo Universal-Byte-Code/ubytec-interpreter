@@ -61,6 +61,10 @@ jobs:
         env:
           UBYTEC_EXEC_BENCH: '1'
         run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableExecutionBenchmarkTests.ExtendedExecution --logger "console;verbosity=detailed" --logger "trx;LogFileName=execution.trx" --results-directory artifacts/execution
+      - name: Isolated static provenance flow memo comparison
+        env:
+          UBYTEC_PROVENANCE_BENCH: '1'
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release --no-build --filter FullyQualifiedName~PortableProvenanceFlowMemoBenchmarkTests.CompareWithinSameProcess --logger "console;verbosity=detailed" --logger "trx;LogFileName=provenance-flow-memo.trx" --results-directory artifacts/execution
       - name: Serial temporal phase allocation profile
         if: always()
         env:

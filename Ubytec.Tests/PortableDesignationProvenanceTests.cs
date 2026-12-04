@@ -181,6 +181,45 @@ public sealed class PortableDesignationProvenanceTests
             [caller with { Bindings = [I(0, TypeModifiers.ReadOnly)] }, callee]));
     }
 
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(PortableDesignationProvenance.MaxFlowMemoCells)]
+    public void FlowMemoPreservesFixedPointAndRejectsLateWrite(int memoCells)
+    {
+        var functions = FlowMemoChain(24);
+        var expected = PortableDesignationProvenance.InferModule(functions, flowMemoCells: 0);
+        var actual = PortableDesignationProvenance.InferModule(functions, flowMemoCells: memoCells);
+        Assert.Equal(expected.Count, actual.Count);
+        for (int i = 0; i < actual.Count; i++)
+        {
+            Assert.Equal(expected[i].Access.ToArray(), actual[i].Access.ToArray());
+            Assert.Equal(expected[i].ReturnArguments.ToArray(), actual[i].ReturnArguments.ToArray());
+            Assert.Equal(expected[i].DerivedReturns.ToArray(), actual[i].DerivedReturns.ToArray());
+            Assert.Equal(PortableLoanAccess.Read, Assert.Single(actual[i].Access));
+        }
+        // A write discovered at the end must still propagate to the
+        // read-only argument in the first function on a later visit.
+        functions[0] = new([I(0, TypeModifiers.ReadOnly)], 1, I(),
+            [new(Op.Designate, 0), new(Op.Call, 1), new(Op.Return)]);
+        functions[^1] = functions[^1] with { Code =
+            [new(Op.Designate, 0), new(Op.Evaluate), Literal(), new(Op.Store), Literal(), new(Op.Return)] };
+        Assert.Throws<InvalidDataException>(() =>
+            PortableDesignationProvenance.InferModule(functions, flowMemoCells: memoCells));
+    }
+
+    internal static PortableTypedFunction[] FlowMemoChain(int count)
+    {
+        var functions = new PortableTypedFunction[count];
+        for (int i = 0; i < count - 1; i++)
+            functions[i] = new([I(1)], 1, I(),
+                [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Call, i + 1), new(Op.Return)]);
+        functions[^1] = new([I(1)], 1, I(),
+            [new(Op.Designate, 0), new(Op.Evaluate), new(Op.Evaluate), new(Op.Return)]);
+        return functions;
+    }
+
     [Fact]
     public void EveryFunctionIsCheckedEvenIfNeverCalled()
     {

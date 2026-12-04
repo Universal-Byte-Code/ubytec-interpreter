@@ -54,13 +54,20 @@ internal static class PortableDesignationProvenance
     internal static void VerifyModule(IReadOnlyList<PortableTypedFunction> functions, int maxStack = 4096) =>
         _ = InferModule(functions, maxStack);
 
+    // Memoization is local to one synchronous inference, never shared
+    // between mutable producer inputs, decoded artifacts or authority domains.
+    internal const int MaxFlowMemoCells = 16_384;
+
     internal static IReadOnlyList<PortableLoanSummary> InferModule(
         IReadOnlyList<PortableTypedFunction> functions, int maxStack = 4096,
         IReadOnlyDictionary<int, PortableLoanSummary>? importAssumptions = null,
         IReadOnlySet<(int Function, int Pc)>? confinedSelections = null,
         IReadOnlyList<PortableNominalLoanGrant>? confinedLoans = null,
-        IReadOnlyList<PortableNominalReturnGrant>? confinedReturns = null)
+        IReadOnlyList<PortableNominalReturnGrant>? confinedReturns = null,
+        int flowMemoCells = MaxFlowMemoCells)
     {
+        if (flowMemoCells is < 0 or > MaxFlowMemoCells)
+            throw new ArgumentOutOfRangeException(nameof(flowMemoCells));
         if ((confinedSelections is { Count: > 0 } || confinedLoans is { Count: > 0 } ||
             confinedReturns is { Count: > 0 }) &&
             importAssumptions is { Count: > 0 })
@@ -173,10 +180,18 @@ internal static class PortableDesignationProvenance
                 summaries[index] = summary;
             }
         var callers = Enumerable.Range(0, functions.Count).Select(_ => new HashSet<int>()).ToArray();
+        bool[]? canRevisit = null;
         for (int i = 0; i < functions.Count; i++)
             foreach (var ins in functions[i].Code)
                 if (ins.Operation == PortableTypedOperation.Call && (uint)ins.Argument < (uint)functions.Count)
+                {
                     callers[ins.Argument].Add(i);
+                    if (flowMemoCells != 0)
+                        (canRevisit ??= new bool[functions.Count])[i] = true;
+                }
+
+        Dictionary<int, IReadOnlyDictionary<int, IReadOnlyList<EntityType>>>? flowMemo = null;
+        int memoRemaining = flowMemoCells;
 
         // Start at bottom and grow only observed effects and return origins.
         // A reference call with no known returning path has no continuation
@@ -190,8 +205,32 @@ internal static class PortableDesignationProvenance
             if (importAssumptions?.ContainsKey(index) == true) continue;
             budget -= functions[index].Code.Count + functions[index].Bindings.Count + 1L;
             if (budget < 0) throw new InvalidDataException("Interprocedural provenance analysis limit.");
-            var next = VerifyFunction(functions, index,
-                PortableTypedFlow.Verify(functions, index, maxStack), summaries, maxStack, ref budget, confinedSelections, delegations, confinedParameters, returnGrants);
+            // Flow types depend on the exact module and stack bound, not on
+            // the evolving loan summaries. Reuse only within this inference.
+            // Charge the existing analysis budget on every visit regardless.
+            if (flowMemo is null || !flowMemo.TryGetValue(index, out var types))
+            {
+                types = PortableTypedFlow.Verify(functions, index, maxStack);
+                // Only callers can be requeued. Bound retained states as well
+                // as their stack cells, including empty states; oversize
+                // functions simply follow the original recomputation path.
+                if (memoRemaining > 0 && canRevisit?[index] == true)
+                {
+                    long weight = 1L + types.Count;
+                    foreach (var state in types.Values)
+                    {
+                        weight += state.Count;
+                        if (weight > memoRemaining) break;
+                    }
+                    if (weight <= memoRemaining)
+                    {
+                        (flowMemo ??= new()).Add(index, types);
+                        memoRemaining -= (int)weight;
+                    }
+                }
+            }
+            var next = VerifyFunction(functions, index, types,
+                summaries, maxStack, ref budget, confinedSelections, delegations, confinedParameters, returnGrants);
             var previous = summaries[index];
             var access = previous.Access.Zip(next.Access, (l, r) => l | r).ToArray();
             var returns = previous.ReturnArguments.Concat(next.ReturnArguments).Distinct().OrderBy(x => x).ToArray();
