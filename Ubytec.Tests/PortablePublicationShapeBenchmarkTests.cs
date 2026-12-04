@@ -90,6 +90,37 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void MeasureCompactEffectAllocation()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var id = new PortableRuntimeEventId(new(Guid.NewGuid(), 1), 2);
+        var rows = new PortableTemporalEffect[count];
+        var site = new PortableTypedActivationSite(1, 2, 3, "artifact");
+        var typed = new PortableTypedEventData(site, new(site, 7, "0A"));
+        var shared = new PortableSharedEffectData(1, 2, 3, 4, 5, 6, 7, true,
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64);
+        for (int sample = -2; sample < 7; sample++)
+            for (int turn = 0; turn < 2; turn++)
+            {
+                bool resource = ((sample + turn) & 1) != 0;
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                for (int i = 0; i < count; i++)
+                    rows[i] = new(id, PortableTemporalEffectKind.TypedInstruction, (ulong)i, 0,
+                        Array.Empty<PortableRuntimeEventId>(), Shared: resource ? shared : null, Typed: typed);
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                Assert.Equal(typed, rows[^1].Typed);
+                Assert.Equal(resource ? shared : null, rows[^1].Shared);
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"publication_effect_{(resource ? "resource" : "common")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+            }
+        GC.KeepAlive(rows);
+    }
+
+    [Fact]
     public void MeasureOptionalPredecessorAllocation()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;

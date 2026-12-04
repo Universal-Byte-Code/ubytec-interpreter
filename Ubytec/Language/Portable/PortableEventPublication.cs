@@ -28,7 +28,86 @@ public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableT
     Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType? ReferentType = null,
     PortableAggregateEffectData? Aggregate = null,
     PortableAggregateMessageEffectData? AggregateMessage = null,
-    PortableAggregateValueMessageEffectData? AggregateValueMessage = null);
+    PortableAggregateValueMessageEffectData? AggregateValueMessage = null)
+{
+    // Common instruction effects need none of the resource payloads.
+    // Store rare independent fields together, not as a discriminated union:
+    // public records may legitimately contain several at the same time.
+    private sealed record ResourceFields(PortableSharedEffectData? Shared = null,
+        PortableMessageEffectData? Message = null,
+        PortableDesignationMessageEffectData? DesignationMessage = null,
+        Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType? ReferentType = null,
+        PortableAggregateEffectData? Aggregate = null,
+        PortableAggregateMessageEffectData? AggregateMessage = null,
+        PortableAggregateValueMessageEffectData? AggregateValueMessage = null);
+    private static ResourceFields? Normalize(ResourceFields value) =>
+        value.Shared is null &&
+        value.Message is null &&
+        value.DesignationMessage is null &&
+        value.ReferentType is null &&
+        value.Aggregate is null &&
+        value.AggregateMessage is null &&
+        value.AggregateValueMessage is null ? null : value;
+
+    private readonly ResourceFields? resources =
+        Shared is null &&
+        Message is null &&
+        DesignationMessage is null &&
+        ReferentType is null &&
+        Aggregate is null &&
+        AggregateMessage is null &&
+        AggregateValueMessage is null ? null :
+        new(Shared, Message, DesignationMessage, ReferentType, Aggregate, AggregateMessage, AggregateValueMessage);
+
+    public PortableSharedEffectData? Shared
+    {
+        get => resources?.Shared;
+        init => resources = value is null && resources is null ? null :
+            Normalize((resources ?? new ResourceFields()) with { Shared = value });
+    }
+
+    public PortableMessageEffectData? Message
+    {
+        get => resources?.Message;
+        init => resources = value is null && resources is null ? null :
+            Normalize((resources ?? new ResourceFields()) with { Message = value });
+    }
+
+    public PortableDesignationMessageEffectData? DesignationMessage
+    {
+        get => resources?.DesignationMessage;
+        init => resources = value is null && resources is null ? null :
+            Normalize((resources ?? new ResourceFields()) with { DesignationMessage = value });
+    }
+
+    public Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType? ReferentType
+    {
+        get => resources?.ReferentType;
+        init => resources = value is null && resources is null ? null :
+            Normalize((resources ?? new ResourceFields()) with { ReferentType = value });
+    }
+
+    public PortableAggregateEffectData? Aggregate
+    {
+        get => resources?.Aggregate;
+        init => resources = value is null && resources is null ? null :
+            Normalize((resources ?? new ResourceFields()) with { Aggregate = value });
+    }
+
+    public PortableAggregateMessageEffectData? AggregateMessage
+    {
+        get => resources?.AggregateMessage;
+        init => resources = value is null && resources is null ? null :
+            Normalize((resources ?? new ResourceFields()) with { AggregateMessage = value });
+    }
+
+    public PortableAggregateValueMessageEffectData? AggregateValueMessage
+    {
+        get => resources?.AggregateValueMessage;
+        init => resources = value is null && resources is null ? null :
+            Normalize((resources ?? new ResourceFields()) with { AggregateValueMessage = value });
+    }
+}
 
 public sealed record PortableScalarEventData(ulong Round, PortableScalarBoundaryKind Kind,
     ulong Fuel, PortableInstructionOccurrence? Occurrence, ulong? Result,

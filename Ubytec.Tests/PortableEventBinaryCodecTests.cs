@@ -93,6 +93,34 @@ public sealed class PortableEventBinaryCodecTests
     }
 
     [Fact]
+    public void CompactResourceFieldsPreserveIndependentRecordValuesAndClearToCanonicalEmpty()
+    {
+        var id = new PortableRuntimeEventId(new(Guid.NewGuid(), 1), 2);
+        var plain = new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0,
+            Array.Empty<PortableRuntimeEventId>());
+        var shared = new PortableSharedEffectData(1, 2, 3, 4, 5, 6, 7, true, PrimitiveType.UInt64);
+        var message = new PortableMessageEffectData(1, 2, 3, PrimitiveType.UInt64);
+        var combined = plain with { Shared = shared, Message = message, ReferentType = PrimitiveType.UInt64 };
+        var equivalent = new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield, 1, 0,
+            plain.Dependencies, Shared: shared, Message: message, ReferentType: PrimitiveType.UInt64);
+        Assert.Equal(equivalent, combined);
+        Assert.Equal(equivalent.GetHashCode(), combined.GetHashCode());
+        Assert.NotEqual(plain, combined);
+        Assert.Equal(shared, combined.Shared);
+        Assert.Equal(message, combined.Message);
+        Assert.Null(plain.Shared);
+        Assert.Null(plain.Message);
+        Assert.Equal(plain, combined with { Message = null, Shared = null, ReferentType = null });
+        Assert.Equal(plain.GetHashCode(), (combined with { Shared = null, ReferentType = null, Message = null }).GetHashCode());
+        var changed = combined with { Message = null };
+        Assert.Equal(shared, changed.Shared);
+        Assert.Null(changed.Message);
+        Assert.Equal(message, combined.Message);
+        Assert.Equal(JsonSerializer.Serialize(combined),
+            JsonSerializer.Serialize(JsonSerializer.Deserialize<PortableTemporalEffect>(JsonSerializer.Serialize(combined))));
+    }
+
+    [Fact]
     public void ScalarLifecycleAndDiagnosticFieldsRoundTrip()
     {
         var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
