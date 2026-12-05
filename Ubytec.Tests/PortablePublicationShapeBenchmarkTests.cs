@@ -687,6 +687,99 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void PagedInstructionRowsMatchIndividualRowsAcrossMixedHistory()
+    {
+        var session = Guid.NewGuid();
+        var a = new PortableRuntimeContextId(session, 1);
+        var b = new PortableRuntimeContextId(session, 2);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        using var baseline = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        using var paged = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        baseline.EnableIndividualInstructionRows();
+        baseline.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        paged.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        var sequences = new ulong[2];
+        PortableRuntimeEventId previous = default;
+        void Append(int from, int to)
+        {
+            for (int i = from; i < to; ++i)
+            {
+                int participant = i % 2;
+                var id = new PortableRuntimeEventId(participant == 0 ? a : b, ++sequences[participant]);
+                foreach (var ledger in new[] { baseline, paged })
+                {
+                    if (i % 7 == 0)
+                        ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield,
+                            (ulong)i, (ulong)i, i == 0 ? Array.Empty<PortableRuntimeEventId>() : [previous]));
+                    else
+                        ledger.PublishTypedInstruction(id, (ulong)i, typed, Array.Empty<PortableRuntimeEventId>());
+                }
+                previous = id;
+            }
+        }
+        Append(0, 257);
+        using var prefix = new PortableSnapshotTrace(paged.Events);
+        var shared = prefix.SharePublicEvents(257)!;
+        Assert.False(paged.IsEventMaterialized(1));
+        var first = shared[1];
+        Append(257, 513);
+        using var expected = new PortableSnapshotTrace(baseline.Events);
+        using var actual = new PortableSnapshotTrace(paged.Events);
+        Assert.Equal(17, paged.DeferredInstructionPageCount);
+        Assert.Equal(0, baseline.DeferredInstructionPageCount);
+        Assert.Equal(257, prefix.Count);
+        Assert.Same(first, actual.ReadEvent(1));
+        Assert.False(paged.IsEventMaterialized(512));
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        var projection = paged.ProjectPublicTimeline();
+        Assert.Same(first, projection[1].PublicEvent);
+        Assert.Equal(baseline.ProjectPublicTimeline().Select(e => e.Id), projection.Select(e => e.Id));
+        paged.Dispose();
+        prefix.Dispose();
+        Assert.Same(first, shared[1]);
+        Assert.Same(first, actual.ReadEvent(1));
+    }
+
+    [Fact]
+    public void ComparePagedInstructionRowsAgainstIndividualRows()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        output.WriteLine("publication_instruction_pages,sample,events,elapsed_ns,thread_allocated_bytes");
+        foreach (int stride in new[] { 1, 4, 32 })
+            for (int sample = -2; sample < 7; ++sample)
+                for (int turn = 0; turn < 2; ++turn)
+                {
+                    bool paged = ((sample + turn) & 1) != 0;
+                    using var ledger = new PortableEventPublication(ctx.Session, count, PortableEventDomain.Semantic);
+                    if (!paged) ledger.EnableIndividualInstructionRows();
+                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long start = Stopwatch.GetTimestamp();
+                    for (int i = 0; i < count; ++i)
+                    {
+                        var id = new PortableRuntimeEventId(ctx, (ulong)i + 1);
+                        if (i % stride == 0)
+                            ledger.PublishTypedInstruction(id, (ulong)i, typed, Array.Empty<PortableRuntimeEventId>());
+                        else
+                            ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield,
+                                (ulong)i, 0, Array.Empty<PortableRuntimeEventId>()));
+                    }
+                    long elapsed = Stopwatch.GetTimestamp() - start;
+                    long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                    Assert.Equal(count, ledger.EventCount);
+                    Assert.False(ledger.IsEventMaterialized(0));
+                    Assert.Equal(3UL, ledger.Events[0].Effect!.Value);
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"publication_instruction_pages_{stride}_{(paged ? "paged" : "individual")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+                }
+    }
+
+    [Fact]
     public void ComparePagedStorageWithGrowingList()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;

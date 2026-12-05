@@ -277,11 +277,70 @@ internal sealed class PortableDeferredInstruction(ulong commit, ulong logical,
     }
 }
 
+// Dense public instruction rows share a session and a commit-position
+// origin. The immutable data columns have no individual object headers.
+// Only the optional exported cache is mutable and it never owns a ledger.
+internal sealed class PortableDeferredInstructionPage(Guid session, int start)
+{
+    internal const int Shift = 5;
+    internal const int Size = 1 << Shift;
+    internal const int Mask = Size - 1;
+    private readonly record struct Row(ulong Context, ulong Sequence, ulong Logical,
+        ulong Round, PortableTypedEventData Typed);
+    private readonly Row[] rows = new Row[Size];
+    private PortablePublishedEvent?[]? exported;
+
+    internal void Write(int slot, PortableRuntimeEventId id, ulong logical, ulong round,
+        PortableTypedEventData typed) =>
+        rows[slot] = new(id.Context.Ordinal, id.Sequence, logical, round, typed);
+
+    internal ulong CommitSequence(int slot) => (ulong)start + (ulong)slot + 1;
+    internal ulong LogicalTime(int slot) => rows[slot].Logical;
+    internal PortableRuntimeEventId Id(int slot) =>
+        new(new PortableRuntimeContextId(session, rows[slot].Context), rows[slot].Sequence);
+
+    internal bool IsMaterialized(int slot)
+    {
+        var cache = System.Threading.Volatile.Read(ref exported);
+        return cache is not null && System.Threading.Volatile.Read(ref cache[slot]) is not null;
+    }
+
+    internal PortablePublishedEvent Read(int slot)
+    {
+        var cache = System.Threading.Volatile.Read(ref exported);
+        if (cache is null)
+        {
+            var created = new PortablePublishedEvent?[Size];
+            cache = System.Threading.Interlocked.CompareExchange(ref exported, created, null) ?? created;
+        }
+        var current = System.Threading.Volatile.Read(ref cache[slot]);
+        if (current is not null) return current;
+        var row = rows[slot];
+        var id = Id(slot);
+        var effect = new PortableTemporalEffect(id, PortableTemporalEffectKind.TypedInstruction,
+            row.Round, (ulong)row.Typed.Instruction!.InstructionOrdinal, Array.Empty<PortableRuntimeEventId>(),
+            row.Typed.Activation.ActivationOrdinal, Typed: row.Typed);
+        var value = new PortablePublishedEvent(CommitSequence(slot), row.Logical, id,
+            null, null, null, null, effect, PortableEventDomain.Semantic);
+        return System.Threading.Interlocked.CompareExchange(ref cache[slot], value, null) ?? value;
+    }
+}
+
 internal readonly struct PortableAdmittedOrder
 {
     private readonly object? backing;
 
-    private PortableAdmittedOrder(object backing) => this.backing = backing;
+    private readonly int slot;
+    private PortableAdmittedOrder(object backing, int slot = 0)
+    {
+        this.backing = backing;
+        this.slot = slot;
+    }
+    // Storage remains one reference per event. Its logical position
+    // supplies the slot when reconstructing a transient order handle.
+    internal object Storage => backing ?? throw new InvalidDataException("Absent journal order.");
+    internal static PortableAdmittedOrder FromStorage(object backing, int position) =>
+        new(backing, position & PortableDeferredInstructionPage.Mask);
     internal static PortableAdmittedOrder FromPublic(PortablePublishedEvent entry)
     {
         if (entry.Visibility != PortableEventVisibility.Public || entry.Dependency is not null)
@@ -290,38 +349,49 @@ internal readonly struct PortableAdmittedOrder
     }
     internal static PortableAdmittedOrder FromProjection(PortableOrderedEvent order) => new(order);
     internal static PortableAdmittedOrder FromDeferredInstruction(PortableDeferredInstruction row) => new(row);
-    internal bool IsDeferredInstruction => backing is PortableDeferredInstruction;
-    internal bool IsEventMaterialized => backing is not PortableDeferredInstruction row || row.IsMaterialized;
+    internal static PortableAdmittedOrder FromDeferredPage(PortableDeferredInstructionPage page, int slot) =>
+        new(page, slot);
+    internal bool IsDeferredInstruction => backing is PortableDeferredInstruction or PortableDeferredInstructionPage;
+    internal bool IsEventMaterialized => backing switch
+    {
+        PortableDeferredInstruction row => row.IsMaterialized,
+        PortableDeferredInstructionPage page => page.IsMaterialized(slot),
+        _ => true
+    };
     internal bool IsPresent => backing is not null;
     internal bool IsMaterialized => backing is PortableOrderedEvent;
     internal ulong CommitSequence => backing switch
     {
         PortablePublishedEvent entry => entry.CommitSequence,
         PortableDeferredInstruction row => row.CommitSequence,
+        PortableDeferredInstructionPage page => page.CommitSequence(slot),
         _ => ((PortableOrderedEvent)backing!).CommitSequence
     };
     internal ulong LogicalTime => backing switch
     {
         PortablePublishedEvent entry => entry.LogicalTime,
         PortableDeferredInstruction row => row.LogicalTime,
+        PortableDeferredInstructionPage page => page.LogicalTime(slot),
         _ => ((PortableOrderedEvent)backing!).LogicalTime
     };
     internal PortableRuntimeEventId Id => backing switch
     {
         PortablePublishedEvent entry => entry.Id,
         PortableDeferredInstruction row => row.Id,
+        PortableDeferredInstructionPage page => page.Id(slot),
         _ => ((PortableOrderedEvent)backing!).Id
     };
     internal IReadOnlyList<PortableRuntimeEventId> Dependencies => backing switch
     {
         PortablePublishedEvent entry => entry.Effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>(),
-        PortableDeferredInstruction => Array.Empty<PortableRuntimeEventId>(),
+        PortableDeferredInstruction or PortableDeferredInstructionPage => Array.Empty<PortableRuntimeEventId>(),
         _ => ((PortableOrderedEvent)backing!).Dependencies
     };
     internal PortablePublishedEvent? PublicEvent => backing switch
     {
         PortablePublishedEvent entry => entry,
         PortableDeferredInstruction row => row.Read(),
+        PortableDeferredInstructionPage page => page.Read(slot),
         _ => ((PortableOrderedEvent)backing!).PublicEvent
     };
     internal PortableOrderedEvent Materialize() => backing is PortableOrderedEvent order
@@ -674,7 +744,65 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // The hot journal stores one order reference per event. Ciphertext is
     // an independent sparse column: public-only pages reserve no payload slots.
     // Dense confidential pages retain ordinary indexed reference storage.
-    private readonly PortableJournalPages<PortableAdmittedOrder> _events = new();
+    private sealed class OrderJournal
+    {
+        private readonly PortableJournalPages<object> storage = new();
+        internal int Count => storage.Count;
+        internal PortableAdmittedOrder this[int position]
+        {
+            get => PortableAdmittedOrder.FromStorage(storage[position], position);
+            set => storage[position] = value.Storage;
+        }
+        internal void Add(PortableAdmittedOrder order) => storage.Add(order.Storage);
+        internal IReadOnlyList<PortableAdmittedOrder> CapturePrefix() => new Prefix(storage.CapturePrefix());
+
+        private sealed class Prefix(IReadOnlyList<object> rows) : IReadOnlyList<PortableAdmittedOrder>
+        {
+            public int Count => rows.Count;
+            public PortableAdmittedOrder this[int position] =>
+                PortableAdmittedOrder.FromStorage(rows[position], position);
+            public IEnumerator<PortableAdmittedOrder> GetEnumerator()
+            {
+                for (int i = 0; i < Count; ++i) yield return this[i];
+            }
+            IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+        }
+    }
+
+    private readonly OrderJournal _events = new();
+    private PortableDeferredInstructionPage? _instructionPage;
+    private int _instructionPageStart = -1;
+    private int _instructionPageCount;
+    internal int DeferredInstructionPageCount => _instructionPageCount;
+    private bool _individualInstructionRows;
+
+    internal void EnableIndividualInstructionRows()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _individualInstructionRows = true;
+    }
+
+    private PortableAdmittedOrder PrepareInstructionRow(PortableRuntimeEventId id, ulong logical,
+        ulong round, PortableTypedEventData typed)
+    {
+        int position = _events.Count;
+        if (_individualInstructionRows)
+            return PortableAdmittedOrder.FromDeferredInstruction(
+                new PortableDeferredInstruction((ulong)position + 1, logical, id, round, typed));
+        int start = position & ~PortableDeferredInstructionPage.Mask;
+        if (_instructionPageStart != start)
+        {
+            _instructionPage = new PortableDeferredInstructionPage(session, start);
+            _instructionPageStart = start;
+            _instructionPageCount++;
+        }
+        int slot = position & PortableDeferredInstructionPage.Mask;
+        // An unsuccessful causal preparation can overwrite this uncommitted
+        // slot on retry. No published prefix can yet reference that slot.
+        _instructionPage!.Write(slot, id, logical, round, typed);
+        return PortableAdmittedOrder.FromDeferredPage(_instructionPage, slot);
+    }
     private Dictionary<int, PortableEncryptedEventPayload?[]>? _secretPages;
     internal int SecretStoragePageCount => _secretPages?.Count ?? 0;
 
@@ -949,8 +1077,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         }
         PortableAdmittedOrder order;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationProjection))
-            order = PortableAdmittedOrder.FromDeferredInstruction(
-                new PortableDeferredInstruction((ulong)_events.Count + 1, logical, id, round, typed));
+            order = PrepareInstructionRow(id, logical, round, typed);
         var causal = _causal;
         var causalRow = causal is null ? default : causal.Prepare(order, last, default, _resolveCausalOrder!);
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationStorage))
