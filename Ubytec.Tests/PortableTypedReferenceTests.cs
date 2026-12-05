@@ -50,6 +50,79 @@ public sealed class PortableTypedReferenceTests
     }
 
     [Fact]
+    public void CanonicalNopPrefixIsBoundedByBudgetAndNonNopInstructions()
+    {
+        var function = new PortableTypedFunction([], 0, I(),
+            [new(Op.Nop), new(Op.Nop), new(Op.Nop), Number(41), new(Op.Nop), new(Op.Return)]);
+        var plan = new PortableTypedRegionPlan(function, new PortableTypedLexicalTopology(function));
+        Assert.Equal(3, plan.GetCanonicalNopPrefix(0, 256));
+        Assert.Equal(2, plan.GetCanonicalNopPrefix(0, 2));
+        Assert.Equal(2, plan.GetCanonicalNopPrefix(1, 256));
+        Assert.Equal(0, plan.GetCanonicalNopPrefix(3, 256));
+        Assert.Equal(0, plan.GetCanonicalNopPrefix(4, 256));
+        Assert.Equal(0, plan.GetCanonicalNopPrefix(-1, 256));
+        Assert.Equal(0, plan.GetCanonicalNopPrefix(function.Code.Count, 256));
+        Assert.Equal(0, plan.GetCanonicalNopPrefix(0, 0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => plan.GetCanonicalNopPrefix(0, -1));
+
+        var disabled = new PortableTypedRegionPlan(function, new PortableTypedLexicalTopology(function),
+            recurrentRegions: false);
+        Assert.Equal(0, disabled.GetCanonicalNopPrefix(0, 256));
+
+        // Construct a diagnostic plan without admitting this noncanonical
+        // instruction to the executor. A decoded NOP kind is not enough.
+        var noncanonical = function with
+        {
+            Code = [new(Op.Nop), new(Op.Nop, 1), new(Op.Nop), Number(41), new(Op.Return)]
+        };
+        var malformed = new PortableTypedRegionPlan(noncanonical, new PortableTypedLexicalTopology(noncanonical));
+        Assert.Equal(1, malformed.GetCanonicalNopPrefix(0, 256));
+        Assert.Equal(0, malformed.GetCanonicalNopPrefix(1, 256));
+    }
+
+    [Fact]
+    public void CanonicalNopPrefixDoesNotCrossControlOrLexicalEntryBoundaries()
+    {
+        var loop = new PortableTypedFunction([], 0, I(),
+            [new(Op.Nop), new(Op.Nop), new(Op.Nop), new(Op.Jump, 2)]);
+        var control = new PortableTypedRegionPlan(loop, new PortableTypedLexicalTopology(loop));
+        Assert.Equal(1, control.GetCanonicalNopPrefix(0, 256));
+        Assert.Equal(0, control.GetCanonicalNopPrefix(1, 256));
+        Assert.Equal(1, control.GetCanonicalNopPrefix(2, 256));
+        Assert.Equal(0, control.GetCanonicalNopPrefix(3, 256));
+
+        var scoped = new PortableTypedFunction([], 0, I(),
+            [new(Op.Nop), new(Op.Nop), new(Op.Nop), new(Op.Nop), Number(41), new(Op.Return)],
+            new PortableTypedLexicalLayout(
+                Enumerable.Range(0, 6).Select(i => (IReadOnlyList<int>)(i is 2 or 3 ? new[] {-1, 2} : new[] {-1})).ToArray(),
+                [], []));
+        var lexical = new PortableTypedRegionPlan(scoped, new PortableTypedLexicalTopology(scoped));
+        Assert.Equal(1, lexical.GetCanonicalNopPrefix(0, 256));
+        Assert.Equal(0, lexical.GetCanonicalNopPrefix(1, 256));
+        Assert.Equal(1, lexical.GetCanonicalNopPrefix(2, 256));
+        Assert.Equal(0, lexical.GetCanonicalNopPrefix(3, 256));
+    }
+
+    [Fact]
+    public void CanonicalNopPrefixRespectsCoordinatorObservationBudgetWithoutPublishing()
+    {
+        var function = new PortableTypedFunction([], 0, I(),
+            [new(Op.Nop), new(Op.Nop), new(Op.Nop), new(Op.Nop), Number(41), new(Op.Return)]);
+        var plan = new PortableTypedRegionPlan(function, new PortableTypedLexicalTopology(function));
+        using var c = new PortableTemporalCoordinator();
+        var context = c.CreateContext();
+        c.QueueAdmission(new(1, 3, PortableAdmissionKind.CancelContext, context.Ordinal));
+        var budget = c.GetExclusiveTypedRegionBudget(context, 256, 100);
+        Assert.Equal(2, plan.GetCanonicalNopPrefix(0, budget));
+        Assert.Equal(1, plan.GetCanonicalNopPrefix(0, c.GetExclusiveTypedRegionBudget(context, 256, 1)));
+        Assert.Equal(0UL, c.Round);
+        Assert.Single(c.Events);
+        Assert.Empty(c.Journal);
+        c.CreateContext();
+        Assert.Equal(0, plan.GetCanonicalNopPrefix(0, c.GetExclusiveTypedRegionBudget(context, 256, 100)));
+    }
+
+    [Fact]
     public void VerifiedCallMutatesCallerIndividualAndReturnsItsIdentity()
     {
         var root = new PortableTypedFunction([I(), I(1)], 0, I(),
