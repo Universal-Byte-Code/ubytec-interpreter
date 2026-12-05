@@ -9,15 +9,23 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.HighLevel
 {
+    /// <summary>High-level callable declaration with a void result.</summary>
     public readonly struct Action : IUbytecContextEntity
     {
+        /// <summary>Name of the declaration.</summary>
         public string Name { get; }
+        /// <summary>Identifier of the declaration or declaration context; not a dynamic runtime identity.</summary>
         public Guid ID { get; }
+        /// <summary>Declared modifiers, subject to declaration validation.</summary>
         public TypeModifiers Modifiers { get; }
+        /// <summary>Ordered argument declarations.</summary>
         public Argument[] Arguments { get; }
+        /// <summary>Optional local declaration context.</summary>
         public LocalContext? Locals { get; }
+        /// <summary>Optional syntax representation of the callable body.</summary>
         public SyntaxSentence? Definition { get; }
 
+        /// <summary>Construct and validate the action declaration.</summary>
         public Action(string name, Guid id, Argument[]? arguments = null, LocalContext? locals = null,TypeModifiers modifiers = TypeModifiers.None, SyntaxSentence? definitionSentence = null)
         {
             Name= name;
@@ -29,6 +37,7 @@ namespace Ubytec.Language.HighLevel
             Validate();
         }
 
+        /// <summary>Validate action modifiers, body presence, argument names and local declarations.</summary>
         public void Validate()
         {
             if (string.IsNullOrWhiteSpace(Name))
@@ -56,6 +65,7 @@ namespace Ubytec.Language.HighLevel
             Locals?.Validate();
         }
 
+        /// <summary>Validate and delegate to the native function emitter with a void result.</summary>
         public string Compile(CompilationScopes scopes)
         {
             Validate();

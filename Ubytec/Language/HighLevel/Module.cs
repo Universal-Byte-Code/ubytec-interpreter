@@ -8,27 +8,47 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.HighLevel
 {
+    /// <summary>High-level module declaration, including dependency names and nested declarations.</summary>
     public readonly struct Module : IUbytecContextEntity
     {
+        /// <summary>Name of the declaration.</summary>
         public string Name { get; }
+        /// <summary>Declared module version.</summary>
         public string Version { get; }
+        /// <summary>Declared module author metadata.</summary>
         public string Author { get; }
+        /// <summary>Required module names, when specified.</summary>
         public string[]? Requires { get; }
+        /// <summary>Identifier of the declaration or declaration context; not a dynamic runtime identity.</summary>
         public Guid ID { get; }
+        /// <summary>Declared modifiers, subject to declaration validation.</summary>
         public TypeModifiers Modifiers { get; }
+        /// <summary>Optional local declaration context.</summary>
         public LocalContext? LocalContext { get; }
+        /// <summary>Optional global declaration context.</summary>
         public GlobalContext? GlobalContext { get; }
+        /// <summary>Declared fields.</summary>
         public Field[] Fields { get; }
+        /// <summary>Declared properties.</summary>
         public Property[] Properties { get; }
+        /// <summary>Declared functions.</summary>
         public Func[] Functions { get; }
+        /// <summary>Declared actions.</summary>
         public Action[] Actions { get; }
+        /// <summary>Nested interface declarations.</summary>
         public Interface[] Interfaces { get; }
+        /// <summary>Nested class declarations.</summary>
         public Class[] Classes { get; }
+        /// <summary>Nested structure declarations.</summary>
         public Struct[] Structs { get; }
+        /// <summary>Nested record declarations.</summary>
         public Record[] Records { get; }
+        /// <summary>Nested enumeration declarations.</summary>
         public Enum[] Enums { get; }
+        /// <summary>Nested module declarations.</summary>
         public Module[] SubModules { get; }
 
+        /// <summary>Construct and validate the module declaration.</summary>
         public Module(string name, string version, string[]? requires, string author, Field[] fields, Property[] properties, Func[] funcs, Action[] actions, Interface[] interfaces, Class[] classes, Struct[] structs, Record[] records, Enum[] enums, Module[] subModules, Guid id, LocalContext? localContext = null, GlobalContext? globalContext = null, TypeModifiers modifiers = TypeModifiers.None)
         {
             Name= name;
@@ -52,6 +72,7 @@ namespace Ubytec.Language.HighLevel
             Validate();
         }
 
+        /// <summary>Validate module metadata, permitted modifiers, required names and member declarations recursively.</summary>
         public void Validate()
         {
             if (string.IsNullOrWhiteSpace(Name))
@@ -120,6 +141,7 @@ namespace Ubytec.Language.HighLevel
             }
         }
 
+        /// <summary>Emit the declaration through the legacy NASM compilation path using the supplied scopes.</summary>
         public string Compile(CompilationScopes scopes)
         {
             ConfidentialityGuard.RequireClearModule(this);

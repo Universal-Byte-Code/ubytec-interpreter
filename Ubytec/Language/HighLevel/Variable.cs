@@ -27,6 +27,7 @@ namespace Ubytec.Language.HighLevel
     /// </example>
     /// </summary>
     
+    /// <summary>High-level local variable declaration with type and optional initial value.</summary>
     public readonly struct Variable : IUbytecHighLevelEntity
     {
         /// <summary>

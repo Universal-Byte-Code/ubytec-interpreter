@@ -7,17 +7,27 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.HighLevel
 {
+    /// <summary>High-level record declaration with properties, callables and optional contexts.</summary>
     public readonly struct Record : IUbytecContextEntity
     {
+        /// <summary>Name of the declaration.</summary>
         public string Name { get; }
+        /// <summary>Identifier of the declaration or declaration context; not a dynamic runtime identity.</summary>
         public Guid ID { get; }
+        /// <summary>Declared modifiers, subject to declaration validation.</summary>
         public TypeModifiers Modifiers { get; }
+        /// <summary>Declared properties.</summary>
         public Property[] Properties { get; }
+        /// <summary>Declared functions.</summary>
         public Func[] Functions { get; }
+        /// <summary>Declared actions.</summary>
         public Action[] Actions { get; }
+        /// <summary>Optional local declaration context.</summary>
         public LocalContext? Locals { get; }
+        /// <summary>Optional global declaration context.</summary>
         public GlobalContext? Globals { get; }
 
+        /// <summary>Construct and validate the record declaration.</summary>
         public Record(string name, Property[] properties, Func[] funcs, Action[] actions, Guid id,
                       LocalContext? locals = null, GlobalContext? globals = null,
                       TypeModifiers modifiers = TypeModifiers.None)
@@ -33,6 +43,7 @@ namespace Ubytec.Language.HighLevel
             Validate();
         }
 
+        /// <summary>Validate record modifiers and member declarations, including unique names.</summary>
         public void Validate()
         {
             if (string.IsNullOrWhiteSpace(Name))
@@ -70,6 +81,7 @@ namespace Ubytec.Language.HighLevel
             Globals?.Validate();
         }
 
+        /// <summary>Emit the declaration through the legacy NASM compilation path using the supplied scopes.</summary>
         public string Compile(CompilationScopes scopes)
         {
             scopes.Push(new ScopeContext

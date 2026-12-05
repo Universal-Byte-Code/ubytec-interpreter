@@ -7,15 +7,23 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.HighLevel
 {
+    /// <summary>High-level interface declaration containing callable and property contracts.</summary>
     public readonly struct Interface : IUbytecContextEntity
     {
+        /// <summary>Name of the declaration.</summary>
         public string Name { get; }
+        /// <summary>Identifier of the declaration or declaration context; not a dynamic runtime identity.</summary>
         public Guid ID { get; }
+        /// <summary>Declared modifiers, subject to declaration validation.</summary>
         public TypeModifiers Modifiers { get; }
+        /// <summary>Declared properties.</summary>
         public Property[] Properties { get; }
+        /// <summary>Declared functions.</summary>
         public Func[] Functions { get; }
+        /// <summary>Declared actions.</summary>
         public Action[] Actions { get; }
 
+        /// <summary>Construct and validate the interface declaration.</summary>
         public Interface(string name, Property[] properties, Func[] funcs, Action[] actions, Guid id, TypeModifiers modifiers = TypeModifiers.None)
         {
             Name= name;
@@ -27,6 +35,7 @@ namespace Ubytec.Language.HighLevel
             Validate();
         }
 
+        /// <summary>Validate the interface declaration and declared member contracts.</summary>
         public void Validate()
         {
             var memberNames = new HashSet<string>();
@@ -93,6 +102,7 @@ namespace Ubytec.Language.HighLevel
         }
 
 
+        /// <summary>Emit interface declaration metadata through the legacy NASM path.</summary>
         public string Compile(CompilationScopes scopes)
         {
             scopes.Push(new ScopeContext
