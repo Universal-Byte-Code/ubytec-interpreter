@@ -487,3 +487,21 @@ Exact head `d7d83071ca316ac5f33586f4040dc7b2cba2d950`: all five workflows passed
 No individual VI.9 candidate has a sufficiently repeatable broad win to justify promotion. Median allocation changes are essentially neutral; direct ordinary binding commit remains the more repeatable candidate, especially on two-context scalar workloads. Do not sum separate latency ratios or infer steady-state throughput from whole-session measurements.
 
 Add three matched comparisons before the existing ablation suite: all four VI.9 switches vs adaptive default; all four plus direct ordinary commit vs adaptive default; the same combined route vs direct ordinary commit alone. Each uses 24 alternating-order measured pairs (two warmup pairs), exact replay checks outside timing, existing result/event checks within timing, and per-event allocation deltas. Keep individual 12-pair ablations unchanged. Add six combined cases to local workspace tests and six combined loan/store-result cases; retain all isolated tests. No production runtime change, no default promotion. Complete exact-head measurements before choosing a bundle or pruning experiments.
+
+### Consolidation C1 — Pin the green baseline and adopt guarded ordinary commit
+
+Exact head `2f8a111053457a1a65a4cff71b1ccdc7b27fa917`: all six workflows passed (.NET 47565830627, sampling 47565830634, performance 47565830600, isolation 47565830578, Bloom 47565830576, dependency submission 47565825408). Windows and Linux first builds reported zero warnings and errors; each main suite reported 3164 tests. The seven sampling jobs completed. Median latency change (%) and candidate wins/pairs, from the exact-head logs:
+
+| Workload | Four VI.9 probes vs callback | Four probes + direct binding vs callback | Four probes increment over direct binding | Direct binding alone vs callback |
+| --- | ---: | ---: | ---: | ---: |
+| scalar | +0.696 (9/24) | -1.218 (14/24) | +1.226 (11/24) | -0.976 (7/12) |
+| two-serial | +0.845 (8/24) | -2.204 (17/24) | +1.097 (10/24) | -2.745 (11/12) |
+| two-parallel | +1.566 (9/24) | -4.354 (16/24) | -0.357 (16/24) | -0.329 (7/12) |
+| stack-shallow | +0.080 (11/24) | -1.885 (23/24) | -0.718 (20/24) | -0.843 (10/12) |
+| stack-deep | -1.122 (17/24) | -2.569 (20/24) | -1.371 (18/24) | -0.988 (8/12) |
+| long-loop | +1.917 (7/24) | -0.902 (15/24) | -1.725 (14/24) | not measured |
+| pipes | -0.658 (14/24) | +0.258 (9/24) | +0.308 (11/24) | +0.025 (6/12) |
+
+All three 24-pair comparisons had zero median allocation delta per event. Direct ordinary commit repeated small wins on scalar, both two-context and both stack workloads, with pipes effectively neutral. Across VI.7c, VI.8 and VI.9 this is the more repeatable candidate, not a universal speedup. Enable only the guarded direct ordinary commit default in the closed in-memory typed reference entry (`Run`); the existing receipt and phase guard, `ApplyOrdinary`, fuel, publication and fault handling remain unchanged. The callback remains an explicit differential fallback. Existing loan/store-result/fuel tests now exercise the actual default against callback. Preserve the four VI.9 probes, inline operand stack and other unpromoted experiments off by default. Keep historical bundle comparisons against explicitly named callback baselines; move direct binding alone to a first 24-pair comparison across all seven workloads, including the long-loop control. Other ablations now use the new adaptive default. No wire or authority change.
+
+Scope boundary: `RunAdmitted` has conservative defaults for ordinary receipts/workspaces and several other optimizations; decoded process modules, linked or owned modules do not inherit all the closed-reference defaults. Do not equate profile microbenchmarks with production binary CLI speed. Audit entry-point equivalence and exact admission/receipt lifetime before any wider default adoption. No changes to those entry paths in C1. Next consolidation steps: compare binary process entry against the closed reference using equivalent admitted artifacts, audit profile eligibility and isolate diagnostic-only switches from production policy; validate exact-head CI before further promotion.

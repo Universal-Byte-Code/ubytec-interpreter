@@ -231,7 +231,7 @@ public sealed class PortableTypedReferenceTests
             causalMode: PortableLiveCausalMode.Verify, singleBindingReceipts: single, directOrdinaryCommit: false);
         using var expected = baseline.Snapshot;
         var optimized = PortableTypedTemporal.Run([root, change], [0, 0], fuel: fuel, parallel: parallel,
-            causalMode: PortableLiveCausalMode.Verify, singleBindingReceipts: single, directOrdinaryCommit: true,
+            causalMode: PortableLiveCausalMode.Verify, singleBindingReceipts: single,
             certifiedRegionAdmission: combined, certifiedRegionContinuation: combined,
             directRegionEventIdentity: combined, prevalidatedLocalCommit: combined);
         using var actual = optimized.Snapshot;

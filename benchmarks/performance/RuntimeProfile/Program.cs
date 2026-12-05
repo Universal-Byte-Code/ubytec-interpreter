@@ -41,11 +41,13 @@ if (args[1] == "ablation")
 {
     // Run the consolidation comparisons before the long diagnostic suite.
     // These are independent paired measurements, not sums of prior deltas.
-    RunPairedFastCommit(workload, expected, expectedContexts, "adaptive",
+    RunPairedFastCommit(workload, expected, expectedContexts, "adaptive-callback",
+        "paired_direct_ordinary_commit", "adaptive", pairs: 24);
+    RunPairedFastCommit(workload, expected, expectedContexts, "adaptive-callback",
         "paired_region_bundle", "region-bundle", pairs: 24);
-    RunPairedFastCommit(workload, expected, expectedContexts, "adaptive",
+    RunPairedFastCommit(workload, expected, expectedContexts, "adaptive-callback",
         "paired_region_binding_bundle", "region-binding-bundle", pairs: 24);
-    RunPairedFastCommit(workload, expected, expectedContexts, "direct-ordinary-commit",
+    RunPairedFastCommit(workload, expected, expectedContexts, "adaptive",
         "paired_region_increment", "region-binding-bundle", pairs: 24);
     if (workload is "stack-shallow" or "stack-deep")
     {
@@ -57,7 +59,6 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_small_integer_memo", "public-small-integer-memo");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-suffix", "paired_all_suffix");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_local_commit", "direct-local-commit");
-        RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_ordinary_commit", "direct-ordinary-commit");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-fused-predecessor-read", "paired_fused_predecessor_read");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-last-event-identity", "paired_last_event_identity");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-context-head-coordinates", "paired_context_head_coordinates");
@@ -86,8 +87,6 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-general-predecessor-reuse", "paired_general_predecessor_reuse");
     if (workload is "scalar" or "long-loop" or "two-parallel")
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_local_commit", "direct-local-commit");
-    if (workload is "scalar" or "two-serial" or "two-parallel" or "pipes")
-        RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_ordinary_commit", "direct-ordinary-commit");
     if (workload == "two-parallel")
     {
         RunPairedFastCommit(workload, expected, expectedContexts, "no-adaptive-backoff", "paired_backoff");
@@ -209,7 +208,7 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         primitiveTypeMemo: options.Name != "no-primitive-type-memo",
         fastLocalCommit: options.Name != "no-fast-local-commit",
         directLocalCommit: options.Name == "direct-local-commit",
-        directOrdinaryCommit: options.Name is "direct-ordinary-commit" or "region-binding-bundle",
+        directOrdinaryCommit: options.Name is not ("adaptive-callback" or "region-bundle"),
         adaptiveRecheckBackoff: options.Name != "no-adaptive-backoff",
         adaptiveGapSerial: options.Name != "no-adaptive-gap-serial",
         stableRoundDispatch: options.Name == "stable-round-dispatch",
