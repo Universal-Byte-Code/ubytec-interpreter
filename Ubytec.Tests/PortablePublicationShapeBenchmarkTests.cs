@@ -712,6 +712,73 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
                     Assert.Equal(baseline.CompareCausal(ids[i], ids[j]), candidate.CompareCausal(ids[i], ids[j]));
     }
 
+    [Theory]
+    [InlineData((int)PortableLiveCausalMode.Disabled)]
+    [InlineData((int)PortableLiveCausalMode.Sparse)]
+    [InlineData((int)PortableLiveCausalMode.Adaptive)]
+    [InlineData((int)PortableLiveCausalMode.Verify)]
+    public void GeneralPredecessorReusePreservesExplicitEdgesAndLogicalClocks(int causalMode)
+    {
+        var mode = (PortableLiveCausalMode)causalMode;
+        var session = Guid.NewGuid();
+        var contexts = new[] { new PortableRuntimeContextId(session, 1), new PortableRuntimeContextId(session, 2) };
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        using var baseline = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        using var candidate = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        baseline.DisableGeneralPredecessorReuse();
+        foreach (var ledger in new[] { baseline, candidate })
+        {
+            if (mode != PortableLiveCausalMode.Disabled) ledger.EnableCausalIndex(mode);
+            var sequences = new ulong[2];
+            var previous = new PortableRuntimeEventId[2];
+            var random = new Random(2026);
+            for (int i = 0; i < 513; ++i)
+            {
+                int lane = i < 128 ? i & 1 : random.Next(2);
+                var id = new PortableRuntimeEventId(contexts[lane], ++sequences[lane]);
+                if (i < 128 || sequences[1 - lane] == 0 || sequences[lane] == 1 || i % 4 == 0)
+                    ledger.PublishTypedInstruction(id, (ulong)i, typed, Array.Empty<PortableRuntimeEventId>());
+                else
+                {
+                    var local = previous[lane];
+                    var other = previous[1 - lane];
+                    IReadOnlyList<PortableRuntimeEventId> edges = (i % 3) switch
+                    {
+                        0 => [local],
+                        1 => [local, other, local],
+                        _ => [other, local]
+                    };
+                    ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield,
+                        (ulong)i, 0, edges));
+                }
+                previous[lane] = id;
+            }
+            var next = new PortableRuntimeEventId(contexts[0], sequences[0] + 1);
+            Assert.Throws<InvalidDataException>(() => ledger.Publish(new PortableTemporalEffect(next,
+                PortableTemporalEffectKind.Yield, 514, 0, [previous[0], next])));
+            Assert.Equal(513, ledger.EventCount);
+            ledger.Publish(new PortableTemporalEffect(next, PortableTemporalEffectKind.Yield,
+                514, 0, [previous[0], previous[1]]));
+            Assert.Equal(514, ledger.EventCount);
+        }
+        using var expected = new PortableSnapshotTrace(baseline.Events);
+        using var actual = new PortableSnapshotTrace(candidate.Events);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        for (int i = 0; i < baseline.EventCount; ++i)
+        {
+            var left = baseline.Events[i];
+            var right = candidate.Events[i];
+            Assert.Equal(left.LogicalTime, right.LogicalTime);
+            Assert.Equal(left.Effect!.Dependencies.ToArray(), right.Effect!.Dependencies.ToArray());
+        }
+        if (mode != PortableLiveCausalMode.Disabled)
+            for (int i = 0; i < baseline.EventCount; i += 17)
+                for (int j = 0; j < baseline.EventCount; j += 19)
+                    Assert.Equal(baseline.CompareCausal(baseline.Events[i].Id, baseline.Events[j].Id),
+                        candidate.CompareCausal(candidate.Events[i].Id, candidate.Events[j].Id));
+    }
+
     [Fact]
     public void CompareDeferredInstructionPublicationAgainstEager()
     {

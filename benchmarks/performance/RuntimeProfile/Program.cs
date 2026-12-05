@@ -58,6 +58,8 @@ if (args[1] == "ablation")
     RunAblation(workload, expected, expectedContexts);
     RunPairedFastCommit(workload, expected, expectedContexts);
     RunPairedFastCommit(workload, expected, expectedContexts, "no-fused-predecessor-read", "paired_fused_predecessor_read");
+    if (workload is "scalar" or "two-serial" or "two-parallel" or "pipes")
+        RunPairedFastCommit(workload, expected, expectedContexts, "no-general-predecessor-reuse", "paired_general_predecessor_reuse");
     if (workload is "scalar" or "long-loop" or "two-parallel")
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_local_commit", "direct-local-commit");
     if (workload is "scalar" or "two-serial" or "two-parallel" or "pipes")
@@ -166,6 +168,7 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         instructionGeometrySharing: options.Name != "no-geometry-sharing",
         localCausalAdvance: options.Name != "no-local-advance",
         fusedPredecessorRead: options.Name != "no-fused-predecessor-read",
+        generalPredecessorReuse: options.Name != "no-general-predecessor-reuse",
         adaptivePreparationHistory: options.Name != "reset-adaptive-history",
         ordinaryTurnReceipts: options.Name != "no-ordinary-receipts",
         ordinaryLocalWorkspaces: options.Name != "no-ordinary-local-workspaces",

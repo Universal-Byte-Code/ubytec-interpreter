@@ -1428,6 +1428,14 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
 
     private bool _disableLocalCausalAdvance;
     private bool _disableFusedPredecessorRead;
+    private bool _disableGeneralPredecessorReuse;
+
+    internal void DisableGeneralPredecessorReuse()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _disableGeneralPredecessorReuse = true;
+    }
 
     internal void DisableFusedPredecessorRead()
     {
@@ -1737,9 +1745,13 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         {
         _indices.TryGetValue(id.Context.Ordinal, out index);
         last = index is null ? default : _events[index.Last];
-        if (id.Sequence != checked((last.IsPresent ? last.Id.Sequence : 0) + 1))
+        PortableRuntimeEventId previousId = default;
+        ulong previousLogical = 0;
+        bool reusePrevious = !_disableGeneralPredecessorReuse && last.IsPresent;
+        if (reusePrevious) last.ReadIdentityAndLogicalTime(out previousId, out previousLogical);
+        if (id.Sequence != checked((reusePrevious ? previousId.Sequence : last.IsPresent ? last.Id.Sequence : 0) + 1))
             throw new InvalidDataException("Event sequence is duplicated or has a gap.");
-        logical = last.IsPresent ? last.LogicalTime : 0;
+        logical = reusePrevious ? previousLogical : last.IsPresent ? last.LogicalTime : 0;
         if (!last.IsPresent && _creation.TryGetValue(id.Context, out var creation))
         {
             admittedCreation = true;
@@ -1760,10 +1772,15 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         if (dependency is { } predecessor)
         {
             PortableAdmittedOrder cause;
-            if (last.IsPresent && last.Id == predecessor) cause = last;
+            bool samePrevious = last.IsPresent &&
+                (reusePrevious ? previousId : last.Id) == predecessor;
+            if (samePrevious) cause = last;
             else if (!TryGetOrder(predecessor, out cause))
                 throw new InvalidDataException("Dependency has not committed.");
-            logical = Math.Max(logical, cause.LogicalTime);
+            // The local predecessor's exact logical coordinate is already
+            // included. Still retain its explicit edge and causal seed.
+            if (!reusePrevious || !samePrevious)
+                logical = Math.Max(logical, cause.LogicalTime);
             if (causal is not null) latestDependency = cause;
         }
         // A canonical empty array cannot contain mutable dependency data.
@@ -1796,10 +1813,13 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 {
                     var edge = edges[i];
                     PortableAdmittedOrder cause;
-                    if (last.IsPresent && last.Id == edge) cause = last;
+                    bool samePrevious = last.IsPresent &&
+                        (reusePrevious ? previousId : last.Id) == edge;
+                    if (samePrevious) cause = last;
                     else if (!TryGetOrder(edge, out cause))
                         throw new InvalidDataException("Effect dependency has not committed.");
-                    logical = Math.Max(logical, cause.LogicalTime);
+                    if (!reusePrevious || !samePrevious)
+                        logical = Math.Max(logical, cause.LogicalTime);
                     if (causal is not null && (!latestDependency.IsPresent ||
                         cause.CommitSequence > latestDependency.CommitSequence))
                         latestDependency = cause;
