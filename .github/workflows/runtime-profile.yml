@@ -53,6 +53,14 @@ jobs:
           mkdir -p artifacts/profile
           app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" "${{ matrix.workload }}" measure adaptive | tee artifacts/profile/measure.csv
+      - name: Verify virtual event prefix research
+        if: matrix.workload == 'long-loop'
+        shell: bash
+        run: |
+          set -o pipefail
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          dotnet exec "$app" region-prefix | tee artifacts/profile/region-prefix.csv
+          grep -q '^verified,32768,' artifacts/profile/region-prefix.csv
       - name: Probe experimental inline scalar backing
         if: matrix.workload == 'stack-shallow'
         shell: bash
