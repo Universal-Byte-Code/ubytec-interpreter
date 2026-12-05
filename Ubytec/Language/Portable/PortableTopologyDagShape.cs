@@ -14,6 +14,34 @@ internal readonly record struct PortableTopologyDagShape<TLeaf, TEdge>(
         Left.Equals(left) && Right.Equals(right);
 }
 
+// Exact immutable leaf content shared by hierarchical and direct-indexed
+// topology representations. The directory owns only references; a root
+// can retain an evicted leaf. Callers must never mutate returned arrays.
+internal static class PortableTopologyLeaf<T> where T : IEquatable<T>
+{
+    internal static ulong Hash(ReadOnlySpan<T> input)
+    {
+        var hash = new HashCode();
+        hash.Add(input.Length);
+        foreach (var value in input) hash.Add(value);
+        return unchecked((uint)hash.ToHashCode());
+    }
+
+    internal static T[] Intern(PortableTopologyMemoTable<T[]> table, ReadOnlySpan<T> input, out bool hit)
+    {
+        var existing = table.Probe(Hash(input), out int slot);
+        if (existing is not null && input.SequenceEqual(existing))
+        {
+            hit = true;
+            return existing;
+        }
+        hit = false;
+        var leaf = input.ToArray();
+        table.Publish(slot, leaf);
+        return leaf;
+    }
+}
+
 // Ordered, value-independent sequence structure. The owning domain supplies
 // immutable equatable steps. No activation identities or runtime values
 // are retained here. The bounded directory is only an optimization;
@@ -58,13 +86,7 @@ internal sealed class PortableSequenceTopologyMemo<T> where T : IEquatable<T>
         }
     }
 
-    private static ulong HashSequence(ReadOnlySpan<T> input)
-    {
-        var hash = new HashCode();
-        hash.Add(input.Length);
-        foreach (var value in input) hash.Add(value);
-        return unchecked((uint)hash.ToHashCode());
-    }
+    private static ulong HashSequence(ReadOnlySpan<T> input) => PortableTopologyLeaf<T>.Hash(input);
 
     private Node Build(ReadOnlySpan<T> input)
     {

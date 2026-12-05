@@ -326,6 +326,8 @@ internal sealed class PortableDeferredInstructionPage
     {
         internal Coordinates Stride(int lane) => strides[lane];
         internal PortableTypedEventData Site(int slot) => sites[slot % sites.Length];
+        private Coordinates[] Geometry => strides;
+        internal bool SharesGeometryWith(AffinePattern other) => ReferenceEquals(Geometry, other.Geometry);
         internal bool Matches(ReadOnlySpan<Coordinates> candidate, ReadOnlySpan<Row> rows, int sitePeriod)
         {
             if (!candidate.SequenceEqual(strides) || sites.Length != sitePeriod) return false;
@@ -335,23 +337,32 @@ internal sealed class PortableDeferredInstructionPage
         }
 
         internal static AffinePattern Create(ReadOnlySpan<Coordinates> candidate,
+            ReadOnlySpan<Row> rows, int sitePeriod) =>
+            Create(candidate.ToArray(), rows, sitePeriod);
+
+        // A geometry leaf contains only modular increments. Occurrence
+        // metadata remains bound to this exact pattern and activation.
+        internal static AffinePattern Create(Coordinates[] geometry,
             ReadOnlySpan<Row> rows, int sitePeriod)
         {
             var sites = new PortableTypedEventData[sitePeriod];
             for (int i = 0; i < sitePeriod; ++i) sites[i] = rows[i].Typed;
-            return new(candidate.ToArray(), sites);
+            return new(geometry, sites);
         }
     }
 
     // A session-local, bounded direct-mapped memo. A hash is only a lookup
     // hint; exact strides and exact site references authorize reuse.
     // Eviction never mutates patterns already owned by sealed pages.
-    internal sealed class PatternMemo
+    internal sealed class PatternMemo(bool shareGeometry = true)
     {
         internal const int Capacity = 16;
         private readonly PortableTopologyMemoTable<AffinePattern> patterns = new(Capacity);
+        private PortableTopologyMemoTable<Coordinates[]>? geometryLeaves;
         internal long Hits { get; private set; }
         internal long Misses { get; private set; }
+        internal long GeometryHits { get; private set; }
+        internal long GeometryMisses { get; private set; }
         internal int Occupied { get; private set; }
 
         internal AffinePattern Intern(ReadOnlySpan<Coordinates> candidate,
@@ -370,7 +381,18 @@ internal sealed class PortableDeferredInstructionPage
                 return prior;
             }
             Misses++;
-            var pattern = AffinePattern.Create(candidate, rows, sitePeriod);
+            // Full-pattern hits retain their original fast path. On a
+            // miss, intern geometry independently of exact site references.
+            Coordinates[] geometry;
+            if (shareGeometry)
+            {
+                geometry = PortableTopologyLeaf<Coordinates>.Intern(
+                    geometryLeaves ??= new(Capacity), candidate, out bool hit);
+                if (hit) GeometryHits++;
+                else GeometryMisses++;
+            }
+            else geometry = candidate.ToArray();
+            var pattern = AffinePattern.Create(geometry, rows, sitePeriod);
             if (prior is null) Occupied++;
             patterns.Publish(slot, pattern);
             return pattern;
@@ -391,6 +413,9 @@ internal sealed class PortableDeferredInstructionPage
                 (ulong)(pageStart - originStart) + (ulong)slot, basis.Length, out int lane);
             return new(basis[lane].Advance(pattern.Stride(lane), step), pattern.Site(slot));
         }
+
+        internal bool SharesGeometryWith(AffineRows other) => pattern.SharesGeometryWith(other.Pattern);
+        private AffinePattern Pattern => pattern;
 
         internal bool CanExtend(int pageStart, AffinePattern candidate, ReadOnlySpan<Row> rows)
         {
@@ -542,6 +567,9 @@ internal sealed class PortableDeferredInstructionPage
     internal bool SharesAffineRegionWith(PortableDeferredInstructionPage other) =>
         System.Threading.Volatile.Read(ref data) is AffineRows region &&
         ReferenceEquals(region, System.Threading.Volatile.Read(ref other.data));
+    internal bool SharesAffineGeometryWith(PortableDeferredInstructionPage other) =>
+        System.Threading.Volatile.Read(ref data) is AffineRows a &&
+        System.Threading.Volatile.Read(ref other.data) is AffineRows b && a.SharesGeometryWith(b);
     private Row ReadRow(int slot) => System.Threading.Volatile.Read(ref data) switch
     {
         Row[] rows => rows[slot],
@@ -1037,6 +1065,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private bool _individualInstructionRows;
     private bool _uncompressedInstructionPages;
     private bool _unmemoizedInstructionPatterns;
+    private bool _independentInstructionGeometry;
     private bool _independentInstructionRegions;
     private bool _nonpredictiveInstructionPages;
     private PortableDeferredInstructionPage? _lastAffinePage;
@@ -1059,6 +1088,14 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private PortableDeferredInstructionPage.PatternMemo? _instructionPatterns;
     internal long InstructionPatternHits => _instructionPatterns?.Hits ?? 0;
     internal long InstructionPatternMisses => _instructionPatterns?.Misses ?? 0;
+    internal long InstructionGeometryHits => _instructionPatterns?.GeometryHits ?? 0;
+    internal long InstructionGeometryMisses => _instructionPatterns?.GeometryMisses ?? 0;
+    internal void DisableInstructionGeometrySharing()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _independentInstructionGeometry = true;
+    }
 
     internal void DisableInstructionPatternMemo()
     {
@@ -1080,7 +1117,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     {
         if (_uncompressedInstructionPages || _instructionPage is null) return;
         bool fallbackBefore = _instructionPage.PredictionFallback;
-        bool sealedPage = _instructionPage.Seal(_unmemoizedInstructionPatterns ? null : (_instructionPatterns ??= new()),
+        bool sealedPage = _instructionPage.Seal(_unmemoizedInstructionPatterns ? null : (_instructionPatterns ??= new(!_independentInstructionGeometry)),
             _independentInstructionRegions ? null : _lastAffinePage);
         if (!fallbackBefore && _instructionPage.PredictionFallback) InstructionPredictionFallbackCount++;
         if (sealedPage)

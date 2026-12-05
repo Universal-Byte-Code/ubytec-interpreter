@@ -918,6 +918,110 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void AffineJournalGeometrySharesAcrossDistinctActivationsWithoutAliasingEvents()
+    {
+        var session = Guid.NewGuid();
+        var memo = new PortableDeferredInstructionPage.PatternMemo();
+        PortableDeferredInstructionPage Make(int start, ulong roundStride, PortableTypedEventData site)
+        {
+            var page = new PortableDeferredInstructionPage(session, start);
+            for (int i = 0; i < 32; ++i)
+            {
+                ulong seq = (ulong)start + (ulong)i + 1;
+                page.Write(i, new(new(session, 1), seq), seq, (ulong)i * roundStride, site);
+                page.MarkCommitted(i);
+            }
+            Assert.True(page.Seal(memo));
+            return page;
+        }
+        var a = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var b = new PortableTypedActivationSite(1, 3, 0, "test-digest");
+        var firstSite = new PortableTypedEventData(a, new(a, 3, "00"));
+        var secondSite = new PortableTypedEventData(b, new(b, 3, "00"));
+        var first = Make(0, 1, firstSite);
+        var second = Make(32, 1, secondSite);
+        Assert.True(first.SharesAffineGeometryWith(second));
+        Assert.False(first.SharesAffineRegionWith(second));
+        Assert.Equal(0L, memo.Hits);
+        Assert.Equal(2L, memo.Misses);
+        Assert.Equal(1L, memo.GeometryHits);
+        Assert.Equal(1L, memo.GeometryMisses);
+        Assert.False(first.SharesAffineGeometryWith(Make(64, 2, secondSite)));
+        for (int i = 3; i < 40; ++i) Make(i * 32, (ulong)i, firstSite);
+        Assert.True(first.SharesAffineGeometryWith(second));
+        Assert.Same(firstSite, first.Read(31).Effect!.Typed);
+        Assert.Same(secondSite, second.Read(31).Effect!.Typed);
+        Assert.Equal(64UL, second.Read(31).Id.Sequence);
+        Assert.Equal(31UL, second.Read(31).Effect!.Round);
+    }
+
+    [Fact]
+    public void SharedInstructionGeometryPreservesReplayAcrossRepeatedMetadataChanges()
+    {
+        var session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        using var baseline = new PortableEventPublication(session, 512, PortableEventDomain.Semantic);
+        using var optimized = new PortableEventPublication(session, 512, PortableEventDomain.Semantic);
+        baseline.DisableInstructionGeometrySharing();
+        foreach (var ledger in new[] { baseline, optimized })
+        {
+            ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+            for (int p = 0; p < 16; ++p)
+            {
+                var activation = new PortableTypedActivationSite(1, (ulong)p + 1, 0, "test-digest");
+                var site = new PortableTypedEventData(activation, new(activation, 3, "00"));
+                for (int i = 0; i < 32; ++i)
+                {
+                    ulong seq = (ulong)(p * 32 + i + 1);
+                    ledger.PublishTypedInstruction(new(context, seq), seq, site,
+                        Array.Empty<PortableRuntimeEventId>());
+                }
+            }
+            Assert.Equal(16, ledger.AffineInstructionPageCount);
+        }
+        Assert.Equal(0L, baseline.InstructionGeometryHits);
+        Assert.Equal(15L, optimized.InstructionGeometryHits);
+        Assert.Equal(1L, optimized.InstructionGeometryMisses);
+        using var expected = new PortableSnapshotTrace(baseline.Events);
+        using var actual = new PortableSnapshotTrace(optimized.Events);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        Assert.Equal(CausalRelation.Before, optimized.CompareCausal(new(context, 1), new(context, 512)));
+    }
+
+    [Fact]
+    public void CompareSharedInstructionGeometryAgainstIndependentLeaves()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int pages = 2048;
+        var session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        var sites = Enumerable.Range(1, pages).Select(i =>
+        {
+            var a = new PortableTypedActivationSite(1, (ulong)i, 0, "test-digest");
+            return new PortableTypedEventData(a, new(a, 3, "00"));
+        }).ToArray();
+        for (int sample = -1; sample < 7; ++sample)
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                bool share = ((sample + pass) & 1) == 0;
+                long before = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                using var ledger = new PortableEventPublication(session, pages * 32, PortableEventDomain.Semantic);
+                if (!share) ledger.DisableInstructionGeometrySharing();
+                for (int i = 0; i < pages * 32; ++i)
+                    ledger.PublishTypedInstruction(new(context, (ulong)i + 1), (ulong)i + 1,
+                        sites[i / 32], Array.Empty<PortableRuntimeEventId>());
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+                Assert.Equal(pages, ledger.AffineInstructionPageCount);
+                Assert.Equal(share ? pages - 1L : 0L, ledger.InstructionGeometryHits);
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"publication_geometry_{(share ? "shared" : "independent")},{sample},{pages * 32},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+            }
+    }
+
+    [Fact]
     public void MemoizedInstructionPagesMatchIndependentPatternsAndReplay()
     {
         var session = Guid.NewGuid();
