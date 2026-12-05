@@ -5,6 +5,7 @@ using Ubytec.Language.Syntax.TypeSystem;
 namespace Ubytec.Language.Portable;
 
 /// <summary>Portable optional process-entry metadata carried as PMF section 0x0017.</summary>
+[CLSCompliant(false)]
 public sealed record PortableProcessEntrypointInfo(uint? FunctionIndex);
 
 /// <summary>
@@ -13,10 +14,13 @@ public sealed record PortableProcessEntrypointInfo(uint? FunctionIndex);
 /// </summary>
 public static class PortableProcessEntrypoint
 {
+    [CLSCompliant(false)]
     public const ushort SectionKind = 0x0017;
+    [CLSCompliant(false)]
     public const uint NoIndex = uint.MaxValue;
 
     /// <summary>Attaches process-entry metadata to canonical indexed PMF bytes.</summary>
+    [CLSCompliant(false)]
     public static byte[] Attach(ReadOnlySpan<byte> bytes, uint? functionIndex)
     {
         PortableBinaryVerifier.Verify(bytes);
@@ -50,6 +54,7 @@ public static class PortableProcessEntrypoint
     }
 
     /// <summary>Reads and validates process-entry metadata from a typed PMF module.</summary>
+    [CLSCompliant(false)]
     public static PortableProcessEntrypointInfo? Read(PortableBinaryModule module)
     {
         ArgumentNullException.ThrowIfNull(module);
@@ -99,6 +104,7 @@ public static class PortableProcessX64Backend
     }
 
     /// <summary>Emits Linux x86-64 NASM from a typed portable module and optional process-entry metadata.</summary>
+    [CLSCompliant(false)]
     public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false)
     {
         ArgumentNullException.ThrowIfNull(module);

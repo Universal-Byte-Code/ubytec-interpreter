@@ -8,6 +8,7 @@ namespace Ubytec.Language.Portable;
 /// ciphertext once with bounded scratch space, but retains only the manifest,
 /// source pin, digest and frame offsets/hashes. Each subsequent frame read
 /// independently verifies the pinned ciphertext. The caller owns disposal.</summary>
+[CLSCompliant(false)]
 public sealed class ConfidentialFilePartitionSource : ConfidentialPartitionSource, IDisposable
 {
     private sealed record Frame(long Offset, int Length, byte[] Digest);

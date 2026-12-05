@@ -63,6 +63,7 @@ public sealed partial class PortableTemporalCoordinator
     // Host authorization between rounds. No raw scalar supplied by the
     // requestor: the capability selects one immutable observation, not an
     // arbitrary value with the same bits or a whole confidentiality domain.
+    [CLSCompliant(false)]
     public PortableDeclassificationCapability GrantDeclassification(PortableRuntimeContextId context,
         PortableRuntimeEventId source, ulong validThroughRound)
     {

@@ -10,11 +10,14 @@ using Action = Ubytec.Language.HighLevel.Action;
 
 namespace Ubytec.Language.Portable;
 
+[CLSCompliant(false)]
 public sealed record ConfidentialPublicEntry(uint Slot, ConfidentialCallableInterface Interface);
+[CLSCompliant(false)]
 public readonly record struct ConfidentialCallSite(uint CallerSlot, uint InstructionOrdinal, uint TargetSlot);
 
 /// <summary>Exact private-origin call grant expressed in semantic declaration identities,
 /// not a guest-visible address. Only trusted host policy may issue these grants.</summary>
+[CLSCompliant(false)]
 public readonly record struct ConfidentialProtectedCallGrant(Guid CallerId, uint InstructionOrdinal, Guid TargetId);
 
 internal sealed record ConfidentialCatalogEntry(ConfidentialCallableInterface Interface, TypeModifiers Modifiers);
@@ -40,9 +43,13 @@ public sealed class ConfidentialMixedModule
     }
 
     public int SlotCount => clear.Length;
+    [CLSCompliant(false)]
     public IReadOnlyList<ConfidentialPublicEntry> PublicEntries { get; }
+    [CLSCompliant(false)]
     public IReadOnlyList<ConfidentialCallSite> BoundaryCalls { get; }
+    [CLSCompliant(false)]
     public bool IsProtected(uint slot) => clear[checked((int)slot)].Length == 0;
+    [CLSCompliant(false)]
     public byte[] ExportClearCode(uint slot) => clear[checked((int)slot)].ToArray();
     public byte[] ExportEnvelope() => envelope.ToArray();
     public byte[] ExportManifest() => manifest.ToArray();

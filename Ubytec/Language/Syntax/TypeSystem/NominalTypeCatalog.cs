@@ -85,6 +85,7 @@ public sealed class NominalTypeCatalog
 
     /// <summary>Bind an already resolved semantic custom type to an independently selected origin.
     /// Parser-local or missing IDs are not repaired by display-name matching.</summary>
+    [CLSCompliant(false)]
     public NominalTypeUse Bind(UType type, NominalTypeIdentity identity, string expectedDigest)
     {
         if (type.Type != PrimitiveType.CustomType || type.ID != identity.DeclarationId)

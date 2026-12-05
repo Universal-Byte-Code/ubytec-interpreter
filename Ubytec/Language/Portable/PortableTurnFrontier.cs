@@ -3,6 +3,7 @@ namespace Ubytec.Language.Portable;
 /// <summary>Pure ordering/validation of a complete batch. No publication authority.</summary>
 public static class PortableTurnFrontier
 {
+    [CLSCompliant(false)]
     public static IReadOnlyList<PortableTurnProposal> Order(IReadOnlyList<PortableTurnKey> frontier,
         IReadOnlyList<PortableTurnProposal> arrivals) => OrderCore(frontier, arrivals, proposal => proposal.Key);
 

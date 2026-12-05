@@ -21,6 +21,7 @@ public static class PortableSourceX64Pipeline
     /// verifier boundary. Tail-call lowering, runtime bindings and native ABI projections run only afterward
     /// and are driven by the verified UBCM representation rather than source or AST identity.
     /// </summary>
+    [CLSCompliant(false)]
     public static PortableSourceX64Result Compile(
         string source,
         string? grammarJson = null,

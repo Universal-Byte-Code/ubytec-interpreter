@@ -24,6 +24,7 @@ internal sealed record ConfidentialEntitySelection(uint Slot, Guid DeclarationId
 
 /// <summary>Non-executable package with separately encrypted directory and code bodies.
 /// Opaque slot positions and encrypted sizes are visible, not private identities.</summary>
+[CLSCompliant(false)]
 public abstract class ConfidentialPartitionSource
 {
     private protected ConfidentialPartitionSource() { }
@@ -35,6 +36,7 @@ public abstract class ConfidentialPartitionSource
     public abstract byte[] ExportDigest();
 }
 
+[CLSCompliant(false)]
 public sealed class ConfidentialPartitionedModule : ConfidentialPartitionSource
 {
     private readonly byte[] sourcePin, manifest, directory;
@@ -212,6 +214,7 @@ public static class ConfidentialEntityPartitioner
     /// <summary>Verify only the selected body against the authenticated directory.
     /// Other bodies remain encrypted and their verifier substitutes are TRAP.
     /// Successful validation does not admit any invocation.</summary>
+    [CLSCompliant(false)]
     public static void ValidateEntity(ConfidentialPartitionSource package, ReadOnlySpan<byte> expectedDigest,
         uint slot, Guid expectedDeclarationId, ExtensionOpcodeLink link,
         ConfidentialEntityOpenPolicy directoryPolicy, ConfidentialEntityOpenPolicy entityPolicy)

@@ -40,6 +40,7 @@ public enum PortableTrapKind
 public sealed record PortableNativeTrap(string Label, PortableTrapKind Kind, int? InputIndex);
 
 /// <summary>Assembly-symbol interval for one verified occurrence; zero-length intervals are permitted.</summary>
+[CLSCompliant(false)]
 public sealed record PortableNativeSite(PortableInstructionOccurrence Occurrence,
     string BeginLabel, string EndLabel, IReadOnlyList<string> Ud2Labels)
 {
@@ -57,6 +58,7 @@ public sealed record PortableNativeScopeMarker(uint FunctionIndex, string Label,
     IReadOnlyList<int> Regions, int? Reenter = null);
 
 /// <summary>Provenance candidate for emitted NASM, not a resolved or authenticated ELF address map.</summary>
+[CLSCompliant(false)]
 public sealed record PortableX64Provenance(PortableX64Compilation Compilation,
     string AssemblyDigest, IReadOnlyList<PortableNativeSite> Sites)
 {
@@ -85,11 +87,13 @@ public static class PortableX64Backend
     }
 
     /// <summary>Compiles a typed portable module to Linux x86-64 NASM.</summary>
+    [CLSCompliant(false)]
     public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false) =>
         CompileCore(module, optimizeTailCalls, null, 0, null, null);
 
     /// <summary>Emit unoptimized NASM with object-local marker symbols for each verified instruction
     /// and each emitted UD2. The returned map must still be resolved and bound to the assembled artifact.</summary>
+    [CLSCompliant(false)]
     public static PortableX64Provenance CompileWithProvenance(ReadOnlySpan<byte> bytes,
         int maxInstructions = 1_000_000, bool traceActivations = false)
     {

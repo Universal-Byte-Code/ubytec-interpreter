@@ -99,6 +99,7 @@ public sealed partial class PortableTemporalCoordinator
         return new(Session, ordinal);
     }
 
+    [CLSCompliant(false)]
     public void GrantShared(PortableRuntimeContextId context, PortableSharedLocationId location, PortableSharedRights rights)
     {
         RequireInitial();
@@ -111,6 +112,7 @@ public sealed partial class PortableTemporalCoordinator
     }
 
     // A directional channel grants its source send and its destination receive, and nothing else.
+    [CLSCompliant(false)]
     public void GrantChannel(PortableRuntimeContextId source, PortableRuntimeContextId destination,
         PortableEventVisibility visibility = PortableEventVisibility.Public) =>
         GrantScalarChannel(source, destination, visibility, null);

@@ -6,6 +6,7 @@ namespace Ubytec.Language.Portable;
 /// <summary>One ordered observation. Order always contains the public
 /// structural projection; Payload is present only when this observer has
 /// authority to read that event. Disclosure never changes event visibility.</summary>
+[CLSCompliant(false)]
 public sealed record PortableEventObservation(PortableOrderedEvent Order, PortablePublishedEvent? Payload);
 
 /// <summary>Trusted-host authority over an immutable committed ledger prefix.
@@ -53,6 +54,7 @@ public sealed class PortableEventObservationAuthority : IDisposable
         finally { CryptographicOperations.ZeroMemory(key); }
     }
 
+    [CLSCompliant(false)]
     public IReadOnlyList<PortableOrderedEvent> PublicTimeline => publicTimeline;
 
     private void RequireActive()
@@ -63,6 +65,7 @@ public sealed class PortableEventObservationAuthority : IDisposable
     /// <summary>Issue a read-only bearer capability for an exact set of
     /// already committed secret event identities in this prefix.
     /// Public payloads are implicitly visible. No future or transitive grant.</summary>
+    [CLSCompliant(false)]
     public PortableEventObservationCapability Issue(IEnumerable<PortableRuntimeEventId> secretEvents)
     {
         ArgumentNullException.ThrowIfNull(secretEvents);
@@ -157,6 +160,7 @@ public sealed class PortableEventObservationCapability
         if (revoked) throw new SecurityException("Event observation capability revoked.");
     }
 
+    [CLSCompliant(false)]
     public PortablePublishedEvent Read(PortableRuntimeEventId id)
     {
         lock (gate)
@@ -166,6 +170,7 @@ public sealed class PortableEventObservationCapability
         }
     }
 
+    [CLSCompliant(false)]
     public IReadOnlyList<PortableEventObservation> ProjectTimeline()
     {
         lock (gate)

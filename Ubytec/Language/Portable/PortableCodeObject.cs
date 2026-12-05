@@ -144,6 +144,7 @@ public static class PortableCodeObject
 
     /// <summary>Link a serialized code object without allowing local package content substitution.
     /// The output remains an unverified layout candidate, not a UBCM image.</summary>
+    [CLSCompliant(false)]
     public static RelocatedCode Link(ReadOnlySpan<byte> bytes,
         ExtensionOpcodeLink sourceLink, ExtensionOpcodeLink targetLink)
     {

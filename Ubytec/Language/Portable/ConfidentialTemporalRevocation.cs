@@ -11,6 +11,7 @@ public enum ConfidentialRevocationKind : byte
 
 /// <summary>Trusted host input scoped to one invocation's logical rounds.
 /// Revocation is monotonic. Round zero is root admission.</summary>
+[CLSCompliant(false)]
 public readonly record struct ConfidentialRevocation(Guid DeclarationId, ulong EffectiveRound,
     ConfidentialRevocationKind Kind);
 

@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 namespace Ubytec.Language.Portable;
 
 /// <summary>Content transport has no medium witness, binder, location or access grant.</summary>
+[CLSCompliant(false)]
 public sealed record PortableAggregateValueMessageEffectData(ulong Source, ulong Destination,
     string Contract, string? ContentDigest);
 

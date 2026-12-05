@@ -222,11 +222,14 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     internal PortableRuntimeIdentity Identity { get; } = new();
     internal PortableEventPublication Publication { get; }
     public Guid Session => Identity.Session;
+    [CLSCompliant(false)]
     public PortableClockDomain ClockDomain { get; }
     [CLSCompliant(false)]
     public ulong Round { get; private set; }
     /// <summary>Trusted-host ledger, including secret payloads.</summary>
+    [CLSCompliant(false)]
     public IReadOnlyList<PortablePublishedEvent> Events => Publication.Events;
+    [CLSCompliant(false)]
     public IReadOnlyList<PortableOrderedEvent> ProjectPublicTimeline() => Publication.ProjectPublicTimeline();
 
     // Trusted experimental configuration only; it never changes the
@@ -246,7 +249,9 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         RequireBoundary();
         return new PortableEventObservationAuthority(Events);
     }
+    [CLSCompliant(false)]
     public IReadOnlyList<PortableClockObservation> Observations => _observations.AsReadOnly();
+    [CLSCompliant(false)]
     public IReadOnlyList<PortableJournalEntry> Journal => _admissions.Committed;
     public int LiveCount => _live.Count;
     public int SuspendedCount => _timers.Count;
@@ -388,6 +393,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         return id;
     }
 
+    [CLSCompliant(false)]
     public PortableRuntimeContextId CreateContext(bool clock = false, bool timer = false)
     {
         RequireBoundary();
@@ -429,6 +435,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     }
 
     /// <summary>Queue an explicit external entry before its boundary. No late insertion or implicit host time.</summary>
+    [CLSCompliant(false)]
     public void QueueAdmission(PortableJournalEntry entry)
     {
         RequireBoundary();
@@ -606,6 +613,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         }
     }
 
+    [CLSCompliant(false)]
     public PortableRoundState RunRound(Func<PortableTurnKey, PortableTurnProposal> prepare, bool parallel = false)
     {
         ArgumentNullException.ThrowIfNull(prepare);
@@ -1280,6 +1288,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     }
 
     /// <summary>Full trusted-host replay snapshot; not a public projection.</summary>
+    [CLSCompliant(false)]
     public PortableTemporalSnapshot Capture()
     {
         using var captureProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Capture);
@@ -1316,6 +1325,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         }
     }
 
+    [CLSCompliant(false)]
     public void VerifyReplayComplete(PortableTemporalSnapshot expected)
     {
         ArgumentNullException.ThrowIfNull(expected);

@@ -20,6 +20,7 @@ public sealed class ConfidentialAuthorityCheckpoint
     private const int Header = 84, EntrySize = 17, MaxEntries = 4096;
     private readonly byte[] artifact, predecessor, canonical;
     private readonly SortedDictionary<Guid, ConfidentialRevocationKind> rules;
+    [CLSCompliant(false)]
     public ulong Revision { get; }
 
     private ConfidentialAuthorityCheckpoint(byte[] artifact, ulong revision, byte[] predecessor,

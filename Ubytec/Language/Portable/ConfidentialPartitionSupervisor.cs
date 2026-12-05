@@ -82,6 +82,7 @@ public sealed class ConfidentialPartitionSupervisor
     /// Repeated overlapping activations share residence; disjoint activations reopen.
     /// A grant for an unreached site is inert and does not require the body key.
     /// Scheduled logical-round revocation is optional; physical memory erasure is not guaranteed.</summary>
+    [CLSCompliant(false)]
     public ConfidentialInvocationResult InvokeLazy(ConfidentialPartitionInvocation capability,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
         int maxStackCells = 4096, int maxDepth = 128,
@@ -93,6 +94,7 @@ public sealed class ConfidentialPartitionSupervisor
     /// <summary>Return an opaque replay receipt to trusted host code only.
     /// The receipt contains admitted authority inputs and a normalized outcome
     /// commitment. It is not a permission to open an entity or execute it.</summary>
+    [CLSCompliant(false)]
     public ConfidentialRecordedInvocation RecordLazy(ConfidentialPartitionInvocation capability,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
         int maxStackCells = 4096, int maxDepth = 128,
@@ -184,6 +186,7 @@ public sealed class ConfidentialPartitionSupervisor
     /// grants. Workers prepare only, while the owner commits in frontier order.
     /// A rejected root rejects the entire multi-root admission. A failed trusted
     /// provider aborts the batch, not a fabricated successful result.</summary>
+    [CLSCompliant(false)]
     public IReadOnlyList<ConfidentialInvocationResult> InvokeBatchLazy(
         IEnumerable<ConfidentialPartitionInvocation> capabilities, bool parallel = true,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
@@ -199,6 +202,7 @@ public sealed class ConfidentialPartitionSupervisor
 
     /// <summary>Record all admitted authority inputs and the complete normalized
     /// coordinator outcome for an ordered batch. No guest-visible transcript.</summary>
+    [CLSCompliant(false)]
     public ConfidentialRecordedBatch RecordBatchLazy(
         IEnumerable<ConfidentialPartitionInvocation> capabilities, bool parallel = true,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,

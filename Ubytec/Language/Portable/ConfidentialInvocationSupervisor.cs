@@ -6,6 +6,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 namespace Ubytec.Language.Portable;
 
 public enum ConfidentialInvocationStatus { Completed, Trapped, Revoked }
+[CLSCompliant(false)]
 public sealed record ConfidentialInvocationResult(ConfidentialInvocationStatus Status, ulong? Value);
 
 /// <summary>Opaque one-shot host capability. Not a guest scalar, transferable wire token,
@@ -70,6 +71,7 @@ public sealed class ConfidentialInvocationSupervisor
     /// <summary>Explicit trusted-host grant. A public signature alone never grants
     /// entry. Only public zero-argument roots are supported by the temporal reference.
     /// Permission to enter a protected root is a separate affirmative decision.</summary>
+    [CLSCompliant(false)]
     public ConfidentialInvocationCapability Issue(uint entrySlot, IEnumerable<ConfidentialCallSite> allowedSites,
         bool allowProtectedEntry = false,
         IEnumerable<ConfidentialProtectedCallGrant>? protectedGrants = null)
@@ -95,6 +97,7 @@ public sealed class ConfidentialInvocationSupervisor
     /// per-run site set is checked before creating the callee activation, not spent
     /// per speculative turn. Loops may revisit a granted site in the same run.
     /// This API intentionally does not promise mid-run revocation.</summary>
+    [CLSCompliant(false)]
     public ConfidentialInvocationResult Invoke(ConfidentialInvocationCapability capability,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
         int maxStackCells = 4096, int maxDepth = 128)

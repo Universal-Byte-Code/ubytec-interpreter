@@ -4,6 +4,7 @@ using Ubytec.Language.Operations;
 namespace Ubytec.Language.Portable;
 
 /// <summary>Complete single-context observation. A fault terminates the supervised process.</summary>
+[CLSCompliant(false)]
 public sealed record PortableNativeTraceResult(IReadOnlyList<PortablePublishedEvent> Events, int? ExitCode);
 
 /// <summary>
@@ -18,6 +19,7 @@ public static class PortableNativeActivationTrace
         internal RuntimeScopeStack ScopeStack { get; } = new();
     }
 
+    [CLSCompliant(false)]
     public static PortableNativeTraceResult Consume(ReadOnlySpan<byte> ubcm, PortableExecutionProfile profile,
         PortableElfProvenance map, ReadOnlySpan<byte> elf, string observations)
     {

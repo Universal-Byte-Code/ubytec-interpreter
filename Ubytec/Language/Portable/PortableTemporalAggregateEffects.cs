@@ -7,6 +7,7 @@ namespace Ubytec.Language.Portable;
 
 /// <summary>One logical leaf effect on an aggregate individual. Leaf is
 /// the contract's canonical cell ordinal, not an address or individual ID.</summary>
+[CLSCompliant(false)]
 public sealed record PortableAggregateEffectData(ulong Location, string Contract, int? Leaf,
     PrimitiveType? Primitive, ulong BeforeVersion, ulong AfterVersion, ulong? Before, ulong? After,
     string? InitialContent = null, string? ContentDigest = null);

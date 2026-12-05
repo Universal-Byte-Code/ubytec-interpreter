@@ -5,6 +5,7 @@ using Ubytec.Language.Syntax.TypeSystem;
 namespace Ubytec.Language.Portable;
 
 /// <summary>Public transport of identity, never of aggregate contents or authority.</summary>
+[CLSCompliant(false)]
 public sealed record PortableAggregateMessageEffectData(ulong Source, ulong Destination,
     Guid SourceBinder, Guid DestinationBinder, string Contract, ulong? Location, int? Leaf = null);
 
