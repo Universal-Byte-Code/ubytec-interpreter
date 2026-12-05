@@ -83,7 +83,7 @@ internal static class PortableTypedTemporal
         bool publicBooleanMemo = true, bool swapLocalScratch = true,
         bool unchangedLocalStack = true, bool localStackSuffix = true,
         bool bindingStackSuffix = true, bool extendedStackSuffix = true, bool localStackRotation = true,
-        bool indexedStackEdits = true, bool publicSmallIntegerMemo = true)
+        bool indexedStackEdits = true, bool publicSmallIntegerMemo = false)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||

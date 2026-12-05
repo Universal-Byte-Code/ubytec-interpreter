@@ -52,6 +52,13 @@ jobs:
           mkdir -p artifacts/profile
           app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" "${{ matrix.workload }}" measure adaptive | tee artifacts/profile/measure.csv
+      - name: Probe experimental inline scalar backing
+        if: matrix.workload == 'stack-shallow'
+        shell: bash
+        run: |
+          set -o pipefail
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          dotnet exec "$app" inline-stack-kernel | tee artifacts/profile/inline-stack.csv
       - name: Matched-runner causal and journal ablation
         shell: bash
         run: |

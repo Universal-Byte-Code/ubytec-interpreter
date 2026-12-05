@@ -6,6 +6,65 @@ namespace Ubytec.Tests;
 public sealed class RuntimeActivationsTests
 {
     [Fact]
+    public void ManagedInlineStackPreservesScalarValuesAndExactNonpublicReferences()
+    {
+        var stack = new ManagedInlineOperandStack();
+        var type = Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64;
+        var publicValue = RuntimeCellOperand.Typed(type, 41);
+        var secret = RuntimeCellOperand.Typed(type, 19, Ubytec.Language.Portable.PortableEventVisibility.Secret);
+        var designation = new EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId,
+            RuntimeCellValue>.Designation(default);
+        stack.Add(designation);
+        stack.Add(secret);
+        stack.Add(publicValue);
+        Assert.Same(designation, stack[0]);
+        Assert.Same(secret, stack[1]);
+        Assert.Equal(publicValue, stack[2]);
+        Assert.NotSame(publicValue, stack[2]);
+        Assert.Throws<InvalidOperationException>(() => stack.ReadScalar(0));
+        Assert.True(RuntimeCellOperand.TryApplyScalar(stack, 0x25, type));
+        Assert.Equal(42L, stack.ReadScalar(2).Bits);
+        stack.CopyCellToTop(2);
+        stack.MoveCellToTop(0);
+        Assert.Same(designation, stack[3]);
+        Assert.Equal(42L, stack.ReadScalar(2).Bits);
+        Assert.Same(secret, stack[0]);
+        var clone = new ManagedInlineOperandStack();
+        clone.CopyFrom(stack);
+        stack.Clear();
+        Assert.Equal(4, clone.Count);
+        Assert.Same(designation, clone[3]);
+        Assert.Same(secret, clone[0]);
+        Assert.Equal(42L, clone.ReadScalar(2).Bits);
+        var snapshot = clone.Snapshot();
+        clone.RemoveAt(0);
+        Assert.Same(secret, snapshot[0]);
+        clone.Replace(snapshot);
+        Assert.Equal(snapshot, clone.Snapshot());
+        clone.CopyFrom(clone);
+        Assert.Equal(4, clone.Count);
+    }
+
+    [Fact]
+    public void ManagedInlineStackScalarTrapsAndSecretLabelsMatchOrdinaryBacking()
+    {
+        var type = Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64;
+        var secret = RuntimeCellOperand.Typed(type, 42, Ubytec.Language.Portable.PortableEventVisibility.Secret);
+        var zero = RuntimeCellOperand.Typed(type, 0);
+        var baseline = new List<EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, RuntimeCellValue>>
+            { secret, zero };
+        var stack = new ManagedInlineOperandStack();
+        stack.Replace(baseline);
+        Assert.False(RuntimeCellOperand.TryApplyScalar(baseline, 0x23, type));
+        Assert.False(RuntimeCellOperand.TryApplyScalar(stack, 0x23, type));
+        Assert.Equal(baseline, stack.Snapshot());
+        Assert.True(RuntimeCellOperand.TryApplyScalar(baseline, 0x20, type));
+        Assert.True(RuntimeCellOperand.TryApplyScalar(stack, 0x20, type));
+        Assert.Equal(baseline, stack.Snapshot());
+        Assert.Equal(Ubytec.Language.Portable.PortableEventVisibility.Secret, stack.ReadScalar(0).Visibility);
+    }
+
+    [Fact]
     public void CanonicalFunctionPlanSharesLexicalOwnershipAndInstructionSites()
     {
         var lexical = new RuntimeLexicalPlan([[-1], [-1, 1], [-1, 1], [-1]],

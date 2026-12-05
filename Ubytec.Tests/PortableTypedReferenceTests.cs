@@ -634,7 +634,7 @@ public sealed class PortableTypedReferenceTests
             causalMode: PortableLiveCausalMode.Verify, publicSmallIntegerMemo: false);
         using var expected = baseline.Snapshot;
         var optimized = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
-            causalMode: PortableLiveCausalMode.Verify);
+            causalMode: PortableLiveCausalMode.Verify, publicSmallIntegerMemo: true);
         using var actual = optimized.Snapshot;
         Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
         Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));

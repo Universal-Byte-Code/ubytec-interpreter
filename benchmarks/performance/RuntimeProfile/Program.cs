@@ -6,7 +6,13 @@ using Ubytec.Language.Portable;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 using Op = Ubytec.Language.Portable.PortableTypedOperation;
 using Outcome = Ubytec.Language.Operations.RuntimeExecutionSession.Outcome<Ubytec.Language.Portable.PortableTypedTemporalResult>;
+using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
+if (args.Length == 1 && args[0] == "inline-stack-kernel")
+{
+    RunInlineStackKernel();
+    return;
+}
 if (args.Length == 2 && args[0] == "allocations")
 {
     ReportAllocations(args[1]);
@@ -38,7 +44,7 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-extended-stack-suffix", "paired_extended_suffix");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-rotation", "paired_rotation");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-indexed-stack-edits", "paired_indexed_edits");
-        RunPairedFastCommit(workload, expected, expectedContexts, "no-public-small-integer-memo", "paired_small_integer_memo");
+        RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_small_integer_memo", "public-small-integer-memo");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-suffix", "paired_all_suffix");
         return;
     }
@@ -61,7 +67,7 @@ if (args[1] == "ablation")
     if (workload is "scalar" or "two-parallel" or "two-serial")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-binding-stack-suffix", "paired_binding_suffix");
     if (workload is "scalar" or "two-parallel" or "two-serial")
-        RunPairedFastCommit(workload, expected, expectedContexts, "no-public-small-integer-memo", "paired_small_integer_memo");
+        RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_small_integer_memo", "public-small-integer-memo");
     return;
 }
 Func<Outcome> execute = Workload(workload, new ProfileOptions(mode));
@@ -162,7 +168,7 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         extendedStackSuffix: options.Name != "no-extended-stack-suffix",
         localStackRotation: options.Name != "no-local-stack-rotation",
         indexedStackEdits: options.Name != "no-indexed-stack-edits",
-        publicSmallIntegerMemo: options.Name != "no-public-small-integer-memo");
+        publicSmallIntegerMemo: options.Name == "public-small-integer-memo");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {
@@ -349,7 +355,7 @@ static void RunAblation(string workload, long? expected, int contexts)
 {
     string[] names = ["adaptive", "disabled", "sparse", "no-feedback", "no-shapes",
         "no-frontier", "fixed-parallel", "no-joint", "no-period-hints",
-        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "stable-round-dispatch", "no-public-boolean-memo", "no-local-scratch-swap", "no-unchanged-local-stack", "no-local-stack-suffix", "no-binding-stack-suffix", "no-extended-stack-suffix", "no-local-stack-rotation", "no-indexed-stack-edits", "no-public-small-integer-memo"];
+        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "stable-round-dispatch", "no-public-boolean-memo", "no-local-scratch-swap", "no-unchanged-local-stack", "no-local-stack-suffix", "no-binding-stack-suffix", "no-extended-stack-suffix", "no-local-stack-rotation", "no-indexed-stack-edits", "public-small-integer-memo"];
     var variants = names.Select(name => Workload(workload, new ProfileOptions(name))).ToArray();
     int events;
     // Replay equivalence is checked outside the timed interval. All
@@ -464,6 +470,69 @@ static void RunPairedFastCommit(string workload, long? expected, int contexts,
     double median = Median(timeRatios);
     Console.WriteLine(FormattableString.Invariant(
         $"{metric}_summary,{workload},{pairs},{sessions},{events},{median:F6},{(median - 1) * 100:F3},{timeRatios.Count(r => r < 1)},{Median(byteDeltas):F6}"));
+}
+
+// Isolate the representation from admission, journal and scheduler costs.
+// This is a kernel probe, not an end-to-end runtime speedup.
+static void RunInlineStackKernel()
+{
+    const int iterations = 100_000, pairs = 12;
+    const int operations = iterations * 2;
+    foreach (int depth in new[] { 8, 128 })
+    {
+        var type = PrimitiveType.UInt64;
+        var input = Enumerable.Range(1, depth)
+            .Select(i => RuntimeCellOperand.Typed(type, (ulong)i)).ToArray();
+        IList<Operand> Create(bool inline)
+        {
+            if (!inline) return new List<Operand>(input);
+            var stack = new ManagedInlineOperandStack(depth);
+            stack.Replace(input);
+            return stack;
+        }
+
+        (double Ns, long Bytes) Measure(bool inline)
+        {
+            var stack = Create(inline);
+            long allocated = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            for (int i = 0; i < iterations; ++i)
+            {
+                if (!RuntimeCellOperand.TryApplyScalar(stack, 0x25, type) ||
+                    !RuntimeCellOperand.TryApplyScalar(stack, 0x26, type))
+                    throw new InvalidDataException("Unexpected kernel trap.");
+            }
+            double ns = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+            long bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
+            if (stack.Count != depth || !stack.SequenceEqual(input))
+                throw new InvalidDataException("Inline stack kernel value mismatch.");
+            return (ns, bytes);
+        }
+
+        var ratios = new double[pairs];
+        var bytesDelta = new double[pairs];
+        Console.WriteLine("inline_stack_pair,depth,pair,operations,baseline_ns,inline_ns,baseline_bytes,inline_bytes,ratio");
+        for (int pair = -2; pair < pairs; ++pair)
+        {
+            (double Ns, long Bytes) a, b;
+            if ((pair & 1) == 0) { a = Measure(false); b = Measure(true); }
+            else { b = Measure(true); a = Measure(false); }
+            if (pair < 0) continue;
+            ratios[pair] = b.Ns / a.Ns;
+            bytesDelta[pair] = (double)(b.Bytes - a.Bytes) / operations;
+            Console.WriteLine(FormattableString.Invariant(
+                $"inline_stack_pair,{depth},{pair},{operations},{a.Ns:F0},{b.Ns:F0},{a.Bytes},{b.Bytes},{ratios[pair]:F6}"));
+        }
+        static double Median(double[] values)
+        {
+            var sorted = values.Order().ToArray();
+            return (sorted[5] + sorted[6]) / 2;
+        }
+        Console.WriteLine("inline_stack_summary,depth,pairs,operations,median_ratio,median_delta_pct,candidate_wins,median_bytes_delta_per_operation");
+        double median = Median(ratios);
+        Console.WriteLine(FormattableString.Invariant(
+            $"inline_stack_summary,{depth},{pairs},{operations},{median:F6},{(median - 1) * 100:F3},{ratios.Count(r => r < 1)},{Median(bytesDelta):F6}"));
+    }
 }
 
 static void ReportAllocations(string path)
