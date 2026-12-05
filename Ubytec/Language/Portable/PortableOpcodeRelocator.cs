@@ -21,14 +21,17 @@ public sealed record EffectiveRelocatableInstruction(OpcodeId Effective,
     ImmutableArray<byte> Operands, bool Absolute = false) : RelocatableInstruction;
 
 /// <summary>Offsets refer to the input structured layout and the new layout, not verified occurrences.</summary>
+[CLSCompliant(false)]
 public readonly record struct RelocatedInstructionSite(uint FunctionIndex, uint Ordinal,
     uint PreviousOffset, uint PreviousLength, uint Offset, uint Length);
 
 /// <summary>Contiguous function range in the newly assembled code section.</summary>
+[CLSCompliant(false)]
 public readonly record struct RelocatedFunctionRange(uint FunctionIndex, uint PreviousCodeOffset,
     uint PreviousCodeLength, uint CodeOffset, uint CodeLength);
 
 /// <summary>Unverified code layout and mapping for rebuilding dependent metadata.</summary>
+[CLSCompliant(false)]
 public sealed record RelocatedCode(ImmutableArray<byte> Code,
     ImmutableArray<RelocatedFunctionRange> Functions, ImmutableArray<RelocatedInstructionSite> Sites)
 {
@@ -43,6 +46,7 @@ public sealed record RelocatedCode(ImmutableArray<byte> Code,
 
 /// <summary>Reassemble structured code with resolved recursive opcode prefixes.
 /// No byte-pattern scanning, guest execution or operand semantics validation.</summary>
+[CLSCompliant(false)]
 public static class PortableOpcodeRelocator
 {
     /// <summary>Rebuild function ranges and instruction offsets. If effective references occur,

@@ -17,6 +17,7 @@ namespace Ubytec.Language.Portable;
 /// Architecture-neutral indexed executable profile for Portable Module Format v0.
 /// Symbolic function, frame and module-boundary references are lowered to fixed-width table indices.
 /// </summary>
+[CLSCompliant(false)]
 public static class IndexedExecutableFormat
 {
     /// <summary>Sentinel used only by table fields whose specification permits an absent index.</summary>

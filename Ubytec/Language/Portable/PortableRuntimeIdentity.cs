@@ -3,26 +3,34 @@ using System.Security.Cryptography;
 namespace Ubytec.Language.Portable;
 
 /// <summary>Identity of one loaded executable, not a capability to use it.</summary>
+[CLSCompliant(false)]
 public readonly record struct PortableLoadedInstanceId(Guid Session, ulong Ordinal);
 /// <summary>Identity of one runtime execution context.</summary>
+[CLSCompliant(false)]
 public readonly record struct PortableRuntimeContextId(Guid Session, ulong Ordinal);
 /// <summary>Identity of one invocation, including recursive invocations.</summary>
+[CLSCompliant(false)]
 public readonly record struct PortableActivationId(PortableRuntimeContextId Context, ulong Ordinal);
 /// <summary>Identity of an owned binding in one invocation; not an address or access capability.</summary>
+[CLSCompliant(false)]
 public readonly record struct PortableBindingInstanceId(PortableActivationId Activation, uint BindingIndex);
 /// <summary>Dynamic lexical scope identity, distinct from its source region.</summary>
+[CLSCompliant(false)]
 public readonly record struct PortableScopeInstanceId(PortableActivationId Activation, ulong Ordinal);
 /// <summary>Identity of a binding in a dynamic lexical scope; not an address or access grant.</summary>
 /// <param name="Scope">Owning dynamic scope instance.</param>
 /// <param name="BindingIndex">Binding ordinal in the admitted function.</param>
+[CLSCompliant(false)]
 public readonly record struct PortableScopedBindingInstanceId(PortableScopeInstanceId Scope, uint BindingIndex)
 {
     /// <summary>Invocation owning this dynamic scope.</summary>
     public PortableActivationId Activation => Scope.Activation;
 }
 /// <summary>Context-local event identity; replay may compare ordinals without the session GUID.</summary>
+[CLSCompliant(false)]
 public readonly record struct PortableRuntimeEventId(PortableRuntimeContextId Context, ulong Sequence);
 /// <summary>Association between a dynamic event, activation, loaded instance and verified instruction.</summary>
+[CLSCompliant(false)]
 public readonly record struct PortableRuntimeEvent(
     PortableRuntimeEventId Id, PortableActivationId Activation,
     PortableLoadedInstanceId Instance, PortableInstructionOccurrence Occurrence);
@@ -40,6 +48,7 @@ public enum PortableLifecycleKind
 }
 
 /// <summary>Diagnostic observation of a committed lexical lifetime transition.</summary>
+[CLSCompliant(false)]
 public readonly record struct PortableObservedScopeEvent(PortableRuntimeEventId Id,
     PortableScopeInstanceId Scope, PortableLoadedInstanceId Instance, int Region, bool Enter)
 {
@@ -52,6 +61,7 @@ public readonly record struct PortableObservedScopeEvent(PortableRuntimeEventId 
 /// <param name="Instance">Loaded executable instance.</param>
 /// <param name="FunctionIndex">Function ordinal in the admitted executable.</param>
 /// <param name="Kind">Observed lifecycle transition.</param>
+[CLSCompliant(false)]
 public readonly record struct PortableLifecycleEvent(PortableRuntimeEventId Id, PortableActivationId Activation,
     PortableLoadedInstanceId Instance, uint FunctionIndex, PortableLifecycleKind Kind);
 
@@ -70,6 +80,7 @@ public enum PortableFaultCategory
 
 /// <summary>Observed fault, with optional static attribution. Signal is a host observation,
 /// not a portable trap reason; an exact UD2 address alone does not prove the signal cause.</summary>
+[CLSCompliant(false)]
 public readonly record struct PortableRuntimeFault(
     PortableRuntimeEventId Id, PortableActivationId Activation, PortableLoadedInstanceId Instance,
     string ArtifactDigest, ulong? ImageOffset, int Signal, PortableElfAttribution? Attribution,
@@ -92,6 +103,7 @@ public readonly record struct PortableRuntimeFault(
 /// execution authority is provided. Reload, recursion and restart never reuse an identity
 /// within the same session. A fresh coordinator creates a fresh session.
 /// </summary>
+[CLSCompliant(false)]
 public sealed class PortableRuntimeIdentity
 {
     /// <summary>Fresh runtime namespace; intentionally not part of deterministic replay-local order.</summary>

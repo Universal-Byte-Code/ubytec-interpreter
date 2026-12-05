@@ -4,6 +4,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 namespace Ubytec.Language.Portable;
 
 /// <summary>Exact ordered scalar signature, with no callable value or runtime address.</summary>
+[CLSCompliant(false)]
 public sealed class PortableCallableSignature
 {
     public uint ReturnTypeIndex { get; }
@@ -21,6 +22,7 @@ public sealed class PortableCallableSignature
 }
 
 /// <summary>Immutable declaration of banks; does not contain initialized capabilities.</summary>
+[CLSCompliant(false)]
 public sealed class PortableCallableTable
 {
     public const int MaxSlotsPerFunction = 4096;

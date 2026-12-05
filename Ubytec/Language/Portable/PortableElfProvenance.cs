@@ -5,6 +5,7 @@ using System.Text;
 namespace Ubytec.Language.Portable;
 
 /// <summary>Resolved half-open interval in a linked ELF image. Addresses are relative to ImageBase.</summary>
+[CLSCompliant(false)]
 public sealed record PortableElfSite(PortableInstructionOccurrence Occurrence,
     ulong Start, ulong End, IReadOnlyList<ulong> Ud2Offsets)
 {
@@ -13,12 +14,15 @@ public sealed record PortableElfSite(PortableInstructionOccurrence Occurrence,
 }
 
 /// <summary>Resolved INT3 lifecycle marker, outside ordinary instruction provenance.</summary>
+[CLSCompliant(false)]
 public readonly record struct PortableElfActivationMarker(uint FunctionIndex, bool Enter, ulong Offset);
 
+[CLSCompliant(false)]
 public sealed record PortableElfScopeMarker(uint FunctionIndex, ulong Offset,
     IReadOnlyList<int> Regions, int? Reenter);
 
 /// <summary>A resolved site is evidence of provenance, not proof of translation correctness or authority.</summary>
+[CLSCompliant(false)]
 public readonly record struct PortableElfAttribution(PortableInstructionOccurrence Occurrence, bool ExactUd2,
     PortableTrapKind TrapKind = PortableTrapKind.Unknown, int? InputIndex = null);
 
@@ -26,6 +30,7 @@ public readonly record struct PortableElfAttribution(PortableInstructionOccurren
 /// Linux ELF64 little-endian x86-64 provenance for a trusted, single-module linked image.
 /// The linker must preserve the local marker symbols. No ELF rewriting or runtime process inspection.
 /// </summary>
+[CLSCompliant(false)]
 public sealed class PortableElfProvenance
 {
     private readonly record struct Segment(ulong Address, ulong FileOffset, ulong FileSize, ulong MemorySize, bool Executable);

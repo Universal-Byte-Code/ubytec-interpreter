@@ -4,6 +4,7 @@ using System.Buffers.Binary;
 namespace Ubytec.Language.Portable;
 
 /// <summary>Explicitly declared execution restrictions, not authority grants.</summary>
+[CLSCompliant(false)]
 public enum PortableExecutionProfile : uint
 {
     /// <summary>Unrestricted cell execution profile with respect to the contextual restrictions.</summary>
@@ -15,6 +16,7 @@ public enum PortableExecutionProfile : uint
 }
 
 /// <summary>Canonical lexical declaration topology; independent of source/AST and native labels.</summary>
+[CLSCompliant(false)]
 public sealed class PortableContextTable
 {
     /// <summary>Sentinel for declarations without a lexical parent.</summary>

@@ -11,16 +11,20 @@ public enum PortableEventVisibility { Public, Secret }
 
 /// <summary>Resident-local identity in the event's session and context.
 /// Digest identifies the admitted artifact, not the dynamic instance.</summary>
+[CLSCompliant(false)]
 public sealed record PortableTypedActivationSite(ulong InstanceOrdinal, ulong ActivationOrdinal,
     uint FunctionIndex, string ArtifactDigest);
 /// <summary>Instruction ordinal in the original local function, not a byte offset.
 /// Opcode is the canonical recursive ISA encoding in hexadecimal.</summary>
+[CLSCompliant(false)]
 public sealed record PortableTypedInstructionSite(PortableTypedActivationSite Activation,
     int InstructionOrdinal, string Opcode);
+[CLSCompliant(false)]
 public sealed record PortableTypedEventData(PortableTypedActivationSite Activation,
     PortableTypedInstructionSite? Instruction = null, PortableTypedActivationSite? Callee = null);
 
 /// <summary>Coordinator-owned effect; unlike an instruction event, it need not have an activation.</summary>
+[CLSCompliant(false)]
 public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableTemporalEffectKind Kind,
     ulong Round, ulong Value, IReadOnlyList<PortableRuntimeEventId> Dependencies, ulong Auxiliary = 0,
     PortableSharedEffectData? Shared = null, PortableMessageEffectData? Message = null,
@@ -110,11 +114,13 @@ public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableT
     }
 }
 
+[CLSCompliant(false)]
 public sealed record PortableScalarEventData(ulong Round, PortableScalarBoundaryKind Kind,
     ulong Fuel, PortableInstructionOccurrence? Occurrence, ulong? Result,
     uint? TargetFunction = null, string? FaultReason = null);
 
 /// <summary>One committed runtime event. Sequence is the coordinator order, not host arrival time.</summary>
+[CLSCompliant(false)]
 public sealed record PortablePublishedEvent(
     ulong CommitSequence, ulong LogicalTime, PortableRuntimeEventId Id,
     PortableLifecycleEvent? Lifecycle, PortableRuntimeEvent? Instruction, PortableRuntimeFault? Fault,
@@ -245,6 +251,7 @@ public sealed record PortablePublishedEvent(
 
 /// <summary>Public structural view, not authority to retrieve a secret event.
 /// Counts, identities, logical time and causal topology are intentionally visible.</summary>
+[CLSCompliant(false)]
 public sealed record PortableOrderedEvent(ulong CommitSequence, ulong LogicalTime, PortableRuntimeEventId Id,
     PortableEventVisibility Visibility, IReadOnlyList<PortableRuntimeEventId> Dependencies,
     PortablePublishedEvent? PublicEvent);
@@ -801,6 +808,7 @@ internal readonly struct PortableAdmittedOrder
 /// already be admitted. Recurring contexts are allowed with distinct occurrences.
 /// Its commit rank is not a universal temporal order or a topology declaration.
 /// </summary>
+[CLSCompliant(false)]
 public sealed class PortableEventPublication(Guid session, int maxEvents = 100_000,
     PortableEventDomain domain = PortableEventDomain.Diagnostic) : IDisposable
 {

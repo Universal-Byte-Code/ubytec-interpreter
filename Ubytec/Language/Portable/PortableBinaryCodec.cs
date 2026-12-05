@@ -10,6 +10,7 @@ namespace Ubytec.Language.Portable;
 /// Fully decoded Portable Module Format image. Container-only sections are retained verbatim while
 /// the indexed executable profile, when present, is represented as typed binary data.
 /// </summary>
+[CLSCompliant(false)]
 public sealed record PortableBinaryModule(
     ushort MajorVersion,
     ushort MinorVersion,
@@ -17,6 +18,7 @@ public sealed record PortableBinaryModule(
     PortableExecutableModule? Executable);
 
 /// <summary>Typed architecture-neutral indexed executable module.</summary>
+[CLSCompliant(false)]
 public sealed record PortableExecutableModule(
     IReadOnlyList<string> Strings,
     IReadOnlyList<PortableExecutableType> Types,
@@ -32,6 +34,7 @@ public sealed record PortableExecutableModule(
 }
 
 /// <summary>One indexed type-table entry.</summary>
+[CLSCompliant(false)]
 public sealed record PortableExecutableType(
     PrimitiveType Primitive,
     TypeModifiers Modifiers,
@@ -39,6 +42,7 @@ public sealed record PortableExecutableType(
     uint? NameStringIndex);
 
 /// <summary>One indexed function and its decoded instruction stream.</summary>
+[CLSCompliant(false)]
 public sealed record PortableExecutableFunction(
     uint ReturnTypeIndex,
     IReadOnlyList<uint> ArgumentTypeIndices,
@@ -46,6 +50,7 @@ public sealed record PortableExecutableFunction(
     IReadOnlyList<PortableInstruction> Instructions);
 
 /// <summary>One portable import authority slot.</summary>
+[CLSCompliant(false)]
 public sealed record PortableExecutableImport(
     uint ModuleStringIndex,
     uint SymbolStringIndex,
@@ -53,6 +58,7 @@ public sealed record PortableExecutableImport(
     IReadOnlyList<PortableBoundaryDescriptor> Arguments);
 
 /// <summary>One portable export entry.</summary>
+[CLSCompliant(false)]
 public sealed record PortableExecutableExport(
     uint SymbolStringIndex,
     uint FunctionIndex,
@@ -60,6 +66,7 @@ public sealed record PortableExecutableExport(
     IReadOnlyList<PortableBoundaryDescriptor> Arguments);
 
 /// <summary>One portable module-boundary parameter descriptor.</summary>
+[CLSCompliant(false)]
 public sealed record PortableBoundaryDescriptor(
     PortablePassingMode PassingMode,
     uint TypeIndex);
@@ -86,9 +93,11 @@ public abstract record PortableInstruction(byte OpCode);
 public sealed record PortableOperandFreeInstruction(byte Value) : PortableInstruction(Value);
 
 /// <summary>RETURN, optionally carrying an explicit TypeIndex.</summary>
+[CLSCompliant(false)]
 public sealed record PortableReturnInstruction(uint? TypeIndex) : PortableInstruction(RETURN.OP);
 
 /// <summary>Portable local initialization.</summary>
+[CLSCompliant(false)]
 public sealed record PortableVariableInstruction(uint BindingIndex, ulong InitialCell) : PortableInstruction(0x10);
 
 /// <summary>PUSH with its canonical one-to-eight-byte immediate.</summary>
@@ -98,10 +107,12 @@ public sealed record PortablePushInstruction(byte[] Immediate) : PortableInstruc
 public sealed record PortableStackIndexInstruction(byte StackOpCode, byte Index) : PortableInstruction(StackOpCode);
 
 /// <summary>Direct local or imported call.</summary>
+[CLSCompliant(false)]
 public sealed record PortableCallInstruction(PortableCallTargetKind TargetKind, uint TargetIndex)
     : PortableInstruction(FunctionOperations.CALL.OP);
 
 /// <summary>Local function-address materialization.</summary>
+[CLSCompliant(false)]
 public sealed record PortableFunctionAddressInstruction(uint FunctionIndex)
     : PortableInstruction(FunctionOperations.FNADDR.OP);
 
@@ -110,16 +121,20 @@ public sealed record PortableCallIndirectInstruction(byte ArgumentCount, Primiti
     : PortableInstruction(FunctionOperations.CALLI.OP);
 
 /// <summary>Depth-one group 0x13 callable operations; never scalar addresses.</summary>
+[CLSCompliant(false)]
 public sealed record PortableCallableInstruction(byte Operation, uint Slot, uint? Second = null)
     : PortableInstruction(0xFF);
 
 /// <summary>Depth-one extended stack instruction with a little-endian UInt16 operand.</summary>
+[CLSCompliant(false)]
 public sealed record PortableExtendedStackInstruction(byte Operation, ushort Index) : PortableInstruction(0xFF);
 
 /// <summary>Lexical BLOCK, optionally declaring a void or one-cell result.</summary>
+[CLSCompliant(false)]
 public sealed record PortableBlockInstruction(uint? ResultTypeIndex) : PortableInstruction(BLOCK.OP);
 
 /// <summary>Explicit scalar input/result contract, eligible for structured BREAK.</summary>
+[CLSCompliant(false)]
 public sealed record PortableContractBlockInstruction(
     IReadOnlyList<uint> InputTypeIndices, uint ResultTypeIndex, bool Checked)
     : PortableInstruction(BLOCK.OP)
@@ -128,13 +143,16 @@ public sealed record PortableContractBlockInstruction(
 }
 
 /// <summary>BREAK/CONTINUE with an ordinal among eligible enclosing control scopes.</summary>
+[CLSCompliant(false)]
 public sealed record PortableControlTransferInstruction(byte Operation, uint TargetOrdinal)
     : PortableInstruction(Operation);
 
 /// <summary>Exact 64-bit case literal for structured BRANCH.</summary>
+[CLSCompliant(false)]
 public sealed record PortableBranchInstruction(ulong CaseCell) : PortableInstruction(BRANCH.OP);
 
 /// <summary>LOAD/STORE portable addressing operands.</summary>
+[CLSCompliant(false)]
 public sealed record PortableMemoryInstruction(
     byte MemoryOpCode,
     PortableMemoryAccessMode Mode,
@@ -146,6 +164,7 @@ public sealed record PortableMemoryInstruction(
 /// reconstructing source AST objects; Encode derives table framing and code offsets from that model.
 /// For canonical input, Encode(Decode(bytes)) is byte-for-byte identical.
 /// </summary>
+[CLSCompliant(false)]
 public static class PortableBinaryCodec
 {
     private static readonly byte[] Magic = "UBCM"u8.ToArray();

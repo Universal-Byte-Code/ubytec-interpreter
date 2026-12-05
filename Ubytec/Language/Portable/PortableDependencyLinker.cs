@@ -7,22 +7,27 @@ public enum PortableImportResolutionKind
 }
 
 /// <summary>Identity of an import slot before and after linking.</summary>
+[CLSCompliant(false)]
 public sealed record PortableImportSite(string Module, string SourceDigest,
     uint OriginalImportIndex, uint LinkedImportIndex);
 
 /// <summary>Exact provider identity selected from the linked library set.</summary>
+[CLSCompliant(false)]
 public sealed record PortableProviderSite(string Module, string SourceDigest,
     string Symbol, uint LinkedExportIndex, uint LinkedFunctionIndex);
 
 /// <summary>A resolved dependency; a matching export never implies permission to call.</summary>
+[CLSCompliant(false)]
 public sealed record PortableImportResolution(PortableImportSite Import, string RequestedModule,
     string RequestedSymbol, PortableImportResolutionKind Kind, PortableProviderSite? Provider);
 
 /// <summary>Combined projection and dependency plan. Neither is executable admission.</summary>
+[CLSCompliant(false)]
 public sealed record PortableDependencyLinkResult(PortableModuleLinkResult Link,
     IReadOnlyList<PortableImportResolution> Imports);
 
 /// <summary>Resolve mediated dependencies without rewriting CALL instructions or granting authority.</summary>
+[CLSCompliant(false)]
 public static class PortableDependencyLinker
 {
     public const string SupervisorModule = "ubytec.runtime";

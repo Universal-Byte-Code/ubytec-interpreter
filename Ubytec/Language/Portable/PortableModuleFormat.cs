@@ -9,6 +9,7 @@ using Ubytec.Language.HighLevel;
 namespace Ubytec.Language.Portable;
 
 /// <summary>Standard section identifiers in Portable Module Format v0.</summary>
+[CLSCompliant(false)]
 public enum PortableModuleSectionKind : ushort
 {
     /// <summary>Canonical normalized semantic AST.</summary>
@@ -59,6 +60,7 @@ public enum PortableModuleSectionKind : ushort
 
 /// <summary>Section behavior flags in Portable Module Format v0.</summary>
 [Flags]
+[CLSCompliant(false)]
 public enum PortableModuleSectionFlags : ushort
 {
     /// <summary>No special handling is required.</summary>
@@ -72,6 +74,7 @@ public enum PortableModuleSectionFlags : ushort
 /// <param name="Kind">Numeric section kind.</param>
 /// <param name="Flags">Validated section flags.</param>
 /// <param name="Payload">Exact canonical payload bytes.</param>
+[CLSCompliant(false)]
 public sealed record PortableModuleSection(
     ushort Kind,
     PortableModuleSectionFlags Flags,
@@ -81,6 +84,7 @@ public sealed record PortableModuleSection(
 /// <param name="MajorVersion">Container major version.</param>
 /// <param name="MinorVersion">Container minor version.</param>
 /// <param name="Sections">Verified sections in canonical order.</param>
+[CLSCompliant(false)]
 public sealed record PortableModuleImage(
     ushort MajorVersion,
     ushort MinorVersion,
@@ -97,6 +101,7 @@ public sealed record PortableModuleImage(
 }
 
 /// <summary>Encoder and bounded structural verifier for Portable Module Format v0.</summary>
+[CLSCompliant(false)]
 public static class PortableModuleFormat
 {
     private static ReadOnlySpan<byte> Magic => "UBCM"u8;

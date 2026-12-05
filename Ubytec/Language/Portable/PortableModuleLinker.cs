@@ -9,15 +9,18 @@ namespace Ubytec.Language.Portable;
 public sealed record PortableLinkInput(string Module, byte[] Image);
 
 /// <summary>Old index to new index mappings; each import remains an independent authority slot.</summary>
+[CLSCompliant(false)]
 public sealed record PortableModuleIndexMap(string Module, string SourceDigest,
     IReadOnlyList<uint> Strings, IReadOnlyList<uint> Types, IReadOnlyList<uint> Functions,
     IReadOnlyList<uint> Imports, IReadOnlyList<uint> Constants);
 
 /// <summary>Candidate indexed projection only; not a verified merged semantic AST or admitted executable.</summary>
+[CLSCompliant(false)]
 public sealed record PortableModuleLinkResult(PortableExecutableModule Executable,
     IReadOnlyList<PortableModuleIndexMap> Maps);
 
 /// <summary>Deterministic fixed-ISA table linker. No authority resolution or execution admission.</summary>
+[CLSCompliant(false)]
 public static class PortableModuleLinker
 {
     private sealed record Input(string Name, string Digest, PortableExecutableModule Code);

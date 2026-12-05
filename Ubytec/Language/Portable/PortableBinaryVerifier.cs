@@ -14,6 +14,7 @@ namespace Ubytec.Language.Portable;
 /// This verifier deliberately does not call PortableModuleFormat.Decode,
 /// IndexedExecutableFormat.Verify, or PortableBinaryCodec.Decode.
 /// </summary>
+[CLSCompliant(false)]
 public static class PortableBinaryVerifier
 {
     /// <summary>Derives a static occurrence only after the complete raw executable has verified.
@@ -1711,4 +1712,5 @@ public static class PortableBinaryVerifier
 }
 
 /// <summary>Static executable identity, scoped to a versioned SHA-256 projection and verified wire boundary.</summary>
+[CLSCompliant(false)]
 public readonly record struct PortableInstructionOccurrence(string ExecutableDigest, uint FunctionIndex, uint InstructionOffset);
