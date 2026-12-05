@@ -96,6 +96,21 @@ internal abstract record EntityType
 
     internal static Ordinary Of(PrimitiveType type) => new(new UType(type));
 
+    // Only the finite built-in scalar descriptors. No custom types,
+    // modifiers, domain binders or dynamic identities are interned here.
+    private static class ScalarDescriptors
+    {
+        internal static readonly Ordinary[] Values = Enumerable.Range(1, (int)PrimitiveType.Float128)
+            .Select(i => Of((PrimitiveType)i)).ToArray();
+    }
+
+    internal static Ordinary OfCached(PrimitiveType type)
+    {
+        int index = (int)type - 1;
+        return (uint)index < (uint)ScalarDescriptors.Values.Length
+            ? ScalarDescriptors.Values[index] : Of(type);
+    }
+
     internal static EntityType FromDeclared(UType type)
     {
         EntityType result = new Ordinary(new UType(type.Type, type.Modifiers, type.ID,

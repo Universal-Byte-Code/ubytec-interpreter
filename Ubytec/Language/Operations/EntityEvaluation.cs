@@ -47,6 +47,38 @@ internal abstract record EntityOperand<TIdentity, TValue>
         ? EntityOperandKind.Designation : EntityOperandKind.Value;
 }
 
+// Bounded activation-local cache of immutable operands. A static binding
+// ordinal is only a slot hint; identity equality is mandatory. Retirement
+// erases the exact cached identity, never an unrelated colliding binding.
+internal sealed class RuntimeDesignationMemo<TIdentity, TValue> where TIdentity : notnull
+{
+    internal const int Capacity = 16;
+    private readonly EntityOperand<TIdentity, TValue>.Designation?[] slots =
+        new EntityOperand<TIdentity, TValue>.Designation?[Capacity];
+    internal long Hits { get; private set; }
+
+    internal EntityOperand<TIdentity, TValue>.Designation Get(int ordinal, TIdentity identity)
+    {
+        int slot = ordinal & (Capacity - 1);
+        var prior = slots[slot];
+        if (prior is not null && EqualityComparer<TIdentity>.Default.Equals(prior.Identity, identity))
+        {
+            Hits++;
+            return prior;
+        }
+        var designation = new EntityOperand<TIdentity, TValue>.Designation(identity);
+        slots[slot] = designation;
+        return designation;
+    }
+
+    internal void Retire(int ordinal, TIdentity identity)
+    {
+        int slot = ordinal & (Capacity - 1);
+        if (slots[slot] is { } prior && EqualityComparer<TIdentity>.Default.Equals(prior.Identity, identity))
+            slots[slot] = null;
+    }
+}
+
 /// <summary>
 /// Reference semantics for designation-valued expressions. The environment must
 /// validate lifetime, permissions and type compatibility on resolve/read/write/select.

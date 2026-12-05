@@ -52,6 +52,7 @@ internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exce
     internal long OrdinaryTurnReceipts { get; init; }
     internal long OrdinaryLocalWorkspaceReceipts { get; init; }
     internal long SingleBindingReceipts { get; init; }
+    internal long DesignationMemoHits { get; init; }
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
     internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
 }
@@ -76,7 +77,7 @@ internal static class PortableTypedTemporal
         bool longInstructionPeriods = true, bool instructionGeometrySharing = true,
         bool localCausalAdvance = true, bool adaptivePreparationHistory = true,
         bool ordinaryTurnReceipts = true, bool ordinaryLocalWorkspaces = true,
-        bool singleBindingReceipts = true)
+        bool singleBindingReceipts = true, bool designationMemo = true, bool primitiveTypeMemo = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -114,7 +115,8 @@ internal static class PortableTypedTemporal
             jointRegionPlanning: causalPlanningFeedback && jointRegionPlanning &&
                 causalMode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify,
             ordinaryTurnReceipts: ordinaryTurnReceipts, ordinaryLocalWorkspaces: ordinaryLocalWorkspaces,
-            singleBindingReceipts: singleBindingReceipts);
+            singleBindingReceipts: singleBindingReceipts, designationMemo: designationMemo,
+            primitiveTypeMemo: primitiveTypeMemo);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -265,16 +267,21 @@ internal static class PortableTypedTemporal
         internal readonly bool OrdinaryTurnReceipts;
         internal readonly bool OrdinaryLocalWorkspaces;
         internal readonly bool SingleBindingReceipts;
+        internal readonly bool DesignationMemo;
+        internal readonly bool PrimitiveTypeMemo;
 
         internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
             string? closedDigest, bool specializeRegions, bool recurrentRegions, bool causalShapeMemo,
-            bool jointRegionPlanning, bool ordinaryTurnReceipts, bool ordinaryLocalWorkspaces, bool singleBindingReceipts)
+            bool jointRegionPlanning, bool ordinaryTurnReceipts, bool ordinaryLocalWorkspaces, bool singleBindingReceipts,
+            bool designationMemo, bool primitiveTypeMemo)
         {
             JointRegionPlanning = specializeRegions && recurrentRegions && jointRegionPlanning;
             OrdinaryTurnReceipts = specializeRegions && ordinaryTurnReceipts;
             OrdinaryLocalWorkspaces = OrdinaryTurnReceipts && ordinaryLocalWorkspaces;
             SingleBindingReceipts = OrdinaryLocalWorkspaces && singleBindingReceipts;
+            DesignationMemo = specializeRegions && designationMemo;
+            PrimitiveTypeMemo = specializeRegions && primitiveTypeMemo;
             Modules = linked?.Modules ?? [new(new("", closedDigest ?? throw new InvalidDataException("Missing typed payload digest."),
                 Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
                 new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
@@ -358,7 +365,8 @@ internal static class PortableTypedTemporal
         int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
         PortableTypedBinary.DecodedPayload? decodedPayload = null, bool specializeRegions = true,
         bool recurrentRegions = true, bool causalShapeMemo = false, bool jointRegionPlanning = false,
-        bool ordinaryTurnReceipts = false, bool ordinaryLocalWorkspaces = false, bool singleBindingReceipts = false)
+        bool ordinaryTurnReceipts = false, bool ordinaryLocalWorkspaces = false, bool singleBindingReceipts = false,
+        bool designationMemo = false, bool primitiveTypeMemo = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -415,7 +423,8 @@ internal static class PortableTypedTemporal
             ? decodedPayload?.ClosedSummariesFor(admitted, maxStack) : null)
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
-            specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts, ordinaryLocalWorkspaces, singleBindingReceipts);
+            specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts, ordinaryLocalWorkspaces, singleBindingReceipts,
+            designationMemo, primitiveTypeMemo);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
@@ -496,8 +505,20 @@ internal static class PortableTypedTemporal
             persistentParallel: !ownedAdmission && linked is null && persistent is null);
     }
 
-    private sealed class Frame(int function, IReadOnlyList<Operand> arguments) : RuntimeFrame<int, Operand>(function, arguments, reuseManagedScratch: true)
+    private sealed class Frame(int function, IReadOnlyList<Operand> arguments, bool memoizeDesignations) : RuntimeFrame<int, Operand>(function, arguments, reuseManagedScratch: true)
     {
+        private RuntimeDesignationMemo<Id, RuntimeCellValue>? designations;
+        internal long DesignationMemoHits => designations?.Hits ?? 0;
+        internal Operand.Designation Designate(int index)
+        {
+            var id = Owned[index];
+            return memoizeDesignations
+                ? (designations ??= new()).Get(index, id)
+                : new Operand.Designation(id);
+        }
+
+        internal void RetireDesignation(int index, Id id) => designations?.Retire(index, id);
+
         internal RuntimeEntityAuthority Authority = null!;
         private Func<Id, EntityAccess>? access;
         internal Func<Id, EntityAccess> AccessBinding => access ??= Authority.Access;
@@ -539,7 +560,7 @@ internal static class PortableTypedTemporal
                     switch (ins.Operation)
                     {
                         case PortableTypedOperation.Designate:
-                            stack.Add(new Operand.Designation(frame.Owned[ins.Argument]));
+                            stack.Add(frame.Designate(ins.Argument));
                             break;
                         case PortableTypedOperation.Initialize:
                             state.Bindings.Initialize(frame.Owned[ins.Argument],
@@ -577,7 +598,7 @@ internal static class PortableTypedTemporal
                     switch (ins.Operation)
                     {
                         case PortableTypedOperation.Designate:
-                            stack.Add(new Operand.Designation(frame.Owned[ins.Argument]));
+                            stack.Add(frame.Designate(ins.Argument));
                             break;
                         case PortableTypedOperation.Initialize:
                             update = state.Storage.InitializeSingle(update, frame.Owned[ins.Argument],
@@ -654,7 +675,7 @@ internal static class PortableTypedTemporal
             RuntimeFrame<int, Operand>.LocalWorkspaceReceipt LocalWorkspace = default,
             SingleUpdate SingleBindings = default);
         private OrdinaryTurn? ordinaryTurn;
-        private long ordinaryTurnReceipts, ordinaryLocalWorkspaceReceipts, singleBindingReceipts;
+        private long ordinaryTurnReceipts, ordinaryLocalWorkspaceReceipts, singleBindingReceipts, designationMemoHits;
         private Frame? hotFrame;
         private int hotPc = -1;
         private long hotRegionContinuations;
@@ -705,7 +726,8 @@ internal static class PortableTypedTemporal
         private Action<Update> CommitUpdate => commitUpdate ??= update => update.Commit(Storage);
         private EntityBindingStorage<Id, RuntimeCellValue> Storage =>
             bank ??= new(id => live.Contains(id) && coordinator.Identity.IsScopeLive(id.Scope),
-                value => EntityType.Of(value.Type), DescribeMedium, DescribeComponent);
+                dispatch.PrimitiveTypeMemo ? static value => EntityType.OfCached(value.Type) :
+                    static value => EntityType.Of(value.Type), DescribeMedium, DescribeComponent);
 
         private PortableSharedLocationId ResolveMedium(PortableMediumDesignation designation)
         {
@@ -757,6 +779,7 @@ internal static class PortableTypedTemporal
                 OrdinaryTurnReceipts = ordinaryTurnReceipts,
                 OrdinaryLocalWorkspaceReceipts = ordinaryLocalWorkspaceReceipts,
                 SingleBindingReceipts = singleBindingReceipts,
+                DesignationMemoHits = designationMemoHits,
                 Residences = dispatch.Residences,
                 Activations = Array.AsReadOnly(activations.ToArray())
             };
@@ -1093,7 +1116,7 @@ internal static class PortableTypedTemporal
                         case PortableTypedOperation.Push:
                             stack.Add(RuntimeCellOperand.Typed(ins.LiteralType!.Primitive, ins.LiteralBits)); break;
                         case PortableTypedOperation.Designate:
-                            stack.Add(new Operand.Designation(frame.Owned[ins.Argument])); break;
+                            stack.Add(frame.Designate(ins.Argument)); break;
                         case PortableTypedOperation.Evaluate:
                         {
                             var target = Pop();
@@ -1568,6 +1591,7 @@ internal static class PortableTypedTemporal
                         dispatch.Residences[address.Module].Instance, (uint)address.Function,
                         aborted ? PortableLifecycleKind.Abort : PortableLifecycleKind.Leave));
                     frame.Authority.Close();
+                    designationMemoHits += frame.DesignationMemoHits;
                     loanRows -= frame.LoanRows;
                     if (frame.CapabilityFrame is { } authorityFrame)
                         runtimeAuthority!.Close(authorityFrame);
@@ -1778,7 +1802,7 @@ internal static class PortableTypedTemporal
             var authorityFrame = runtimeAuthority?.Enter(call.Target, callerCapability, callerPc ?? -1);
             var address = dispatch.Sites[call.Target].Address;
             var instance = dispatch.Residences[address.Module].Instance;
-            var frame = new Frame(call.Target, call.Arguments)
+            var frame = new Frame(call.Target, call.Arguments, dispatch.DesignationMemo)
             {
                 Activation = coordinator.EnterTyped(key, instance, checked((uint)address.Function), caller, callerPc),
                 CapabilityFrame = authorityFrame,
@@ -1793,6 +1817,7 @@ internal static class PortableTypedTemporal
 
         private void RetireBinding(Frame frame, int index, Id id)
         {
+            frame.RetireDesignation(index, id);
             frame.Owned.Remove(index);
             frame.Authority.RetireOwned(id);
             live.Remove(id);

@@ -160,6 +160,72 @@ public sealed class PortableTypedReferenceTests
     }
 
     [Fact]
+    public void DesignationMemoChecksDynamicIdentityAndRetiresOnlyMatchingSlots()
+    {
+        var memo = new Ubytec.Language.Operations.RuntimeDesignationMemo<int, string>();
+        var first = memo.Get(0, 11);
+        Assert.Same(first, memo.Get(0, 11));
+        var collision = memo.Get(16, 22);
+        Assert.NotSame(first, collision);
+        memo.Retire(0, 11);
+        Assert.Same(collision, memo.Get(16, 22));
+        memo.Retire(16, 22);
+        Assert.NotSame(collision, memo.Get(16, 22));
+        var laterScope = memo.Get(16, 33);
+        Assert.Equal(33, laterScope.Identity);
+        Assert.NotSame(collision, laterScope);
+        Assert.Equal(11, first.Identity);
+        Assert.Equal(2L, memo.Hits);
+    }
+
+    [Fact]
+    public void PrimitiveDescriptorMemoPreservesExactTypesAndInvalidTypeRejection()
+    {
+        for (int i = 1; i <= (int)PrimitiveType.Float128; i++)
+        {
+            var type = (PrimitiveType)i;
+            var expected = Ubytec.Language.Syntax.TypeSystem.EntityType.Of(type);
+            var cached = Ubytec.Language.Syntax.TypeSystem.EntityType.OfCached(type);
+            Assert.Equal(expected, cached);
+            Assert.Same(cached, Ubytec.Language.Syntax.TypeSystem.EntityType.OfCached(type));
+        }
+        foreach (var type in new[] { PrimitiveType.Void, PrimitiveType.Default, PrimitiveType.CustomType, PrimitiveType.Unknown })
+            Assert.Throws<Ubytec.Language.Exceptions.SyntaxException>(
+                () => Ubytec.Language.Syntax.TypeSystem.EntityType.OfCached(type));
+    }
+
+    [Theory]
+    [InlineData(false, 128)]
+    [InlineData(true, 128)]
+    [InlineData(false, 7)]
+    [InlineData(true, 7)]
+    public void DesignationAndPrimitiveMemoPreserveReplayLoansAndFuel(bool parallel, int fuel)
+    {
+        var root = new PortableTypedFunction([I(), I(1)], 0, I(),
+            [Number(41), new(Op.Initialize, 0), new(Op.Designate, 0), new(Op.Call, 1),
+             new(Op.Initialize, 1), new(Op.Designate, 1), new(Op.Evaluate), new(Op.Evaluate), new(Op.Return)]);
+        var change = new PortableTypedFunction([I(1)], 1, I(1),
+            [new(Op.Designate, 0), new(Op.Evaluate), Number(55), new(Op.Store),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]);
+        var baseline = PortableTypedTemporal.Run([root, change], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, designationMemo: false, primitiveTypeMemo: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root, change], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+            Assert.Equal(0L, baseline.Results[i].DesignationMemoHits);
+            if (fuel == 128) Assert.True(optimized.Results[i].DesignationMemoHits > 0);
+        }
+    }
+
+    [Fact]
     public void ReadonlyLoanAndIdentityOnlyForwardingWorkWithAttenuatedRights()
     {
         var root = new PortableTypedFunction([I(0, TypeModifiers.ReadOnly)], 0, I(),
