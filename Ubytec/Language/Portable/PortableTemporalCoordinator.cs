@@ -119,6 +119,13 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     private bool _disableCausalAdaptivePreparation;
     private bool _resetAdaptivePreparationHistory;
     private bool _disableAdaptiveRecheckBackoff;
+    private bool _disableAdaptiveGapSerial;
+    internal void DisableAdaptiveGapSerial()
+    {
+        RequireBoundary();
+        if (_started) throw new InvalidOperationException("Execution already started.");
+        _disableAdaptiveGapSerial = true;
+    }
     internal void DisableAdaptiveRecheckBackoff()
     {
         RequireBoundary();
@@ -836,7 +843,8 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         private int trials, exploitation;
         private long serialTicks, parallelTicks;
         internal const int MaximumRecheckRounds = 2048;
-        private bool preferSerial, hasWinner;
+        private bool preferSerial, hasWinner, decisiveSerial;
+        internal bool CanUseSerialGap => !IsTrial && decisiveSerial;
         internal int RecheckInterval { get; private set; } = RecheckRounds;
         internal bool IsTrial => trials < TrialRounds;
         internal bool ChooseSerial => IsTrial ? (trials & 1) == 0 : preferSerial;
@@ -858,6 +866,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                     RecheckInterval = recheckBackoff && hasWinner && winner == preferSerial && decisive
                         ? Math.Min(MaximumRecheckRounds, RecheckInterval * 2) : RecheckRounds;
                     preferSerial = winner;
+                    decisiveSerial = winner && decisive;
                     hasWinner = true;
                 }
             }
@@ -873,7 +882,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         internal void Reset()
         {
             BeginTrial();
-            preferSerial = hasWinner = false;
+            preferSerial = hasWinner = decisiveSerial = false;
             RecheckInterval = RecheckRounds;
         }
     }
@@ -889,6 +898,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         internal const int MaximumPreparationPause = 32;
         internal long AdaptiveTrainingRounds { get; private set; }
         internal long AdaptiveHistoryResumes { get; private set; }
+        internal long AdaptiveSerialGapRounds { get; private set; }
         private bool disposed;
 
         internal void ResetAdaptivePreparation()
@@ -926,21 +936,39 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             bool training = policy.IsTrial;
             long started = training ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             if (serial)
-            {
-                // All proposals must still be prepared before the first
-                // validation or commit. Keep the parallel-mode exception
-                // contract, including all independent preparation failures.
-                List<Exception>? errors = null;
-                for (int i = 0; i < count; ++i)
-                    try { Proposals[i] = prepare(Frontier[i]); }
-                    catch (Exception error) { (errors ??= []).Add(error); }
-                if (errors is not null) throw new AggregateException(errors);
-            }
+                PrepareSerialBatch(count, prepare);
             else if (!TryPrepareParallel(count, prepare))
                 PrepareParallel(Frontier, Proposals, count, prepare);
             policy.Complete(serial, training ? System.Diagnostics.Stopwatch.GetTimestamp() - started : 0);
             if (training) AdaptiveTrainingRounds++;
             return serial;
+        }
+
+        private void PrepareSerialBatch(int count, Func<PortableTurnKey, T> prepare)
+        {
+            // All proposals precede validation and commit. Preserve the
+            // parallel-mode failure contract, even on a serial host path.
+            List<Exception>? errors = null;
+            for (int i = 0; i < count; ++i)
+                try { Proposals[i] = prepare(Frontier[i]); }
+                catch (Exception error) { (errors ??= []).Add(error); }
+            if (errors is not null) throw new AggregateException(errors);
+        }
+
+        // A paused cost policy is not a readiness certificate. The caller
+        // has already rebuilt the full frontier and checked admissions and
+        // waits. Reuse only a decisive serial preference, not old proposals
+        // or a training sample; the bounded pause continues to age.
+        internal bool TryPrepareSerialGap(ulong[] participants, int count,
+            Func<PortableTurnKey, T> prepare)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (pausedRounds == 0 || !ReferenceEquals(adaptiveParticipants, participants) ||
+                count != participants.Length || count < 2 || adaptive?.CanUseSerialGap != true)
+                return false;
+            PrepareSerialBatch(count, prepare);
+            AdaptiveSerialGapRounds++;
+            return true;
         }
 
         internal void Reserve(int count)
@@ -1111,7 +1139,12 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                                     CausalSerialPreparationRounds++;
                                 else CausalParallelPreparationRounds++;
                             }
-                            else if (plan?.TryPrepareParallel(frontierCount, prepare) != true)
+                            else if (!(!_disableAdaptiveGapSerial && !_resetAdaptivePreparationHistory &&
+                                !_disableCausalAdaptivePreparation && requirePrimary &&
+                                Environment.ProcessorCount > 1 && capturedParticipants is not null &&
+                                _admissions.PendingCount == 0 && NoParticipantWaits() &&
+                                plan?.TryPrepareSerialGap(capturedParticipants, frontierCount, prepare) == true) &&
+                                plan?.TryPrepareParallel(frontierCount, prepare) != true)
                                 PrepareParallel(frontier, proposals, frontierCount, prepare);
                         }
                         else

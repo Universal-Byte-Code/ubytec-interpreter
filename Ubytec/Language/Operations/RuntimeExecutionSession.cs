@@ -25,6 +25,7 @@ internal static class RuntimeExecutionSession
         internal long LocalCausalAdvanceHits { get; init; }
         internal long AdaptiveTrainingRounds { get; init; }
         internal long AdaptiveHistoryResumes { get; init; }
+        internal long AdaptiveSerialGapRounds { get; init; }
     }
 
     internal static Outcome<TResult> Run<TEntry, TState, TProposal, TResult>(
@@ -99,7 +100,8 @@ internal static class RuntimeExecutionSession
                 InstructionGeometryHits = coordinator.Publication.InstructionGeometryHits,
                 LocalCausalAdvanceHits = coordinator.Publication.LocalCausalAdvanceHits,
                 AdaptiveTrainingRounds = roundPlan.AdaptiveTrainingRounds,
-                AdaptiveHistoryResumes = roundPlan.AdaptiveHistoryResumes };
+                AdaptiveHistoryResumes = roundPlan.AdaptiveHistoryResumes,
+                AdaptiveSerialGapRounds = roundPlan.AdaptiveSerialGapRounds };
         }
         catch
         {

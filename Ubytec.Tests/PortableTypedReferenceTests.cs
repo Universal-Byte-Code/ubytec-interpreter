@@ -815,6 +815,54 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(10, 100, true)]
+    [InlineData(100, 10, false)]
+    [InlineData(10, 11, false)]
+    public void GapPreferenceRequiresDecisiveCompletedSerialTraining(long serial, long parallel, bool expected)
+    {
+        var policy = new PortableTemporalCoordinator.StablePreparationPolicy();
+        Assert.False(policy.CanUseSerialGap);
+        for (int i = 0; i < PortableTemporalCoordinator.StablePreparationPolicy.TrialRounds; i++)
+        {
+            Assert.False(policy.CanUseSerialGap);
+            bool choice = policy.ChooseSerial;
+            policy.Complete(choice, choice ? serial : parallel);
+        }
+        Assert.Equal(expected, policy.CanUseSerialGap);
+        for (int i = 0; i < policy.RecheckInterval; i++)
+            policy.Complete(policy.ChooseSerial, 0);
+        Assert.False(policy.CanUseSerialGap);
+        policy.Reset();
+        Assert.False(policy.CanUseSerialGap);
+    }
+
+    [Fact]
+    public void AdaptiveGapSerialPreservesFrontierReplayAndFuel()
+    {
+        var leaf = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+                .Append(Number(42)).Append(new PortableTypedInstruction(Op.Return)).ToArray());
+        var root = new PortableTypedFunction([I()], 0, I(),
+            [new(Op.Call, 1), new(Op.Initialize, 0), new(Op.Call, 1), new(Op.Return)]);
+        var baseline = PortableTypedTemporal.Run([root, leaf], [0, 0], fuel: 512, parallel: true,
+            causalMode: PortableLiveCausalMode.Verify, adaptiveGapSerial: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root, leaf], [0, 0], fuel: 512, parallel: true,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(0L, baseline.AdaptiveSerialGapRounds);
+        Assert.Equal(baseline.CausalFrontierReuses, optimized.CausalFrontierReuses);
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Null(optimized.Results[i].Fault);
+        }
+    }
+
     [Fact]
     public void AdaptivePreparationAggregatesFailuresWithoutRepeatingProposals()
     {
