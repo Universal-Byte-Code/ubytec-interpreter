@@ -46,6 +46,7 @@ internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exce
     internal long CausalRegionContinuations { get; init; }
     internal long StableCausalRegionVisits { get; init; }
     internal long CausalRegionMetadataHints { get; init; }
+    internal long SharedCausalShapeHits { get; init; }
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
     internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
 }
@@ -64,7 +65,7 @@ internal static class PortableTypedTemporal
         IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
         int maxMessages = 4096, int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
         PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled, bool specializeRegions = true,
-        bool recurrentRegions = true, bool causalPlanningFeedback = true)
+        bool recurrentRegions = true, bool causalPlanningFeedback = true, bool causalShapeMemo = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -89,7 +90,9 @@ internal static class PortableTypedTemporal
         if (causalMode != PortableLiveCausalMode.Disabled) coordinator.EnableCausalIndex(causalMode);
         if (!causalPlanningFeedback) coordinator.Publication.DisableCausalPlanningFeedback();
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes,
-            maxIndividuals: maxIndividuals, maxLoans: maxLoans, decodedPayload: decoded, specializeRegions: specializeRegions, recurrentRegions: recurrentRegions);
+            maxIndividuals: maxIndividuals, maxLoans: maxLoans, decodedPayload: decoded, specializeRegions: specializeRegions, recurrentRegions: recurrentRegions,
+            causalShapeMemo: causalPlanningFeedback && causalShapeMemo &&
+                causalMode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -239,13 +242,15 @@ internal static class PortableTypedTemporal
 
         internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
-            string? closedDigest, bool specializeRegions, bool recurrentRegions)
+            string? closedDigest, bool specializeRegions, bool recurrentRegions, bool causalShapeMemo)
         {
             Modules = linked?.Modules ?? [new(new("", closedDigest ?? throw new InvalidDataException("Missing typed payload digest."),
                 Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
                 new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
                     new Dictionary<int, PortableTypedLocalFunction>()))];
             Sites = new Site[functions.Count];
+            var shapes = specializeRegions && recurrentRegions && causalShapeMemo
+                ? new PortableTypedRegionPlan.ShapeMemo() : null;
             for (int m = 0; m < Modules.Count; m++)
             {
                 var module = Modules[m];
@@ -272,7 +277,7 @@ internal static class PortableTypedTemporal
                     }
                     var topology = new PortableTypedLexicalTopology(local);
                     Sites[index] = new(new(m, f), local, topology,
-                        specializeRegions ? new PortableTypedRegionPlan(local, topology, recurrentRegions) : null);
+                        specializeRegions ? new PortableTypedRegionPlan(local, topology, recurrentRegions, shapes) : null);
                 }
             }
             if (Sites.Any(s => s is null)) throw new InvalidDataException("Incomplete typed temporal partition.");
@@ -321,7 +326,7 @@ internal static class PortableTypedTemporal
         PortableNominalRuntimeAuthority? runtimeAuthority = null,
         int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
         PortableTypedBinary.DecodedPayload? decodedPayload = null, bool specializeRegions = true,
-        bool recurrentRegions = true)
+        bool recurrentRegions = true, bool causalShapeMemo = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -378,7 +383,7 @@ internal static class PortableTypedTemporal
             ? decodedPayload?.ClosedSummariesFor(admitted, maxStack) : null)
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
-            specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions);
+            specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
@@ -531,6 +536,9 @@ internal static class PortableTypedTemporal
         private PortableCausalRegionObservation causalVisit;
         private long stableCausalRegionVisits;
         private long causalRegionMetadataHints;
+        private long sharedCausalShapeHits;
+        private Frame? learnedMetadataFrame;
+        private PortableTypedRegionPlan.Region learnedMetadataRegion;
         private static readonly Boundary EmptyBoundary = new();
         private readonly Func<Frame, RuntimeFrameIntent> turnIntent = f =>
             new(dispatch.Sites[f.Plan].Topology.Path(f.Pc), Reenter: f.Reentry);
@@ -605,6 +613,7 @@ internal static class PortableTypedTemporal
                 CausalRegionContinuations = causalRegionContinuations,
                 StableCausalRegionVisits = stableCausalRegionVisits,
                 CausalRegionMetadataHints = causalRegionMetadataHints,
+                SharedCausalShapeHits = sharedCausalShapeHits,
                 Residences = dispatch.Residences,
                 Activations = Array.AsReadOnly(activations.ToArray())
             };
@@ -1135,7 +1144,11 @@ internal static class PortableTypedTemporal
             hotPc = -1;
             causalContinuation = false;
             bool local = prepared.LocalWorkspace.IsPresent;
-            if (!local) causalVisit.Reset();
+            if (!local)
+            {
+                causalVisit.Reset();
+                learnedMetadataFrame = null;
+            }
             if (local)
             {
                 if (!ReferenceEquals(prepared.Owner, localTurns) || prepared.Generic is not null)
@@ -1223,14 +1236,33 @@ internal static class PortableTypedTemporal
             bool wasHot = hasRegion && frame.IsHotRegion(region.Start);
             // Historical causal visits may warm a new activation's site
             // metadata early, but never authorize a planning continuation.
-            bool learned = hasRegion && !wasHot && region.End - region.Start is > 64 and <= 256 &&
-                regions.HasStableCausalVisit(region);
+            // Probe the potentially longer normalized shape only at the
+            // region entry. Reuse the metadata hint for this visit, with
+            // an exact frame/region guard on every interior instruction.
+            if (hasRegion && startPc == region.Start)
+            {
+                learnedMetadataFrame = null;
+                if (!wasHot && region.End - region.Start is > 64 and <= 256)
+                {
+                    bool localHistory = regions.HasStableCausalVisit(region);
+                    bool sharedHistory = !localHistory && regions.HasStableCausalShape(region);
+                    if (localHistory || sharedHistory)
+                    {
+                        learnedMetadataFrame = frame;
+                        learnedMetadataRegion = region;
+                        if (sharedHistory) sharedCausalShapeHits++;
+                    }
+                }
+            }
+            bool learned = hasRegion && !wasHot && ReferenceEquals(learnedMetadataFrame, frame) &&
+                learnedMetadataRegion == region;
             var evidence = coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc,
                 wasHot || learned ? region : null);
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.ApplyState))
                 frame.CommitLocalWorkspace(prepared.LocalWorkspace);
             frame.Reentry = prepared.Reentry;
             if (learned) causalRegionMetadataHints++;
+            if (!hasRegion || !region.Continues(startPc, frame.Pc)) learnedMetadataFrame = null;
             if (hasRegion && evidence != PortableCausalContinuation.Unavailable)
             {
                 if (causalVisit.Observe(frame.Live, region, startPc, coordinator.Publication.LastEventId, evidence))

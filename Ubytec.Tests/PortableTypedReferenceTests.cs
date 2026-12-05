@@ -274,6 +274,63 @@ public sealed class PortableTypedReferenceTests
     }
 
     [Fact]
+    public void SharedCausalShapesNormalizePlacementButPreserveLiteralAndOpcodeIdentity()
+    {
+        var memo = new PortableTypedRegionPlan.ShapeMemo();
+        var body = Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+            .Append(Number(42)).Append(new PortableTypedInstruction(Op.Return)).ToArray();
+        var firstFunction = new PortableTypedFunction([], 0, I(), body);
+        var shiftedFunction = new PortableTypedFunction([I()], 0, I(),
+            new[] { Number(1), new PortableTypedInstruction(Op.Initialize, 0) }.Concat(body).ToArray());
+        var changedFunction = firstFunction with
+        {
+            Code = body.Take(96).Append(Number(43)).Append(new PortableTypedInstruction(Op.Return)).ToArray()
+        };
+        var first = new PortableTypedRegionPlan(firstFunction, new PortableTypedLexicalTopology(firstFunction), sharedShapes: memo);
+        var shifted = new PortableTypedRegionPlan(shiftedFunction, new PortableTypedLexicalTopology(shiftedFunction), sharedShapes: memo);
+        var changed = new PortableTypedRegionPlan(changedFunction, new PortableTypedLexicalTopology(changedFunction), sharedShapes: memo);
+        Assert.True(first.TryGetRegion(0, out var a));
+        Assert.True(shifted.TryGetRegion(2, out var b));
+        Assert.True(changed.TryGetRegion(0, out var c));
+        Assert.False(shifted.HasStableCausalShape(b));
+        first.RecordStableCausalVisit(a);
+        Assert.True(first.HasStableCausalVisit(a));
+        Assert.False(shifted.HasStableCausalVisit(b));
+        Assert.True(shifted.HasStableCausalShape(b));
+        Assert.False(changed.HasStableCausalShape(c));
+        Assert.False(shifted.HasStableCausalShape(new(2, b.End - 1)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void SharedCausalShapeWarmsDifferentFunctionWithoutChangingReplay(bool parallel)
+    {
+        var body = Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+            .Append(Number(42)).Append(new PortableTypedInstruction(Op.Return)).ToArray();
+        var leaf = new PortableTypedFunction([], 0, I(), body);
+        var shifted = new PortableTypedFunction([I()], 0, I(),
+            new[] { Number(1), new PortableTypedInstruction(Op.Initialize, 0) }.Concat(body).ToArray());
+        var root = new PortableTypedFunction([], 0, I(),
+            [new(Op.Call, 1), new(Op.Call, 2), new(Op.Scalar, Opcode: 0x25), new(Op.Return)]);
+        var baseline = PortableTypedTemporal.Run([root, leaf, shifted], [0], fuel: 512, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, causalShapeMemo: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root, leaf, shifted], [0], fuel: 512, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.Null(baseline.Results[0].Fault);
+        Assert.Null(optimized.Results[0].Fault);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.Results[0].Value, optimized.Results[0].Value);
+        Assert.Equal(baseline.Results[0].RemainingFuel, optimized.Results[0].RemainingFuel);
+        Assert.Equal(0L, baseline.Results[0].SharedCausalShapeHits);
+        Assert.True(optimized.Results[0].SharedCausalShapeHits > 0);
+        Assert.True(optimized.Results[0].CausalRegionMetadataHints > baseline.Results[0].CausalRegionMetadataHints);
+    }
+
+    [Fact]
     public void RegionHeatNeverMistakesEvictedOrCollidingEntriesForRecurrence()
     {
         var heat = new PortableTypedRegionHeat();

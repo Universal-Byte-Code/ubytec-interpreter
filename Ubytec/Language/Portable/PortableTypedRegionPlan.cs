@@ -22,15 +22,73 @@ internal sealed class PortableTypedRegionPlan
     private readonly int[]? regionByPc;
     private readonly Region[]? regions;
     private PortableCausalRegionHistory? causalHistory;
+    private readonly ShapeMemo? sharedShapes;
 
-    // Only the serial commit adapter records observations. The immutable
-    // plan is session-owned; no activation identity is retained in history.
+    // Only serial commit records observations. The shared memo owns
+    // normalized immutable steps, not activation/PC or causal identities.
     internal bool HasStableCausalVisit(Region region) => causalHistory?.Contains(region) == true;
-    internal void RecordStableCausalVisit(Region region) => (causalHistory ??= new()).Record(region);
+
+    internal bool HasStableCausalShape(Region region) =>
+        sharedShapes?.Contains(this, region) == true;
+
+    internal void RecordStableCausalVisit(Region region)
+    {
+        if (HasStableCausalVisit(region)) return;
+        (causalHistory ??= new()).Record(region);
+        sharedShapes?.Record(this, region);
+    }
+
+    private ReadOnlySpan<Step> ShareableShape(Region region)
+    {
+        if (region.End - region.Start is not (> 64 and <= 256) ||
+            !TryGetRegion(region.Start, out var actual) || actual != region)
+            return ReadOnlySpan<Step>.Empty;
+        var shape = steps.AsSpan(region.Start, region.End - region.Start);
+        foreach (var step in shape)
+            if (step.Kind is Kind.Generic or Kind.BranchFalse or Kind.Jump)
+                return ReadOnlySpan<Step>.Empty;
+        return shape;
+    }
+
+    // One session-local bounded memo of exact straight-line shapes.
+    // The static step comparison includes literal values, primitive types
+    // and operands. Relative PC placement is deliberately excluded.
+    // A match is a metadata-warming hint, never a proof of causal stability.
+    internal sealed class ShapeMemo
+    {
+        private const int Capacity = 16;
+        private Step[]?[]? entries;
+        private static int Slot(ReadOnlySpan<Step> shape)
+        {
+            var hash = new HashCode();
+            hash.Add(shape.Length);
+            foreach (var step in shape) hash.Add(step);
+            return hash.ToHashCode() & (Capacity - 1);
+        }
+
+        internal bool Contains(PortableTypedRegionPlan plan, Region region)
+        {
+            if (entries is null) return false;
+            var shape = plan.ShareableShape(region);
+            return !shape.IsEmpty && entries[Slot(shape)] is { } stored &&
+                shape.SequenceEqual(stored);
+        }
+
+        internal void Record(PortableTypedRegionPlan plan, Region region)
+        {
+            var shape = plan.ShareableShape(region);
+            if (shape.IsEmpty) return;
+            var table = entries ??= new Step[]?[Capacity];
+            int slot = Slot(shape);
+            if (table[slot] is { } stored && shape.SequenceEqual(stored)) return;
+            table[slot] = shape.ToArray();
+        }
+    }
 
     internal PortableTypedRegionPlan(PortableTypedFunction function, PortableTypedLexicalTopology topology,
-        bool recurrentRegions = true)
+        bool recurrentRegions = true, ShapeMemo? sharedShapes = null)
     {
+        this.sharedShapes = sharedShapes;
         // Binding indices are ordered exactly as in the admitted declaration.
         // Only static ownership is cached, never a dynamic scope or binding ID.
         bindingsByRegion = Enumerable.Range(0, function.Bindings.Count)
