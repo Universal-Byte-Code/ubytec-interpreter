@@ -84,6 +84,46 @@ internal sealed class PortableContextEventIndex
         Count = next;
     }
 
+    // R4a: admit an already validated contiguous global interval.
+    // The usual exclusive context (stride one) extends in constant work.
+    // Irregular histories retain the exact existing block encoding.
+    // Validate the entire extent before changing the logical count.
+    internal void AppendContiguous(int start, int count)
+    {
+        if (count < 0) throw new ArgumentOutOfRangeException(nameof(count));
+        if (count == 0) return;
+        if (start <= last)
+            throw new InvalidDataException("Global event positions must increase strictly.");
+        int end = checked(start + (count - 1));
+        int next = checked(Count + count);
+        if (tail is null)
+        {
+            if (Count == 0)
+            {
+                first = start;
+                if (count > 1) stride = 1;
+                prefix = Count = next;
+                last = end;
+                return;
+            }
+            if (Count == 1 && (count == 1 || start == last + 1))
+            {
+                stride = start - first;
+                prefix = Count = next;
+                last = end;
+                return;
+            }
+            if (stride == 1 && (long)last + 1 == start)
+            {
+                prefix = Count = next;
+                last = end;
+                return;
+            }
+        }
+        // Do not guess the topology of a noncontiguous existing history.
+        for (int i = 0; i < count; ++i) Append(start + i);
+    }
+
     internal bool TryResolve(ulong sequence, out int position)
     {
         if (sequence == 0 || sequence > (ulong)Count)
