@@ -272,6 +272,38 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     private bool NoParticipantWaits() =>
         _timers.Count == 0 && _typedWaits.Count == 0 && _blocked.Count == 0;
 
+    // R3: read-only scheduler bound for an experimental public typed region.
+    // This is NOT a transferable admission receipt: the owner must recompute
+    // it at the boundary immediately before executing a certified region.
+    // No instruction, activation, fuel, or publication state is changed here.
+    internal int GetExclusiveTypedRegionBudget(PortableRuntimeContextId context, int requested, int remainingFuel)
+    {
+        RequireBoundary();
+        if (requested < 0 || remainingFuel < 0)
+            throw new ArgumentOutOfRangeException(requested < 0 ? nameof(requested) : nameof(remainingFuel));
+        if (requested == 0 || remainingFuel == 0 ||
+            context.Session != Session || _live.Count != 1 || !_live.Contains(context.Ordinal) ||
+            !NoParticipantWaits() || _source is not null || _replay is not null ||
+            _nominalAuthority is not null || _confidentialRevocations is not null)
+            return 0;
+        var participant = _contexts[context.Ordinal];
+        if (participant.Clock || participant.Timer || participant.Visibility != PortableEventVisibility.Public)
+            return 0;
+
+        // Each candidate instruction consumes one primary event and one round.
+        // Leave lifecycle/fault handling to the ordinary path at the next cut.
+        const int experimentalQuantum = 256;
+        int budget = Math.Min(experimentalQuantum, Math.Min(requested, remainingFuel));
+        budget = Math.Min(budget, _maxEvents - Publication.EventCount);
+        ulong beforeObservation = ulong.MaxValue - Round;
+        if (_admissions.NextRound is ulong admission)
+        {
+            if (admission <= Round) return 0;
+            beforeObservation = Math.Min(beforeObservation, admission - Round - 1);
+        }
+        return (int)Math.Min((ulong)budget, beforeObservation);
+    }
+
     private bool CanReuseStableRound(bool eligible) =>
         eligible && !_disableCausalFrontierReuse &&
         _stableRoundParticipants is { Length: > 1 } participants &&
