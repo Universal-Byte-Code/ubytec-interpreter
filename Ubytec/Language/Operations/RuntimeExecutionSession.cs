@@ -38,7 +38,8 @@ internal static class RuntimeExecutionSession
         Func<int, Func<int, TResult>, IReadOnlyList<TResult>>? collectResults = null,
         Action? retireResidences = null, Func<PortableRuntimeContextId>? admitContext = null,
         Action<IReadOnlyList<PortableRuntimeContextId>>? admitResources = null,
-        Func<bool>? resolveQuiescence = null, bool persistentParallel = false)
+        Func<bool>? resolveQuiescence = null, bool persistentParallel = false,
+        Func<TState, bool>? tryExclusiveRegion = null)
     {
         using var sessionProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Session);
         if (entries.Count == 0 || coordinator.LiveCount != 0)
@@ -64,6 +65,11 @@ internal static class RuntimeExecutionSession
             persistentParallel && parallel && Environment.ProcessorCount > 1);
         while (coordinator.LiveCount != 0)
         {
+            // Only a closed, serial, single-participant session without an
+            // external round observer may offer an exclusive region.
+            if (tryExclusiveRegion is not null && !parallel && states.Length == 1 &&
+                beforeRound is null && tryExclusiveRegion(states[0]))
+                continue;
             beforeRound?.Invoke(coordinator);
             var progress = coordinator.RunScalarRound(prepareRound, commitRound, parallel, roundPlan);
             if (progress == PortableRoundState.Quiescent && resolveQuiescence?.Invoke() != true)
