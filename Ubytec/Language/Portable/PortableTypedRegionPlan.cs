@@ -247,6 +247,22 @@ internal sealed class PortableTypedRegionPlan
         return true;
     }
 
+    internal bool TryPrepareRotation(int pc, int stackCount, int maxStack, out int depth, out int count)
+    {
+        var step = steps[pc];
+        (depth, count) = step.Kind == Kind.Stack ? step.Opcode switch
+        {
+            0x14 => (2, 1),
+            0x15 => (3, 1),
+            0x1A => (4, 2),
+            0x1B => (6, 2),
+            0x1E when step.Argument is >= 1 and <= 5 => (step.Argument + 1, 1),
+            _ => (0, 0)
+        } : (0, 0);
+        // Keep invalid extent and limit behavior in the general evaluator.
+        return depth != 0 && stackCount >= depth && stackCount <= maxStack;
+    }
+
     internal int Apply(int pc, IList<Operand> stack, int maxStack, out int? reenter)
     {
         var step = steps[pc];

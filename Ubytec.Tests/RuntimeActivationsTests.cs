@@ -425,6 +425,8 @@ public sealed class RuntimeActivationsTests
     private sealed class TestFrame(bool reuse = false, bool swap = false) : RuntimeFrame<string, string>("test", [], reuseManagedScratch: reuse, swapLocalScratch: swap)
     {
         internal LocalWorkspaceReceipt PrepareUnchanged(int nextPc) => PrepareUnchangedLocalWorkspace(nextPc);
+        internal LocalWorkspaceReceipt PrepareRotation(int nextPc, int depth, int count) =>
+            PrepareLocalRotation(nextPc, depth, count);
         internal LocalWorkspaceReceipt PrepareSuffix(int nextPc, int remove, string? append) =>
             PrepareLocalSuffix(nextPc, remove, append);
         internal LocalWorkspaceReceipt PrepareLocal(string value, int nextPc, bool fail = false) =>
@@ -781,6 +783,39 @@ public sealed class RuntimeActivationsTests
         frame.RetireManagedReferences();
         Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(retired));
         Assert.Empty(frame.Stack);
+    }
+
+    [Theory]
+    [InlineData(2, 1)]
+    [InlineData(3, 1)]
+    [InlineData(4, 2)]
+    [InlineData(6, 2)]
+    [InlineData(6, 1)]
+    public void LocalRotationPreservesPrefixAndInvalidatesSpeculation(int depth, int count)
+    {
+        var frame = new TestFrame(reuse: true, swap: true);
+        var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new Ubytec.Language.Portable.PortableActivationId(context, 1);
+        frame.Activation = activation;
+        frame.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1), _ => new(activation, 1), (_, _) => { });
+        frame.CompleteEntry();
+        var input = new[] { "prefix", "a", "b", "c", "d", "e", "f" };
+        frame.Stack.AddRange(input);
+        var live = frame.Stack;
+        var stale = frame.PrepareRotation(1, depth, count);
+        frame.DiscardWorkspace();
+        Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(stale));
+        Assert.Equal(input, frame.Stack.ToArray());
+        var receipt = frame.PrepareRotation(1, depth, count);
+        Assert.Equal(input, frame.Stack.ToArray());
+        frame.CommitLocalWorkspace(receipt);
+        Assert.Same(live, frame.Stack);
+        var expected = input.Take(input.Length - depth)
+            .Concat(input.Skip(input.Length - depth + count))
+            .Concat(input.Skip(input.Length - depth).Take(count)).ToArray();
+        Assert.Equal(expected, frame.Stack.ToArray());
+        Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(receipt));
+        Assert.Equal(1, frame.Pc);
     }
 
     [Fact]

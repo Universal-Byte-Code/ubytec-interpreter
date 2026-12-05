@@ -509,6 +509,59 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(0x14, 0, 2, 1)]
+    [InlineData(0x15, 0, 3, 1)]
+    [InlineData(0x1A, 0, 4, 2)]
+    [InlineData(0x1B, 0, 6, 2)]
+    [InlineData(0x1E, 5, 6, 1)]
+    public void LocalRotationPlanMatchesCoreMovement(int opcode, int argument, int depth, int count)
+    {
+        var function = new PortableTypedFunction([], 0, I(),
+            [new(Op.Stack, argument, (byte)opcode), new(Op.Return)]);
+        var plan = new PortableTypedRegionPlan(function, new PortableTypedLexicalTopology(function));
+        Assert.True(plan.TryPrepareRotation(0, 8, 8, out int actualDepth, out int actualCount));
+        Assert.Equal(depth, actualDepth);
+        Assert.Equal(count, actualCount);
+        Assert.False(plan.TryPrepareRotation(0, depth - 1, 8, out _, out _));
+        Assert.False(plan.TryPrepareRotation(0, 8, 7, out _, out _));
+        var input = Enumerable.Range(1, 8).Select(i =>
+            Ubytec.Language.Operations.RuntimeCellOperand.Typed(PrimitiveType.Int64, (ulong)i)).ToArray();
+        var expected = input.Take(8 - depth).Concat(input.Skip(8 - depth + count))
+            .Concat(input.Skip(8 - depth).Take(count)).ToArray();
+        var stack = input.ToList();
+        plan.Apply(0, stack, 8, out _);
+        for (int i = 0; i < 8; i++) Assert.Same(expected[i], stack[i]);
+    }
+
+    [Theory]
+    [InlineData(false, 128)]
+    [InlineData(true, 128)]
+    [InlineData(true, 8)]
+    public void LocalRotationPreservesReplayAndFuel(bool parallel, int fuel)
+    {
+        var code = Enumerable.Range(1, 6).Select(i => Number((ulong)i)).ToList();
+        code.AddRange([new(Op.Stack, Opcode: 0x14), new(Op.Stack, Opcode: 0x15),
+            new(Op.Stack, Opcode: 0x1A), new(Op.Stack, Opcode: 0x1B), new(Op.Stack, 5, 0x1E)]);
+        code.AddRange(Enumerable.Repeat(new PortableTypedInstruction(Op.Stack, Opcode: 0x12), 5));
+        code.Add(new(Op.Return));
+        var root = new PortableTypedFunction([], 0, I(), code.ToArray());
+        var baseline = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, localStackRotation: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+        }
+    }
+
     [Fact]
     public void ReadonlyLoanAndIdentityOnlyForwardingWorkWithAttenuatedRights()
     {

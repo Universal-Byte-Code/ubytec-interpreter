@@ -46,12 +46,14 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     private bool sealedLocalUnchanged;
     private bool sealedLocalSuffix;
     private int suffixCount, suffixRemove;
+    private int suffixRotateDepth, suffixRotateCount;
     private TOperand? suffixValue;
 
     private void ClearLocalSuffix()
     {
         sealedLocalSuffix = false;
         suffixCount = suffixRemove = 0;
+        suffixRotateDepth = suffixRotateCount = 0;
         suffixValue = null;
     }
 
@@ -139,6 +141,19 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         return new(this, generation, Pc, nextPc);
     }
 
+    // A small rotation contains no speculative operand references. Its
+    // coordinates belong to this exact sealed stack generation.
+    protected LocalWorkspaceReceipt PrepareLocalRotation(int nextPc, int depth, int count)
+    {
+        if (depth < 2 || depth > 6 || depth > Stack.Count ||
+            count < 1 || count >= depth)
+            throw new InvalidOperationException("Invalid local rotation workspace.");
+        var receipt = PrepareLocalSuffix(nextPc, 0, null);
+        suffixRotateDepth = depth;
+        suffixRotateCount = count;
+        return receipt;
+    }
+
     internal void ValidateLocalWorkspace(LocalWorkspaceReceipt receipt)
     {
         RequireExecutable();
@@ -167,7 +182,18 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         {
             int remove = suffixRemove;
             var append = suffixValue;
+            int depth = suffixRotateDepth, rotate = suffixRotateCount;
             ClearLocalSuffix();
+            if (depth != 0)
+            {
+                int start = Stack.Count - depth;
+                for (int i = 0; i < rotate; i++)
+                {
+                    var first = Stack[start];
+                    for (int j = start; j < Stack.Count - 1; j++) Stack[j] = Stack[j + 1];
+                    Stack[^1] = first;
+                }
+            }
             if (remove != 0) Stack.RemoveRange(Stack.Count - remove, remove);
             if (append is not null) Stack.Add(append);
             Pc = receipt.NextPc;

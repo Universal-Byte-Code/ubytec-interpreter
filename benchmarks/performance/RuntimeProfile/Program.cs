@@ -137,7 +137,8 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         unchangedLocalStack: options.Name != "no-unchanged-local-stack",
         localStackSuffix: options.Name != "no-local-stack-suffix",
         bindingStackSuffix: options.Name != "no-binding-stack-suffix",
-        extendedStackSuffix: options.Name != "no-extended-stack-suffix");
+        extendedStackSuffix: options.Name != "no-extended-stack-suffix",
+        localStackRotation: options.Name != "no-local-stack-rotation");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {
@@ -266,7 +267,7 @@ static void RunAblation(string workload, long? expected, int contexts)
 {
     string[] names = ["adaptive", "disabled", "sparse", "no-feedback", "no-shapes",
         "no-frontier", "fixed-parallel", "no-joint", "no-period-hints",
-        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "stable-round-dispatch", "no-public-boolean-memo", "no-local-scratch-swap", "no-unchanged-local-stack", "no-local-stack-suffix", "no-binding-stack-suffix", "no-extended-stack-suffix"];
+        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "stable-round-dispatch", "no-public-boolean-memo", "no-local-scratch-swap", "no-unchanged-local-stack", "no-local-stack-suffix", "no-binding-stack-suffix", "no-extended-stack-suffix", "no-local-stack-rotation"];
     var variants = names.Select(name => Workload(workload, new ProfileOptions(name))).ToArray();
     int events;
     // Replay equivalence is checked outside the timed interval. All
