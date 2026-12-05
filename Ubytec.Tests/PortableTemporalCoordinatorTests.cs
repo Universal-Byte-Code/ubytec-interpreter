@@ -9,6 +9,69 @@ public sealed class PortableTemporalCoordinatorTests
         new(key, kind, value);
 
     [Fact]
+    public void ExclusiveRegionBudgetIsBoundedByFuelQuantumCapacityAndNextAdmission()
+    {
+        using var c = new PortableTemporalCoordinator(maxEvents: 600);
+        var context = c.CreateContext();
+        Assert.Equal(0, c.GetExclusiveTypedRegionBudget(context, 0, 100));
+        Assert.Equal(0, c.GetExclusiveTypedRegionBudget(context, 100, 0));
+        Assert.Equal(17, c.GetExclusiveTypedRegionBudget(context, 50, 17));
+        Assert.Equal(256, c.GetExclusiveTypedRegionBudget(context, 500, 500));
+        Assert.Throws<ArgumentOutOfRangeException>(() => c.GetExclusiveTypedRegionBudget(context, -1, 1));
+        c.QueueAdmission(new(1, 4, PortableAdmissionKind.CancelContext, context.Ordinal));
+        Assert.Equal(3, c.GetExclusiveTypedRegionBudget(context, 100, 100));
+        Assert.Equal(0UL, c.Round);
+        Assert.Single(c.Events);
+        Assert.Empty(c.Journal);
+        c.RunRound(k => Turn(k, PortableTurnKind.Yield));
+        Assert.Equal(2, c.GetExclusiveTypedRegionBudget(context, 100, 100));
+        c.RunRound(k => Turn(k, PortableTurnKind.Yield));
+        c.RunRound(k => Turn(k, PortableTurnKind.Yield));
+        Assert.Equal(0, c.GetExclusiveTypedRegionBudget(context, 100, 100));
+        c.RunRound(k => Turn(k, PortableTurnKind.Yield));
+        Assert.Equal(0, c.GetExclusiveTypedRegionBudget(context, 100, 100));
+
+        using var limited = new PortableTemporalCoordinator(maxEvents: 4);
+        var other = limited.CreateContext();
+        Assert.Equal(3, limited.GetExclusiveTypedRegionBudget(other, 50, 50));
+        Assert.Equal(0, limited.GetExclusiveTypedRegionBudget(context, 50, 50));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void ExclusiveRegionBudgetRejectsClockAndTimerAuthority(bool clock, bool timer)
+    {
+        using var c = new PortableTemporalCoordinator();
+        var context = c.CreateContext(clock, timer);
+        Assert.Equal(0, c.GetExclusiveTypedRegionBudget(context, 100, 100));
+    }
+
+    [Fact]
+    public void ExclusiveRegionBudgetRejectsMultipleParticipantsAndInRoundQueries()
+    {
+        using var c = new PortableTemporalCoordinator();
+        var a = c.CreateContext();
+        c.RunRound(k =>
+        {
+            Assert.Throws<InvalidOperationException>(() => c.GetExclusiveTypedRegionBudget(a, 100, 100));
+            return Turn(k, PortableTurnKind.Yield);
+        });
+        Assert.Equal(100, c.GetExclusiveTypedRegionBudget(a, 100, 100));
+
+        using var multi = new PortableTemporalCoordinator();
+        var b = multi.CreateContext();
+        multi.CreateContext();
+        Assert.Equal(0, multi.GetExclusiveTypedRegionBudget(b, 100, 100));
+        using var liveClock = new PortableTemporalCoordinator(source: () => 0UL);
+        var d = liveClock.CreateContext();
+        Assert.Equal(0, liveClock.GetExclusiveTypedRegionBudget(d, 100, 100));
+        using var replay = new PortableTemporalCoordinator(replay: []);
+        var e = replay.CreateContext();
+        Assert.Equal(0, replay.GetExclusiveTypedRegionBudget(e, 100, 100));
+    }
+
+    [Fact]
     public void CoordinatorPublishesCanonicalEmptyDependenciesAndRetainsCreationEdge()
     {
         using var c = new PortableTemporalCoordinator();
