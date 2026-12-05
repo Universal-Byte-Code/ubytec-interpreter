@@ -682,10 +682,17 @@ internal sealed class RuntimeExecutionContext<TFrame, TOperand> where TFrame : c
     internal void CommitExecuteTurn<TState>(RuntimeTurnDecision decision,
         TState state, Action<TState, TFrame> apply)
     {
+        apply(state, RequireExecuteFrame(decision));
+    }
+
+    // Trusted ordered-commit adapter: share exactly the ordinary execution
+    // phase and decision checks, without copying a callback state tuple.
+    internal TFrame RequireExecuteFrame(RuntimeTurnDecision decision)
+    {
         if (decision.Kind != RuntimeTurnKind.Execute)
             throw new InvalidOperationException("Expected an ordinary execute turn.");
         RequireRunningForInstruction();
-        apply(state, Frames.Peek());
+        return Frames.Peek();
     }
 
     // Scope transitions occur in both running and aborting activations.

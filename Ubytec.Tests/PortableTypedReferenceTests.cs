@@ -307,6 +307,44 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(false, 128, false)]
+    [InlineData(true, 128, false)]
+    [InlineData(false, 256, true)]
+    [InlineData(true, 256, true)]
+    public void DirectLocalCommitPreservesReplayAndExactFuel(bool parallel, int fuel, bool returns)
+    {
+        var code = Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+            .Concat(returns ? new[] { Number(42), new PortableTypedInstruction(Op.Return) }
+                : new[] { new PortableTypedInstruction(Op.Jump, 0) }).ToArray();
+        var root = new PortableTypedFunction([], 0, I(), code);
+        var baseline = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, directLocalCommit: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, directLocalCommit: true);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.GetType(), optimized.Results[i].Fault?.GetType());
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+            if (returns)
+            {
+                Assert.Null(optimized.Results[i].Fault);
+                Assert.Equal(42L, optimized.Results[i].Value!.Value.Bits);
+            }
+            else
+            {
+                Assert.NotNull(optimized.Results[i].Fault);
+                Assert.Equal(0, optimized.Results[i].RemainingFuel);
+            }
+        }
+    }
+
     [Fact]
     public void PublicBooleanMemoPreservesExactTypeBitsAndVisibility()
     {
