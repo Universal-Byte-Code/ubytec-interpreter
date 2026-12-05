@@ -359,6 +359,37 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
         origin = default;
     }
 
+    // The local-only typed admission owns an exact empty incoming edge
+    // list and has already checked the previous event identity. At sequence
+    // >= 3 the predecessor cannot be a fresh affine prefix (those exist
+    // only at sequence 1); sequence 2 has already normalized such a base.
+    // No new base change is possible. Keep the sparse/Verify path independent.
+    internal bool TryPrepareLocalAdvance(PortableRuntimeEventId id,
+        ulong commitSequence, PortableRuntimeEventId previous, ulong previousCommitSequence)
+    {
+        if (mode != PortableLiveCausalMode.Adaptive || id.Sequence < 3) return false;
+        if (id.Context.Session != session || commitSequence != (ulong)committedCount + 1 ||
+            previous.Context != id.Context || previous.Sequence != id.Sequence - 1 ||
+            previousCommitSequence == 0 || previousCommitSequence > (ulong)committedCount)
+            throw new InvalidDataException("Invalid local causal advance.");
+        return true;
+    }
+
+    internal long LocalAdvanceHits { get; private set; }
+
+    internal void AppendLocalAdvance(PortableRuntimeEventId id, ulong commitSequence,
+        PortableRuntimeEventId previous)
+    {
+        if (mode != PortableLiveCausalMode.Adaptive || id.Sequence < 3 ||
+            commitSequence != (ulong)committedCount + 1)
+            throw new InvalidDataException("Invalid local causal append.");
+        frontier.AdvanceAdmitted(id, previous, Array.Empty<PortableRuntimeEventId>());
+        // ResolveValidated will recover the unchanged base from its
+        // existing change history; no per-event causal record is needed.
+        committedCount++;
+        LocalAdvanceHits++;
+    }
+
     internal Row Prepare(PortableAdmittedOrder order, PortableAdmittedOrder previous,
         PortableAdmittedOrder latest, Func<PortableRuntimeEventId, PortableAdmittedOrder> resolve)
     {

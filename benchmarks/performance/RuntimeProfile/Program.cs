@@ -103,7 +103,8 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         jointRegionPlanning: options.Name != "no-joint",
         operationalPeriodHints: options.Name != "no-period-hints",
         longInstructionPeriods: options.Name != "no-long-periods",
-        instructionGeometrySharing: options.Name != "no-geometry-sharing");
+        instructionGeometrySharing: options.Name != "no-geometry-sharing",
+        localCausalAdvance: options.Name != "no-local-advance");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {
@@ -232,7 +233,7 @@ static void RunAblation(string workload, long? expected, int contexts)
 {
     string[] names = ["adaptive", "disabled", "sparse", "no-feedback", "no-shapes",
         "no-frontier", "fixed-parallel", "no-joint", "no-period-hints",
-        "no-long-periods", "no-geometry-sharing"];
+        "no-long-periods", "no-geometry-sharing", "no-local-advance"];
     var variants = names.Select(name => Workload(workload, new ProfileOptions(name))).ToArray();
     int events;
     // Replay equivalence is checked outside the timed interval. All
@@ -253,7 +254,7 @@ static void RunAblation(string workload, long? expected, int contexts)
     const int samples = 7;
     var elapsed = new double[names.Length, samples];
     var bytes = new long[names.Length, samples];
-    Console.WriteLine("ablation,workload,variant,sample,events,elapsed_ns,allocated_bytes,gen0,gen1,gen2,causal_events,frontier_reuses,serial_rounds,parallel_rounds,joint_reuses,shape_hits,period_hints,period_hint_hits,predicted_pages,prediction_fallbacks,long_periods,longest_period,geometry_hits");
+    Console.WriteLine("ablation,workload,variant,sample,events,elapsed_ns,allocated_bytes,gen0,gen1,gen2,causal_events,frontier_reuses,serial_rounds,parallel_rounds,joint_reuses,shape_hits,period_hints,period_hint_hits,predicted_pages,prediction_fallbacks,long_periods,longest_period,geometry_hits,local_causal_advances");
     for (int sample = -2; sample < samples; ++sample)
         for (int pass = 0; pass < names.Length; ++pass)
         {
@@ -272,7 +273,7 @@ static void RunAblation(string workload, long? expected, int contexts)
             elapsed[index, sample] = ns;
             bytes[index, sample] = used;
             Console.WriteLine(FormattableString.Invariant(
-                $"ablation,{workload},{names[index]},{sample},{events},{ns:F0},{used},{GC.CollectionCount(0)-g0},{GC.CollectionCount(1)-g1},{GC.CollectionCount(2)-g2},{run.IndexedCausalEvents},{run.CausalFrontierReuses},{run.CausalSerialPreparationRounds},{run.CausalParallelPreparationRounds},{run.Results.Sum(r => r.JointRegionReuses)},{run.Results.Sum(r => r.SharedCausalShapeHits)},{run.OperationalPeriodHints},{run.OperationalPeriodHintHits},{run.PredictedInstructionPages},{run.InstructionPredictionFallbacks},{run.LearnedLongInstructionPeriods},{run.LongestLearnedInstructionPeriod},{run.InstructionGeometryHits}"));
+                $"ablation,{workload},{names[index]},{sample},{events},{ns:F0},{used},{GC.CollectionCount(0)-g0},{GC.CollectionCount(1)-g1},{GC.CollectionCount(2)-g2},{run.IndexedCausalEvents},{run.CausalFrontierReuses},{run.CausalSerialPreparationRounds},{run.CausalParallelPreparationRounds},{run.Results.Sum(r => r.JointRegionReuses)},{run.Results.Sum(r => r.SharedCausalShapeHits)},{run.OperationalPeriodHints},{run.OperationalPeriodHintHits},{run.PredictedInstructionPages},{run.InstructionPredictionFallbacks},{run.LearnedLongInstructionPeriods},{run.LongestLearnedInstructionPeriod},{run.InstructionGeometryHits},{run.LocalCausalAdvanceHits}"));
         }
     Console.WriteLine("ablation_median,workload,variant,events,median_ns,median_allocated_bytes,ns_per_event,bytes_per_event");
     for (int i = 0; i < names.Length; ++i)

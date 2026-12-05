@@ -1407,6 +1407,15 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private PortableAdmittedOrder RequireOrder(PortableRuntimeEventId id) =>
         TryGetOrder(id, out var order) ? order : throw new InvalidDataException("Unknown committed causal identity.");
 
+    private bool _disableLocalCausalAdvance;
+    internal void DisableLocalCausalAdvance()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _disableLocalCausalAdvance = true;
+    }
+    internal long LocalCausalAdvanceHits => _causal?.LocalAdvanceHits ?? 0;
+
     private bool _disableCausalPlanningFeedback;
     internal void DisableCausalPlanningFeedback()
     {
@@ -1613,12 +1622,14 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             throw new InvalidDataException("Invalid deferred instruction identity or domain.");
         PortableContextEventIndex? index;
         PortableAdmittedOrder last;
+        PortableRuntimeEventId previousId;
         ulong logical;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationCausality))
         {
             _indices.TryGetValue(id.Context.Ordinal, out index);
             last = index is null ? default : _events[index.Last];
-            if (id.Sequence != checked((last.IsPresent ? last.Id.Sequence : 0) + 1))
+            previousId = last.IsPresent ? last.Id : default;
+            if (id.Sequence != checked(previousId.Sequence + 1))
                 throw new InvalidDataException("Event sequence is duplicated or has a gap.");
             logical = checked((last.IsPresent ? last.LogicalTime : 0) + 1);
         }
@@ -1626,7 +1637,14 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationProjection))
             order = PrepareInstructionRow(id, logical, round, typed);
         var causal = _causal;
-        var causalRow = causal is null ? default : causal.Prepare(order, last, default, _resolveCausalOrder!);
+        // Only this canonical empty-edge deferred instruction path may
+        // issue the local advance. No guessed metadata or scheduler hint
+        // participates in the causal proof.
+        bool localAdvance = !_disableLocalCausalAdvance && causal is not null &&
+            last.IsPresent && causal.TryPrepareLocalAdvance(id, (ulong)_events.Count + 1,
+                previousId, last.CommitSequence);
+        var causalRow = causal is null || localAdvance ? default :
+            causal.Prepare(order, last, default, _resolveCausalOrder!);
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationStorage))
         {
             int position = _events.Count;
@@ -1639,12 +1657,14 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             _events.Add(order);
             if (!_individualInstructionRows)
                 _instructionPage!.MarkCommitted(position & PortableDeferredInstructionPage.Mask);
-            causal?.Append(causalRow, order, last);
+            if (localAdvance) causal!.AppendLocalAdvance(id, (ulong)position + 1, previousId);
+            else causal?.Append(causalRow, order, last);
             if ((position & PortableDeferredInstructionPage.Mask) == PortableDeferredInstructionPage.Mask)
                 SealInstructionPage();
         }
         return _disableCausalPlanningFeedback || causal is null
-            ? PortableCausalContinuation.Unavailable : causal.ClassifyLocalContinuation(causalRow, last);
+            ? PortableCausalContinuation.Unavailable : localAdvance
+                ? PortableCausalContinuation.StableLocalBase : causal.ClassifyLocalContinuation(causalRow, last);
     }
 
     private PortablePublishedEvent Commit(PortableRuntimeEventId id, PortableLifecycleEvent? lifecycle,

@@ -1051,6 +1051,70 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void LocalCausalAdvanceMatchesIndependentOracleAcrossAffineAndMixedBases()
+    {
+        var session = Guid.NewGuid();
+        var a = new PortableRuntimeContextId(session, 1);
+        var b = new PortableRuntimeContextId(session, 2);
+        var c = new PortableRuntimeContextId(session, 3);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var site = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        using var baseline = new PortableEventPublication(session, 128, PortableEventDomain.Semantic);
+        using var optimized = new PortableEventPublication(session, 128, PortableEventDomain.Semantic);
+        using var oracle = new PortableEventPublication(session, 128, PortableEventDomain.Semantic);
+        baseline.DisableLocalCausalAdvance();
+        var ids = new List<PortableRuntimeEventId>();
+        foreach (var ledger in new[] { baseline, optimized, oracle })
+        {
+            ledger.EnableCausalIndex(ReferenceEquals(ledger, oracle)
+                ? PortableLiveCausalMode.Verify : PortableLiveCausalMode.Adaptive);
+            ids.Clear();
+            void Emit(PortableRuntimeContextId ctx, ulong seq, params PortableRuntimeEventId[] edges)
+            {
+                var id = new PortableRuntimeEventId(ctx, seq);
+                ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield,
+                    (ulong)ids.Count + 1, 0, edges));
+                ids.Add(id);
+            }
+            void Local(PortableRuntimeContextId ctx, ulong seq)
+            {
+                var id = new PortableRuntimeEventId(ctx, seq);
+                ledger.PublishTypedInstruction(id, (ulong)ids.Count + 1, site,
+                    Array.Empty<PortableRuntimeEventId>());
+                ids.Add(id);
+            }
+            Emit(a, 1);
+            Emit(b, 1, new PortableRuntimeEventId(a, 1)); // fresh affine prefix
+            Local(b, 2); // must normalize the affine prefix, not bypass it
+            Emit(c, 1);
+            Local(a, 2);
+            Local(a, 3);
+            Local(b, 3);
+            Emit(b, 4, new PortableRuntimeEventId(c, 1)); // mixed base
+            for (ulong i = 5; i <= 24; ++i) Local(b, i);
+            Emit(a, 4, new PortableRuntimeEventId(b, 20)); // cross-context join from a fast row
+            Local(a, 5);
+            Local(b, 25);
+        }
+        Assert.Equal(0L, baseline.LocalCausalAdvanceHits);
+        Assert.Equal(0L, oracle.LocalCausalAdvanceHits);
+        Assert.Equal(24L, optimized.LocalCausalAdvanceHits);
+        Assert.Equal(baseline.StoredCausalBases, optimized.StoredCausalBases);
+        Assert.Equal(baseline.StoredCausalAffineRuns, optimized.StoredCausalAffineRuns);
+        Assert.Equal(oracle.CausalFrontier(), optimized.CausalFrontier());
+        using var expected = new PortableSnapshotTrace(oracle.Events);
+        using var actual = new PortableSnapshotTrace(optimized.Events);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        foreach (var left in ids)
+            foreach (var right in ids)
+            {
+                var relation = oracle.CompareCausal(left, right);
+                Assert.Equal(relation, baseline.CompareCausal(left, right));
+                Assert.Equal(relation, optimized.CompareCausal(left, right));
+            }
+    }
+
+    [Fact]
     public void MemoizedInstructionPagesMatchIndependentPatternsAndReplay()
     {
         var session = Guid.NewGuid();

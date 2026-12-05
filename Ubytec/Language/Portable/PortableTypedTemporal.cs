@@ -69,7 +69,8 @@ internal static class PortableTypedTemporal
         bool recurrentRegions = true, bool causalPlanningFeedback = true, bool causalShapeMemo = true,
         bool causalFrontierReuse = true, bool causalAdaptivePreparation = true,
         bool jointRegionPlanning = true, bool operationalPeriodHints = true,
-        bool longInstructionPeriods = true, bool instructionGeometrySharing = true)
+        bool longInstructionPeriods = true, bool instructionGeometrySharing = true,
+        bool localCausalAdvance = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -98,6 +99,7 @@ internal static class PortableTypedTemporal
         if (!operationalPeriodHints) coordinator.Publication.DisableOperationalPeriodHints();
         if (!longInstructionPeriods) coordinator.Publication.DisableLongInstructionPeriods();
         if (!instructionGeometrySharing) coordinator.Publication.DisableInstructionGeometrySharing();
+        if (!localCausalAdvance) coordinator.Publication.DisableLocalCausalAdvance();
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes,
             maxIndividuals: maxIndividuals, maxLoans: maxLoans, decodedPayload: decoded, specializeRegions: specializeRegions, recurrentRegions: recurrentRegions,
             causalShapeMemo: causalPlanningFeedback && causalShapeMemo &&

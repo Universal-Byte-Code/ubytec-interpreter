@@ -22,6 +22,7 @@ internal static class RuntimeExecutionSession
         internal int LearnedLongInstructionPeriods { get; init; }
         internal int LongestLearnedInstructionPeriod { get; init; }
         internal long InstructionGeometryHits { get; init; }
+        internal long LocalCausalAdvanceHits { get; init; }
     }
 
     internal static Outcome<TResult> Run<TEntry, TState, TProposal, TResult>(
@@ -93,7 +94,8 @@ internal static class RuntimeExecutionSession
                 InstructionPredictionFallbacks = coordinator.Publication.InstructionPredictionFallbackCount,
                 LearnedLongInstructionPeriods = coordinator.Publication.LearnedLongInstructionPeriods,
                 LongestLearnedInstructionPeriod = coordinator.Publication.LongestLearnedInstructionPeriod,
-                InstructionGeometryHits = coordinator.Publication.InstructionGeometryHits };
+                InstructionGeometryHits = coordinator.Publication.InstructionGeometryHits,
+                LocalCausalAdvanceHits = coordinator.Publication.LocalCausalAdvanceHits };
         }
         catch
         {
