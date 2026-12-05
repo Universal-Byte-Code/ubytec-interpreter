@@ -4,10 +4,122 @@ using System.Security.Cryptography;
 
 namespace Ubytec.Language.Portable;
 
-public enum PortableTemporalEffectKind { ClockSample, TimerSample, TimerRegister, TimerExpire, TimerCancel, ContextCreated, ContextTerminated, ContextCancelled, CancelAdmission, Yield, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, MessageSend, MessageReceive, ReceiveCancel, ClockRevokeAdmission, ClockGrantRevoked, SourceActivationEnter, SourceActivationLeave,
-    SourceActivationAbort, ScopeEnter, ScopeLeave, SourceStatement, SourceExpression, SourceFault, ConfidentialRevocation, ConfidentialRevokeAdmission, Declassify, TypedActivationEnter, TypedActivationLeave, TypedActivationAbort, TypedInstruction, TypedCall, TypedFault, MessageReceiveEmpty, MessageReceiveWait, SharedRetire, MessageReceiveInvalidated, SharedCreate, AggregateRead, AggregateWrite, AggregateRetire, AggregateCreate, NominalCapabilityRevokeAdmission, NominalCapabilitySurrender, NominalCapabilityQuery }
-public enum PortableEventDomain { Diagnostic, Semantic }
-public enum PortableEventVisibility { Public, Secret }
+/// <summary>Kinds of coordinator-owned semantic effects.</summary>
+public enum PortableTemporalEffectKind
+{
+    /// <summary>Admitted clock observation.</summary>
+    ClockSample,
+    /// <summary>Admitted timer clock sample.</summary>
+    TimerSample,
+    /// <summary>Registration of a timer wait.</summary>
+    TimerRegister,
+    /// <summary>Expiration of a registered timer.</summary>
+    TimerExpire,
+    /// <summary>Cancellation of a registered timer.</summary>
+    TimerCancel,
+    /// <summary>Creation of a runtime context.</summary>
+    ContextCreated,
+    /// <summary>Termination of a runtime context.</summary>
+    ContextTerminated,
+    /// <summary>Cancellation of a runtime context.</summary>
+    ContextCancelled,
+    /// <summary>Admission of a cancellation request.</summary>
+    CancelAdmission,
+    /// <summary>Admitted yield.</summary>
+    Yield,
+    /// <summary>Read from a scalar shared location.</summary>
+    SharedRead,
+    /// <summary>Write to a scalar shared location.</summary>
+    SharedWrite,
+    /// <summary>Atomic addition to a shared location.</summary>
+    SharedAdd,
+    /// <summary>Scalar compare-exchange attempt.</summary>
+    SharedCompareExchange,
+    /// <summary>Committed channel send.</summary>
+    MessageSend,
+    /// <summary>Committed channel delivery.</summary>
+    MessageReceive,
+    /// <summary>Cancellation of a receive wait.</summary>
+    ReceiveCancel,
+    /// <summary>Admission of clock revocation.</summary>
+    ClockRevokeAdmission,
+    /// <summary>Revocation of a context clock grant.</summary>
+    ClockGrantRevoked,
+    /// <summary>Entry into a managed source invocation.</summary>
+    SourceActivationEnter,
+    /// <summary>Normal source invocation exit.</summary>
+    SourceActivationLeave,
+    /// <summary>Aborted source invocation cleanup.</summary>
+    SourceActivationAbort,
+    /// <summary>Entry into a dynamic lexical scope.</summary>
+    ScopeEnter,
+    /// <summary>Exit from a dynamic lexical scope.</summary>
+    ScopeLeave,
+    /// <summary>Managed source statement event.</summary>
+    SourceStatement,
+    /// <summary>Managed source expression event.</summary>
+    SourceExpression,
+    /// <summary>Managed source fault event.</summary>
+    SourceFault,
+    /// <summary>Applied confidentiality revocation.</summary>
+    ConfidentialRevocation,
+    /// <summary>Admission of confidentiality revocation.</summary>
+    ConfidentialRevokeAdmission,
+    /// <summary>Admitted explicit confidentiality release.</summary>
+    Declassify,
+    /// <summary>Entry into a typed invocation.</summary>
+    TypedActivationEnter,
+    /// <summary>Normal typed invocation exit.</summary>
+    TypedActivationLeave,
+    /// <summary>Aborted typed invocation cleanup.</summary>
+    TypedActivationAbort,
+    /// <summary>Admitted typed instruction event.</summary>
+    TypedInstruction,
+    /// <summary>Typed call event.</summary>
+    TypedCall,
+    /// <summary>Typed execution fault.</summary>
+    TypedFault,
+    /// <summary>Receive that found no available message.</summary>
+    MessageReceiveEmpty,
+    /// <summary>Registration of a receive wait.</summary>
+    MessageReceiveWait,
+    /// <summary>Retirement of a scalar shared location.</summary>
+    SharedRetire,
+    /// <summary>Invalidation of a receive.</summary>
+    MessageReceiveInvalidated,
+    /// <summary>Creation of a scalar shared location.</summary>
+    SharedCreate,
+    /// <summary>Read from an aggregate shared location.</summary>
+    AggregateRead,
+    /// <summary>Write to an aggregate shared location.</summary>
+    AggregateWrite,
+    /// <summary>Retirement of an aggregate location.</summary>
+    AggregateRetire,
+    /// <summary>Creation of an aggregate location.</summary>
+    AggregateCreate,
+    /// <summary>Admission of nominal capability revocation.</summary>
+    NominalCapabilityRevokeAdmission,
+    /// <summary>Surrender of a nominal capability.</summary>
+    NominalCapabilitySurrender,
+    /// <summary>Nominal capability query.</summary>
+    NominalCapabilityQuery
+}
+/// <summary>Separates diagnostic observations from semantic runtime events.</summary>
+public enum PortableEventDomain
+{
+    /// <summary>Diagnostic observation domain.</summary>
+    Diagnostic,
+    /// <summary>Committed semantic effect domain.</summary>
+    Semantic
+}
+/// <summary>Information-flow label for event projection.</summary>
+public enum PortableEventVisibility
+{
+    /// <summary>Payload may appear in the public projection.</summary>
+    Public,
+    /// <summary>Public projection retains order and causal metadata but omits payload.</summary>
+    Secret
+}
 
 /// <summary>Resident-local identity in the event's session and context.
 /// Digest identifies the admitted artifact, not the dynamic instance.</summary>
@@ -19,6 +131,7 @@ public sealed record PortableTypedActivationSite(ulong InstanceOrdinal, ulong Ac
 [CLSCompliant(false)]
 public sealed record PortableTypedInstructionSite(PortableTypedActivationSite Activation,
     int InstructionOrdinal, string Opcode);
+/// <summary>Typed event attribution to an activation and optional instruction or callee.</summary>
 [CLSCompliant(false)]
 public sealed record PortableTypedEventData(PortableTypedActivationSite Activation,
     PortableTypedInstructionSite? Instruction = null, PortableTypedActivationSite? Callee = null);
@@ -64,6 +177,7 @@ public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableT
         AggregateValueMessage is null ? null :
         new(Shared, Message, DesignationMessage, ReferentType, Aggregate, AggregateMessage, AggregateValueMessage);
 
+    /// <summary>Optional scalar shared-resource effect metadata.</summary>
     public PortableSharedEffectData? Shared
     {
         get => resources?.Shared;
@@ -71,6 +185,7 @@ public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableT
             Normalize((resources ?? new ResourceFields()) with { Shared = value });
     }
 
+    /// <summary>Optional scalar channel effect metadata.</summary>
     public PortableMessageEffectData? Message
     {
         get => resources?.Message;
@@ -78,6 +193,7 @@ public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableT
             Normalize((resources ?? new ResourceFields()) with { Message = value });
     }
 
+    /// <summary>Optional designation transport metadata.</summary>
     public PortableDesignationMessageEffectData? DesignationMessage
     {
         get => resources?.DesignationMessage;
@@ -85,6 +201,7 @@ public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableT
             Normalize((resources ?? new ResourceFields()) with { DesignationMessage = value });
     }
 
+    /// <summary>Optional primitive type of the referenced value.</summary>
     public Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType? ReferentType
     {
         get => resources?.ReferentType;
@@ -92,6 +209,7 @@ public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableT
             Normalize((resources ?? new ResourceFields()) with { ReferentType = value });
     }
 
+    /// <summary>Optional aggregate resource effect metadata.</summary>
     public PortableAggregateEffectData? Aggregate
     {
         get => resources?.Aggregate;
@@ -99,6 +217,7 @@ public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableT
             Normalize((resources ?? new ResourceFields()) with { Aggregate = value });
     }
 
+    /// <summary>Optional aggregate designation message metadata.</summary>
     public PortableAggregateMessageEffectData? AggregateMessage
     {
         get => resources?.AggregateMessage;
@@ -106,6 +225,7 @@ public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableT
             Normalize((resources ?? new ResourceFields()) with { AggregateMessage = value });
     }
 
+    /// <summary>Optional aggregate value message metadata.</summary>
     public PortableAggregateValueMessageEffectData? AggregateValueMessage
     {
         get => resources?.AggregateValueMessage;
@@ -114,6 +234,7 @@ public sealed record PortableTemporalEffect(PortableRuntimeEventId Id, PortableT
     }
 }
 
+/// <summary>Scalar executor boundary and accounting metadata.</summary>
 [CLSCompliant(false)]
 public sealed record PortableScalarEventData(ulong Round, PortableScalarBoundaryKind Kind,
     ulong Fuel, PortableInstructionOccurrence? Occurrence, ulong? Result,
@@ -142,6 +263,7 @@ public sealed record PortablePublishedEvent(
 
     private readonly object identity = PackIdentity(Id, Effect);
 
+    /// <summary>Committed event identity.</summary>
     public PortableRuntimeEventId Id
     {
         get => identity switch
@@ -153,6 +275,7 @@ public sealed record PortablePublishedEvent(
         init => identity = PackIdentity(value, Effect);
     }
 
+    /// <summary>Optional coordinator-owned semantic effect.</summary>
     public PortableTemporalEffect? Effect
     {
         get => identity switch
@@ -192,6 +315,7 @@ public sealed record PortablePublishedEvent(
 
     private readonly object? observations = Pack(Dependency, Lifecycle, Instruction, Fault, Scope);
 
+    /// <summary>Optional additional causal predecessor.</summary>
     public PortableRuntimeEventId? Dependency
     {
         get => observations is ObservationFields fields ? fields.Dependency :
@@ -199,6 +323,7 @@ public sealed record PortablePublishedEvent(
         init => observations = Pack(value, Lifecycle, Instruction, Fault, Scope);
     }
 
+    /// <summary>Optional invocation lifecycle observation.</summary>
     public PortableLifecycleEvent? Lifecycle
     {
         get => observations is ObservationFields fields ? fields.Lifecycle :
@@ -206,6 +331,7 @@ public sealed record PortablePublishedEvent(
         init => observations = Pack(Dependency, value, Instruction, Fault, Scope);
     }
 
+    /// <summary>Optional verified instruction observation.</summary>
     public PortableRuntimeEvent? Instruction
     {
         get => observations is ObservationFields fields ? fields.Instruction :
@@ -213,6 +339,7 @@ public sealed record PortablePublishedEvent(
         init => observations = Pack(Dependency, Lifecycle, value, Fault, Scope);
     }
 
+    /// <summary>Optional runtime fault observation.</summary>
     public PortableRuntimeFault? Fault
     {
         get => observations is ObservationFields fields ? fields.Fault :
@@ -220,6 +347,7 @@ public sealed record PortablePublishedEvent(
         init => observations = Pack(Dependency, Lifecycle, Instruction, value, Scope);
     }
 
+    /// <summary>Optional dynamic scope observation.</summary>
     public PortableObservedScopeEvent? Scope
     {
         get => observations is ObservationFields fields ? fields.Scope :
@@ -227,10 +355,12 @@ public sealed record PortablePublishedEvent(
         init => observations = Pack(Dependency, Lifecycle, Instruction, Fault, value);
     }
 
+    /// <summary>Information-flow label used by public projection.</summary>
     public PortableEventVisibility Visibility { get; init; } = PortableEventVisibility.Public;
 
     // A secret event is still an event in the same order. The unprivileged
     // projection includes causal identities, never its semantic payload.
+    /// <summary>Project causal order and expose payload only for public events.</summary>
     public PortableOrderedEvent ProjectPublic()
     {
         var edges = Effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>();

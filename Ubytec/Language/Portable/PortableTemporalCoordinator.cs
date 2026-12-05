@@ -4,27 +4,113 @@ using System.Text.Json;
 
 namespace Ubytec.Language.Portable;
 
+/// <summary>Identity of a proposed primary turn.</summary>
+/// <param name="Round">Coordinator round.</param>
+/// <param name="Context">Proposing runtime context.</param>
 [CLSCompliant(false)]
 public readonly record struct PortableTurnKey(ulong Round, PortableRuntimeContextId Context);
-public enum PortableTurnKind { Yield, SampleClock, SleepUntil, Spawn, Terminate, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, Send, Receive, Declassify }
+/// <summary>Kinds of primary turn proposals.</summary>
+public enum PortableTurnKind
+{
+    /// <summary>Yield without requesting another effect.</summary>
+    Yield,
+    /// <summary>Request a clock observation.</summary>
+    SampleClock,
+    /// <summary>Request a timer wait.</summary>
+    SleepUntil,
+    /// <summary>Request creation of a context.</summary>
+    Spawn,
+    /// <summary>Request context termination.</summary>
+    Terminate,
+    /// <summary>Read a shared cell.</summary>
+    SharedRead,
+    /// <summary>Write a shared cell.</summary>
+    SharedWrite,
+    /// <summary>Atomically add to a shared cell.</summary>
+    SharedAdd,
+    /// <summary>Conditionally replace a shared cell.</summary>
+    SharedCompareExchange,
+    /// <summary>Send through an admitted channel.</summary>
+    Send,
+    /// <summary>Receive through an admitted channel.</summary>
+    Receive,
+    /// <summary>Request an authorized confidentiality release.</summary>
+    Declassify
+}
+/// <summary>Worker proposal; the coordinator independently admits effects.</summary>
+/// <param name="Key">Turn identity.</param>
+/// <param name="Kind">Requested operation.</param>
+/// <param name="Value">Operation-specific scalar operand.</param>
+/// <param name="ClockGrant">Requested clock grant for a spawned context.</param>
+/// <param name="TimerGrant">Requested timer grant for a spawned context.</param>
+/// <param name="Shared">Shared operation operands, if applicable.</param>
+/// <param name="Message">Channel operation operands, if applicable.</param>
+/// <param name="Release">Requested release capability, if applicable.</param>
+/// <param name="ReleaseSlot">Requested release slot, if applicable.</param>
 [CLSCompliant(false)]
 public readonly record struct PortableTurnProposal(PortableTurnKey Key, PortableTurnKind Kind,
     ulong Value = 0, bool ClockGrant = false, bool TimerGrant = false,
     PortableSharedRequest? Shared = null, PortableMessageRequest? Message = null,
     PortableDeclassificationCapability? Release = null, uint? ReleaseSlot = null);
-public enum PortableRoundState { Progressed, Quiescent, Terminated }
-public enum PortableAdmissionKind { TimerSample, CancelWait, CancelContext, RevokeClock, RevokeConfidential, RevokeNominalCapability }
+/// <summary>Outcome of one coordinator round.</summary>
+public enum PortableRoundState
+{
+    /// <summary>The round made progress.</summary>
+    Progressed,
+    /// <summary>No currently eligible work can progress.</summary>
+    Quiescent,
+    /// <summary>No live contexts remain.</summary>
+    Terminated
+}
+/// <summary>Kinds of host admissions recorded for replay.</summary>
+public enum PortableAdmissionKind
+{
+    /// <summary>Admit a timer clock sample.</summary>
+    TimerSample,
+    /// <summary>Cancel a wait.</summary>
+    CancelWait,
+    /// <summary>Cancel a context.</summary>
+    CancelContext,
+    /// <summary>Revoke clock access.</summary>
+    RevokeClock,
+    /// <summary>Admit a confidentiality revocation.</summary>
+    RevokeConfidential,
+    /// <summary>Admit a nominal capability revocation.</summary>
+    RevokeNominalCapability
+}
+/// <summary>Ordered host admission for deterministic replay.</summary>
+/// <param name="Ordinal">Admission ordinal.</param>
+/// <param name="Round">Round at which admission takes effect.</param>
+/// <param name="Kind">Admission kind.</param>
+/// <param name="Value">Kind-specific encoded operand.</param>
 [CLSCompliant(false)]
 public readonly record struct PortableJournalEntry(ulong Ordinal, ulong Round, PortableAdmissionKind Kind, ulong Value);
+/// <summary>Admitted clock observation.</summary>
+/// <param name="Round">Coordinator round.</param>
+/// <param name="ContextOrdinal">Observing context ordinal.</param>
+/// <param name="Nanoseconds">Observed clock reading in nanoseconds.</param>
+/// <param name="RequestOrdinal">Associated request ordinal.</param>
 [CLSCompliant(false)]
 public readonly record struct PortableClockObservation(ulong Round, ulong ContextOrdinal, ulong Nanoseconds, ulong RequestOrdinal);
+/// <summary>Clock reading in a specific domain.</summary>
+/// <param name="Domain">Clock domain identity.</param>
+/// <param name="Nanoseconds">Reading in nanoseconds.</param>
 [CLSCompliant(false)]
 public readonly record struct PortableClockInstant(Guid Domain, ulong Nanoseconds);
+/// <summary>Clock identity and declared source characteristics.</summary>
+/// <param name="Id">Clock domain identity.</param>
+/// <param name="Source">Clock source descriptor.</param>
+/// <param name="ResolutionNanoseconds">Reported resolution, if known.</param>
+/// <param name="ExcludesSuspend">Whether suspend is excluded, if known.</param>
 [CLSCompliant(false)]
 public sealed record PortableClockDomain(Guid Id, string Source, ulong? ResolutionNanoseconds, bool? ExcludesSuspend);
+/// <summary>Fixed-duration advancement with retained remainder.</summary>
+/// <param name="Steps">Number of steps selected.</param>
+/// <param name="Remainder">Unconsumed duration.</param>
 [CLSCompliant(false)]
 public readonly record struct PortableFixedSteps(ulong Steps, ulong Remainder)
 {
+    /// <summary>Advance by whole fixed-duration steps, bounded by the supplied cap.</summary>
     public static PortableFixedSteps Advance(ulong accumulator, ulong elapsed, ulong duration, ulong cap)
     {
         if (duration == 0) throw new ArgumentOutOfRangeException(nameof(duration));
@@ -39,6 +125,15 @@ internal readonly record struct PortableSnapshotClockPolicy(string Source, ulong
     internal string Project() => JsonSerializer.Serialize(new { Source, ResolutionNanoseconds, ExcludesSuspend });
 }
 
+/// <summary>Captured semantic replay state; not a portable authority token.</summary>
+/// <param name="Round">Captured coordinator round.</param>
+/// <param name="Trace">Projected committed event trace.</param>
+/// <param name="Contexts">Captured context state.</param>
+/// <param name="Journal">Committed admissions.</param>
+/// <param name="Observations">Recorded clock observations.</param>
+/// <param name="Pending">Pending admissions.</param>
+/// <param name="ClockPolicy">Clock source policy projection.</param>
+/// <param name="Resources">Captured resource state.</param>
 [CLSCompliant(false)]
 public sealed record PortableTemporalSnapshot(ulong Round, IReadOnlyList<string> Trace,
     IReadOnlyList<string> Contexts, IReadOnlyList<PortableJournalEntry> Journal,
@@ -47,6 +142,7 @@ public sealed record PortableTemporalSnapshot(ulong Round, IReadOnlyList<string>
 {
     private string? legacyClockPolicy = ClockPolicy;
     private PortableSnapshotClockPolicy? typedClockPolicy;
+    /// <summary>Canonical clock policy projection used in replay comparisons.</summary>
     public string ClockPolicy
     {
         get => typedClockPolicy is { } policy ? policy.Project() : legacyClockPolicy!;
@@ -74,6 +170,7 @@ public sealed record PortableTemporalSnapshot(ulong Round, IReadOnlyList<string>
 
     // Record copies share the trace owner, if any. Dispose only after all
     // trusted replay consumers have finished reading that trace.
+    /// <summary>Release any owned trace and snapshot backing stores after replay consumers finish.</summary>
     public void Dispose()
     {
         try { (Trace as IDisposable)?.Dispose(); }

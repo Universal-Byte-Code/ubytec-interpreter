@@ -7,9 +7,12 @@ namespace Ubytec.Language.Portable;
 [CLSCompliant(false)]
 public sealed class PortableCallableSignature
 {
+    /// <summary>Index of the declared return type.</summary>
     public uint ReturnTypeIndex { get; }
+    /// <summary>Ordered argument type indices.</summary>
     public IReadOnlyList<uint> ArgumentTypeIndices { get; }
 
+    /// <summary>Snapshot the ordered scalar signature.</summary>
     public PortableCallableSignature(uint returnTypeIndex, IReadOnlyList<uint> argumentTypeIndices)
     {
         ArgumentNullException.ThrowIfNull(argumentTypeIndices);
@@ -25,11 +28,16 @@ public sealed class PortableCallableSignature
 [CLSCompliant(false)]
 public sealed class PortableCallableTable
 {
+    /// <summary>Maximum number of callable slots in one function bank.</summary>
     public const int MaxSlotsPerFunction = 4096;
+    /// <summary>Maximum number of slots across all banks.</summary>
     public const int MaxTotalSlots = 65536;
+    /// <summary>Maximum argument count in one callable signature.</summary>
     public const int MaxSignatureArguments = 1024;
+    /// <summary>Immutable function-indexed banks of slot signatures.</summary>
     public IReadOnlyList<IReadOnlyList<PortableCallableSignature>> Banks { get; }
 
+    /// <summary>Validate bank limits and snapshot the declarations.</summary>
     public PortableCallableTable(IReadOnlyList<IReadOnlyList<PortableCallableSignature>> banks)
     {
         ArgumentNullException.ThrowIfNull(banks);
@@ -46,6 +54,7 @@ public sealed class PortableCallableTable
         Banks = copy.AsReadOnly();
     }
 
+    /// <summary>Resolve a slot signature in the specified function bank.</summary>
     public PortableCallableSignature Get(int function, uint slot)
     {
         if (function < 0 || function >= Banks.Count || slot >= (uint)Banks[function].Count)
@@ -53,6 +62,7 @@ public sealed class PortableCallableTable
         return Banks[function][(int)slot];
     }
 
+    /// <summary>Encode the declaration table in canonical little-endian wire order.</summary>
     public byte[] Encode()
     {
         using var output = new MemoryStream();

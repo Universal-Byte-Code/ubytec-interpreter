@@ -5,22 +5,65 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
+/// <summary>Independent permissions over an admitted shared location.</summary>
 [Flags]
-public enum PortableSharedRights { Read = 1, Write = 2, Atomic = 4, Retire = 8 }
+public enum PortableSharedRights
+{
+    /// <summary>Observe the current cell value.</summary>
+    Read = 1,
+    /// <summary>Replace the cell value.</summary>
+    Write = 2,
+    /// <summary>Perform atomic read-modify-write operations.</summary>
+    Atomic = 4,
+    /// <summary>Retire an eligible public location.</summary>
+    Retire = 8
+}
+/// <summary>Identity of an admitted shared location; not a grant.</summary>
+/// <param name="Session">Owning runtime session.</param>
+/// <param name="Ordinal">Non-reused location ordinal.</param>
 [CLSCompliant(false)]
 public readonly record struct PortableSharedLocationId(Guid Session, ulong Ordinal);
+/// <summary>Operands for a proposed shared operation.</summary>
+/// <param name="Location">Target location identity.</param>
+/// <param name="Operand">Operation operand or replacement value.</param>
+/// <param name="Expected">Comparison value for compare-exchange.</param>
 [CLSCompliant(false)]
 public readonly record struct PortableSharedRequest(PortableSharedLocationId Location, ulong Operand = 0, ulong Expected = 0);
+/// <summary>Proposed scalar channel operation.</summary>
+/// <param name="Peer">Other endpoint of the directed channel.</param>
+/// <param name="Payload">Scalar payload for a send.</param>
 [CLSCompliant(false)]
 public readonly record struct PortableMessageRequest(PortableRuntimeContextId Peer, ulong Payload = 0);
+/// <summary>Committed scalar shared-resource effect.</summary>
+/// <param name="Location">Replay-local location ordinal.</param>
+/// <param name="Before">Cell value before the operation.</param>
+/// <param name="After">Cell value after the operation.</param>
+/// <param name="BeforeVersion">Version before admission.</param>
+/// <param name="AfterVersion">Version after admission.</param>
+/// <param name="Operand">Requested operand.</param>
+/// <param name="Expected">Requested comparison value.</param>
+/// <param name="Written">Whether the operation committed a write.</param>
+/// <param name="Primitive">Admitted scalar representation.</param>
 [CLSCompliant(false)]
 public sealed record PortableSharedEffectData(ulong Location, ulong Before, ulong After,
     ulong BeforeVersion, ulong AfterVersion, ulong Operand, ulong Expected, bool Written, PrimitiveType Primitive = PrimitiveType.UInt64);
+/// <summary>Committed scalar message metadata.</summary>
+/// <param name="Source">Source context ordinal.</param>
+/// <param name="Destination">Destination context ordinal.</param>
+/// <param name="Payload">Transported scalar value.</param>
+/// <param name="PayloadType">Declared scalar type when present.</param>
 [CLSCompliant(false)]
 public sealed record PortableMessageEffectData(ulong Source, ulong Destination, ulong Payload,
     PrimitiveType? PayloadType = null);
 // Public-only designation transport metadata. Location is a replay-local
 // identity ordinal in the admitted batch medium, not a scalar payload.
+/// <summary>Public designation transport metadata; neither a scalar value nor a transferred grant.</summary>
+/// <param name="Source">Source context ordinal.</param>
+/// <param name="Destination">Destination context ordinal.</param>
+/// <param name="SourceBinder">Source domain binder.</param>
+/// <param name="DestinationBinder">Destination domain binder.</param>
+/// <param name="Location">Replay-local location ordinal when present.</param>
+/// <param name="Primitive">Referent primitive type.</param>
 [CLSCompliant(false)]
 public sealed record PortableDesignationMessageEffectData(ulong Source, ulong Destination,
     Guid SourceBinder, Guid DestinationBinder, ulong? Location, PrimitiveType Primitive = PrimitiveType.UInt64);
@@ -76,10 +119,13 @@ public sealed partial class PortableTemporalCoordinator
     private readonly int _maxLocations, _maxChannels, _maxMessages;
     private int _messageCount;
 
+    /// <summary>Number of blocked scalar receive requests.</summary>
     public int BlockedReceiveCount => _blocked.Count;
+    /// <summary>Number of pending messages counted against the shared queue budget.</summary>
     public int QueuedMessageCount => _messageCount;
 
     // Host admission only, before the first round. Names alone are not grants.
+    /// <summary>Create an unsigned scalar location during initial host admission.</summary>
     [CLSCompliant(false)]
     public PortableSharedLocationId CreateSharedLocation(ulong initial, PortableEventVisibility visibility = PortableEventVisibility.Public) =>
         CreateSharedLocationCore(initial, visibility, PrimitiveType.UInt64);
@@ -99,6 +145,7 @@ public sealed partial class PortableTemporalCoordinator
         return new(Session, ordinal);
     }
 
+    /// <summary>Grant the specified rights to a live context during initial host admission.</summary>
     [CLSCompliant(false)]
     public void GrantShared(PortableRuntimeContextId context, PortableSharedLocationId location, PortableSharedRights rights)
     {
@@ -112,6 +159,7 @@ public sealed partial class PortableTemporalCoordinator
     }
 
     // A directional channel grants its source send and its destination receive, and nothing else.
+    /// <summary>Admit a directional scalar channel; source may send and destination may receive.</summary>
     [CLSCompliant(false)]
     public void GrantChannel(PortableRuntimeContextId source, PortableRuntimeContextId destination,
         PortableEventVisibility visibility = PortableEventVisibility.Public) =>
