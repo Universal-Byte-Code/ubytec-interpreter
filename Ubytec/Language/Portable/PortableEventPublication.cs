@@ -1190,6 +1190,14 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private PortableAdmittedOrder RequireOrder(PortableRuntimeEventId id) =>
         TryGetOrder(id, out var order) ? order : throw new InvalidDataException("Unknown committed causal identity.");
 
+    private bool _disableCausalPlanningFeedback;
+    internal void DisableCausalPlanningFeedback()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _disableCausalPlanningFeedback = true;
+    }
+
     internal int VerifiedCausalCount => _causal?.Count ?? 0;
     internal int StoredCausalBases => _causal?.StoredBases ?? 0;
     internal int StoredCausalAffineRuns => _causal?.StoredAffineRuns ?? 0;
@@ -1364,7 +1372,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // Only the coordinator's already-admitted public instruction path may
     // use this entrypoint. First-context creation, explicit policy edges
     // and eager differential mode use the ordinary semantic admission path.
-    internal void PublishTypedInstruction(PortableRuntimeEventId id, ulong round,
+    internal PortableCausalContinuation PublishTypedInstruction(PortableRuntimeEventId id, ulong round,
         PortableTypedEventData typed, IReadOnlyList<PortableRuntimeEventId> dependencies)
     {
         if (typed.Instruction is not { } site || site.InstructionOrdinal < 0 ||
@@ -1377,7 +1385,10 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.TypedInstruction,
                 round, (ulong)site.InstructionOrdinal, dependencies, typed.Activation.ActivationOrdinal,
                 Typed: typed));
-            return;
+            // Creation, explicit edges and eager publication do not issue
+            // a local-only certificate. Retain the ordinary planning path.
+            return _disableCausalPlanningFeedback ? PortableCausalContinuation.Unavailable :
+                _causal?.LocalContinuationBoundary ?? PortableCausalContinuation.Unavailable;
         }
         using var publicationProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Publish);
         RequireCapacity();
@@ -1415,6 +1426,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             if ((position & PortableDeferredInstructionPage.Mask) == PortableDeferredInstructionPage.Mask)
                 SealInstructionPage();
         }
+        return _disableCausalPlanningFeedback || causal is null
+            ? PortableCausalContinuation.Unavailable : causal.ClassifyLocalContinuation(causalRow, last);
     }
 
     private PortablePublishedEvent Commit(PortableRuntimeEventId id, PortableLifecycleEvent? lifecycle,

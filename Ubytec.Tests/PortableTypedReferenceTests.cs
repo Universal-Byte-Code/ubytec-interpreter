@@ -148,6 +148,53 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(false, 128)]
+    [InlineData(true, 128)]
+    [InlineData(false, 5)]
+    [InlineData(true, 5)]
+    public void CausalPlanningFeedbackPromotesFirstVisitWithoutChangingReplayOrFuel(bool parallel, int fuel)
+    {
+        var root = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 16)
+                .Append(Number(42)).Append(new PortableTypedInstruction(Op.Return)).ToArray());
+        var baseline = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, causalPlanningFeedback: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.Events.Count, optimized.Events.Count);
+        Assert.Equal(baseline.IndexedCausalEvents, optimized.IndexedCausalEvents);
+        for (int i = 0; i < baseline.Results.Count; ++i)
+        {
+            var a = baseline.Results[i];
+            var b = optimized.Results[i];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(a.Fault?.GetType(), b.Fault?.GetType());
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            Assert.Equal(0L, a.CausalRegionContinuations);
+            Assert.True(b.CausalRegionContinuations > 0);
+        }
+    }
+
+    [Fact]
+    public void CausalFeedbackDoesNotActivateWithoutAdaptiveSurface()
+    {
+        var root = new PortableTypedFunction([], 0, I(),
+            [new(Op.Nop), new(Op.Nop), Number(42), new(Op.Return)]);
+        foreach (var mode in new[] { PortableLiveCausalMode.Disabled, PortableLiveCausalMode.Sparse })
+        {
+            var outcome = PortableTypedTemporal.Run([root], [0], causalMode: mode);
+            using var snapshot = outcome.Snapshot;
+            Assert.Null(outcome.Results[0].Fault);
+            Assert.Equal(0L, outcome.Results[0].CausalRegionContinuations);
+        }
+    }
+
     [Fact]
     public void RegionHeatNeverMistakesEvictedOrCollidingEntriesForRecurrence()
     {

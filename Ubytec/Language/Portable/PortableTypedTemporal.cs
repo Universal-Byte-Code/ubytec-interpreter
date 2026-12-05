@@ -43,6 +43,7 @@ internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exce
     internal int RemainingFuel { get; init; }
     // Diagnostic only: a planning decision reused inside a recurrent region.
     internal long HotRegionContinuations { get; init; }
+    internal long CausalRegionContinuations { get; init; }
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
     internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
 }
@@ -61,7 +62,7 @@ internal static class PortableTypedTemporal
         IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
         int maxMessages = 4096, int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
         PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled, bool specializeRegions = true,
-        bool recurrentRegions = true)
+        bool recurrentRegions = true, bool causalPlanningFeedback = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -84,6 +85,7 @@ internal static class PortableTypedTemporal
         using var coordinator = new PortableTemporalCoordinator(maxEvents: eventBound, maxContexts: roots.Length,
             maxMessages: maxMessages);
         if (causalMode != PortableLiveCausalMode.Disabled) coordinator.EnableCausalIndex(causalMode);
+        if (!causalPlanningFeedback) coordinator.Publication.DisableCausalPlanningFeedback();
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes,
             maxIndividuals: maxIndividuals, maxLoans: maxLoans, decodedPayload: decoded, specializeRegions: specializeRegions, recurrentRegions: recurrentRegions);
     }
@@ -522,6 +524,8 @@ internal static class PortableTypedTemporal
         private Frame? hotFrame;
         private int hotPc = -1;
         private long hotRegionContinuations;
+        private bool causalContinuation;
+        private long causalRegionContinuations;
         private static readonly Boundary EmptyBoundary = new();
         private readonly Func<Frame, RuntimeFrameIntent> turnIntent = f =>
             new(dispatch.Sites[f.Plan].Topology.Path(f.Pc), Reenter: f.Reentry);
@@ -593,6 +597,7 @@ internal static class PortableTypedTemporal
             {
                 RemainingFuel = fuel,
                 HotRegionContinuations = hotRegionContinuations,
+                CausalRegionContinuations = causalRegionContinuations,
                 Residences = dispatch.Residences,
                 Activations = Array.AsReadOnly(activations.ToArray())
             };
@@ -643,7 +648,8 @@ internal static class PortableTypedTemporal
             {
                 if (TryHotContinuation())
                 {
-                    hotRegionContinuations++;
+                    if (causalContinuation) causalRegionContinuations++;
+                    else hotRegionContinuations++;
                     decision = new(RuntimeTurnKind.Execute);
                 }
                 else decision = execution.PlanTurn<int>(static f => f, turnIntent);
@@ -1120,6 +1126,7 @@ internal static class PortableTypedTemporal
             // No stale cursor survives any intervening commit or fault.
             hotFrame = null;
             hotPc = -1;
+            causalContinuation = false;
             bool local = prepared.LocalWorkspace.IsPresent;
             if (local)
             {
@@ -1206,17 +1213,24 @@ internal static class PortableTypedTemporal
             // Reuse already committed region heat, never speculative
             // preparation, to stabilize the exact journal site references.
             bool wasHot = hasRegion && frame.IsHotRegion(region.Start);
-            coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc, wasHot ? region : null);
+            var evidence = coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc, wasHot ? region : null);
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.ApplyState))
                 frame.CommitLocalWorkspace(prepared.LocalWorkspace);
             frame.Reentry = prepared.Reentry;
             if (hasRegion)
             {
                 bool hot = startPc == region.Start ? frame.ObserveRegion(region.Start) : wasHot;
-                if (hot && frame.Reentry is null && region.Continues(startPc, frame.Pc))
+                // The evidence describes the committed local base only.
+                // Static region admission and the existing next-turn guards
+                // still prove the specialized planning decision. No work
+                // is moved across turns, resources, or causal boundaries.
+                bool stable = evidence == PortableCausalContinuation.StableLocalBase;
+                bool boundary = evidence == PortableCausalContinuation.Boundary;
+                if (!boundary && (hot || stable) && frame.Reentry is null && region.Continues(startPc, frame.Pc))
                 {
                     hotFrame = frame;
                     hotPc = frame.Pc;
+                    causalContinuation = stable && !hot;
                 }
             }
         }

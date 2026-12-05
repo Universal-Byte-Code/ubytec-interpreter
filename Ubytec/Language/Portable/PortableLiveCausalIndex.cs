@@ -4,8 +4,14 @@ namespace Ubytec.Language.Portable;
 // graph of PortableEventPublication. Not a general temporal topology engine:
 // commit positions are realization ranks, not universal temporal coordinates.
 // No payloads, guest authority, persistence, or scheduling decisions enter
-// this index. Sparse vectors remain an independent oracle during integration.
+// this index. The trusted adapter can use conservative post-commit evidence
+// to select an already admissible local planning specialization.
+// Sparse vectors remain an independent oracle during integration.
 internal enum PortableLiveCausalMode { Disabled, Sparse, Adaptive, Verify }
+
+// Neither StableLocalBase nor Boundary is a proof of future independence.
+// It describes the just-admitted occurrence, not a permission to execute.
+internal enum PortableCausalContinuation : byte { Unavailable, StableLocalBase, Boundary }
 
 internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMode mode,
     bool reuseDominatedBase = true, bool reuseLastCompletion = true)
@@ -174,6 +180,19 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     }
 
     private Dictionary<ulong, BaseHistory>? histories;
+
+    internal PortableCausalContinuation LocalContinuationBoundary => useSurface
+        ? PortableCausalContinuation.Boundary : PortableCausalContinuation.Unavailable;
+
+    // Called only after Append succeeds. No new lookup, allocation, join or
+    // frontier walk: the surface admission already computed this evidence.
+    internal PortableCausalContinuation ClassifyLocalContinuation(Row row, PortableAdmittedOrder previous)
+    {
+        if (!useSurface) return PortableCausalContinuation.Unavailable;
+        return previous.IsPresent && row.Id.Context == previous.Id.Context &&
+            row.Affine is null && !row.BaseChanged
+            ? PortableCausalContinuation.StableLocalBase : PortableCausalContinuation.Boundary;
+    }
 
     // Index by actual identity geometry, not adjacency in global commit
     // order. Every stored progression member was explicitly admitted.

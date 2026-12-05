@@ -1208,6 +1208,36 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void LocalCausalFeedbackRejectsCreationAndExplicitEdgesAndDisabledModes()
+    {
+        var session = Guid.NewGuid();
+        var parent = new PortableRuntimeContextId(session, 1);
+        var child = new PortableRuntimeContextId(session, 2);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        foreach (var mode in new[] { PortableLiveCausalMode.Disabled, PortableLiveCausalMode.Sparse,
+            PortableLiveCausalMode.Adaptive, PortableLiveCausalMode.Verify })
+        {
+            using var ledger = new PortableEventPublication(session, 8, PortableEventDomain.Semantic);
+            if (mode != PortableLiveCausalMode.Disabled) ledger.EnableCausalIndex(mode);
+            bool surface = mode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify;
+            var boundary = surface ? PortableCausalContinuation.Boundary : PortableCausalContinuation.Unavailable;
+            var stable = surface ? PortableCausalContinuation.StableLocalBase : PortableCausalContinuation.Unavailable;
+            Assert.Equal(boundary, ledger.PublishTypedInstruction(new(parent, 1), 1, typed, Array.Empty<PortableRuntimeEventId>()));
+            Assert.Equal(stable, ledger.PublishTypedInstruction(new(parent, 2), 2, typed, Array.Empty<PortableRuntimeEventId>()));
+            ledger.RegisterCreation(child, new(parent, 2));
+            Assert.Equal(boundary, ledger.PublishTypedInstruction(new(child, 1), 3, typed, Array.Empty<PortableRuntimeEventId>()));
+            // The first follow-up of an affine creation prefix can also
+            // transition its representation, so only assert the stable
+            // subsequent local advance after that transition.
+            ledger.PublishTypedInstruction(new(child, 2), 4, typed, Array.Empty<PortableRuntimeEventId>());
+            Assert.Equal(stable, ledger.PublishTypedInstruction(new(child, 3), 5, typed, Array.Empty<PortableRuntimeEventId>()));
+            Assert.Equal(boundary, ledger.PublishTypedInstruction(new(child, 4), 6, typed, [new(parent, 2)]));
+            Assert.Equal(6, ledger.EventCount);
+        }
+    }
+
+    [Fact]
     public void ComparePagedStorageWithGrowingList()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
