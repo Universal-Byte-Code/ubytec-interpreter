@@ -261,6 +261,73 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void PublicSnapshotViewOwnsFixedPrefixIndependentlyOfBothOwners()
+    {
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        using var ledger = new PortableEventPublication(ctx.Session, 8, PortableEventDomain.Semantic);
+        var first = ledger.Publish(new PortableTemporalEffect(new(ctx, 1),
+            PortableTemporalEffectKind.Yield, 1, 0, Array.Empty<PortableRuntimeEventId>()));
+        using var snapshot = new PortableSnapshotTrace(ledger.Events);
+        Assert.Null(snapshot.SharePublicEvents(2));
+        var events = Assert.IsAssignableFrom<IReadOnlyList<PortablePublishedEvent>>(snapshot.SharePublicEvents(1));
+        Assert.False(events is IList<PortablePublishedEvent>);
+        var second = ledger.Publish(new PortableTemporalEffect(new(ctx, 2),
+            PortableTemporalEffectKind.Yield, 2, 0, Array.Empty<PortableRuntimeEventId>()));
+        Assert.Null(snapshot.SharePublicEvents(ledger.Events.Count));
+        using var longer = new PortableSnapshotTrace(ledger.Events);
+        var longerEvents = Assert.IsAssignableFrom<IReadOnlyList<PortablePublishedEvent>>(longer.SharePublicEvents(2));
+        ledger.Dispose();
+        snapshot.Dispose();
+        Assert.Throws<ObjectDisposedException>(() => snapshot.ReadEvent(0));
+        Assert.Same(first, Assert.Single(events));
+        longer.Dispose();
+        Assert.Same(first, longerEvents[0]);
+        Assert.Same(second, longerEvents[1]);
+    }
+
+    [Fact]
+    public void MixedSnapshotNeverSharesSecretRowsThroughPublicView()
+    {
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        using var ledger = new PortableEventPublication(ctx.Session, 8, PortableEventDomain.Semantic);
+        ledger.Publish(new PortableTemporalEffect(new(ctx, 1),
+            PortableTemporalEffectKind.Yield, 1, 42, Array.Empty<PortableRuntimeEventId>()),
+            PortableEventVisibility.Secret);
+        using var snapshot = new PortableSnapshotTrace(ledger.Events);
+        Assert.Null(snapshot.SharePublicEvents(1));
+        Assert.Equal(42UL, snapshot.ReadEvent(0).Effect!.Value);
+    }
+
+    [Fact]
+    public void CompareSharedPublicSnapshotViewAgainstCopy()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var id = new PortableRuntimeEventId(new(Guid.NewGuid(), 1), 1);
+        var value = new PortablePublishedEvent(1, 1, id, null, null, null, null,
+            new(id, PortableTemporalEffectKind.Yield, 1, 0, Array.Empty<PortableRuntimeEventId>()),
+            PortableEventDomain.Semantic);
+        var rows = Enumerable.Repeat(value, count).ToArray();
+        using var snapshot = new PortableSnapshotTrace(rows);
+        for (int sample = -2; sample < 7; sample++)
+            for (int turn = 0; turn < 2; turn++)
+            {
+                bool shared = ((sample + turn) & 1) != 0;
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                IReadOnlyList<PortablePublishedEvent> result = shared
+                    ? snapshot.SharePublicEvents(count)! : Array.AsReadOnly(rows.ToArray());
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                Assert.Equal(count, result.Count);
+                Assert.Same(value, result[count - 1]);
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"publication_snapshot_view_{(shared ? "shared" : "copy")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+            }
+    }
+
+    [Fact]
     public void MeasurePublicSnapshotAllocation()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;

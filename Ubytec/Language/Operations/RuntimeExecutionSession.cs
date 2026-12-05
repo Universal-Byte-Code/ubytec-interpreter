@@ -66,8 +66,13 @@ internal static class RuntimeExecutionSession
             results = collectResults is null
                 ? Array.AsReadOnly(states.Select(result).ToArray())
                 : collectResults(states.Length, i => result(states[i]));
-            return new(results, snapshot,
-                copyEvents ? Array.AsReadOnly(coordinator.Events.ToArray()) : Array.Empty<PortablePublishedEvent>())
+            // The snapshot already owns an exact immutable public prefix.
+            // Reuse it only if result callbacks have not advanced the ledger.
+            IReadOnlyList<PortablePublishedEvent> events = Array.Empty<PortablePublishedEvent>();
+            if (copyEvents)
+                events = (snapshot.Trace as PortableSnapshotTrace)?.SharePublicEvents(coordinator.Events.Count)
+                    ?? Array.AsReadOnly(coordinator.Events.ToArray());
+            return new(results, snapshot, events)
             { IndexedCausalEvents = coordinator.Publication.VerifiedCausalCount };
         }
         catch

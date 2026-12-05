@@ -15,7 +15,9 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
     // Public rows require exactly one reference. Secret rows own a separate
     // encrypted payload and a payload-free order, never a plaintext event.
     private sealed record ProtectedEntry(PortableOrderedEvent Order, PortableEncryptedEventPayload Secret);
-    private readonly object[] entries;
+    private object[] entries;
+    private readonly bool hasSecrets;
+    private bool sharedPublicRows;
     private AesGcm? cipher;
     private readonly object gate = new();
     private bool disposed;
@@ -33,6 +35,7 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
                     entries[i] = value;
                 else if (value.Visibility == PortableEventVisibility.Secret)
                 {
+                    hasSecrets = true;
                     if (cipher is null)
                     {
                         Span<byte> key = stackalloc byte[32];
@@ -78,6 +81,31 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
                 return Format(Open(entry));
             }
         }
+    }
+
+    // A public-only outcome can own the same immutable prefix as the
+    // snapshot. The view owns the array, never the disposable trace or
+    // ledger. Mixed traces keep the existing independent event copy.
+    internal IReadOnlyList<PortablePublishedEvent>? SharePublicEvents(int expectedCount)
+    {
+        lock (gate)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (hasSecrets || entries.Length != expectedCount) return null;
+            sharedPublicRows = true;
+            return new PublicEventView(entries);
+        }
+    }
+
+    private sealed class PublicEventView(object[] rows) : IReadOnlyList<PortablePublishedEvent>
+    {
+        public int Count => rows.Length;
+        public PortablePublishedEvent this[int index] => (PortablePublishedEvent)rows[index];
+        public IEnumerator<PortablePublishedEvent> GetEnumerator()
+        {
+            for (int i = 0; i < rows.Length; i++) yield return this[i];
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     // Only the canonical committed public event may enter this projection.
@@ -180,7 +208,10 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
         {
             if (disposed) return;
             disposed = true;
-            Array.Clear(entries);
+            // A separately returned public view still owns the immutable
+            // prefix. Secret rows are never shared through this path.
+            if (!sharedPublicRows) Array.Clear(entries);
+            entries = Array.Empty<object>();
             cipher?.Dispose();
             cipher = null;
         }
