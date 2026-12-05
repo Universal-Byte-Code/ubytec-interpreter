@@ -164,7 +164,7 @@ public class ConfidentialStackStorageTests
         storage.Replace(snapshot);
         Assert.Equal(new[] { typed }, storage.Snapshot().ToArray());
         snapshot.Clear();
-        Assert.Equal(1, storage.Count);
+        Assert.Single(storage);
         storage.Append(raw);
         storage.Append(typed);
         Assert.Throws<InvalidOperationException>(() => storage.Append(raw));
