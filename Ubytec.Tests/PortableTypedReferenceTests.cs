@@ -456,6 +456,58 @@ public sealed class PortableTypedReferenceTests
         Assert.Equal(participants, seen);
     }
 
+    [Theory]
+    [InlineData(false, 512)]
+    [InlineData(true, 512)]
+    [InlineData(false, 40)]
+    [InlineData(true, 40)]
+    public void JointRegionPlanningPreservesReplayAcrossActivationsAndFuel(bool parallel, int fuel)
+    {
+        var leaf = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+                .Append(Number(42)).Append(new PortableTypedInstruction(Op.Return)).ToArray());
+        var root = new PortableTypedFunction([I()], 0, I(),
+            [new(Op.Call, 1), new(Op.Initialize, 0), new(Op.Call, 1), new(Op.Return)]);
+        var baseline = PortableTypedTemporal.Run([root, leaf], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, jointRegionPlanning: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root, leaf], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.Events.Count, optimized.Events.Count);
+        Assert.Equal(baseline.IndexedCausalEvents, optimized.IndexedCausalEvents);
+        for (int i = 0; i < baseline.Results.Count; ++i)
+        {
+            var a = baseline.Results[i];
+            var b = optimized.Results[i];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            Assert.Equal(a.CausalRegionContinuations, b.CausalRegionContinuations);
+            Assert.Equal(a.HotRegionContinuations, b.HotRegionContinuations);
+            Assert.Equal(a.StableCausalRegionVisits, b.StableCausalRegionVisits);
+            Assert.Equal(a.CausalRegionMetadataHints, b.CausalRegionMetadataHints);
+            Assert.Equal(0L, a.JointRegionReuses);
+            Assert.True(b.JointRegionReuses > 0);
+        }
+    }
+
+    [Fact]
+    public void JointRegionPlanningRequiresCommittedAdaptiveEvidence()
+    {
+        var root = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+                .Append(Number(42)).Append(new PortableTypedInstruction(Op.Return)).ToArray());
+        foreach (var mode in new[] { PortableLiveCausalMode.Disabled, PortableLiveCausalMode.Sparse })
+        {
+            var result = PortableTypedTemporal.Run([root], [0], causalMode: mode);
+            using var snapshot = result.Snapshot;
+            Assert.Equal(0L, result.Results[0].JointRegionReuses);
+        }
+    }
+
     [Fact]
     public void RegionHeatNeverMistakesEvictedOrCollidingEntriesForRecurrence()
     {

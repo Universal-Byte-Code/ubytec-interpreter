@@ -989,6 +989,35 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void CompareJointRegionContinuationAgainstIndependentPlanning()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        var type = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var code = Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 4096)
+            .Append(new PortableTypedInstruction(PortableTypedOperation.Push, LiteralType: type, LiteralBits: 42))
+            .Append(new PortableTypedInstruction(PortableTypedOperation.Return)).ToArray();
+        var root = new PortableTypedFunction([], 0, type, code);
+        foreach (int count in new[] { 1, 4, 16 })
+            for (int sample = -1; sample < 7; ++sample)
+                for (int pass = 0; pass < 2; ++pass)
+                {
+                    bool joint = ((sample + pass) & 1) == 0;
+                    long start = Stopwatch.GetTimestamp();
+                    var run = PortableTypedTemporal.Run([root], Enumerable.Repeat(0, count).ToArray(),
+                        fuel: 8192, causalMode: PortableLiveCausalMode.Adaptive, jointRegionPlanning: joint);
+                    long elapsed = Stopwatch.GetTimestamp() - start;
+                    using var snapshot = run.Snapshot;
+                    Assert.All(run.Results, r => Assert.Null(r.Fault));
+                    Assert.Equal(joint, run.Results.Sum(r => r.JointRegionReuses) > 0);
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"joint_region_{(joint ? "joint" : "independent")},{count},{sample},{run.Events.Count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{run.Results.Sum(r => r.JointRegionReuses)}"));
+                }
+    }
+
+    [Fact]
     public void CompareSharedInstructionGeometryAgainstIndependentLeaves()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
