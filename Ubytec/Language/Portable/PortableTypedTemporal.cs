@@ -5,6 +5,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 using Id = Ubytec.Language.Portable.PortableScopedBindingInstanceId;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 using Update = Ubytec.Language.Operations.EntityBindingStorage<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>.PreparedUpdate;
+using SingleUpdate = Ubytec.Language.Operations.EntityBindingStorage<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>.SingleUpdate;
 
 namespace Ubytec.Language.Portable;
 
@@ -50,6 +51,7 @@ internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exce
     internal long JointRegionReuses { get; init; }
     internal long OrdinaryTurnReceipts { get; init; }
     internal long OrdinaryLocalWorkspaceReceipts { get; init; }
+    internal long SingleBindingReceipts { get; init; }
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
     internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
 }
@@ -73,7 +75,8 @@ internal static class PortableTypedTemporal
         bool jointRegionPlanning = true, bool operationalPeriodHints = true,
         bool longInstructionPeriods = true, bool instructionGeometrySharing = true,
         bool localCausalAdvance = true, bool adaptivePreparationHistory = true,
-        bool ordinaryTurnReceipts = true, bool ordinaryLocalWorkspaces = true)
+        bool ordinaryTurnReceipts = true, bool ordinaryLocalWorkspaces = true,
+        bool singleBindingReceipts = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -110,7 +113,8 @@ internal static class PortableTypedTemporal
                 causalMode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify,
             jointRegionPlanning: causalPlanningFeedback && jointRegionPlanning &&
                 causalMode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify,
-            ordinaryTurnReceipts: ordinaryTurnReceipts, ordinaryLocalWorkspaces: ordinaryLocalWorkspaces);
+            ordinaryTurnReceipts: ordinaryTurnReceipts, ordinaryLocalWorkspaces: ordinaryLocalWorkspaces,
+            singleBindingReceipts: singleBindingReceipts);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -260,15 +264,17 @@ internal static class PortableTypedTemporal
         internal readonly bool JointRegionPlanning;
         internal readonly bool OrdinaryTurnReceipts;
         internal readonly bool OrdinaryLocalWorkspaces;
+        internal readonly bool SingleBindingReceipts;
 
         internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
             string? closedDigest, bool specializeRegions, bool recurrentRegions, bool causalShapeMemo,
-            bool jointRegionPlanning, bool ordinaryTurnReceipts, bool ordinaryLocalWorkspaces)
+            bool jointRegionPlanning, bool ordinaryTurnReceipts, bool ordinaryLocalWorkspaces, bool singleBindingReceipts)
         {
             JointRegionPlanning = specializeRegions && recurrentRegions && jointRegionPlanning;
             OrdinaryTurnReceipts = specializeRegions && ordinaryTurnReceipts;
             OrdinaryLocalWorkspaces = OrdinaryTurnReceipts && ordinaryLocalWorkspaces;
+            SingleBindingReceipts = OrdinaryLocalWorkspaces && singleBindingReceipts;
             Modules = linked?.Modules ?? [new(new("", closedDigest ?? throw new InvalidDataException("Missing typed payload digest."),
                 Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
                 new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
@@ -352,7 +358,7 @@ internal static class PortableTypedTemporal
         int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
         PortableTypedBinary.DecodedPayload? decodedPayload = null, bool specializeRegions = true,
         bool recurrentRegions = true, bool causalShapeMemo = false, bool jointRegionPlanning = false,
-        bool ordinaryTurnReceipts = false, bool ordinaryLocalWorkspaces = false)
+        bool ordinaryTurnReceipts = false, bool ordinaryLocalWorkspaces = false, bool singleBindingReceipts = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -409,7 +415,7 @@ internal static class PortableTypedTemporal
             ? decodedPayload?.ClosedSummariesFor(admitted, maxStack) : null)
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
-            specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts, ordinaryLocalWorkspaces);
+            specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts, ordinaryLocalWorkspaces, singleBindingReceipts);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
@@ -557,6 +563,44 @@ internal static class PortableTypedTemporal
                     return (frame.Pc + 1, true);
                 }).Receipt;
 
+        internal (LocalWorkspaceReceipt Receipt, SingleUpdate Result) PrepareSingleBinding(
+            PortableTypedInstruction instruction, EntityBindingStorage<Id, RuntimeCellValue> storage,
+            SingleUpdate bindings, int maxStack) =>
+            PrepareLocalWorkspace<(Frame Frame, PortableTypedInstruction Instruction,
+                EntityBindingStorage<Id, RuntimeCellValue> Storage, SingleUpdate Bindings, int Limit), SingleUpdate>(
+                (this, instruction, storage, bindings, maxStack), static (state, stack) =>
+                {
+                    using var phase = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.OpcodeEvaluation);
+                    var frame = state.Frame;
+                    var ins = state.Instruction;
+                    var update = state.Bindings;
+                    switch (ins.Operation)
+                    {
+                        case PortableTypedOperation.Designate:
+                            stack.Add(new Operand.Designation(frame.Owned[ins.Argument]));
+                            break;
+                        case PortableTypedOperation.Initialize:
+                            update = state.Storage.InitializeSingle(update, frame.Owned[ins.Argument],
+                                RuntimeCellOperand.CanonicalizeTyped(CoreInstruction.Pop(stack)));
+                            break;
+                        case PortableTypedOperation.Evaluate:
+                            var target = (Operand.Designation)CoreInstruction.Pop(stack);
+                            stack.Add(state.Storage.ReadSingle(update, target.Identity, frame.AccessBinding));
+                            break;
+                        case PortableTypedOperation.Store:
+                        case PortableTypedOperation.StoreResult:
+                            var value = RuntimeCellOperand.CanonicalizeTyped(CoreInstruction.Pop(stack));
+                            var destination = (Operand.Designation)CoreInstruction.Pop(stack);
+                            update = state.Storage.WriteSingle(update, destination.Identity, value, frame.AccessBinding);
+                            if (ins.Operation == PortableTypedOperation.StoreResult) stack.Add(value);
+                            break;
+                        default:
+                            throw new InvalidOperationException("Unsupported single binding workspace.");
+                    }
+                    if (stack.Count > state.Limit) throw new InvalidDataException("Typed temporal stack limit.");
+                    return (frame.Pc + 1, update);
+                });
+
         internal (LocalWorkspaceReceipt Receipt, int? Result) PrepareRegion(PortableTypedRegionPlan regions, int maxStack) =>
             PrepareLocalWorkspace<(PortableTypedRegionPlan Regions, int Pc, int Limit), int?>(
                 (regions, Pc, maxStack), static (state, stack) =>
@@ -606,10 +650,11 @@ internal static class PortableTypedTemporal
         // no access to the workspace or binding overlay; only the current
         // generation of this context's gate can consume it.
         private readonly record struct OrdinaryTurn(Frame Frame, int StartPc, int NextPc,
-            RuntimePreparedFrame<Operand>? Workspace, Update Bindings, int? Reentry,
-            RuntimeFrame<int, Operand>.LocalWorkspaceReceipt LocalWorkspace = default);
+            RuntimePreparedFrame<Operand>? Workspace, Update? Bindings, int? Reentry,
+            RuntimeFrame<int, Operand>.LocalWorkspaceReceipt LocalWorkspace = default,
+            SingleUpdate SingleBindings = default);
         private OrdinaryTurn? ordinaryTurn;
-        private long ordinaryTurnReceipts, ordinaryLocalWorkspaceReceipts;
+        private long ordinaryTurnReceipts, ordinaryLocalWorkspaceReceipts, singleBindingReceipts;
         private Frame? hotFrame;
         private int hotPc = -1;
         private long hotRegionContinuations;
@@ -711,6 +756,7 @@ internal static class PortableTypedTemporal
                 JointRegionReuses = jointRegionReuses,
                 OrdinaryTurnReceipts = ordinaryTurnReceipts,
                 OrdinaryLocalWorkspaceReceipts = ordinaryLocalWorkspaceReceipts,
+                SingleBindingReceipts = singleBindingReceipts,
                 Residences = dispatch.Residences,
                 Activations = Array.AsReadOnly(activations.ToArray())
             };
@@ -783,6 +829,17 @@ internal static class PortableTypedTemporal
                 var ins = function.Code[frame.Pc];
                 if (dispatch.OrdinaryLocalWorkspaces && frame.CanPrepareOrdinaryBinding(ins.Operation))
                 {
+                    if (dispatch.SingleBindingReceipts)
+                    {
+                        var storage = Storage;
+                        var single = storage.PrepareSingleUpdate();
+                        if (ins.Operation == PortableTypedOperation.Initialize) RequireLocalCapacity(1, 0);
+                        var preparedSingle = frame.PrepareSingleBinding(ins, storage, single, maxStack);
+                        var localReceipt = preparedSingle.Receipt;
+                        ordinaryTurn = new(frame, localReceipt.StartPc, localReceipt.NextPc, null, null,
+                            site.Topology.Reentry(localReceipt.StartPc, localReceipt.NextPc), localReceipt, preparedSingle.Result);
+                        return new Prepared(null, Owner: localTurns, Generation: generation);
+                    }
                     var overlay = Storage.PrepareUpdate();
                     if (ins.Operation == PortableTypedOperation.Initialize) RequireLocalCapacity(1, 0);
                     var receipt = frame.PrepareOrdinaryBinding(ins, overlay, maxStack);
@@ -1363,10 +1420,23 @@ internal static class PortableTypedTemporal
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.ApplyState))
             {
                 // Same validation and ownership transfer order as ApplyState.
-                receipt.Bindings.Validate(Storage);
-                if (localWorkspace) frame.CommitLocalWorkspace(receipt.LocalWorkspace);
-                else frame.CommitWorkspace(receipt.Workspace!);
-                receipt.Bindings.Commit(Storage);
+                if (receipt.SingleBindings.IsPresent)
+                {
+                    if (!localWorkspace || receipt.Bindings is not null)
+                        throw new InvalidOperationException("Invalid single binding receipt.");
+                    Storage.ValidateSingle(receipt.SingleBindings);
+                    frame.CommitLocalWorkspace(receipt.LocalWorkspace);
+                    Storage.CommitSingle(receipt.SingleBindings);
+                    singleBindingReceipts++;
+                }
+                else
+                {
+                    var bindings = receipt.Bindings ?? throw new InvalidOperationException("Missing binding overlay.");
+                    bindings.Validate(Storage);
+                    if (localWorkspace) frame.CommitLocalWorkspace(receipt.LocalWorkspace);
+                    else frame.CommitWorkspace(receipt.Workspace!);
+                    bindings.Commit(Storage);
+                }
             }
             if (instruction.Operation == PortableTypedOperation.Initialize)
                 initializedIndividuals.Add(frame.Owned[instruction.Argument]);

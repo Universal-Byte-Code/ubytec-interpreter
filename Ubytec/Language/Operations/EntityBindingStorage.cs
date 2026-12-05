@@ -24,6 +24,56 @@ internal sealed class EntityBindingStorage<TIdentity, TValue>(
     private readonly RuntimeBindingBank<TIdentity, EntityType, EntityOperand<TIdentity, TValue>> cells = new();
     internal PreparedUpdate PrepareUpdate() => new(this);
 
+    // Closed managed adapter: ordinary instructions have at most one
+    // write and never read after staging it. Reuse the same liveness,
+    // access and type checks as the general speculative overlay.
+    internal readonly record struct SingleUpdate(
+        RuntimeBindingBank<TIdentity, EntityType, EntityOperand<TIdentity, TValue>>.SingleUpdate Receipt)
+    {
+        internal bool IsPresent => Receipt.IsPresent;
+    }
+
+    internal SingleUpdate PrepareSingleUpdate() => new(cells.BeginSingleUpdate());
+    internal void ValidateSingle(in SingleUpdate update) => cells.ValidateSingle(update.Receipt);
+    internal void CommitSingle(in SingleUpdate update) => cells.CommitSingle(update.Receipt);
+
+    private void RequireUnwrittenSingle(in SingleUpdate update)
+    {
+        ValidateSingle(update);
+        if (update.Receipt.HasWrite) throw new InvalidOperationException("Ordinary binding update already has a write.");
+    }
+
+    internal EntityOperand<TIdentity, TValue> ReadSingle(in SingleUpdate update, TIdentity id,
+        Func<TIdentity, EntityAccess> access)
+    {
+        RequireUnwrittenSingle(update);
+        var value = Read(id, access, null);
+        ValidateSingle(update);
+        return value;
+    }
+
+    internal SingleUpdate InitializeSingle(in SingleUpdate update, TIdentity id,
+        EntityOperand<TIdentity, TValue> value)
+    {
+        RequireUnwrittenSingle(update);
+        var cell = Get(id);
+        if (cell.Slot.Initialized) throw Invalid("Entity is already initialized.");
+        RequireType(cell, value, null);
+        return new(cells.StageSingle(update.Receipt, id, value));
+    }
+
+    internal SingleUpdate WriteSingle(in SingleUpdate update, TIdentity id,
+        EntityOperand<TIdentity, TValue> value, Func<TIdentity, EntityAccess> access)
+    {
+        RequireUnwrittenSingle(update);
+        var cell = Get(id);
+        RequireAccess(id, access, EntityAccess.Write);
+        if (cell.ReadOnly) throw Invalid("Entity is readonly.");
+        if (!cell.Slot.Initialized) throw Invalid("Entity is not initialized.");
+        RequireType(cell, value, null);
+        return new(cells.StageSingle(update.Receipt, id, value));
+    }
+
     /// <summary>An explicit speculative storage view. It never installs
     /// itself on the live storage object; only Commit publishes changes.</summary>
     internal sealed class PreparedUpdate(EntityBindingStorage<TIdentity, TValue> owner)

@@ -98,6 +98,68 @@ public sealed class PortableTypedReferenceTests
     }
 
     [Fact]
+    public void ManagedSingleBindingReceiptsRejectForeignStaleAndConsumedCopies()
+    {
+        var bank = new Ubytec.Language.Operations.RuntimeBindingBank<int, string, string>();
+        var foreign = new Ubytec.Language.Operations.RuntimeBindingBank<int, string, string>();
+        Assert.True(bank.TryDeclare(1, "type"));
+        var empty = bank.BeginSingleUpdate();
+        var staged = bank.StageSingle(empty, 1, "first");
+        Assert.False(bank.Get(1).Slot.Initialized);
+        Assert.Throws<InvalidOperationException>(() => foreign.ValidateSingle(staged));
+        Assert.Throws<InvalidOperationException>(() => bank.StageSingle(staged, 1, "second"));
+        bank.CommitSingle(staged);
+        Assert.True(bank.Get(1).Slot.TryRead(out var value));
+        Assert.Equal("first", value);
+        Assert.Throws<InvalidOperationException>(() => bank.CommitSingle(staged));
+        Assert.Throws<InvalidOperationException>(() => bank.CommitSingle(empty));
+        var read = bank.BeginSingleUpdate();
+        bank.CommitSingle(read);
+        Assert.Throws<InvalidOperationException>(() => bank.CommitSingle(read));
+        var stale = bank.BeginSingleUpdate();
+        bank.Set(1, "new");
+        Assert.Throws<InvalidOperationException>(() => bank.CommitSingle(stale));
+        var abandoned = bank.BeginSingleUpdate();
+        var current = bank.BeginSingleUpdate();
+        Assert.Throws<InvalidOperationException>(() => bank.CommitSingle(abandoned));
+        bank.CommitSingle(current);
+        Assert.True(bank.Get(1).Slot.TryRead(out value));
+        Assert.Equal("new", value);
+    }
+
+    [Theory]
+    [InlineData(false, 128)]
+    [InlineData(true, 128)]
+    [InlineData(false, 7)]
+    [InlineData(true, 7)]
+    public void SingleBindingReceiptsPreserveReplayLoansAndFuel(bool parallel, int fuel)
+    {
+        var root = new PortableTypedFunction([I(), I(1)], 0, I(),
+            [Number(41), new(Op.Initialize, 0), new(Op.Designate, 0), new(Op.Call, 1),
+             new(Op.Initialize, 1), new(Op.Designate, 1), new(Op.Evaluate), new(Op.Evaluate), new(Op.Return)]);
+        var change = new PortableTypedFunction([I(1)], 1, I(1),
+            [new(Op.Designate, 0), new(Op.Evaluate), Number(55), new(Op.Store),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]);
+        var baseline = PortableTypedTemporal.Run([root, change], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, singleBindingReceipts: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root, change], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+            Assert.Equal(0L, baseline.Results[i].SingleBindingReceipts);
+            Assert.True(optimized.Results[i].SingleBindingReceipts > 0);
+            Assert.Equal(optimized.Results[i].OrdinaryLocalWorkspaceReceipts, optimized.Results[i].SingleBindingReceipts);
+        }
+    }
+
+    [Fact]
     public void ReadonlyLoanAndIdentityOnlyForwardingWorkWithAttenuatedRights()
     {
         var root = new PortableTypedFunction([I(0, TypeModifiers.ReadOnly)], 0, I(),

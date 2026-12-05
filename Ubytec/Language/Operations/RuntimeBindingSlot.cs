@@ -60,7 +60,56 @@ internal sealed class RuntimeBindingBank<TIdentity, TContent, TValue>(
 {
     private readonly Dictionary<TIdentity, RuntimeBindingCell<TContent, TValue>> cells = new();
     private ulong version;
+    private ulong singleGeneration;
     private IRuntimeBindingBacking<TIdentity, TContent, TValue>? storage = backing;
+
+    // Managed-only zero/one-write receipt. No mutable object, dictionary,
+    // native scratch, or live-cell alias is retained by preparation.
+    internal readonly record struct SingleUpdate(
+        RuntimeBindingBank<TIdentity, TContent, TValue>? Owner,
+        ulong Version, ulong Generation, bool HasWrite = false,
+        TIdentity Identity = default!, RuntimeBindingCell<TContent, TValue> Cell = default)
+    {
+        internal bool IsPresent => Owner is not null;
+    }
+
+    internal SingleUpdate BeginSingleUpdate()
+    {
+        if (storage is not null) throw new InvalidOperationException("Single update requires managed storage.");
+        singleGeneration = checked(singleGeneration + 1);
+        return new(this, version, singleGeneration);
+    }
+
+    internal void ValidateSingle(in SingleUpdate update)
+    {
+        if (storage is not null || !ReferenceEquals(update.Owner, this) ||
+            update.Version != version || update.Generation == 0 || update.Generation != singleGeneration)
+            throw new InvalidOperationException("Single binding update is stale, foreign or consumed.");
+        if (update.HasWrite) _ = checked(version + 1);
+    }
+
+    internal SingleUpdate StageSingle(in SingleUpdate update, TIdentity identity, TValue value)
+    {
+        ValidateSingle(update);
+        if (update.HasWrite) throw new InvalidOperationException("Single update already has a write.");
+        var cell = Get(identity);
+        cell.Slot.Set(value);
+        return update with { HasWrite = true, Identity = identity, Cell = cell };
+    }
+
+    internal void CommitSingle(in SingleUpdate update)
+    {
+        ValidateSingle(update);
+        ulong nextGeneration = checked(singleGeneration + 1);
+        if (update.HasWrite)
+        {
+            Publish(update.Identity, update.Cell);
+            version++;
+        }
+        // Even a zero-write receipt is consumed. Opening another receipt
+        // or changing the bank also invalidates every earlier copy.
+        singleGeneration = nextGeneration;
+    }
 
     // A scratch storage is exclusive to one outstanding update; the adapter
     // owns its lifetime and must discard an earlier update before reusing it.
