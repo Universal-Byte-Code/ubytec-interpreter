@@ -779,6 +779,65 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
                         candidate.CompareCausal(candidate.Events[i].Id, candidate.Events[j].Id));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public void LastEventIdentityTracksExactCommittedPrefixAcrossStorageShapes(bool individual, bool eager)
+    {
+        var session = Guid.NewGuid();
+        var contexts = new[] { new PortableRuntimeContextId(session, 1), new PortableRuntimeContextId(session, 2) };
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        using var baseline = new PortableEventPublication(session, 512, PortableEventDomain.Semantic);
+        using var candidate = new PortableEventPublication(session, 512, PortableEventDomain.Semantic);
+        baseline.DisableLastEventIdentity();
+        foreach (var ledger in new[] { baseline, candidate })
+        {
+            if (individual) ledger.EnableIndividualInstructionRows();
+            if (eager) ledger.EnableEagerInstructionEvents();
+            ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        }
+        var empty = Record.Exception(() => { _ = baseline.LastEventId; });
+        Assert.NotNull(empty);
+        Assert.Equal(empty!.GetType(), Record.Exception(() => { _ = candidate.LastEventId; })!.GetType());
+        var sequences = new ulong[2];
+        for (int i = 0; i < 257; ++i)
+        {
+            int lane = i & 1;
+            var id = new PortableRuntimeEventId(contexts[lane], ++sequences[lane]);
+            foreach (var ledger in new[] { baseline, candidate })
+            {
+                if (i == 160)
+                    ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield,
+                        (ulong)i, 123, Array.Empty<PortableRuntimeEventId>()), PortableEventVisibility.Secret);
+                else if (i >= 192 && i % 7 == 0)
+                    ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield,
+                        (ulong)i, 0, Array.Empty<PortableRuntimeEventId>()));
+                else
+                    ledger.PublishTypedInstruction(id, (ulong)i, typed, Array.Empty<PortableRuntimeEventId>());
+                Assert.Equal(id, ledger.LastEventId);
+                if (i == 127 && !eager) Assert.False(ledger.IsEventMaterialized(i));
+            }
+        }
+        var last = candidate.LastEventId;
+        foreach (var ledger in new[] { baseline, candidate })
+        {
+            Assert.Throws<InvalidDataException>(() => ledger.PublishTypedInstruction(
+                new(contexts[0], sequences[0] + 2), 258, typed, Array.Empty<PortableRuntimeEventId>()));
+            Assert.Equal(last, ledger.LastEventId);
+            Assert.Equal(257, ledger.EventCount);
+            Assert.Throws<InvalidOperationException>(() => ledger.DisableLastEventIdentity());
+        }
+        using var expected = new PortableSnapshotTrace(baseline.Events);
+        using var actual = new PortableSnapshotTrace(candidate.Events);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        baseline.Dispose();
+        candidate.Dispose();
+        Assert.Equal(baseline.LastEventId, candidate.LastEventId);
+        Assert.Equal(last, candidate.LastEventId);
+    }
+
     [Fact]
     public void CompareDeferredInstructionPublicationAgainstEager()
     {

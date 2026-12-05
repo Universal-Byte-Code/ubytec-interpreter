@@ -84,7 +84,7 @@ internal static class PortableTypedTemporal
         bool unchangedLocalStack = true, bool localStackSuffix = true,
         bool bindingStackSuffix = true, bool extendedStackSuffix = true, bool localStackRotation = true,
         bool indexedStackEdits = true, bool publicSmallIntegerMemo = false,
-        bool inlineOperandStack = false, bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool fusedPredecessorRead = true, bool generalPredecessorReuse = true)
+        bool inlineOperandStack = false, bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool fusedPredecessorRead = true, bool generalPredecessorReuse = true, bool lastEventIdentity = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -120,6 +120,7 @@ internal static class PortableTypedTemporal
         if (!localCausalAdvance) coordinator.Publication.DisableLocalCausalAdvance();
         if (!fusedPredecessorRead) coordinator.Publication.DisableFusedPredecessorRead();
         if (!generalPredecessorReuse) coordinator.Publication.DisableGeneralPredecessorReuse();
+        if (!lastEventIdentity) coordinator.Publication.DisableLastEventIdentity();
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes,
             maxIndividuals: maxIndividuals, maxLoans: maxLoans, decodedPayload: decoded, specializeRegions: specializeRegions, recurrentRegions: recurrentRegions,
             causalShapeMemo: causalPlanningFeedback && causalShapeMemo &&

@@ -1517,7 +1517,34 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
 
     internal int EventCount => _events.Count;
     internal PortableOrderedEvent LastOrder => MaterializeOrderAt(_events.Count - 1);
-    internal PortableRuntimeEventId LastEventId => _events[_events.Count - 1].Id;
+    // The serial publication owner already has the exact admitted ID.
+    // Keep only its two session-relative coordinates, never a payload,
+    // a page reference, or a duplicate row per event.
+    private ulong _lastContextOrdinal, _lastSequence;
+    private bool _disableLastEventIdentity;
+    internal void DisableLastEventIdentity()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _disableLastEventIdentity = true;
+    }
+
+    internal PortableRuntimeEventId LastEventId =>
+        _disableLastEventIdentity || _events.Count == 0
+            ? _events[_events.Count - 1].Id
+            : new(new PortableRuntimeContextId(session, _lastContextOrdinal), _lastSequence);
+
+    private void AppendOrder(PortableAdmittedOrder order, PortableRuntimeEventId id)
+    {
+        _events.Add(order);
+        // Keep the header synchronized with the visible journal prefix,
+        // before any later causal append or page sealing.
+        if (!_disableLastEventIdentity)
+        {
+            _lastContextOrdinal = id.Context.Ordinal;
+            _lastSequence = id.Sequence;
+        }
+    }
 
     // Resolve only an already committed event in this exact session.
     internal PortablePublishedEvent ReadCommitted(PortableRuntimeEventId id)
@@ -1697,7 +1724,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 _indices.Add(id.Context.Ordinal, index);
             }
             index.Append(position);
-            _events.Add(order);
+            AppendOrder(order, id);
             if (!_individualInstructionRows)
                 _instructionPage!.MarkCommitted(position & PortableDeferredInstructionPage.Mask);
             if (localAdvance) causal!.AppendLocalAdvance(id, (ulong)position + 1, previousId);
@@ -1871,7 +1898,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             }
             index.Append(position);
             if (secret is not null) StoreSecret(position, secret);
-            _events.Add(order);
+            AppendOrder(order, id);
             causal?.Append(causalRow, order, last);
             // Once the first event commits, the creation edge lives in the
             // immutable journal. Failed admission must retain the pending edge.
