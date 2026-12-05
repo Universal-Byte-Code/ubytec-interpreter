@@ -285,6 +285,8 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
     internal const int Shift = 5;
     internal const int Size = 1 << Shift;
     internal const int Mask = Size - 1;
+    private Guid Session => session;
+    private int Start => start;
     internal readonly record struct Coordinates(ulong Context, ulong Sequence, ulong Logical, ulong Round)
     {
         // Unsigned modular arithmetic reconstructs all 64 bits, including
@@ -354,12 +356,25 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
 
     }
 
-    private sealed class AffineRows(Coordinates[] basis, AffinePattern pattern)
+    // A region owns only its original basis and immutable pattern.
+    // Every extending page points directly to this root, never to the
+    // preceding page. Page-local site phase is intentionally preserved.
+    private sealed class AffineRows(int originStart, Coordinates[] basis, AffinePattern pattern)
     {
-        internal Row Read(int slot)
+        internal Row Read(int pageStart, int slot)
         {
             int lane = slot % basis.Length;
-            return new(basis[lane].Advance(pattern.Stride(lane), (ulong)(slot / basis.Length)), pattern.Site(slot));
+            ulong step = ((ulong)(pageStart - originStart) + (ulong)slot) / (ulong)basis.Length;
+            return new(basis[lane].Advance(pattern.Stride(lane), step), pattern.Site(slot));
+        }
+
+        internal bool CanExtend(int pageStart, AffinePattern candidate, ReadOnlySpan<Row> rows)
+        {
+            if (!ReferenceEquals(pattern, candidate) || pageStart < originStart ||
+                (pageStart - originStart) % Size != 0) return false;
+            for (int lane = 0; lane < basis.Length; ++lane)
+                if (Read(pageStart, lane).Position != rows[lane].Position) return false;
+            return true;
         }
     }
 
@@ -390,7 +405,7 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
     // Serial writer only. Readers can continue using an old immutable
     // array or the new immutable representation; the export cache stays
     // on the owning page and is never replaced by compaction.
-    internal bool Seal(PatternMemo? memo = null)
+    internal bool Seal(PatternMemo? memo = null, PortableDeferredInstructionPage? previous = null)
     {
         if (data is not Row[] rows) return false;
         int occupied = System.Numerics.BitOperations.PopCount(committed);
@@ -421,12 +436,23 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
                         exact = ReferenceEquals(rows[i].Typed, rows[i % p].Typed);
                     if (exact) { sitePeriod = p; break; }
                 }
-                var basis = new Coordinates[period];
-                for (int i = 0; i < period; ++i) basis[i] = rows[i].Position;
                 var pattern = memo is null
                     ? AffinePattern.Create(candidate[..period], rows, sitePeriod)
                     : memo.Intern(candidate[..period], rows, sitePeriod);
-                compressed = new AffineRows(basis, pattern);
+                if (previous is not null && previous.Session == session &&
+                    (long)previous.Start + Size == start &&
+                    System.Threading.Volatile.Read(ref previous.data) is AffineRows region &&
+                    region.CanExtend(start, pattern, rows))
+                {
+                    compressed = region;
+                    ExtendsAffineRegion = true;
+                }
+                else
+                {
+                    var basis = new Coordinates[period];
+                    for (int i = 0; i < period; ++i) basis[i] = rows[i].Position;
+                    compressed = new AffineRows(start, basis, pattern);
+                }
             }
         }
         else if (occupied > 0 && occupied <= Size - 4)
@@ -443,10 +469,14 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
     }
 
     internal bool IsAffine => System.Threading.Volatile.Read(ref data) is AffineRows;
+    internal bool ExtendsAffineRegion { get; private set; }
+    internal bool SharesAffineRegionWith(PortableDeferredInstructionPage other) =>
+        System.Threading.Volatile.Read(ref data) is AffineRows region &&
+        ReferenceEquals(region, System.Threading.Volatile.Read(ref other.data));
     private Row ReadRow(int slot) => System.Threading.Volatile.Read(ref data) switch
     {
         Row[] rows => rows[slot],
-        AffineRows affine => affine.Read(slot),
+        AffineRows affine => affine.Read(start, slot),
         SparseRows sparse => sparse.Read(slot),
         _ => throw new InvalidDataException("Unknown deferred instruction page.")
     };
@@ -938,6 +968,15 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private bool _individualInstructionRows;
     private bool _uncompressedInstructionPages;
     private bool _unmemoizedInstructionPatterns;
+    private bool _independentInstructionRegions;
+    private PortableDeferredInstructionPage? _lastAffinePage;
+    internal int ExtendedInstructionPageCount { get; private set; }
+    internal void DisableInstructionRegionExtension()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _independentInstructionRegions = true;
+    }
     private PortableDeferredInstructionPage.PatternMemo? _instructionPatterns;
     internal long InstructionPatternHits => _instructionPatterns?.Hits ?? 0;
     internal long InstructionPatternMisses => _instructionPatterns?.Misses ?? 0;
@@ -961,10 +1000,16 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private void SealInstructionPage()
     {
         if (_uncompressedInstructionPages || _instructionPage is null) return;
-        if (_instructionPage.Seal(_unmemoizedInstructionPatterns ? null : (_instructionPatterns ??= new())))
+        if (_instructionPage.Seal(_unmemoizedInstructionPatterns ? null : (_instructionPatterns ??= new()),
+            _independentInstructionRegions ? null : _lastAffinePage))
         {
             CompactedInstructionPageCount++;
-            if (_instructionPage.IsAffine) AffineInstructionPageCount++;
+            if (_instructionPage.IsAffine)
+            {
+                AffineInstructionPageCount++;
+                if (_instructionPage.ExtendsAffineRegion) ExtendedInstructionPageCount++;
+                _lastAffinePage = _instructionPage;
+            }
         }
     }
 

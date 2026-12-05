@@ -976,6 +976,122 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void AffineRegionsExtendOnlyAcrossExactAdjacentPages()
+    {
+        var session = Guid.NewGuid();
+        var memo = new PortableDeferredInstructionPage.PatternMemo();
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var sites = Enumerable.Range(0, 3).Select(i =>
+            new PortableTypedEventData(activation, new(activation, i, "00"))).ToArray();
+        PortableDeferredInstructionPage Make(int start, ulong offset,
+            PortableDeferredInstructionPage? previous = null, Guid? otherSession = null)
+        {
+            var ns = otherSession ?? session;
+            var page = new PortableDeferredInstructionPage(ns, start);
+            for (int i = 0; i < 32; ++i)
+            {
+                int lane = i % 2;
+                ulong step = (ulong)(start + i) / 2;
+                ulong sequence = step + 1 + offset;
+                page.Write(i, new(new(ns, (ulong)lane + 1), sequence),
+                    sequence, 100 + step * 3, sites[i % 3]);
+                page.MarkCommitted(i);
+            }
+            Assert.True(page.Seal(memo, previous));
+            return page;
+        }
+        var first = Make(0, 0);
+        var second = Make(32, 0, first);
+        var third = Make(64, 0, second);
+        Assert.True(second.ExtendsAffineRegion);
+        Assert.True(third.ExtendsAffineRegion);
+        Assert.True(first.SharesAffineRegionWith(third));
+        Assert.False(Make(96, 1, third).ExtendsAffineRegion);
+        Assert.False(Make(128, 0, third).ExtendsAffineRegion);
+        Assert.False(Make(96, 0, third, Guid.NewGuid()).ExtendsAffineRegion);
+        for (int i = 0; i < 32; ++i)
+        {
+            var e = third.Read(i);
+            Assert.Equal(65UL + (ulong)i, e.CommitSequence);
+            Assert.Equal(33UL + (ulong)(i / 2), e.Id.Sequence);
+            Assert.Equal(100UL + 3UL * (32UL + (ulong)(i / 2)), e.Effect!.Round);
+            Assert.Same(sites[i % 3], e.Effect.Typed);
+        }
+    }
+
+    [Fact]
+    public void ExtendedInstructionRegionsMatchIndependentPagesAcrossPrefixAndGap()
+    {
+        var session = Guid.NewGuid();
+        var ctx = new PortableRuntimeContextId(session, 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        using var baseline = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        using var extended = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        baseline.DisableInstructionRegionExtension();
+        foreach (var ledger in new[] { baseline, extended })
+            ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        void Append(int from, int to)
+        {
+            for (int i = from; i <= to; ++i)
+                foreach (var ledger in new[] { baseline, extended })
+                    if (i is >= 129 and <= 160)
+                        ledger.Publish(new PortableTemporalEffect(new(ctx, (ulong)i),
+                            PortableTemporalEffectKind.Yield, (ulong)i, 0, Array.Empty<PortableRuntimeEventId>()));
+                    else
+                        ledger.PublishTypedInstruction(new(ctx, (ulong)i), (ulong)i, typed,
+                            Array.Empty<PortableRuntimeEventId>());
+        }
+        Append(1, 64);
+        using var prefix = new PortableSnapshotTrace(extended.Events);
+        var first = prefix.ReadEvent(0);
+        Append(65, 256);
+        Assert.Equal(7, extended.AffineInstructionPageCount);
+        Assert.Equal(5, extended.ExtendedInstructionPageCount);
+        Assert.Equal(0, baseline.ExtendedInstructionPageCount);
+        Assert.False(extended.IsEventMaterialized(255));
+        using var actual = new PortableSnapshotTrace(extended.Events);
+        using var expected = new PortableSnapshotTrace(baseline.Events);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        Assert.Same(first, actual.ReadEvent(0));
+        Assert.Equal(CausalRelation.Before, extended.CompareCausal(new(ctx, 1), new(ctx, 256)));
+        extended.Dispose();
+        Assert.Same(first, prefix.ReadEvent(0));
+        Assert.Equal(256UL, actual.ReadEvent(255).Id.Sequence);
+    }
+
+    [Fact]
+    public void CompareExtendedInstructionRegionsAgainstIndependentPages()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        output.WriteLine("publication_affine_regions,sample,events,elapsed_ns,thread_allocated_bytes");
+        for (int sample = -2; sample < 7; ++sample)
+            for (int turn = 0; turn < 2; ++turn)
+            {
+                bool extend = ((sample + turn) & 1) != 0;
+                using var ledger = new PortableEventPublication(ctx.Session, count, PortableEventDomain.Semantic);
+                if (!extend) ledger.DisableInstructionRegionExtension();
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                for (int i = 1; i <= count; ++i)
+                    ledger.PublishTypedInstruction(new(ctx, (ulong)i), (ulong)i, typed,
+                        Array.Empty<PortableRuntimeEventId>());
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                Assert.Equal(extend ? count / 32 - 1 : 0, ledger.ExtendedInstructionPageCount);
+                Assert.Equal(count, ledger.EventCount);
+                Assert.Equal((ulong)count, ledger.Events[count - 1].Id.Sequence);
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"publication_affine_regions_{(extend ? "extended" : "independent")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+            }
+    }
+
+    [Fact]
     public void ComparePagedStorageWithGrowingList()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
