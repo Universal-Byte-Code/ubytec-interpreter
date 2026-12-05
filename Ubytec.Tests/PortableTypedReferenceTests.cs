@@ -34,6 +34,37 @@ public sealed class PortableTypedReferenceTests
         Assert.NotEmpty(temporal.Events);
     }
 
+    [Theory]
+    [InlineData(false, 128)]
+    [InlineData(true, 128)]
+    [InlineData(false, 7)]
+    [InlineData(true, 7)]
+    public void OrdinaryBindingReceiptsPreserveWorkspaceWritesLoansAndFuel(bool parallel, int fuel)
+    {
+        var root = new PortableTypedFunction([I(), I(1)], 0, I(),
+            [Number(41), new(Op.Initialize, 0), new(Op.Designate, 0), new(Op.Call, 1),
+             new(Op.Initialize, 1), new(Op.Designate, 1), new(Op.Evaluate), new(Op.Evaluate), new(Op.Return)]);
+        var change = new PortableTypedFunction([I(1)], 1, I(1),
+            [new(Op.Designate, 0), new(Op.Evaluate), Number(55), new(Op.Store),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]);
+        var baseline = PortableTypedTemporal.Run([root, change], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, ordinaryTurnReceipts: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root, change], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+            Assert.Equal(0L, baseline.Results[i].OrdinaryTurnReceipts);
+            Assert.True(optimized.Results[i].OrdinaryTurnReceipts > 0);
+        }
+    }
+
     [Fact]
     public void ReadonlyLoanAndIdentityOnlyForwardingWorkWithAttenuatedRights()
     {

@@ -48,6 +48,7 @@ internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exce
     internal long CausalRegionMetadataHints { get; init; }
     internal long SharedCausalShapeHits { get; init; }
     internal long JointRegionReuses { get; init; }
+    internal long OrdinaryTurnReceipts { get; init; }
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
     internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
 }
@@ -70,7 +71,8 @@ internal static class PortableTypedTemporal
         bool causalFrontierReuse = true, bool causalAdaptivePreparation = true,
         bool jointRegionPlanning = true, bool operationalPeriodHints = true,
         bool longInstructionPeriods = true, bool instructionGeometrySharing = true,
-        bool localCausalAdvance = true, bool adaptivePreparationHistory = true)
+        bool localCausalAdvance = true, bool adaptivePreparationHistory = true,
+        bool ordinaryTurnReceipts = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -106,7 +108,8 @@ internal static class PortableTypedTemporal
             causalShapeMemo: causalPlanningFeedback && causalShapeMemo &&
                 causalMode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify,
             jointRegionPlanning: causalPlanningFeedback && jointRegionPlanning &&
-                causalMode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify);
+                causalMode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify,
+            ordinaryTurnReceipts: ordinaryTurnReceipts);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -254,13 +257,15 @@ internal static class PortableTypedTemporal
         internal readonly Site[] Sites;
         internal readonly IReadOnlyList<PortableTypedResidence> Residences;
         internal readonly bool JointRegionPlanning;
+        internal readonly bool OrdinaryTurnReceipts;
 
         internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
             string? closedDigest, bool specializeRegions, bool recurrentRegions, bool causalShapeMemo,
-            bool jointRegionPlanning)
+            bool jointRegionPlanning, bool ordinaryTurnReceipts)
         {
             JointRegionPlanning = specializeRegions && recurrentRegions && jointRegionPlanning;
+            OrdinaryTurnReceipts = specializeRegions && ordinaryTurnReceipts;
             Modules = linked?.Modules ?? [new(new("", closedDigest ?? throw new InvalidDataException("Missing typed payload digest."),
                 Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
                 new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
@@ -343,7 +348,8 @@ internal static class PortableTypedTemporal
         PortableNominalRuntimeAuthority? runtimeAuthority = null,
         int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
         PortableTypedBinary.DecodedPayload? decodedPayload = null, bool specializeRegions = true,
-        bool recurrentRegions = true, bool causalShapeMemo = false, bool jointRegionPlanning = false)
+        bool recurrentRegions = true, bool causalShapeMemo = false, bool jointRegionPlanning = false,
+        bool ordinaryTurnReceipts = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -400,7 +406,7 @@ internal static class PortableTypedTemporal
             ? decodedPayload?.ClosedSummariesFor(admitted, maxStack) : null)
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
-            specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning);
+            specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
@@ -545,6 +551,13 @@ internal static class PortableTypedTemporal
     {
         private readonly RuntimeExecutionContext<Frame, Operand> execution = new();
         private readonly RuntimeLocalTurnGate localTurns = new();
+        // One private, commit-owned slot per context. The value token has
+        // no access to the workspace or binding overlay; only the current
+        // generation of this context's gate can consume it.
+        private readonly record struct OrdinaryTurn(Frame Frame, int StartPc, int NextPc,
+            RuntimePreparedFrame<Operand> Workspace, Update Bindings, int? Reentry);
+        private OrdinaryTurn? ordinaryTurn;
+        private long ordinaryTurnReceipts;
         private Frame? hotFrame;
         private int hotPc = -1;
         private long hotRegionContinuations;
@@ -644,6 +657,7 @@ internal static class PortableTypedTemporal
                 CausalRegionMetadataHints = causalRegionMetadataHints,
                 SharedCausalShapeHits = sharedCausalShapeHits,
                 JointRegionReuses = jointRegionReuses,
+                OrdinaryTurnReceipts = ordinaryTurnReceipts,
                 Residences = dispatch.Residences,
                 Activations = Array.AsReadOnly(activations.ToArray())
             };
@@ -689,6 +703,7 @@ internal static class PortableTypedTemporal
         internal Prepared Prepare()
         {
             ulong generation = localTurns.Begin();
+            ordinaryTurn = null;
             RuntimeTurnDecision decision;
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.TurnPlanning))
             {
@@ -1157,8 +1172,21 @@ internal static class PortableTypedTemporal
                     }
 
                 if (stack.Count > maxStack) throw new InvalidDataException("Typed temporal stack limit.");
+                var reentry = dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next);
+                // Only successful ordinary local binding instructions
+                // reach this path. All resource variants return earlier,
+                // all aggregate allocation/authority/lifecycle cases retain
+                // their existing proposal representation.
+                if (dispatch.OrdinaryTurnReceipts && bindings is not null && allocation == 0 &&
+                    decision.Kind == RuntimeTurnKind.Execute &&
+                    ins.Operation is PortableTypedOperation.Designate or PortableTypedOperation.Evaluate or
+                        PortableTypedOperation.Initialize or PortableTypedOperation.Store or PortableTypedOperation.StoreResult)
+                {
+                    ordinaryTurn = new(frame, frame.Pc, next, workspace.Seal(next), bindings, reentry);
+                    return new Prepared(null, Owner: localTurns, Generation: generation);
+                }
                 return Proposal(decision, pc: next, workspace: workspace.Seal(next), bindings: bindings,
-                    reentry: dispatch.Sites[frame.Plan].Topology.Reentry(frame.Pc, next), aggregateBytes: allocation);
+                    reentry: reentry, aggregateBytes: allocation);
             }
             catch (Exception error) when (error is SyntaxException or InvalidDataException)
             {
@@ -1174,20 +1202,26 @@ internal static class PortableTypedTemporal
             hotPc = -1;
             causalContinuation = false;
             bool local = prepared.LocalWorkspace.IsPresent;
+            bool ordinary = !local && prepared.Generic is null && prepared.Owner is not null;
+            OrdinaryTurn? ordinaryReceipt = null;
             if (!local)
             {
                 causalVisit.Reset();
                 learnedMetadataFrame = null;
                 jointRegion = null;
             }
-            if (local)
+            if (local || ordinary)
             {
                 if (!ReferenceEquals(prepared.Owner, localTurns) || prepared.Generic is not null)
                     throw new InvalidOperationException("Foreign local turn.");
                 localTurns.Consume(prepared.Generation);
+                if (ordinary)
+                    ordinaryReceipt = ordinaryTurn ?? throw new InvalidOperationException("Missing ordinary turn receipt.");
             }
             else if (prepared.Generic is null)
                 throw new InvalidOperationException("Missing prepared turn.");
+            // Detach before fuel checks and publication, including faults.
+            ordinaryTurn = null;
             var decision = prepared.Decision;
             var proposal = prepared.Generic;
             bool cleanup = decision.Kind is RuntimeTurnKind.Fault or RuntimeTurnKind.Terminate ||
@@ -1231,6 +1265,9 @@ internal static class PortableTypedTemporal
                 if (local)
                     execution.CommitExecuteTurn(decision, (Context: this, Key: key, Prepared: prepared),
                         static (state, frame) => state.Context.ApplyLocal(state.Key, frame, state.Prepared));
+                else if (ordinaryReceipt is { } receipt)
+                    execution.CommitExecuteTurn(decision, (Context: this, Key: key, Receipt: receipt),
+                        static (state, frame) => state.Context.ApplyOrdinary(state.Key, frame, state.Receipt));
                 else if (decision.Kind == RuntimeTurnKind.Execute)
                     execution.CommitExecuteTurn(proposal!, (Context: this, Key: key, Proposal: proposal!),
                         static (state, frame) => state.Context.ApplyPrepared(state.Key, frame, state.Proposal));
@@ -1250,6 +1287,26 @@ internal static class PortableTypedTemporal
                     execution.CommitFault();
                 }
             }
+        }
+
+        private void ApplyOrdinary(PortableTurnKey key, Frame frame, OrdinaryTurn receipt)
+        {
+            if (!ReferenceEquals(frame, receipt.Frame) || frame.Pc != receipt.StartPc ||
+                receipt.Workspace.NextPc != receipt.NextPc)
+                throw new InvalidOperationException("Stale ordinary turn workspace.");
+            var instruction = dispatch.Sites[frame.Plan].Function.Code[frame.Pc];
+            coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc);
+            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.ApplyState))
+            {
+                // Same validation and ownership transfer order as ApplyState.
+                receipt.Bindings.Validate(Storage);
+                frame.CommitWorkspace(receipt.Workspace);
+                receipt.Bindings.Commit(Storage);
+            }
+            if (instruction.Operation == PortableTypedOperation.Initialize)
+                initializedIndividuals.Add(frame.Owned[instruction.Argument]);
+            frame.Reentry = receipt.Reentry;
+            ordinaryTurnReceipts++;
         }
 
         private void ApplyLocal(PortableTurnKey key, Frame frame, Prepared prepared)
