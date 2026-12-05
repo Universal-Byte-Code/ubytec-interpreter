@@ -1,0 +1,684 @@
+module (name:"temporal_typed_journal",version:"0.1",author:"Ubytec")
+{
+    // Private lossless row codec v0. One 64-bit presence mask followed by
+    // nonzero cells in ascending field order. Width is supplied by the
+    // admitted journal schema, not by the untrusted record. No field or
+    // event is discarded; zero is exactly reconstructed.
+    func TemporalTypedJournalWidth(t_uint64 width) -> t_uint64 => @width == 10 || @width == 12 || @width == 17 || @width == 39
+
+    // Bounded disjoint accessed ranges. Counts are bounded by the row or admitted chunk extent.
+    func TemporalTypedJournalDisjoint(t_uint64 first,t_uint64 firstCells,t_uint64 second,t_uint64 secondCells) -> t_uint64
+    {
+        if @first == 0 || @second == 0
+            return 0
+        end
+        if @first >= @second
+            return @first - @second >= @secondCells * 8
+        end
+        return @second - @first >= @firstCells * 8
+    }
+
+    // Exact packed extent, independent of the destination buffer.
+    func TemporalTypedJournalPackedCells(t_uint64 row,t_uint64 width) -> t_uint64
+    {
+        if @row == 0 || !TemporalTypedJournalWidth(@width)
+            return 0
+        end
+        t_uint64 i 0
+        t_uint64 needed 1
+        while @i < @width
+            if TemporalCellGet(@row, @i) != 0
+                ++needed
+            end
+            ++i
+        end
+        return @needed
+    }
+
+    // On failure neither source nor destination is changed. The trusted
+    // caller supplies immutable row contents and private valid buffers.
+    func TemporalTypedJournalPack(t_uint64 row,t_uint64 width,t_uint64 output,t_uint64 extent) -> t_uint64
+    {
+        t_uint64 needed = TemporalTypedJournalPackedCells(@row, @width)
+        if @needed == 0 || @needed > @extent || !TemporalTypedJournalDisjoint(@row, @width, @output, @needed)
+            return 0
+        end
+        t_uint64 mask 0
+        t_uint64 bit 1
+        t_uint64 i 0
+        t_uint64 position 1
+        t_uint64 value 0
+        while @i < @width
+            value = TemporalCellGet(@row, @i)
+            if @value != 0
+                mask = @mask | @bit
+                call TemporalCellSet(@output, @position, @value)
+                ++position
+            end
+            bit = @bit * 2
+            ++i
+        end
+        call TemporalCellSet(@output, 0, @mask)
+        return @needed
+    }
+
+    // Validate the entire record before publishing any decoded cell.
+    // Reject noncanonical explicit zeroes, bits outside the row schema,
+    // truncation and trailing cells. Return the number of decoded cells.
+    func TemporalTypedJournalUnpack(t_uint64 sourceRow,t_uint64 extent,t_uint64 row,t_uint64 width) -> t_uint64
+    {
+        if @sourceRow == 0 || !TemporalTypedJournalWidth(@width) || @extent == 0 || @extent > @width + 1
+            return 0
+        end
+        if !TemporalTypedJournalDisjoint(@sourceRow, @extent, @row, @width)
+            return 0
+        end
+        t_uint64 mask = TemporalCellGet(@sourceRow, 0)
+        t_uint64 bit 1
+        t_uint64 i 0
+        t_uint64 position 1
+        while @i < @width
+            if (@mask & @bit) != 0
+                if @position >= @extent || TemporalCellGet(@sourceRow, @position) == 0
+                    return 0
+                end
+                ++position
+            end
+            bit = @bit * 2
+            ++i
+        end
+        if @mask >= @bit || @position != @extent
+            return 0
+        end
+        bit = 1
+        i = 0
+        position = 1
+        t_uint64 value 0
+        while @i < @width
+            value = 0
+            if (@mask & @bit) != 0
+                value = TemporalCellGet(@sourceRow, @position)
+                ++position
+            end
+            call TemporalCellSet(@row, @i, @value)
+            bit = @bit * 2
+            ++i
+        end
+        return @width
+    }
+
+    // Segment v0: marker (1 active, 2 sealed), row width, first commit,
+    // committed record count, data end in cells, extent in cells.
+    // Data grows from cell 6; sparse offsets grow backwards from the end.
+    // An index entry every 16 events gives bounded local lookup. The
+    // extent limit is per physical chunk, never a lifetime event limit.
+    func TemporalTypedJournalSegmentHeader(t_uint64 segment,t_uint64 extent) -> t_uint64
+    {
+        if @segment == 0 || @extent < 8 || @extent > 0xFFFF_FFFF
+            return 0
+        end
+        t_uint64 marker = TemporalCellGet(@segment, 0)
+        t_uint64 count = TemporalCellGet(@segment, 3)
+        t_uint64 used = TemporalCellGet(@segment, 4)
+        t_uint64 first = TemporalCellGet(@segment, 2)
+        if (@marker != 1 && @marker != 2) || !TemporalTypedJournalWidth(TemporalCellGet(@segment, 1)) || @first == 0 || TemporalCellGet(@segment, 5) != @extent || @used < 6 || @used > @extent || @count > @used - 6
+            return 0
+        end
+        t_uint64 indexes = (@count + 15) / 16
+        if @indexes > @extent - @used || (@count == 0 && @used != 6)
+            return 0
+        end
+        if @count != 0 && @count - 1 > 0xFFFF_FFFF_FFFF_FFFF - @first
+            return 0
+        end
+        return 1
+    }
+
+    // Only the header is initialized. Unpublished old bytes are not part
+    // of the journal and must never be exposed as committed records.
+    func TemporalTypedJournalSegmentInit(t_uint64 segment,t_uint64 extent,t_uint64 width,t_uint64 first) -> t_uint64
+    {
+        if @segment == 0 || @extent < 8 || @extent > 0xFFFF_FFFF || !TemporalTypedJournalWidth(@width) || @first == 0
+            return 0
+        end
+        call TemporalCellSet(@segment, 1, @width)
+        call TemporalCellSet(@segment, 2, @first)
+        call TemporalCellSet(@segment, 3, 0)
+        call TemporalCellSet(@segment, 4, 6)
+        call TemporalCellSet(@segment, 5, @extent)
+        call TemporalCellSet(@segment, 0, 1)
+        return 1
+    }
+
+    // Validate a packed record within the remaining data region, including
+    // its original global commit ordinal (field 4 in all four schemas).
+    func TemporalTypedJournalRecordCells(t_uint64 sourceRow,t_uint64 remaining,t_uint64 width,t_uint64 ordinal) -> t_uint64
+    {
+        if @sourceRow == 0 || @remaining == 0 || !TemporalTypedJournalWidth(@width) || @ordinal == 0
+            return 0
+        end
+        t_uint64 mask = TemporalCellGet(@sourceRow, 0)
+        t_uint64 bit 1
+        t_uint64 i 0
+        t_uint64 position 1
+        t_uint64 value 0
+        while @i < @width
+            value = 0
+            if (@mask & @bit) != 0
+                if @position >= @remaining
+                    return 0
+                end
+                value = TemporalCellGet(@sourceRow, @position)
+                if @value == 0
+                    return 0
+                end
+                ++position
+            end
+            if @i == 4 && @value != @ordinal
+                return 0
+            end
+            bit = @bit * 2
+            ++i
+        end
+        if @mask >= @bit
+            return 0
+        end
+        return @position
+    }
+
+    // 0 invalid, 1 appended, 2 rotate to a fresh chunk, 3 sealed.
+    // Capacity and ordinal checks precede any mutation. A full segment
+    // never consumes an ordinal; the caller can retry on another chunk.
+    func TemporalTypedJournalSegmentAppend(t_uint64 segment,t_uint64 extent,t_uint64 row,t_uint64 width) -> t_uint64
+    {
+        if !TemporalTypedJournalSegmentHeader(@segment, @extent) || @width != TemporalCellGet(@segment, 1) || !TemporalTypedJournalDisjoint(@segment, @extent, @row, @width)
+            return 0
+        end
+        if TemporalCellGet(@segment, 0) == 2
+            return 3
+        end
+        t_uint64 first = TemporalCellGet(@segment, 2)
+        t_uint64 count = TemporalCellGet(@segment, 3)
+        t_uint64 used = TemporalCellGet(@segment, 4)
+        if @count > 0xFFFF_FFFF_FFFF_FFFF - @first || TemporalCellGet(@row, 4) != @first + @count
+            return 0
+        end
+        t_uint64 needed = TemporalTypedJournalPackedCells(@row, @width)
+        t_uint64 indexes = (@count + 16) / 16
+        if @needed == 0
+            return 0
+        end
+        if @indexes > @extent - @used || @needed > @extent - @used - @indexes
+            return 2
+        end
+        if TemporalTypedJournalPack(@row, @width, TemporalCellAddress(@segment, @used), @needed) != @needed
+            return 0
+        end
+        if @count % 16 == 0
+            call TemporalCellSet(@segment, @extent - @indexes, @used)
+        end
+        call TemporalCellSet(@segment, 4, @used + @needed)
+        call TemporalCellSet(@segment, 3, @count + 1)
+        return 1
+    }
+
+    // Read a committed ordinal through its sparse index. At most sixteen
+    // records are inspected. Invalid metadata/records do not write output.
+    func TemporalTypedJournalSegmentRead(t_uint64 segment,t_uint64 extent,t_uint64 ordinal,t_uint64 row,t_uint64 width) -> t_uint64
+    {
+        if !TemporalTypedJournalSegmentHeader(@segment, @extent) || @width != TemporalCellGet(@segment, 1) || !TemporalTypedJournalDisjoint(@segment, @extent, @row, @width)
+            return 0
+        end
+        t_uint64 first = TemporalCellGet(@segment, 2)
+        if @ordinal < @first || @ordinal - @first >= TemporalCellGet(@segment, 3)
+            return 0
+        end
+        t_uint64 blockIndex = (@ordinal - @first) / 16
+        t_uint64 offset = TemporalCellGet(@segment, @extent - @blockIndex - 1)
+        t_uint64 used = TemporalCellGet(@segment, 4)
+        t_uint64 current = @first + @blockIndex * 16
+        t_uint64 cells 0
+        if @offset < 6 || @offset >= @used
+            return 0
+        end
+        while @current <= @ordinal
+            cells = TemporalTypedJournalRecordCells(TemporalCellAddress(@segment, @offset), @used - @offset, @width, @current)
+            if @cells == 0
+                return 0
+            end
+            if @current == @ordinal
+                return TemporalTypedJournalUnpack(TemporalCellAddress(@segment, @offset), @cells, @row, @width)
+            end
+            offset = @offset + @cells
+            ++current
+        end
+        return 0
+    }
+
+    // Validate all committed records and sparse offsets before sealing.
+    // This is logical sealing only, not a durable atomic disk commit.
+    func TemporalTypedJournalSegmentValidate(t_uint64 segment,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedJournalSegmentHeader(@segment, @extent)
+            return 0
+        end
+        t_uint64 width = TemporalCellGet(@segment, 1)
+        t_uint64 first = TemporalCellGet(@segment, 2)
+        t_uint64 count = TemporalCellGet(@segment, 3)
+        t_uint64 used = TemporalCellGet(@segment, 4)
+        t_uint64 offset 6
+        t_uint64 i 0
+        t_uint64 cells 0
+        while @i < @count
+            if @i % 16 == 0 && TemporalCellGet(@segment, @extent - @i / 16 - 1) != @offset
+                return 0
+            end
+            cells = TemporalTypedJournalRecordCells(TemporalCellAddress(@segment, @offset), @used - @offset, @width, @first + @i)
+            if @cells == 0
+                return 0
+            end
+            offset = @offset + @cells
+            ++i
+        end
+        return @offset == @used
+    }
+
+    func TemporalTypedJournalSegmentSeal(t_uint64 segment,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedJournalSegmentValidate(@segment, @extent)
+            return 0
+        end
+        call TemporalCellSet(@segment, 0, 2)
+        return 1
+    }
+
+    // Catalog page v0, itself independently pageable. Header: marker
+    // (1 active, 2 sealed), schema width, first expected ordinal, entry
+    // count, physical extent, last covered ordinal (zero when empty).
+    // Entry: first ordinal (also the provider's stable segment key),
+    // record count, chunk extent. No resident address or machine pointer.
+    func TemporalTypedJournalCatalogEntry(t_uint64 catalog,t_uint64 index) -> t_uint64 => TemporalCellAddress(@catalog, 6 + @index * 3)
+
+    func TemporalTypedJournalCatalogHeader(t_uint64 catalog,t_uint64 extent) -> t_uint64
+    {
+        if @catalog == 0 || @extent < 9 || @extent > 0xFFFF_FFFF
+            return 0
+        end
+        t_uint64 marker = TemporalCellGet(@catalog, 0)
+        t_uint64 first = TemporalCellGet(@catalog, 2)
+        t_uint64 count = TemporalCellGet(@catalog, 3)
+        t_uint64 last = TemporalCellGet(@catalog, 5)
+        if (@marker != 1 && @marker != 2) || !TemporalTypedJournalWidth(TemporalCellGet(@catalog, 1)) || @first == 0 || TemporalCellGet(@catalog, 4) != @extent || @count > (@extent - 6) / 3
+            return 0
+        end
+        if @count == 0
+            return @marker == 1 && @last == 0
+        end
+        return @last >= @first && @count - 1 <= @last - @first
+    }
+
+    func TemporalTypedJournalCatalogInit(t_uint64 catalog,t_uint64 extent,t_uint64 width,t_uint64 first) -> t_uint64
+    {
+        if @catalog == 0 || @extent < 9 || @extent > 0xFFFF_FFFF || !TemporalTypedJournalWidth(@width) || @first == 0
+            return 0
+        end
+        call TemporalCellSet(@catalog, 1, @width)
+        call TemporalCellSet(@catalog, 2, @first)
+        call TemporalCellSet(@catalog, 3, 0)
+        call TemporalCellSet(@catalog, 4, @extent)
+        call TemporalCellSet(@catalog, 5, 0)
+        call TemporalCellSet(@catalog, 0, 1)
+        return 1
+    }
+
+    // A descriptor must denote a nonempty chunk and a representable
+    // contiguous range. Every committed record needs at least two cells:
+    // the mask and its nonzero ordinal, plus sparse index overhead.
+    func TemporalTypedJournalCatalogDescriptorValid(t_uint64 descriptor) -> t_uint64
+    {
+        if @descriptor == 0
+            return 0
+        end
+        t_uint64 first = TemporalCellGet(@descriptor, 0)
+        t_uint64 count = TemporalCellGet(@descriptor, 1)
+        t_uint64 extent = TemporalCellGet(@descriptor, 2)
+        if @first == 0 || @count == 0 || @extent < 9 || @extent > 0xFFFF_FFFF || @count > (@extent - 6) / 2 || @count - 1 > 0xFFFF_FFFF_FFFF_FFFF - @first
+            return 0
+        end
+        return (@count + 15) / 16 <= @extent - 6 - @count * 2
+    }
+
+    // Validate the entire ordered page before trusting it for binary
+    // search. This is structural verification, not payload authentication.
+    func TemporalTypedJournalCatalogValidate(t_uint64 catalog,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedJournalCatalogHeader(@catalog, @extent)
+            return 0
+        end
+        t_uint64 count = TemporalCellGet(@catalog, 3)
+        t_uint64 first = TemporalCellGet(@catalog, 2)
+        t_uint64 previous 0
+        t_uint64 index 0
+        t_uint64 descriptor 0
+        while @index < @count
+            descriptor = TemporalTypedJournalCatalogEntry(@catalog, @index)
+            if !TemporalTypedJournalCatalogDescriptorValid(@descriptor) || TemporalCellGet(@descriptor, 0) != @first
+                return 0
+            end
+            previous = @first + (TemporalCellGet(@descriptor, 1) - 1)
+            ++index
+            if @index < @count
+                if @previous == 0xFFFF_FFFF_FFFF_FFFF
+                    return 0
+                end
+                first = @previous + 1
+            end
+        end
+        return @previous == TemporalCellGet(@catalog, 5)
+    }
+
+    // 0 invalid, 1 appended, 2 rotate catalog page, 3 sealed.
+    // The chunk is already sealed and validated before the descriptor
+    // is published. Full pages cannot consume or duplicate a range.
+    func TemporalTypedJournalCatalogAppend(t_uint64 catalog,t_uint64 extent,t_uint64 segment,t_uint64 segmentExtent) -> t_uint64
+    {
+        if !TemporalTypedJournalCatalogHeader(@catalog, @extent) || !TemporalTypedJournalSegmentHeader(@segment, @segmentExtent) || !TemporalTypedJournalDisjoint(@catalog, @extent, @segment, @segmentExtent)
+            return 0
+        end
+        if TemporalCellGet(@catalog, 0) == 2
+            return 3
+        end
+        if TemporalCellGet(@segment, 0) != 2 || TemporalCellGet(@segment, 1) != TemporalCellGet(@catalog, 1) || !TemporalTypedJournalSegmentValidate(@segment, @segmentExtent)
+            return 0
+        end
+        t_uint64 first = TemporalCellGet(@segment, 2)
+        t_uint64 count = TemporalCellGet(@segment, 3)
+        t_uint64 entries = TemporalCellGet(@catalog, 3)
+        t_uint64 last = TemporalCellGet(@catalog, 5)
+        if @count == 0
+            return 0
+        end
+        if @entries == 0
+            if @first != TemporalCellGet(@catalog, 2)
+                return 0
+            end
+        else
+            if @last == 0xFFFF_FFFF_FFFF_FFFF || @first != @last + 1
+                return 0
+            end
+        end
+        if @entries == (@extent - 6) / 3
+            return 2
+        end
+        t_uint64 descriptor = TemporalTypedJournalCatalogEntry(@catalog, @entries)
+        call TemporalCellSet(@descriptor, 0, @first)
+        call TemporalCellSet(@descriptor, 1, @count)
+        call TemporalCellSet(@descriptor, 2, @segmentExtent)
+        call TemporalCellSet(@catalog, 5, @first + (@count - 1))
+        call TemporalCellSet(@catalog, 3, @entries + 1)
+        return 1
+    }
+
+    func TemporalTypedJournalCatalogSeal(t_uint64 catalog,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedJournalCatalogValidate(@catalog, @extent) || TemporalCellGet(@catalog, 3) == 0
+            return 0
+        end
+        call TemporalCellSet(@catalog, 0, 2)
+        return 1
+    }
+
+    // O(log n) lookup in a previously admitted immutable page (or its
+    // single-owner append-only active equivalent). Copy the descriptor,
+    // never expose a pointer into a mapping. No output on a miss.
+    func TemporalTypedJournalCatalogFind(t_uint64 catalog,t_uint64 extent,t_uint64 ordinal,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if !TemporalTypedJournalCatalogHeader(@catalog, @extent) || @outputExtent < 3 || !TemporalTypedJournalDisjoint(@catalog, @extent, @output, 3) || @ordinal < TemporalCellGet(@catalog, 2) || @ordinal > TemporalCellGet(@catalog, 5)
+            return 0
+        end
+        t_uint64 low 0
+        t_uint64 high = TemporalCellGet(@catalog, 3)
+        t_uint64 middle 0
+        t_uint64 descriptor 0
+        t_uint64 first 0
+        while @low < @high
+            middle = @low + (@high - @low) / 2
+            descriptor = TemporalTypedJournalCatalogEntry(@catalog, @middle)
+            if !TemporalTypedJournalCatalogDescriptorValid(@descriptor)
+                return 0
+            end
+            first = TemporalCellGet(@descriptor, 0)
+            if @ordinal < @first
+                high = @middle
+            else
+                if @ordinal - @first >= TemporalCellGet(@descriptor, 1)
+                    low = @middle + 1
+                else
+                    call TemporalTypedFlowCopy(@descriptor, @output, 3)
+                    return 1
+                end
+            end
+        end
+        return 0
+    }
+
+    // On provider reload, validate the chunk against the catalog
+    // descriptor and admitted schema before allowing any row lookup.
+    // A different mapping address is intentionally irrelevant.
+    func TemporalTypedJournalCatalogMatch(t_uint64 descriptor,t_uint64 segment,t_uint64 extent,t_uint64 width) -> t_uint64
+    {
+        if !TemporalTypedJournalCatalogDescriptorValid(@descriptor) || !TemporalTypedJournalSegmentHeader(@segment, @extent) || !TemporalTypedJournalDisjoint(@descriptor, 3, @segment, @extent)
+            return 0
+        end
+        if TemporalCellGet(@segment, 0) != 2 || TemporalCellGet(@segment, 1) != @width || TemporalCellGet(@descriptor, 0) != TemporalCellGet(@segment, 2) || TemporalCellGet(@descriptor, 1) != TemporalCellGet(@segment, 3) || TemporalCellGet(@descriptor, 2) != @extent
+            return 0
+        end
+        return TemporalTypedJournalSegmentValidate(@segment, @extent)
+    }
+
+    // Directory node v0: marker, row width, level (1 references catalog
+    // pages; higher levels reference directory nodes), first ordinal,
+    // entry count, extent, last ordinal. Entry: first, last, extent.
+    // Stable storage key is (journal namespace, level, first ordinal).
+    // No address survives a provider unmap. Level 0 denotes catalog pages.
+    func TemporalTypedJournalDirectoryEntry(t_uint64 node,t_uint64 index) -> t_uint64 => TemporalCellAddress(@node, 7 + @index * 3)
+
+    func TemporalTypedJournalDirectoryHeader(t_uint64 node,t_uint64 extent) -> t_uint64
+    {
+        if @node == 0 || @extent < 13 || @extent > 0xFFFF_FFFF
+            return 0
+        end
+        t_uint64 marker = TemporalCellGet(@node, 0)
+        t_uint64 level = TemporalCellGet(@node, 2)
+        t_uint64 first = TemporalCellGet(@node, 3)
+        t_uint64 count = TemporalCellGet(@node, 4)
+        t_uint64 last = TemporalCellGet(@node, 6)
+        if (@marker != 1 && @marker != 2) || !TemporalTypedJournalWidth(TemporalCellGet(@node, 1)) || @level == 0 || @level > 64 || @first == 0 || TemporalCellGet(@node, 5) != @extent || @count > (@extent - 7) / 3
+            return 0
+        end
+        if @count == 0
+            return @marker == 1 && @last == 0
+        end
+        return @last >= @first && @count - 1 <= @last - @first
+    }
+
+    func TemporalTypedJournalDirectoryInit(t_uint64 node,t_uint64 extent,t_uint64 width,t_uint64 level,t_uint64 first) -> t_uint64
+    {
+        if @node == 0 || @extent < 13 || @extent > 0xFFFF_FFFF || !TemporalTypedJournalWidth(@width) || @level == 0 || @level > 64 || @first == 0
+            return 0
+        end
+        call TemporalCellSet(@node, 1, @width)
+        call TemporalCellSet(@node, 2, @level)
+        call TemporalCellSet(@node, 3, @first)
+        call TemporalCellSet(@node, 4, 0)
+        call TemporalCellSet(@node, 5, @extent)
+        call TemporalCellSet(@node, 6, 0)
+        call TemporalCellSet(@node, 0, 1)
+        return 1
+    }
+
+    func TemporalTypedJournalDirectoryDescriptorValid(t_uint64 descriptor,t_uint64 childLevel) -> t_uint64
+    {
+        if @descriptor == 0 || @childLevel > 63
+            return 0
+        end
+        t_uint64 first = TemporalCellGet(@descriptor, 0)
+        t_uint64 last = TemporalCellGet(@descriptor, 1)
+        t_uint64 extent = TemporalCellGet(@descriptor, 2)
+        if @first == 0 || @last < @first || @extent > 0xFFFF_FFFF
+            return 0
+        end
+        if @childLevel == 0
+            return @extent >= 9
+        end
+        return @extent >= 13
+    }
+
+    func TemporalTypedJournalDirectoryValidate(t_uint64 node,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedJournalDirectoryHeader(@node, @extent)
+            return 0
+        end
+        t_uint64 level = TemporalCellGet(@node, 2)
+        t_uint64 first = TemporalCellGet(@node, 3)
+        t_uint64 count = TemporalCellGet(@node, 4)
+        t_uint64 last 0
+        t_uint64 i 0
+        t_uint64 descriptor 0
+        while @i < @count
+            descriptor = TemporalTypedJournalDirectoryEntry(@node, @i)
+            if !TemporalTypedJournalDirectoryDescriptorValid(@descriptor, @level - 1) || TemporalCellGet(@descriptor, 0) != @first
+                return 0
+            end
+            last = TemporalCellGet(@descriptor, 1)
+            ++i
+            if @i < @count
+                if @last == 0xFFFF_FFFF_FFFF_FFFF
+                    return 0
+                end
+                first = @last + 1
+            end
+        end
+        return @last == TemporalCellGet(@node, 6)
+    }
+
+    // Child validation is deliberately local: provider authenticates
+    // immutable bytes, then checks each loaded descendant against its
+    // parent. Strictly descending levels prohibit directory cycles.
+    func TemporalTypedJournalDirectoryChildValid(t_uint64 child,t_uint64 extent,t_uint64 width,t_uint64 level) -> t_uint64
+    {
+        if @level == 0
+            if !TemporalTypedJournalCatalogValidate(@child, @extent)
+                return 0
+            end
+        else
+            if !TemporalTypedJournalDirectoryValidate(@child, @extent) || TemporalCellGet(@child, 2) != @level
+                return 0
+            end
+        end
+        return TemporalCellGet(@child, 0) == 2 && TemporalCellGet(@child, 1) == @width
+    }
+
+    // 0 invalid, 1 appended, 2 rotate node, 3 sealed. A full node is
+    // sealed and propagated to its parent, not a program resource trap.
+    func TemporalTypedJournalDirectoryAppend(t_uint64 node,t_uint64 extent,t_uint64 child,t_uint64 childExtent) -> t_uint64
+    {
+        if !TemporalTypedJournalDirectoryHeader(@node, @extent)
+            return 0
+        end
+        if TemporalCellGet(@node, 0) == 2
+            return 3
+        end
+        t_uint64 level = TemporalCellGet(@node, 2) - 1
+        if !TemporalTypedJournalDirectoryChildValid(@child, @childExtent, TemporalCellGet(@node, 1), @level) || !TemporalTypedJournalDisjoint(@node, @extent, @child, @childExtent)
+            return 0
+        end
+        t_uint64 first = TemporalCellGet(@child, 2)
+        t_uint64 last = TemporalCellGet(@child, 5)
+        if @level != 0
+            first = TemporalCellGet(@child, 3)
+            last = TemporalCellGet(@child, 6)
+        end
+        t_uint64 count = TemporalCellGet(@node, 4)
+        t_uint64 previous = TemporalCellGet(@node, 6)
+        if @count == 0
+            if @first != TemporalCellGet(@node, 3)
+                return 0
+            end
+        else
+            if @previous == 0xFFFF_FFFF_FFFF_FFFF || @first != @previous + 1
+                return 0
+            end
+        end
+        if @count == (@extent - 7) / 3
+            return 2
+        end
+        t_uint64 descriptor = TemporalTypedJournalDirectoryEntry(@node, @count)
+        call TemporalCellSet(@descriptor, 0, @first)
+        call TemporalCellSet(@descriptor, 1, @last)
+        call TemporalCellSet(@descriptor, 2, @childExtent)
+        call TemporalCellSet(@node, 6, @last)
+        call TemporalCellSet(@node, 4, @count + 1)
+        return 1
+    }
+
+    func TemporalTypedJournalDirectorySeal(t_uint64 node,t_uint64 extent) -> t_uint64
+    {
+        if !TemporalTypedJournalDirectoryValidate(@node, @extent) || TemporalCellGet(@node, 4) == 0
+            return 0
+        end
+        call TemporalCellSet(@node, 0, 2)
+        return 1
+    }
+
+    // Search a previously validated node. The four-cell output is
+    // child level, first ordinal, last ordinal, physical extent.
+    func TemporalTypedJournalDirectoryFind(t_uint64 node,t_uint64 extent,t_uint64 ordinal,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        if !TemporalTypedJournalDirectoryHeader(@node, @extent) || @outputExtent < 4 || !TemporalTypedJournalDisjoint(@node, @extent, @output, 4) || @ordinal < TemporalCellGet(@node, 3) || @ordinal > TemporalCellGet(@node, 6)
+            return 0
+        end
+        t_uint64 level = TemporalCellGet(@node, 2) - 1
+        t_uint64 low 0
+        t_uint64 high = TemporalCellGet(@node, 4)
+        t_uint64 middle 0
+        t_uint64 descriptor 0
+        while @low < @high
+            middle = @low + (@high - @low) / 2
+            descriptor = TemporalTypedJournalDirectoryEntry(@node, @middle)
+            if !TemporalTypedJournalDirectoryDescriptorValid(@descriptor, @level)
+                return 0
+            end
+            if @ordinal < TemporalCellGet(@descriptor, 0)
+                high = @middle
+            else
+                if @ordinal > TemporalCellGet(@descriptor, 1)
+                    low = @middle + 1
+                else
+                    call TemporalCellSet(@output, 0, @level)
+                    call TemporalTypedFlowCopy(@descriptor, TemporalCellAddress(@output, 1), 3)
+                    return 1
+                end
+            end
+        end
+        return 0
+    }
+
+    func TemporalTypedJournalDirectoryMatch(t_uint64 childRef,t_uint64 child,t_uint64 extent,t_uint64 width) -> t_uint64
+    {
+        if !TemporalTypedJournalDisjoint(@childRef, 4, @child, @extent) || @extent > 0xFFFF_FFFF
+            return 0
+        end
+        t_uint64 level = TemporalCellGet(@childRef, 0)
+        if !TemporalTypedJournalDirectoryDescriptorValid(TemporalCellAddress(@childRef, 1), @level) || TemporalCellGet(@childRef, 3) != @extent || !TemporalTypedJournalDirectoryChildValid(@child, @extent, @width, @level)
+            return 0
+        end
+        t_uint64 first = TemporalCellGet(@child, 2)
+        t_uint64 last = TemporalCellGet(@child, 5)
+        if @level != 0
+            first = TemporalCellGet(@child, 3)
+            last = TemporalCellGet(@child, 6)
+        end
+        return @first == TemporalCellGet(@childRef, 1) && @last == TemporalCellGet(@childRef, 2)
+    }
+}

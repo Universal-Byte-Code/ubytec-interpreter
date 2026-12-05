@@ -19,7 +19,7 @@ public class PortableBinaryVerifierFrameAttackTests
                     {
                         t_int64 scratch 0
                     }
-                    load @value
+                    load value
                     return
                 }
             }

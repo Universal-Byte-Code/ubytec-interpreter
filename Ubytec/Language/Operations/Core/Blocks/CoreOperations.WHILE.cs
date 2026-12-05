@@ -47,7 +47,7 @@ namespace Ubytec.Language.Operations
                 scopes.Push(new ScopeContext { StartLabel = whileStartLabel, EndLabel = whileEndLabel, LabelIndex = LabelIDxs is { Length: 1 } ? LabelIDxs[0] : null, ExpectedReturnType = BlockType, DeclaredByKeyword = "while" });
                 var output = new StringBuilder().AppendLine($"{whileStartLabel}: ; WHILE start");
                 if (Condition is null) output.AppendLine(GenerateWhileCondition(null, whileEndLabel));
-                else foreach (var condition in Condition.Syntaxes.Cast<ConditionExpressionFragment>()) output.AppendLine(EmitCondition(condition, whileEndLabel, scopes, BlockType));
+                else output.Append(EmitConditionFragments(Condition.Syntaxes, whileEndLabel, scopes, BlockType));
                 return output.ToString();
             }
         }

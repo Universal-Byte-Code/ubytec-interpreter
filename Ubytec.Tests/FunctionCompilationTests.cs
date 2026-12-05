@@ -29,8 +29,8 @@ public class FunctionCompilationTests
         string functions = """
             func Subtract(t_int64 left, t_int64 right) -> t_int64
             {
-                load @left
-                load @right
+                load left
+                load right
                 sub
                 return
             }
@@ -48,14 +48,14 @@ public class FunctionCompilationTests
                 {
                     t_int64 temporary 2
                 }
-                load @value
-                load @temporary
+                load value
+                load temporary
                 mul
                 return
             }
             func FourTimes(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 call Twice
                 call Twice
                 return
@@ -70,7 +70,7 @@ public class FunctionCompilationTests
         string functions = """
             func Consume(t_int64 value) -> t_void
             {
-                load @value
+                load value
                 pop
                 return
             }
@@ -91,12 +91,29 @@ public class FunctionCompilationTests
     }
 
     [Fact]
+    public void NestedCallableCannotCaptureAnEnclosingFrameBinding()
+    {
+        var error = Assert.Throws<SyntaxException>(() => SourceCompiler.CompileSemantic(
+            Module("local t_int64 outer 42\nlocal func Inner() -> t_int64 => @outer;\ncall Inner\nreturn")));
+        Assert.Contains("enclosing frame", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LocalStorageModifierOrderDoesNotChangeOwnership()
+    {
+        Assert.Equal(42, Execute(Module("readonly local t_int64 a 42\nreturn @a")));
+        Assert.Equal(42, Execute(Module("local readonly t_int64 a 42\nreturn @a")));
+        Assert.Throws<SyntaxException>(() => SourceCompiler.CompileSemantic(
+            Module("readonly local t_int64 a 42\na = 0\nreturn @a")));
+    }
+
+    [Fact]
     public void LocalInitializationAndClearPreserveFrameStorage() =>
-        Assert.Equal(42, Execute(Module("local\n{\nt_int64 counter 42\n}\npush 1\npush 2\nclear\nload @counter\nreturn")));
+        Assert.Equal(42, Execute(Module("local\n{\nt_int64 counter 42\n}\npush 1\npush 2\nclear\nload counter\nreturn")));
 
     [Fact]
     public void InlineVariablesAreInitializedAndMutable() =>
-        Assert.Equal(12, Execute(Module("t_int64 result 10\nload @result\npush 2\nadd\nstore @result\nload @result\nreturn")));
+        Assert.Equal(12, Execute(Module("t_int64 result 10\nload result\npush 2\nadd\nstore result\nload result\nreturn")));
 
     [Fact]
     public void StoresCanUpdateArguments()
@@ -105,8 +122,8 @@ public class FunctionCompilationTests
             func Replace(t_int64 value) -> t_int64
             {
                 push 5
-                store @value
-                load @value
+                store value
+                load value
                 return
             }
             """;
@@ -121,7 +138,7 @@ public class FunctionCompilationTests
     [InlineData("t_sbyte", "255", -1L)]
     [InlineData("t_byte", "255", 255L)]
     public void NamedLoadsRespectDeclaredIntegerWidth(string type, string value, long expected) =>
-        Assert.Equal(expected, Execute(Module($"local\n{{\n{type} item {value}\n}}\nload @item\nreturn")));
+        Assert.Equal(expected, Execute(Module($"local\n{{\n{type} item {value}\n}}\nload item\nreturn")));
 
     [Fact]
     public void DataAndNestedBlocksKeepSourceOrder() =>
@@ -137,7 +154,7 @@ public class FunctionCompilationTests
     [InlineData(0, 42L)]
     [InlineData(1, 99L)]
     public void EarlyReturnRestoresLocalFrame(int condition, long expected) =>
-        Assert.Equal(expected, Execute(Module($"local\n{{\nt_int64 result 42\n}}\npush {condition}\nif\npush 99\nreturn\nend\nload @result\nreturn")));
+        Assert.Equal(expected, Execute(Module($"local\n{{\nt_int64 result 42\n}}\npush {condition}\nif\npush 99\nreturn\nend\nload result\nreturn")));
 
     [Fact]
     public void ExplicitReturnTypeParses() =>
@@ -145,18 +162,18 @@ public class FunctionCompilationTests
 
     [Theory]
     [InlineData("push 1\ncall Missing\nreturn")]
-    [InlineData("load @missing\nreturn")]
-    [InlineData("push 1\nstore @missing\npush 42\nreturn")]
+    [InlineData("load missing\nreturn")]
+    [InlineData("push 1\nstore missing\npush 42\nreturn")]
     [InlineData("push 1")]
     [InlineData("push 1\nreturn t_int32")]
     [InlineData("push 1\nif\npush 2\nreturn\nend")]
-    [InlineData("local\n{\nconst t_int64 item 1\n}\npush 2\nstore @item\nload @item\nreturn")]
+    [InlineData("local\n{\nconst t_int64 item 1\n}\npush 2\nstore item\nload item\nreturn")]
     public void InvalidFunctionProgramsAreRejected(string body) =>
         Assert.Throws<SyntaxException>(() => SourceCompiler.Compile(Module(body)));
 
     [Fact]
     public void DuplicateFrameSymbolsAreRejected() =>
-        Assert.Throws<SyntaxException>(() => SourceCompiler.Compile(Module("t_int64 item 1\nt_int64 item 2\nload @item\nreturn")));
+        Assert.Throws<SyntaxException>(() => SourceCompiler.Compile(Module("t_int64 item 1\nt_int64 item 2\nload item\nreturn")));
 
     [Fact]
     public void MissingBodyBraceAndUnbalancedBlocksAreRejected()
@@ -188,7 +205,7 @@ public class FunctionCompilationTests
     [InlineData("push 1\nif\npush 42\nend\nreturn")]
     public void MissingArgumentsResultsAndInconsistentBranchesAreRejected(string body)
     {
-        string functions = "func NeedsTwo(t_int64 left, t_int64 right) -> t_int64\n{\nload @left\nload @right\nadd\nreturn\n}";
+        string functions = "func NeedsTwo(t_int64 left, t_int64 right) -> t_int64\n{\nload left\nload right\nadd\nreturn\n}";
         Assert.Throws<SyntaxException>(() => SourceCompiler.Compile(Module(body, functions)));
     }
 

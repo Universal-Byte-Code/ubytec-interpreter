@@ -17,17 +17,17 @@ public class TailCallTests
         {
             local { t_int64 step 7 }
             if @n == 0
-                load @acc
+                load acc
                 return
             end
-            load @n
+            load n
             dec
-            load @acc
-            load @step
+            load acc
+            load step
             add
-            load @step
+            load step
             inc
-            store @step
+            store step
             call Sum
             return
         }
@@ -58,25 +58,25 @@ public class TailCallTests
             func Left(t_int64 n, t_int64 a, t_int64 b) -> t_int64
             {
                 if @n == 0
-                    load @a
+                    load a
                     push 100
                     mul
-                    load @b
+                    load b
                     add
                     return
                 end
-                load @n
+                load n
                 dec
-                load @b
-                load @a
+                load b
+                load a
                 call Right
                 return
             }
             func Right(t_int64 n, t_int64 a, t_int64 b) -> t_int64
             {
-                load @n
-                load @a
-                load @b
+                load n
+                load a
+                load b
                 call Left
                 return
             }
@@ -94,7 +94,7 @@ public class TailCallTests
                     push 0
                     return
                 end
-                load @n
+                load n
                 dec
                 call Count
                 push 1
@@ -115,7 +115,7 @@ public class TailCallTests
         string functions = """
             func Value(t_int64 n) -> t_int64
             {
-                load @n
+                load n
                 return
             }
             """;

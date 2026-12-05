@@ -66,6 +66,9 @@ internal static class CommandLineDriver
         if (args.Length == 2 && string.Equals(args[0], "--verify-callable-local", StringComparison.Ordinal))
             return VerifyPortableModule(args[1], PortableExecutionProfile.CallableLocal);
 
+        if (args.Length > 0 && args[0] is "--compile-typed" or "--link-typed" or "--run-typed" or "--run-typed-modules" or "--compile-processes" or "--run-processes")
+            return RunTypedCommand(args);
+
         if (NeedsHelp(args))
         {
             PrintHelp();
@@ -87,11 +90,141 @@ internal static class CommandLineDriver
         }
     }
 
+    private static int RunTypedCommand(string[] args)
+    {
+        try
+        {
+            switch (args[0])
+            {
+                case "--compile-processes":
+                {
+                    if (args.Length != 4 || args[2] != "-o")
+                        throw new ArgumentException("Usage: --compile-processes source.ubc -o batch.ubcm");
+                    RequireDistinctTypedOutput(args[3], [args[1]]);
+                    var batch = PortableTypedProcessSource.Compile(File.ReadAllText(args[1]));
+                    WritePortableArtifact(args[3], batch.Image);
+                    Console.WriteLine($"Typed process UBCM written to {Path.GetFullPath(args[3])}");
+                    return 0;
+                }
+                case "--run-processes":
+                {
+                    if (args.Length is not (2 or 3) || args.Length == 3 && args[2] != "--parallel")
+                        throw new ArgumentException("Usage: --run-processes batch.ubcm [--parallel]");
+                    byte[] image = ReadPortableArtifact(args[1]);
+                    var plan = PortableTypedBinary.DecodeModule(image);
+                    var topology = plan.Topology ?? throw new InvalidDataException("Missing process topology.");
+                    var result = PortableTypedTemporal.RunProcessModule(image, parallel: args.Length == 3);
+                    using var snapshot = result.Snapshot;
+                    bool failed = false;
+                    for (int i = 0; i < result.Results.Count; i++)
+                    {
+                        var item = result.Results[i];
+                        string name = topology.Processes[i].Name;
+                        if (item.Fault is { } fault)
+                        {
+                            Console.Error.WriteLine($"{name}: {fault.Message}");
+                            failed = true;
+                        }
+                        else if (item.Value is { } value)
+                            Console.WriteLine($"{name}: {value.Bits.ToString(System.Globalization.CultureInfo.InvariantCulture)}");
+                        else Console.WriteLine($"{name}: void");
+                    }
+                    return failed ? 1 : 0;
+                }
+                case "--compile-typed":
+                {
+                    if (args.Length is not (4 or 5 or 6) || args[2] != "-o")
+                        throw new ArgumentException("Usage: --compile-typed source.ubc -o module.ubcm [--library | --entry Name]");
+                    string? entry = "Main";
+                    if (args.Length == 5 && args[4] == "--library") entry = null;
+                    else if (args.Length == 6 && args[4] == "--entry") entry = args[5];
+                    else if (args.Length != 4) throw new ArgumentException("Invalid typed entry option.");
+                    RequireDistinctTypedOutput(args[3], [args[1]]);
+                    var bytes = PortableTypedSourceContracts.Compile(File.ReadAllText(args[1]), entry);
+                    WritePortableArtifact(args[3], bytes);
+                    Console.WriteLine($"Typed UBCM written to {Path.GetFullPath(args[3])}");
+                    return 0;
+                }
+                case "--link-typed":
+                {
+                    if (args.Length < 5 || args[2] != "-o")
+                        throw new ArgumentException("Usage: --link-typed entryModule -o output.ubcm name=module.ubcm ...");
+                    var inputs = args.Skip(4).Select(value =>
+                    {
+                        int split = value.IndexOf('=');
+                        if (split <= 0 || split == value.Length - 1)
+                            throw new ArgumentException("Typed link inputs must be name=module.ubcm.");
+                        return (Name: value[..split], Path: value[(split + 1)..]);
+                    }).ToArray();
+                    RequireDistinctTypedOutput(args[3], inputs.Select(x => x.Path));
+                    var linked = PortableTypedModuleLinker.Link(inputs.Select(x =>
+                        new PortableLinkInput(x.Name, ReadPortableArtifact(x.Path))), args[1]);
+                    // No merged semantic AST is claimed by the static linker.
+                    // This transitional container retains an empty AST object;
+                    // executable admission depends exclusively on typed code.
+                    byte[] ast = PortableBinaryCodec.Encode(new(0, 0,
+                        [new((ushort)PortableModuleSectionKind.SemanticAst,
+                            PortableModuleSectionFlags.Critical, "{}"u8.ToArray())], null));
+                    WritePortableArtifact(args[3], PortableTypedBinary.EncodeModule(ast, linked.Plan));
+                    Console.WriteLine($"Linked typed UBCM written to {Path.GetFullPath(args[3])}");
+                    return 0;
+                }
+                case "--run-typed-modules":
+                {
+                    if (args.Length < 3)
+                        throw new ArgumentException("Usage: --run-typed-modules entryModule name=module.ubcm ...");
+                    var inputs = args.Skip(2).Select(value =>
+                    {
+                        int split = value.IndexOf('=');
+                        if (split <= 0 || split == value.Length - 1)
+                            throw new ArgumentException("Typed module inputs must be name=module.ubcm.");
+                        return new PortableLinkInput(value[..split], ReadPortableArtifact(value[(split + 1)..]));
+                    });
+                    var result = PortableTypedReference.RunModules(inputs, args[1]);
+                    if (result.Value is { } value)
+                        Console.WriteLine(value.Bits.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    return 0;
+                }
+                case "--run-typed":
+                {
+                    if (args.Length != 2)
+                        throw new ArgumentException("Usage: --run-typed module.ubcm");
+                    var result = PortableTypedBinary.RunModule(ReadPortableArtifact(args[1]));
+                    if (result.Value is { } value)
+                        Console.WriteLine(value.Bits.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                    return 0;
+                }
+                default: throw new ArgumentException("Unknown typed command.");
+            }
+        }
+        catch (Exception error)
+        {
+            Console.Error.WriteLine(error.Message);
+            return 1;
+        }
+    }
+
+    private static void RequireDistinctTypedOutput(string output, IEnumerable<string> inputs)
+    {
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        string path = Path.GetFullPath(output);
+        if (inputs.Any(input => string.Equals(path, Path.GetFullPath(input), comparison)))
+            throw new ArgumentException("Typed output must be distinct from all input paths.");
+    }
+
+    // Distribution transformation is deliberately outside raw PMF
+    // validation, so canonical artifact digests and offsets stay stable.
+    private static byte[] ReadPortableArtifact(string path) =>
+        PortableArtifactCompression.DecodeDistribution(File.ReadAllBytes(path));
+
+    private static void WritePortableArtifact(string path, byte[] canonical) =>
+        File.WriteAllBytes(path, PortableArtifactCompression.EncodeDistribution(canonical));
+
     private static int VerifyPortableModule(string path, PortableExecutionProfile? requiredProfile = null)
     {
         try
         {
-            byte[] bytes = File.ReadAllBytes(path);
+            byte[] bytes = ReadPortableArtifact(path);
             if (requiredProfile is PortableExecutionProfile profile)
                 PortableBinaryVerifier.Verify(bytes, profile);
             PortableProcessEntrypoint.Verify(bytes);
@@ -318,7 +451,7 @@ internal static class CommandLineDriver
         string finalAssembly = result.NativeCompilation.Assembly.ReplaceLineEndings(CanonicalLineEnding);
         File.WriteAllText(options.OutputPath, finalAssembly, encoding);
         if (options.PortableModulePath is not null)
-            File.WriteAllBytes(options.PortableModulePath, result.ModuleBytes);
+            WritePortableArtifact(options.PortableModulePath, result.ModuleBytes);
         WriteOptionalSidecars(result.SemanticModule, source, finalAssembly, options, encoding);
         PrintOutputs(options);
     }
@@ -349,7 +482,7 @@ internal static class CommandLineDriver
                 options.IndexedExecutable ? null : compilation.ContractManifest,
                 includeIndexedExecutable: options.IndexedExecutable,
                 portableContracts: options.IndexedExecutable ? compilation.PortableContracts : null);
-            File.WriteAllBytes(options.PortableModulePath, portableModule);
+            WritePortableArtifact(options.PortableModulePath, portableModule);
         }
 
         WriteOptionalSidecars(compilation.Module, source, finalAssembly, options, encoding);
@@ -485,6 +618,13 @@ internal static class CommandLineDriver
     private static void PrintHelp()
     {
         Console.WriteLine("Usage: ubytec <source.ubc> [-o <output.nasm>] [--portable-x64] [--legacy-source-x64] [--portable-module <module.ubcm>] [--indexed-executable] [--grammar <grammar.json>] [--json <module.json>] [--metadata <metadata.json>] [--no-metadata] [--library] [--tail-calls] [--stack-transfers] [--frame-values] [--frame-registers] [--loop-reductions] [--block-reductions] [--block-reductions-native] [--record-reductions] [--lookup-reductions] [--effect-registers] [--module-calls] [--host-io] [--arena-imports] [--generated-source <source.ubc>] [--host-export Function=ubytec_host_symbol]");
+        Console.WriteLine("       ubytec --compile-typed source.ubc -o module.ubcm [--library | --entry Name]");
+        Console.WriteLine("       ubytec --link-typed entryModule -o output.ubcm name=module.ubcm ...");
+        Console.WriteLine("       ubytec --run-typed module.ubcm");
+        Console.WriteLine("       ubytec --run-typed-modules entryModule name=module.ubcm ...");
+        Console.WriteLine("       ubytec --compile-processes source.ubc -o batch.ubcm");
+        Console.WriteLine("       ubytec --run-processes batch.ubcm [--parallel]");
+        Console.WriteLine("Ordinary typed commands use the managed serial reference profile; process commands use the managed temporal runtime.");
         Console.WriteLine("       ubytec --verify-module <module.ubcm>");
         Console.WriteLine("       ubytec --verify-direct-only <module.ubcm>");
         Console.WriteLine("       ubytec --verify-callable-local <module.ubcm>");

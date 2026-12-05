@@ -1,3 +1,4 @@
+using Ubytec.Language.Syntax.Scopes;
 using System.Buffers.Binary;
 
 namespace Ubytec.Language.Portable;
@@ -84,7 +85,10 @@ public sealed class PortableContextTable
         if (caller < 0 || caller >= parents.Length || target >= (uint)parents.Length)
             throw new InvalidDataException("Context reference is outside the function table.");
         uint parent = parents[(int)target];
-        if (parent != NoIndex && (caller < (int)parent || caller >= subtreeEnds[(int)parent]))
+        bool lexicalOwner = parent == NoIndex ||
+            (caller >= (int)parent && caller < subtreeEnds[(int)parent]);
+        if (!ContextualAccess.Allows(ContextAccessRule.LexicalDeclaration,
+            new(InLexicalOwner: lexicalOwner)))
             throw new InvalidDataException($"FunctionIndex {caller} cannot reference FunctionIndex {target} from its lexical context.");
     }
 

@@ -14,7 +14,7 @@ public sealed class SourceSemanticFrontendTests
         {
             func Main(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 push 1000
                 push 16384
                 call Remote
@@ -72,7 +72,7 @@ public sealed class SourceSemanticFrontendTests
             {
                 func Main(t_int64 value) -> t_int64
                 {
-                    load @value
+                    load value
                     return
                 }
             }
@@ -117,8 +117,8 @@ public sealed class SourceSemanticFrontendTests
                         readonly t_int64 value 1
                     }
                     push 2
-                    store @value
-                    load @value
+                    store value
+                    load value
                     return
                 }
             }

@@ -15,13 +15,13 @@ public class PortableTailCallOptimizerTests
                     t_int64 step 7
                 }
                 if @n == 0
-                    load @acc
+                    load acc
                     return
                 end
-                load @n
+                load n
                 dec
-                load @acc
-                load @step
+                load acc
+                load step
                 add
                 call Sum
                 return

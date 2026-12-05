@@ -33,3 +33,27 @@ FF 10 1E    ROLL16
 ```
 
 Canonical family allocations live in the `Universal-Byte-Code/schema` opcode registry. The interpreter should implement registered assignments rather than becoming an independent allocation authority.
+
+## Source opcode qualification (integration candidate)
+
+Source instruction heads can use `namespace::mnemonic`, for example
+`core::ADD` and `extended-stack::PUSH16 2`. These select the registered
+identity directly; an unknown qualified symbol is rejected, even when the
+same unqualified mnemonic exists elsewhere. Namespaces are case-sensitive;
+mnemonics are case-insensitive. This syntax does not allocate opcodes, load
+packages, confer authority or change the binary prefix. Only built-in
+namespaces are currently admitted; module imports and versioned package
+bindings remain separate work. Core-specific expression forms continue to
+apply only to resolved core instructions.
+
+## Package-local addresses and effective link context
+
+The symbolic linker reads versioned manifests and a trusted registry snapshot.
+Canonical groups keep their assignments; relocatable groups are placed in
+ascending depth / group order in 0xF0..0xFE, skipping registry reservations.
+Package sorting is ordinal (authority, namespace, version), then local depth
+and group. Local operation bytes remain unchanged. The built-in source
+registry consumes embedded canonical manifest resources pinned to schema
+commit e60abd156f95979d8d2d44fe3b765974cc0c603b. No package manifest can load executable code.
+The result supports symbolic, package-local and effective lookups; it is not
+yet persisted in UBCM or used to admit relocatable guest execution.

@@ -48,6 +48,33 @@ module (name:"typed-names", version:"0.1", author:"Ubytec")
     }
 
     [Fact]
+    public void DomainIndexedTypesRecognizeNamesInFieldsAndFunctionSignatures()
+    {
+        const string source = """
+module (name:"domain-typed-names", version:"0.1", author:"Ubytec")
+{
+    field t_uint64&[M] Shared
+    field t_uint64&[M]&[N]& Nested
+
+    func Select(t_uint64&[M] arg0, t_uint64&[M]& arg1) -> t_uint64&[M]
+    {
+        trap
+    }
+}
+""";
+        var module = SourceCompiler.ParseReferenceDeclarations(source);
+        Assert.Equal(new[] { "Shared", "Nested" }, module.Fields.Select(f => f.Name));
+        var function = Assert.Single(module.Functions);
+        Assert.Equal(new[] { "arg0", "arg1" }, function.Arguments.Select(a => a.Name));
+        Assert.Equal(1, function.ReturnType.DesignationDepth);
+        Assert.NotNull(function.ReturnType.DesignationDomains);
+        Assert.Equal(2, function.Arguments[1].Type.DesignationDepth);
+        Assert.Equal(3, module.Fields[1].Type.DesignationDepth);
+        Assert.Equal(Ubytec.Language.Syntax.TypeSystem.EntityDomain.SourceBinder("M"),
+            function.Arguments[0].Type.DesignationDomains!.Binder);
+    }
+
+    [Fact]
     public void GlobalContextAndGlobalModifierRemainDistinctProductions()
     {
         const string source = """

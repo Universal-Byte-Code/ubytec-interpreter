@@ -15,7 +15,7 @@ public class IndexedModuleBoundaryTests
         {
             func Local(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 push 1
                 add
                 return
@@ -23,7 +23,7 @@ public class IndexedModuleBoundaryTests
 
             func Main(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 call Local
                 push 1000
                 push 16384
@@ -157,12 +157,12 @@ public class IndexedModuleBoundaryTests
             {
                 func Main(t_int64 value) -> t_int64
                 {
-                    load @value
+                    load value
                     push 1000
                     push 16384
                     call First
                     drop 0
-                    load @value
+                    load value
                     push 1000
                     push 16384
                     call Second

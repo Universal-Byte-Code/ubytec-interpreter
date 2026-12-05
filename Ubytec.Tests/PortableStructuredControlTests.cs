@@ -19,24 +19,24 @@ public class PortableStructuredControlTests
                 }
 
                 while @value > 0
-                    load @total
-                    load @value
+                    load total
+                    load value
                     add
-                    store @total
-                    load @value
+                    store total
+                    load value
                     dec
-                    store @value
+                    store value
                 end
 
-                load @total
+                load total
                 push 3
                 gt
                 if
-                    load @total
+                    load total
                     push 10
                     add
                 else
-                    load @total
+                    load total
                     push 20
                     add
                 end
@@ -113,6 +113,7 @@ public class PortableStructuredControlTests
         PortableBinaryModule decoded = PortableBinaryCodec.Decode(bytes);
         var target = Assert.Single(decoded.Executable!.Functions[0].Instructions.OfType<PortableControlTransferInstruction>());
         Assert.Equal(1u, target.TargetOrdinal);
+        Assert.Equal(42L, Ubytec.Language.Operations.ManagedReferenceProgram.Compile(source).Run().Bits);
         Assert.Equal(bytes, PortableBinaryCodec.Encode(decoded));
         var native = PortableX64Backend.Compile(bytes);
         Assert.Equal(42L, Assert.Single(NativeStack.Run(

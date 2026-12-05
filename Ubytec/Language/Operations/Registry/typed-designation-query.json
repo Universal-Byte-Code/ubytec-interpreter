@@ -1,0 +1,76 @@
+{
+  "registryAuthority": "Universal-Byte-Code",
+  "registryVersion": 1,
+  "authority": "Universal-Byte-Code",
+  "namespace": "typed-designation",
+  "version": "0.7.0",
+  "binding": "relocatable",
+  "groups": [
+    {
+      "escapeDepth": 1,
+      "group": 0,
+      "opcodes": [
+        {
+          "mnemonic": "DESIGNATE",
+          "opcode": 0
+        },
+        {
+          "mnemonic": "STORE_RESULT",
+          "opcode": 1
+        },
+        {
+          "mnemonic": "INITIALIZE",
+          "opcode": 2
+        },
+        {
+          "mnemonic": "IDENTITY_EQ",
+          "opcode": 3
+        },
+        {
+          "mnemonic": "IDENTITY_NEQ",
+          "opcode": 4
+        },
+        {
+          "mnemonic": "BRANCH_FALSE",
+          "opcode": 5
+        },
+        {
+          "mnemonic": "JUMP",
+          "opcode": 6
+        },
+        {
+          "mnemonic": "POWER",
+          "opcode": 7
+        },
+        {
+          "mnemonic": "PACK",
+          "opcode": 8
+        },
+        {
+          "mnemonic": "PROJECT",
+          "opcode": 9
+        },
+        {
+          "mnemonic": "SELECT_ELEMENT",
+          "opcode": 10
+        },
+        {
+          "mnemonic": "SELECT_ELEMENT_DYNAMIC",
+          "opcode": 11
+        },
+        {
+          "mnemonic": "SELECT_SUBTREE",
+          "opcode": 12
+        },
+        {
+          "mnemonic": "SURRENDER",
+          "opcode": 13
+        },
+        {
+          "mnemonic": "CAPABILITY_ACTIVE",
+          "opcode": 14
+        }
+      ]
+    }
+  ]
+}

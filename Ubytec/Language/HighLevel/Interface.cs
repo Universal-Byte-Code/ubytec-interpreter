@@ -34,8 +34,9 @@ namespace Ubytec.Language.HighLevel
             if (string.IsNullOrWhiteSpace(Name))
                 throw new Exception("Interface name cannot be null or empty.");
 
-            if ((Modifiers & ~(TypeModifiers.Global)) != 0)
-                throw new Exception($"Interface '{Name}' can only have the 'global' modifier.");
+            if ((Modifiers & ~(TypeModifiers.Global | DeclarationModifiers.Visibility | DeclarationModifiers.Confidentiality)) != 0)
+                throw new Exception($"Interface '{Name}' has unsupported modifiers.");
+            DeclarationModifiers.ValidateExclusive(Modifiers, $"Interface '{Name}'");
 
             foreach (var member in Properties.Cast<object>()
                 .Concat(Functions.Cast<object>())
@@ -61,7 +62,7 @@ namespace Ubytec.Language.HighLevel
                     throw new Exception($"Duplicate member name '{name}' in interface '{Name}'.");
 
                 if ((memberModifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected |
-                                        TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
+                                        TypeModifiers.Internal)).CountSetBits() > 1)
                     throw new Exception($"Member '{name}' cannot have more than one access modifier.");
 
                 if (!memberModifiers.HasFlag(TypeModifiers.Abstract))

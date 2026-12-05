@@ -39,7 +39,7 @@ namespace Ubytec.Language.HighLevel
                 throw new Exception($"Enum '{Name}' cannot have modifiers: {Modifiers}.");
 
             if ((Modifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected |
-                              TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
+                              TypeModifiers.Internal)).CountSetBits() > 1)
                 throw new Exception($"Enum '{Name}' cannot have more than one access modifier.");
 
             if ((Modifiers & (TypeModifiers.Global | TypeModifiers.Local)).CountSetBits() > 1)

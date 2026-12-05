@@ -13,7 +13,7 @@ public class PortableX64BackendTests
         {
             func Twice(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 push 2
                 mul
                 return
@@ -21,7 +21,7 @@ public class PortableX64BackendTests
 
             func Main(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 call Twice
                 push 1
                 add
@@ -37,7 +37,7 @@ public class PortableX64BackendTests
         {
             func Main(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 push 1000
                 push 16384
                 call Remote
@@ -66,7 +66,9 @@ public class PortableX64BackendTests
 
     [Theory]
     [InlineData("push 10\npush 3\nswap\nsub\npush 2\nmul\nreturn", -14L)]
-    [InlineData("t_int64 value 5\nload @value\npush 7\nadd\nstore @value\nload @value\nreturn", 12L)]
+    [InlineData("t_int64 value 5\nload value\npush 7\nadd\nstore value\nload value\nreturn", 12L)]
+    [InlineData("readonly local t_int64 a 19\nlocal t_int64 b 23\nt_int64 c = @a + @b\nreturn @c", 42L)]
+    [InlineData("local readonly t_int64 a 19\nlocal t_int64 b 23\nt_int64 c = @a + @b\nreturn @c", 42L)]
     [InlineData("push 11\npush 22\npush 33\npick 2\nadd\nroll 2\nsub\nreturn", 33L)]
     public void PortableBinaryBackendMatchesSourceForStackAndFrameSemantics(string body, long expected)
     {
@@ -158,8 +160,8 @@ public class PortableX64BackendTests
             {
                 func Difference(t_int64 left, t_int64 right) -> t_int64
                 {
-                    load @left
-                    load @right
+                    load left
+                    load right
                     sub
                     return
                 }

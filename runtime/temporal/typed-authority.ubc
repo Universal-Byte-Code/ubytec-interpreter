@@ -1,0 +1,228 @@
+module (name:"temporal_typed_authority",version:"0.1",author:"Ubytec")
+{
+    // Private offset index over a structurally scanned immutable payload.
+    // Header: function count, total instruction count. One base per
+    // function, then one wire offset per instruction. No guest handles.
+    func TemporalTypedSiteCells(t_uint64 functionCount,t_uint64 instructionCount) -> t_uint64
+    {
+        if @functionCount == 0 || @functionCount > 4096 || @instructionCount == 0 || @instructionCount > 100_000
+            return 0
+        end
+        return 2 + @functionCount + @instructionCount
+    }
+
+    func TemporalTypedBuildSites(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 functionCount 0 t_uint64 instructionCount 0 t_uint64 needed 0
+            t_uint64 fn 0 t_uint64 pc 0 t_uint64 row 0 t_uint64 cursor 0
+            t_uint64 codeCount 0 t_uint64 total 0 t_uint64 bindings 0 t_uint64 arguments 0
+        }
+        functionCount = TemporalCellGet(@functions, 0)
+        instructionCount = TemporalCellGet(@functions, 1)
+        needed = TemporalTypedSiteCells(@functionCount, @instructionCount)
+        if @needed == 0 || @needed > @extent || @functionCount != TemporalCellGet(@types, 2)
+            return 0
+        end
+        call TemporalCellSet(@sites, 0, 0)
+        call TemporalCellSet(@sites, 1, 0)
+        while @fn < @functionCount
+            row = TemporalTypedFunctionRow(@functions, @fn)
+            codeCount = TemporalCellGet(@row, 4)
+            cursor = TemporalCellGet(@row, 5)
+            bindings = TemporalCellGet(@row, 1)
+            arguments = TemporalCellGet(@row, 0)
+            if @codeCount > @instructionCount - @total
+                return 0
+            end
+            call TemporalCellSet(@sites, 2 + @fn, @total)
+            pc = 0
+            while @pc < @codeCount
+                call TemporalCellSet(@sites, 2 + @functionCount + @total, @cursor)
+                cursor = TemporalTypedInstructionEnd(@bytes, @length, @cursor, @types, @bindings, @arguments, @codeCount, @pc)
+                if @cursor == 0
+                    return 0
+                end
+                ++pc
+                ++total
+            end
+            if @cursor != TemporalCellGet(@row, 6)
+                return 0
+            end
+            ++fn
+        end
+        if @total != @instructionCount
+            return 0
+        end
+        call TemporalCellSet(@sites, 1, @total)
+        call TemporalCellSet(@sites, 0, @functionCount)
+        return 1
+    }
+
+    // Only consume directories from successful scans of the same bytes.
+    // Zero is not a valid instruction offset.
+    func TemporalTypedSite(t_uint64 functions,t_uint64 sites,t_uint64 fn,t_uint64 pc) -> t_uint64
+    {
+        local
+        {
+            t_uint64 baseIndex 0 t_uint64 row 0
+        }
+        if @fn >= TemporalCellGet(@sites, 0)
+            return 0
+        end
+        row = TemporalTypedFunctionRow(@functions, @fn)
+        if @pc >= TemporalCellGet(@row, 4)
+            return 0
+        end
+        baseIndex = TemporalCellGet(@sites, 2 + @fn)
+        return TemporalCellGet(@sites, 2 + TemporalCellGet(@sites, 0) + @baseIndex + @pc)
+    }
+
+    // Compare the canonical type encodings, not a primitive or digest alone.
+    func TemporalTypedSubjectMatches(t_uint64 bytes,t_uint64 types,t_uint64 typeIndex,t_uint64 descriptor,t_uint64 subjectOffset,t_uint64 subjectSize) -> t_uint64
+    {
+        local
+        {
+            t_uint64 row 0 t_uint64 offset 0 t_uint64 i 0
+        }
+        if @typeIndex >= TemporalCellGet(@types, 3)
+            return 0
+        end
+        row = TemporalTypedTypeRow(@types, @typeIndex)
+        if TemporalCellGet(@row, 1) != @subjectSize || TemporalCellGet(@row, 3) != 1
+            return 0
+        end
+        offset = TemporalCellGet(@row, 0)
+        while @i < @subjectSize
+            if TemporalAuthorityReadByte(@bytes, @offset + @i) != TemporalAuthorityReadByte(@descriptor, @subjectOffset + @i)
+                return 0
+            end
+            ++i
+        end
+        return 1
+    }
+
+    // Bind descriptor requests to the actual normalized instruction ordinal
+    // and exact type. A CALL argument is a callee binding; an exposure
+    // refers to the current function result. This creates no loan grants.
+    func TemporalTypedVerifyAuthorityUses(t_uint64 bytes,t_uint64 length,t_uint64 types,t_uint64 functions,t_uint64 sites,t_uint64 descriptor,t_uint64 descriptorLength,t_uint64 authorityDirectory) -> t_uint64
+    {
+        local
+        {
+            t_uint64 cursor 12 t_uint64 i 0 t_uint64 useCount 0 t_uint64 fn 0 t_uint64 pc 0
+            t_uint64 argumentIndex 0 t_uint64 kind 0 t_uint64 size 0 t_uint64 subject 0
+            t_uint64 siteOffset 0 t_uint64 target 0 t_uint64 row 0 t_uint64 typeIndex 0
+            t_uint64 op 0 t_uint64 edgeRow 0 t_uint64 codeCount 0 t_uint64 foundQuery 0 t_uint64 foundSurrender 0
+        }
+        // Directory must already be resolved against this exact descriptor.
+        if TemporalCellGet(@authorityDirectory, 0) == 0 || TemporalCellGet(@sites, 0) != TemporalCellGet(@functions, 0)
+            return 0
+        end
+        useCount = TemporalReadU32(@descriptor, 4)
+        while @i < @useCount
+            fn = TemporalReadU32(@descriptor, @cursor)
+            pc = TemporalReadU32(@descriptor, @cursor + 4)
+            argumentIndex = TemporalReadU32(@descriptor, @cursor + 8)
+            cursor = TemporalAuthorityNameEnd(@descriptor, @descriptorLength, @cursor + 12)
+            kind = TemporalAuthorityReadByte(@descriptor, @cursor)
+            size = TemporalAuthorityReadU16(@descriptor, @cursor + 1)
+            subject = @cursor + 3
+            cursor = @subject + @size
+            siteOffset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+            if @siteOffset == 0
+                return 0
+            end
+            op = TemporalTypedIdentity(@bytes, @length, @siteOffset, TemporalCellGet(@types, 0))
+            if @kind == 0
+                if @op != 96
+                    return 0
+                end
+                target = TemporalReadU32(@bytes, @siteOffset + 1)
+                row = TemporalTypedFunctionRow(@functions, @target)
+                if @argumentIndex >= TemporalCellGet(@row, 0)
+                    return 0
+                end
+                typeIndex = TemporalReadU32(@bytes, TemporalCellGet(@row, 3) + @argumentIndex * 4)
+            else
+                if @op != 9 || @argumentIndex != 4294967295
+                    return 0
+                end
+                row = TemporalTypedFunctionRow(@functions, @fn)
+                typeIndex = TemporalCellGet(@row, 2)
+            end
+            if !TemporalTypedSubjectMatches(@bytes, @types, @typeIndex, @descriptor, @subject, @size)
+                return 0
+            end
+            ++i
+        end
+        i = 0
+        while @i < TemporalCellGet(@authorityDirectory, 1)
+            edgeRow = TemporalAuthorityDescriptorEdge(@authorityDirectory, @useCount, @i)
+            siteOffset = TemporalTypedSite(@functions, @sites, TemporalCellGet(@edgeRow, 0), TemporalCellGet(@edgeRow, 1))
+            if @siteOffset == 0
+                return 0
+            end
+            if TemporalTypedIdentity(@bytes, @length, @siteOffset, TemporalCellGet(@types, 0)) != 96
+                return 0
+            end
+            if TemporalReadU32(@bytes, @siteOffset + 1) != TemporalCellGet(@edgeRow, 2)
+                return 0
+            end
+            ++i
+        end
+        // Every authority opcode, including dead code, must name a real
+        // function-local slot. Check the minimal canonical version as well.
+        fn = 0
+        while @fn < TemporalCellGet(@functions, 0)
+            row = TemporalTypedFunctionRow(@functions, @fn)
+            codeCount = TemporalCellGet(@row, 4)
+            pc = 0
+            while @pc < @codeCount
+                siteOffset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+                op = TemporalTypedIdentity(@bytes, @length, @siteOffset, TemporalCellGet(@types, 0))
+                if @op == 269 || @op == 270
+                    argumentIndex = TemporalReadU32(@bytes, @siteOffset + 3)
+                    if TemporalAuthorityDescriptorLocalSlot(@authorityDirectory, @fn, @argumentIndex) == 0
+                        return 0
+                    end
+                    if @op == 269
+                        foundSurrender = 1
+                    else
+                        foundQuery = 1
+                    end
+                end
+                ++pc
+            end
+            ++fn
+        end
+        if @foundQuery != 0
+            return TemporalCellGet(@types, 0) == 23
+        end
+        if @foundSurrender != 0
+            return TemporalCellGet(@types, 0) == 22
+        end
+        return TemporalCellGet(@types, 0) == 21
+    }
+
+    // Safe composition for raw section payloads. The caller has already
+    // authenticated/selectively supplied the registry binding; all output
+    // buffers are disjoint scratch. Success establishes structural and
+    // request-site consistency, NOT stack flow, ownership or authorization.
+    func TemporalTypedVerifyOwnedContracts(t_uint64 bytes,t_uint64 length,t_uint64 descriptor,t_uint64 descriptorLength,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 sites,t_uint64 siteExtent,t_uint64 authorityDirectory,t_uint64 authorityExtent,t_uint64 trustedBinding,t_uint64 bindingSize,t_uint64 scratch,t_uint64 scratchExtent) -> t_uint64
+    {
+        if !TemporalAuthorityVerifyDigest(@descriptor, @descriptorLength, @bytes, @length, @scratch, @scratchExtent)
+            return 0
+        end
+        if !TemporalTypedReadFunctions(@bytes, @length, @types, @typeExtent, @functions, @functionExtent, @trustedBinding, @bindingSize)
+            return 0
+        end
+        if !TemporalAuthorityResolveDescriptor(@descriptor, @descriptorLength, @authorityDirectory, @authorityExtent)
+            return 0
+        end
+        if !TemporalTypedBuildSites(@bytes, @length, @types, @functions, @sites, @siteExtent)
+            return 0
+        end
+        return TemporalTypedVerifyAuthorityUses(@bytes, @length, @types, @functions, @sites, @descriptor, @descriptorLength, @authorityDirectory)
+    }
+}

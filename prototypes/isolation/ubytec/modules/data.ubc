@@ -7,18 +7,18 @@ module (name:"independent_data", version:"0.1", author:"Ubytec")
             t_uint64 index 0 t_int64 sum 0
         }
         while @index < @length
-            load @sum
-            load @buffer
-            load @index
+            load sum
+            load buffer
+            load index
             add
             load t_byte
             add
-            store @sum
-            load @index
+            store sum
+            load index
             inc
-            store @index
+            store index
         end
-        load @sum
+        load sum
         return
     }
 
@@ -29,14 +29,14 @@ module (name:"independent_data", version:"0.1", author:"Ubytec")
             t_uint64 index 0
         }
         while @index < @length
-            load @buffer
-            load @index
+            load buffer
+            load index
             add
             push 90
             store t_byte
-            load @index
+            load index
             inc
-            store @index
+            store index
         end
         push 4294967297
         return
@@ -44,10 +44,10 @@ module (name:"independent_data", version:"0.1", author:"Ubytec")
 
     func Copy(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
-        load @buffer
-        load @length
-        load @foreign
-        load @monitor
+        load buffer
+        load length
+        load foreign
+        load monitor
         call Write
         return
     }
@@ -74,16 +74,16 @@ module (name:"independent_data", version:"0.1", author:"Ubytec")
             t_int64 step 7
         }
         if @n == 0
-            load @acc
+            load acc
             return
         end
-        load @n
+        load n
         dec
-        load @acc
-        load @step
+        load acc
+        load step
         add
-        load @unused
-        load @extra
+        load unused
+        load extra
         call Accumulate
         return
     }
@@ -99,33 +99,33 @@ module (name:"independent_data", version:"0.1", author:"Ubytec")
     func Alternate(t_int64 n, t_int64 acc, t_int64 left, t_int64 right) -> t_int64
     {
         if @n == 0
-            load @acc
+            load acc
             return
         end
-        load @n
+        load n
         dec
-        load @acc
+        load acc
         inc
-        load @right
-        load @left
+        load right
+        load left
         call Other
         return
     }
     func Other(t_int64 n, t_int64 acc, t_int64 left, t_int64 right) -> t_int64
     {
-        load @n
-        load @acc
-        load @left
-        load @right
+        load n
+        load acc
+        load left
+        load right
         call Alternate
         return
     }
     func TailInfinite(t_uint64 buffer, t_uint64 length, t_uint64 foreign, t_uint64 monitor) -> t_int64
     {
-        load @buffer
-        load @length
-        load @foreign
-        load @monitor
+        load buffer
+        load length
+        load foreign
+        load monitor
         call TailInfinite
         return
     }

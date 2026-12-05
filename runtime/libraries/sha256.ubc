@@ -1,0 +1,301 @@
+module (name:"sha256",version:"0.1",author:"Ubytec")
+{
+    // Standalone SHA-256 library for the native UnsafeCells bootstrap.
+    // Addresses are trusted caller-owned buffers, not portable designations.
+    // All hash state, schedule and constant words occupy exactly 32 bits.
+    func ShaWordAddress(t_uint64 words,t_uint64 index) -> t_uint64 => @words + @index * 4
+
+    func ShaWordGet(t_uint64 words,t_uint64 index) -> t_uint32
+    {
+        push ShaWordAddress(@words, @index)
+        load t_uint32
+        return
+    }
+
+    func ShaWordSet(t_uint64 words,t_uint64 index,t_uint64 value) -> t_void
+    {
+        push ShaWordAddress(@words, @index)
+        load value
+        store t_uint32
+        return
+    }
+
+    func ShaReadByte(t_uint64 bytes,t_uint64 offset) -> t_byte
+    {
+        push @bytes + @offset
+        load t_byte
+        return
+    }
+
+    func ShaWord(t_uint64 value) -> t_uint64 => @value & 0xFFFF_FFFF
+
+    func ShaRotate(t_uint64 value,t_uint64 bits) -> t_uint64
+    {
+        push @value >>> @bits
+        push @value << (32 - @bits)
+        or
+        call ShaWord
+        return
+    }
+
+    func ShaChoose(t_uint64 x,t_uint64 y,t_uint64 z) -> t_uint64
+    {
+        push @x & @y
+        push 0xFFFF_FFFF - @x
+        push @z
+        and
+        xor
+        return
+    }
+
+    func ShaMajority(t_uint64 x,t_uint64 y,t_uint64 z) -> t_uint64
+    {
+        push @x & @y
+        push @x & @z
+        xor
+        push @y & @z
+        xor
+        return
+    }
+
+    func ShaSigma(t_uint64 value,t_uint64 selector) -> t_uint64
+    {
+        switch @selector
+            branch 0
+                call ShaRotate(@value, 2)
+                call ShaRotate(@value, 13)
+                xor
+                call ShaRotate(@value, 22)
+                xor
+                return
+            end
+            branch 1
+                call ShaRotate(@value, 6)
+                call ShaRotate(@value, 11)
+                xor
+                call ShaRotate(@value, 25)
+                xor
+                return
+            end
+            branch 2
+                call ShaRotate(@value, 7)
+                call ShaRotate(@value, 18)
+                xor
+                load value
+                push 3
+                lshr
+                xor
+                return
+            end
+            default
+                call ShaRotate(@value, 17)
+                call ShaRotate(@value, 19)
+                xor
+                load value
+                push 10
+                lshr
+                xor
+                return
+        end
+    }
+
+    // Populate once per hash, then read-only throughout compression.
+    func ShaInitializeConstants(t_uint64 table) -> t_void
+    {
+        call ShaWordSet(@table, 0, 0x428A_2F98)
+        call ShaWordSet(@table, 1, 0x7137_4491)
+        call ShaWordSet(@table, 2, 0xB5C0_FBCF)
+        call ShaWordSet(@table, 3, 0xE9B5_DBA5)
+        call ShaWordSet(@table, 4, 0x3956_C25B)
+        call ShaWordSet(@table, 5, 0x59F1_11F1)
+        call ShaWordSet(@table, 6, 0x923F_82A4)
+        call ShaWordSet(@table, 7, 0xAB1C_5ED5)
+        call ShaWordSet(@table, 8, 0xD807_AA98)
+        call ShaWordSet(@table, 9, 0x1283_5B01)
+        call ShaWordSet(@table, 10, 0x2431_85BE)
+        call ShaWordSet(@table, 11, 0x550C_7DC3)
+        call ShaWordSet(@table, 12, 0x72BE_5D74)
+        call ShaWordSet(@table, 13, 0x80DE_B1FE)
+        call ShaWordSet(@table, 14, 0x9BDC_06A7)
+        call ShaWordSet(@table, 15, 0xC19B_F174)
+        call ShaWordSet(@table, 16, 0xE49B_69C1)
+        call ShaWordSet(@table, 17, 0xEFBE_4786)
+        call ShaWordSet(@table, 18, 0x0FC1_9DC6)
+        call ShaWordSet(@table, 19, 0x240C_A1CC)
+        call ShaWordSet(@table, 20, 0x2DE9_2C6F)
+        call ShaWordSet(@table, 21, 0x4A74_84AA)
+        call ShaWordSet(@table, 22, 0x5CB0_A9DC)
+        call ShaWordSet(@table, 23, 0x76F9_88DA)
+        call ShaWordSet(@table, 24, 0x983E_5152)
+        call ShaWordSet(@table, 25, 0xA831_C66D)
+        call ShaWordSet(@table, 26, 0xB003_27C8)
+        call ShaWordSet(@table, 27, 0xBF59_7FC7)
+        call ShaWordSet(@table, 28, 0xC6E0_0BF3)
+        call ShaWordSet(@table, 29, 0xD5A7_9147)
+        call ShaWordSet(@table, 30, 0x06CA_6351)
+        call ShaWordSet(@table, 31, 0x1429_2967)
+        call ShaWordSet(@table, 32, 0x27B7_0A85)
+        call ShaWordSet(@table, 33, 0x2E1B_2138)
+        call ShaWordSet(@table, 34, 0x4D2C_6DFC)
+        call ShaWordSet(@table, 35, 0x5338_0D13)
+        call ShaWordSet(@table, 36, 0x650A_7354)
+        call ShaWordSet(@table, 37, 0x766A_0ABB)
+        call ShaWordSet(@table, 38, 0x81C2_C92E)
+        call ShaWordSet(@table, 39, 0x9272_2C85)
+        call ShaWordSet(@table, 40, 0xA2BF_E8A1)
+        call ShaWordSet(@table, 41, 0xA81A_664B)
+        call ShaWordSet(@table, 42, 0xC24B_8B70)
+        call ShaWordSet(@table, 43, 0xC76C_51A3)
+        call ShaWordSet(@table, 44, 0xD192_E819)
+        call ShaWordSet(@table, 45, 0xD699_0624)
+        call ShaWordSet(@table, 46, 0xF40E_3585)
+        call ShaWordSet(@table, 47, 0x106A_A070)
+        call ShaWordSet(@table, 48, 0x19A4_C116)
+        call ShaWordSet(@table, 49, 0x1E37_6C08)
+        call ShaWordSet(@table, 50, 0x2748_774C)
+        call ShaWordSet(@table, 51, 0x34B0_BCB5)
+        call ShaWordSet(@table, 52, 0x391C_0CB3)
+        call ShaWordSet(@table, 53, 0x4ED8_AA4A)
+        call ShaWordSet(@table, 54, 0x5B9C_CA4F)
+        call ShaWordSet(@table, 55, 0x682E_6FF3)
+        call ShaWordSet(@table, 56, 0x748F_82EE)
+        call ShaWordSet(@table, 57, 0x78A5_636F)
+        call ShaWordSet(@table, 58, 0x84C8_7814)
+        call ShaWordSet(@table, 59, 0x8CC7_0208)
+        call ShaWordSet(@table, 60, 0x90BE_FFFA)
+        call ShaWordSet(@table, 61, 0xA450_6CEB)
+        call ShaWordSet(@table, 62, 0xBEF9_A3F7)
+        call ShaWordSet(@table, 63, 0xC671_78F2)
+        return
+    }
+
+    // Synthesize padding without copying or reading past the input.
+    func ShaPaddedByte(t_uint64 bytes,t_uint64 length,t_uint64 offset,t_uint64 padded) -> t_uint64
+    {
+        if @offset < @length
+            return ShaReadByte(@bytes, @offset)
+        end
+        if @offset == @length
+            return 128
+        end
+        if @offset < @padded - 8
+            return 0
+        end
+        return ((@length * 8) >>> ((@padded - 1 - @offset) * 8)) & 255
+    }
+
+    func ShaCompress(t_uint64 scratch) -> t_void
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 words 0 t_uint64 table 0 t_uint64 slotIndex 0
+            t_uint32 wa 0 t_uint32 wb 0 t_uint32 wc 0 t_uint32 wd 0
+            t_uint32 we 0 t_uint32 wf 0 t_uint32 wg 0 t_uint32 wh 0
+            t_uint32 tmp1 0 t_uint32 tmp2 0
+        }
+        words = ShaWordAddress(@scratch, 8)
+        table = ShaWordAddress(@scratch, 24)
+        wa = ShaWordGet(@scratch, 0)
+        wb = ShaWordGet(@scratch, 1)
+        wc = ShaWordGet(@scratch, 2)
+        wd = ShaWordGet(@scratch, 3)
+        we = ShaWordGet(@scratch, 4)
+        wf = ShaWordGet(@scratch, 5)
+        wg = ShaWordGet(@scratch, 6)
+        wh = ShaWordGet(@scratch, 7)
+        while @i < 64
+            slotIndex = @i % 16
+            if @i >= 16
+                // W[t-16] is still in the slot about to be overwritten.
+                t_uint32 nextWord = ShaWord(ShaWordGet(@words, @slotIndex) + ShaSigma(ShaWordGet(@words, (@i - 15) % 16), 2) + ShaWordGet(@words, (@i - 7) % 16) + ShaSigma(ShaWordGet(@words, (@i - 2) % 16), 3))
+                call ShaWordSet(@words, @slotIndex, @nextWord)
+            end
+            tmp1 = ShaWord(@wh + ShaSigma(@we, 1) + ShaChoose(@we, @wf, @wg) + ShaWordGet(@table, @i) + ShaWordGet(@words, @slotIndex))
+            tmp2 = ShaWord(ShaSigma(@wa, 0) + ShaMajority(@wa, @wb, @wc))
+            wh = @wg
+            wg = @wf
+            wf = @we
+            we = ShaWord(@wd + @tmp1)
+            wd = @wc
+            wc = @wb
+            wb = @wa
+            wa = ShaWord(@tmp1 + @tmp2)
+            ++i
+        end
+        call ShaWordSet(@scratch, 0, ShaWord(ShaWordGet(@scratch, 0) + @wa))
+        call ShaWordSet(@scratch, 1, ShaWord(ShaWordGet(@scratch, 1) + @wb))
+        call ShaWordSet(@scratch, 2, ShaWord(ShaWordGet(@scratch, 2) + @wc))
+        call ShaWordSet(@scratch, 3, ShaWord(ShaWordGet(@scratch, 3) + @wd))
+        call ShaWordSet(@scratch, 4, ShaWord(ShaWordGet(@scratch, 4) + @we))
+        call ShaWordSet(@scratch, 5, ShaWord(ShaWordGet(@scratch, 5) + @wf))
+        call ShaWordSet(@scratch, 6, ShaWord(ShaWordGet(@scratch, 6) + @wg))
+        call ShaWordSet(@scratch, 7, ShaWord(ShaWordGet(@scratch, 7) + @wh))
+        return
+    }
+
+    // State (8), circular schedule (16), constants (64): 88 u32 words.
+    // Output is state words 0..7 in SHA-256 word order.
+    func Sha256ScratchBytes() -> t_uint64 => 88 * 4
+
+    func Sha256(t_uint64 bytes,t_uint64 length,t_uint64 scratch,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 padded 0 t_uint64 offset 0 t_uint64 i 0 t_uint64 j 0 t_uint32 wordValue 0
+        }
+        if @extent < Sha256ScratchBytes() || @length > 16_777_216
+            return 0
+        end
+        padded = ((@length + 72) / 64) * 64
+        call ShaInitializeConstants(ShaWordAddress(@scratch, 24))
+        call ShaWordSet(@scratch, 0, 0x6A09E667)
+        call ShaWordSet(@scratch, 1, 0xBB67AE85)
+        call ShaWordSet(@scratch, 2, 0x3C6EF372)
+        call ShaWordSet(@scratch, 3, 0xA54FF53A)
+        call ShaWordSet(@scratch, 4, 0x510E527F)
+        call ShaWordSet(@scratch, 5, 0x9B05688C)
+        call ShaWordSet(@scratch, 6, 0x1F83D9AB)
+        call ShaWordSet(@scratch, 7, 0x5BE0CD19)
+        while @offset < @padded
+            i = 0
+            while @i < 16
+                wordValue = 0
+                j = 0
+                while @j < 4
+                    load wordValue
+                    push 8
+                    shl
+                    call ShaPaddedByte(@bytes, @length, @offset + @i * 4 + @j, @padded)
+                    or
+                    store wordValue
+                    ++j
+                end
+                call ShaWordSet(@scratch, 8 + @i, @wordValue)
+                ++i
+            end
+            call ShaCompress(@scratch)
+            offset = @offset + 64
+        end
+        return 1
+    }
+
+    // Compare all 32 digest bytes, without early exit on mismatch.
+    func ShaMatches(t_uint64 scratch,t_uint64 expected) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint32 diff 0 t_uint32 wordValue 0
+        }
+        while @i < 32
+            wordValue = ShaWordGet(@scratch, @i / 4)
+            push (@wordValue >>> ((3 - (@i % 4)) * 8)) & 255
+            call ShaReadByte(@expected, @i)
+            xor
+            load diff
+            or
+            store diff
+            ++i
+        end
+        return @diff == 0
+    }
+}

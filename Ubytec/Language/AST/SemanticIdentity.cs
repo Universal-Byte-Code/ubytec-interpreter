@@ -231,17 +231,21 @@ internal sealed class SemanticIdentity
             functions.Select(function => NormalizeFunction(function, path)).ToArray(),
             actions.Select(action => NormalizeAction(action, path)).ToArray());
 
-    private Guid Id(string canonical)
+    internal static Guid DeriveId(string canonical)
     {
         byte[] digest = SHA256.HashData(Encoding.UTF8.GetBytes(Domain + "\0" + canonical));
         digest[6] = (byte)((digest[6] & 0x0F) | 0x80); // UUID version 8: application-defined SHA-256 identity.
         digest[8] = (byte)((digest[8] & 0x3F) | 0x80); // RFC 4122/9562 variant.
 
         string hex = Convert.ToHexString(digest.AsSpan(0, 16));
-        Guid id = Guid.ParseExact(
+        return Guid.ParseExact(
             $"{hex[..8]}-{hex[8..12]}-{hex[12..16]}-{hex[16..20]}-{hex[20..32]}",
             "D");
+    }
 
+    private Guid Id(string canonical)
+    {
+        Guid id = DeriveId(canonical);
         if (_claims.TryGetValue(id, out string? existing) &&
             !string.Equals(existing, canonical, StringComparison.Ordinal))
             throw new InvalidOperationException(
@@ -259,9 +263,10 @@ internal sealed class SemanticIdentity
             type.Type.ToString(),
             ((ulong)type.Modifiers).ToString(CultureInfo.InvariantCulture),
             type.Name,
-            type.FixedArraySize.ToString(CultureInfo.InvariantCulture));
+            type.FixedArraySize.ToString(CultureInfo.InvariantCulture) +
+                type.DesignationSuffix());
 
-    private static string Key(params string[] parts)
+    internal static string Key(params string[] parts)
     {
         var output = new StringBuilder();
         foreach (string raw in parts)

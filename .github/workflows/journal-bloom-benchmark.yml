@@ -1,0 +1,42 @@
+name: Journal Bloom scale benchmark
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    branches: [ "main", "integration/**" ]
+    paths:
+      - 'Ubytec.Tests/JournalRetirementFilterBenchmarkTests.cs'
+      - 'Ubytec/Language/Portable/JournalRetirementCandidateFilter.cs'
+      - '.github/workflows/journal-bloom-benchmark.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: journal-bloom-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  population:
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [mapped, buffered]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      UBYTEC_BLOOM_BENCH_COUNT: '9999999'
+      UBYTEC_BLOOM_BENCH_PROBES: '1000000'
+      UBYTEC_BLOOM_BENCH_BUDGET: '1048576'
+      UBYTEC_BLOOM_BENCH_MODE: ${{ matrix.mode }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - name: Full population and negative probes
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false --filter FullyQualifiedName~JournalRetirementFilterBenchmarkTests.ExtendedFullPopulation --logger "console;verbosity=detailed" --logger "trx;LogFileName=bloom.trx" --results-directory artifacts/bloom
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: bloom-${{ matrix.mode }}
+          path: artifacts/bloom

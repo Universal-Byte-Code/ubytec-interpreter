@@ -1,0 +1,287 @@
+using Ubytec.Language.Operations;
+using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
+
+namespace Ubytec.Language.Portable;
+
+// First region specialization: predecode only stack-local, authority-free
+// operations in the admitted closed typed profile. Every occurrence still
+// uses its private workspace, fuel charge, lexical transition and primary
+// journal event. No speculative state or authority is cached.
+internal sealed class PortableTypedRegionPlan
+{
+    private enum Kind : byte { Generic, Nop, Push, Stack, Scalar, Power, BranchFalse, Jump }
+    private readonly record struct Step(Kind Kind, int Argument = 0, byte Opcode = 0,
+        Operand? Literal = null, int? TakenReentry = null);
+    private readonly Step[] steps;
+    private readonly Dictionary<int, int[]> bindingsByRegion;
+    internal readonly record struct Region(int Start, int End)
+    {
+        internal bool HasInterior => End - Start > 1;
+        internal bool Contains(int pc) => PortableAffineMath.ContainsUnitInterval(Start, End, pc);
+        internal bool Continues(int pc, int next) => next == pc + 1 && Contains(pc) && Contains(next);
+    }
+    private readonly int[]? regionByPc;
+    private readonly Region[]? regions;
+    private PortableCausalRegionHistory? causalHistory;
+    private readonly ShapeMemo? sharedShapes;
+    private readonly bool publicBooleanMemo;
+
+    // Only serial commit records observations. The shared memo owns
+    // normalized immutable steps, not activation/PC or causal identities.
+    internal bool HasStableCausalVisit(Region region) => causalHistory?.Contains(region) == true;
+
+    internal bool HasStableCausalShape(Region region) =>
+        sharedShapes?.Contains(this, region) == true;
+
+    internal void RecordStableCausalVisit(Region region)
+    {
+        if (HasStableCausalVisit(region)) return;
+        (causalHistory ??= new()).Record(region);
+        sharedShapes?.Record(this, region);
+    }
+
+    private ReadOnlySpan<Step> ShareableShape(Region region)
+    {
+        if (region.End - region.Start is not (> 64 and <= 256) ||
+            !TryGetRegion(region.Start, out var actual) || actual != region)
+            return ReadOnlySpan<Step>.Empty;
+        var shape = steps.AsSpan(region.Start, region.End - region.Start);
+        foreach (var step in shape)
+            if (step.Kind is Kind.Generic or Kind.BranchFalse or Kind.Jump)
+                return ReadOnlySpan<Step>.Empty;
+        return shape;
+    }
+
+    // One session-local bounded memo of exact straight-line shapes.
+    // The static step comparison includes literal values, primitive types
+    // and operands. Relative PC placement is deliberately excluded.
+    // A match is a metadata-warming hint, never a proof of causal stability.
+    internal sealed class ShapeMemo
+    {
+        private const int Capacity = 16;
+        private PortableSequenceTopologyMemo<Step>? entries;
+
+        internal bool Contains(PortableTypedRegionPlan plan, Region region) =>
+            entries?.Contains(plan.ShareableShape(region)) == true;
+
+        internal void Record(PortableTypedRegionPlan plan, Region region)
+        {
+            var shape = plan.ShareableShape(region);
+            if (shape.IsEmpty) return;
+            (entries ??= new(Capacity)).Record(shape);
+        }
+    }
+
+    internal PortableTypedRegionPlan(PortableTypedFunction function, PortableTypedLexicalTopology topology,
+        bool recurrentRegions = true, ShapeMemo? sharedShapes = null, bool publicBooleanMemo = false)
+    {
+        this.sharedShapes = sharedShapes;
+        this.publicBooleanMemo = publicBooleanMemo;
+        // Binding indices are ordered exactly as in the admitted declaration.
+        // Only static ownership is cached, never a dynamic scope or binding ID.
+        bindingsByRegion = Enumerable.Range(0, function.Bindings.Count)
+            .GroupBy(topology.Owner).ToDictionary(group => group.Key, group => group.ToArray());
+        steps = new Step[function.Code.Count];
+        for (int pc = 0; pc < steps.Length; pc++)
+        {
+            var ins = function.Code[pc];
+            steps[pc] = ins.Operation switch
+            {
+                PortableTypedOperation.Nop => new(Kind.Nop),
+                // Ordinary immutable public constants carry no entity identity.
+                PortableTypedOperation.Push => new(Kind.Push,
+                    Literal: RuntimeCellOperand.Typed(ins.LiteralType!.Primitive, ins.LiteralBits)),
+                PortableTypedOperation.Stack => new(Kind.Stack, ins.Argument, ins.Opcode),
+                PortableTypedOperation.Scalar => new(Kind.Scalar, Opcode: ins.Opcode),
+                PortableTypedOperation.Power => new(Kind.Power),
+                PortableTypedOperation.BranchFalse => new(Kind.BranchFalse, ins.Argument,
+                    TakenReentry: topology.Reentry(pc, ins.Argument)),
+                PortableTypedOperation.Jump when ins.CompleteBlock is null =>
+                    new(Kind.Jump, ins.Argument, TakenReentry: topology.Reentry(pc, ins.Argument)),
+                _ => default
+            };
+        }
+        if (!recurrentRegions) return;
+
+        // A region has a single linear interior. Every explicit target
+        // (including generic SELECT / block completion) starts a region.
+        // Changes in lexical ancestry and all non-local operations cut it.
+        var targets = new bool[steps.Length];
+        void Mark(int target)
+        {
+            if ((uint)target < (uint)targets.Length) targets[target] = true;
+        }
+        foreach (var instruction in function.Code)
+        {
+            if (instruction.Operation is PortableTypedOperation.BranchFalse or PortableTypedOperation.Jump)
+                Mark(instruction.Argument);
+            else if (instruction.Operation == PortableTypedOperation.Select)
+                foreach (int target in instruction.Selection!.Targets) Mark(target);
+        }
+
+        regionByPc = new int[steps.Length];
+        Array.Fill(regionByPc, -1);
+        var list = new List<Region>();
+        for (int pc = 0; pc < steps.Length;)
+        {
+            if (!Contains(pc)) { pc++; continue; }
+            int start = pc++;
+            while (pc < steps.Length && Contains(pc) && !targets[pc] &&
+                steps[pc - 1].Kind is not (Kind.BranchFalse or Kind.Jump) &&
+                SamePath(topology.Path(start), topology.Path(pc)))
+                pc++;
+            if (pc - start < 2) continue; // singleton cannot amortize planning
+            int ordinal = list.Count;
+            list.Add(new(start, pc));
+            for (int i = start; i < pc; i++) regionByPc[i] = ordinal;
+        }
+        regions = list.ToArray();
+    }
+
+    private static bool SamePath(IReadOnlyList<int> left, IReadOnlyList<int> right) =>
+        left.Count == right.Count && RuntimeScopePath.CommonDepth(left, right) == left.Count;
+
+    internal bool TryGetRegion(int pc, out Region region)
+    {
+        if (regionByPc is not null && (uint)pc < (uint)regionByPc.Length &&
+            regionByPc[pc] >= 0)
+        {
+            region = regions![regionByPc[pc]];
+            return true;
+        }
+        region = default;
+        return false;
+    }
+
+    internal bool Contains(int pc) => steps[pc].Kind != Kind.Generic;
+
+    internal ReadOnlySpan<int> Bindings(int region) =>
+        bindingsByRegion.TryGetValue(region, out var indices) ? indices : ReadOnlySpan<int>.Empty;
+
+    internal int Apply(int pc, IList<Operand> stack, int maxStack, out int? reenter)
+    {
+        var step = steps[pc];
+        reenter = null; // fallthrough cannot reenter an iteration
+        switch (step.Kind)
+        {
+            case Kind.Nop: break;
+            case Kind.Push: stack.Add(step.Literal!); break;
+            case Kind.Stack:
+                new CoreInstruction(CoreInstructionKind.Stack, step.Argument, step.Opcode).Apply(stack, 0, maxStack);
+                break;
+            case Kind.Scalar:
+            {
+                var right = RuntimeCellOperand.Scalar(stack[^1]);
+                var left = RuntimeCellOperand.IsUnary(step.Opcode) ? right : RuntimeCellOperand.Scalar(stack[^2]);
+                var type = RuntimeOperandTypes.ScalarResult(step.Opcode, left.Type, right.Type);
+                if (!RuntimeCellOperand.TryApplyScalar(stack, step.Opcode, type, publicBooleanMemo))
+                    throw new InvalidDataException("Typed reference scalar trap.");
+                break;
+            }
+            case Kind.Power:
+            {
+                var right = CoreInstruction.Pop(stack);
+                var left = CoreInstruction.Pop(stack);
+                stack.Add(RuntimeCellOperand.Power(left, right, RuntimeCellOperand.Scalar(left).Type));
+                break;
+            }
+            case Kind.BranchFalse:
+                if (RuntimeCellOperand.Bits(CoreInstruction.Pop(stack)) != 0) break;
+                reenter = step.TakenReentry;
+                return step.Argument;
+            case Kind.Jump:
+                reenter = step.TakenReentry;
+                return step.Argument;
+            default: throw new InvalidOperationException("Instruction is not in the specialized region.");
+        }
+        return pc + 1;
+    }
+}
+
+ // Session/activation-local bounded heat cache. Evictions only discard
+ // optimization opportunities; identities and execution never depend on heat.
+internal sealed class PortableTypedRegionHeat
+{
+    private const int Capacity = 16;
+    private readonly (int Start, byte Visits)[] slots = new (int, byte)[Capacity];
+
+    private static int Slot(int start) => (int)((uint)start % Capacity);
+
+    internal bool Observe(int start)
+    {
+        ref var slot = ref slots[Slot(start)];
+        if (slot.Visits == 0 || slot.Start != start) slot = (start, 1);
+        else if (slot.Visits < 2) slot.Visits++;
+        return slot.Visits == 2;
+    }
+
+    internal bool IsHot(int start)
+    {
+        var slot = slots[Slot(start)];
+        return slot.Start == start && slot.Visits == 2;
+    }
+}
+
+
+// A candidate describes exactly one completed, contiguous local visit.
+// It is not a proof of future independence or a scheduling authority.
+// Value storage is owned by a single execution context; no graph walk.
+internal struct PortableCausalRegionObservation
+{
+    private PortableActivationId activation;
+    private PortableTypedRegionPlan.Region region;
+    private int nextPc;
+    private ulong lastSequence;
+    private bool active;
+
+    internal void Reset() => this = default;
+
+    internal bool Observe(PortableActivationId owner, PortableTypedRegionPlan.Region candidate,
+        int pc, PortableRuntimeEventId occurrence, PortableCausalContinuation evidence)
+    {
+        if (evidence != PortableCausalContinuation.StableLocalBase ||
+            occurrence.Context != owner.Context || occurrence.Sequence == 0 ||
+            !candidate.HasInterior || !candidate.Contains(pc))
+        {
+            Reset();
+            return false;
+        }
+        if (pc == candidate.Start)
+        {
+            activation = owner;
+            region = candidate;
+            active = true;
+        }
+        else if (!active || activation != owner || region != candidate || pc != nextPc ||
+            lastSequence == ulong.MaxValue || occurrence.Sequence != lastSequence + 1)
+        {
+            Reset();
+            return false;
+        }
+        nextPc = pc + 1;
+        lastSequence = occurrence.Sequence;
+        if (nextPc != candidate.End) return false;
+        Reset();
+        return true;
+    }
+}
+
+// Bounded, exact static-region history, shared only within an admitted
+// plan. Entries contain no session, occurrence, counter, or authority.
+// The marker is a hint to warm immutable site metadata, not to skip a
+// causal check. Collisions discard hints rather than alias regions.
+internal sealed class PortableCausalRegionHistory
+{
+    private const int Capacity = 16;
+    private readonly PortableTypedRegionPlan.Region[] entries = new PortableTypedRegionPlan.Region[Capacity];
+    private static int Slot(PortableTypedRegionPlan.Region region) => (int)((uint)region.Start % Capacity);
+
+    internal bool Contains(PortableTypedRegionPlan.Region region) =>
+        region.HasInterior && entries[Slot(region)] == region;
+
+    internal void Record(PortableTypedRegionPlan.Region region)
+    {
+        if (!region.HasInterior) throw new ArgumentOutOfRangeException(nameof(region));
+        entries[Slot(region)] = region;
+    }
+}

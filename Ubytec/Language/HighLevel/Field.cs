@@ -5,7 +5,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.HighLevel
 {
-    public readonly struct Field : IUbytecHighLevelEntity
+    public readonly struct Field : IUbytecContextEntity
     {
         public string Name { get; }
         public object? Value { get; }
@@ -31,19 +31,16 @@ namespace Ubytec.Language.HighLevel
             if ((Modifiers & (TypeModifiers.Virtual | TypeModifiers.Override | TypeModifiers.Abstract | TypeModifiers.Sealed)) != 0)
                 throw new Exception($"Field '{Name}' cannot have modifiers: {Modifiers & (TypeModifiers.Virtual | TypeModifiers.Override | TypeModifiers.Abstract | TypeModifiers.Sealed)}");
 
-            if ((Modifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected |
-                              TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
-                throw new Exception($"Field '{Name}' cannot have more than one access modifier.");
+            DeclarationModifiers.ValidateExclusive(Modifiers, $"Field '{Name}'");
 
-            if ((Modifiers & (TypeModifiers.Global | TypeModifiers.Local)).CountSetBits() > 1)
-                throw new Exception($"Field '{Name}' cannot be both global and local.");
-
-            if (Modifiers.HasFlag(TypeModifiers.Const) && Modifiers.HasFlag(TypeModifiers.ReadOnly))
-                throw new Exception($"Field '{Name}' cannot be both const and readonly.");
+            DeclarationModifiers.ValidateMutability(Modifiers, $"Field '{Name}'");
         }
 
         public string Compile(CompilationScopes scopes)
         {
+            if (Type.DesignationDepth != 0)
+                throw new Ubytec.Language.Exceptions.SyntaxException(0xBAD06A,
+                    "Designation field requires a reference-capable storage backend.");
             var label = $"{Name}_{ID}";
 
             if (Value is string s)

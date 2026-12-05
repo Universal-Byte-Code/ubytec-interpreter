@@ -50,8 +50,8 @@ public class EffectRegisterTests
         string source="""
             module (name:"effect_calls",version:"0.1",author:"Ubytec") {
             func Touch(t_uint64 pointer,t_uint64 next) -> t_uint64 {
-            load @pointer
-            load @next
+            load pointer
+            load next
             store t_uint64
             push 1
             push 2
@@ -72,19 +72,19 @@ public class EffectRegisterTests
             func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
             local { t_uint64 i 0 t_uint64 sum 0 t_uint64 a 7 t_uint64 b 9 }
             while @i < 3
-            load @pointer
-            load @value
+            load pointer
+            load value
             inc
             """+"\n"+call+"\n"+"""
-            load @sum
+            load sum
             add
-            store @sum
-            load @i
+            store sum
+            load i
             inc
-            store @i
+            store i
             end
-            load @value
-            load @sum
+            load value
+            load sum
             add
             return
             }
@@ -106,16 +106,16 @@ public class EffectRegisterTests
             func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
             local { t_uint64 i 0 t_uint64 sum 0 t_uint64 a 7 t_uint64 b 9 }
             while @i < 3
-            load @value
+            load value
             pop
-            load @pointer
+            load pointer
             push {{inserted}}
             store {{type}}
-            load @i
+            load i
             inc
-            store @i
+            store i
             end
-            load @value
+            load value
             return
             }
             }
@@ -133,13 +133,13 @@ public class EffectRegisterTests
             func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
             local { t_uint64 i 0 t_uint64 sum 0 t_uint64 a 7 t_uint64 b 9 }
             loop
-            load @pointer
-            load @value
+            load pointer
+            load value
             inc
             store t_uint64
-            load @i
+            load i
             inc
-            store @i
+            store i
             if @i == 2
             continue
             end
@@ -147,17 +147,17 @@ public class EffectRegisterTests
             break
             end
             if @value == 43
-            load @sum
-            load @value
+            load sum
+            load value
             add
-            store @sum
+            store sum
             else
             push 99
-            store @sum
+            store sum
             end
             end
-            load @value
-            load @sum
+            load value
+            load sum
             add
             return
             }
@@ -174,14 +174,14 @@ public class EffectRegisterTests
             func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
             local { t_uint64 i 0 }
             while @i < 1
-            load @pointer
-            load @value
+            load pointer
+            load value
             store t_uint64
-            load @i
+            load i
             inc
-            store @i
+            store i
             end
-            load @value
+            load value
             return
             }
             }

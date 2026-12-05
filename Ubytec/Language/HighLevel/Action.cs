@@ -37,12 +37,7 @@ namespace Ubytec.Language.HighLevel
             if ((Modifiers & (TypeModifiers.Const | TypeModifiers.Sealed)) != 0)
                 throw new Exception($"Action '{Name}' cannot have modifiers: const or sealed.");
 
-            if ((Modifiers & (TypeModifiers.Public | TypeModifiers.Private | TypeModifiers.Protected |
-                              TypeModifiers.Internal | TypeModifiers.Secret)).CountSetBits() > 1)
-                throw new Exception($"Action '{Name}' cannot have more than one access modifier.");
-
-            if ((Modifiers & (TypeModifiers.Global | TypeModifiers.Local)).CountSetBits() > 1)
-                throw new Exception($"Action '{Name}' cannot be both global and local.");
+            DeclarationModifiers.ValidateExclusive(Modifiers, $"Action '{Name}'");
 
             if (Modifiers.HasFlag(TypeModifiers.Abstract) && Definition is not null)
                 throw new Exception($"Action '{Name}' is abstract and should not have a body.");

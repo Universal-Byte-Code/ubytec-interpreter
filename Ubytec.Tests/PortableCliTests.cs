@@ -28,7 +28,7 @@ public sealed class PortableCliTests
         {
             func Echo(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 return
             }
         }

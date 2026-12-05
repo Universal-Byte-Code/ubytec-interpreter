@@ -35,12 +35,9 @@ namespace Ubytec.Language.Operations
                     return new BLOCK { BlockType = typeWithFlags, Variables = new([.. variables]) };
                 }
 
-                if (operands.Length >= 2 && operands[^1] is TypeModifiers customFlags && operands[..^1].All(o => o is char))
-                {
-                    var typeName = new string(operands[..^1].Cast<char>().ToArray());
-                    var typeWithFlags = new UType(PrimitiveType.CustomType, customFlags, UType.TypeIDLUT[typeName], typeName);
-                    return new BLOCK { BlockType = typeWithFlags, Variables = new([.. variables]) };
-                }
+                if (operands.Length == 1 && operands[0] is UType nominal &&
+                    nominal.Type == PrimitiveType.CustomType && nominal.ID.HasValue && nominal.ID.Value != Guid.Empty)
+                    return new BLOCK { BlockType = nominal, Variables = new([.. variables]) };
 
                 throw new SyntaxException(0x02BADBEEF,
                     $"BLOCK opcode received unrecognized operands: {string.Join(", ", operands.Select(o => o?.ToString() ?? "null"))}");

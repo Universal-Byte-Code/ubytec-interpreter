@@ -1,11 +1,9 @@
 using System.Buffers.Binary;
-using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Ubytec.Language.Operations;
 using Ubytec.Language.Operations.Extended;
-using Ubytec.Language.Operations.Interfaces;
 using static Ubytec.Language.Operations.CoreOperations;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
 
@@ -29,13 +27,57 @@ public static class PortableBinaryVerifier
         return new PortableInstructionOccurrence(probe.Digest!, functionIndex, instructionOffset);
     }
 
-    private sealed class OccurrenceProbe(uint functionIndex, uint instructionOffset)
+    /// <summary>Enumerate verified instruction starts with an explicit resource bound.</summary>
+    public static IReadOnlyList<PortableInstructionOccurrence> IdentifyInstructions(
+        ReadOnlySpan<byte> bytes, int maxInstructions, PortableExecutionProfile? requiredProfile = null)
+    {
+        return Admit(bytes, maxInstructions, requiredProfile).Sites;
+    }
+
+    // Only successful raw verification can construct this evidence. No code
+    // bytes, literals or decoder objects survive in the admission record.
+    internal sealed class VerifiedExecutable
+    {
+        private VerifiedExecutable(OccurrenceProbe probe)
+        {
+            Sites = Array.AsReadOnly(probe.Boundaries!.Select(site =>
+                new PortableInstructionOccurrence(probe.Digest!, site.Function, site.Offset)).ToArray());
+            BindingCounts = Array.AsReadOnly(probe.BindingCounts!);
+        }
+
+        internal IReadOnlyList<PortableInstructionOccurrence> Sites { get; }
+        internal IReadOnlyList<uint> BindingCounts { get; }
+
+        internal static VerifiedExecutable Admit(ReadOnlySpan<byte> bytes, int maxInstructions,
+            PortableExecutionProfile? requiredProfile)
+        {
+            if (maxInstructions <= 0)
+                throw new ArgumentOutOfRangeException(nameof(maxInstructions));
+            var probe = new OccurrenceProbe(0, 0, maxInstructions);
+            VerifyCore(bytes, requiredProfile, probe);
+            return new VerifiedExecutable(probe);
+        }
+    }
+
+    internal static VerifiedExecutable Admit(ReadOnlySpan<byte> bytes, int maxInstructions,
+        PortableExecutionProfile? requiredProfile = null) =>
+        VerifiedExecutable.Admit(bytes, maxInstructions, requiredProfile);
+
+    private sealed class OccurrenceProbe(uint functionIndex, uint instructionOffset, int maxInstructions = 0)
     {
         internal bool Found { get; private set; }
         internal string? Digest { get; set; }
+        internal uint[]? BindingCounts { get; set; }
+        internal List<(uint Function, uint Offset)>? Boundaries { get; } = maxInstructions == 0 ? null : new();
 
         internal void Observe(int function, int offset)
         {
+            if (Boundaries is not null)
+            {
+                if (Boundaries.Count == maxInstructions)
+                    throw new InvalidDataException("Instruction identity index exceeds its resource limit.");
+                Boundaries.Add(((uint)function, (uint)offset));
+            }
             if ((uint)function == functionIndex && (uint)offset == instructionOffset)
                 Found = true;
         }
@@ -43,12 +85,15 @@ public static class PortableBinaryVerifier
 
     // Include all v0 executable-semantic sections (including noncritical 0x0017).
     // Exclude the transitional AST and unknown optional sections, never a known semantic section.
-    private static string ExecutableDigest(IReadOnlyList<RawSection> sections, ushort major, ushort minor)
+    private static string ExecutableDigest(ReadOnlySpan<byte> image, IReadOnlyList<RawSection> sections, ushort major, ushort minor)
     {
         var selected = sections.Where(section =>
-            section.Kind is 0x0002 or 0x0003 or (>= 0x0010 and <= 0x0019)).ToArray();
+            section.Kind is 0x0002 or 0x0003 or (>= 0x0010 and <= 0x001A)).ToArray();
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
-        hash.AppendData("UBYTEC-EXEC-ID-V1\0"u8);
+        if (selected.Any(section => section.Kind == 0x001A))
+            hash.AppendData("UBYTEC-EXEC-ID-V2\0"u8);
+        else
+            hash.AppendData("UBYTEC-EXEC-ID-V1\0"u8);
         Span<byte> header = stackalloc byte[12];
         BinaryPrimitives.WriteUInt16LittleEndian(header, major);
         BinaryPrimitives.WriteUInt16LittleEndian(header[2..], minor);
@@ -58,16 +103,15 @@ public static class PortableBinaryVerifier
         {
             BinaryPrimitives.WriteUInt16LittleEndian(header, section.Kind);
             BinaryPrimitives.WriteUInt16LittleEndian(header[2..], (ushort)section.Flags);
-            BinaryPrimitives.WriteUInt64LittleEndian(header[4..], (ulong)section.Payload.Length);
+            BinaryPrimitives.WriteUInt64LittleEndian(header[4..], (ulong)section.Length);
             hash.AppendData(header);
-            hash.AppendData(section.Payload);
+            hash.AppendData(section.Borrow(image));
         }
         return Convert.ToHexString(hash.GetHashAndReset());
     }
 
     private static ReadOnlySpan<byte> Magic => "UBCM"u8;
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    private static readonly HashSet<byte> OperandFreeCoreOpcodes = DiscoverOperandFreeCoreOpcodes();
 
     private static readonly PortableModuleSectionKind[] IndexedKinds =
     [
@@ -99,8 +143,11 @@ public static class PortableBinaryVerifier
     public static void Verify(ReadOnlySpan<byte> bytes, PortableExecutionProfile requiredProfile) =>
         VerifyCore(bytes, requiredProfile);
 
+    internal static void VerifyNominal(ReadOnlySpan<byte> bytes, IReadOnlyDictionary<string, PortableAggregateContract> trustedAggregates) =>
+        VerifyCore(bytes, null, trustedAggregates: trustedAggregates);
+
     private static void VerifyCore(ReadOnlySpan<byte> bytes, PortableExecutionProfile? requiredProfile,
-        OccurrenceProbe? probe = null)
+        OccurrenceProbe? probe = null, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         if (bytes.Length > PortableModuleFormat.MaxModuleBytes)
             throw new InvalidDataException($"Portable module exceeds the {PortableModuleFormat.MaxModuleBytes}-byte runtime limit.");
@@ -145,11 +192,11 @@ public static class PortableBinaryVerifier
                 throw new InvalidDataException($"Section 0x{kind:X4} payload is truncated or too large.");
 
             int length = checked((int)rawLength);
-            byte[] payload = bytes.Slice(offset, length).ToArray();
+            // Store bounds only. The caller-owned input remains borrowed for
+            // this synchronous verification, including the executable digest.
+            VerifySectionPayload(kind, flags, bytes.Slice(offset, length), trustedAggregates);
+            sections.Add(new RawSection(kind, flags, offset, length));
             offset += length;
-
-            VerifySectionPayload(kind, flags, payload);
-            sections.Add(new RawSection(kind, flags, payload));
         }
 
         if (offset != bytes.Length)
@@ -162,19 +209,34 @@ public static class PortableBinaryVerifier
         if ((ast.Flags & PortableModuleSectionFlags.Critical) == 0)
             throw new InvalidDataException("Semantic AST section must be critical.");
 
-        VerifyIndexedExecutable(sections, requiredProfile, probe);
+        var typed = sections.SingleOrDefault(s => s.Kind == (ushort)PortableModuleSectionKind.TypedDesignationExecutable);
+        var authority = sections.SingleOrDefault(s => s.Kind == (ushort)PortableModuleSectionKind.NominalAuthorityDescriptor);
+        if (typed is not null)
+        {
+            if (sections.Count != (authority is null ? 2 : 3) || requiredProfile is not null || probe is not null)
+                throw new InvalidDataException("Typed designation executable requires its own execution admission.");
+            PortableTypedBinary.VerifyAuthoritySection(typed.Borrow(bytes),
+                authority is null ? (ReadOnlyMemory<byte>?)null : authority.Borrow(bytes).ToArray(), trustedAggregates);
+            // Container verification is supported; executable occurrence
+            // admission remains exclusive to the indexed scalar profiles.
+            return;
+        }
+        if (authority is not null) throw new InvalidDataException("Authority descriptor requires typed executable.");
+        VerifyIndexedExecutable(bytes, sections, requiredProfile, probe);
         if (probe is not null)
         {
-            if (!probe.Found)
+            if (probe.Boundaries is null && !probe.Found)
                 throw new InvalidDataException("Requested occurrence is not a verified instruction boundary.");
-            probe.Digest = ExecutableDigest(sections, major, minor);
+            if (!sections.Any(section => section.Kind == (ushort)PortableModuleSectionKind.IndexedCode))
+                throw new InvalidDataException("Instruction identity requires an indexed executable.");
+            probe.Digest = ExecutableDigest(bytes, sections, major, minor);
         }
     }
 
     private static void VerifySectionPayload(
         ushort kind,
         PortableModuleSectionFlags flags,
-        ReadOnlySpan<byte> payload)
+        ReadOnlySpan<byte> payload, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null)
     {
         bool critical = (flags & PortableModuleSectionFlags.Critical) != 0;
         switch ((PortableModuleSectionKind)kind)
@@ -183,6 +245,7 @@ public static class PortableBinaryVerifier
                 if (!critical)
                     throw new InvalidDataException("Semantic AST section must be critical.");
                 VerifyCanonicalJson(payload, requireObject: true, "Semantic AST", stripVolatileSyntaxMetadata: true);
+                Ubytec.Language.HighLevel.ConfidentialityGuard.RequireClearAst(payload);
                 break;
 
             case PortableModuleSectionKind.ContractManifest:
@@ -195,6 +258,24 @@ public static class PortableBinaryVerifier
                 if (!critical)
                     throw new InvalidDataException("Capability manifest section must be critical.");
                 VerifyCapabilityManifest(payload);
+                break;
+
+            case PortableModuleSectionKind.TypedDesignationExecutable:
+                if (flags != PortableModuleSectionFlags.Critical)
+                    throw new InvalidDataException("Typed designation executable must be critical.");
+                PortableTypedRawVerifier.Verify(payload);
+                _ = PortableTypedBinary.DecodePreflightedPayload(payload, trustedAggregates);
+                break;
+
+            case PortableModuleSectionKind.NominalAuthorityDescriptor:
+                if (!critical) throw new InvalidDataException("Nominal authority descriptor must be critical.");
+                _ = PortableNominalAuthorityDescriptor.Decode(payload);
+                break;
+
+            case PortableModuleSectionKind.IndexedExtensionBindings:
+                if (flags != PortableModuleSectionFlags.Critical)
+                    throw new InvalidDataException("Extension bindings must be critical.");
+                PortableExtensionBindings.VerifyBuiltIn(payload);
                 break;
 
             case PortableModuleSectionKind.IndexedStringTable:
@@ -217,7 +298,7 @@ public static class PortableBinaryVerifier
         }
     }
 
-    private static void VerifyIndexedExecutable(IReadOnlyList<RawSection> sections, PortableExecutionProfile? requiredProfile,
+    private static void VerifyIndexedExecutable(ReadOnlySpan<byte> image, IReadOnlyList<RawSection> sections, PortableExecutionProfile? requiredProfile,
         OccurrenceProbe? probe)
     {
         int present = IndexedKinds.Count(kind =>
@@ -225,9 +306,11 @@ public static class PortableBinaryVerifier
         RawSection? callableSection = sections.SingleOrDefault(section =>
             section.Kind == (ushort)PortableModuleSectionKind.IndexedCallableSlots);
         RawSection? entry = sections.FirstOrDefault(section => section.Kind == 0x0017);
+        bool hasExtensionBindings = sections.Any(section =>
+            section.Kind == (ushort)PortableModuleSectionKind.IndexedExtensionBindings);
         if (present == 0)
         {
-            if (requiredProfile.HasValue || callableSection is not null || entry is not null)
+            if (requiredProfile.HasValue || callableSection is not null || entry is not null || hasExtensionBindings)
                 throw new InvalidDataException("Admission, callable slots or process entrypoint require an indexed executable.");
             return;
         }
@@ -235,25 +318,25 @@ public static class PortableBinaryVerifier
             throw new InvalidDataException(
                 "Indexed executable sections 0x0010..0x0016 and 0x0018 must be present as a complete group.");
 
-        byte[] stringsPayload = Required(sections, PortableModuleSectionKind.IndexedStringTable).Payload;
-        byte[] typesPayload = Required(sections, PortableModuleSectionKind.IndexedTypeTable).Payload;
-        byte[] functionsPayload = Required(sections, PortableModuleSectionKind.IndexedFunctionTable).Payload;
-        byte[] importsPayload = Required(sections, PortableModuleSectionKind.IndexedImportTable).Payload;
-        byte[] exportsPayload = Required(sections, PortableModuleSectionKind.IndexedExportTable).Payload;
-        byte[] constantsPayload = Required(sections, PortableModuleSectionKind.IndexedConstantTable).Payload;
-        byte[] codePayload = Required(sections, PortableModuleSectionKind.IndexedCode).Payload;
+        ReadOnlySpan<byte> stringsPayload = Required(sections, PortableModuleSectionKind.IndexedStringTable).Borrow(image);
+        ReadOnlySpan<byte> typesPayload = Required(sections, PortableModuleSectionKind.IndexedTypeTable).Borrow(image);
+        ReadOnlySpan<byte> functionsPayload = Required(sections, PortableModuleSectionKind.IndexedFunctionTable).Borrow(image);
+        ReadOnlySpan<byte> importsPayload = Required(sections, PortableModuleSectionKind.IndexedImportTable).Borrow(image);
+        ReadOnlySpan<byte> exportsPayload = Required(sections, PortableModuleSectionKind.IndexedExportTable).Borrow(image);
+        ReadOnlySpan<byte> constantsPayload = Required(sections, PortableModuleSectionKind.IndexedConstantTable).Borrow(image);
+        ReadOnlySpan<byte> codePayload = Required(sections, PortableModuleSectionKind.IndexedCode).Borrow(image);
 
         List<byte[]> strings = ParseStringTable(stringsPayload);
         List<TypeEntry> types = ParseTypeTable(typesPayload, strings.Count);
         List<FunctionEntry> functions = ParseFunctionTable(functionsPayload, types.Count);
         List<ImportEntry> imports = ParseImportTable(importsPayload, strings, types);
         PortableContextTable contexts = PortableContextTable.Decode(
-            Required(sections, PortableModuleSectionKind.IndexedFunctionContexts).Payload, functions.Count);
+            Required(sections, PortableModuleSectionKind.IndexedFunctionContexts).Borrow(image), functions.Count);
         if (requiredProfile.HasValue && requiredProfile.Value != contexts.Profile)
             throw new InvalidDataException($"Admission requires the {requiredProfile.Value} profile.");
-        PortableCallableTable? callables = PortableCallableTable.ReadSection(contexts,
+        PortableCallableTable? callables = PortableCallableTable.ReadSectionSpan(contexts,
             callableSection is not null,
-            callableSection is null ? ReadOnlyMemory<byte>.Empty : new ReadOnlyMemory<byte>(callableSection.Payload), functions.Count,
+            callableSection is null ? ReadOnlySpan<byte>.Empty : callableSection.Borrow(image), functions.Count,
             (index, result) => index < (uint)types.Count && PortableCallableTable.IsScalarSignatureType(
                 types[(int)index].Primitive, types[(int)index].Modifiers, types[(int)index].FixedArraySize, result));
         contexts.RequireNoImports(imports.Count);
@@ -261,11 +344,13 @@ public static class PortableBinaryVerifier
         ParseConstantTable(constantsPayload);
         VerifyFunctionRanges(functions, codePayload.Length);
         VerifyCode(functions, imports, types, codePayload, contexts, callables, probe);
+        if (probe?.Boundaries is not null)
+            probe.BindingCounts = functions.Select(f => checked(f.ArgumentCount + f.LocalCount)).ToArray();
         if (entry is not null)
         {
-            if (entry.Flags != PortableModuleSectionFlags.None || entry.Payload.Length != 4)
+            if (entry.Flags != PortableModuleSectionFlags.None || entry.Length != 4)
                 throw new InvalidDataException("Invalid process entrypoint section.");
-            uint index = BinaryPrimitives.ReadUInt32LittleEndian(entry.Payload);
+            uint index = BinaryPrimitives.ReadUInt32LittleEndian(entry.Borrow(image));
             if (index != NoIndex)
             {
                 contexts.RequireTopLevel(index, "Process entrypoint");
@@ -334,6 +419,8 @@ public static class PortableBinaryVerifier
             var primitive = (PrimitiveType)primitiveRaw;
 
             uint modifiers = reader.ReadUInt32("Type modifiers");
+            if ((modifiers & (uint)TypeModifiers.Secret) != 0)
+                throw new InvalidDataException("Confidential types require protected admission.");
             if ((modifiers & ~KnownTypeModifierMask) != 0)
                 throw new InvalidDataException("Indexed type uses reserved TypeModifiers bits.");
 
@@ -563,17 +650,17 @@ public static class PortableBinaryVerifier
         if (count > int.MaxValue)
             throw new InvalidDataException("Constant table entry count is too large.");
 
-        byte[]? previous = null;
+        ReadOnlySpan<byte> previous = default;
         int previousLength = -1;
         for (uint index = 0; index < count; index++)
         {
             uint rawLength = reader.ReadUInt32("Constant byte length");
             if (rawLength > int.MaxValue)
                 throw new InvalidDataException("Indexed constant is too large.");
-            byte[] value = reader.ReadBytes(checked((int)rawLength), "Indexed constant").ToArray();
-            if (previous is not null &&
+            ReadOnlySpan<byte> value = reader.ReadBytes(checked((int)rawLength), "Indexed constant");
+            if (previousLength >= 0 &&
                 (value.Length < previousLength ||
-                 (value.Length == previousLength && ByteArrayComparer.Instance.Compare(previous, value) >= 0)))
+                 (value.Length == previousLength && previous.SequenceCompareTo(value) >= 0)))
                 throw new InvalidDataException(
                     "Constants must be unique and sorted by length then payload bytes.");
             previous = value;
@@ -618,6 +705,7 @@ public static class PortableBinaryVerifier
             var reader = new RawReader(body);
             ulong bindingCount = (ulong)function.ArgumentCount + function.LocalCount;
             var initializedLocals = new bool[checked((int)function.LocalCount)];
+            var localOwners = new ControlFrame?[initializedLocals.Length];
             var controls = new Stack<ControlFrame>();
             int stackDepth = 0;
             bool reachable = true;
@@ -750,6 +838,7 @@ public static class PortableBinaryVerifier
                             throw new InvalidDataException(
                                 $"FunctionIndex {functionIndex} local BindingIndex {binding} is initialized more than once.");
                         initializedLocals[localIndex] = true;
+                        localOwners[localIndex] = controls.TryPeek(out var owner) ? owner : null;
                         _ = reader.ReadUInt64("VAR initial cell");
                         break;
                     }
@@ -864,6 +953,14 @@ public static class PortableBinaryVerifier
                                 if (binding >= bindingCount)
                                     throw new InvalidDataException(
                                         "LOAD/STORE BindingIndex is outside the current function frame.");
+                                if (binding >= function.ArgumentCount)
+                                {
+                                    int local = checked((int)(binding - function.ArgumentCount));
+                                    if (!initializedLocals[local] ||
+                                        localOwners[local] is { } owner && !controls.Contains(owner))
+                                        throw new InvalidDataException(
+                                            $"FunctionIndex {functionIndex} BindingIndex {binding} is outside its lexical lifetime.");
+                                }
                                 if (opcode == MemoryOperations.STORE.OP &&
                                     IsReadOnly(BindingType(function, binding, types)))
                                     throw new InvalidDataException(
@@ -1094,7 +1191,7 @@ public static class PortableBinaryVerifier
 
                     default:
                         contexts.RequireAllowedOperandFree(opcode);
-                        if (!OperandFreeCoreOpcodes.Contains(opcode))
+                        if (!PortableCoreWireContract.IsOperandFree(opcode))
                             throw new InvalidDataException(
                                 $"Core opcode 0x{opcode:X2} has no supported indexed executable v0 wire contract.");
                         ApplyOperandFreeStackEffect(opcode, ref stackDepth, ref reachable, functionIndex, ActiveFloor());
@@ -1311,35 +1408,6 @@ public static class PortableBinaryVerifier
             PrimitiveType.SByte or PrimitiveType.Int16 or PrimitiveType.UInt16 or PrimitiveType.Int32 or
             PrimitiveType.UInt32 or PrimitiveType.Int64 or PrimitiveType.UInt64;
 
-    private static HashSet<byte> DiscoverOperandFreeCoreOpcodes()
-    {
-        var result = new HashSet<byte>();
-        foreach (Type type in typeof(IOpCode).Assembly.GetTypes())
-        {
-            if (!type.IsValueType || type.IsAbstract || !typeof(IOpCode).IsAssignableFrom(type) ||
-                typeof(IExtendedOpCode).IsAssignableFrom(type))
-                continue;
-            if (type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length != 0)
-                continue;
-            if (Activator.CreateInstance(type) is not IOpCode operation || operation.OpCode == 0xFF)
-                continue;
-            result.Add(operation.OpCode);
-        }
-
-        result.Remove(RETURN.OP);
-        result.Remove(VarOpcode);
-        result.Remove(StackOperations.PUSH.OP);
-        result.Remove(StackOperations.DROP.OP);
-        result.Remove(StackOperations.PICK.OP);
-        result.Remove(StackOperations.ROLL.OP);
-        result.Remove(MemoryOperations.LOAD.OP);
-        result.Remove(MemoryOperations.STORE.OP);
-        result.Remove(FunctionOperations.CALL.OP);
-        result.Remove(FunctionOperations.FNADDR.OP);
-        result.Remove(FunctionOperations.CALLI.OP);
-        return result;
-    }
-
     private static void VerifyCanonicalJson(
         ReadOnlySpan<byte> payload,
         bool requireObject,
@@ -1495,10 +1563,10 @@ public static class PortableBinaryVerifier
             throw new InvalidDataException($"{name} {index} is outside table size {count}.");
     }
 
-    private sealed record RawSection(
-        ushort Kind,
-        PortableModuleSectionFlags Flags,
-        byte[] Payload);
+    private sealed record RawSection(ushort Kind, PortableModuleSectionFlags Flags, int Offset, int Length)
+    {
+        internal ReadOnlySpan<byte> Borrow(ReadOnlySpan<byte> image) => image.Slice(Offset, Length);
+    }
 
     private readonly record struct FunctionEntry(
         uint ReturnType,

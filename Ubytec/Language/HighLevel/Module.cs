@@ -122,6 +122,7 @@ namespace Ubytec.Language.HighLevel
 
         public string Compile(CompilationScopes scopes)
         {
+            ConfidentialityGuard.RequireClearModule(this);
             scopes.Push(new ScopeContext
             {
                 StartLabel = Ubytec.Language.Operations.FunctionCode.Label("module", Name, ID, "start"),

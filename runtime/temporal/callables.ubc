@@ -1,0 +1,268 @@
+module (name:"temporal_callables",version:"0.1",author:"Ubytec")
+{
+    // Critical slot-table validation runs before any bank traversal or plan
+    // resolution. Only the existing nonvoid scalar native slice is admitted.
+    func TemporalValidateCallableTable(t_uint64 table,t_uint64 size,t_uint64 types,t_uint64 functions) -> t_uint64
+    {
+        local t_uint64 cursor 8
+        local t_uint64 count 0
+        local t_uint64 i 0
+        local t_uint64 slots 0
+        local t_uint64 total 0
+        local t_uint64 s 0
+        local t_uint64 args 0
+        local t_uint64 a 0
+        local t_uint64 typeIndex 0
+        if @size < 8
+            return 0
+        end
+        if @table == 0
+            return 0
+        end
+        call TemporalReadU32(@table, 0)
+        if
+            return 0
+        end
+        call TemporalReadU32(@table, 4)
+        store count
+        load functions
+        load t_uint32
+        load count
+        neq
+        if
+            return 0
+        end
+        while @i < @count
+            if @size - @cursor < 4
+                return 0
+            end
+            call TemporalReadU32(@table, @cursor)
+            store slots
+            cursor = @cursor + 4
+            total = @total + @slots
+            if @slots > 4096 || @total > 65536
+                return 0
+            end
+            s = 0
+            while @s < @slots
+                if @size - @cursor < 8
+                    return 0
+                end
+                call TemporalReadU32(@table, @cursor)
+                store typeIndex
+                call TemporalResolveBlockType(@types, @typeIndex, 0)
+                if
+                else
+                    return 0
+                end
+                call TemporalReadU32(@table, @cursor + 4)
+                store args
+                cursor = @cursor + 8
+                if @args > 1024 || @args * 4 > @size - @cursor
+                    return 0
+                end
+                a = 0
+                while @a < @args
+                    call TemporalReadU32(@table, @cursor)
+                    store typeIndex
+                    call TemporalResolveBlockType(@types, @typeIndex, 0)
+                    if
+                    else
+                        return 0
+                    end
+                    cursor = @cursor + 4
+                    a++
+                end
+                s++
+            end
+            i++
+        end
+        return @cursor == @size
+    }
+
+    // The following traversals consume only previously bounded tables.
+    func TemporalCallableNextSignature(t_uint64 sig) -> t_uint64 => @sig + 8 + 4 * TemporalReadU32(@sig, 4)
+
+    func TemporalCallableBank(t_uint64 table,t_uint64 index) -> t_uint64
+    {
+        local t_uint64 bank 0
+        local t_uint64 count 0
+        local t_uint64 i 0
+        local t_uint64 j 0
+        if @table == 0
+            return 0
+        end
+        bank = @table + 8
+        while @i < @index
+            load bank
+            load t_uint32
+            store count
+            bank = @bank + 4
+            j = 0
+            while @j < @count
+                call TemporalCallableNextSignature(@bank)
+                store bank
+                j++
+            end
+            i++
+        end
+        return @bank
+    }
+
+    func TemporalCallableSignature(t_uint64 bank,t_uint64 slot) -> t_uint64
+    {
+        local t_uint64 count 0
+        local t_uint64 sig 0
+        local t_uint64 i 0
+        if @bank == 0
+            return 0
+        end
+        load bank
+        load t_uint32
+        store count
+        if @slot >= @count
+            return 0
+        end
+        sig = @bank + 4
+        while @i < @slot
+            call TemporalCallableNextSignature(@sig)
+            store sig
+            i++
+        end
+        return @sig
+    }
+
+    func TemporalCallableTargetRow(t_uint64 functions,t_uint64 target) -> t_uint64
+    {
+        local t_uint64 count 0
+        local t_uint64 rowAddr 0
+        local t_uint64 args 0
+        local t_uint64 localsCount 0
+        local t_uint64 i 0
+        load functions
+        load t_uint32
+        store count
+        if @target >= @count
+            return 0
+        end
+        rowAddr = @functions + 4
+        while @i < @target
+            call TemporalReadU32(@rowAddr, 4)
+            store args
+            call TemporalReadU32(@rowAddr, 8)
+            store localsCount
+            rowAddr = @rowAddr + 24 + 4 * (@args + @localsCount)
+            i++
+        end
+        return @rowAddr
+    }
+
+    // Exact TypeIndex identity, not merely equal arity or primitive width.
+    // Target row is either a function signature or another slot signature.
+    func TemporalCallableMatch(t_uint64 sig,t_uint64 other,t_uint64 offset) -> t_uint64
+    {
+        local t_uint64 args 0
+        local t_uint64 a 0
+        local t_uint64 left 0
+        local t_uint64 right 0
+        call TemporalReadU32(@sig, 0)
+        call TemporalReadU32(@other, 0)
+        neq
+        if
+            return 0
+        end
+        call TemporalReadU32(@sig, 4)
+        store args
+        call TemporalReadU32(@other, 4)
+        load args
+        neq
+        if
+            return 0
+        end
+        while @a < @args
+            call TemporalReadU32(@sig, 8 + @a * 4)
+            store left
+            call TemporalReadU32(@other, @offset + @a * 4)
+            store right
+            if @left != @right
+                return 0
+            end
+            a++
+        end
+        return 1
+    }
+
+    // Normalize capability sites after decode; no slot-table pointer survives
+    // admission. All functions admitted here are top-level (context policy).
+    func TemporalPrepareCapabilitySites(t_uint64 plan,t_uint64 bank,t_uint64 functions) -> t_uint64
+    {
+        local t_uint64 count 0
+        local t_uint64 i 0
+        local t_uint64 rowAddr 0
+        local t_uint64 op 0
+        local t_uint64 packed 0
+        local t_uint64 slot 0
+        local t_uint64 second 0
+        local t_uint64 sig 0
+        local t_uint64 other 0
+        if @bank != 0
+            load bank
+            load t_uint32
+            store count
+            call TemporalPlanSetSlotCount(@plan, @count)
+        end
+        call TemporalPlanCount(@plan)
+        store count
+        while @i < @count
+            call TemporalPlanRow(@plan, @i)
+            store rowAddr
+            call TemporalPlanOpcode(@rowAddr)
+            store op
+            if @op >= 768 && @op <= 771
+                if @bank == 0
+                    return 0
+                end
+                call TemporalPlanOperand(@rowAddr)
+                store packed
+                slot = @packed & 4294967295
+                second = @packed >>> 32
+                call TemporalCallableSignature(@bank, @slot)
+                store sig
+                if @sig == 0
+                    return 0
+                end
+                if @op == 768
+                    call TemporalCallableTargetRow(@functions, @second)
+                    store other
+                    if @other == 0
+                        return 0
+                    end
+                    call TemporalCallableMatch(@sig, @other, 24)
+                    if
+                    else
+                        return 0
+                    end
+                end
+                if @op == 769
+                    call TemporalCallableSignature(@bank, @second)
+                    store other
+                    if @other == 0
+                        return 0
+                    end
+                    call TemporalCallableMatch(@sig, @other, 8)
+                    if
+                    else
+                        return 0
+                    end
+                end
+                if @op == 771
+                    call TemporalReadU32(@sig, 4)
+                    store second
+                    call TemporalPlanSetInputs(@rowAddr, @second)
+                end
+            end
+            i++
+        end
+        return 1
+    }
+}

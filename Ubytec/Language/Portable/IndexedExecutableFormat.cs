@@ -1,12 +1,12 @@
 using System.Buffers.Binary;
 using System.Globalization;
-using System.Reflection;
 using System.Text;
 using Ubytec.Language.HighLevel;
 using Ubytec.Language.Operations;
 using Ubytec.Language.Operations.Extended;
 using Ubytec.Language.Operations.Interfaces;
 using Ubytec.Language.Syntax.ExpressionFragments;
+using Ubytec.Language.Syntax.Interfaces;
 using Ubytec.Language.Syntax.Model;
 using static Ubytec.Language.Operations.CoreOperations;
 using static Ubytec.Language.Syntax.TypeSystem.Types;
@@ -23,7 +23,6 @@ public static class IndexedExecutableFormat
     public const uint NoIndex = uint.MaxValue;
 
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
-    private static readonly HashSet<byte> OperandFreeCoreOpcodes = DiscoverOperandFreeCoreOpcodes();
 
     private static readonly PortableModuleSectionKind[] SectionKinds =
     [
@@ -49,7 +48,7 @@ public static class IndexedExecutableFormat
         PortableModuleContracts? contracts,
         PortableExecutionProfile executionProfile = PortableExecutionProfile.UnsafeCells)
     {
-        ArgumentNullException.ThrowIfNull(module);
+        ConfidentialityGuard.RequireClearModule(module);
         contracts ??= PortableModuleContracts.Empty;
         if (executionProfile == PortableExecutionProfile.CallableLocal)
             throw new NotSupportedException("CallableLocal source lowering is not implemented; use the typed executable codec.");
@@ -89,6 +88,23 @@ public static class IndexedExecutableFormat
             contracts.Imports,
             stringIndices,
             typeIndices);
+
+        var importsByName = contracts.Imports.ToDictionary(import => import.SourceAlias, StringComparer.Ordinal);
+        foreach (CallableInfo callable in callables)
+        {
+            // Resolve the exact same lexical target for statement and expression CALL.
+            callable.ResolveCall = name =>
+            {
+                if (TryResolveCallable(callable, name, topLevel, out CallableInfo target))
+                    return new CallTarget(0, functionIndices[target], target.Arguments.Length, target.ReturnType);
+                if (importEncoding.AliasIndices.TryGetValue(name, out uint index))
+                {
+                    var import = importsByName[name];
+                    return new CallTarget(1, index, import.Arguments.Count, new UType(import.ReturnType));
+                }
+                throw new NotSupportedException($"CALL target '{name}' is neither a local function nor a portable import.");
+            };
+        }
 
         using var codeStream = new MemoryStream();
         var functionEntries = new List<FunctionEncoding>(callables.Count);
@@ -147,9 +163,17 @@ public static class IndexedExecutableFormat
         PortableModuleSection? callableSection = sections.SingleOrDefault(section =>
             section.Kind == (ushort)PortableModuleSectionKind.IndexedCallableSlots);
         PortableModuleSection? entry = sections.FirstOrDefault(section => section.Kind == 0x0017);
+        PortableModuleSection? extensionBindings = sections.SingleOrDefault(section =>
+            section.Kind == (ushort)PortableModuleSectionKind.IndexedExtensionBindings);
+        if (extensionBindings is not null)
+        {
+            if (extensionBindings.Flags != PortableModuleSectionFlags.Critical)
+                throw new InvalidDataException("Extension bindings must be critical.");
+            PortableExtensionBindings.VerifyBuiltIn(extensionBindings.Payload.Span);
+        }
         if (present == 0)
         {
-            if (callableSection is not null || entry is not null)
+            if (callableSection is not null || entry is not null || extensionBindings is not null)
                 throw new InvalidDataException("Callable slots or process entrypoint require indexed executable sections.");
             return;
         }
@@ -265,42 +289,13 @@ public static class IndexedExecutableFormat
     private static void BuildBindings(CallableInfo callable)
     {
         uint next = 0;
-        foreach (Argument argument in callable.Arguments)
-            Add(
-                argument.Name,
-                WithBindingModifiers(argument.Type, argument.Modifiers),
-                isLocal: false,
-                value: null);
-
-        foreach (Variable variable in callable.Locals?.Variables ?? [])
-            Add(
-                variable.Name,
-                WithBindingModifiers(variable.Type, variable.Modifiers),
-                isLocal: true,
-                variable.Value);
-
-        foreach (VAR declaration in FunctionEmitter.Instructions(callable.Definition).OfType<VAR>())
-            Add(declaration.Variable.Name, declaration.Variable.Type, isLocal: true, declaration.Variable.Value, fromBodyVar: true);
-
-        void Add(string name, UType type, bool isLocal, object? value, bool fromBodyVar = false)
+        foreach (var binding in FrameBindingLayout.Collect(callable.Arguments, callable.Locals, callable.Definition))
         {
-            if (!callable.BindingIndices.TryAdd(name, next))
-                throw new InvalidDataException($"Duplicate frame binding '{name}' in '{callable.Name}'.");
-            callable.Bindings.Add(new BindingInfo(name, type, next, isLocal, value, fromBodyVar));
+            callable.BindingIndices.Add(binding.Name, next);
+            callable.Bindings.Add(new BindingInfo(binding.Name, binding.Type, next, binding.IsLocal,
+                binding.InitialValue, binding.DeclaredBy == FrameBindingLayout.Origin.BodyVariable));
             next++;
         }
-    }
-
-    private static UType WithBindingModifiers(UType type, TypeModifiers modifiers)
-    {
-        const TypeModifiers bindingModifiers = TypeModifiers.ReadOnly | TypeModifiers.Const;
-        TypeModifiers merged = type.Modifiers | (modifiers & bindingModifiers);
-        return new UType(
-            type.Type,
-            merged,
-            type.ID,
-            type.Type == PrimitiveType.CustomType ? type.Name : null,
-            checked((nuint)type.FixedArraySize));
     }
 
     private static HashSet<TypeKey> CollectTypes(
@@ -516,7 +511,7 @@ public static class IndexedExecutableFormat
             EncodeInstruction(stream, operation, callable, typeIndices, functionIndices, topLevel, importIndices, controls);
             switch (operation)
             {
-                case BLOCK b: controls.Add((b.InputTypes is null ? BLOCK.OP : (byte)0xFE, b.LabelIDx)); break;
+                case BLOCK b: controls.Add((b.InputTypes is null ? BLOCK.OP : RuntimeControlTarget.ContractBlock, b.LabelIDx)); break;
                 case LOOP: controls.Add((LOOP.OP, null)); break;
                 case IF: controls.Add((IF.OP, null)); break;
                 case WHILE loop:
@@ -567,6 +562,12 @@ public static class IndexedExecutableFormat
         switch (operation)
         {
             case RETURN ret:
+                if (ret.Expression is { } resultExpression)
+                {
+                    if (callable.ReturnType.Type == PrimitiveType.Void)
+                        throw new InvalidDataException("Void RETURN cannot have a value expression.");
+                    EncodeScalar(stream, resultExpression, null, callable);
+                }
                 if (ret.Variables is not null)
                     throw Unsupported(operation, "RETURN expression metadata has no portable v0 wire contract");
                 stream.WriteByte(RETURN.OP);
@@ -587,6 +588,20 @@ public static class IndexedExecutableFormat
                 WriteUInt64(stream, unchecked((ulong)FunctionCode.InitialValue(
                     declaration.Variable.Type,
                     declaration.Variable.Value)));
+                if (declaration.Expression is { } initializer)
+                {
+                    EncodeScalar(stream, initializer, null, callable);
+                    EncodeMemory(stream, MemoryOperations.STORE.OP, declaration.Variable.Name, null, callable);
+                }
+                return;
+
+            case StackOperations.POP { Expression: { } discarded }:
+                EncodeScalar(stream, discarded, null, callable);
+                stream.WriteByte(StackOperations.POP.OP);
+                return;
+
+            case StackOperations.PUSH { Expression: { } expression }:
+                EncodeScalar(stream, expression, null, callable);
                 return;
 
             case StackOperations.PUSH push:
@@ -613,20 +628,15 @@ public static class IndexedExecutableFormat
                 return;
 
             case FunctionOperations.CALL call:
-                stream.WriteByte(FunctionOperations.CALL.OP);
-                if (TryResolveCallable(callable, call.FunctionName, topLevel, out CallableInfo target))
+                var resolved = callable.ResolveCall(call.FunctionName);
+                if (call.ArgumentExpressions is { } arguments)
                 {
-                    stream.WriteByte(0);
-                    WriteUInt32(stream, functionIndices[target]);
-                    return;
+                    if (arguments.Length != resolved.Arity)
+                        throw new InvalidDataException($"CALL '{call.FunctionName}' expects {resolved.Arity} arguments.");
+                    foreach (var argument in arguments) EncodeScalar(stream, argument, null, callable);
                 }
-                if (importIndices.TryGetValue(call.FunctionName, out uint importIndex))
-                {
-                    stream.WriteByte(1);
-                    WriteUInt32(stream, importIndex);
-                    return;
-                }
-                throw new NotSupportedException($"CALL target '{call.FunctionName}' is neither a local function nor a portable import.");
+                EncodeCall(stream, resolved);
+                return;
 
             case FunctionOperations.FNADDR address:
                 stream.WriteByte(FunctionOperations.FNADDR.OP);
@@ -647,10 +657,14 @@ public static class IndexedExecutableFormat
                 return;
 
             case MemoryOperations.LOAD load:
+                if (load.TargetExpression is not null)
+                    throw Unsupported(operation, "Computed memory operand has no current indexed encoding");
                 EncodeMemory(stream, MemoryOperations.LOAD.OP, load.VariableName, load.AccessType, callable);
                 return;
 
             case MemoryOperations.STORE store:
+                if (store.TargetExpression is not null)
+                    throw Unsupported(operation, "Computed memory operand has no current indexed encoding");
                 EncodeMemory(stream, MemoryOperations.STORE.OP, store.VariableName, store.AccessType, callable);
                 return;
 
@@ -718,6 +732,7 @@ public static class IndexedExecutableFormat
 
             case SWITCH selection:
                 RequireDefaultBlockType(selection.BlockType, operation);
+                if (selection.Expression is { } selector) EncodeScalar(stream, selector, null, callable);
                 stream.WriteByte(SWITCH.OP);
                 return;
 
@@ -759,28 +774,8 @@ public static class IndexedExecutableFormat
     // Resolve source labels before encoding. Count only eligible, distinct
     // enclosing targets from innermost to outermost; BRANCH aliases its SWITCH.
     private static uint ResolveControlTarget(
-        IReadOnlyList<(byte Kind, int? Label)> controls, int? label, bool continuing)
-    {
-        int target = -1;
-        for (int i = controls.Count - 1; i >= 0; i--)
-        {
-            (byte kind, int? declaredLabel) = controls[i];
-            bool eligible = kind is LOOP.OP or WHILE.OP ||
-                (!continuing && kind is SWITCH.OP or BRANCH.OP or 0xFE);
-            if (!eligible || (label.HasValue && label != declaredLabel)) continue;
-            target = kind == BRANCH.OP ? i - 1 : i;
-            if (target < 0 || (kind == BRANCH.OP && controls[target].Kind != SWITCH.OP))
-                throw new InvalidDataException("BRANCH has no owning SWITCH.");
-            break;
-        }
-        if (target < 0)
-            throw new InvalidDataException("Control transfer has no enclosing target.");
-        uint ordinal = 0;
-        for (int i = controls.Count - 1; i > target; i--)
-            if (controls[i].Kind is LOOP.OP or WHILE.OP || (!continuing && controls[i].Kind is SWITCH.OP or 0xFE))
-                ordinal++;
-        return ordinal;
-    }
+        IReadOnlyList<(byte Kind, int? Label)> controls, int? label, bool continuing) =>
+        RuntimeControlTarget.Ordinal(controls, label, continuing);
 
     private static void EncodeMemory(
         Stream stream,
@@ -816,23 +811,90 @@ public static class IndexedExecutableFormat
         Stream stream,
         SyntaxExpression expression,
         UType? explicitComparisonType,
+        CallableInfo callable) =>
+        EncodeConditionFragments(stream, expression.Syntaxes, explicitComparisonType, callable);
+
+    private static void EncodeConditionFragments(
+        Stream stream,
+        IReadOnlyList<IUbytecExpressionFragment> fragments,
+        UType? explicitComparisonType,
         CallableInfo callable)
     {
-        ConditionExpressionFragment[] conditions = expression.Syntaxes
-            .OfType<ConditionExpressionFragment>()
-            .ToArray();
-        if (conditions.Length == 0 || conditions.Length != expression.Syntaxes.Count)
-            throw new NotSupportedException("Portable structured conditions must contain only comparison fragments.");
+        if (fragments.Count == 0)
+            throw new InvalidDataException("Empty portable condition.");
 
-        for (int index = 0; index < conditions.Length; index++)
+        for (int index = 0; index < fragments.Count; index++)
         {
-            ConditionExpressionFragment condition = conditions[index];
-            EncodeConditionValue(stream, condition.Left, callable);
-            EncodeConditionValue(stream, condition.Right, callable);
-            stream.WriteByte(ComparisonOpcode(condition, explicitComparisonType, callable));
-            if (index != 0)
-                stream.WriteByte(BitwiseOperations.AND.OP);
+            switch (fragments[index])
+            {
+                case ConditionExpressionFragment condition:
+                    EncodeConditionValue(stream, condition.Left, callable);
+                    EncodeConditionValue(stream, condition.Right, callable);
+                    stream.WriteByte(ComparisonOpcode(condition, explicitComparisonType, callable));
+                    break;
+                case ScalarExpressionFragment scalar:
+                    EncodeScalar(stream, scalar, explicitComparisonType, callable, predicate: true);
+                    break;
+                case DisjunctionExpressionFragment disjunction when disjunction.Alternatives.Length >= 2:
+                    // A true alternative yields one and skips all remaining alternatives.
+                    for (int i = 0; i < disjunction.Alternatives.Length; i++)
+                    {
+                        EncodeConditionFragments(stream, disjunction.Alternatives[i], explicitComparisonType, callable);
+                        if (i + 1 < disjunction.Alternatives.Length)
+                        {
+                            stream.WriteByte(IF.OP);
+                            EncodePushCell(stream, 1);
+                            stream.WriteByte(ELSE.OP);
+                        }
+                    }
+                    for (int i = 1; i < disjunction.Alternatives.Length; i++)
+                        stream.WriteByte(END.OP);
+                    break;
+                default:
+                    throw new InvalidDataException("Unsupported portable condition fragment.");
+            }
+            if (index + 1 < fragments.Count)
+                stream.WriteByte(IF.OP);
         }
+        // A false conjunct yields zero and skips all remaining conjuncts.
+        for (int index = 1; index < fragments.Count; index++)
+        {
+            stream.WriteByte(ELSE.OP);
+            EncodePushCell(stream, 0);
+            stream.WriteByte(END.OP);
+        }
+    }
+
+    private static void EncodeScalar(Stream stream, ScalarExpressionFragment scalar, UType? type,
+        CallableInfo callable, bool predicate = false) =>
+        ScalarExpressions.EmitValue(scalar, type,
+            name => BindingType(callable, name),
+            value => EncodePushCell(stream, value),
+            name => EncodeMemory(stream, MemoryOperations.LOAD.OP, name, null, callable),
+            name =>
+            {
+                var binding = callable.Bindings[checked((int)BindingIndex(callable, name))];
+                if ((binding.Type.Modifiers & (TypeModifiers.Const | TypeModifiers.ReadOnly)) != 0)
+                    throw new InvalidDataException($"Cannot store to readonly binding '{name}'.");
+                EncodeMemory(stream, MemoryOperations.STORE.OP, name, null, callable);
+            },
+            opcode =>
+            {
+                stream.WriteByte(opcode);
+                if (opcode == BREAK.OP) WriteUInt32(stream, 0);
+            }, predicate,
+            name =>
+            {
+                var target = callable.ResolveCall(name);
+                return (target.Arity, target.Result);
+            },
+            name => EncodeCall(stream, callable.ResolveCall(name)));
+
+    private static void EncodeCall(Stream stream, CallTarget target)
+    {
+        stream.WriteByte(FunctionOperations.CALL.OP);
+        stream.WriteByte(target.Mode);
+        WriteUInt32(stream, target.Index);
     }
 
     private static void EncodeConditionValue(Stream stream, object? rawValue, CallableInfo callable)
@@ -928,27 +990,17 @@ public static class IndexedExecutableFormat
             return true;
         }
 
-        for (CallableInfo? scope = current; scope is not null; scope = scope.Parent)
+        IEnumerable<IReadOnlyDictionary<string, CallableInfo>> Owners()
         {
-            if (scope.Nested.TryGetValue(name, out CallableInfo? nested))
-            {
-                target = nested;
-                return true;
-            }
+            for (CallableInfo? scope = current; scope is not null; scope = scope.Parent)
+                yield return scope.Nested;
+            yield return topLevel;
         }
-
-        if (topLevel.TryGetValue(name, out CallableInfo? top))
-        {
-            target = top;
-            return true;
-        }
-
-        target = null!;
-        return false;
+        return Ubytec.Language.Syntax.Scopes.LexicalLookup.TryResolve(Owners(), name, out target);
     }
 
     private static uint BindingIndex(CallableInfo callable, string name) =>
-        callable.BindingIndices.TryGetValue(name, out uint index)
+        Ubytec.Language.Syntax.Scopes.LexicalLookup.TryResolveExact(callable.BindingIndices, name, out uint index)
             ? index
             : throw new InvalidDataException($"Unknown frame binding '{name}' in '{callable.Name}'.");
 
@@ -974,36 +1026,7 @@ public static class IndexedExecutableFormat
         new($"Opcode 0x{operation.OpCode:X2} ({operation.GetType().Name}) cannot be lowered: {reason}.");
 
     private static bool IsOperandFreeCore(IOpCode operation) =>
-        operation.OpCode != 0xFF && OperandFreeCoreOpcodes.Contains(operation.OpCode);
-
-    private static HashSet<byte> DiscoverOperandFreeCoreOpcodes()
-    {
-        var result = new HashSet<byte>();
-        foreach (Type type in typeof(IOpCode).Assembly.GetTypes())
-        {
-            if (!type.IsValueType || type.IsAbstract || !typeof(IOpCode).IsAssignableFrom(type) ||
-                typeof(IExtendedOpCode).IsAssignableFrom(type))
-                continue;
-            if (type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length != 0)
-                continue;
-            if (Activator.CreateInstance(type) is not IOpCode operation || operation.OpCode == 0xFF)
-                continue;
-            result.Add(operation.OpCode);
-        }
-
-        result.Remove(RETURN.OP);
-        result.Remove(VAR_OPCODE);
-        result.Remove(StackOperations.PUSH.OP);
-        result.Remove(StackOperations.DROP.OP);
-        result.Remove(StackOperations.PICK.OP);
-        result.Remove(StackOperations.ROLL.OP);
-        result.Remove(MemoryOperations.LOAD.OP);
-        result.Remove(MemoryOperations.STORE.OP);
-        result.Remove(FunctionOperations.CALL.OP);
-        result.Remove(FunctionOperations.FNADDR.OP);
-        result.Remove(FunctionOperations.CALLI.OP);
-        return result;
-    }
+        operation.OpCode != 0xFF && PortableCoreWireContract.IsOperandFree(operation.OpCode);
 
     private static byte[] EncodeStringTable(IReadOnlyList<string> strings)
     {
@@ -1018,7 +1041,7 @@ public static class IndexedExecutableFormat
         return stream.ToArray();
     }
 
-    private static byte[] EncodeTypeTable(IReadOnlyList<byte[]> entries)
+    internal static byte[] EncodeTypeTable(IReadOnlyList<byte[]> entries)
     {
         using var stream = new MemoryStream();
         WriteUInt32(stream, checked((uint)entries.Count));
@@ -1155,6 +1178,8 @@ public static class IndexedExecutableFormat
                 throw new InvalidDataException($"Undefined primitive type 0x{primitiveRaw:X2} in indexed type table.");
             var primitive = (PrimitiveType)primitiveRaw;
             uint modifiers = reader.ReadUInt32("Type modifiers");
+            if ((modifiers & (uint)TypeModifiers.Secret) != 0)
+                throw new InvalidDataException("Confidential types require protected admission.");
             ulong fixedSize = reader.ReadUInt64("Fixed array size");
             uint nameIndex = reader.ReadUInt32("Type name string index");
             ulong reserved = reader.ReadUInt64("Type reserved bytes");
@@ -1654,7 +1679,7 @@ public static class IndexedExecutableFormat
 
                     default:
                         contexts.RequireAllowedOperandFree(opcode);
-                        if (!OperandFreeCoreOpcodes.Contains(opcode))
+                        if (!PortableCoreWireContract.IsOperandFree(opcode))
                             throw new InvalidDataException($"Core opcode 0x{opcode:X2} has no supported indexed executable v0 wire contract.");
                         break;
                 }
@@ -1705,10 +1730,13 @@ public static class IndexedExecutableFormat
         internal LocalContext? Locals { get; } = locals;
         internal SyntaxSentence Definition { get; } = definition;
         internal CallableInfo? Parent { get; } = parent;
+        internal Func<string, CallTarget> ResolveCall { get; set; } = null!;
         internal Dictionary<string, CallableInfo> Nested { get; } = new(StringComparer.Ordinal);
         internal Dictionary<string, uint> BindingIndices { get; } = new(StringComparer.Ordinal);
         internal List<BindingInfo> Bindings { get; } = [];
     }
+
+    private sealed record CallTarget(byte Mode, uint Index, int Arity, UType Result);
 
     private sealed record BindingInfo(
         string Name,
@@ -1762,11 +1790,13 @@ public static class IndexedExecutableFormat
         ulong FixedArraySize,
         string? Name)
     {
-        internal static TypeKey From(UType type) => new(
-            type.Type,
-            type.Modifiers,
-            type.FixedArraySize,
-            type.Type == PrimitiveType.CustomType ? type.Name : null);
+        internal static TypeKey From(UType type)
+        {
+            if (type.DesignationDepth != 0)
+                throw new InvalidDataException("Designation types have no encoding in the current indexed executable format.");
+            return new(type.Type, type.Modifiers, type.FixedArraySize,
+                type.Type == PrimitiveType.CustomType ? type.Name : null);
+        }
 
         internal static TypeKey From(PrimitiveType type) => new(
             type,
@@ -1775,7 +1805,7 @@ public static class IndexedExecutableFormat
             null);
     }
 
-    private sealed class ByteArrayComparer : IComparer<byte[]>
+    internal sealed class ByteArrayComparer : IComparer<byte[]>
     {
         internal static ByteArrayComparer Instance { get; } = new();
 

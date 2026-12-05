@@ -27,25 +27,7 @@ namespace Ubytec.Language.HighLevel
             if (string.IsNullOrWhiteSpace(Name))
                 throw new Exception("Argument name cannot be null or empty.");
 
-            const TypeModifiers invalidModifiers =
-                TypeModifiers.Public |
-                TypeModifiers.Private |
-                TypeModifiers.Protected |
-                TypeModifiers.Internal |
-                TypeModifiers.Secret |
-                TypeModifiers.Abstract |
-                TypeModifiers.Virtual |
-                TypeModifiers.Override |
-                TypeModifiers.Sealed |
-                TypeModifiers.Const |
-                TypeModifiers.Global |
-                TypeModifiers.Local;
-
-            if ((Modifiers & invalidModifiers) != 0)
-                throw new Exception($"Argument '{Name}' has invalid modifiers: {Modifiers & invalidModifiers}");
-
-            if ((Modifiers & (TypeModifiers.ReadOnly | TypeModifiers.Const)).CountSetBits() > 1)
-                throw new Exception($"Argument '{Name}' cannot be both readonly and const.");
+            DeclarationModifiers.ValidateFrameBinding(Modifiers, $"Argument '{Name}'", argument: true);
         }
 
         public string Compile(CompilationScopes scopes)

@@ -8,14 +8,14 @@ module (name:"memory", version:"0.1", author:"Ubytec")
             t_uint64 index 0
         }
         while @index < @length
-            load @buffer
-            load @index
+            load buffer
+            load index
             add
             push 90
             store t_byte
-            load @index
+            load index
             inc
-            store @index
+            store index
         end
         push 4294967297
         return

@@ -1,0 +1,199 @@
+module (name:"temporal_typed_policy",version:"0.1",author:"Ubytec")
+{
+    // Private policy projection, not a guest-visible handle.
+    // Header: slot count, use count. Slot rows: mode, intersection, union.
+    // Use rows: function, PC, argument, slot, granted mask, required mask.
+    func TemporalTypedPolicyCells(t_uint64 slots,t_uint64 uses) -> t_uint64
+    {
+        if @slots == 0 || @slots > @uses || @uses > 4096
+            return 0
+        end
+        return 2 + @slots * 3 + @uses * 6
+    }
+
+    func TemporalTypedPolicySlot(t_uint64 policy,t_uint64 slot) -> t_uint64 => TemporalCellAddress(@policy, 2 + @slot * 3)
+
+    func TemporalTypedPolicyUse(t_uint64 policy,t_uint64 slots,t_uint64 index) -> t_uint64 => TemporalCellAddress(@policy, 2 + @slots * 3 + @index * 6)
+
+    // Host grant array: one nonzero read/write mask per canonical loan
+    // request. Host edge array: one approval flag per canonical edge.
+    // Both are independently selected for the exact authenticated image.
+    // The effect table must come from successful native inference, never
+    // from guest data. Descriptor and site directories must likewise be
+    // verified against the same immutable bytes before calling this entry.
+    // Scalar contextual loans only; aggregate exposure is not admitted.
+    func TemporalTypedProjectPolicy(t_uint64 bytes,t_uint64 functions,t_uint64 sites,t_uint64 descriptor,t_uint64 descriptorLength,t_uint64 authorityDirectory,t_uint64 effects,t_uint64 grants,t_uint64 grantCount,t_uint64 approvals,t_uint64 approvalCount,t_uint64 policy,t_uint64 extent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 slots 0 t_uint64 uses 0 t_uint64 edges 0 t_uint64 needed 0
+            t_uint64 cursor 12 t_uint64 i 0 t_uint64 j 0 t_uint64 fn 0 t_uint64 pc 0
+            t_uint64 argumentIndex 0 t_uint64 nameOffset 0 t_uint64 slot 0 t_uint64 row 0
+            t_uint64 subjectSize 0 t_uint64 siteOffset 0 t_uint64 callee 0 t_uint64 mask 0 t_uint64 required 0
+            t_uint64 sourceMask 0 t_uint64 destinationMask 0 t_uint64 parentSlot 0 t_uint64 childSlot 0
+            t_uint64 parent 0 t_uint64 child 0 t_uint64 limit 0 t_uint64 other 0 t_uint64 allEffects 0 t_uint64 anyEffects 0
+        }
+        slots = TemporalCellGet(@authorityDirectory, 0)
+        edges = TemporalCellGet(@authorityDirectory, 1)
+        uses = TemporalReadU32(@descriptor, 4)
+        needed = TemporalTypedPolicyCells(@slots, @uses)
+        if @needed == 0 || @needed > @extent || @grantCount != @uses || @approvalCount != @edges || @edges > 4096
+            return 0
+        end
+        call TemporalCellSet(@policy, 0, 0)
+        call TemporalCellSet(@policy, 1, 0)
+        if TemporalCellGet(@effects, 0) != TemporalCellGet(@functions, 0) || TemporalCellGet(@effects, 1) != 0
+            return 0
+        end
+        while @i < @slots
+            row = TemporalTypedPolicySlot(@policy, @i)
+            call TemporalCellSet(@row, 0, 1)
+            call TemporalCellSet(@row, 1, 3)
+            call TemporalCellSet(@row, 2, 0)
+            ++i
+        end
+        i = 0
+        while @i < @uses
+            fn = TemporalReadU32(@descriptor, @cursor)
+            pc = TemporalReadU32(@descriptor, @cursor + 4)
+            argumentIndex = TemporalReadU32(@descriptor, @cursor + 8)
+            nameOffset = @cursor + 12
+            cursor = TemporalAuthorityNameEnd(@descriptor, @descriptorLength, @nameOffset)
+            if TemporalAuthorityReadByte(@descriptor, @cursor) != 0
+                return 0
+            end
+            subjectSize = TemporalAuthorityReadU16(@descriptor, @cursor + 1)
+            cursor = @cursor + 3 + @subjectSize
+            slot = TemporalAuthoritySlotLookup(@descriptor, @authorityDirectory, @slots, @fn, @nameOffset)
+            if @slot == 0
+                return 0
+            end
+            siteOffset = TemporalTypedSite(@functions, @sites, @fn, @pc)
+            if @siteOffset == 0
+                return 0
+            end
+            callee = TemporalReadU32(@bytes, @siteOffset + 1)
+            required = TemporalTypedEffectGet(@effects, @callee, @argumentIndex) & 3
+            mask = TemporalCellGet(@grants, @i)
+            if @mask == 0 || @mask > 3 || !TemporalAuthoritySubset(@required, @mask)
+                return 0
+            end
+            row = TemporalTypedPolicyUse(@policy, @slots, @i)
+            call TemporalCellSet(@row, 0, @fn)
+            call TemporalCellSet(@row, 1, @pc)
+            call TemporalCellSet(@row, 2, @argumentIndex)
+            call TemporalCellSet(@row, 3, @slot - 1)
+            call TemporalCellSet(@row, 4, @mask)
+            call TemporalCellSet(@row, 5, @required)
+            ++i
+        end
+        // Match the managed bank's conservative site-wide ceilings:
+        // every name at a call site sees the intersection and union of
+        // grants at that site, not just its individual argument grant.
+        i = 0
+        while @i < @uses
+            row = TemporalTypedPolicyUse(@policy, @slots, @i)
+            fn = TemporalCellGet(@row, 0)
+            pc = TemporalCellGet(@row, 1)
+            j = @i
+            allEffects = 3
+            anyEffects = 0
+            while @j < @uses
+                other = TemporalTypedPolicyUse(@policy, @slots, @j)
+                if TemporalCellGet(@other, 0) != @fn || TemporalCellGet(@other, 1) != @pc
+                    break
+                end
+                mask = TemporalCellGet(@other, 4)
+                allEffects = @allEffects & @mask
+                anyEffects = @anyEffects + @mask - (@anyEffects & @mask)
+                ++j
+            end
+            while @i < @j
+                row = TemporalTypedPolicyUse(@policy, @slots, @i)
+                other = TemporalTypedPolicySlot(@policy, TemporalCellGet(@row, 3))
+                call TemporalCellSet(@other, 1, TemporalCellGet(@other, 1) & @allEffects)
+                mask = TemporalCellGet(@other, 2)
+                call TemporalCellSet(@other, 2, @mask + @anyEffects - (@mask & @anyEffects))
+                ++i
+            end
+        end
+        i = 0
+        while @i < @edges
+            if TemporalCellGet(@approvals, @i) != 1
+                return 0
+            end
+            row = TemporalAuthorityDescriptorEdge(@authorityDirectory, @uses, @i)
+            parentSlot = TemporalCellGet(@row, 3)
+            childSlot = TemporalCellGet(@row, 4)
+            if @parentSlot >= @slots || @childSlot >= @slots
+                return 0
+            end
+            parent = TemporalTypedPolicySlot(@policy, @parentSlot)
+            child = TemporalTypedPolicySlot(@policy, @childSlot)
+            sourceMask = TemporalCellGet(@parent, 1)
+            destinationMask = TemporalCellGet(@child, 2)
+            limit = TemporalCellGet(@row, 5)
+            if @limit == 0
+                limit = @sourceMask
+            end
+            if @limit > 3 || !TemporalAuthoritySubset(@limit, @sourceMask) || !TemporalAuthoritySubset(@destinationMask, @limit)
+                return 0
+            end
+            // A destination of any approved delegation is never a root
+            // capability, even at other call sites with no incoming edge.
+            call TemporalCellSet(@child, 0, 2)
+            ++i
+        end
+        call TemporalCellSet(@policy, 1, @uses)
+        call TemporalCellSet(@policy, 0, @slots)
+        return 1
+    }
+
+    // Initialize a NEW private bank from a successfully projected policy.
+    // Modes are copied to a caller-owned temporary contiguous array.
+    // Do not reinitialize a bank that may still have outstanding tokens.
+    func TemporalTypedPolicyInitBank(t_uint64 policy,t_uint64 bank,t_uint64 bankExtent,t_uint64 modes,t_uint64 modeExtent,t_uint64 leases) -> t_uint64
+    {
+        t_uint64 slots = TemporalCellGet(@policy, 0)
+        t_uint64 i = 0
+        if @slots == 0 || @slots > @modeExtent || @slots > 4096
+            return 0
+        end
+        while @i < @slots
+            call TemporalCellSet(@modes, @i, TemporalCellGet(TemporalTypedPolicySlot(@policy, @i), 0))
+            ++i
+        end
+        return TemporalAuthorityInit(@bank, @bankExtent, @modes, @slots, @leases)
+    }
+
+    // Trusted bootstrap boundary for the closed scalar contextual profile.
+    // The host supplies the authenticated payload digest and independently
+    // selected policy for that exact payload, including callable visibility.
+    // All buffers are private, disjoint and correctly sized. The receipt is
+    // a publication marker, not a guest capability or cryptographic token.
+    // Never call on a live bank. On failure no new bank is initialized.
+    func TemporalTypedAdmitOwned(t_uint64 bytes,t_uint64 length,t_uint64 expectedDigest,t_uint64 descriptor,t_uint64 descriptorLength,t_uint64 types,t_uint64 typeExtent,t_uint64 functions,t_uint64 functionExtent,t_uint64 sites,t_uint64 siteExtent,t_uint64 authorityDirectory,t_uint64 authorityExtent,t_uint64 trustedBinding,t_uint64 bindingSize,t_uint64 scratch,t_uint64 scratchExtent,t_uint64 flow,t_uint64 flowExtent,t_uint64 origins,t_uint64 originExtent,t_uint64 effects,t_uint64 effectExtent,t_uint64 grants,t_uint64 grantCount,t_uint64 approvals,t_uint64 approvalCount,t_uint64 policy,t_uint64 policyExtent,t_uint64 bank,t_uint64 bankExtent,t_uint64 modes,t_uint64 modeExtent,t_uint64 leases,t_uint64 receipt) -> t_uint64
+    {
+        call TemporalCellSet(@receipt, 0, 0)
+        if !Sha256(@bytes, @length, @scratch, @scratchExtent)
+            return 0
+        end
+        if !ShaMatches(@scratch, @expectedDigest)
+            return 0
+        end
+        if !TemporalTypedVerifyOwnedContracts(@bytes, @length, @descriptor, @descriptorLength, @types, @typeExtent, @functions, @functionExtent, @sites, @siteExtent, @authorityDirectory, @authorityExtent, @trustedBinding, @bindingSize, @scratch, @scratchExtent)
+            return 0
+        end
+        if !TemporalTypedInferEffects(@bytes, @length, @types, @functions, @sites, @flow, @flowExtent, @origins, @originExtent, @effects, @effectExtent)
+            return 0
+        end
+        if !TemporalTypedProjectPolicy(@bytes, @functions, @sites, @descriptor, @descriptorLength, @authorityDirectory, @effects, @grants, @grantCount, @approvals, @approvalCount, @policy, @policyExtent)
+            return 0
+        end
+        if !TemporalTypedPolicyInitBank(@policy, @bank, @bankExtent, @modes, @modeExtent, @leases)
+            return 0
+        end
+        call TemporalCellSet(@receipt, 0, 1)
+        return 1
+    }
+}

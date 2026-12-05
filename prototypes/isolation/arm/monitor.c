@@ -84,7 +84,16 @@ static void close_domain(void) {
 /* An SVC frame is read only after checking the protected active invocation and
    the complete hardware frame lies in this domain's stack, with no arithmetic wrap. */
 int handle_exception(uint32_t *frame, uint32_t exception_return, uint32_t kind) {
-    if (!active) { text("FATAL unexpected exception\n"); for (;;) {} }
+    if (!active) {
+        /* Do not dereference an untrusted or invalid exception frame.
+           Preserve architectural status for failed-run diagnosis only. */
+        text("FATAL unexpected exception kind="); number(kind);
+        text(" exc_return="); number(exception_return);
+        text(" cfsr="); number(REG(CFSR));
+        text(" hfsr="); number(REG(HFSR));
+        text(" icsr="); number(REG(0xe000ed04u)); text("\n");
+        for (;;) {}
+    }
     if (kind==4) {
         if (ticks!=UINT32_MAX) ++ticks;
         /* Keep interrupts for supervision even when elapsed time has no limit. */

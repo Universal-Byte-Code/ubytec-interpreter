@@ -19,19 +19,19 @@ public class FrameRegisterTests
         func Observe(t_uint64 value,t_uint64 pointer) -> t_uint64 {
         local { t_uint64 i 0 t_uint64 total 0 }
         while @i < 3
-        load @value
+        load value
         inc
-        store @value
-        load @total
-        load @pointer
+        store value
+        load total
+        load pointer
         load t_uint64
         add
-        store @total
-        load @i
+        store total
+        load i
         inc
-        store @i
+        store i
         end
-        load @total
+        load total
         return
         }
         }
@@ -52,21 +52,21 @@ public class FrameRegisterTests
         func Main() -> t_uint64 {
         local { t_uint64 i 0 t_uint64 sum 18446744073709551615 }
         loop
-        load @i
+        load i
         inc
-        store @i
+        store i
         if @i == 2
         continue
         end
         if @i == 5
         break
         end
-        load @sum
-        load @i
+        load sum
+        load i
         add
-        store @sum
+        store sum
         end
-        load @sum
+        load sum
         return
         }
         }
@@ -89,11 +89,11 @@ public class FrameRegisterTests
         local { t_uint64 i 0 }
         while @i < 3
         """ + "\n" + pushes + "\n" + instruction + "\n" + pops + "\n" + """
-        load @i
+        load i
         inc
-        store @i
+        store i
         end
-        load @i
+        load i
         return
         }
         }
@@ -116,16 +116,16 @@ public class FrameRegisterTests
         push 1234605616436508552
         push 12302652060662169617
         push16 7
-        load @sum
+        load sum
         add
-        store @sum
+        store sum
         pop
         pop
-        load @i
+        load i
         inc
-        store @i
+        store i
         end
-        load @sum
+        load sum
         return
         }
         }
@@ -143,15 +143,15 @@ public class FrameRegisterTests
         func Main() -> t_int64 {
         local { t_uint64 i 0 t_sbyte value 255 }
         while @i < 2
-        load @value
+        load value
         push 1
         add
-        store @value
-        load @i
+        store value
+        load i
         inc
-        store @i
+        store i
         end
-        load @value
+        load value
         return
         }
         }
@@ -173,15 +173,15 @@ public class FrameRegisterTests
         local { t_uint64 i 0 t_uint64 sum 0 }
         while @i < 3
         t_uint64 temporary 7
-        load @sum
-        load @temporary
+        load sum
+        load temporary
         add
-        store @sum
-        load @i
+        store sum
+        load i
         inc
-        store @i
+        store i
         end
-        load @sum
+        load sum
         return
         }
         }

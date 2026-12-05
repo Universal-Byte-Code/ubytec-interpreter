@@ -1,0 +1,208 @@
+module (name:"temporal_typed_vector_clock",version:"0.1",author:"Ubytec")
+{
+    // Private caller-owned sorted pairs (stable dimension, nonzero counter).
+    // Session admission is external. Count is logical pairs; extent is
+    // physical cells. Empty vectors still use a valid buffer. No allocation,
+    // implicit context quota, inter-lane carry or scheduler mutation.
+    func TemporalTypedVectorExtent(t_uint64 vector,t_uint64 extent) -> t_uint64
+    {
+        if @vector == 0 || @extent == 0 || @extent > 0x1FFF_FFFF_FFFF_FFFF
+            return 0
+        end
+        return @vector <= 0xFFFF_FFFF_FFFF_FFFF - @extent * 8
+    }
+
+    func TemporalTypedVectorValidate(t_uint64 vector,t_uint64 extent,t_uint64 count) -> t_uint64
+    {
+        if !TemporalTypedVectorExtent(@vector, @extent) || @count > @extent / 2
+            return 0
+        end
+        t_uint64 i = 0
+        t_uint64 previous = 0
+        while @i < @count
+            t_uint64 dimension = TemporalCellGet(@vector, @i * 2)
+            if TemporalCellGet(@vector, @i * 2 + 1) == 0 || (@i != 0 && @dimension <= @previous)
+                return 0
+            end
+            previous = @dimension
+            ++i
+        end
+        return 1
+    }
+
+    // Internal search over already validated sorted pairs. Returns the
+    // insertion position, including count for a dimension past the end.
+    func TemporalTypedVectorLowerBoundCore(t_uint64 vector,t_uint64 count,t_uint64 dimension) -> t_uint64
+    {
+        t_uint64 lo = 0
+        t_uint64 hi = @count
+        while @lo < @hi
+            t_uint64 mid = @lo + (@hi - @lo) / 2
+            if TemporalCellGet(@vector, @mid * 2) < @dimension
+                lo = @mid + 1
+            else
+                hi = @mid
+            end
+        end
+        return @lo
+    }
+
+    // Only admitted or freshly merged buffers may enter this helper.
+    func TemporalTypedVectorCounterCore(t_uint64 vector,t_uint64 count,t_uint64 dimension) -> t_uint64
+    {
+        t_uint64 index = TemporalTypedVectorLowerBoundCore(@vector, @count, @dimension)
+        if @index < @count && TemporalCellGet(@vector, @index * 2) == @dimension
+            return TemporalCellGet(@vector, @index * 2 + 1)
+        end
+        return 0
+    }
+
+    // 0 invalid, 1 equal, 2 before, 3 after, 4 concurrent.
+    func TemporalTypedVectorCompare(t_uint64 lhs,t_uint64 lhsExtent,t_uint64 lhsCount,t_uint64 rhs,t_uint64 rhsExtent,t_uint64 rhsCount) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 smaller 0 t_uint64 larger 0
+            t_uint64 a 0 t_uint64 b 0
+        }
+        if !TemporalTypedVectorValidate(@lhs, @lhsExtent, @lhsCount) || !TemporalTypedVectorValidate(@rhs, @rhsExtent, @rhsCount)
+            return 0
+        end
+        while @i < @lhsCount || @j < @rhsCount
+            if @i == @lhsCount
+                smaller = 1
+                ++j
+            else
+                if @j == @rhsCount
+                    larger = 1
+                    ++i
+                else
+                    a = TemporalCellGet(@lhs, @i * 2)
+                    b = TemporalCellGet(@rhs, @j * 2)
+                    if @a < @b
+                        larger = 1
+                        ++i
+                    else
+                        if @a > @b
+                            smaller = 1
+                            ++j
+                        else
+                            a = TemporalCellGet(@lhs, @i * 2 + 1)
+                            b = TemporalCellGet(@rhs, @j * 2 + 1)
+                            if @a < @b
+                                smaller = 1
+                            end
+                            if @a > @b
+                                larger = 1
+                            end
+                            ++i
+                            ++j
+                        end
+                    end
+                end
+            end
+            if @smaller != 0 && @larger != 0
+                return 4
+            end
+        end
+        return 1 + @smaller + @larger * 2
+    }
+
+    // Exact union count plus one; zero indicates invalid. The same
+    // merge traversal is used for sizing and writing, with no writes
+    // in the first pass. Input buffers may alias each other.
+    func TemporalTypedVectorMergeCore(t_uint64 lhs,t_uint64 lhsCount,t_uint64 rhs,t_uint64 rhsCount,t_uint64 output) -> t_uint64
+    {
+        local
+        {
+            t_uint64 i 0 t_uint64 j 0 t_uint64 count 0
+            t_uint64 dimension 0 t_uint64 counter 0 t_uint64 other 0
+        }
+        while @i < @lhsCount || @j < @rhsCount
+            if @j == @rhsCount || (@i < @lhsCount && TemporalCellGet(@lhs, @i * 2) < TemporalCellGet(@rhs, @j * 2))
+                dimension = TemporalCellGet(@lhs, @i * 2)
+                counter = TemporalCellGet(@lhs, @i * 2 + 1)
+                ++i
+            else
+                dimension = TemporalCellGet(@rhs, @j * 2)
+                counter = TemporalCellGet(@rhs, @j * 2 + 1)
+                ++j
+                if @i < @lhsCount && TemporalCellGet(@lhs, @i * 2) == @dimension
+                    other = TemporalCellGet(@lhs, @i * 2 + 1)
+                    if @other > @counter
+                        counter = @other
+                    end
+                    ++i
+                end
+            end
+            if @output != 0
+                call TemporalCellSet(@output, @count * 2, @dimension)
+                call TemporalCellSet(@output, @count * 2 + 1, @counter)
+            end
+            ++count
+        end
+        return @count + 1
+    }
+
+    func TemporalTypedVectorJoinSize(t_uint64 lhs,t_uint64 lhsExtent,t_uint64 lhsCount,t_uint64 rhs,t_uint64 rhsExtent,t_uint64 rhsCount) -> t_uint64
+    {
+        if !TemporalTypedVectorValidate(@lhs, @lhsExtent, @lhsCount) || !TemporalTypedVectorValidate(@rhs, @rhsExtent, @rhsCount)
+            return 0
+        end
+        return TemporalTypedVectorMergeCore(@lhs, @lhsCount, @rhs, @rhsCount, 0)
+    }
+
+    // Failure is non-mutating; a larger destination may be supplied on
+    // retry. Extent checking precedes all output writes.
+    func TemporalTypedVectorJoin(t_uint64 lhs,t_uint64 lhsExtent,t_uint64 lhsCount,t_uint64 rhs,t_uint64 rhsExtent,t_uint64 rhsCount,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        t_uint64 required = TemporalTypedVectorJoinSize(@lhs, @lhsExtent, @lhsCount, @rhs, @rhsExtent, @rhsCount)
+        if @required == 0 || !TemporalTypedVectorExtent(@output, @outputExtent) || @required - 1 > @outputExtent / 2 || !TemporalTypedJournalDisjoint(@output, @outputExtent, @lhs, @lhsExtent) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @rhs, @rhsExtent)
+            return 0
+        end
+        return TemporalTypedVectorMergeCore(@lhs, @lhsCount, @rhs, @rhsCount, @output)
+    }
+
+    // Increment one lane, inserting a new dimension if absent.
+    // 0 invalid/overflow/insufficient extent, otherwise count + 1.
+    func TemporalTypedVectorTick(t_uint64 vector,t_uint64 extent,t_uint64 count,t_uint64 dimension,t_uint64 output,t_uint64 outputExtent) -> t_uint64
+    {
+        local
+        {
+            t_uint64 index 0 t_uint64 needed 0 t_uint64 exists 0
+            t_uint64 i 0 t_uint64 dest 0 t_uint64 counter 1
+        }
+        if !TemporalTypedVectorValidate(@vector, @extent, @count) || !TemporalTypedVectorExtent(@output, @outputExtent) || !TemporalTypedJournalDisjoint(@output, @outputExtent, @vector, @extent)
+            return 0
+        end
+        needed = @count + 1
+        index = TemporalTypedVectorLowerBoundCore(@vector, @count, @dimension)
+        if @index < @count && TemporalCellGet(@vector, @index * 2) == @dimension
+            exists = 1
+            needed = @count
+            counter = TemporalCellGet(@vector, @index * 2 + 1)
+            if @counter == 0xFFFF_FFFF_FFFF_FFFF
+                return 0
+            end
+            ++counter
+        end
+        if @needed > @outputExtent / 2
+            return 0
+        end
+        while @dest < @needed
+            if @dest == @index
+                call TemporalCellSet(@output, @dest * 2, @dimension)
+                call TemporalCellSet(@output, @dest * 2 + 1, @counter)
+                if @exists != 0
+                    ++i
+                end
+            else
+                call TemporalCellSet(@output, @dest * 2, TemporalCellGet(@vector, @i * 2))
+                call TemporalCellSet(@output, @dest * 2 + 1, TemporalCellGet(@vector, @i * 2 + 1))
+                ++i
+            end
+            ++dest
+        end
+        return @needed + 1
+    }
+}

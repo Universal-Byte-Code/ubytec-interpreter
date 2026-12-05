@@ -7,22 +7,22 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
         {
             t_int64 status 0
         }
-        load @resource
-        load @offset
-        load @data
-        load @length
-        load @resultcell
+        load resource
+        load offset
+        load data
+        load length
+        load resultcell
         if @mode == 1
             call HostRead
         else
             call HostWrite
         end
-        store @status
+        store status
         if @status != 1
             push 0
             return
         end
-        load @resultcell
+        load resultcell
         load t_uint64
         if
             push 0
@@ -41,30 +41,30 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
             push -1
             return
         end
-        load @buffer
+        load buffer
         push 512
         add
-        store @data
-        load @buffer
+        store data
+        load buffer
         push 72
         add
-        store @resultcell
+        store resultcell
         while @i < 16
-            load @data
-            load @i
+            load data
+            load i
             add
             push 165
             store t_byte
-            load @i
+            load i
             inc
-            store @i
+            store i
         end
         push 1
         push 65535
         push 0
-        load @data
+        load data
         push 8
-        load @resultcell
+        load resultcell
         call ExpectDenied
         if
         else
@@ -74,9 +74,9 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
         push 2
         push 257
         push 0
-        load @data
+        load data
         push 8
-        load @resultcell
+        load resultcell
         call ExpectDenied
         if
         else
@@ -86,9 +86,9 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
         push 1
         push 258
         push 0
-        load @data
+        load data
         push 8
-        load @resultcell
+        load resultcell
         call ExpectDenied
         if
         else
@@ -98,9 +98,9 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
         push 1
         push 257
         push 0
-        load @data
+        load data
         push 4097
-        load @resultcell
+        load resultcell
         call ExpectDenied
         if
         else
@@ -110,9 +110,9 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
         push 1
         push 257
         push 18446744073709551615
-        load @data
+        load data
         push 8
-        load @resultcell
+        load resultcell
         call ExpectDenied
         if
         else
@@ -122,9 +122,9 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
         push 2
         push 258
         push 18446744073709551615
-        load @data
+        load data
         push 8
-        load @resultcell
+        load resultcell
         call ExpectDenied
         if
         else
@@ -134,9 +134,9 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
         push 1
         push 18446744073709551615
         push 0
-        load @data
+        load data
         push 8
-        load @resultcell
+        load resultcell
         call ExpectDenied
         if
         else
@@ -144,10 +144,10 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
             return
         end
         push 0
-        store @i
+        store i
         while @i < 16
-            load @data
-            load @i
+            load data
+            load i
             add
             load t_byte
             push 165
@@ -156,21 +156,21 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
                 push -3
                 return
             end
-            load @i
+            load i
             inc
-            store @i
+            store i
         end
         push 257
         push 0
-        load @data
+        load data
         push 0
-        load @resultcell
+        load resultcell
         call HostRead
         if
             push -4
             return
         end
-        load @resultcell
+        load resultcell
         load t_uint64
         push 0
         neq
@@ -180,15 +180,15 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
         end
         push 257
         push 3
-        load @data
+        load data
         push 8
-        load @resultcell
+        load resultcell
         call HostRead
         if
             push -4
             return
         end
-        load @resultcell
+        load resultcell
         load t_uint64
         push 0
         neq
@@ -198,15 +198,15 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
         end
         push 257
         push 0
-        load @data
+        load data
         push 3
-        load @resultcell
+        load resultcell
         call HostRead
         if
             push -4
             return
         end
-        load @resultcell
+        load resultcell
         load t_uint64
         push 3
         neq
@@ -214,7 +214,7 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
             push -5
             return
         end
-        load @data
+        load data
         push 0
         add
         load t_byte
@@ -224,7 +224,7 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
             push -6
             return
         end
-        load @data
+        load data
         push 1
         add
         load t_byte
@@ -234,7 +234,7 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
             push -6
             return
         end
-        load @data
+        load data
         push 2
         add
         load t_byte
@@ -245,10 +245,10 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
             return
         end
         push 3
-        store @i
+        store i
         while @i < 16
-            load @data
-            load @i
+            load data
+            load i
             add
             load t_byte
             push 165
@@ -257,21 +257,21 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
                 push -7
                 return
             end
-            load @i
+            load i
             inc
-            store @i
+            store i
         end
         push 258
         push 0
-        load @data
+        load data
         push 3
-        load @resultcell
+        load resultcell
         call HostWrite
         if
             push -8
             return
         end
-        load @resultcell
+        load resultcell
         load t_uint64
         push 3
         neq
@@ -279,12 +279,12 @@ module (name:"io_probe",version:"0.1",author:"Ubytec")
             push -9
             return
         end
-        load @buffer
+        load buffer
         push 0
         add
         push 3
         store t_uint64
-        load @buffer
+        load buffer
         push 24
         add
         push 3

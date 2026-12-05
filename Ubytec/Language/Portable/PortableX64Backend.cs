@@ -1,4 +1,4 @@
-using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using Ubytec.Language.Operations;
 using Ubytec.Language.Operations.Extended;
@@ -30,6 +30,40 @@ public sealed record PortableX64Compilation(
     public string GetExportLabel(int index) => ExportLabels[index];
 }
 
+/// <summary>Semantic cause of an emitted intentional trap, not a host signal classification.</summary>
+public enum PortableTrapKind
+{
+    Unknown, ExplicitTrap, CheckedBlockInput, CheckedBlockResult, InvalidCallableSelector
+}
+
+/// <summary>One intentional trap marker and its optional checked input ordinal.</summary>
+public sealed record PortableNativeTrap(string Label, PortableTrapKind Kind, int? InputIndex);
+
+/// <summary>Assembly-symbol interval for one verified occurrence; zero-length intervals are permitted.</summary>
+public sealed record PortableNativeSite(PortableInstructionOccurrence Occurrence,
+    string BeginLabel, string EndLabel, IReadOnlyList<string> Ud2Labels)
+{
+    /// <summary>Semantic annotations for emitted UD2 sites, in emission order.</summary>
+    public IReadOnlyList<PortableNativeTrap> Traps { get; init; } = Array.Empty<PortableNativeTrap>();
+}
+
+/// <summary>Optional observer-only INT3 at the entry or normal exit of a portable function.</summary>
+public sealed record PortableNativeActivationMarker(uint FunctionIndex, bool Enter, string Label);
+
+/// <summary>Observed control edge admitting a lexical path, not a dynamic identity.</summary>
+public sealed record PortableNativeScopeMarker(uint FunctionIndex, string Label,
+    IReadOnlyList<int> Regions, int? Reenter = null);
+
+/// <summary>Provenance candidate for emitted NASM, not a resolved or authenticated ELF address map.</summary>
+public sealed record PortableX64Provenance(PortableX64Compilation Compilation,
+    string AssemblyDigest, IReadOnlyList<PortableNativeSite> Sites)
+{
+    public IReadOnlyList<PortableNativeActivationMarker> ActivationMarkers { get; init; } =
+        Array.Empty<PortableNativeActivationMarker>();
+    public IReadOnlyList<PortableNativeScopeMarker> ScopeMarkers { get; init; } =
+        Array.Empty<PortableNativeScopeMarker>();
+}
+
 /// <summary>
 /// Reference x64 backend for indexed Portable Module Format v0.
 ///
@@ -40,8 +74,6 @@ public sealed record PortableX64Compilation(
 /// </summary>
 public static class PortableX64Backend
 {
-    private static readonly IReadOnlyDictionary<byte, Type> OperandFreeOperations =
-        DiscoverOperandFreeOperations();
 
     /// <summary>Verifies, decodes, and compiles canonical UBCM bytes to Linux x86-64 NASM.</summary>
     public static PortableX64Compilation Compile(ReadOnlySpan<byte> bytes, bool optimizeTailCalls = false)
@@ -51,7 +83,30 @@ public static class PortableX64Backend
     }
 
     /// <summary>Compiles a typed portable module to Linux x86-64 NASM.</summary>
-    public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false)
+    public static PortableX64Compilation Compile(PortableBinaryModule module, bool optimizeTailCalls = false) =>
+        CompileCore(module, optimizeTailCalls, null, 0, null, null);
+
+    /// <summary>Emit unoptimized NASM with object-local marker symbols for each verified instruction
+    /// and each emitted UD2. The returned map must still be resolved and bound to the assembled artifact.</summary>
+    public static PortableX64Provenance CompileWithProvenance(ReadOnlySpan<byte> bytes,
+        int maxInstructions = 1_000_000, bool traceActivations = false)
+    {
+        PortableBinaryVerifier.Verify(bytes);
+        var sites = new List<PortableNativeSite>();
+        var markers = traceActivations ? new List<PortableNativeActivationMarker>() : null;
+        var scopeMarkers = traceActivations ? new List<PortableNativeScopeMarker>() : null;
+        var compilation = CompileCore(PortableBinaryCodec.Decode(bytes), false, sites, maxInstructions, markers, scopeMarkers);
+        string digest = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(compilation.Assembly)));
+        return new PortableX64Provenance(compilation, digest, sites.AsReadOnly())
+        {
+            ActivationMarkers = markers is null ? Array.Empty<PortableNativeActivationMarker>() : markers.AsReadOnly(),
+            ScopeMarkers = scopeMarkers is null ? Array.Empty<PortableNativeScopeMarker>() : scopeMarkers.AsReadOnly()
+        };
+    }
+
+    private static PortableX64Compilation CompileCore(PortableBinaryModule module, bool optimizeTailCalls,
+        List<PortableNativeSite>? sites, int maxInstructions, List<PortableNativeActivationMarker>? markers,
+        List<PortableNativeScopeMarker>? scopeMarkers)
     {
         ArgumentNullException.ThrowIfNull(module);
         if (module.Executable is not { } executable)
@@ -66,6 +121,10 @@ public static class PortableX64Backend
         if (executable.Contexts.Restricted && optimizeTailCalls)
             throw new InvalidDataException("Restricted profiles do not permit frame-reusing tail calls.");
         int dispatchBudget = 65536;
+        var occurrences = sites is null ? null :
+            PortableBinaryVerifier.IdentifyInstructions(canonical, maxInstructions)
+                .GroupBy(site => site.FunctionIndex)
+                .ToDictionary(group => group.Key, group => group.ToArray());
 
         string[] functionLabels = Enumerable.Range(0, executable.Functions.Count)
             .Select(FunctionLabel)
@@ -86,7 +145,8 @@ public static class PortableX64Backend
             output.AppendLine($"extern {import}");
 
         for (int index = 0; index < executable.Functions.Count; index++)
-            EmitFunction(output, executable, index, functionLabels, moduleScope, optimizeTailCalls, ref dispatchBudget);
+            EmitFunction(output, executable, index, functionLabels, moduleScope, optimizeTailCalls, ref dispatchBudget,
+                occurrences?.GetValueOrDefault((uint)index) ?? Array.Empty<PortableInstructionOccurrence>(), sites, markers, scopeMarkers);
 
         for (int index = 0; index < executable.Exports.Count; index++)
         {
@@ -153,7 +213,10 @@ public static class PortableX64Backend
         IReadOnlyList<string> functionLabels,
         ScopeContext moduleScope,
         bool optimizeTailCalls,
-        ref int dispatchBudget)
+        ref int dispatchBudget,
+        IReadOnlyList<PortableInstructionOccurrence> occurrences,
+        List<PortableNativeSite>? sites, List<PortableNativeActivationMarker>? markers,
+        List<PortableNativeScopeMarker>? scopeMarkers)
     {
         PortableExecutableFunction function = executable.Functions[functionIndex];
         UType returnType = ResolveType(executable, function.ReturnTypeIndex);
@@ -166,6 +229,12 @@ public static class PortableX64Backend
         // Scalar bindings keep their original offsets. The callable bank sits below all
         // locals, above the evaluation-stack baseline and has no BindingIndex.
         int localCount = function.LocalTypeIndices.Count;
+        var storage = new ActivationStorageLayout();
+        var localOffsets = new int[localCount];
+        for (int index = 0; index < localCount; index++) localOffsets[index] = storage.ReserveCell();
+        for (int index = 0; index < slotCount; index++) storage.ReserveCell();
+        var switchOffsets = new int[switchCount];
+        for (int index = 0; index < switchCount; index++) switchOffsets[index] = storage.ReserveCell();
         uint[] bindTargets = function.Instructions.OfType<PortableCallableInstruction>()
             .Where(instruction => instruction.Operation == 0)
             .Select(instruction => instruction.Second!.Value).Distinct().OrderBy(target => target).ToArray();
@@ -178,7 +247,7 @@ public static class PortableX64Backend
             DeclaredByKeyword = "func",
             ExpectedReturnType = returnType,
             ArgumentCount = function.ArgumentTypeIndices.Count,
-            FrameSize = Align16(checked((localCount + slotCount + switchCount) * 8))
+            FrameSize = storage.FrameSize
         };
         frame.Callables.Add(
             FunctionName(functionIndex),
@@ -188,7 +257,7 @@ public static class PortableX64Backend
         {
             UType type = ResolveType(executable, function.ArgumentTypeIndices[index]);
             RequireCellType(type, functionIndex, index);
-            int offset = 16 + (function.ArgumentTypeIndices.Count - 1 - index) * 8;
+            int offset = ActivationStorageLayout.ArgumentOffset(function.ArgumentTypeIndices.Count, index);
             frame.Symbols.Add(BindingName(index), new StackBinding(
                 BindingName(index),
                 type,
@@ -204,18 +273,19 @@ public static class PortableX64Backend
             frame.Symbols.Add(BindingName(bindingIndex), new StackBinding(
                 BindingName(bindingIndex),
                 type,
-                -8 * (local + 1),
+                localOffsets[local],
                 IsReadOnly(type)));
         }
 
         for (int index = 0; index < switchCount; index++)
-            frame.SwitchSlots.Enqueue(checked(-8 * (localCount + slotCount + index + 1)));
+            frame.SwitchSlots.Enqueue(switchOffsets[index]);
 
         var scopes = new CompilationScopes { EmitProcessEntryPoint = false };
         scopes.Push(CloneModuleScope(moduleScope));
         scopes.Push(frame);
 
         output.AppendLine($"{label}:");
+        if (markers is not null) EmitActivationMarker(output, markers, (uint)functionIndex, true);
         output.AppendLine("  push rbp");
         output.AppendLine("  mov rbp, rsp");
         if (frame.FrameSize != 0)
@@ -223,6 +293,9 @@ public static class PortableX64Backend
         for (int slot = 0; slot < slotCount; slot++)
             output.AppendLine($"  mov qword {CallableAddress(localCount, (uint)slot)}, 0");
 
+        if (sites is not null && occurrences.Count != function.Instructions.Count)
+            throw new InvalidDataException("Verified instruction boundaries disagree with typed decoder.");
+        var lexical = scopeMarkers is null ? null : new PortableLexicalScopeLayout(function.Instructions);
         for (int index = 0; index < function.Instructions.Count; index++)
         {
             if (optimizeTailCalls &&
@@ -236,7 +309,13 @@ public static class PortableX64Backend
             string assembly = function.Instructions[index] is PortableCallableInstruction callable
                 ? CompileCallable(callable, executable, functionIndex, index, localCount, bindTargets, scopes, ref dispatchBudget)
                 : CompileInstruction(function.Instructions[index], executable, functionIndex, function, scopes, frame);
-            AppendIndented(output, assembly);
+            if (scopeMarkers is not null)
+                assembly = InstrumentScopeEdge(assembly, function.Instructions,
+                    (uint)functionIndex, index, lexical!, scopeMarkers);
+            if (sites is null)
+                AppendIndented(output, assembly);
+            else
+                AppendWithProvenance(output, assembly, occurrences[index], function.Instructions[index], sites);
         }
 
         if (scopes.Count != 2)
@@ -248,7 +327,55 @@ public static class PortableX64Backend
         output.AppendLine(frame.EndLabel + ":");
         output.AppendLine("  mov rsp, rbp");
         output.AppendLine("  pop rbp");
+        if (markers is not null) EmitActivationMarker(output, markers, (uint)functionIndex, false);
         output.AppendLine("  ret");
+    }
+
+    // The lowering owns the real branch labels. A marker after a condition
+    // is reached only on its successful edge; an END marker is reached after
+    // any shared result guard. Unmatched SWITCH comparisons do not admit
+    // branch scopes. LOOP entry is also its back-edge destination.
+    private static string InstrumentScopeEdge(string assembly, IReadOnlyList<PortableInstruction> code,
+        uint function, int index, PortableLexicalScopeLayout layout, List<PortableNativeScopeMarker> markers)
+    {
+        int[] before = layout.Before[index], after = layout.After[index];
+        string Marker(int[] path, int? reenter = null)
+        {
+            string label = $"..@ubytec_prov_scope_{function}_{index}_{markers.Count}";
+            markers.Add(new(function, label, Array.AsReadOnly(path), reenter));
+            return label + ":\n  int3";
+        }
+
+        // Placement is backend-specific; the target lexical path is not.
+        switch (code[index].OpCode)
+        {
+            case WHILE.OP:
+                int newline = assembly.IndexOf('\n');
+                if (newline < 0) throw new InvalidDataException("Missing WHILE condition lowering.");
+                return assembly.Insert(newline + 1, Marker(before) + "\n") + "\n" + Marker(after);
+            case LOOP.OP:
+                return assembly + "\n" + Marker(after, index);
+            case IF.OP: case BLOCK.OP: case BRANCH.OP: case ELSE.OP:
+                return assembly + "\n" + Marker(after);
+            case DEFAULT.OP when !before.SequenceEqual(after):
+                return assembly + "\n" + Marker(after);
+            case END.OP:
+                // A matched BRANCH jumps over remaining comparisons; an
+                // unmatched comparison reaches its END without admitting it.
+                // Retirement occurs at the common SWITCH exit.
+                return code[before[^1]].OpCode == BRANCH.OP ? assembly : assembly + "\n" + Marker(after);
+            default:
+                return assembly;
+        }
+    }
+
+    private static void EmitActivationMarker(StringBuilder output,
+        List<PortableNativeActivationMarker> markers, uint function, bool enter)
+    {
+        string label = $"..@ubytec_prov_activation_{function}_{(enter ? "enter" : "leave")}";
+        markers.Add(new PortableNativeActivationMarker(function, enter, label));
+        output.AppendLine(label + ":");
+        output.AppendLine("  int3");
     }
 
     private static string CompileInstruction(
@@ -281,7 +408,7 @@ public static class PortableX64Backend
     };
 
     private static string CallableAddress(int localCount, uint slot) =>
-        $"[rbp - {checked((localCount + (int)slot + 1) * 8)}]";
+        $"[rbp - {-ActivationStorageLayout.CellOffset(checked(localCount + (int)slot))}]";
 
     private static string CompileCallable(
         PortableCallableInstruction instruction, PortableExecutableModule executable,
@@ -470,9 +597,9 @@ public static class PortableX64Backend
         if (opcode is LOOP.OP or IF.OP or ELSE.OP or END.OP or WHILE.OP or SWITCH.OP)
             return CompileStructuredOperandFree(opcode, scopes);
 
-        if (!OperandFreeOperations.TryGetValue(opcode, out Type? type) ||
-            Activator.CreateInstance(type) is not IOpCode operation)
+        if (!PortableCoreWireContract.IsOperandFree(opcode))
             throw new NotSupportedException($"Opcode 0x{opcode:X2} has no operand-free x64 lowering contract.");
+        IOpCode operation = OpcodeFactory.Create(opcode, [], []);
 
         int depth = scopes.Count;
         string assembly = operation.Compile(scopes);
@@ -510,24 +637,6 @@ public static class PortableX64Backend
             throw new InvalidDataException(
                 $"Opcode 0x{opcode:X2} produced an invalid portable scope transition {depth}->{scopes.Count}; expected {expectedDepth}.");
         return assembly;
-    }
-
-    private static IReadOnlyDictionary<byte, Type> DiscoverOperandFreeOperations()
-    {
-        var result = new Dictionary<byte, Type>();
-        foreach (Type type in typeof(IOpCode).Assembly.GetTypes())
-        {
-            if (!type.IsValueType || type.IsAbstract || !typeof(IOpCode).IsAssignableFrom(type) ||
-                typeof(IExtendedOpCode).IsAssignableFrom(type))
-                continue;
-            if (type.GetFields(BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic).Length != 0)
-                continue;
-            if (Activator.CreateInstance(type) is not IOpCode operation || operation.OpCode == 0xFF)
-                continue;
-            if (!result.TryAdd(operation.OpCode, type))
-                throw new InvalidOperationException($"Duplicate core opcode 0x{operation.OpCode:X2}.");
-        }
-        return result;
     }
 
     private static ScopeContext CloneModuleScope(ScopeContext source)
@@ -590,7 +699,6 @@ public static class PortableX64Backend
     private static bool IsReadOnly(UType type) =>
         (type.Modifiers & (TypeModifiers.ReadOnly | TypeModifiers.Const)) != 0;
 
-    private static int Align16(int bytes) => checked((bytes + 15) & ~15);
 
     private static string FunctionName(int index) => $"f{index}";
     private static string ImportName(int index) => $"i{index}";
@@ -598,6 +706,48 @@ public static class PortableX64Backend
     private static string FunctionLabel(int index) => $"ubytec_binary_f_{index}";
     private static string ImportLabel(int index) => $"ubytec_binary_import_{index}";
     private static string ExportLabel(int index) => $"ubytec_binary_export_{index}";
+
+    private static void AppendWithProvenance(StringBuilder output, string assembly,
+        PortableInstructionOccurrence occurrence, PortableInstruction instruction, List<PortableNativeSite> sites)
+    {
+        // NASM ..@ labels do not change the scope of ordinary local labels.
+        // Symbols are object-local (no global directive) and may be stripped by a linker.
+        string prefix = $"..@ubytec_prov_{occurrence.FunctionIndex}_{occurrence.InstructionOffset}";
+        string begin = prefix + "_begin", end = prefix + "_end";
+        var traps = new List<string>();
+        var reasons = new List<PortableNativeTrap>();
+        output.AppendLine(begin + ":");
+        foreach (string line in assembly.ReplaceLineEndings("\n").Split('\n'))
+        {
+            if (line.Length == 0) continue;
+            string mnemonic = line.Split(';', 2)[0].Trim();
+            if (string.Equals(mnemonic, "ud2", StringComparison.OrdinalIgnoreCase))
+            {
+                string trap = prefix + "_ud2_" + traps.Count;
+                int ordinal = traps.Count;
+                traps.Add(trap);
+                // Classification derives from the lowering contract. A BREAK jumps to its
+                // owning END's shared result guard; that guard's actual site remains END.
+                var reason = instruction switch
+                {
+                    PortableContractBlockInstruction { Checked: true } block when ordinal < block.InputTypeIndices.Count =>
+                        new PortableNativeTrap(trap, PortableTrapKind.CheckedBlockInput, ordinal),
+                    PortableCallableInstruction { Operation: 3 } =>
+                        new PortableNativeTrap(trap, PortableTrapKind.InvalidCallableSelector, null),
+                    _ when instruction.OpCode == TRAP.OP =>
+                        new PortableNativeTrap(trap, PortableTrapKind.ExplicitTrap, null),
+                    _ when instruction.OpCode == END.OP =>
+                        new PortableNativeTrap(trap, PortableTrapKind.CheckedBlockResult, null),
+                    _ => new PortableNativeTrap(trap, PortableTrapKind.Unknown, null)
+                };
+                reasons.Add(reason);
+                output.AppendLine(trap + ":");
+            }
+            output.Append("  ").AppendLine(line);
+        }
+        output.AppendLine(end + ":");
+        sites.Add(new PortableNativeSite(occurrence, begin, end, traps.AsReadOnly()) { Traps = reasons.AsReadOnly() });
+    }
 
     private static void AppendIndented(StringBuilder output, string assembly)
     {

@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text;
 using Ubytec.Language.Exceptions;
 using Ubytec.Language.Syntax.ExpressionFragments;
+using Ubytec.Language.Syntax.Interfaces;
 using Ubytec.Language.Syntax.Scopes;
 using Ubytec.Language.Syntax.Scopes.Contexts;
 
@@ -15,23 +16,55 @@ public static partial class CoreOperations
         out Ubytec.Language.Syntax.TypeSystem.Types.UType? type)
     {
         expression = null; type = null;
-        string source = string.Join(" ", tokens.Skip(1).Select(x => x.Source));
-        var match = System.Text.RegularExpressions.Regex.Match(source,
-            @"\A\s*(?:(t_\w+)\s+)?(@\s*[A-Za-z_]\w*|-?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|true|false)\s*(==|!=|<=|>=|<|>)\s*(@\s*[A-Za-z_]\w*|-?(?:0[xX][0-9a-fA-F]+|0[bB][01]+|\d+)|true|false)\s*\z");
-        if (!match.Success)
+        if (!ScalarExpressions.IsCondition(tokens.Skip(1))) return false;
+        int begin = 1;
+        if (tokens.Length > begin && tokens[begin].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))
         {
-            if (tokens.Any(x => x.Source is "==" or "!=" or "<" or ">" or "<=" or ">="))
-            {
-                throw new SyntaxException(0xBAD08C, "Malformed conditional operands.");
-            }
-
-            return false;
+            if (!Enum.TryParse<PrimitiveType>(tokens[begin].Source[2..], true, out var primitive))
+                throw new SyntaxException(0xBAD08C, "Invalid comparison type.");
+            type = new(primitive);
+            begin++;
         }
-        object Side(int index) => match.Groups[index].Value.Replace(" ", "");
-        if (match.Groups[1].Success)
-            type = new(Enum.Parse<Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType>(match.Groups[1].Value[2..], true));
-        expression = new(new ConditionExpressionFragment(Side(2), match.Groups[3].Value, Side(4)) { Tokens = tokens.Skip(1).ToArray() });
+        expression = new(ScalarExpressions.ConditionFragments(ScalarExpressions.Parse(tokens[begin..])));
         return true;
+    }
+
+    private static string EmitConditionFragments(IReadOnlyList<IUbytecExpressionFragment> fragments,
+        string falseLabel, CompilationScopes scopes, UType? type)
+    {
+        if (fragments.Count == 0)
+            throw new SyntaxException(0xBAD08C, "Empty condition expression.");
+        var output = new StringBuilder();
+        foreach (var fragment in fragments)
+        {
+            if (fragment is ConditionExpressionFragment comparison)
+            {
+                output.AppendLine(EmitCondition(comparison, falseLabel, scopes, type));
+                continue;
+            }
+            if (fragment is ScalarExpressionFragment scalar)
+            {
+                output.Append(ScalarExpressions.CompileNative(scalar, type, scopes, predicate: true));
+                output.AppendLine($"pop rax\n  test rax, rax\n  je {falseLabel}");
+                continue;
+            }
+            if (fragment is not DisjunctionExpressionFragment disjunction || disjunction.Alternatives.Length < 2)
+                throw new SyntaxException(0xBAD08C, "Invalid logical expression fragment.");
+            string success = NextLabel(scopes, "condition_true");
+            for (int i = 0; i < disjunction.Alternatives.Length; i++)
+            {
+                bool last = i + 1 == disjunction.Alternatives.Length;
+                string next = last ? falseLabel : NextLabel(scopes, "condition_next");
+                output.Append(EmitConditionFragments(disjunction.Alternatives[i], next, scopes, type));
+                if (!last)
+                {
+                    output.AppendLine($"  jmp {success}");
+                    output.AppendLine($"{next}:");
+                }
+            }
+            output.AppendLine($"{success}:");
+        }
+        return output.ToString();
     }
 
     private static string EmitCondition(ConditionExpressionFragment condition, string endLabel, CompilationScopes scopes, Ubytec.Language.Syntax.TypeSystem.Types.UType? type = null)

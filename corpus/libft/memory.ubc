@@ -7,16 +7,16 @@ module (name:"libft_memory", version:"0.1", author:"Ubytec")
             t_uint64 index 0
         }
         loop
-            load @text
-            load @index
+            load text
+            load index
             add
             load t_byte
             if
-                load @index
+                load index
                 inc
-                store @index
+                store index
             else
-                load @index
+                load index
                 return
             end
         end
@@ -31,25 +31,25 @@ module (name:"libft_memory", version:"0.1", author:"Ubytec")
             t_int32 second 0
         }
         while @index < @count
-            load @left
-            load @index
+            load left
+            load index
             add
             load t_byte
-            store @first
-            load @right
-            load @index
+            store first
+            load right
+            load index
             add
             load t_byte
-            store @second
+            store second
             if @first != @second
-                load @first
-                load @second
+                load first
+                load second
                 sub
                 return
             end
-            load @index
+            load index
             inc
-            store @index
+            store index
         end
         push 0
         return
@@ -62,16 +62,16 @@ module (name:"libft_memory", version:"0.1", author:"Ubytec")
             t_uint64 index 0
         }
         while @index < @count
-            load @destination
-            load @index
+            load destination
+            load index
             add
-            load @value
+            load value
             store t_byte
-            load @index
+            load index
             inc
-            store @index
+            store index
         end
-        load @destination
+        load destination
         return
     }
 
@@ -82,19 +82,19 @@ module (name:"libft_memory", version:"0.1", author:"Ubytec")
             t_uint64 index 0
         }
         while @index < @count
-            load @destination
-            load @index
+            load destination
+            load index
             add
-            load @source
-            load @index
+            load source
+            load index
             add
             load t_byte
             store t_byte
-            load @index
+            load index
             inc
-            store @index
+            store index
         end
-        load @destination
+        load destination
         return
     }
 
@@ -105,28 +105,28 @@ module (name:"libft_memory", version:"0.1", author:"Ubytec")
             t_uint64 index 0
         }
         if @destination < @source
-            load @destination
-            load @source
-            load @count
+            load destination
+            load source
+            load count
             call ft_memcpy
             return
         end
-        load @count
-        store @index
+        load count
+        store index
         while @index > 0
-            load @index
+            load index
             dec
-            store @index
-            load @destination
-            load @index
+            store index
+            load destination
+            load index
             add
-            load @source
-            load @index
+            load source
+            load index
             add
             load t_byte
             store t_byte
         end
-        load @destination
+        load destination
         return
     }
 }

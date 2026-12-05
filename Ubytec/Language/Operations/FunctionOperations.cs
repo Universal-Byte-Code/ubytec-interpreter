@@ -14,6 +14,9 @@ public static class FunctionOperations
     /// <param name="FunctionName">Name of a callable in the enclosing module or local context.</param>
     public readonly record struct CALL(string FunctionName) : IOpCode, IOpCodeFactory
     {
+        /// <summary>Optional explicit source arguments, evaluated left to right.</summary>
+        [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+        public ScalarExpressionFragment[]? ArgumentExpressions { get; init; }
         /// <summary>Assigned byte for the new CALL instruction.</summary>
         public const byte OP = 0x60;
         /// <inheritdoc/>
@@ -23,15 +26,18 @@ public static class FunctionOperations
         public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
         {
             StackCode.Validate(nameof(CALL), variables, operands, 0);
-            if (tokens.Length != 2)
-                throw new SyntaxException(0xBAD065, "CALL requires exactly one function name.");
-            return new CALL(FunctionCode.Identifier(tokens[1].Source));
+            if (tokens.Length == 2 && !tokens[1].Source.Contains('('))
+                return new CALL(FunctionCode.Identifier(tokens[1].Source));
+            var expression = ScalarExpressions.Parse(tokens[1..]);
+            if (expression.Operator != "call" || expression.Value is null)
+                throw new SyntaxException(0xBAD065, "CALL expects a callable name or a parenthesized argument list.");
+            return new CALL(expression.Value) { ArgumentExpressions = expression.Operands };
         }
 
         internal string? CompileTail(CompilationScopes scopes)
         {
-            if (!scopes.OptimizeTailCalls) return null;
-            var frame = scopes.All.FirstOrDefault(x => x.DeclaredByKeyword is "func" or "action");
+            if (!scopes.OptimizeTailCalls || ArgumentExpressions is not null) return null;
+            var frame = scopes.CurrentFrame;
             if (frame is null) return null;
             var target = scopes.ResolveCallable(FunctionName);
             if (target.ArgumentCount != frame.ArgumentCount || frame.ExpectedReturnType is not { } result ||
@@ -50,7 +56,11 @@ public static class FunctionOperations
         public string Compile(CompilationScopes scopes)
         {
             var target = scopes.ResolveCallable(FunctionName);
-            return $"call {target.Label}" +
+            if (ArgumentExpressions is { } args && args.Length != target.ArgumentCount)
+                throw new SyntaxException(0xBAD065, $"CALL '{FunctionName}' expects {target.ArgumentCount} arguments.");
+            string values = ArgumentExpressions is { } expressions
+                ? string.Concat(expressions.Select(expression => ScalarExpressions.CompileNative(expression, null, scopes))) : "";
+            return values + $"call {target.Label}" +
                 (target.ArgumentCount > 0 ? $"\n  add rsp, {target.ArgumentCount * 8}" : "") +
                 (target.ReturnType.Type != PrimitiveType.Void ? "\n  push rax" : "");
         }

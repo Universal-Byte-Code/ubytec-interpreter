@@ -25,7 +25,11 @@ public sealed record PortableExecutableModule(
     IReadOnlyList<PortableExecutableExport> Exports,
     IReadOnlyList<byte[]> Constants,
     PortableContextTable Contexts,
-    PortableCallableTable? CallableSlots = null);
+    PortableCallableTable? CallableSlots = null)
+{
+    /// <summary>Verified optional extension bindings for the fixed executable profile.</summary>
+    public bool HasExtensionBindings { get; init; }
+}
 
 /// <summary>One indexed type-table entry.</summary>
 public sealed record PortableExecutableType(
@@ -174,7 +178,10 @@ public static class PortableBinaryCodec
     }
 
     /// <summary>Encodes a typed PMF model and verifies the resulting canonical image.</summary>
-    public static byte[] Encode(PortableBinaryModule module)
+    public static byte[] Encode(PortableBinaryModule module) => Encode(module, null);
+
+    internal static byte[] Encode(PortableBinaryModule module,
+        IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates)
     {
         ArgumentNullException.ThrowIfNull(module);
         ArgumentNullException.ThrowIfNull(module.ContainerSections);
@@ -219,8 +226,76 @@ public static class PortableBinaryCodec
             offset += section.Payload.Length;
         }
 
-        PortableModuleFormat.Verify(output);
+        _ = PortableModuleFormat.Decode(output, trustedAggregates);
         return output;
+    }
+
+    // Trusted internal adapter: input must already pass the independent verifier.
+    // Only borrow the requested function's exact instruction extent, never own
+    // a second serialized copy of the confidential code section.
+    internal static ReadOnlySpan<byte> BorrowVerifiedFunctionCode(ReadOnlySpan<byte> image, uint functionIndex,
+        Action<uint, uint[], uint[]>? readSignature = null)
+    {
+        if (image.Length < HeaderSize || !image[..4].SequenceEqual(Magic))
+            throw new InvalidDataException("Invalid verified image.");
+        uint sections = BinaryPrimitives.ReadUInt32LittleEndian(image[8..]);
+        int offset = HeaderSize;
+        ReadOnlySpan<byte> table = default, code = default;
+        for (uint i = 0; i < sections; i++)
+        {
+            if (image.Length - offset < SectionHeaderSize)
+                throw new InvalidDataException("Truncated verified section.");
+            ushort kind = BinaryPrimitives.ReadUInt16LittleEndian(image[offset..]);
+            ulong length = BinaryPrimitives.ReadUInt64LittleEndian(image[(offset + 4)..]);
+            offset += SectionHeaderSize;
+            if (length > (ulong)(image.Length - offset))
+                throw new InvalidDataException("Invalid verified section length.");
+            var payload = image.Slice(offset, (int)length);
+            if (kind == (ushort)PortableModuleSectionKind.IndexedFunctionTable) table = payload;
+            if (kind == (ushort)PortableModuleSectionKind.IndexedCode) code = payload;
+            offset += (int)length;
+        }
+        var reader = new Reader(table);
+        uint count = reader.ReadUInt32();
+        if (functionIndex >= count) throw new InvalidDataException("Unknown verified function.");
+        for (uint i = 0; i < count; i++)
+        {
+            uint resultType = reader.ReadUInt32();
+            uint args = reader.ReadUInt32(), locals = reader.ReadUInt32();
+            uint start = reader.ReadUInt32(), length = reader.ReadUInt32();
+            _ = reader.ReadUInt32();
+            if (i == functionIndex)
+            {
+                if ((ulong)start + length > (ulong)code.Length)
+                    throw new InvalidDataException("Invalid verified function extent.");
+                if (readSignature is not null)
+                {
+                    var arguments = new uint[checked((int)args)];
+                    var localTypes = new uint[checked((int)locals)];
+                    for (int a = 0; a < arguments.Length; a++) arguments[a] = reader.ReadUInt32();
+                    for (int l = 0; l < localTypes.Length; l++) localTypes[l] = reader.ReadUInt32();
+                    readSignature(resultType, arguments, localTypes);
+                }
+                return code.Slice((int)start, (int)length);
+            }
+            _ = reader.ReadBytes(checked((int)(((ulong)args + locals) * 4)));
+        }
+        throw new InvalidDataException("Unknown verified function.");
+    }
+
+    // Trusted partition splice changes only the selected function row/code.
+    // All other types and functions remain in the authenticated directory model.
+    internal static PortableExecutableFunction DecodeVerifiedResidentFunction(ReadOnlySpan<byte> image,
+        uint index, PortableExecutableFunction stub, bool redactLiterals)
+    {
+        uint[]? locals = null;
+        var code = BorrowVerifiedFunctionCode(image, index, (result, args, localTypes) =>
+        {
+            if (result != stub.ReturnTypeIndex || !args.SequenceEqual(stub.ArgumentTypeIndices))
+                throw new InvalidDataException("Resident function signature differs from directory.");
+            locals = localTypes;
+        });
+        return stub with { LocalTypeIndices = locals!, Instructions = DecodeInstructions(code, redactLiterals) };
     }
 
     private static PortableExecutableModule DecodeExecutable(PortableModuleImage image)
@@ -258,7 +333,10 @@ public static class PortableBinaryCodec
             callableSection is null ? ReadOnlyMemory<byte>.Empty : callableSection.Payload, functions.Count,
             (index, result) => index < (uint)types.Count && PortableCallableTable.IsScalarSignatureType(
                 types[(int)index].Primitive, (uint)types[(int)index].Modifiers, types[(int)index].FixedArraySize, result));
-        return new PortableExecutableModule(strings, types, functions, imports, exports, constants, contexts, slots);
+        return new PortableExecutableModule(strings, types, functions, imports, exports, constants, contexts, slots)
+        {
+            HasExtensionBindings = image.GetSection(PortableModuleSectionKind.IndexedExtensionBindings) is not null
+        };
     }
 
     private static IReadOnlyList<PortableModuleSection> EncodeExecutableSections(PortableExecutableModule executable)
@@ -295,6 +373,8 @@ public static class PortableBinaryCodec
         };
         if (executable.CallableSlots is not null)
             sections.Add(Critical(PortableModuleSectionKind.IndexedCallableSlots, executable.CallableSlots.Encode()));
+        if (executable.HasExtensionBindings)
+            sections.Add(Critical(PortableModuleSectionKind.IndexedExtensionBindings, PortableExtensionBindings.EncodeBuiltIn()));
         return sections;
     }
 
@@ -305,6 +385,7 @@ public static class PortableBinaryCodec
         image.GetRequiredSection(kind).Payload;
 
     private static bool IsIndexedExecutableKind(ushort kind) =>
+        kind == (ushort)PortableModuleSectionKind.IndexedExtensionBindings ||
         kind == (ushort)PortableModuleSectionKind.IndexedCallableSlots ||
         kind == (ushort)PortableModuleSectionKind.IndexedFunctionContexts ||
         kind is >= (ushort)PortableModuleSectionKind.IndexedStringTable
@@ -430,7 +511,7 @@ public static class PortableBinaryCodec
         return result;
     }
 
-    private static List<PortableInstruction> DecodeInstructions(ReadOnlySpan<byte> body)
+    internal static List<PortableInstruction> DecodeInstructions(ReadOnlySpan<byte> body, bool redactLiterals = false)
     {
         var reader = new Reader(body);
         var result = new List<PortableInstruction>();
@@ -487,7 +568,8 @@ public static class PortableBinaryCodec
                     break;
 
                 case BRANCH.OP:
-                    result.Add(new PortableBranchInstruction(reader.ReadUInt64()));
+                    ulong branchValue = reader.ReadUInt64();
+                    result.Add(new PortableBranchInstruction(redactLiterals ? 0UL : branchValue));
                     break;
 
                 case RETURN.OP:
@@ -498,13 +580,16 @@ public static class PortableBinaryCodec
                 }
 
                 case VariableOpcode:
-                    result.Add(new PortableVariableInstruction(reader.ReadUInt32(), reader.ReadUInt64()));
+                    uint bindingIndex = reader.ReadUInt32();
+                    ulong initialCell = reader.ReadUInt64();
+                    result.Add(new PortableVariableInstruction(bindingIndex, redactLiterals ? 0UL : initialCell));
                     break;
 
                 case StackOperations.PUSH.OP:
                 {
                     int length = reader.ReadByte();
-                    result.Add(new PortablePushInstruction(reader.ReadBytes(length).ToArray()));
+                    var immediate = reader.ReadBytes(length);
+                    result.Add(new PortablePushInstruction(redactLiterals ? Array.Empty<byte>() : immediate.ToArray()));
                     break;
                 }
 
@@ -656,7 +741,7 @@ public static class PortableBinaryCodec
         return stream.ToArray();
     }
 
-    private static byte[] EncodeInstructions(IReadOnlyList<PortableInstruction> instructions)
+    internal static byte[] EncodeInstructions(IReadOnlyList<PortableInstruction> instructions)
     {
         using var stream = new MemoryStream();
         foreach (PortableInstruction instruction in instructions)

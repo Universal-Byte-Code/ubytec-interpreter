@@ -1,0 +1,80 @@
+{
+  "registryAuthority": "Universal-Byte-Code",
+  "registryVersion": 1,
+  "authority": "Universal-Byte-Code",
+  "namespace": "typed-temporal",
+  "version": "0.9.0",
+  "binding": "relocatable",
+  "groups": [
+    {
+      "escapeDepth": 1,
+      "group": 0,
+      "opcodes": [
+        {
+          "mnemonic": "SEND",
+          "opcode": 0
+        },
+        {
+          "mnemonic": "TRY_RECEIVE",
+          "opcode": 1
+        },
+        {
+          "mnemonic": "RECEIVE",
+          "opcode": 2
+        },
+        {
+          "mnemonic": "SHARED_READ",
+          "opcode": 3
+        },
+        {
+          "mnemonic": "SHARED_WRITE",
+          "opcode": 4
+        },
+        {
+          "mnemonic": "SHARED_ADD",
+          "opcode": 5
+        },
+        {
+          "mnemonic": "SHARED_CAS",
+          "opcode": 6
+        },
+        {
+          "mnemonic": "SHARED_DESIGNATE",
+          "opcode": 7
+        },
+        {
+          "mnemonic": "SEND_DESIGNATION",
+          "opcode": 8
+        },
+        {
+          "mnemonic": "RECEIVE_DESIGNATION",
+          "opcode": 9
+        },
+        {
+          "mnemonic": "RETIRE_DESIGNATION",
+          "opcode": 10
+        },
+        {
+          "mnemonic": "CREATE_DESIGNATION",
+          "opcode": 11
+        },
+        {
+          "mnemonic": "SEND_COMPONENT",
+          "opcode": 12
+        },
+        {
+          "mnemonic": "RECEIVE_COMPONENT",
+          "opcode": 13
+        },
+        {
+          "mnemonic": "SEND_AGGREGATE_VALUE",
+          "opcode": 14
+        },
+        {
+          "mnemonic": "RECEIVE_AGGREGATE_VALUE",
+          "opcode": 15
+        }
+      ]
+    }
+  ]
+}

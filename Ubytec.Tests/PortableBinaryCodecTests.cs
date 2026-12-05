@@ -13,7 +13,7 @@ public class PortableBinaryCodecTests
         {
             func Local(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 push 1
                 add
                 return
@@ -21,7 +21,7 @@ public class PortableBinaryCodecTests
 
             func Main(t_int64 value) -> t_int64
             {
-                load @value
+                load value
                 call Local
                 push 1000
                 push 16384

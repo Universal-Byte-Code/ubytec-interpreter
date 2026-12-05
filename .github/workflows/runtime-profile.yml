@@ -1,0 +1,83 @@
+name: Managed runtime sampling profile
+permissions:
+  contents: read
+concurrency:
+  group: managed-sampling-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+on:
+  pull_request:
+    branches: [ "main", "integration/**" ]
+    paths:
+      - 'benchmarks/performance/RuntimeProfile/**'
+      - '.github/workflows/runtime-profile.yml'
+      - 'Ubytec/Language/Portable/**'
+      - 'Ubytec/Language/Operations/**'
+      - 'Ubytec.Tests/PortablePublicationShapeBenchmarkTests.cs'
+      - 'Ubytec.Tests/PortableTypedReferenceTests.cs'
+      - 'Ubytec.Tests/PortableTypedFlowTests.cs'
+      - 'Ubytec.Tests/PortableCausalBoundaryTopologyMemoTests.cs'
+  workflow_dispatch:
+jobs:
+  focused-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - name: Verify journal and TJIT integration
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false --filter "FullyQualifiedName~PortablePublicationShapeBenchmarkTests|FullyQualifiedName~PortableTypedReferenceTests|FullyQualifiedName~PortableTypedFlowTests|FullyQualifiedName~PortableCausalBoundaryTopologyMemoTests" --logger "console;verbosity=normal"
+  sample:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        workload: [scalar, two-serial, two-parallel, pipes, long-loop]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 9.0.x
+      - name: Build exact revision and install pinned profiler
+        run: |
+          dotnet build benchmarks/performance/RuntimeProfile/RuntimeProfile.csproj -c Release -p:EnableDocFxOnBuild=false
+          dotnet tool install --tool-path "$RUNNER_TEMP/trace-tools" dotnet-trace --version 9.0.652701
+      - name: Measure without instrumentation
+        shell: bash
+        run: |
+          set -o pipefail
+          mkdir -p artifacts/profile
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          dotnet exec "$app" "${{ matrix.workload }}" measure adaptive | tee artifacts/profile/measure.csv
+      - name: Matched-runner causal and journal ablation
+        shell: bash
+        run: |
+          set -o pipefail
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          dotnet exec "$app" "${{ matrix.workload }}" ablation adaptive | tee artifacts/profile/ablation.csv
+      - name: Sample managed execution stacks
+        shell: bash
+        run: |
+          set -o pipefail
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          trace="$RUNNER_TEMP/trace-tools/dotnet-trace"
+          "$trace" collect --profile cpu-sampling --output artifacts/profile/cpu.nettrace --show-child-io -- dotnet exec "$app" "${{ matrix.workload }}" trace adaptive | tee artifacts/profile/cpu-run.txt
+          grep -q '^trace_completed,' artifacts/profile/cpu-run.txt
+          "$trace" report artifacts/profile/cpu.nettrace topN -n 40 | tee artifacts/profile/cpu-exclusive.txt
+          "$trace" report artifacts/profile/cpu.nettrace topN -n 40 --inclusive | tee artifacts/profile/cpu-inclusive.txt
+      - name: Sample managed object allocations
+        shell: bash
+        run: |
+          set -o pipefail
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          trace="$RUNNER_TEMP/trace-tools/dotnet-trace"
+          "$trace" collect --profile gc-verbose --output artifacts/profile/gc.nettrace --show-child-io -- dotnet exec "$app" "${{ matrix.workload }}" trace adaptive | tee artifacts/profile/gc-run.txt
+          grep -q '^trace_completed,' artifacts/profile/gc-run.txt
+          dotnet exec "$app" allocations artifacts/profile/gc.nettrace | tee artifacts/profile/allocated-types.csv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: managed-profile-${{ matrix.workload }}
+          path: artifacts/profile

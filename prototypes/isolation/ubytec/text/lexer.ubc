@@ -29,55 +29,55 @@ module (name:"text_lexer", version:"0.1", author:"Ubytec")
             if @cursor >= @length
                 break
             end
-            load @cursor
-            store @first
+            load cursor
+            store first
             while @cursor < @length
-                load @source
-                load @cursor
+                load source
+                load cursor
                 add
                 load t_byte
-                store @character
+                store character
                 if @character == 44
                     break
                 end
-                load @cursor
+                load cursor
                 inc
-                store @cursor
+                store cursor
             end
-            load @cursor
-            store @last
-            load @cursor
+            load cursor
+            store last
+            load cursor
             inc
-            store @cursor
+            store cursor
             while @first < @last
-                load @source
-                load @first
+                load source
+                load first
                 add
                 load t_byte
                 call ft_isspace
-                store @whitespace
+                store whitespace
                 if @whitespace == 0
                     break
                 end
-                load @first
+                load first
                 inc
-                store @first
+                store first
             end
             while @first < @last
-                load @source
-                load @last
+                load source
+                load last
                 add
                 push 1
                 sub
                 load t_byte
                 call ft_isspace
-                store @whitespace
+                store whitespace
                 if @whitespace == 0
                     break
                 end
-                load @last
+                load last
                 dec
-                store @last
+                store last
             end
             if @first < @last
                 if @count >= @capacity
@@ -85,38 +85,38 @@ module (name:"text_lexer", version:"0.1", author:"Ubytec")
                     return
                 end
                 if @writing != 0
-                    load @state
+                    load state
                     push 32
                     add
-                    load @count
+                    load count
                     push 16
                     mul
                     add
-                    load @first
+                    load first
                     store t_uint64
-                    load @state
+                    load state
                     push 40
                     add
-                    load @count
+                    load count
                     push 16
                     mul
                     add
-                    load @last
-                    load @first
+                    load last
+                    load first
                     sub
                     store t_uint64
                 end
-                load @count
+                load count
                 inc
-                store @count
+                store count
             end
         end
         if @writing != 0
-            load @state
-            load @count
+            load state
+            load count
             store t_uint64
         end
-        load @count
+        load count
         return
     }
     func ParseFields(t_uint64 state,t_uint64 source,t_uint64 length,t_uint64 capacity) -> t_int64
@@ -125,28 +125,28 @@ module (name:"text_lexer", version:"0.1", author:"Ubytec")
         {
             t_int64 count 0
         }
-        load @state
-        load @source
-        load @length
-        load @capacity
+        load state
+        load source
+        load length
+        load capacity
         push 0
         call ScanFields
-        store @count
+        store count
         if @count < 0
-            load @count
+            load count
             return
         end
-        load @state
-        load @source
-        load @length
-        load @capacity
+        load state
+        load source
+        load length
+        load capacity
         push 1
         call ScanFields
         return
     }
     func SourceWrite(t_uint64 source,t_uint64 length) -> t_int64
     {
-        load @source
+        load source
         push 255
         store t_byte
         push 0
