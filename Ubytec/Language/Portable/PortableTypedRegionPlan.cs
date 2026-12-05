@@ -85,12 +85,15 @@ internal sealed class PortableTypedRegionPlan
         bindingsByRegion = Enumerable.Range(0, function.Bindings.Count)
             .GroupBy(topology.Owner).ToDictionary(group => group.Key, group => group.ToArray());
         steps = new Step[function.Code.Count];
+        var canonicalNop = new PortableTypedInstruction(PortableTypedOperation.Nop);
         for (int pc = 0; pc < steps.Length; pc++)
         {
             var ins = function.Code[pc];
             steps[pc] = ins.Operation switch
             {
-                PortableTypedOperation.Nop => new(Kind.Nop),
+                // The NOP argument is otherwise unused by this plan. Keep an
+                // exact-record marker, not just the decoded operation kind.
+                PortableTypedOperation.Nop => new(Kind.Nop, Argument: ins == canonicalNop ? 1 : 0),
                 // Ordinary immutable public constants carry no entity identity.
                 PortableTypedOperation.Push => new(Kind.Push,
                     Literal: RuntimeCellOperand.Typed(ins.LiteralType!.Primitive, ins.LiteralBits)),
@@ -154,6 +157,24 @@ internal sealed class PortableTypedRegionPlan
         }
         region = default;
         return false;
+    }
+
+    // R3b: static half of the regional proof. This returns only a length,
+    // never a dynamic admission receipt. The caller must bind the current
+    // activation/frame/PC and obtain a fresh scheduler budget independently.
+    // Keep the successor inside the same verified straight-line region:
+    // a final NOP may otherwise cross a lexical or control-entry boundary.
+    // The scan is bounded by the coordinator quantum on the experimental path.
+    internal int GetCanonicalNopPrefix(int pc, int budget)
+    {
+        if (budget < 0) throw new ArgumentOutOfRangeException(nameof(budget));
+        if (budget == 0 || !TryGetRegion(pc, out var region)) return 0;
+        int limit = Math.Min(budget, region.End - pc - 1);
+        int length = 0;
+        while (length < limit &&
+            steps[pc + length] is { Kind: Kind.Nop, Argument: 1 })
+            length++;
+        return length;
     }
 
     internal bool Contains(int pc) => steps[pc].Kind != Kind.Generic;
