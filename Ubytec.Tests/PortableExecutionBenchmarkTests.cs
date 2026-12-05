@@ -209,6 +209,14 @@ public sealed class PortableExecutionBenchmarkTests(ITestOutputHelper output)
                     throw new InvalidDataException("Generic region result mismatch.", run.Results[0].Fault);
                 return run.Events.Count;
             }),
+            ("temporal_no_recurrent_regions", count, () =>
+            {
+                var run = PortableTypedTemporal.Run(plan.Functions, [entry], fuel: fuel, recurrentRegions: false);
+                using var snapshot = run.Snapshot;
+                if (run.Results[0].Fault is not null || run.Results[0].Value?.Bits != expected)
+                    throw new InvalidDataException("Nonrecurrent region result mismatch.", run.Results[0].Fault);
+                return run.Events.Count;
+            }),
             ("temporal_plan_two_serial", 2L * count, () => Temporal(2, false)),
             ("temporal_plan_two_parallel", 2L * count, () => Temporal(2, true)),
             ("temporal_binary_single", count, BinaryTemporal)

@@ -41,6 +41,8 @@ internal sealed record PortableNominalRevocation(ulong Round, int Function, stri
 internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exception? Fault)
 {
     internal int RemainingFuel { get; init; }
+    // Diagnostic only: a planning decision reused inside a recurrent region.
+    internal long HotRegionContinuations { get; init; }
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
     internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
 }
@@ -58,7 +60,8 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null,
         IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
         int maxMessages = 4096, int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
-        PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled, bool specializeRegions = true)
+        PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled, bool specializeRegions = true,
+        bool recurrentRegions = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -82,7 +85,7 @@ internal static class PortableTypedTemporal
             maxMessages: maxMessages);
         if (causalMode != PortableLiveCausalMode.Disabled) coordinator.EnableCausalIndex(causalMode);
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes,
-            maxIndividuals: maxIndividuals, maxLoans: maxLoans, decodedPayload: decoded, specializeRegions: specializeRegions);
+            maxIndividuals: maxIndividuals, maxLoans: maxLoans, decodedPayload: decoded, specializeRegions: specializeRegions, recurrentRegions: recurrentRegions);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -232,7 +235,7 @@ internal static class PortableTypedTemporal
 
         internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
-            string? closedDigest, bool specializeRegions)
+            string? closedDigest, bool specializeRegions, bool recurrentRegions)
         {
             Modules = linked?.Modules ?? [new(new("", closedDigest ?? throw new InvalidDataException("Missing typed payload digest."),
                 Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
@@ -265,7 +268,7 @@ internal static class PortableTypedTemporal
                     }
                     var topology = new PortableTypedLexicalTopology(local);
                     Sites[index] = new(new(m, f), local, topology,
-                        specializeRegions ? new PortableTypedRegionPlan(local, topology) : null);
+                        specializeRegions ? new PortableTypedRegionPlan(local, topology, recurrentRegions) : null);
                 }
             }
             if (Sites.Any(s => s is null)) throw new InvalidDataException("Incomplete typed temporal partition.");
@@ -313,7 +316,8 @@ internal static class PortableTypedTemporal
         IReadOnlyList<PortableTypedAggregateValueEdge>? aggregateValuePipes = null, bool ownedAdmission = false,
         PortableNominalRuntimeAuthority? runtimeAuthority = null,
         int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
-        PortableTypedBinary.DecodedPayload? decodedPayload = null, bool specializeRegions = true)
+        PortableTypedBinary.DecodedPayload? decodedPayload = null, bool specializeRegions = true,
+        bool recurrentRegions = true)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -370,7 +374,7 @@ internal static class PortableTypedTemporal
             ? decodedPayload?.ClosedSummariesFor(admitted, maxStack) : null)
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
-            specializeRegions && !ownedAdmission && linked is null && persistent is null);
+            specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
@@ -465,6 +469,9 @@ internal static class PortableTypedTemporal
         internal PortableNominalRuntimeAuthority.Activation? CapabilityFrame;
         internal int? Reentry;
         internal int LoanRows;
+        private PortableTypedRegionHeat? regionHeat;
+        internal bool ObserveRegion(int start) => (regionHeat ??= new()).Observe(start);
+        internal bool IsHotRegion(int start) => regionHeat?.IsHot(start) == true;
         internal PortableActivationId Live => Activation!.Value;
 
         internal (LocalWorkspaceReceipt Receipt, int? Result) PrepareRegion(PortableTypedRegionPlan regions, int maxStack) =>
@@ -512,6 +519,9 @@ internal static class PortableTypedTemporal
     {
         private readonly RuntimeExecutionContext<Frame, Operand> execution = new();
         private readonly RuntimeLocalTurnGate localTurns = new();
+        private Frame? hotFrame;
+        private int hotPc = -1;
+        private long hotRegionContinuations;
         private static readonly Boundary EmptyBoundary = new();
         private readonly Func<Frame, RuntimeFrameIntent> turnIntent = f =>
             new(dispatch.Sites[f.Plan].Topology.Path(f.Pc), Reenter: f.Reentry);
@@ -582,6 +592,7 @@ internal static class PortableTypedTemporal
             new((execution.TakeCompletedResult() as Operand.Value)?.Content, fault)
             {
                 RemainingFuel = fuel,
+                HotRegionContinuations = hotRegionContinuations,
                 Residences = dispatch.Residences,
                 Activations = Array.AsReadOnly(activations.ToArray())
             };
@@ -614,12 +625,29 @@ internal static class PortableTypedTemporal
                 _ => frame.Authority.Access(new RuntimeEntityAuthority.Target(element.Parent, element.Contract.Fingerprint, element.Leaf)));
         }
 
+        // A continuation is issued only by the preceding successful local
+        // commit, within the same lexical path. Every other commit clears it.
+        // Still check the active frame and lifecycle before bypassing planning.
+        private bool TryHotContinuation() =>
+            hotFrame is { } frame && execution.Phase == RuntimeExecutionPhase.Running &&
+            frames.TryPeek(out var active) && ReferenceEquals(active, frame) &&
+            frame.Pc == hotPc && frame.Activation is not null && frame.Arguments is null &&
+            !frame.Returning && !frame.ReturnContinuation.IsSuspended && frame.Reentry is null &&
+            pendingReceive is null;
+
         internal Prepared Prepare()
         {
             ulong generation = localTurns.Begin();
             RuntimeTurnDecision decision;
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.TurnPlanning))
-                decision = execution.PlanTurn<int>(static f => f, turnIntent);
+            {
+                if (TryHotContinuation())
+                {
+                    hotRegionContinuations++;
+                    decision = new(RuntimeTurnKind.Execute);
+                }
+                else decision = execution.PlanTurn<int>(static f => f, turnIntent);
+            }
             if (decision.Kind != RuntimeTurnKind.Execute || (fuel == 0 && pendingReceive is null))
                 return Proposal(decision, result: decision.Kind == RuntimeTurnKind.Return ? frames.Peek().Returned : null);
             var frame = frames.Peek();
@@ -1089,6 +1117,9 @@ internal static class PortableTypedTemporal
         internal void Commit(PortableTurnKey key, Prepared prepared)
         {
             if (key.Context != context) throw new InvalidOperationException("Foreign typed context.");
+            // No stale cursor survives any intervening commit or fault.
+            hotFrame = null;
+            hotPc = -1;
             bool local = prepared.LocalWorkspace.IsPresent;
             if (local)
             {
@@ -1173,6 +1204,17 @@ internal static class PortableTypedTemporal
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.ApplyState))
                 frame.CommitLocalWorkspace(prepared.LocalWorkspace);
             frame.Reentry = prepared.Reentry;
+            int startPc = prepared.LocalWorkspace.StartPc;
+            var regions = dispatch.Sites[frame.Plan].Regions!;
+            if (regions.TryGetRegion(startPc, out var region))
+            {
+                bool hot = startPc == region.Start ? frame.ObserveRegion(region.Start) : frame.IsHotRegion(region.Start);
+                if (hot && frame.Reentry is null && region.Continues(startPc, frame.Pc))
+                {
+                    hotFrame = frame;
+                    hotPc = frame.Pc;
+                }
+            }
         }
 
         private void CommitBoundary(PortableTurnKey key, RuntimePreparedTurn<int, Operand, Update, Boundary> proposal)

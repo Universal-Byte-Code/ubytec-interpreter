@@ -14,8 +14,16 @@ internal sealed class PortableTypedRegionPlan
         Operand? Literal = null, int? TakenReentry = null);
     private readonly Step[] steps;
     private readonly Dictionary<int, int[]> bindingsByRegion;
+    internal readonly record struct Region(int Start, int End)
+    {
+        internal bool HasInterior => End - Start > 1;
+        internal bool Continues(int pc, int next) => next == pc + 1 && next < End && pc >= Start;
+    }
+    private readonly int[]? regionByPc;
+    private readonly Region[]? regions;
 
-    internal PortableTypedRegionPlan(PortableTypedFunction function, PortableTypedLexicalTopology topology)
+    internal PortableTypedRegionPlan(PortableTypedFunction function, PortableTypedLexicalTopology topology,
+        bool recurrentRegions = true)
     {
         // Binding indices are ordered exactly as in the admitted declaration.
         // Only static ownership is cached, never a dynamic scope or binding ID.
@@ -41,6 +49,56 @@ internal sealed class PortableTypedRegionPlan
                 _ => default
             };
         }
+        if (!recurrentRegions) return;
+
+        // A region has a single linear interior. Every explicit target
+        // (including generic SELECT / block completion) starts a region.
+        // Changes in lexical ancestry and all non-local operations cut it.
+        var targets = new bool[steps.Length];
+        void Mark(int target)
+        {
+            if ((uint)target < (uint)targets.Length) targets[target] = true;
+        }
+        foreach (var instruction in function.Code)
+        {
+            if (instruction.Operation is PortableTypedOperation.BranchFalse or PortableTypedOperation.Jump)
+                Mark(instruction.Argument);
+            else if (instruction.Operation == PortableTypedOperation.Select)
+                foreach (int target in instruction.Selection!.Targets) Mark(target);
+        }
+
+        regionByPc = new int[steps.Length];
+        Array.Fill(regionByPc, -1);
+        var list = new List<Region>();
+        for (int pc = 0; pc < steps.Length;)
+        {
+            if (!Contains(pc)) { pc++; continue; }
+            int start = pc++;
+            while (pc < steps.Length && Contains(pc) && !targets[pc] &&
+                steps[pc - 1].Kind is not (Kind.BranchFalse or Kind.Jump) &&
+                SamePath(topology.Path(start), topology.Path(pc)))
+                pc++;
+            if (pc - start < 2) continue; // singleton cannot amortize planning
+            int ordinal = list.Count;
+            list.Add(new(start, pc));
+            for (int i = start; i < pc; i++) regionByPc[i] = ordinal;
+        }
+        regions = list.ToArray();
+    }
+
+    private static bool SamePath(IReadOnlyList<int> left, IReadOnlyList<int> right) =>
+        left.Count == right.Count && RuntimeScopePath.CommonDepth(left, right) == left.Count;
+
+    internal bool TryGetRegion(int pc, out Region region)
+    {
+        if (regionByPc is not null && (uint)pc < (uint)regionByPc.Length &&
+            regionByPc[pc] >= 0)
+        {
+            region = regions![regionByPc[pc]];
+            return true;
+        }
+        region = default;
+        return false;
     }
 
     internal bool Contains(int pc) => steps[pc].Kind != Kind.Generic;
@@ -85,5 +143,29 @@ internal sealed class PortableTypedRegionPlan
             default: throw new InvalidOperationException("Instruction is not in the specialized region.");
         }
         return pc + 1;
+    }
+}
+
+ // Session/activation-local bounded heat cache. Evictions only discard
+ // optimization opportunities; identities and execution never depend on heat.
+internal sealed class PortableTypedRegionHeat
+{
+    private const int Capacity = 16;
+    private readonly (int Start, byte Visits)[] slots = new (int, byte)[Capacity];
+
+    private static int Slot(int start) => (int)((uint)start % Capacity);
+
+    internal bool Observe(int start)
+    {
+        ref var slot = ref slots[Slot(start)];
+        if (slot.Visits == 0 || slot.Start != start) slot = (start, 1);
+        else if (slot.Visits < 2) slot.Visits++;
+        return slot.Visits == 2;
+    }
+
+    internal bool IsHot(int start)
+    {
+        var slot = slots[Slot(start)];
+        return slot.Start == start && slot.Visits == 2;
     }
 }

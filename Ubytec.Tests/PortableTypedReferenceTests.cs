@@ -105,6 +105,65 @@ public sealed class PortableTypedReferenceTests
         else Assert.All(compiled.Results, r => Assert.IsType<InvalidDataException>(r.Fault));
     }
 
+    [Theory]
+    [InlineData(false, 128)]
+    [InlineData(true, 128)]
+    [InlineData(false, 14)]
+    [InlineData(true, 14)]
+    public void RecurrentRegionPlanningPreservesReplayAcrossIterationAndFuel(bool parallel, int fuel)
+    {
+        var root = new PortableTypedFunction([I(), I()], 0, I(),
+            [Number(3), new(Op.Initialize, 0), new(Op.Nop), new(Op.Nop),
+             Number(7), new(Op.Initialize, 1), new(Op.Designate, 0),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Scalar, Opcode: 0x26), new(Op.Store),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.BranchFalse, 15), new(Op.Jump, 2),
+             new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)],
+            new PortableTypedLexicalLayout(
+                Enumerable.Range(0, 18).Select(i => (IReadOnlyList<int>)(i >= 2 && i <= 14 ? new[] {-1,2} : new[] {-1})).ToArray(),
+                [-1,2], [2]));
+        var plan = new PortableTypedRegionPlan(root, new PortableTypedLexicalTopology(root));
+        Assert.True(plan.TryGetRegion(2, out var region));
+        Assert.Equal(2, region.Start);
+        Assert.Equal(5, region.End);
+        Assert.True(region.Continues(2, 3));
+        Assert.False(region.Continues(4, 5));
+        Assert.False(plan.TryGetRegion(5, out _));
+        var baseline = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel, recurrentRegions: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.Events.Count, optimized.Events.Count);
+        for (int i = 0; i < baseline.Results.Count; i++)
+        {
+            var a = baseline.Results[i];
+            var b = optimized.Results[i];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(a.Fault?.GetType(), b.Fault?.GetType());
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            Assert.Equal(0L, a.HotRegionContinuations);
+            if (fuel == 128) Assert.True(b.HotRegionContinuations > 0);
+        }
+    }
+
+    [Fact]
+    public void RegionHeatNeverMistakesEvictedOrCollidingEntriesForRecurrence()
+    {
+        var heat = new PortableTypedRegionHeat();
+        Assert.False(heat.IsHot(0));
+        Assert.False(heat.Observe(0));
+        Assert.True(heat.Observe(0));
+        Assert.True(heat.IsHot(0));
+        Assert.False(heat.Observe(16));
+        Assert.False(heat.IsHot(0));
+        Assert.False(heat.IsHot(16));
+        Assert.True(heat.Observe(16));
+        Assert.True(heat.IsHot(16));
+        Assert.False(heat.Observe(0));
+    }
+
     [Fact]
     public void SpecializedScopePlanPreservesNoncontiguousBindingIndicesAndEmptyRegions()
     {
