@@ -280,8 +280,26 @@ internal sealed class PortableDeferredInstruction(ulong commit, ulong logical,
 // Dense public instruction rows share a session and a commit-position
 // origin. The immutable data columns have no individual object headers.
 // Only the optional exported cache is mutable and it never owns a ledger.
-internal sealed class PortableDeferredInstructionPage(Guid session, int start)
+internal sealed class PortableDeferredInstructionPage
 {
+    private readonly Guid session;
+    private readonly int start;
+
+    internal PortableDeferredInstructionPage(Guid session, int start,
+        PortableDeferredInstructionPage? previous = null)
+    {
+        this.session = session;
+        this.start = start;
+        if (previous is not null && previous.Session == session &&
+            (long)previous.Start + Size == start && !previous.predicting &&
+            System.Threading.Volatile.Read(ref previous.data) is AffineRows region)
+        {
+            data = region;
+            predicting = true;
+            StartedWithPrediction = true;
+        }
+        else data = new Row[Size];
+    }
     internal const int Shift = 5;
     internal const int Size = 1 << Shift;
     internal const int Mask = Size - 1;
@@ -388,16 +406,47 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
         }
     }
 
-    private object data = new Row[Size];
+    private object data;
     private uint committed;
+    private bool predicting;
+    internal bool StartedWithPrediction { get; }
+    internal bool PredictionFallback { get; private set; }
+    internal bool CompletedPrediction { get; private set; }
     private PortablePublishedEvent?[]? exported;
+
+    private Row[] RestoreCommittedRows(AffineRows region)
+    {
+        var rows = new Row[Size];
+        for (int i = 0; i < Size; ++i)
+            if ((committed & (1u << i)) != 0) rows[i] = region.Read(start, i);
+        return rows;
+    }
 
     internal void Write(int slot, PortableRuntimeEventId id, ulong logical, ulong round,
         PortableTypedEventData typed)
     {
-        if ((committed & (1u << slot)) != 0 || data is not Row[] rows)
-            throw new InvalidOperationException("Deferred instruction row is already committed or sealed.");
-        rows[slot] = new(new(id.Context.Ordinal, id.Sequence, logical, round), typed);
+        if ((uint)slot >= Size || (committed & (1u << slot)) != 0)
+            throw new InvalidOperationException("Deferred instruction row is already committed or outside its page.");
+        if (id.Context.Session != session)
+            throw new InvalidDataException("Foreign deferred instruction identity.");
+        var actual = new Row(new(id.Context.Ordinal, id.Sequence, logical, round), typed);
+        if (predicting && data is AffineRows region)
+        {
+            var expected = region.Read(start, slot);
+            if (actual.Position == expected.Position && ReferenceEquals(actual.Typed, expected.Typed))
+                return;
+            // Reconstruct only admitted rows. An uncommitted failed
+            // preparation is not part of any snapshot or causal history.
+            var restored = RestoreCommittedRows(region);
+            restored[slot] = actual;
+            predicting = false;
+            PredictionFallback = true;
+            System.Threading.Volatile.Write(ref data, restored);
+            return;
+        }
+        if (data is not Row[] rows)
+            throw new InvalidOperationException("Deferred instruction page is sealed.");
+        rows[slot] = actual;
     }
 
     internal void MarkCommitted(int slot) => committed |= 1u << slot;
@@ -407,6 +456,20 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
     // on the owning page and is never replaced by compaction.
     internal bool Seal(PatternMemo? memo = null, PortableDeferredInstructionPage? previous = null)
     {
+        if (predicting && data is AffineRows predicted)
+        {
+            predicting = false;
+            if (committed == uint.MaxValue)
+            {
+                CompletedPrediction = true;
+                ExtendsAffineRegion = true;
+                return true;
+            }
+            // A closed page with gaps must retain exact occupancy.
+            // A partial page may still serve already captured readers.
+            PredictionFallback = true;
+            System.Threading.Volatile.Write(ref data, RestoreCommittedRows(predicted));
+        }
         if (data is not Row[] rows) return false;
         int occupied = System.Numerics.BitOperations.PopCount(committed);
         object? compressed = null;
@@ -468,7 +531,7 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
         return true;
     }
 
-    internal bool IsAffine => System.Threading.Volatile.Read(ref data) is AffineRows;
+    internal bool IsAffine => !predicting && System.Threading.Volatile.Read(ref data) is AffineRows;
     internal bool ExtendsAffineRegion { get; private set; }
     internal bool SharesAffineRegionWith(PortableDeferredInstructionPage other) =>
         System.Threading.Volatile.Read(ref data) is AffineRows region &&
@@ -969,7 +1032,17 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private bool _uncompressedInstructionPages;
     private bool _unmemoizedInstructionPatterns;
     private bool _independentInstructionRegions;
+    private bool _nonpredictiveInstructionPages;
     private PortableDeferredInstructionPage? _lastAffinePage;
+    internal int PredictedInstructionPageCount { get; private set; }
+    internal int InstructionPredictionFallbackCount { get; private set; }
+
+    internal void DisableInstructionPagePrediction()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _nonpredictiveInstructionPages = true;
+    }
     internal int ExtendedInstructionPageCount { get; private set; }
     internal void DisableInstructionRegionExtension()
     {
@@ -1000,9 +1073,13 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private void SealInstructionPage()
     {
         if (_uncompressedInstructionPages || _instructionPage is null) return;
-        if (_instructionPage.Seal(_unmemoizedInstructionPatterns ? null : (_instructionPatterns ??= new()),
-            _independentInstructionRegions ? null : _lastAffinePage))
+        bool fallbackBefore = _instructionPage.PredictionFallback;
+        bool sealedPage = _instructionPage.Seal(_unmemoizedInstructionPatterns ? null : (_instructionPatterns ??= new()),
+            _independentInstructionRegions ? null : _lastAffinePage);
+        if (!fallbackBefore && _instructionPage.PredictionFallback) InstructionPredictionFallbackCount++;
+        if (sealedPage)
         {
+            if (_instructionPage.CompletedPrediction) PredictedInstructionPageCount++;
             CompactedInstructionPageCount++;
             if (_instructionPage.IsAffine)
             {
@@ -1031,14 +1108,18 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         if (_instructionPageStart != start)
         {
             SealInstructionPage();
-            _instructionPage = new PortableDeferredInstructionPage(session, start);
+            _instructionPage = new PortableDeferredInstructionPage(session, start,
+                _uncompressedInstructionPages || _independentInstructionRegions ||
+                _unmemoizedInstructionPatterns || _nonpredictiveInstructionPages ? null : _lastAffinePage);
             _instructionPageStart = start;
             _instructionPageCount++;
         }
         int slot = position & PortableDeferredInstructionPage.Mask;
         // An unsuccessful causal preparation can overwrite this uncommitted
         // slot on retry. No published prefix can yet reference that slot.
-        _instructionPage!.Write(slot, id, logical, round, typed);
+        bool fallbackBefore = _instructionPage!.PredictionFallback;
+        _instructionPage.Write(slot, id, logical, round, typed);
+        if (!fallbackBefore && _instructionPage.PredictionFallback) InstructionPredictionFallbackCount++;
         return PortableAdmittedOrder.FromDeferredPage(_instructionPage, slot);
     }
     private Dictionary<int, PortableEncryptedEventPayload?[]>? _secretPages;

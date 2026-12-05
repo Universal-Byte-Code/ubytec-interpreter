@@ -929,6 +929,7 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         baseline.DisableInstructionPatternMemo();
         foreach (var ledger in new[] { baseline, memoized })
         {
+            ledger.DisableInstructionPagePrediction();
             ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
             for (int i = 1; i <= 512; ++i)
                 ledger.PublishTypedInstruction(new(ctx, (ulong)i), (ulong)i, typed,
@@ -960,6 +961,7 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
                 bool memo = ((sample + turn) & 1) != 0;
                 using var ledger = new PortableEventPublication(ctx.Session, count, PortableEventDomain.Semantic);
                 if (!memo) ledger.DisableInstructionPatternMemo();
+                ledger.DisableInstructionPagePrediction();
                 long bytes = GC.GetAllocatedBytesForCurrentThread();
                 long start = Stopwatch.GetTimestamp();
                 for (int i = 1; i <= count; ++i)
@@ -1030,7 +1032,11 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         using var extended = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
         baseline.DisableInstructionRegionExtension();
         foreach (var ledger in new[] { baseline, extended })
+        {
+            ledger.DisableInstructionPagePrediction();
             ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        }
+        // Keep this test isolated from predictive admission.
         void Append(int from, int to)
         {
             for (int i = from; i <= to; ++i)
@@ -1075,6 +1081,7 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
                 bool extend = ((sample + turn) & 1) != 0;
                 using var ledger = new PortableEventPublication(ctx.Session, count, PortableEventDomain.Semantic);
                 if (!extend) ledger.DisableInstructionRegionExtension();
+                ledger.DisableInstructionPagePrediction();
                 long bytes = GC.GetAllocatedBytesForCurrentThread();
                 long start = Stopwatch.GetTimestamp();
                 for (int i = 1; i <= count; ++i)
@@ -1089,6 +1096,115 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
                     output.WriteLine(FormattableString.Invariant(
                         $"publication_affine_regions_{(extend ? "extended" : "independent")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
             }
+    }
+
+    [Fact]
+    public void PredictivePageRestoresCommittedRowsOnMismatchAndKeepsExports()
+    {
+        var session = Guid.NewGuid();
+        var ctx = new PortableRuntimeContextId(session, 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        var changed = new PortableTypedEventData(activation, new(activation, 4, "01"));
+        var first = new PortableDeferredInstructionPage(session, 0);
+        for (int i = 0; i < 32; ++i)
+        {
+            first.Write(i, new(ctx, (ulong)i + 1), (ulong)i + 1, (ulong)i + 1, typed);
+            first.MarkCommitted(i);
+        }
+        Assert.True(first.Seal());
+        var next = new PortableDeferredInstructionPage(session, 32, first);
+        Assert.True(next.StartedWithPrediction);
+        for (int i = 0; i < 12; ++i)
+        {
+            next.Write(i, new(ctx, (ulong)i + 33), (ulong)i + 33, (ulong)i + 33, typed);
+            next.MarkCommitted(i);
+        }
+        var exported = next.Read(2);
+        // An attempted but uncommitted prediction must not enter recovery.
+        next.Write(12, new(ctx, 45), 45, 45, typed);
+        next.Write(13, new(ctx, 46), 46, 99, changed);
+        next.MarkCommitted(13);
+        Assert.True(next.PredictionFallback);
+        Assert.Same(exported, next.Read(2));
+        Assert.Equal(99UL, next.Read(13).Effect!.Round);
+        Assert.Same(changed, next.Read(13).Effect!.Typed);
+        Assert.True(next.Seal());
+        Assert.Throws<InvalidDataException>(() => next.Id(12));
+        Assert.Equal(44UL, next.Id(11).Sequence);
+    }
+
+    [Fact]
+    public void PredictiveInstructionPagesMatchPostHocCompactionAcrossDiscontinuities()
+    {
+        var session = Guid.NewGuid();
+        var ctx = new PortableRuntimeContextId(session, 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        using var baseline = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        using var predicted = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        baseline.DisableInstructionPagePrediction();
+        foreach (var ledger in new[] { baseline, predicted })
+            ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        void Append(int from, int to)
+        {
+            for (int i = from; i <= to; ++i)
+                foreach (var ledger in new[] { baseline, predicted })
+                    if (i == 105)
+                        ledger.Publish(new PortableTemporalEffect(new(ctx, (ulong)i),
+                            PortableTemporalEffectKind.Yield, (ulong)i, 0, Array.Empty<PortableRuntimeEventId>()));
+                    else
+                        ledger.PublishTypedInstruction(new(ctx, (ulong)i), (ulong)i, typed,
+                            Array.Empty<PortableRuntimeEventId>());
+        }
+        Append(1, 45);
+        using var prefix = new PortableSnapshotTrace(predicted.Events);
+        var first = prefix.ReadEvent(40);
+        Append(46, 256);
+        Assert.True(predicted.PredictedInstructionPageCount > 0);
+        Assert.Equal(1, predicted.InstructionPredictionFallbackCount);
+        Assert.Equal(0, baseline.PredictedInstructionPageCount);
+        using var actual = new PortableSnapshotTrace(predicted.Events);
+        using var expected = new PortableSnapshotTrace(baseline.Events);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        Assert.Same(first, actual.ReadEvent(40));
+        Assert.Equal(CausalRelation.Before, predicted.CompareCausal(new(ctx, 1), new(ctx, 256)));
+        predicted.Dispose();
+        Assert.Same(first, prefix.ReadEvent(40));
+    }
+
+    [Fact]
+    public void ComparePredictedPagesAgainstPostHocRegionCompaction()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        output.WriteLine("publication_predictive_pages,sample,events,elapsed_ns,thread_allocated_bytes");
+        foreach (int irregularEvery in new[] { 0, 257 })
+            for (int sample = -2; sample < 7; ++sample)
+                for (int turn = 0; turn < 2; ++turn)
+                {
+                    bool predict = ((sample + turn) & 1) != 0;
+                    using var ledger = new PortableEventPublication(ctx.Session, count, PortableEventDomain.Semantic);
+                    if (!predict) ledger.DisableInstructionPagePrediction();
+                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long start = Stopwatch.GetTimestamp();
+                    for (int i = 1; i <= count; ++i)
+                        ledger.PublishTypedInstruction(new(ctx, (ulong)i),
+                            (ulong)i + (irregularEvery != 0 && i % irregularEvery == 0 ? 1UL : 0UL),
+                            typed, Array.Empty<PortableRuntimeEventId>());
+                    long elapsed = Stopwatch.GetTimestamp() - start;
+                    long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                    Assert.Equal(count, ledger.EventCount);
+                    if (predict && irregularEvery == 0)
+                        Assert.Equal(count / 32 - 1, ledger.PredictedInstructionPageCount);
+                    Assert.Equal((ulong)count, ledger.Events[count - 1].Id.Sequence);
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"publication_predictive_pages_{irregularEvery}_{(predict ? "predicted" : "posthoc")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+                }
     }
 
     [Fact]
