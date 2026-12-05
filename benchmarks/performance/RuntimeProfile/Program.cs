@@ -12,18 +12,34 @@ if (args.Length == 2 && args[0] == "allocations")
     ReportAllocations(args[1]);
     return;
 }
-if (args.Length is < 2 or > 3 || args[0] is not ("scalar" or "two-serial" or "two-parallel" or "pipes" or "long-loop") ||
+if (args.Length is < 2 or > 3 || args[0] is not ("scalar" or "two-serial" or "two-parallel" or "pipes" or "long-loop" or "stack-shallow" or "stack-deep") ||
     args[1] is not ("measure" or "trace" or "ablation"))
-    throw new ArgumentException("Expected <scalar|two-serial|two-parallel|pipes|long-loop> <measure|trace|ablation> [disabled|adaptive] or allocations <nettrace>.");
+    throw new ArgumentException("Expected <scalar|two-serial|two-parallel|pipes|long-loop|stack-shallow|stack-deep> <measure|trace|ablation> [disabled|adaptive] or allocations <nettrace>.");
 
 string workload = args[0];
 string mode = args.Length == 3 ? args[2] : "disabled";
 if (mode is not ("disabled" or "adaptive"))
     throw new ArgumentException("Unknown causal mode.");
-long? expected = workload == "long-loop" ? null : workload == "pipes" ? 256 : ExpectedScalar();
-int expectedContexts = workload is "scalar" or "long-loop" ? 1 : 2;
+long? expected = workload switch
+{
+    "long-loop" => null,
+    "pipes" => 256,
+    "stack-shallow" => ExpectedStack(8),
+    "stack-deep" => ExpectedStack(128),
+    _ => ExpectedScalar()
+};
+int expectedContexts = workload is "scalar" or "long-loop" or "stack-shallow" or "stack-deep" ? 1 : 2;
 if (args[1] == "ablation")
 {
+    if (workload is "stack-shallow" or "stack-deep")
+    {
+        // Keep these probes focused: isolate the two recent movement
+        // specializations, and compare the combined differential route.
+        RunPairedFastCommit(workload, expected, expectedContexts, "no-extended-stack-suffix", "paired_extended_suffix");
+        RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-rotation", "paired_rotation");
+        RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-suffix", "paired_all_suffix");
+        return;
+    }
     RunAblation(workload, expected, expectedContexts);
     RunPairedFastCommit(workload, expected, expectedContexts);
     if (workload == "two-parallel")
@@ -105,6 +121,8 @@ static Func<Outcome> Workload(string workload, ProfileOptions options) =>
     {
         "pipes" => Pipes(options),
         "long-loop" => LongLoop(options),
+        "stack-shallow" => StackMovement(8, options),
+        "stack-deep" => StackMovement(128, options),
         _ => Scalar(workload, options)
     };
 
@@ -150,6 +168,55 @@ static Func<Outcome> LongLoop(ProfileOptions options)
     PortableTypedFunction[] functions = [new([], 0, type, code)];
     int[] roots = [0];
     return () => Execute(functions, roots, 32768, false, options);
+}
+
+// Keep the admitted loop identical except for the invariant stack prefix.
+// Use distinct values so an incorrect rotation cannot hide behind equal
+// operand contents. The return is an independent expected permutation.
+static Func<Outcome> StackMovement(int depth, ProfileOptions options)
+{
+    const int iterations = 2047;
+    var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0);
+    PortableTypedInstruction Push(ulong value) => new(Op.Push, LiteralType: type, LiteralBits: value);
+    var code = new List<PortableTypedInstruction> { Push(iterations), new(Op.Initialize, 0) };
+    for (int i = 1; i <= depth; ++i) code.Add(Push((ulong)i));
+    int loop = code.Count;
+    code.AddRange([
+        new(Op.Stack, Opcode: 0x14), new(Op.Stack, Opcode: 0x15),
+        new(Op.Stack, Opcode: 0x1A), new(Op.Stack, Opcode: 0x1B),
+        new(Op.Stack, 5, 0x1E),
+        new(Op.Stack, Opcode: 0x13), new(Op.Stack, Opcode: 0x12),
+        new(Op.Stack, Opcode: 0x16), new(Op.Stack, Opcode: 0x12),
+        new(Op.Stack, depth - 1, 0x1D), new(Op.Stack, Opcode: 0x12),
+        new(Op.Stack, Opcode: 0x13), new(Op.Stack, Opcode: 0x17),
+        Push(2), Push(3), new(Op.Power), new(Op.Stack, Opcode: 0x12),
+        new(Op.Designate, 0), new(Op.Designate, 0), new(Op.Evaluate),
+        new(Op.Scalar, Opcode: 0x26), new(Op.StoreResult)]);
+    int branch = code.Count;
+    code.Add(new(Op.BranchFalse, branch + 2));
+    code.Add(new(Op.Jump, loop));
+    code.AddRange([new(Op.Initialize, 1), new(Op.Stack, Opcode: 0x0D),
+        new(Op.Designate, 1), new(Op.Evaluate), new(Op.Return)]);
+    PortableTypedFunction[] functions = [new([type, type], 0, type, code.ToArray())];
+    int[] roots = [0];
+    return () => Execute(functions, roots, 100_000, false, options);
+}
+
+static long ExpectedStack(int depth)
+{
+    // One iteration rotates the last six entries in this exact order.
+    // Copy/drop, duplicate/nip and power/drop have no net effect.
+    int[] values = Enumerable.Range(1, depth).ToArray();
+    (int Depth, int Count)[] rotations = [(2, 1), (3, 1), (4, 2), (6, 2), (6, 1)];
+    for (int iteration = 0; iteration < 2047; ++iteration)
+        foreach (var (size, count) in rotations)
+        {
+            int start = depth - size;
+            var original = values.AsSpan(start, size).ToArray();
+            for (int i = 0; i < size; ++i)
+                values[start + i] = original[(i + count) % size];
+        }
+    return values[^1];
 }
 
 static Func<Outcome> Scalar(string mode, ProfileOptions options)

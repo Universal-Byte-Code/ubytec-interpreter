@@ -16,6 +16,7 @@ on:
       - 'Ubytec.Tests/PortableTypedReferenceTests.cs'
       - 'Ubytec.Tests/PortableTypedFlowTests.cs'
       - 'Ubytec.Tests/PortableCausalBoundaryTopologyMemoTests.cs'
+      - 'Ubytec.Tests/RuntimeActivationsTests.cs'
   workflow_dispatch:
 jobs:
   focused-regressions:
@@ -34,7 +35,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workload: [scalar, two-serial, two-parallel, pipes, long-loop]
+        workload: [scalar, two-serial, two-parallel, pipes, long-loop, stack-shallow, stack-deep]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
