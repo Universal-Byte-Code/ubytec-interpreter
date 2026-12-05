@@ -118,6 +118,13 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     internal long CausalFrontierReuses { get; private set; }
     private bool _disableCausalAdaptivePreparation;
     private bool _resetAdaptivePreparationHistory;
+    private bool _disableAdaptiveRecheckBackoff;
+    internal void DisableAdaptiveRecheckBackoff()
+    {
+        RequireBoundary();
+        if (_started) throw new InvalidOperationException("Execution already started.");
+        _disableAdaptiveRecheckBackoff = true;
+    }
     internal void DisableAdaptivePreparationHistory()
     {
         RequireBoundary();
@@ -822,13 +829,15 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // Host-only cost policy: alternate real preparations on successive
     // stable rounds, never repeat a guest preparation to benchmark it.
     // Time selects the physical execution strategy, not guest semantics.
-    internal sealed class StablePreparationPolicy
+    internal sealed class StablePreparationPolicy(bool recheckBackoff = true)
     {
         internal const int TrialRounds = 8;
         internal const int RecheckRounds = 128;
         private int trials, exploitation;
         private long serialTicks, parallelTicks;
-        private bool preferSerial;
+        internal const int MaximumRecheckRounds = 2048;
+        private bool preferSerial, hasWinner;
+        internal int RecheckInterval { get; private set; } = RecheckRounds;
         internal bool IsTrial => trials < TrialRounds;
         internal bool ChooseSerial => IsTrial ? (trials & 1) == 0 : preferSerial;
 
@@ -839,16 +848,33 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 if (serial) serialTicks += Math.Max(0, elapsed);
                 else parallelTicks += Math.Max(0, elapsed);
                 if (++trials == TrialRounds)
-                    preferSerial = serialTicks <= parallelTicks;
+                {
+                    bool winner = serialTicks <= parallelTicks;
+                    long faster = Math.Min(serialTicks, parallelTicks);
+                    long slower = Math.Max(serialTicks, parallelTicks);
+                    // Only repeated, decisive host timing wins extend the
+                    // exploitation interval. Division avoids overflow.
+                    bool decisive = slower > 0 && faster <= slower / 2;
+                    RecheckInterval = recheckBackoff && hasWinner && winner == preferSerial && decisive
+                        ? Math.Min(MaximumRecheckRounds, RecheckInterval * 2) : RecheckRounds;
+                    preferSerial = winner;
+                    hasWinner = true;
+                }
             }
-            else if (++exploitation == RecheckRounds) Reset();
+            else if (++exploitation == RecheckInterval) BeginTrial();
+        }
+
+        private void BeginTrial()
+        {
+            trials = exploitation = 0;
+            serialTicks = parallelTicks = 0;
         }
 
         internal void Reset()
         {
-            trials = exploitation = 0;
-            serialTicks = parallelTicks = 0;
-            preferSerial = false;
+            BeginTrial();
+            preferSerial = hasWinner = false;
+            RecheckInterval = RecheckRounds;
         }
     }
 
@@ -885,13 +911,13 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         }
 
         internal bool PrepareAdaptive(ulong[] participants, int count,
-            Func<PortableTurnKey, T> prepare)
+            Func<PortableTurnKey, T> prepare, bool recheckBackoff = true)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
             if (!ReferenceEquals(adaptiveParticipants, participants))
             {
                 adaptiveParticipants = participants;
-                (adaptive ??= new()).Reset();
+                (adaptive ??= new(recheckBackoff)).Reset();
             }
             else if (pausedRounds != 0) AdaptiveHistoryResumes++;
             pausedRounds = 0;
@@ -1080,7 +1106,8 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                         {
                             if (adaptivePrepare && capturedParticipants is not null)
                             {
-                                if (plan!.PrepareAdaptive(capturedParticipants, frontierCount, prepare))
+                                if (plan!.PrepareAdaptive(capturedParticipants, frontierCount, prepare,
+                                        recheckBackoff: !_disableAdaptiveRecheckBackoff))
                                     CausalSerialPreparationRounds++;
                                 else CausalParallelPreparationRounds++;
                             }

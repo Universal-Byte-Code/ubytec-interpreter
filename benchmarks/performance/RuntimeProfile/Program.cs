@@ -26,6 +26,8 @@ if (args[1] == "ablation")
 {
     RunAblation(workload, expected, expectedContexts);
     RunPairedFastCommit(workload, expected, expectedContexts);
+    if (workload == "two-parallel")
+        RunPairedFastCommit(workload, expected, expectedContexts, "no-adaptive-backoff", "paired_backoff");
     return;
 }
 Func<Outcome> execute = Workload(workload, new ProfileOptions(mode));
@@ -112,7 +114,8 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         singleBindingReceipts: options.Name != "no-single-binding-receipts",
         designationMemo: options.Name != "no-designation-memo",
         primitiveTypeMemo: options.Name != "no-primitive-type-memo",
-        fastLocalCommit: options.Name != "no-fast-local-commit");
+        fastLocalCommit: options.Name != "no-fast-local-commit",
+        adaptiveRecheckBackoff: options.Name != "no-adaptive-backoff");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {
@@ -241,7 +244,7 @@ static void RunAblation(string workload, long? expected, int contexts)
 {
     string[] names = ["adaptive", "disabled", "sparse", "no-feedback", "no-shapes",
         "no-frontier", "fixed-parallel", "no-joint", "no-period-hints",
-        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit"];
+        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff"];
     var variants = names.Select(name => Workload(workload, new ProfileOptions(name))).ToArray();
     int events;
     // Replay equivalence is checked outside the timed interval. All
@@ -297,9 +300,10 @@ static void RunAblation(string workload, long? expected, int contexts)
 // Short sessions are disproportionately affected by GC, JIT and host
 // scheduling. Compare adjacent, order-balanced batches on the same runner,
 // and report the median of within-pair ratios (not a ratio of two medians).
-static void RunPairedFastCommit(string workload, long? expected, int contexts)
+static void RunPairedFastCommit(string workload, long? expected, int contexts,
+    string baselineVariant = "no-fast-local-commit", string metric = "paired_commit")
 {
-    var variants = new[] { Workload(workload, new ProfileOptions("no-fast-local-commit")),
+    var variants = new[] { Workload(workload, new ProfileOptions(baselineVariant)),
         Workload(workload, new ProfileOptions("adaptive")) };
     int events;
     {
@@ -319,7 +323,7 @@ static void RunPairedFastCommit(string workload, long? expected, int contexts)
     const int pairs = 12;
     var timeRatios = new double[pairs];
     var byteDeltas = new double[pairs];
-    Console.WriteLine("paired_commit,workload,pair,first,sessions,events_per_session,baseline_ns,candidate_ns,baseline_bytes,candidate_bytes,baseline_gen0,candidate_gen0,baseline_gen1,candidate_gen1,baseline_gen2,candidate_gen2,ratio");
+    Console.WriteLine($"{metric},workload,pair,first,sessions,events_per_session,baseline_ns,candidate_ns,baseline_bytes,candidate_bytes,baseline_gen0,candidate_gen0,baseline_gen1,candidate_gen1,baseline_gen2,candidate_gen2,ratio");
     for (int pair = -2; pair < pairs; ++pair)
     {
         var measured = new (double Ns, long Bytes, int Gen0, int Gen1, int Gen2)[2];
@@ -343,17 +347,17 @@ static void RunPairedFastCommit(string workload, long? expected, int contexts)
         timeRatios[pair] = ratio;
         byteDeltas[pair] = (double)(b.Bytes - a.Bytes) / (sessions * (long)events);
         Console.WriteLine(FormattableString.Invariant(
-            $"paired_commit,{workload},{pair},{(first == 0 ? "baseline" : "candidate")},{sessions},{events},{a.Ns:F0},{b.Ns:F0},{a.Bytes},{b.Bytes},{a.Gen0},{b.Gen0},{a.Gen1},{b.Gen1},{a.Gen2},{b.Gen2},{ratio:F6}"));
+            $"{metric},{workload},{pair},{(first == 0 ? "baseline" : "candidate")},{sessions},{events},{a.Ns:F0},{b.Ns:F0},{a.Bytes},{b.Bytes},{a.Gen0},{b.Gen0},{a.Gen1},{b.Gen1},{a.Gen2},{b.Gen2},{ratio:F6}"));
     }
     static double Median(double[] values)
     {
         var sorted = values.Order().ToArray();
         return (sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2;
     }
-    Console.WriteLine("paired_commit_summary,workload,pairs,sessions,events_per_session,median_ratio,median_delta_pct,candidate_wins,median_bytes_delta_per_event");
+    Console.WriteLine($"{metric}_summary,workload,pairs,sessions,events_per_session,median_ratio,median_delta_pct,candidate_wins,median_bytes_delta_per_event");
     double median = Median(timeRatios);
     Console.WriteLine(FormattableString.Invariant(
-        $"paired_commit_summary,{workload},{pairs},{sessions},{events},{median:F6},{(median - 1) * 100:F3},{timeRatios.Count(r => r < 1)},{Median(byteDeltas):F6}"));
+        $"{metric}_summary,{workload},{pairs},{sessions},{events},{median:F6},{(median - 1) * 100:F3},{timeRatios.Count(r => r < 1)},{Median(byteDeltas):F6}"));
 }
 
 static void ReportAllocations(string path)

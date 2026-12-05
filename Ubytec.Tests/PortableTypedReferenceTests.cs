@@ -632,6 +632,86 @@ public sealed class PortableTypedReferenceTests
         Assert.True(policy.ChooseSerial);
     }
 
+    [Fact]
+    public void AdaptiveRecheckBackoffIsBoundedAndResetsOnCostOrMembershipChange()
+    {
+        var policy = new PortableTemporalCoordinator.StablePreparationPolicy();
+        var legacy = new PortableTemporalCoordinator.StablePreparationPolicy(recheckBackoff: false);
+        static void Train(PortableTemporalCoordinator.StablePreparationPolicy p, long serial, long parallel)
+        {
+            Assert.True(p.IsTrial);
+            for (int i = 0; i < PortableTemporalCoordinator.StablePreparationPolicy.TrialRounds; i++)
+            {
+                bool choose = p.ChooseSerial;
+                p.Complete(choose, choose ? serial : parallel);
+            }
+            Assert.False(p.IsTrial);
+        }
+        static void Exploit(PortableTemporalCoordinator.StablePreparationPolicy p)
+        {
+            int interval = p.RecheckInterval;
+            for (int i = 0; i < interval; ++i)
+            {
+                Assert.False(p.IsTrial);
+                p.Complete(p.ChooseSerial, 0);
+            }
+            Assert.True(p.IsTrial);
+        }
+        for (int cycle = 0; cycle < 7; ++cycle)
+        {
+            Train(policy, 10, 100);
+            Train(legacy, 10, 100);
+            Assert.True(policy.ChooseSerial);
+            Assert.Equal(Math.Min(2048, 128 << cycle), policy.RecheckInterval);
+            Assert.Equal(128, legacy.RecheckInterval);
+            Exploit(policy);
+            Exploit(legacy);
+        }
+        Train(policy, 100, 10);
+        Assert.False(policy.ChooseSerial);
+        Assert.Equal(128, policy.RecheckInterval);
+        Exploit(policy);
+        Train(policy, 100, 10);
+        Assert.Equal(256, policy.RecheckInterval);
+        Exploit(policy);
+        Train(policy, 11, 10);
+        Assert.Equal(128, policy.RecheckInterval);
+        Exploit(policy);
+        Train(policy, 100, 10);
+        Assert.Equal(256, policy.RecheckInterval);
+        policy.Reset();
+        Assert.True(policy.IsTrial);
+        Assert.True(policy.ChooseSerial);
+        Assert.Equal(128, policy.RecheckInterval);
+        Train(policy, 100, 10);
+        Assert.Equal(128, policy.RecheckInterval);
+    }
+
+    [Theory]
+    [InlineData(2)]
+    [InlineData(4)]
+    public void AdaptiveRecheckBackoffPreservesLongRecurrentReplay(int participants)
+    {
+        var root = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+                .Append(new PortableTypedInstruction(Op.Jump, 0)).ToArray());
+        var entries = Enumerable.Repeat(0, participants).ToArray();
+        var baseline = PortableTypedTemporal.Run([root], entries, fuel: 1024, parallel: true,
+            causalMode: PortableLiveCausalMode.Verify, adaptiveRecheckBackoff: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root], entries, fuel: 1024, parallel: true,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        for (int i = 0; i < participants; ++i)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+        }
+    }
+
     [Theory]
     [InlineData(2, 256)]
     [InlineData(4, 256)]
