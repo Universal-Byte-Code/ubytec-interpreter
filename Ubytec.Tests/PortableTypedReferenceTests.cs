@@ -122,6 +122,69 @@ public sealed class PortableTypedReferenceTests
         Assert.Equal(0, plan.GetCanonicalNopPrefix(0, c.GetExclusiveTypedRegionBudget(context, 256, 100)));
     }
 
+    [Theory]
+    [InlineData((int)PortableLiveCausalMode.Verify)]
+    [InlineData((int)PortableLiveCausalMode.Disabled)]
+    public void ExclusiveNopIntervalsPreserveScalarReplayAtFuelCuts(int modeValue)
+    {
+        var mode = (PortableLiveCausalMode)modeValue;
+        var loop = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+                .Append(new PortableTypedInstruction(Op.Jump, 0)).ToArray());
+        foreach (int fuel in new[] { 1, 2, 3, 4, 95, 96, 97, 98, 99, 194, 195, 196, 197, 1024 })
+        {
+            var baseline = PortableTypedTemporal.Run([loop], [0], fuel: fuel, causalMode: mode);
+            using var expected = baseline.Snapshot;
+            var optimized = PortableTypedTemporal.Run([loop], [0], fuel: fuel, causalMode: mode,
+                regionalNopExecution: true);
+            using var actual = optimized.Snapshot;
+            Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+            Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+            Assert.True(PortableSnapshotResources.ReplayEquals(expected.Resources, actual.Resources));
+            Assert.Equal(expected.Round, actual.Round);
+            Assert.Equal(baseline.Events.Count, optimized.Events.Count);
+            Assert.Equal(baseline.IndexedCausalEvents, optimized.IndexedCausalEvents);
+            var a = baseline.Results[0];
+            var b = optimized.Results[0];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(a.Fault?.GetType(), b.Fault?.GetType());
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            Assert.Equal(a.HotRegionContinuations, b.HotRegionContinuations);
+            Assert.Equal(a.CausalRegionContinuations, b.CausalRegionContinuations);
+            Assert.Equal(0L, a.RegionalNopInstructions);
+            Assert.InRange(b.RegionalNopInstructions, 0L, (long)fuel);
+            if (fuel == 1024)
+            {
+                Assert.True(b.RegionalNopIntervals > 0);
+                Assert.True(b.RegionalNopInstructions > b.RegionalNopIntervals);
+            }
+        }
+    }
+
+    [Fact]
+    public void ExclusiveNopIntervalsAreOptInAndDoNotCrossOtherParticipants()
+    {
+        var loop = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 16)
+                .Append(new PortableTypedInstruction(Op.Jump, 0)).ToArray());
+        foreach (var (parallel, participants, enabled) in new[]
+        {
+            (false, 1, false), (true, 1, true), (false, 2, true), (true, 2, true)
+        })
+        {
+            var execution = PortableTypedTemporal.Run([loop], Enumerable.Repeat(0, participants).ToArray(),
+                fuel: 128, parallel: parallel, causalMode: PortableLiveCausalMode.Verify,
+                regionalNopExecution: enabled);
+            using var snapshot = execution.Snapshot;
+            Assert.All(execution.Results, result =>
+            {
+                Assert.Equal(0L, result.RegionalNopIntervals);
+                Assert.Equal(0L, result.RegionalNopInstructions);
+            });
+        }
+    }
+
     [Fact]
     public void VerifiedCallMutatesCallerIndividualAndReturnsItsIdentity()
     {
