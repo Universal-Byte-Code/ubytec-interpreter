@@ -25,6 +25,7 @@ int expectedContexts = workload is "scalar" or "long-loop" ? 1 : 2;
 if (args[1] == "ablation")
 {
     RunAblation(workload, expected, expectedContexts);
+    RunPairedFastCommit(workload, expected, expectedContexts);
     return;
 }
 Func<Outcome> execute = Workload(workload, new ProfileOptions(mode));
@@ -291,6 +292,68 @@ static void RunAblation(string workload, long? expected, int contexts)
         Console.WriteLine(FormattableString.Invariant(
             $"ablation_median,{workload},{names[i]},{events},{ns:F0},{used},{ns/events:F3},{(double)used/events:F3}"));
     }
+}
+
+// Short sessions are disproportionately affected by GC, JIT and host
+// scheduling. Compare adjacent, order-balanced batches on the same runner,
+// and report the median of within-pair ratios (not a ratio of two medians).
+static void RunPairedFastCommit(string workload, long? expected, int contexts)
+{
+    var variants = new[] { Workload(workload, new ProfileOptions("no-fast-local-commit")),
+        Workload(workload, new ProfileOptions("adaptive")) };
+    int events;
+    {
+        var baseline = variants[0]();
+        using var a = baseline.Snapshot;
+        var candidate = variants[1]();
+        using var b = candidate.Snapshot;
+        Check(baseline, expected, contexts);
+        Check(candidate, expected, contexts);
+        CheckReplay(baseline, candidate);
+        events = baseline.Events.Count;
+    }
+
+    // Repeat small sessions without changing their guest program or
+    // including explicit collections in the measured interval.
+    int sessions = Math.Clamp((32768 + events - 1) / events, 1, 16);
+    const int pairs = 12;
+    var timeRatios = new double[pairs];
+    var byteDeltas = new double[pairs];
+    Console.WriteLine("paired_commit,workload,pair,first,sessions,events_per_session,baseline_ns,candidate_ns,baseline_bytes,candidate_bytes,baseline_gen0,candidate_gen0,baseline_gen1,candidate_gen1,baseline_gen2,candidate_gen2,ratio");
+    for (int pair = -2; pair < pairs; ++pair)
+    {
+        var measured = new (double Ns, long Bytes, int Gen0, int Gen1, int Gen2)[2];
+        int first = pair & 1;
+        for (int pass = 0; pass < 2; ++pass)
+        {
+            int index = first ^ pass;
+            long allocated = GC.GetTotalAllocatedBytes(true);
+            int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+            long start = Stopwatch.GetTimestamp();
+            for (int session = 0; session < sessions; ++session)
+                ExecuteAndDispose(variants[index], expected, contexts, events);
+            double ns = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+            measured[index] = (ns, GC.GetTotalAllocatedBytes(true) - allocated,
+                GC.CollectionCount(0) - g0, GC.CollectionCount(1) - g1, GC.CollectionCount(2) - g2);
+        }
+        if (pair < 0) continue;
+        var a = measured[0];
+        var b = measured[1];
+        double ratio = b.Ns / a.Ns;
+        timeRatios[pair] = ratio;
+        byteDeltas[pair] = (double)(b.Bytes - a.Bytes) / (sessions * (long)events);
+        Console.WriteLine(FormattableString.Invariant(
+            $"paired_commit,{workload},{pair},{(first == 0 ? "baseline" : "candidate")},{sessions},{events},{a.Ns:F0},{b.Ns:F0},{a.Bytes},{b.Bytes},{a.Gen0},{b.Gen0},{a.Gen1},{b.Gen1},{a.Gen2},{b.Gen2},{ratio:F6}"));
+    }
+    static double Median(double[] values)
+    {
+        var sorted = values.Order().ToArray();
+        return (sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2;
+    }
+    Console.WriteLine("paired_commit_summary,workload,pairs,sessions,events_per_session,median_ratio,median_delta_pct,candidate_wins,median_bytes_delta_per_event");
+    double median = Median(timeRatios);
+    Console.WriteLine(FormattableString.Invariant(
+        $"paired_commit_summary,{workload},{pairs},{sessions},{events},{median:F6},{(median - 1) * 100:F3},{timeRatios.Count(r => r < 1)},{Median(byteDeltas):F6}"));
 }
 
 static void ReportAllocations(string path)
