@@ -44,6 +44,8 @@ internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exce
     // Diagnostic only: a planning decision reused inside a recurrent region.
     internal long HotRegionContinuations { get; init; }
     internal long CausalRegionContinuations { get; init; }
+    internal long StableCausalRegionVisits { get; init; }
+    internal long CausalRegionMetadataHints { get; init; }
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
     internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
 }
@@ -526,6 +528,9 @@ internal static class PortableTypedTemporal
         private long hotRegionContinuations;
         private bool causalContinuation;
         private long causalRegionContinuations;
+        private PortableCausalRegionObservation causalVisit;
+        private long stableCausalRegionVisits;
+        private long causalRegionMetadataHints;
         private static readonly Boundary EmptyBoundary = new();
         private readonly Func<Frame, RuntimeFrameIntent> turnIntent = f =>
             new(dispatch.Sites[f.Plan].Topology.Path(f.Pc), Reenter: f.Reentry);
@@ -598,6 +603,8 @@ internal static class PortableTypedTemporal
                 RemainingFuel = fuel,
                 HotRegionContinuations = hotRegionContinuations,
                 CausalRegionContinuations = causalRegionContinuations,
+                StableCausalRegionVisits = stableCausalRegionVisits,
+                CausalRegionMetadataHints = causalRegionMetadataHints,
                 Residences = dispatch.Residences,
                 Activations = Array.AsReadOnly(activations.ToArray())
             };
@@ -1128,6 +1135,7 @@ internal static class PortableTypedTemporal
             hotPc = -1;
             causalContinuation = false;
             bool local = prepared.LocalWorkspace.IsPresent;
+            if (!local) causalVisit.Reset();
             if (local)
             {
                 if (!ReferenceEquals(prepared.Owner, localTurns) || prepared.Generic is not null)
@@ -1213,10 +1221,28 @@ internal static class PortableTypedTemporal
             // Reuse already committed region heat, never speculative
             // preparation, to stabilize the exact journal site references.
             bool wasHot = hasRegion && frame.IsHotRegion(region.Start);
-            var evidence = coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc, wasHot ? region : null);
+            // Historical causal visits may warm a new activation's site
+            // metadata early, but never authorize a planning continuation.
+            bool learned = hasRegion && !wasHot && region.End - region.Start is > 64 and <= 256 &&
+                regions.HasStableCausalVisit(region);
+            var evidence = coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc,
+                wasHot || learned ? region : null);
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.ApplyState))
                 frame.CommitLocalWorkspace(prepared.LocalWorkspace);
             frame.Reentry = prepared.Reentry;
+            if (learned) causalRegionMetadataHints++;
+            if (hasRegion && evidence != PortableCausalContinuation.Unavailable)
+            {
+                if (causalVisit.Observe(frame.Live, region, startPc, coordinator.Publication.LastEventId, evidence))
+                {
+                    regions.RecordStableCausalVisit(region);
+                    stableCausalRegionVisits++;
+                }
+                // A branch or other non-linear exit cannot contribute a
+                // partial visit to the next region or activation.
+                if (!region.Continues(startPc, frame.Pc)) causalVisit.Reset();
+            }
+            else causalVisit.Reset();
             if (hasRegion)
             {
                 bool hot = startPc == region.Start ? frame.ObserveRegion(region.Start) : wasHot;

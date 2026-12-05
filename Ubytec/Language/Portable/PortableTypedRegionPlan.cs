@@ -21,6 +21,12 @@ internal sealed class PortableTypedRegionPlan
     }
     private readonly int[]? regionByPc;
     private readonly Region[]? regions;
+    private PortableCausalRegionHistory? causalHistory;
+
+    // Only the serial commit adapter records observations. The immutable
+    // plan is session-owned; no activation identity is retained in history.
+    internal bool HasStableCausalVisit(Region region) => causalHistory?.Contains(region) == true;
+    internal void RecordStableCausalVisit(Region region) => (causalHistory ??= new()).Record(region);
 
     internal PortableTypedRegionPlan(PortableTypedFunction function, PortableTypedLexicalTopology topology,
         bool recurrentRegions = true)
@@ -167,5 +173,69 @@ internal sealed class PortableTypedRegionHeat
     {
         var slot = slots[Slot(start)];
         return slot.Start == start && slot.Visits == 2;
+    }
+}
+
+
+// A candidate describes exactly one completed, contiguous local visit.
+// It is not a proof of future independence or a scheduling authority.
+// Value storage is owned by a single execution context; no graph walk.
+internal struct PortableCausalRegionObservation
+{
+    private PortableActivationId activation;
+    private PortableTypedRegionPlan.Region region;
+    private int nextPc;
+    private ulong lastSequence;
+    private bool active;
+
+    internal void Reset() => this = default;
+
+    internal bool Observe(PortableActivationId owner, PortableTypedRegionPlan.Region candidate,
+        int pc, PortableRuntimeEventId occurrence, PortableCausalContinuation evidence)
+    {
+        if (evidence != PortableCausalContinuation.StableLocalBase ||
+            occurrence.Context != owner.Context || occurrence.Sequence == 0 ||
+            !candidate.HasInterior || pc < candidate.Start || pc >= candidate.End)
+        {
+            Reset();
+            return false;
+        }
+        if (pc == candidate.Start)
+        {
+            activation = owner;
+            region = candidate;
+            active = true;
+        }
+        else if (!active || activation != owner || region != candidate || pc != nextPc ||
+            lastSequence == ulong.MaxValue || occurrence.Sequence != lastSequence + 1)
+        {
+            Reset();
+            return false;
+        }
+        nextPc = pc + 1;
+        lastSequence = occurrence.Sequence;
+        if (nextPc != candidate.End) return false;
+        Reset();
+        return true;
+    }
+}
+
+// Bounded, exact static-region history, shared only within an admitted
+// plan. Entries contain no session, occurrence, counter, or authority.
+// The marker is a hint to warm immutable site metadata, not to skip a
+// causal check. Collisions discard hints rather than alias regions.
+internal sealed class PortableCausalRegionHistory
+{
+    private const int Capacity = 16;
+    private readonly PortableTypedRegionPlan.Region[] entries = new PortableTypedRegionPlan.Region[Capacity];
+    private static int Slot(PortableTypedRegionPlan.Region region) => (int)((uint)region.Start % Capacity);
+
+    internal bool Contains(PortableTypedRegionPlan.Region region) =>
+        region.HasInterior && entries[Slot(region)] == region;
+
+    internal void Record(PortableTypedRegionPlan.Region region)
+    {
+        if (!region.HasInterior) throw new ArgumentOutOfRangeException(nameof(region));
+        entries[Slot(region)] = region;
     }
 }

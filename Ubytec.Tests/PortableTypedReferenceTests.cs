@@ -196,6 +196,84 @@ public sealed class PortableTypedReferenceTests
     }
 
     [Fact]
+    public void CausalRegionObservationRequiresCompleteContiguousLocalVisits()
+    {
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var owner = new PortableActivationId(ctx, 1);
+        var other = new PortableActivationId(ctx, 2);
+        var region = new PortableTypedRegionPlan.Region(10, 13);
+        var observation = new PortableCausalRegionObservation();
+        const PortableCausalContinuation stable = PortableCausalContinuation.StableLocalBase;
+        bool Observe(int pc, ulong seq, PortableActivationId? activation = null,
+            PortableCausalContinuation evidence = stable) =>
+            observation.Observe(activation ?? owner, region, pc, new(ctx, seq), evidence);
+        Assert.False(Observe(11, 1));
+        Assert.False(Observe(12, 2));
+        Assert.False(Observe(10, 3));
+        Assert.False(Observe(11, 5)); // sequence gap
+        Assert.False(Observe(12, 6));
+        Assert.False(Observe(10, 7));
+        Assert.False(Observe(11, 8, other)); // activation change
+        Assert.False(Observe(12, 9));
+        Assert.False(Observe(10, 10));
+        Assert.False(Observe(11, 11, evidence: PortableCausalContinuation.Boundary));
+        Assert.False(Observe(12, 12));
+        Assert.False(Observe(10, 13));
+        Assert.False(Observe(11, 14));
+        Assert.True(Observe(12, 15));
+        Assert.False(Observe(12, 16));
+        Assert.False(Observe(10, 17));
+        observation.Reset();
+        Assert.False(Observe(11, 18));
+        Assert.False(Observe(12, 19));
+    }
+
+    [Fact]
+    public void CausalRegionHistoryDoesNotAliasCollidingRegions()
+    {
+        var history = new PortableCausalRegionHistory();
+        var first = new PortableTypedRegionPlan.Region(0, 100);
+        var collision = new PortableTypedRegionPlan.Region(16, 116);
+        Assert.False(history.Contains(first));
+        history.Record(first);
+        Assert.True(history.Contains(first));
+        Assert.False(history.Contains(new(0, 99)));
+        Assert.False(history.Contains(collision));
+        history.Record(collision);
+        Assert.False(history.Contains(first));
+        Assert.True(history.Contains(collision));
+        Assert.False(history.Contains(default));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void StableCausalVisitsWarmLaterActivationsWithoutChangingReplay(bool parallel)
+    {
+        var leaf = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+                .Append(Number(42)).Append(new PortableTypedInstruction(Op.Return)).ToArray());
+        var root = new PortableTypedFunction([], 0, I(),
+            [new(Op.Call, 1), new(Op.Call, 1), new(Op.Scalar, Opcode: 0x25), new(Op.Return)]);
+        var baseline = PortableTypedTemporal.Run([root, leaf], [0], fuel: 512, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, causalPlanningFeedback: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root, leaf], [0], fuel: 512, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.Null(baseline.Results[0].Fault);
+        Assert.Null(optimized.Results[0].Fault);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.Results[0].Value, optimized.Results[0].Value);
+        Assert.Equal(baseline.Results[0].RemainingFuel, optimized.Results[0].RemainingFuel);
+        Assert.Equal(0L, baseline.Results[0].StableCausalRegionVisits);
+        Assert.Equal(0L, baseline.Results[0].CausalRegionMetadataHints);
+        Assert.True(optimized.Results[0].StableCausalRegionVisits >= 2);
+        Assert.True(optimized.Results[0].CausalRegionMetadataHints > 0);
+    }
+
+    [Fact]
     public void RegionHeatNeverMistakesEvictedOrCollidingEntriesForRecurrence()
     {
         var heat = new PortableTypedRegionHeat();
