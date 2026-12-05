@@ -81,6 +81,52 @@ public sealed class PortableTypedProcessSourceTests
         }
     }
 
+    [Theory]
+    [InlineData(false, 128, false)]
+    [InlineData(true, 128, false)]
+    [InlineData(false, 128, true)]
+    [InlineData(true, 128, true)]
+    [InlineData(false, 7, true)]
+    [InlineData(true, 7, true)]
+    public void BinaryProcessClosedReferencePolicyPreservesAdmissionAndReplay(bool parallel, int fuel,
+        bool verify)
+    {
+        var mode = verify ? PortableLiveCausalMode.Verify : PortableLiveCausalMode.Disabled;
+        var batch = PortableTypedProcessSource.Compile(Source.Replace("return receive_A()",
+            "t_uint64 received = receive_A()\n                return @received"));
+        var baseline = PortableTypedTemporal.RunProcessModule(batch.Image, fuel: fuel, parallel: parallel,
+            causalMode: mode);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.RunProcessModule(batch.Image, fuel: fuel, parallel: parallel,
+            causalMode: mode, closedReferenceOptimizations: true);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.True(PortableSnapshotResources.ReplayEquals(expected.Resources, actual.Resources));
+        Assert.Equal(expected.Journal.ToArray(), actual.Journal.ToArray());
+        Assert.Equal(expected.Pending.ToArray(), actual.Pending.ToArray());
+        Assert.Equal(expected.Round, actual.Round);
+        Assert.Equal(baseline.IndexedCausalEvents, optimized.IndexedCausalEvents);
+        Assert.Equal(baseline.Events.Count, optimized.Events.Count);
+        for (int i = 0; i < baseline.Results.Count; i++)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.GetType(), optimized.Results[i].Fault?.GetType());
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+            Assert.Equal(0L, baseline.Results[i].OrdinaryTurnReceipts);
+        }
+        if (fuel == 128)
+        {
+            Assert.All(optimized.Results, result => Assert.Null(result.Fault));
+            Assert.Equal(73L, optimized.Results[1].Value!.Value.Bits);
+            Assert.True(optimized.Results[1].OrdinaryTurnReceipts > 0);
+            var sent = Assert.Single(optimized.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+            var received = Assert.Single(optimized.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+            Assert.Contains(sent.Id, received.Effect!.Dependencies);
+        }
+    }
+
     [Fact]
     public void BinaryTopologyIsVerifiedIndependentlyOfSource()
     {

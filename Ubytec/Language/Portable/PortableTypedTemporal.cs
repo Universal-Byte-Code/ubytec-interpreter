@@ -208,7 +208,8 @@ internal static class PortableTypedTemporal
         ReadOnlySpan<byte> image, int fuel = 100_000, int maxDepth = 128, int maxStack = 4096,
         bool parallel = false, IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
         int maxMessages = 4096, int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
-        PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled)
+        PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled,
+        bool closedReferenceOptimizations = false)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0)
             throw new InvalidDataException("Invalid typed resource budget.");
@@ -224,7 +225,22 @@ internal static class PortableTypedTemporal
         return RunAdmitted(coordinator, plan.Functions, roots, fuel, maxDepth, maxStack, parallel,
             closedDigest: Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(snapshot)),
             pipes: topology.Pipes, media: topology.Media?.Select(m => m.Runtime()).ToArray(), aggregateMedia: topology.AllAggregateMedia(), aggregateValuePipes: topology.AggregateValuePipes,
-            maxIndividuals: maxIndividuals, maxLoans: maxLoans);
+            maxIndividuals: maxIndividuals, maxLoans: maxLoans,
+            // Probe the closed reference policy only after the same binary and
+            // topology admission. No replacement source, digest or authority.
+            causalShapeMemo: closedReferenceOptimizations &&
+                causalMode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify,
+            jointRegionPlanning: closedReferenceOptimizations &&
+                causalMode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify,
+            ordinaryTurnReceipts: closedReferenceOptimizations,
+            ordinaryLocalWorkspaces: closedReferenceOptimizations,
+            singleBindingReceipts: closedReferenceOptimizations,
+            designationMemo: closedReferenceOptimizations, primitiveTypeMemo: closedReferenceOptimizations,
+            fastLocalCommit: closedReferenceOptimizations, publicBooleanMemo: closedReferenceOptimizations,
+            swapLocalScratch: closedReferenceOptimizations, unchangedLocalStack: closedReferenceOptimizations,
+            localStackSuffix: closedReferenceOptimizations, bindingStackSuffix: closedReferenceOptimizations,
+            extendedStackSuffix: closedReferenceOptimizations, localStackRotation: closedReferenceOptimizations,
+            indexedStackEdits: closedReferenceOptimizations, directOrdinaryCommit: closedReferenceOptimizations);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunModules(
