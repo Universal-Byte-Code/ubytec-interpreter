@@ -285,19 +285,122 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
     internal const int Shift = 5;
     internal const int Size = 1 << Shift;
     internal const int Mask = Size - 1;
-    private readonly record struct Row(ulong Context, ulong Sequence, ulong Logical,
-        ulong Round, PortableTypedEventData Typed);
-    private readonly Row[] rows = new Row[Size];
+    private readonly record struct Coordinates(ulong Context, ulong Sequence, ulong Logical, ulong Round)
+    {
+        // Unsigned modular arithmetic reconstructs all 64 bits, including
+        // decreasing coordinates. Every candidate is verified before use.
+        internal Coordinates Difference(Coordinates basis) => unchecked(new Coordinates(
+            Context - basis.Context, Sequence - basis.Sequence, Logical - basis.Logical, Round - basis.Round));
+        internal Coordinates Advance(Coordinates stride, ulong n) => unchecked(new Coordinates(
+            Context + stride.Context * n, Sequence + stride.Sequence * n,
+            Logical + stride.Logical * n, Round + stride.Round * n));
+    }
+    private readonly record struct Row(Coordinates Position, PortableTypedEventData Typed);
+
+    private sealed class AffineRows(Coordinates[] basis, Coordinates[] strides, PortableTypedEventData[] sites)
+    {
+        internal Row Read(int slot)
+        {
+            int lane = slot % basis.Length;
+            return new(basis[lane].Advance(strides[lane], (ulong)(slot / basis.Length)), sites[slot % sites.Length]);
+        }
+    }
+
+    private sealed class SparseRows(uint mask, Row[] rows)
+    {
+        internal Row Read(int slot)
+        {
+            uint bit = 1u << slot;
+            if ((mask & bit) == 0) throw new InvalidDataException("Missing deferred instruction row.");
+            return rows[System.Numerics.BitOperations.PopCount(mask & (bit - 1))];
+        }
+    }
+
+    private object data = new Row[Size];
+    private uint committed;
     private PortablePublishedEvent?[]? exported;
 
     internal void Write(int slot, PortableRuntimeEventId id, ulong logical, ulong round,
-        PortableTypedEventData typed) =>
-        rows[slot] = new(id.Context.Ordinal, id.Sequence, logical, round, typed);
+        PortableTypedEventData typed)
+    {
+        if ((committed & (1u << slot)) != 0 || data is not Row[] rows)
+            throw new InvalidOperationException("Deferred instruction row is already committed or sealed.");
+        rows[slot] = new(new(id.Context.Ordinal, id.Sequence, logical, round), typed);
+    }
+
+    internal void MarkCommitted(int slot) => committed |= 1u << slot;
+
+    // Serial writer only. Readers can continue using an old immutable
+    // array or the new immutable representation; the export cache stays
+    // on the owning page and is never replaced by compaction.
+    internal bool Seal()
+    {
+        if (data is not Row[] rows) return false;
+        int occupied = System.Numerics.BitOperations.PopCount(committed);
+        object? compressed = null;
+        if (occupied == Size)
+        {
+            int period = 0;
+            Span<Coordinates> candidate = stackalloc Coordinates[8];
+            for (int p = 1; p <= 8 && period == 0; p *= 2)
+            {
+                for (int lane = 0; lane < p; ++lane)
+                    candidate[lane] = rows[lane + p].Position.Difference(rows[lane].Position);
+                bool exact = true;
+                for (int slot = p * 2; slot < Size && exact; ++slot)
+                {
+                    int lane = slot % p;
+                    exact = rows[slot].Position == rows[lane].Position.Advance(candidate[lane], (ulong)(slot / p));
+                }
+                if (exact) period = p;
+            }
+            if (period != 0)
+            {
+                int sitePeriod = Size;
+                for (int p = 1; p <= Size / 2; ++p)
+                {
+                    bool exact = true;
+                    for (int i = p; i < Size && exact; ++i)
+                        exact = ReferenceEquals(rows[i].Typed, rows[i % p].Typed);
+                    if (exact) { sitePeriod = p; break; }
+                }
+                var basis = new Coordinates[period];
+                var strides = candidate[..period].ToArray();
+                var sites = new PortableTypedEventData[sitePeriod];
+                for (int i = 0; i < period; ++i) basis[i] = rows[i].Position;
+                for (int i = 0; i < sitePeriod; ++i) sites[i] = rows[i].Typed;
+                compressed = new AffineRows(basis, strides, sites);
+            }
+        }
+        else if (occupied > 0 && occupied <= Size - 4)
+        {
+            var compact = new Row[occupied];
+            int next = 0;
+            for (int slot = 0; slot < Size; ++slot)
+                if ((committed & (1u << slot)) != 0) compact[next++] = rows[slot];
+            compressed = new SparseRows(committed, compact);
+        }
+        if (compressed is null) return false;
+        System.Threading.Volatile.Write(ref data, compressed);
+        return true;
+    }
+
+    internal bool IsAffine => System.Threading.Volatile.Read(ref data) is AffineRows;
+    private Row ReadRow(int slot) => System.Threading.Volatile.Read(ref data) switch
+    {
+        Row[] rows => rows[slot],
+        AffineRows affine => affine.Read(slot),
+        SparseRows sparse => sparse.Read(slot),
+        _ => throw new InvalidDataException("Unknown deferred instruction page.")
+    };
 
     internal ulong CommitSequence(int slot) => (ulong)start + (ulong)slot + 1;
-    internal ulong LogicalTime(int slot) => rows[slot].Logical;
-    internal PortableRuntimeEventId Id(int slot) =>
-        new(new PortableRuntimeContextId(session, rows[slot].Context), rows[slot].Sequence);
+    internal ulong LogicalTime(int slot) => ReadRow(slot).Position.Logical;
+    internal PortableRuntimeEventId Id(int slot)
+    {
+        var row = ReadRow(slot).Position;
+        return new(new PortableRuntimeContextId(session, row.Context), row.Sequence);
+    }
 
     internal bool IsMaterialized(int slot)
     {
@@ -315,12 +418,13 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
         }
         var current = System.Threading.Volatile.Read(ref cache[slot]);
         if (current is not null) return current;
-        var row = rows[slot];
-        var id = Id(slot);
+        var row = ReadRow(slot);
+        var position = row.Position;
+        var id = new PortableRuntimeEventId(new(session, position.Context), position.Sequence);
         var effect = new PortableTemporalEffect(id, PortableTemporalEffectKind.TypedInstruction,
-            row.Round, (ulong)row.Typed.Instruction!.InstructionOrdinal, Array.Empty<PortableRuntimeEventId>(),
+            position.Round, (ulong)row.Typed.Instruction!.InstructionOrdinal, Array.Empty<PortableRuntimeEventId>(),
             row.Typed.Activation.ActivationOrdinal, Typed: row.Typed);
-        var value = new PortablePublishedEvent(CommitSequence(slot), row.Logical, id,
+        var value = new PortablePublishedEvent(CommitSequence(slot), position.Logical, id,
             null, null, null, null, effect, PortableEventDomain.Semantic);
         return System.Threading.Interlocked.CompareExchange(ref cache[slot], value, null) ?? value;
     }
@@ -775,6 +879,26 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private int _instructionPageCount;
     internal int DeferredInstructionPageCount => _instructionPageCount;
     private bool _individualInstructionRows;
+    private bool _uncompressedInstructionPages;
+    internal int AffineInstructionPageCount { get; private set; }
+    internal int CompactedInstructionPageCount { get; private set; }
+
+    internal void DisableInstructionPageCompaction()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _uncompressedInstructionPages = true;
+    }
+
+    private void SealInstructionPage()
+    {
+        if (_uncompressedInstructionPages || _instructionPage is null) return;
+        if (_instructionPage.Seal())
+        {
+            CompactedInstructionPageCount++;
+            if (_instructionPage.IsAffine) AffineInstructionPageCount++;
+        }
+    }
 
     internal void EnableIndividualInstructionRows()
     {
@@ -793,6 +917,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         int start = position & ~PortableDeferredInstructionPage.Mask;
         if (_instructionPageStart != start)
         {
+            SealInstructionPage();
             _instructionPage = new PortableDeferredInstructionPage(session, start);
             _instructionPageStart = start;
             _instructionPageCount++;
@@ -1090,7 +1215,11 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             }
             index.Append(position);
             _events.Add(order);
+            if (!_individualInstructionRows)
+                _instructionPage!.MarkCommitted(position & PortableDeferredInstructionPage.Mask);
             causal?.Append(causalRow, order, last);
+            if ((position & PortableDeferredInstructionPage.Mask) == PortableDeferredInstructionPage.Mask)
+                SealInstructionPage();
         }
     }
 

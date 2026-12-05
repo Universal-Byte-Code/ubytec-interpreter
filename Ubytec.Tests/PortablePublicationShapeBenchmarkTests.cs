@@ -779,6 +779,105 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
                 }
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(8)]
+    public void AffineInstructionPagesPreserveFullWidthCoordinatesAndExportIdentity(int lanes)
+    {
+        var session = Guid.NewGuid();
+        var page = new PortableDeferredInstructionPage(session, 1024);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var sites = Enumerable.Range(0, 3).Select(i =>
+            new PortableTypedEventData(activation, new(activation, i, "00"))).ToArray();
+        for (int i = 0; i < PortableDeferredInstructionPage.Size; ++i)
+        {
+            int lane = i % lanes;
+            ulong step = (ulong)(i / lanes);
+            page.Write(i, new(new(session, ulong.MaxValue - (ulong)lane), step + 1),
+                ulong.MaxValue - step, 100 + step * 3, sites[i % 3]);
+            page.MarkCommitted(i);
+        }
+        var first = page.Read(0);
+        Assert.True(page.Seal());
+        Assert.True(page.IsAffine);
+        Assert.False(page.Seal());
+        Assert.Same(first, page.Read(0));
+        Assert.False(page.IsMaterialized(31));
+        for (int i = 31; i >= 0; --i)
+        {
+            ulong step = (ulong)(i / lanes);
+            var e = page.Read(i);
+            Assert.Equal(1025UL + (ulong)i, e.CommitSequence);
+            Assert.Equal(ulong.MaxValue - (ulong)(i % lanes), e.Id.Context.Ordinal);
+            Assert.Equal(step + 1, e.Id.Sequence);
+            Assert.Equal(ulong.MaxValue - step, e.LogicalTime);
+            Assert.Equal(100 + step * 3, e.Effect!.Round);
+            Assert.Same(sites[i % 3], e.Effect.Typed);
+        }
+    }
+
+    [Fact]
+    public void SparseAndIrregularInstructionPagesKeepExactFallbacks()
+    {
+        var session = Guid.NewGuid();
+        var ctx = new PortableRuntimeContextId(session, 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        var sparse = new PortableDeferredInstructionPage(session, 0);
+        foreach (int i in new[] { 0, 17, 31 })
+        {
+            sparse.Write(i, new(ctx, (ulong)i + 1), (ulong)i, (ulong)i, typed);
+            sparse.MarkCommitted(i);
+        }
+        sparse.Write(12, new(ctx, 99), 99, 99, typed); // never committed
+        Assert.True(sparse.Seal());
+        Assert.False(sparse.IsAffine);
+        Assert.Equal(18UL, sparse.Read(17).Id.Sequence);
+        Assert.Throws<InvalidDataException>(() => sparse.Id(12));
+        var irregular = new PortableDeferredInstructionPage(session, 32);
+        for (int i = 0; i < 32; ++i)
+        {
+            irregular.Write(i, new(ctx, (ulong)i + 1), (ulong)(i * i), (ulong)i, typed);
+            irregular.MarkCommitted(i);
+        }
+        Assert.False(irregular.Seal());
+        Assert.Equal(961UL, irregular.LogicalTime(31));
+    }
+
+    [Fact]
+    public void CompareAffineInstructionPagesAgainstUncompressedPages()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var session = Guid.NewGuid();
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        output.WriteLine("publication_affine_pages,sample,events,elapsed_ns,thread_allocated_bytes");
+        foreach (int lanes in new[] { 1, 2, 4 })
+            for (int sample = -2; sample < 7; ++sample)
+                for (int turn = 0; turn < 2; ++turn)
+                {
+                    bool compact = ((sample + turn) & 1) != 0;
+                    using var ledger = new PortableEventPublication(session, count, PortableEventDomain.Semantic);
+                    if (!compact) ledger.DisableInstructionPageCompaction();
+                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long start = Stopwatch.GetTimestamp();
+                    for (int i = 0; i < count; ++i)
+                        ledger.PublishTypedInstruction(new(new(session, (ulong)(i % lanes + 1)), (ulong)(i / lanes + 1)),
+                            (ulong)(i / lanes + 1), typed, Array.Empty<PortableRuntimeEventId>());
+                    long elapsed = Stopwatch.GetTimestamp() - start;
+                    long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                    Assert.Equal(compact ? count / 32 : 0, ledger.AffineInstructionPageCount);
+                    Assert.Equal(count, ledger.EventCount);
+                    Assert.Equal(3UL, ledger.Events[count - 1].Effect!.Value);
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"publication_affine_pages_{lanes}_{(compact ? "affine" : "raw")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+                }
+    }
+
     [Fact]
     public void ComparePagedStorageWithGrowingList()
     {
