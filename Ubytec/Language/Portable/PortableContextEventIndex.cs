@@ -41,6 +41,9 @@ internal sealed class PortableContextEventIndex
 
     internal int Count { get; private set; }
     internal int Last => last;
+    // Publication-owned structural head, independent of historical
+    // position encoding. Updated only after the row enters the ledger.
+    internal ulong CommittedLogicalTime { get; set; }
     internal int AffinePrefixLength => prefix;
     internal int TailBlocks => tail?.Count ?? 0;
     internal int ExplicitBlocks => tail?.Count(block => block.Positions is not null) ?? 0;

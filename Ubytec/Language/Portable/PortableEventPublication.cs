@@ -1522,6 +1522,13 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // a page reference, or a duplicate row per event.
     private ulong _lastContextOrdinal, _lastSequence;
     private bool _disableLastEventIdentity;
+    private bool _contextHeadCoordinates;
+    internal void EnableContextHeadCoordinates()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _contextHeadCoordinates = true;
+    }
     internal void DisableLastEventIdentity()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -1682,25 +1689,37 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         if (domain != PortableEventDomain.Semantic || id.Context.Session != session || id.Context.Ordinal == 0)
             throw new InvalidDataException("Invalid deferred instruction identity or domain.");
         PortableContextEventIndex? index;
-        PortableAdmittedOrder last;
+        PortableAdmittedOrder last = default;
         PortableRuntimeEventId previousId;
         ulong logical;
+        bool useHead = _contextHeadCoordinates;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationCausality))
         {
             _indices.TryGetValue(id.Context.Ordinal, out index);
-            last = index is null ? default : _events[index.Last];
             ulong previousLogical = 0;
             previousId = default;
-            if (last.IsPresent)
+            if (useHead)
             {
-                if (_disableFusedPredecessorRead)
-                    previousId = last.Id;
-                else
-                    last.ReadIdentityAndLogicalTime(out previousId, out previousLogical);
+                if (index is not null)
+                {
+                    previousId = new(id.Context, (ulong)index.Count);
+                    previousLogical = index.CommittedLogicalTime;
+                }
+            }
+            else
+            {
+                last = index is null ? default : _events[index.Last];
+                if (last.IsPresent)
+                {
+                    if (_disableFusedPredecessorRead)
+                        previousId = last.Id;
+                    else
+                        last.ReadIdentityAndLogicalTime(out previousId, out previousLogical);
+                }
             }
             if (id.Sequence != checked(previousId.Sequence + 1))
                 throw new InvalidDataException("Event sequence is duplicated or has a gap.");
-            if (_disableFusedPredecessorRead && last.IsPresent) previousLogical = last.LogicalTime;
+            if (!useHead && _disableFusedPredecessorRead && last.IsPresent) previousLogical = last.LogicalTime;
             logical = checked(previousLogical + 1);
         }
         PortableAdmittedOrder order;
@@ -1711,8 +1730,12 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         // issue the local advance. No guessed metadata or scheduler hint
         // participates in the causal proof.
         bool localAdvance = !_disableLocalCausalAdvance && causal is not null &&
-            last.IsPresent && causal.TryPrepareLocalAdvance(id, (ulong)_events.Count + 1,
-                previousId, last.CommitSequence);
+            index is not null && causal.TryPrepareLocalAdvance(id, (ulong)_events.Count + 1,
+                previousId, useHead ? (ulong)index.Last + 1 : last.CommitSequence);
+        // Verify, Sparse and new causal bases still reconstruct the
+        // exact predecessor for the original independent causal checks.
+        if (useHead && causal is not null && !localAdvance && index is not null)
+            last = _events[index.Last];
         var causalRow = causal is null || localAdvance ? default :
             causal.Prepare(order, last, default, _resolveCausalOrder!);
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationStorage))
@@ -1725,6 +1748,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             }
             index.Append(position);
             AppendOrder(order, id);
+            if (useHead) index.CommittedLogicalTime = logical;
             if (!_individualInstructionRows)
                 _instructionPage!.MarkCommitted(position & PortableDeferredInstructionPage.Mask);
             if (localAdvance) causal!.AppendLocalAdvance(id, (ulong)position + 1, previousId);
@@ -1899,6 +1923,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             index.Append(position);
             if (secret is not null) StoreSecret(position, secret);
             AppendOrder(order, id);
+            if (_contextHeadCoordinates) index.CommittedLogicalTime = entry.LogicalTime;
             causal?.Append(causalRow, order, last);
             // Once the first event commits, the creation edge lives in the
             // immutable journal. Failed admission must retain the pending edge.
