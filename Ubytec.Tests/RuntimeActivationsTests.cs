@@ -65,6 +65,26 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void ManagedInlineStackPreservesIncomingPublicReferencesButNotNewScalarWrappers()
+    {
+        var type = Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64;
+        var source = RuntimeCellOperand.Typed(type, 41);
+        var stack = new ManagedInlineOperandStack(preservePublicReference: true);
+        stack.Add(source);
+        stack.CopyCellToTop(0);
+        Assert.Same(source, stack[0]);
+        Assert.Same(source, stack[1]);
+        Assert.True(stack.TryApplyScalar(0x25, type));
+        Assert.Same(source, stack[0]);
+        Assert.Equal(42L, stack.ReadScalar(1).Bits);
+        Assert.NotSame(stack[1], stack[1]);
+        stack.CopyCellToTop(1);
+        Assert.Equal(stack.ReadScalar(1), stack.ReadScalar(2));
+        stack.RemoveAt(1);
+        Assert.Equal(42L, stack.ReadScalar(1).Bits);
+    }
+
+    [Fact]
     public void ManagedInlineDirectKernelMatchesInterfaceArithmeticAndFaults()
     {
         var type = Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64;

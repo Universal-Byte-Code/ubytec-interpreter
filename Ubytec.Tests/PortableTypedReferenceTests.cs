@@ -685,6 +685,41 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(false, 128)]
+    [InlineData(true, 128)]
+    [InlineData(true, 7)]
+    public void InlineMovementAndBranchElisionPreservesReplay(bool parallel, int fuel)
+    {
+        var root = new PortableTypedFunction([], 0, I(),
+            [Number(40), new(Op.Scalar, Opcode: 0x25), new(Op.Stack, Opcode: 0x13),
+             new(Op.Stack, Opcode: 0x19), new(Op.Stack, Opcode: 0x17),
+             new(Op.Stack, Opcode: 0x12), new(Op.Stack, Opcode: 0x16),
+             new(Op.Stack, 1, 0x1D), new(Op.Stack, Opcode: 0x12),
+             new(Op.Stack, Opcode: 0x12), new(Op.Stack, Opcode: 0x12),
+             Number(1), Number(1), new(Op.Scalar, Opcode: 0x40),
+             new(Op.BranchFalse, 16), new(Op.Jump, 16), new(Op.Return)]);
+        var baseline = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, inlineOperandStack: true, inlineMaterializationElision: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, inlineOperandStack: true);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        for (int i = 0; i < 2; ++i)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+            if (fuel == 128)
+            {
+                Assert.Null(optimized.Results[i].Fault);
+                Assert.Equal(41L, optimized.Results[i].Value!.Value.Bits);
+            }
+        }
+    }
+
     [Fact]
     public void ReadonlyLoanAndIdentityOnlyForwardingWorkWithAttenuatedRights()
     {

@@ -282,6 +282,42 @@ internal sealed class PortableTypedRegionPlan
         return true;
     }
 
+    // Movement receipts reference positions, never materialized wrappers.
+    // A zero copy count denotes NIP (remove the second cell from the top).
+    internal bool TryPrepareInlineMovement(int pc, int stackCount, int maxStack, out int depth, out int count)
+    {
+        var step = steps[pc];
+        (depth, count) = step.Kind == Kind.Stack ? step.Opcode switch
+        {
+            0x13 => (1, 1),
+            0x16 => (2, 1),
+            0x19 => (2, 2),
+            0x1C => (4, 2),
+            0x17 => (2, 0),
+            0x1D when (uint)step.Argument < (uint)stackCount => (step.Argument + 1, 1),
+            _ => (0, 0)
+        } : (0, 0);
+        return depth != 0 && stackCount >= depth &&
+            stackCount - (count == 0 ? 1 : 0) + count <= maxStack;
+    }
+
+    internal bool TryPrepareInlineBranch(int pc, ManagedInlineOperandStack stack, int maxStack,
+        out int next, out int? reentry)
+    {
+        var step = steps[pc];
+        next = pc + 1;
+        reentry = null;
+        if (step.Kind != Kind.BranchFalse || stack.Count == 0) return false;
+        if (stack.ReadScalar(stack.Count - 1).UnsignedBits == 0)
+        {
+            next = step.Argument;
+            reentry = step.TakenReentry;
+        }
+        if (stack.Count - 1 > maxStack)
+            throw new InvalidDataException("Typed temporal stack limit.");
+        return true;
+    }
+
     internal bool TryPrepareRotation(int pc, int stackCount, int maxStack, out int depth, out int count)
     {
         var step = steps[pc];

@@ -19,6 +19,7 @@ internal interface IRuntimeDifferentialStack<T> : IRuntimeStackBacking<T>, IRead
     void EnsureCapacity(int capacity);
     void RemoveSuffix(int count);
     void RotateSuffix(int depth, int count);
+    void CopyCellToTop(int index);
     void AppendPublicScalar(RuntimeCellValue value);
 }
 
@@ -61,6 +62,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     private int suffixCount, suffixRemove;
     private int suffixRotateDepth, suffixRotateCount;
     private int suffixIndexedRemoveDepth;
+    private int suffixCopyDepth, suffixCopyCount;
     private TOperand? suffixValue;
     private RuntimeCellValue suffixScalar;
     private bool suffixHasScalar;
@@ -70,6 +72,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         sealedLocalSuffix = false;
         suffixCount = suffixRemove = 0;
         suffixRotateDepth = suffixRotateCount = suffixIndexedRemoveDepth = 0;
+        suffixCopyDepth = suffixCopyCount = 0;
         suffixValue = null;
         suffixScalar = default;
         suffixHasScalar = false;
@@ -210,6 +213,28 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         return receipt;
     }
 
+    // Copy an admitted range of one or two original cells directly in
+    // the managed backing. No operand materialization during preparation.
+    protected LocalWorkspaceReceipt PrepareLocalInlineCopy(int nextPc, int depth, int count)
+    {
+        if (differentialStack is null || depth < 1 || depth > LocalCount ||
+            count is < 1 or > 2 || count > depth)
+            throw new InvalidOperationException("Invalid inline copy workspace.");
+        var receipt = PrepareLocalSuffix(nextPc, 0, null);
+        try
+        {
+            differentialStack.EnsureCapacity(checked(LocalCount + count));
+            suffixCopyDepth = depth;
+            suffixCopyCount = count;
+            return receipt;
+        }
+        catch
+        {
+            DiscardWorkspace();
+            throw;
+        }
+    }
+
     internal void ValidateLocalWorkspace(LocalWorkspaceReceipt receipt)
     {
         RequireExecutable();
@@ -240,11 +265,17 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
             var append = suffixValue;
             int depth = suffixRotateDepth, rotate = suffixRotateCount;
             int indexedRemove = suffixIndexedRemoveDepth;
+            int copyDepth = suffixCopyDepth, copyCount = suffixCopyCount;
             bool hasScalar = suffixHasScalar;
             var scalar = suffixScalar;
             ClearLocalSuffix();
             if (differentialStack is { } inline)
             {
+                if (copyCount != 0)
+                {
+                    int start = LocalCount - copyDepth;
+                    for (int i = 0; i < copyCount; ++i) inline.CopyCellToTop(start + i);
+                }
                 if (indexedRemove != 0) inline.RemoveAt(LocalCount - indexedRemove);
                 if (depth != 0) inline.RotateSuffix(depth, rotate);
                 if (remove != 0) inline.RemoveSuffix(remove);

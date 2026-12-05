@@ -47,6 +47,7 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_small_integer_memo", "public-small-integer-memo");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-suffix", "paired_all_suffix");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_inline_operand_stack", "inline-operand-stack");
+        RunPairedFastCommit(workload, expected, expectedContexts, "inline-operand-stack-legacy", "paired_inline_elision", "inline-operand-stack");
         return;
     }
     RunAblation(workload, expected, expectedContexts);
@@ -70,6 +71,8 @@ if (args[1] == "ablation")
     if (workload is "scalar" or "two-parallel" or "two-serial")
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_small_integer_memo", "public-small-integer-memo");
     RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_inline_operand_stack", "inline-operand-stack");
+    if (workload is "scalar" or "two-serial" or "two-parallel" or "pipes")
+        RunPairedFastCommit(workload, expected, expectedContexts, "inline-operand-stack-legacy", "paired_inline_elision", "inline-operand-stack");
     return;
 }
 Func<Outcome> execute = Workload(workload, new ProfileOptions(mode));
@@ -171,7 +174,8 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         localStackRotation: options.Name != "no-local-stack-rotation",
         indexedStackEdits: options.Name != "no-indexed-stack-edits",
         publicSmallIntegerMemo: options.Name == "public-small-integer-memo",
-        inlineOperandStack: options.Name == "inline-operand-stack");
+        inlineOperandStack: options.Name is "inline-operand-stack" or "inline-operand-stack-legacy",
+        inlineMaterializationElision: options.Name != "inline-operand-stack-legacy");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {

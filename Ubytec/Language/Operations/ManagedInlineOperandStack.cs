@@ -14,10 +14,10 @@ internal sealed class ManagedInlineOperandStack : IRuntimeDifferentialStack<Oper
 {
     private readonly record struct Slot(RuntimeCellValue Scalar, Operand? Reference)
     {
-        internal static Slot From(Operand operand)
+        internal static Slot From(Operand operand, bool preservePublicReference)
         {
             ArgumentNullException.ThrowIfNull(operand);
-            return operand is Operand.Value value && value.Content.Visibility == PortableEventVisibility.Public
+            return !preservePublicReference && operand is Operand.Value value && value.Content.Visibility == PortableEventVisibility.Public
                 ? new(value.Content, null) : new(default, operand);
         }
 
@@ -37,15 +37,20 @@ internal sealed class ManagedInlineOperandStack : IRuntimeDifferentialStack<Oper
     }
 
     private readonly List<Slot> slots;
+    private readonly bool preservePublicReference;
 
-    internal ManagedInlineOperandStack(int capacity = 0) => slots = new(capacity);
+    internal ManagedInlineOperandStack(int capacity = 0, bool preservePublicReference = false)
+    {
+        slots = new(capacity);
+        this.preservePublicReference = preservePublicReference;
+    }
 
     public int Count => slots.Count;
     public bool IsReadOnly => false;
     public Operand this[int index]
     {
         get => slots[index].Materialize();
-        set => slots[index] = Slot.From(value);
+        set => slots[index] = Slot.From(value, preservePublicReference);
     }
 
     public RuntimeCellValue ReadScalar(int index) => slots[index].ReadScalar();
@@ -90,7 +95,7 @@ internal sealed class ManagedInlineOperandStack : IRuntimeDifferentialStack<Oper
         slots.Add(Slot.FromScalar(value));
     }
 
-    public void Append(Operand value) => slots.Add(Slot.From(value));
+    public void Append(Operand value) => slots.Add(Slot.From(value, preservePublicReference));
     public void Add(Operand value) => Append(value);
     public void CopyCellToTop(int index) => slots.Add(slots[index]);
     public void MoveCellToTop(int index)
@@ -102,7 +107,7 @@ internal sealed class ManagedInlineOperandStack : IRuntimeDifferentialStack<Oper
     }
 
     public void Clear() => slots.Clear();
-    public void Insert(int index, Operand value) => slots.Insert(index, Slot.From(value));
+    public void Insert(int index, Operand value) => slots.Insert(index, Slot.From(value, preservePublicReference));
     public void RemoveAt(int index) => slots.RemoveAt(index);
     public int IndexOf(Operand value)
     {
@@ -154,7 +159,7 @@ internal sealed class ManagedInlineOperandStack : IRuntimeDifferentialStack<Oper
         // Capture the source before mutating this stack in case it is a
         // read-only projection of the same backing.
         var replacement = new List<Slot>(values.Count);
-        for (int i = 0; i < values.Count; ++i) replacement.Add(Slot.From(values[i]));
+        for (int i = 0; i < values.Count; ++i) replacement.Add(Slot.From(values[i], preservePublicReference));
         slots.Clear();
         slots.AddRange(replacement);
     }
