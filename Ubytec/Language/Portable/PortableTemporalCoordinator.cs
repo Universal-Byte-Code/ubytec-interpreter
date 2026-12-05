@@ -778,6 +778,43 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         Action<PortableTurnKey, T> commit, bool parallel, RoundPlan<T>? plan = null) =>
         RunCore(prepare, commit, parallel, requirePrimary: true, plan: plan);
 
+    // R3c: experimental exclusive scheduler interval. Every logical round
+    // still receives a fresh key, prepares and commits exactly one primary
+    // event through the original adapter. Only redundant frontier construction
+    // and boundary traversal are omitted. No observer callback is permitted.
+    internal int RunExclusiveTypedRegion<T>(PortableRuntimeContextId context, int requested,
+        int remainingFuel, Func<int, bool> continues, Func<T> prepare,
+        Action<PortableTurnKey, T> commit)
+    {
+        int count = GetExclusiveTypedRegionBudget(context, requested, remainingFuel);
+        if (count < 2 || !TypedCanProgress(context.Ordinal) || !continues(0)) return 0;
+        _started = true;
+        _stableRoundParticipants = null;
+        _stableLocalCommits = 0;
+        _collectStableRound = false;
+        int completed = 0;
+        _inRound = true;
+        try
+        {
+            for (int i = 0; i < count; i++)
+            {
+                // Unexpected fault, lifecycle change or stale frame closes
+                // the interval at its actual committed prefix.
+                if (i != 0 && (!continues(i) || _live.Count != 1 ||
+                    !_live.Contains(context.Ordinal) || !NoParticipantWaits()))
+                    break;
+                Round = checked(Round + 1);
+                var key = new PortableTurnKey(Round, context);
+                var proposal = prepare();
+                CommitTurn(key, proposal, commit, requirePrimary: true);
+                completed++;
+            }
+            return completed;
+        }
+        catch { _failed = true; throw; }
+        finally { _inRound = false; _collectStableRound = false; }
+    }
+
     // Secret control never lowers a context label when its frame returns.
     // Called only by the verified serial scalar commit participant.
     internal PortableEventVisibility ClassifyScalarTurn(PortableTurnKey key, PortableEventVisibility observed)
