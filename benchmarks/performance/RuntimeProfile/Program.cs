@@ -50,12 +50,14 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-suffix", "paired_all_suffix");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_local_commit", "direct-local-commit");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_ordinary_commit", "direct-ordinary-commit");
+        RunPairedFastCommit(workload, expected, expectedContexts, "no-fused-predecessor-read", "paired_fused_predecessor_read");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_inline_operand_stack", "inline-operand-stack");
         RunPairedFastCommit(workload, expected, expectedContexts, "inline-operand-stack-legacy", "paired_inline_elision", "inline-operand-stack");
         return;
     }
     RunAblation(workload, expected, expectedContexts);
     RunPairedFastCommit(workload, expected, expectedContexts);
+    RunPairedFastCommit(workload, expected, expectedContexts, "no-fused-predecessor-read", "paired_fused_predecessor_read");
     if (workload is "scalar" or "long-loop" or "two-parallel")
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_local_commit", "direct-local-commit");
     if (workload is "scalar" or "two-serial" or "two-parallel" or "pipes")
@@ -163,6 +165,7 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         longInstructionPeriods: options.Name != "no-long-periods",
         instructionGeometrySharing: options.Name != "no-geometry-sharing",
         localCausalAdvance: options.Name != "no-local-advance",
+        fusedPredecessorRead: options.Name != "no-fused-predecessor-read",
         adaptivePreparationHistory: options.Name != "reset-adaptive-history",
         ordinaryTurnReceipts: options.Name != "no-ordinary-receipts",
         ordinaryLocalWorkspaces: options.Name != "no-ordinary-local-workspaces",

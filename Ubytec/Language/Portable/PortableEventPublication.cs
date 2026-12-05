@@ -674,6 +674,15 @@ internal sealed class PortableDeferredInstructionPage
         return new(new PortableRuntimeContextId(session, row.Context), row.Sequence);
     }
 
+    // Resolve both structural coordinates from the same immutable row.
+    // No typed payload is exported or materialized.
+    internal void ReadIdentityAndLogicalTime(int slot, out PortableRuntimeEventId id, out ulong logical)
+    {
+        var row = ReadRow(slot).Position;
+        id = new(new PortableRuntimeContextId(session, row.Context), row.Sequence);
+        logical = row.Logical;
+    }
+
     internal bool IsMaterialized(int slot)
     {
         var cache = System.Threading.Volatile.Read(ref exported);
@@ -757,6 +766,16 @@ internal readonly struct PortableAdmittedOrder
         PortableDeferredInstructionPage page => page.Id(slot),
         _ => ((PortableOrderedEvent)backing!).Id
     };
+    internal void ReadIdentityAndLogicalTime(out PortableRuntimeEventId id, out ulong logical)
+    {
+        if (backing is PortableDeferredInstructionPage page)
+        {
+            page.ReadIdentityAndLogicalTime(slot, out id, out logical);
+            return;
+        }
+        id = Id;
+        logical = LogicalTime;
+    }
     internal IReadOnlyList<PortableRuntimeEventId> Dependencies => backing switch
     {
         PortablePublishedEvent entry => entry.Effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>(),
@@ -1408,6 +1427,13 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         TryGetOrder(id, out var order) ? order : throw new InvalidDataException("Unknown committed causal identity.");
 
     private bool _disableLocalCausalAdvance;
+    private bool _disableFusedPredecessorRead;
+
+    internal void DisableFusedPredecessorRead()
+    {
+        if (_events.Count != 0) throw new InvalidOperationException("Configure before publication.");
+        _disableFusedPredecessorRead = true;
+    }
     internal void DisableLocalCausalAdvance()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -1628,10 +1654,19 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         {
             _indices.TryGetValue(id.Context.Ordinal, out index);
             last = index is null ? default : _events[index.Last];
-            previousId = last.IsPresent ? last.Id : default;
+            ulong previousLogical = 0;
+            previousId = default;
+            if (last.IsPresent)
+            {
+                if (_disableFusedPredecessorRead)
+                    previousId = last.Id;
+                else
+                    last.ReadIdentityAndLogicalTime(out previousId, out previousLogical);
+            }
             if (id.Sequence != checked(previousId.Sequence + 1))
                 throw new InvalidDataException("Event sequence is duplicated or has a gap.");
-            logical = checked((last.IsPresent ? last.LogicalTime : 0) + 1);
+            if (_disableFusedPredecessorRead && last.IsPresent) previousLogical = last.LogicalTime;
+            logical = checked(previousLogical + 1);
         }
         PortableAdmittedOrder order;
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationProjection))

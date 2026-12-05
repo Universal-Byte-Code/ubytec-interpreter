@@ -655,6 +655,63 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         Assert.Equal(4, ledger.EventCount);
     }
 
+    [Theory]
+    [InlineData((int)PortableLiveCausalMode.Disabled)]
+    [InlineData((int)PortableLiveCausalMode.Adaptive)]
+    [InlineData((int)PortableLiveCausalMode.Verify)]
+    public void FusedPredecessorReadPreservesMixedJournalAndLogicalTime(int causalMode)
+    {
+        var mode = (PortableLiveCausalMode)causalMode;
+        var session = Guid.NewGuid();
+        var a = new PortableRuntimeContextId(session, 1);
+        var b = new PortableRuntimeContextId(session, 2);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        using var baseline = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        using var candidate = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        baseline.DisableFusedPredecessorRead();
+        var ids = new List<PortableRuntimeEventId>();
+        foreach (var ledger in new[] { baseline, candidate })
+        {
+            if (mode != PortableLiveCausalMode.Disabled) ledger.EnableCausalIndex(mode);
+            ids.Clear();
+            var sequences = new ulong[2];
+            var previous = default(PortableRuntimeEventId);
+            for (int i = 0; i < 513; ++i)
+            {
+                int lane = i & 1;
+                var ctx = lane == 0 ? a : b;
+                var id = new PortableRuntimeEventId(ctx, ++sequences[lane]);
+                if (i == 160 || i >= 320 && i % 11 == 0)
+                    ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield,
+                        (ulong)i, 0, [previous]));
+                else
+                    ledger.PublishTypedInstruction(id, (ulong)i, typed, Array.Empty<PortableRuntimeEventId>());
+                ids.Add(id);
+                previous = id;
+            }
+            Assert.Throws<InvalidDataException>(() => ledger.PublishTypedInstruction(
+                new(a, sequences[0] + 2), 514, typed, Array.Empty<PortableRuntimeEventId>()));
+            Assert.Equal(513, ledger.EventCount);
+            Assert.False(ledger.IsEventMaterialized(511));
+        }
+        using var expected = new PortableSnapshotTrace(baseline.Events);
+        using var actual = new PortableSnapshotTrace(candidate.Events);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        for (int i = 0; i < ids.Count; ++i)
+        {
+            var left = baseline.Events[i];
+            var right = candidate.Events[i];
+            Assert.Equal(left.Id, right.Id);
+            Assert.Equal(left.LogicalTime, right.LogicalTime);
+            Assert.Equal(left.CommitSequence, right.CommitSequence);
+        }
+        if (mode != PortableLiveCausalMode.Disabled)
+            for (int i = 0; i < ids.Count; i += 17)
+                for (int j = 0; j < ids.Count; j += 19)
+                    Assert.Equal(baseline.CompareCausal(ids[i], ids[j]), candidate.CompareCausal(ids[i], ids[j]));
+    }
+
     [Fact]
     public void CompareDeferredInstructionPublicationAgainstEager()
     {
