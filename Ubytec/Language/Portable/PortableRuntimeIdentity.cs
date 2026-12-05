@@ -12,8 +12,12 @@ public readonly record struct PortableActivationId(PortableRuntimeContextId Cont
 public readonly record struct PortableBindingInstanceId(PortableActivationId Activation, uint BindingIndex);
 /// <summary>Dynamic lexical scope identity, distinct from its source region.</summary>
 public readonly record struct PortableScopeInstanceId(PortableActivationId Activation, ulong Ordinal);
+/// <summary>Identity of a binding in a dynamic lexical scope; not an address or access grant.</summary>
+/// <param name="Scope">Owning dynamic scope instance.</param>
+/// <param name="BindingIndex">Binding ordinal in the admitted function.</param>
 public readonly record struct PortableScopedBindingInstanceId(PortableScopeInstanceId Scope, uint BindingIndex)
 {
+    /// <summary>Invocation owning this dynamic scope.</summary>
     public PortableActivationId Activation => Scope.Activation;
 }
 /// <summary>Context-local event identity; replay may compare ordinals without the session GUID.</summary>
@@ -25,19 +29,44 @@ public readonly record struct PortableRuntimeEvent(
 
 /// <summary>Observed activation lifecycle transition. Leave denotes reaching the pre-RET marker,
 /// not independent proof that RET completed; Abort is coordinator cleanup, not a normal return.</summary>
-public enum PortableLifecycleKind { Enter, Leave, Abort }
+public enum PortableLifecycleKind
+{
+    /// <summary>Observed invocation entry.</summary>
+    Enter,
+    /// <summary>Observed normal exit marker, not independent proof of completed return.</summary>
+    Leave,
+    /// <summary>Explicit coordinator cleanup of an aborted invocation.</summary>
+    Abort
+}
 
 /// <summary>Diagnostic observation of a committed lexical lifetime transition.</summary>
 public readonly record struct PortableObservedScopeEvent(PortableRuntimeEventId Id,
     PortableScopeInstanceId Scope, PortableLoadedInstanceId Instance, int Region, bool Enter)
 {
+    /// <summary>Invocation owning this dynamic scope.</summary>
     public PortableActivationId Activation => Scope.Activation;
 }
+/// <summary>Observed invocation lifecycle transition in the context-local event namespace.</summary>
+/// <param name="Id">Identity of the lifecycle event.</param>
+/// <param name="Activation">Dynamic invocation identity.</param>
+/// <param name="Instance">Loaded executable instance.</param>
+/// <param name="FunctionIndex">Function ordinal in the admitted executable.</param>
+/// <param name="Kind">Observed lifecycle transition.</param>
 public readonly record struct PortableLifecycleEvent(PortableRuntimeEventId Id, PortableActivationId Activation,
     PortableLoadedInstanceId Instance, uint FunctionIndex, PortableLifecycleKind Kind);
 
 /// <summary>Conservative classification of a Linux synchronous signal observation.</summary>
-public enum PortableFaultCategory { Unclassified, IntentionalTrap, ArithmeticSignal, MemorySignal }
+public enum PortableFaultCategory
+{
+    /// <summary>Observation without sufficient evidence for a more specific classification.</summary>
+    Unclassified,
+    /// <summary>Signal matching an attributed intentional trap marker.</summary>
+    IntentionalTrap,
+    /// <summary>Observed synchronous arithmetic signal.</summary>
+    ArithmeticSignal,
+    /// <summary>Observed synchronous memory-access signal.</summary>
+    MemorySignal
+}
 
 /// <summary>Observed fault, with optional static attribution. Signal is a host observation,
 /// not a portable trap reason; an exact UD2 address alone does not prove the signal cause.</summary>

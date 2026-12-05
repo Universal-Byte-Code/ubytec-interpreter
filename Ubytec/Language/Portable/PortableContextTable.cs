@@ -6,23 +6,31 @@ namespace Ubytec.Language.Portable;
 /// <summary>Explicitly declared execution restrictions, not authority grants.</summary>
 public enum PortableExecutionProfile : uint
 {
+    /// <summary>Unrestricted cell execution profile with respect to the contextual restrictions.</summary>
     UnsafeCells = 0,
+    /// <summary>Restricted profile admitting direct execution without indirect calls.</summary>
     DirectOnly = 1,
+    /// <summary>Restricted profile with activation-local callable slots.</summary>
     CallableLocal = 2
 }
 
 /// <summary>Canonical lexical declaration topology; independent of source/AST and native labels.</summary>
 public sealed class PortableContextTable
 {
+    /// <summary>Sentinel for declarations without a lexical parent.</summary>
     public const uint NoIndex = uint.MaxValue;
     // Context v3 introduces explicit contracted BLOCKs and their BREAK targets.
+    /// <summary>Current context table wire version.</summary>
     public const uint WireVersion = 3;
     private readonly uint[] parents;
     private readonly int[] subtreeEnds;
 
+    /// <summary>Declared execution restrictions; not an authority grant.</summary>
     public PortableExecutionProfile Profile { get; }
+    /// <summary>Canonical parent indices in function-table order.</summary>
     public IReadOnlyList<uint> ParentFunctionIndices { get; }
 
+    /// <summary>Validate and snapshot the preorder lexical declaration topology.</summary>
     public PortableContextTable(PortableExecutionProfile profile, IReadOnlyList<uint> parentFunctionIndices)
     {
         ArgumentNullException.ThrowIfNull(parentFunctionIndices);
@@ -53,6 +61,7 @@ public sealed class PortableContextTable
             subtreeEnds[active.Pop()] = parents.Length;
     }
 
+    /// <summary>Encode the context table in its canonical little-endian wire representation.</summary>
     public byte[] Encode()
     {
         byte[] bytes = new byte[checked(12 + 4 * parents.Length)];
@@ -65,6 +74,7 @@ public sealed class PortableContextTable
     }
 
     // Raw wire parser: no dependency on the semantic frontend, AST or typed decoder.
+    /// <summary>Decode a context table that matches the exact function count and supported wire version.</summary>
     public static PortableContextTable Decode(ReadOnlySpan<byte> bytes, int functionCount)
     {
         if (functionCount < 0 || bytes.Length < 12 ||
@@ -80,6 +90,7 @@ public sealed class PortableContextTable
         return new PortableContextTable(profile, parents);
     }
 
+    /// <summary>Reject a function reference outside the caller's permitted lexical declaration context.</summary>
     public void RequireVisible(int caller, uint target)
     {
         if (caller < 0 || caller >= parents.Length || target >= (uint)parents.Length)
@@ -92,6 +103,7 @@ public sealed class PortableContextTable
             throw new InvalidDataException($"FunctionIndex {caller} cannot reference FunctionIndex {target} from its lexical context.");
     }
 
+    /// <summary>Reject a boundary reference that does not designate a top-level function.</summary>
     public void RequireTopLevel(uint function, string boundary)
     {
         if (function >= (uint)parents.Length || parents[(int)function] != NoIndex)
