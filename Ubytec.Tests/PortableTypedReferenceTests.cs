@@ -11,6 +11,44 @@ public sealed class PortableTypedReferenceTests
         new(PrimitiveType.Int64, modifiers, depth);
     private static PortableTypedInstruction Number(ulong bits) => new(Op.Push, LiteralType: I(), LiteralBits: bits);
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OrdinarySlotAndLocalWorkspaceMatchReferenceAtEveryFuelCut(bool parallel)
+    {
+        var function = new PortableTypedFunction([I()], 0, I(),
+            [Number(41), new(Op.Initialize, 0), new(Op.Nop), new(Op.Designate, 0),
+                new(Op.Nop), new(Op.Evaluate), new(Op.Nop), new(Op.Return)]);
+        int[] entries = parallel ? [0, 0] : [0];
+        for (int fuel = 1; fuel <= function.Code.Count + 1; fuel++)
+        {
+            var reference = PortableTypedTemporal.Run([function], entries, fuel: fuel, parallel: parallel,
+                causalMode: PortableLiveCausalMode.Verify, specializeRegions: false);
+            using var expected = reference.Snapshot;
+            var optimized = PortableTypedTemporal.Run([function], entries, fuel: fuel, parallel: parallel,
+                causalMode: PortableLiveCausalMode.Verify);
+            using var actual = optimized.Snapshot;
+            Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+            Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+            Assert.True(PortableSnapshotResources.ReplayEquals(expected.Resources, actual.Resources));
+            Assert.Equal(expected.Round, actual.Round);
+            for (int i = 0; i < entries.Length; i++)
+            {
+                var a = reference.Results[i];
+                var b = optimized.Results[i];
+                Assert.Equal(a.Value, b.Value);
+                Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+                Assert.Equal(a.Fault?.GetType(), b.Fault?.GetType());
+                Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+                if (fuel == function.Code.Count + 1)
+                {
+                    Assert.True(b.OrdinaryTurnReceipts > 0);
+                    Assert.Equal(41L, b.Value!.Value.Bits);
+                }
+            }
+        }
+    }
+
     [Fact]
     public void VerifiedCallMutatesCallerIndividualAndReturnsItsIdentity()
     {
