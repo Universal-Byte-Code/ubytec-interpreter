@@ -422,13 +422,11 @@ internal sealed class PortableCausalTopologyMemo
         }
     }
 
-    private readonly Plan?[] slots;
-    private DagNode?[]? dagSlots;
+    private readonly PortableTopologyMemoTable<Plan> slots;
+    private PortableTopologyMemoTable<DagNode>? dagSlots;
     internal PortableCausalTopologyMemo(int capacity = 256)
     {
-        if (capacity <= 0 || (capacity & (capacity - 1)) != 0)
-            throw new ArgumentOutOfRangeException(nameof(capacity), "Expected power of two.");
-        slots = new Plan?[capacity];
+        slots = new(capacity);
     }
 
     private static ulong Gcd(ulong a, ulong b)
@@ -737,15 +735,9 @@ internal sealed class PortableCausalTopologyMemo
     {
         ++visited;
         if (!useCache) return new DagNode(leaf, left, right, extent, hash);
-        var directory = System.Threading.Volatile.Read(ref dagSlots);
-        if (directory is null)
-        {
-            var created = new DagNode?[slots.Length];
-            directory = System.Threading.Interlocked.CompareExchange(ref dagSlots, created, null) ?? created;
-        }
+        var directory = PortableTopologyMemoTable<DagNode>.Ensure(ref dagSlots, slots.Capacity);
         ulong mixed = unchecked((hash ^ (hash >> 32)) * 0x9E3779B97F4A7C15UL);
-        int index = (int)((mixed ^ (mixed >> 32)) & (ulong)(directory.Length - 1));
-        var existing = System.Threading.Volatile.Read(ref directory[index]);
+        var existing = directory.Probe(mixed ^ (mixed >> 32), out int index);
         if (existing is not null && existing.Hash == hash && existing.Extent == extent &&
             ReferenceEquals(existing.Leaf, leaf) && existing.Left == left && existing.Right == right)
         {
@@ -753,7 +745,7 @@ internal sealed class PortableCausalTopologyMemo
             return existing;
         }
         var node = new DagNode(leaf, left, right, extent, hash);
-        System.Threading.Volatile.Write(ref directory[index], node);
+        directory.Publish(index, node);
         return node;
     }
 
@@ -1691,15 +1683,14 @@ internal sealed class PortableCausalTopologyMemo
         hit = false;
         // Large plans still work, but are never admitted to this cache.
         if (!useCache || scratch.Length > 64) return new Plan(scratch, hash);
-        int index = (int)(hash & (ulong)(slots.Length - 1));
-        var existing = System.Threading.Volatile.Read(ref slots[index]);
+        var existing = slots.Probe(hash, out int index);
         if (existing is not null && existing.Hash == hash && existing.Matches(scratch))
         {
             hit = true;
             return existing;
         }
         var plan = new Plan(scratch, hash);
-        System.Threading.Volatile.Write(ref slots[index], plan);
+        slots.Publish(index, plan);
         return plan;
     }
 }

@@ -57,20 +57,20 @@ internal sealed class PortableTypedRegionPlan
     internal sealed class ShapeMemo
     {
         private const int Capacity = 16;
-        private Step[]?[]? entries;
-        private static int Slot(ReadOnlySpan<Step> shape)
+        private PortableTopologyMemoTable<Step[]>? entries;
+        private static ulong Hash(ReadOnlySpan<Step> shape)
         {
             var hash = new HashCode();
             hash.Add(shape.Length);
             foreach (var step in shape) hash.Add(step);
-            return hash.ToHashCode() & (Capacity - 1);
+            return unchecked((uint)hash.ToHashCode());
         }
 
         internal bool Contains(PortableTypedRegionPlan plan, Region region)
         {
             if (entries is null) return false;
             var shape = plan.ShareableShape(region);
-            return !shape.IsEmpty && entries[Slot(shape)] is { } stored &&
+            return !shape.IsEmpty && entries.Probe(Hash(shape), out _) is { } stored &&
                 shape.SequenceEqual(stored);
         }
 
@@ -78,10 +78,9 @@ internal sealed class PortableTypedRegionPlan
         {
             var shape = plan.ShareableShape(region);
             if (shape.IsEmpty) return;
-            var table = entries ??= new Step[]?[Capacity];
-            int slot = Slot(shape);
-            if (table[slot] is { } stored && shape.SequenceEqual(stored)) return;
-            table[slot] = shape.ToArray();
+            var table = entries ??= new(Capacity);
+            if (table.Probe(Hash(shape), out int slot) is { } stored && shape.SequenceEqual(stored)) return;
+            table.Publish(slot, shape.ToArray());
         }
     }
 

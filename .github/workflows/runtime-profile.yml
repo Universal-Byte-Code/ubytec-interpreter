@@ -15,6 +15,7 @@ on:
       - 'Ubytec.Tests/PortablePublicationShapeBenchmarkTests.cs'
       - 'Ubytec.Tests/PortableTypedReferenceTests.cs'
       - 'Ubytec.Tests/PortableTypedFlowTests.cs'
+      - 'Ubytec.Tests/PortableCausalBoundaryTopologyMemoTests.cs'
   workflow_dispatch:
 jobs:
   focused-regressions:
@@ -26,7 +27,7 @@ jobs:
         with:
           dotnet-version: 9.0.x
       - name: Verify journal and TJIT integration
-        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false --filter "FullyQualifiedName~PortablePublicationShapeBenchmarkTests|FullyQualifiedName~PortableTypedReferenceTests|FullyQualifiedName~PortableTypedFlowTests" --logger "console;verbosity=normal"
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false --filter "FullyQualifiedName~PortablePublicationShapeBenchmarkTests|FullyQualifiedName~PortableTypedReferenceTests|FullyQualifiedName~PortableTypedFlowTests|FullyQualifiedName~PortableCausalBoundaryTopologyMemoTests" --logger "console;verbosity=normal"
   sample:
     runs-on: ubuntu-latest
     timeout-minutes: 25

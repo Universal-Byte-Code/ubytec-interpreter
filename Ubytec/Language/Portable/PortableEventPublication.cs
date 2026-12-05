@@ -344,7 +344,7 @@ internal sealed class PortableDeferredInstructionPage
     internal sealed class PatternMemo
     {
         internal const int Capacity = 16;
-        private readonly AffinePattern?[] patterns = new AffinePattern?[Capacity];
+        private readonly PortableTopologyMemoTable<AffinePattern> patterns = new(Capacity);
         internal long Hits { get; private set; }
         internal long Misses { get; private set; }
         internal int Occupied { get; private set; }
@@ -358,8 +358,7 @@ internal sealed class PortableDeferredInstructionPage
             foreach (var stride in candidate) hash.Add(stride);
             for (int i = 0; i < sitePeriod; ++i)
                 hash.Add(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(rows[i].Typed));
-            int slot = hash.ToHashCode() & (Capacity - 1);
-            var prior = patterns[slot];
+            var prior = patterns.Probe(unchecked((uint)hash.ToHashCode()), out int slot);
             if (prior is not null && prior.Matches(candidate, rows, sitePeriod))
             {
                 Hits++;
@@ -368,7 +367,7 @@ internal sealed class PortableDeferredInstructionPage
             Misses++;
             var pattern = AffinePattern.Create(candidate, rows, sitePeriod);
             if (prior is null) Occupied++;
-            patterns[slot] = pattern;
+            patterns.Publish(slot, pattern);
             return pattern;
         }
 

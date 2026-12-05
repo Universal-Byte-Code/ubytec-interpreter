@@ -7,6 +7,41 @@ namespace Ubytec.Tests;
 public sealed class PortableCausalBoundaryTopologyMemoTests
 {
     [Fact]
+    public void SharedTopologyMemoTableKeepsExactCollisionPolicyWithIndependentDomains()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PortableTopologyMemoTable<string>(0));
+        Assert.Throws<ArgumentOutOfRangeException>(() => new PortableTopologyMemoTable<string>(3));
+        var table = new PortableTopologyMemoTable<string>(1);
+        var other = new PortableTopologyMemoTable<string>(1);
+        Assert.Equal(1, table.Capacity);
+        Assert.Null(table.Probe(ulong.MaxValue, out int slot));
+        var a = new string('A', 5);
+        var b = new string('B', 5);
+        table.Publish(slot, a);
+        var candidate = table.Probe(0, out int collision);
+        Assert.Same(a, candidate); // candidate is NOT evidence of equality
+        Assert.NotEqual(b, candidate);
+        table.Publish(collision, b);
+        Assert.Same(b, table.Probe(ulong.MaxValue, out _));
+        Assert.Null(other.Probe(0, out _));
+        Assert.Equal("AAAAA", a); // eviction cannot invalidate a live entry
+    }
+
+    [Fact]
+    public void LazyTopologyMemoDirectoryIsPublishedOnlyOnceAcrossWorkers()
+    {
+        PortableTopologyMemoTable<string>? directory = null;
+        var observed = new PortableTopologyMemoTable<string>[32];
+        Parallel.For(0, observed.Length, i =>
+            observed[i] = PortableTopologyMemoTable<string>.Ensure(ref directory, 8));
+        Assert.NotNull(directory);
+        Assert.All(observed, x => Assert.Same(directory, x));
+        directory!.Publish(7, "immutable");
+        Assert.Same(directory, PortableTopologyMemoTable<string>.Ensure(ref directory, 8));
+        Assert.Equal("immutable", directory.Probe(ulong.MaxValue, out _));
+    }
+
+    [Fact]
     public void AffineInstancesSharePlanButNotValuesOrCoordinates()
     {
         var memo = new PortableCausalTopologyMemo();
