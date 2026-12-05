@@ -83,7 +83,8 @@ internal static class PortableTypedTemporal
         bool publicBooleanMemo = true, bool swapLocalScratch = true,
         bool unchangedLocalStack = true, bool localStackSuffix = true,
         bool bindingStackSuffix = true, bool extendedStackSuffix = true, bool localStackRotation = true,
-        bool indexedStackEdits = true, bool publicSmallIntegerMemo = false)
+        bool indexedStackEdits = true, bool publicSmallIntegerMemo = false,
+        bool inlineOperandStack = false)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -130,7 +131,7 @@ internal static class PortableTypedTemporal
             unchangedLocalStack: unchangedLocalStack, localStackSuffix: localStackSuffix,
             bindingStackSuffix: bindingStackSuffix, extendedStackSuffix: extendedStackSuffix,
             localStackRotation: localStackRotation, indexedStackEdits: indexedStackEdits,
-            publicSmallIntegerMemo: publicSmallIntegerMemo);
+            publicSmallIntegerMemo: publicSmallIntegerMemo, inlineOperandStack: inlineOperandStack);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -291,13 +292,14 @@ internal static class PortableTypedTemporal
         internal readonly bool ExtendedStackSuffix;
         internal readonly bool LocalStackRotation;
         internal readonly bool IndexedStackEdits;
+        internal readonly bool InlineOperandStack;
 
         internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
             string? closedDigest, bool specializeRegions, bool recurrentRegions, bool causalShapeMemo,
             bool jointRegionPlanning, bool ordinaryTurnReceipts, bool ordinaryLocalWorkspaces, bool singleBindingReceipts,
             bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit, bool publicBooleanMemo, bool swapLocalScratch, bool unchangedLocalStack, bool localStackSuffix, bool bindingStackSuffix, bool extendedStackSuffix, bool localStackRotation, bool indexedStackEdits,
-            bool publicSmallIntegerMemo)
+            bool publicSmallIntegerMemo, bool inlineOperandStack)
         {
             JointRegionPlanning = specializeRegions && recurrentRegions && jointRegionPlanning;
             OrdinaryTurnReceipts = specializeRegions && ordinaryTurnReceipts;
@@ -313,6 +315,7 @@ internal static class PortableTypedTemporal
             ExtendedStackSuffix = LocalStackSuffix && extendedStackSuffix;
             LocalStackRotation = LocalStackSuffix && localStackRotation;
             IndexedStackEdits = LocalStackSuffix && indexedStackEdits;
+            InlineOperandStack = specializeRegions && inlineOperandStack;
             Modules = linked?.Modules ?? [new(new("", closedDigest ?? throw new InvalidDataException("Missing typed payload digest."),
                 Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
                 new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
@@ -401,7 +404,7 @@ internal static class PortableTypedTemporal
         bool designationMemo = false, bool primitiveTypeMemo = false, bool fastLocalCommit = false,
         bool publicBooleanMemo = false, bool swapLocalScratch = false, bool unchangedLocalStack = false, bool localStackSuffix = false,
         bool bindingStackSuffix = false, bool extendedStackSuffix = false, bool localStackRotation = false,
-        bool indexedStackEdits = false, bool publicSmallIntegerMemo = false)
+        bool indexedStackEdits = false, bool publicSmallIntegerMemo = false, bool inlineOperandStack = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -459,7 +462,7 @@ internal static class PortableTypedTemporal
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
             specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts, ordinaryLocalWorkspaces, singleBindingReceipts,
-            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo, swapLocalScratch, unchangedLocalStack, localStackSuffix, bindingStackSuffix, extendedStackSuffix, localStackRotation, indexedStackEdits, publicSmallIntegerMemo);
+            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo, swapLocalScratch, unchangedLocalStack, localStackSuffix, bindingStackSuffix, extendedStackSuffix, localStackRotation, indexedStackEdits, publicSmallIntegerMemo, inlineOperandStack);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
@@ -577,10 +580,10 @@ internal static class PortableTypedTemporal
         internal bool CanPrepareOrdinaryBinding(PortableTypedOperation operation) => operation switch
         {
             PortableTypedOperation.Designate => true,
-            PortableTypedOperation.Initialize => Stack.Count >= 1,
-            PortableTypedOperation.Evaluate => Stack.Count >= 1 && Stack[^1] is Operand.Designation,
+            PortableTypedOperation.Initialize => LocalStack.Count >= 1,
+            PortableTypedOperation.Evaluate => LocalStack.Count >= 1 && LocalStack[^1] is Operand.Designation,
             PortableTypedOperation.Store or PortableTypedOperation.StoreResult =>
-                Stack.Count >= 2 && Stack[^2] is Operand.Designation,
+                LocalStack.Count >= 2 && LocalStack[^2] is Operand.Designation,
             _ => false
         };
 
@@ -638,23 +641,23 @@ internal static class PortableTypedTemporal
                 case PortableTypedOperation.Initialize:
                     remove = 1;
                     update = storage.InitializeSingle(update, Owned[instruction.Argument],
-                        RuntimeCellOperand.CanonicalizeTyped(Stack[^1]));
+                        RuntimeCellOperand.CanonicalizeTyped(LocalStack[^1]));
                     break;
                 case PortableTypedOperation.Evaluate:
                     remove = 1;
-                    append = storage.ReadSingle(update, ((Operand.Designation)Stack[^1]).Identity, AccessBinding);
+                    append = storage.ReadSingle(update, ((Operand.Designation)LocalStack[^1]).Identity, AccessBinding);
                     break;
                 case PortableTypedOperation.Store:
                 case PortableTypedOperation.StoreResult:
                     remove = 2;
-                    var value = RuntimeCellOperand.CanonicalizeTyped(Stack[^1]);
-                    update = storage.WriteSingle(update, ((Operand.Designation)Stack[^2]).Identity, value, AccessBinding);
+                    var value = RuntimeCellOperand.CanonicalizeTyped(LocalStack[^1]);
+                    update = storage.WriteSingle(update, ((Operand.Designation)LocalStack[^2]).Identity, value, AccessBinding);
                     if (instruction.Operation == PortableTypedOperation.StoreResult) append = value;
                     break;
                 default:
                     throw new InvalidOperationException("Unsupported ordinary binding suffix.");
             }
-            if (Stack.Count - remove + (append is null ? 0 : 1) > maxStack)
+            if (LocalStack.Count - remove + (append is null ? 0 : 1) > maxStack)
                 throw new InvalidDataException("Typed temporal stack limit.");
             return (PrepareLocalSuffix(Pc + 1, remove, append), update);
         }
@@ -703,16 +706,19 @@ internal static class PortableTypedTemporal
         {
             if (unchangedLocalStack && regions.TryUnchangedStack(Pc, out int next, out int? reentry))
             {
-                if (Stack.Count > maxStack) throw new InvalidDataException("Typed temporal stack limit.");
+                if (LocalStack.Count > maxStack) throw new InvalidDataException("Typed temporal stack limit.");
                 return (PrepareUnchangedLocalWorkspace(next), reentry);
             }
-            if (localStackSuffix && regions.TryPrepareSuffix(Pc, Stack, maxStack,
+            if (localStackSuffix && LocalStack is ManagedInlineOperandStack inline &&
+                regions.TryPrepareInlineScalar(Pc, inline, maxStack, out int scalarRemove, out var scalar))
+                return (PrepareLocalPublicScalar(Pc + 1, scalarRemove, scalar), null);
+            if (localStackSuffix && regions.TryPrepareSuffix(Pc, LocalStack, maxStack,
                     out int destination, out int? lexicalReentry, out int remove, out var append,
                     extended: extendedStackSuffix))
                 return (PrepareLocalSuffix(destination, remove, append), lexicalReentry);
-            if (localStackRotation && regions.TryPrepareRotation(Pc, Stack.Count, maxStack, out int depth, out int count))
+            if (localStackRotation && regions.TryPrepareRotation(Pc, LocalStack.Count, maxStack, out int depth, out int count))
                 return (PrepareLocalRotation(Pc + 1, depth, count), null);
-            if (indexedStackEdits && regions.TryPrepareIndexedEdit(Pc, Stack.Count, maxStack, out int indexedDepth, out bool move))
+            if (indexedStackEdits && regions.TryPrepareIndexedEdit(Pc, LocalStack.Count, maxStack, out int indexedDepth, out bool move))
                 return (PrepareLocalIndexedEdit(Pc + 1, indexedDepth, move), null);
             return PrepareLocalWorkspace<(PortableTypedRegionPlan Regions, int Pc, int Limit), int?>(
                 (regions, Pc, maxStack), static (state, stack) =>
@@ -1939,6 +1945,8 @@ internal static class PortableTypedTemporal
                 CapabilityFrame = authorityFrame,
                 LoanRows = requiredLoans
             };
+            if (dispatch.InlineOperandStack)
+                frame.AttachStackBacking(new ManagedInlineOperandStack(), new ManagedInlineOperandStack());
             loanRows += requiredLoans;
             activations.Add(new(coordinator.Events[^1].Id, frame.Live, instance, (uint)address.Function,
                 PortableLifecycleKind.Enter));

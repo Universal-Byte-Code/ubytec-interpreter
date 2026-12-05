@@ -9,9 +9,8 @@ namespace Ubytec.Language.Operations;
 // Experimental managed hybrid backing. Public ordinary cells reside inline;
 // identities, aggregate operands and nonpublic cells retain their exact
 // reference representation. This is not guarded or encrypted storage.
-// No runtime adapter attaches this backing until integration is measured.
-internal sealed class ManagedInlineOperandStack : IRuntimeStackBacking<Operand>,
-    IReadOnlyList<Operand>, IRuntimeScalarStack, IRuntimeStackMoves
+// The closed typed runtime attaches this backing only by experimental opt-in.
+internal sealed class ManagedInlineOperandStack : IRuntimeDifferentialStack<Operand>, IRuntimeScalarStack, IRuntimeStackMoves
 {
     private readonly record struct Slot(RuntimeCellValue Scalar, Operand? Reference)
     {
@@ -74,6 +73,21 @@ internal sealed class ManagedInlineOperandStack : IRuntimeStackBacking<Operand>,
         span[top - 1] = Slot.FromScalar(value);
         slots.RemoveAt(top);
         return true;
+    }
+
+    public void EnsureCapacity(int capacity) => slots.EnsureCapacity(capacity);
+    public void RemoveSuffix(int count) => slots.RemoveRange(slots.Count - count, count);
+    public void RotateSuffix(int depth, int count)
+    {
+        int start = slots.Count - depth;
+        for (int i = 0; i < count; ++i) MoveCellToTop(start);
+    }
+
+    public void AppendPublicScalar(RuntimeCellValue value)
+    {
+        if (value.Visibility != PortableEventVisibility.Public)
+            throw new InvalidOperationException("Inline scalar receipt requires public visibility.");
+        slots.Add(Slot.FromScalar(value));
     }
 
     public void Append(Operand value) => slots.Add(Slot.From(value));

@@ -46,6 +46,7 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-indexed-stack-edits", "paired_indexed_edits");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_small_integer_memo", "public-small-integer-memo");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-suffix", "paired_all_suffix");
+        RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_inline_operand_stack", "inline-operand-stack");
         return;
     }
     RunAblation(workload, expected, expectedContexts);
@@ -68,6 +69,7 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-binding-stack-suffix", "paired_binding_suffix");
     if (workload is "scalar" or "two-parallel" or "two-serial")
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_small_integer_memo", "public-small-integer-memo");
+    RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_inline_operand_stack", "inline-operand-stack");
     return;
 }
 Func<Outcome> execute = Workload(workload, new ProfileOptions(mode));
@@ -168,7 +170,8 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         extendedStackSuffix: options.Name != "no-extended-stack-suffix",
         localStackRotation: options.Name != "no-local-stack-rotation",
         indexedStackEdits: options.Name != "no-indexed-stack-edits",
-        publicSmallIntegerMemo: options.Name == "public-small-integer-memo");
+        publicSmallIntegerMemo: options.Name == "public-small-integer-memo",
+        inlineOperandStack: options.Name == "inline-operand-stack");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {

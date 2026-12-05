@@ -251,6 +251,37 @@ internal sealed class PortableTypedRegionPlan
         return true;
     }
 
+    // Compute a public result without creating an operand wrapper or
+    // modifying the live inline backing. Nonpublic cells use the existing
+    // reference-producing route, preserving its confidentiality contract.
+    internal bool TryPrepareInlineScalar(int pc, ManagedInlineOperandStack stack, int maxStack,
+        out int remove, out RuntimeCellValue result)
+    {
+        var step = steps[pc];
+        remove = 0;
+        result = default;
+        if (step.Kind is not (Kind.Scalar or Kind.Power)) return false;
+        bool unary = step.Kind == Kind.Scalar && RuntimeCellOperand.IsUnary(step.Opcode);
+        remove = unary ? 1 : 2;
+        if (stack.Count < remove) return false;
+        var right = stack.ReadScalar(stack.Count - 1);
+        var left = unary ? right : stack.ReadScalar(stack.Count - 2);
+        if (left.Visibility != PortableEventVisibility.Public ||
+            right.Visibility != PortableEventVisibility.Public) return false;
+        if (step.Kind == Kind.Power)
+            result = RuntimeCellOperand.PowerValue(left, right, left.Type);
+        else
+        {
+            var type = RuntimeOperandTypes.ScalarResult(step.Opcode, left.Type, right.Type);
+            if (unary) result = RuntimeCellOperand.UnaryValue(step.Opcode, right, type);
+            else if (!RuntimeCellOperand.TryBinaryValue(step.Opcode, left, right, type, out result))
+                throw new InvalidDataException("Typed reference scalar trap.");
+        }
+        if (stack.Count - remove + 1 > maxStack)
+            throw new InvalidDataException("Typed temporal stack limit.");
+        return true;
+    }
+
     internal bool TryPrepareRotation(int pc, int stackCount, int maxStack, out int depth, out int count)
     {
         var step = steps[pc];

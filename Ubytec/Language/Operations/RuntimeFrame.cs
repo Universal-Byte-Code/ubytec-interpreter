@@ -12,6 +12,16 @@ internal interface IRuntimeStackBacking<T> : IList<T> where T : class
     void CopyFrom(IRuntimeStackBacking<T> source);
 }
 
+// Only managed experimental backings opt in. Guarded/native backings keep
+// their original workspace and confidentiality contracts.
+internal interface IRuntimeDifferentialStack<T> : IRuntimeStackBacking<T>, IReadOnlyList<T> where T : class
+{
+    void EnsureCapacity(int capacity);
+    void RemoveSuffix(int count);
+    void RotateSuffix(int depth, int count);
+    void AppendPublicScalar(RuntimeCellValue value);
+}
+
 /// <summary>State common to every admitted managed activation. Backend-specific
 /// storage and continuations are separate from the program counter and operand
 /// stack. An unentered frame is a pending call, not a live identity.</summary>
@@ -39,6 +49,9 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     internal List<TOperand> Stack = [];
     private IRuntimeStackBacking<TOperand>? stackBacking;
     private IRuntimeStackBacking<TOperand>? stackScratch;
+    private IRuntimeDifferentialStack<TOperand>? differentialStack;
+    protected IReadOnlyList<TOperand> LocalStack => differentialStack is { } backing ? backing : Stack;
+    private int LocalCount => differentialStack is { } backing ? ((IReadOnlyList<TOperand>)backing).Count : Stack.Count;
     private ulong workspaceGeneration;
     bool IRuntimeWorkspaceGeneration.IsCurrent(ulong generation) => workspaceGeneration == generation;
     private List<TOperand>? managedScratch;
@@ -49,6 +62,8 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     private int suffixRotateDepth, suffixRotateCount;
     private int suffixIndexedRemoveDepth;
     private TOperand? suffixValue;
+    private RuntimeCellValue suffixScalar;
+    private bool suffixHasScalar;
 
     private void ClearLocalSuffix()
     {
@@ -56,6 +71,8 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         suffixCount = suffixRemove = 0;
         suffixRotateDepth = suffixRotateCount = suffixIndexedRemoveDepth = 0;
         suffixValue = null;
+        suffixScalar = default;
+        suffixHasScalar = false;
     }
 
     internal readonly record struct LocalWorkspaceReceipt(
@@ -75,7 +92,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.WorkspaceOpen))
         {
             RequireExecutable();
-            if (!reuseManagedScratch || stackBacking is not null)
+            if (!reuseManagedScratch || (stackBacking is not null && differentialStack is null))
                 throw new InvalidOperationException("Local workspace requires managed reusable scratch.");
             generation = checked(++workspaceGeneration);
             sealedLocalGeneration = 0;
@@ -84,7 +101,8 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
             pc = Pc;
             managedScratch ??= new List<TOperand>();
             managedScratch.Clear();
-            managedScratch.AddRange(Stack);
+            if (differentialStack is null) managedScratch.AddRange(Stack);
+            else managedScratch.AddRange(differentialStack);
         }
         try
         {
@@ -107,7 +125,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     {
         using var phase = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.WorkspaceOpen);
         RequireExecutable();
-        if (!reuseManagedScratch || stackBacking is not null)
+        if (!reuseManagedScratch || (stackBacking is not null && differentialStack is null))
             throw new InvalidOperationException("Local workspace requires managed reusable scratch.");
         ulong generation = checked(++workspaceGeneration);
         // Revoke any previously borrowed scratch before clearing it.
@@ -124,16 +142,21 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     {
         using var phase = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.WorkspaceOpen);
         RequireExecutable();
-        if (!reuseManagedScratch || stackBacking is not null || remove < 0 ||
-            remove > 2 || remove > Stack.Count)
+        if (!reuseManagedScratch || (stackBacking is not null && differentialStack is null) || remove < 0 ||
+            remove > 2 || remove > LocalCount)
             throw new InvalidOperationException("Invalid local suffix workspace.");
         ulong generation = checked(++workspaceGeneration);
         sealedLocalGeneration = 0;
         sealedLocalUnchanged = false;
         ClearLocalSuffix();
         managedScratch?.Clear();
-        int count = Stack.Count;
-        if (append is not null) Stack.EnsureCapacity(checked(count - remove + 1));
+        int count = LocalCount;
+        if (append is not null)
+        {
+            int capacity = checked(count - remove + 1);
+            if (differentialStack is null) Stack.EnsureCapacity(capacity);
+            else differentialStack.EnsureCapacity(capacity);
+        }
         suffixCount = count;
         suffixRemove = remove;
         suffixValue = append;
@@ -142,11 +165,24 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         return new(this, generation, Pc, nextPc);
     }
 
+    // Scalar result stays by value from speculative calculation to commit.
+    // It cannot enter a guarded/native backing or carry a secret label.
+    protected LocalWorkspaceReceipt PrepareLocalPublicScalar(int nextPc, int remove, RuntimeCellValue value)
+    {
+        if (differentialStack is null || value.Visibility != PortableEventVisibility.Public ||
+            remove is < 1 or > 2)
+            throw new InvalidOperationException("Invalid inline scalar workspace.");
+        var receipt = PrepareLocalSuffix(nextPc, remove, null);
+        suffixScalar = value;
+        suffixHasScalar = true;
+        return receipt;
+    }
+
     // A small rotation contains no speculative operand references. Its
     // coordinates belong to this exact sealed stack generation.
     protected LocalWorkspaceReceipt PrepareLocalRotation(int nextPc, int depth, int count)
     {
-        if (depth < 2 || depth > 6 || depth > Stack.Count ||
+        if (depth < 2 || depth > 6 || depth > LocalCount ||
             count < 1 || count >= depth)
             throw new InvalidOperationException("Invalid local rotation workspace.");
         var receipt = PrepareLocalSuffix(nextPc, 0, null);
@@ -159,7 +195,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     // of the affected segment. Moving a cell cannot grow the live list.
     protected LocalWorkspaceReceipt PrepareLocalIndexedEdit(int nextPc, int depth, bool move)
     {
-        if (depth < 1 || depth > Stack.Count)
+        if (depth < 1 || depth > LocalCount)
             throw new InvalidOperationException("Invalid local indexed workspace.");
         var receipt = PrepareLocalSuffix(nextPc, 0, null);
         if (move)
@@ -177,8 +213,8 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     internal void ValidateLocalWorkspace(LocalWorkspaceReceipt receipt)
     {
         RequireExecutable();
-        if (!reuseManagedScratch || stackBacking is not null || (!sealedLocalUnchanged && !sealedLocalSuffix && managedScratch is null) ||
-            (sealedLocalSuffix && Stack.Count != suffixCount) ||
+        if (!reuseManagedScratch || (stackBacking is not null && differentialStack is null) || (!sealedLocalUnchanged && !sealedLocalSuffix && managedScratch is null) ||
+            (sealedLocalSuffix && LocalCount != suffixCount) ||
             !ReferenceEquals(receipt.Owner, this) || receipt.Generation == 0 ||
             receipt.Generation != workspaceGeneration || receipt.Generation != sealedLocalGeneration ||
             receipt.StartPc != Pc)
@@ -204,7 +240,19 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
             var append = suffixValue;
             int depth = suffixRotateDepth, rotate = suffixRotateCount;
             int indexedRemove = suffixIndexedRemoveDepth;
+            bool hasScalar = suffixHasScalar;
+            var scalar = suffixScalar;
             ClearLocalSuffix();
+            if (differentialStack is { } inline)
+            {
+                if (indexedRemove != 0) inline.RemoveAt(LocalCount - indexedRemove);
+                if (depth != 0) inline.RotateSuffix(depth, rotate);
+                if (remove != 0) inline.RemoveSuffix(remove);
+                if (hasScalar) inline.AppendPublicScalar(scalar);
+                else if (append is not null) inline.Append(append);
+                Pc = receipt.NextPc;
+                return;
+            }
             if (indexedRemove != 0) Stack.RemoveAt(Stack.Count - indexedRemove);
             if (depth > 6)
             {
@@ -228,7 +276,12 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
             Pc = receipt.NextPc;
             return;
         }
-        if (swapLocalScratch)
+        if (differentialStack is { } backing)
+        {
+            backing.Replace(managedScratch!);
+            managedScratch!.Clear();
+        }
+        else if (swapLocalScratch)
         {
             // Only the closed local adapter opts in. Its static callback
             // never retains the raw list; older generic leases have already
@@ -258,6 +311,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
             throw new InvalidOperationException("Scratch must be empty and independent.");
         stackBacking = backing;
         stackScratch = scratch;
+        differentialStack = backing as IRuntimeDifferentialStack<TOperand>;
     }
 
     // Only after the admitted proposal has been consumed and workers joined.
@@ -277,6 +331,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         Stack.Clear();
         stackBacking = backing;
         stackScratch = scratch;
+        differentialStack = backing as IRuntimeDifferentialStack<TOperand>;
         workspaceGeneration = generation;
     }
 
@@ -375,7 +430,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         }
         stackScratch.Clear();
         stackScratch.CopyFrom(stackBacking!);
-        return new(stackScratch, this, Pc, generation);
+        return new(stackScratch, this, Pc, generation, leaseStack: differentialStack is not null);
     }
 
     // Revocation/repreparation happens after workers have joined. Invalidate
@@ -386,7 +441,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         ClearLocalSuffix();
         stackScratch?.Clear();
         managedScratch?.Clear();
-        if (!reuseManagedScratch || stackBacking is not null) managedScratch = null;
+        if (!reuseManagedScratch || (stackBacking is not null && differentialStack is null)) managedScratch = null;
     }
 
     // Session owner calls this only after the continuation's return value
@@ -399,6 +454,8 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         managedScratch?.Clear();
         managedScratch = null;
         Stack.Clear();
+        differentialStack?.Clear();
+        if (differentialStack is not null) stackScratch?.Clear();
         EraseOwnedArguments();
         Arguments = null;
         returned = null;
