@@ -11,6 +11,7 @@ using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portabl
 if (args.Length == 1 && args[0] == "inline-stack-kernel")
 {
     RunInlineStackKernel();
+    RunInlineRotationKernel();
     return;
 }
 if (args.Length == 2 && args[0] == "allocations")
@@ -552,6 +553,57 @@ static void RunInlineStackKernel()
             Console.WriteLine(FormattableString.Invariant(
                 $"{metric}_summary,{depth},{pairs},{operations},{median:F6},{(median - 1) * 100:F3},{ratios.Count(r => r < 1)},{Median(bytesDelta):F6}"));
         }
+    }
+}
+
+static void RunInlineRotationKernel()
+{
+    const int iterations = 100_000, pairs = 12;
+    foreach (var (depth, count) in new[] { (2, 1), (3, 1), (4, 2), (6, 2), (128, 1) })
+    {
+        var input = Enumerable.Range(1, depth)
+            .Select(i => RuntimeCellOperand.Typed(PrimitiveType.UInt64, (ulong)i)).ToArray();
+        (double Ns, long Bytes) Measure(bool optimized)
+        {
+            var stack = new ManagedInlineOperandStack(depth);
+            stack.Replace(input);
+            long bytes = GC.GetAllocatedBytesForCurrentThread();
+            long start = Stopwatch.GetTimestamp();
+            if (optimized)
+                for (int i = 0; i < iterations; ++i) stack.RotateSuffix(depth, count);
+            else
+                for (int i = 0; i < iterations; ++i)
+                    for (int j = 0; j < count; ++j) stack.MoveCellToTop(0);
+            double ns = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+            bytes = GC.GetAllocatedBytesForCurrentThread() - bytes;
+            int shift = (iterations * count) % depth;
+            if (stack.Count != depth || !stack.SequenceEqual(input.Skip(shift).Concat(input.Take(shift))))
+                throw new InvalidDataException("Inline rotation kernel permutation mismatch.");
+            return (ns, bytes);
+        }
+        var ratios = new double[pairs];
+        var delta = new double[pairs];
+        Console.WriteLine("inline_rotation_pair,depth,count,pair,operations,baseline_ns,candidate_ns,baseline_bytes,candidate_bytes,ratio");
+        for (int pair = -2; pair < pairs; ++pair)
+        {
+            (double Ns, long Bytes) a, b;
+            if ((pair & 1) == 0) { a = Measure(false); b = Measure(true); }
+            else { b = Measure(true); a = Measure(false); }
+            if (pair < 0) continue;
+            ratios[pair] = b.Ns / a.Ns;
+            delta[pair] = (double)(b.Bytes - a.Bytes) / iterations;
+            Console.WriteLine(FormattableString.Invariant(
+                $"inline_rotation_pair,{depth},{count},{pair},{iterations},{a.Ns:F0},{b.Ns:F0},{a.Bytes},{b.Bytes},{ratios[pair]:F6}"));
+        }
+        static double Median(double[] values)
+        {
+            var sorted = values.Order().ToArray();
+            return (sorted[5] + sorted[6]) / 2;
+        }
+        double median = Median(ratios);
+        Console.WriteLine("inline_rotation_summary,depth,count,pairs,operations,median_ratio,median_delta_pct,candidate_wins,median_bytes_delta_per_operation");
+        Console.WriteLine(FormattableString.Invariant(
+            $"inline_rotation_summary,{depth},{count},{pairs},{iterations},{median:F6},{(median - 1) * 100:F3},{ratios.Count(r => r < 1)},{Median(delta):F6}"));
     }
 }
 

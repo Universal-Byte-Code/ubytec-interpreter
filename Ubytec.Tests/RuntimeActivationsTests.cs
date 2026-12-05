@@ -84,6 +84,43 @@ public sealed class RuntimeActivationsTests
         Assert.Equal(42L, stack.ReadScalar(1).Bits);
     }
 
+    [Theory]
+    [InlineData(2, 1)]
+    [InlineData(3, 1)]
+    [InlineData(3, 2)]
+    [InlineData(4, 2)]
+    [InlineData(6, 2)]
+    [InlineData(128, 1)]
+    [InlineData(128, 2)]
+    [InlineData(6, 3)]
+    public void ManagedInlineRotationPreservesMixedCellsAndReferenceIdentity(int depth, int count)
+    {
+        var type = Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64;
+        var prefix = RuntimeCellOperand.Typed(type, 999, Ubytec.Language.Portable.PortableEventVisibility.Secret);
+        var secret = RuntimeCellOperand.Typed(type, 42, Ubytec.Language.Portable.PortableEventVisibility.Secret);
+        var designation = new EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId,
+            RuntimeCellValue>.Designation(default);
+        var stack = new ManagedInlineOperandStack();
+        stack.Add(prefix);
+        for (int i = 0; i < depth; ++i)
+        {
+            if (i == 0) stack.Add(designation);
+            else if (i == 1) stack.Add(secret);
+            else stack.Add(RuntimeCellOperand.Typed(type, (ulong)i));
+        }
+        var original = stack.Snapshot();
+        var expected = original.Take(1).Concat(original.Skip(1 + count))
+            .Concat(original.Skip(1).Take(count)).ToArray();
+        using var enumerator = stack.GetEnumerator();
+        Assert.True(enumerator.MoveNext());
+        stack.RotateSuffix(depth, count);
+        Assert.Throws<InvalidOperationException>(() => enumerator.MoveNext());
+        Assert.Equal(expected, stack.Snapshot().ToArray());
+        Assert.Same(prefix, stack[0]);
+        Assert.Same(designation, stack[1 + depth - count]);
+        Assert.Same(secret, stack[1 + ((1 + depth - count) % depth)]);
+    }
+
     [Fact]
     public void ManagedInlineDirectKernelMatchesInterfaceArithmeticAndFaults()
     {

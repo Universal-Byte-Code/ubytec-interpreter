@@ -85,6 +85,28 @@ internal sealed class ManagedInlineOperandStack : IRuntimeDifferentialStack<Oper
     public void RotateSuffix(int depth, int count)
     {
         int start = slots.Count - depth;
+        // The admitted differential receipts rotate one or two original
+        // cells. Shift the overlapping remainder once, not once per cell.
+        // List indexer writes also invalidate any existing enumerator.
+        if (depth >= 2 && depth <= slots.Count && count is 1 or 2 && count < depth)
+        {
+            var suffix = CollectionsMarshal.AsSpan(slots).Slice(start, depth);
+            var first = suffix[0];
+            if (count == 1)
+            {
+                suffix[1..].CopyTo(suffix);
+                slots[slots.Count - 1] = first;
+            }
+            else
+            {
+                var second = suffix[1];
+                suffix[2..].CopyTo(suffix);
+                slots[slots.Count - 2] = first;
+                slots[slots.Count - 1] = second;
+            }
+            return;
+        }
+        // Preserve the existing generic movement behavior for other shapes.
         for (int i = 0; i < count; ++i) MoveCellToTop(start);
     }
 
