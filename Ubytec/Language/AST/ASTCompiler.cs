@@ -23,9 +23,9 @@ namespace Ubytec.Language.AST
     /// </summary>
     /// <remarks>
     /// The <see cref="ASTCompiler"/> is split across partial definitions:
-    /// - Parsing and opcode generation (<see cref="Parse"/>).
-    /// - Syntax tree construction (<see cref="CompileSyntax"/> and <see cref="BuildSyntaxTree"/>).
-    /// - Assembly code emission (<see cref="CompileAST"/>, <see cref="CompileSentence"/>, <see cref="CompileBlockNode"/>).
+    /// - Parsing and opcode generation (<see cref="Parse(SyntaxToken[])"/>).
+    /// - Syntax tree construction (<see cref="CompileSyntax"/>).
+    /// - Assembly code emission (<see cref="CompileAST(SyntaxTree)"/>).
     /// Errors encountered during tree construction are captured in <see cref="CompileSyntaxError"/> records.
     /// </remarks>
     public static partial class ASTCompiler
@@ -343,6 +343,8 @@ namespace Ubytec.Language.AST
         /// A <see cref="Queue{ValueType}"/> into which parsed operand values are enqueued
         /// for subsequent opcode creation.
         /// </param>
+        /// <param name="nominalResolver">Optional resolver for nominal type identifiers.</param>
+        /// <param name="supportsNominalType">Whether the instruction accepts nominal type operands.</param>
         /// <exception cref="IlegalTokenException">
         /// Thrown if the token is recognized as an illegal or invalid operand (e.g., unsupported symbol).
         /// </exception>

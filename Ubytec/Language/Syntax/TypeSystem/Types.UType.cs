@@ -5,6 +5,12 @@ namespace Ubytec.Language.Syntax.TypeSystem
     
     public static partial class Types
     {
+        /// <summary>One outer-to-inner declaration layer; a null binder is contextual.
+        /// This is nominal type information, not an individual or authority.</summary>
+        /// <param name="Binder">Common-medium binder, or null for a contextual layer.</param>
+        /// <param name="Inner">Next inner domain layer, if present.</param>
+        public sealed record DesignationDomainLayer(Guid? Binder, DesignationDomainLayer? Inner);
+
         /// <summary>
         /// Represents a type descriptor in the Ubytec type system, including primitive category,
         /// modifiers such as array or nullability, and optional identifier and name.
@@ -15,9 +21,11 @@ namespace Ubytec.Language.Syntax.TypeSystem
         /// <param name="name">Optional custom name; defaults to the <paramref name="type"/> name.</param>
         /// <param name="fixedArraySize">If <paramref name="modifiers"/> includes <c>TypeModifiers.IsArray</c>, this
         /// specifies the fixed size of the array; defaults to 1 for non-array types.</param>
+        /// <param name="designationDepth">Number of outer designation constructors.</param>
+        /// <param name="designationDomains">Optional explicit outer-to-inner domain layers.</param>
         /// <remarks>
         /// <para>
-        /// Use <see cref="FromOperands(byte, int)"/> to reconstruct a <see cref="UType"/> from
+        /// Use <see cref="UType.FromOperands(byte, int)"/> to reconstruct a <see cref="UType"/> from
         /// low-level operand bytes.</para>
         /// </remarks>
         /// <example>
@@ -39,10 +47,6 @@ namespace Ubytec.Language.Syntax.TypeSystem
         /// Console.WriteLine(t4); // "Byte?[]?"
         /// </code>
         /// </example>
-        /// <summary>One outer-to-inner declaration layer; a null binder is contextual.
-        /// This is nominal type information, not an individual or authority.</summary>
-        public sealed record DesignationDomainLayer(Guid? Binder, DesignationDomainLayer? Inner);
-
         [StructLayout(LayoutKind.Sequential)]
         [CLSCompliant(true)]
         [method:CLSCompliant(false)]

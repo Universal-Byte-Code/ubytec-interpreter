@@ -131,6 +131,7 @@ public sealed class PortableCausalBoundaryTopologyMemoTests
         Assert.All(observed, x => Assert.Same(directory, x));
         directory!.Publish(7, "immutable");
         Assert.Same(directory, PortableTopologyMemoTable<string>.Ensure(ref directory, 8));
+        Assert.NotNull(directory);
         Assert.Equal("immutable", directory.Probe(ulong.MaxValue, out _));
     }
 

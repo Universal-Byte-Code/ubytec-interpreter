@@ -34,6 +34,7 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
             return;
         }
         entries = new object[committed.Count];
+        Span<byte> key = stackalloc byte[32];
         try
         {
             for (int i = 0; i < entries.Length; i++)
@@ -46,7 +47,6 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
                     hasSecrets = true;
                     if (cipher is null)
                     {
-                        Span<byte> key = stackalloc byte[32];
                         try { RandomNumberGenerator.Fill(key); cipher = new AesGcm(key, 16); }
                         finally { CryptographicOperations.ZeroMemory(key); }
                     }

@@ -1660,7 +1660,8 @@ internal static class PortableTypedTemporal
         {
             // The one-use receipt is consumed before publication. The
             // workspace still enforces frame, PC, generation and ownership.
-            var regions = dispatch.Sites[frame.Plan].Regions;
+            var regions = dispatch.Sites[frame.Plan].Regions
+                ?? throw new InvalidOperationException("Local turn left its admitted region.");
             // A joint continuation is constructed only from a region of
             // this immutable plan. Its exact activation, frame, PC and
             // interval guard can also prove membership in the local ISA.
@@ -1671,7 +1672,7 @@ internal static class PortableTypedTemporal
             bool reuse = candidate is { } cached && ReferenceEquals(cached.Frame, frame) &&
                 cached.Activation == frame.Live && ReferenceEquals(cached.Plan, regions) &&
                 cached.NextPc == startPc && cached.Region.Contains(startPc);
-            if ((!dispatch.CertifiedRegionAdmission || !reuse) && regions?.Contains(startPc) != true)
+            if ((!dispatch.CertifiedRegionAdmission || !reuse) && !regions.Contains(startPc))
                 throw new InvalidOperationException("Local turn left its admitted region.");
             frame.ValidateLocalWorkspace(prepared.LocalWorkspace);
             // ValidateLocalWorkspace requires receipt.StartPc == frame.Pc.
@@ -1687,7 +1688,7 @@ internal static class PortableTypedTemporal
             }
             else
             {
-                hasRegion = regions!.TryGetRegion(startPc, out region);
+                hasRegion = regions.TryGetRegion(startPc, out region);
                 wasHot = hasRegion && frame.IsHotRegion(region.Start);
             }
             // Historical causal visits may warm a new activation's site
