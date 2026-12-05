@@ -176,7 +176,8 @@ internal sealed class PortableTypedRegionPlan
     // published here, and all complex or unsupported stack shapes fall
     // back to the original workspace evaluator.
     internal bool TryPrepareSuffix(int pc, IReadOnlyList<Operand> stack, int maxStack,
-        out int next, out int? reentry, out int remove, out Operand? append)
+        out int next, out int? reentry, out int remove, out Operand? append,
+        bool extended = false)
     {
         var step = steps[pc];
         next = pc + 1;
@@ -190,6 +191,30 @@ internal sealed class PortableTypedRegionPlan
                 break;
             case Kind.Stack when step.Opcode == 0x12 && stack.Count >= 1:
                 remove = 1;
+                break;
+            // Preserve CoreInstruction's underflow/limit error contract
+            // by falling back on a failed guard rather than translating it.
+            case Kind.Stack when extended && step.Opcode == 0x13 &&
+                stack.Count >= 1 && stack.Count < maxStack:
+                append = stack[^1];
+                break;
+            case Kind.Stack when extended && step.Opcode == 0x16 &&
+                stack.Count >= 2 && stack.Count < maxStack:
+                append = stack[^2];
+                break;
+            case Kind.Stack when extended && step.Opcode == 0x1D &&
+                (uint)step.Argument < (uint)stack.Count && stack.Count < maxStack:
+                append = stack[stack.Count - 1 - step.Argument];
+                break;
+            case Kind.Stack when extended && step.Opcode == 0x17 && stack.Count >= 2:
+                remove = 2;
+                append = stack[^1];
+                break;
+            case Kind.Power when extended && stack.Count >= 2:
+                remove = 2;
+                var leftPower = stack[^2];
+                append = RuntimeCellOperand.Power(leftPower, stack[^1],
+                    RuntimeCellOperand.Scalar(leftPower).Type);
                 break;
             case Kind.Scalar:
             {

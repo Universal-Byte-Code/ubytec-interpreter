@@ -444,6 +444,71 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(0x13, 0)]
+    [InlineData(0x16, 0)]
+    [InlineData(0x17, 0)]
+    [InlineData(0x1D, 2)]
+    public void ExtendedSuffixMatchesCoreStackOperationsAndPreservesOperandIdentity(int opcode, int argument)
+    {
+        var function = new PortableTypedFunction([], 0, I(),
+            [new(Op.Stack, argument, (byte)opcode), new(Op.Return)]);
+        var plan = new PortableTypedRegionPlan(function, new PortableTypedLexicalTopology(function));
+        var input = new[] {
+            Ubytec.Language.Operations.RuntimeCellOperand.Typed(PrimitiveType.Int64, 11),
+            Ubytec.Language.Operations.RuntimeCellOperand.Typed(PrimitiveType.Int64, 22, PortableEventVisibility.Secret),
+            Ubytec.Language.Operations.RuntimeCellOperand.Typed(PrimitiveType.Int64, 33) };
+        var original = input.ToList();
+        var expected = input.ToList();
+        int expectedNext = plan.Apply(0, expected, 16, out var expectedReentry);
+        Assert.True(plan.TryPrepareSuffix(0, original, 16, out int next, out var reentry,
+            out int remove, out var append, extended: true));
+        Assert.Equal(input, original.ToArray());
+        original.RemoveRange(original.Count - remove, remove);
+        if (append is not null) original.Add(append);
+        Assert.Equal(expectedNext, next);
+        Assert.Equal(expectedReentry, reentry);
+        Assert.Equal(expected.Count, original.Count);
+        for (int i = 0; i < expected.Count; i++) Assert.Same(expected[i], original[i]);
+        if (opcode != 0x17)
+        {
+            Assert.False(plan.TryPrepareSuffix(0, input, input.Length, out _, out _, out _, out _, extended: true));
+            Assert.Throws<InvalidOperationException>(() => plan.Apply(0, input.ToList(), input.Length, out _));
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 128)]
+    [InlineData(true, 128)]
+    [InlineData(true, 4)]
+    public void ExtendedSuffixPreservesPowerAndStackReplay(bool parallel, int fuel)
+    {
+        var root = new PortableTypedFunction([], 0, I(),
+            [Number(2), Number(3), new(Op.Power), new(Op.Stack, Opcode: 0x13),
+             new(Op.Stack, Opcode: 0x16), new(Op.Stack, 2, 0x1D),
+             new(Op.Stack, Opcode: 0x17), new(Op.Stack, Opcode: 0x12),
+             new(Op.Stack, Opcode: 0x12), new(Op.Return)]);
+        var baseline = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, extendedStackSuffix: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+            if (fuel == 128)
+            {
+                Assert.Null(optimized.Results[i].Fault);
+                Assert.Equal(8L, optimized.Results[i].Value!.Value.Bits);
+            }
+        }
+    }
+
     [Fact]
     public void ReadonlyLoanAndIdentityOnlyForwardingWorkWithAttenuatedRights()
     {

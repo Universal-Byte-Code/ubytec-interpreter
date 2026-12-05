@@ -82,7 +82,7 @@ internal static class PortableTypedTemporal
         bool adaptiveGapSerial = true, bool stableRoundDispatch = false,
         bool publicBooleanMemo = true, bool swapLocalScratch = true,
         bool unchangedLocalStack = true, bool localStackSuffix = true,
-        bool bindingStackSuffix = true)
+        bool bindingStackSuffix = true, bool extendedStackSuffix = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -127,7 +127,7 @@ internal static class PortableTypedTemporal
             primitiveTypeMemo: primitiveTypeMemo, fastLocalCommit: fastLocalCommit,
             publicBooleanMemo: publicBooleanMemo, swapLocalScratch: swapLocalScratch,
             unchangedLocalStack: unchangedLocalStack, localStackSuffix: localStackSuffix,
-            bindingStackSuffix: bindingStackSuffix);
+            bindingStackSuffix: bindingStackSuffix, extendedStackSuffix: extendedStackSuffix);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -285,12 +285,13 @@ internal static class PortableTypedTemporal
         internal readonly bool UnchangedLocalStack;
         internal readonly bool LocalStackSuffix;
         internal readonly bool BindingStackSuffix;
+        internal readonly bool ExtendedStackSuffix;
 
         internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
             string? closedDigest, bool specializeRegions, bool recurrentRegions, bool causalShapeMemo,
             bool jointRegionPlanning, bool ordinaryTurnReceipts, bool ordinaryLocalWorkspaces, bool singleBindingReceipts,
-            bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit, bool publicBooleanMemo, bool swapLocalScratch, bool unchangedLocalStack, bool localStackSuffix, bool bindingStackSuffix)
+            bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit, bool publicBooleanMemo, bool swapLocalScratch, bool unchangedLocalStack, bool localStackSuffix, bool bindingStackSuffix, bool extendedStackSuffix)
         {
             JointRegionPlanning = specializeRegions && recurrentRegions && jointRegionPlanning;
             OrdinaryTurnReceipts = specializeRegions && ordinaryTurnReceipts;
@@ -303,6 +304,7 @@ internal static class PortableTypedTemporal
             UnchangedLocalStack = specializeRegions && unchangedLocalStack;
             LocalStackSuffix = specializeRegions && localStackSuffix;
             BindingStackSuffix = LocalStackSuffix && SingleBindingReceipts && bindingStackSuffix;
+            ExtendedStackSuffix = LocalStackSuffix && extendedStackSuffix;
             Modules = linked?.Modules ?? [new(new("", closedDigest ?? throw new InvalidDataException("Missing typed payload digest."),
                 Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
                 new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
@@ -389,7 +391,7 @@ internal static class PortableTypedTemporal
         bool ordinaryTurnReceipts = false, bool ordinaryLocalWorkspaces = false, bool singleBindingReceipts = false,
         bool designationMemo = false, bool primitiveTypeMemo = false, bool fastLocalCommit = false,
         bool publicBooleanMemo = false, bool swapLocalScratch = false, bool unchangedLocalStack = false, bool localStackSuffix = false,
-        bool bindingStackSuffix = false)
+        bool bindingStackSuffix = false, bool extendedStackSuffix = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -447,7 +449,7 @@ internal static class PortableTypedTemporal
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
             specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts, ordinaryLocalWorkspaces, singleBindingReceipts,
-            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo, swapLocalScratch, unchangedLocalStack, localStackSuffix, bindingStackSuffix);
+            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo, swapLocalScratch, unchangedLocalStack, localStackSuffix, bindingStackSuffix, extendedStackSuffix);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
@@ -686,7 +688,7 @@ internal static class PortableTypedTemporal
                 });
 
         internal (LocalWorkspaceReceipt Receipt, int? Result) PrepareRegion(PortableTypedRegionPlan regions, int maxStack,
-            bool unchangedLocalStack, bool localStackSuffix)
+            bool unchangedLocalStack, bool localStackSuffix, bool extendedStackSuffix)
         {
             if (unchangedLocalStack && regions.TryUnchangedStack(Pc, out int next, out int? reentry))
             {
@@ -694,7 +696,8 @@ internal static class PortableTypedTemporal
                 return (PrepareUnchangedLocalWorkspace(next), reentry);
             }
             if (localStackSuffix && regions.TryPrepareSuffix(Pc, Stack, maxStack,
-                    out int destination, out int? lexicalReentry, out int remove, out var append))
+                    out int destination, out int? lexicalReentry, out int remove, out var append,
+                    extended: extendedStackSuffix))
                 return (PrepareLocalSuffix(destination, remove, append), lexicalReentry);
             return PrepareLocalWorkspace<(PortableTypedRegionPlan Regions, int Pc, int Limit), int?>(
                 (regions, Pc, maxStack), static (state, stack) =>
@@ -920,7 +923,8 @@ internal static class PortableTypedTemporal
                 var function = site.Function;
                 if (site.Regions is { } regions && regions.Contains(frame.Pc))
                 {
-                    var prepared = frame.PrepareRegion(regions, maxStack, dispatch.UnchangedLocalStack, dispatch.LocalStackSuffix);
+                    var prepared = frame.PrepareRegion(regions, maxStack, dispatch.UnchangedLocalStack,
+                        dispatch.LocalStackSuffix, dispatch.ExtendedStackSuffix);
                     return new Prepared(null, prepared.Receipt, prepared.Result, localTurns, generation);
                 }
                 var ins = function.Code[frame.Pc];
