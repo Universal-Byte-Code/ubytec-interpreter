@@ -263,6 +263,28 @@ internal sealed class PortableTypedRegionPlan
         return depth != 0 && stackCount >= depth && stackCount <= maxStack;
     }
 
+    internal bool TryPrepareIndexedEdit(int pc, int stackCount, int maxStack, out int depth, out bool move)
+    {
+        var step = steps[pc];
+        depth = 0;
+        move = false;
+        if (step.Kind != Kind.Stack || (uint)step.Argument >= (uint)stackCount)
+            return false;
+        if (step.Opcode == 0x18 && stackCount - 1 <= maxStack)
+        {
+            depth = step.Argument + 1;
+            return true;
+        }
+        if (step.Opcode == 0x1E && (step.Argument == 0 || step.Argument >= 6) &&
+            stackCount <= maxStack)
+        {
+            depth = step.Argument + 1;
+            move = true;
+            return true;
+        }
+        return false;
+    }
+
     internal int Apply(int pc, IList<Operand> stack, int maxStack, out int? reenter)
     {
         var step = steps[pc];

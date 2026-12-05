@@ -37,6 +37,7 @@ if (args[1] == "ablation")
         // specializations, and compare the combined differential route.
         RunPairedFastCommit(workload, expected, expectedContexts, "no-extended-stack-suffix", "paired_extended_suffix");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-rotation", "paired_rotation");
+        RunPairedFastCommit(workload, expected, expectedContexts, "no-indexed-stack-edits", "paired_indexed_edits");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-suffix", "paired_all_suffix");
         return;
     }
@@ -156,7 +157,8 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         localStackSuffix: options.Name != "no-local-stack-suffix",
         bindingStackSuffix: options.Name != "no-binding-stack-suffix",
         extendedStackSuffix: options.Name != "no-extended-stack-suffix",
-        localStackRotation: options.Name != "no-local-stack-rotation");
+        localStackRotation: options.Name != "no-local-stack-rotation",
+        indexedStackEdits: options.Name != "no-indexed-stack-edits");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {
@@ -188,6 +190,8 @@ static Func<Outcome> StackMovement(int depth, ProfileOptions options)
         new(Op.Stack, Opcode: 0x13), new(Op.Stack, Opcode: 0x12),
         new(Op.Stack, Opcode: 0x16), new(Op.Stack, Opcode: 0x12),
         new(Op.Stack, depth - 1, 0x1D), new(Op.Stack, Opcode: 0x12),
+        new(Op.Stack, depth - 1, 0x1E),
+        new(Op.Stack, depth - 1, 0x1D), new(Op.Stack, depth, 0x18),
         new(Op.Stack, Opcode: 0x13), new(Op.Stack, Opcode: 0x17),
         Push(2), Push(3), new(Op.Power), new(Op.Stack, Opcode: 0x12),
         new(Op.Designate, 0), new(Op.Designate, 0), new(Op.Evaluate),
@@ -209,6 +213,7 @@ static long ExpectedStack(int depth)
     int[] values = Enumerable.Range(1, depth).ToArray();
     (int Depth, int Count)[] rotations = [(2, 1), (3, 1), (4, 2), (6, 2), (6, 1)];
     for (int iteration = 0; iteration < 2047; ++iteration)
+    {
         foreach (var (size, count) in rotations)
         {
             int start = depth - size;
@@ -216,6 +221,12 @@ static long ExpectedStack(int depth)
             for (int i = 0; i < size; ++i)
                 values[start + i] = original[(i + count) % size];
         }
+        // Both ROLL and copy-bottom/drop-original rotate the whole stack.
+        int first = values[0], second = values[1];
+        Array.Copy(values, 2, values, 0, depth - 2);
+        values[^2] = first;
+        values[^1] = second;
+    }
     return values[^1];
 }
 
@@ -334,7 +345,7 @@ static void RunAblation(string workload, long? expected, int contexts)
 {
     string[] names = ["adaptive", "disabled", "sparse", "no-feedback", "no-shapes",
         "no-frontier", "fixed-parallel", "no-joint", "no-period-hints",
-        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "stable-round-dispatch", "no-public-boolean-memo", "no-local-scratch-swap", "no-unchanged-local-stack", "no-local-stack-suffix", "no-binding-stack-suffix", "no-extended-stack-suffix", "no-local-stack-rotation"];
+        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "stable-round-dispatch", "no-public-boolean-memo", "no-local-scratch-swap", "no-unchanged-local-stack", "no-local-stack-suffix", "no-binding-stack-suffix", "no-extended-stack-suffix", "no-local-stack-rotation", "no-indexed-stack-edits"];
     var variants = names.Select(name => Workload(workload, new ProfileOptions(name))).ToArray();
     int events;
     // Replay equivalence is checked outside the timed interval. All

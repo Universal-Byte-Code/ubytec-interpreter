@@ -425,6 +425,8 @@ public sealed class RuntimeActivationsTests
     private sealed class TestFrame(bool reuse = false, bool swap = false) : RuntimeFrame<string, string>("test", [], reuseManagedScratch: reuse, swapLocalScratch: swap)
     {
         internal LocalWorkspaceReceipt PrepareUnchanged(int nextPc) => PrepareUnchangedLocalWorkspace(nextPc);
+        internal LocalWorkspaceReceipt PrepareIndexedEdit(int nextPc, int depth, bool move) =>
+            PrepareLocalIndexedEdit(nextPc, depth, move);
         internal LocalWorkspaceReceipt PrepareRotation(int nextPc, int depth, int count) =>
             PrepareLocalRotation(nextPc, depth, count);
         internal LocalWorkspaceReceipt PrepareSuffix(int nextPc, int remove, string? append) =>
@@ -814,6 +816,41 @@ public sealed class RuntimeActivationsTests
             .Concat(input.Skip(input.Length - depth + count))
             .Concat(input.Skip(input.Length - depth).Take(count)).ToArray();
         Assert.Equal(expected, frame.Stack.ToArray());
+        Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(receipt));
+        Assert.Equal(1, frame.Pc);
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(7, true)]
+    [InlineData(128, true)]
+    [InlineData(1, false)]
+    [InlineData(7, false)]
+    [InlineData(128, false)]
+    public void LocalIndexedEditPreservesExactOrderAndRejectsStaleReceipt(int depth, bool move)
+    {
+        var frame = new TestFrame(reuse: true, swap: true);
+        var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new Ubytec.Language.Portable.PortableActivationId(context, 1);
+        frame.Activation = activation;
+        frame.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1), _ => new(activation, 1), (_, _) => { });
+        frame.CompleteEntry();
+        var input = Enumerable.Range(0, 129).Select(i => i.ToString()).ToArray();
+        frame.Stack.AddRange(input);
+        var live = frame.Stack;
+        var stale = frame.PrepareIndexedEdit(1, depth, move);
+        frame.DiscardWorkspace();
+        Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(stale));
+        Assert.Equal(input, frame.Stack.ToArray());
+        var receipt = frame.PrepareIndexedEdit(1, depth, move);
+        Assert.Equal(input, frame.Stack.ToArray());
+        frame.CommitLocalWorkspace(receipt);
+        Assert.Same(live, frame.Stack);
+        var expected = input.ToList();
+        var value = expected[expected.Count - depth];
+        expected.RemoveAt(expected.Count - depth);
+        if (move) expected.Add(value);
+        Assert.Equal(expected, frame.Stack);
         Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(receipt));
         Assert.Equal(1, frame.Pc);
     }

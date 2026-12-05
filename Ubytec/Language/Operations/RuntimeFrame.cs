@@ -47,13 +47,14 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     private bool sealedLocalSuffix;
     private int suffixCount, suffixRemove;
     private int suffixRotateDepth, suffixRotateCount;
+    private int suffixIndexedRemoveDepth;
     private TOperand? suffixValue;
 
     private void ClearLocalSuffix()
     {
         sealedLocalSuffix = false;
         suffixCount = suffixRemove = 0;
-        suffixRotateDepth = suffixRotateCount = 0;
+        suffixRotateDepth = suffixRotateCount = suffixIndexedRemoveDepth = 0;
         suffixValue = null;
     }
 
@@ -154,6 +155,25 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         return receipt;
     }
 
+    // Indexed edits keep only an exact depth, never a speculative copy
+    // of the affected segment. Moving a cell cannot grow the live list.
+    protected LocalWorkspaceReceipt PrepareLocalIndexedEdit(int nextPc, int depth, bool move)
+    {
+        if (depth < 1 || depth > Stack.Count)
+            throw new InvalidOperationException("Invalid local indexed workspace.");
+        var receipt = PrepareLocalSuffix(nextPc, 0, null);
+        if (move)
+        {
+            if (depth > 1)
+            {
+                suffixRotateDepth = depth;
+                suffixRotateCount = 1;
+            }
+        }
+        else suffixIndexedRemoveDepth = depth;
+        return receipt;
+    }
+
     internal void ValidateLocalWorkspace(LocalWorkspaceReceipt receipt)
     {
         RequireExecutable();
@@ -183,8 +203,17 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
             int remove = suffixRemove;
             var append = suffixValue;
             int depth = suffixRotateDepth, rotate = suffixRotateCount;
+            int indexedRemove = suffixIndexedRemoveDepth;
             ClearLocalSuffix();
-            if (depth != 0)
+            if (indexedRemove != 0) Stack.RemoveAt(Stack.Count - indexedRemove);
+            if (depth > 6)
+            {
+                int start = Stack.Count - depth;
+                var value = Stack[start];
+                Stack.RemoveAt(start);
+                Stack.Add(value);
+            }
+            else if (depth != 0)
             {
                 int start = Stack.Count - depth;
                 for (int i = 0; i < rotate; i++)
