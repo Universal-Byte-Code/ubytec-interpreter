@@ -5,8 +5,10 @@ using static Ubytec.Language.Tools.FormattingHelper;
 
 namespace Ubytec.Language.HighLevel.NASM
 {
+    /// <summary>Legacy NASM emission helper. Append the text section and optional process entry-point export.</summary>
     public struct NASM_Text<T> where T : IUbytecHighLevelEntity
     {
+        /// <summary>Append the text section and optional process entry-point export.</summary>
         public NASM_Text(
             CompilationScopes scopes,
             StringBuilder sb,

@@ -54,6 +54,7 @@ public sealed class PortableEventObservationAuthority : IDisposable
         finally { CryptographicOperations.ZeroMemory(key); }
     }
 
+    /// <summary>Public structural event timeline without secret payloads.</summary>
     [CLSCompliant(false)]
     public IReadOnlyList<PortableOrderedEvent> PublicTimeline => publicTimeline;
 
@@ -160,6 +161,7 @@ public sealed class PortableEventObservationCapability
         if (revoked) throw new SecurityException("Event observation capability revoked.");
     }
 
+    /// <summary>Read an event through this capability, subject to its scope and revocation.</summary>
     [CLSCompliant(false)]
     public PortablePublishedEvent Read(PortableRuntimeEventId id)
     {
@@ -170,6 +172,7 @@ public sealed class PortableEventObservationCapability
         }
     }
 
+    /// <summary>Project the timeline with payload access limited by this capability.</summary>
     [CLSCompliant(false)]
     public IReadOnlyList<PortableEventObservation> ProjectTimeline()
     {

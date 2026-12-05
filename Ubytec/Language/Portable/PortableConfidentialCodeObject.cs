@@ -12,6 +12,7 @@ public sealed class ConfidentialCodeIdentity
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private readonly byte[] digest;
 
+    /// <summary>Bind confidential code identity to the declaration and supplied digest pins.</summary>
     public ConfidentialCodeIdentity(string authority, string module, string version, Guid declarationId,
         ReadOnlySpan<byte> interfaceDigest, ReadOnlySpan<byte> tableContextDigest)
     {
@@ -30,6 +31,7 @@ public sealed class ConfidentialCodeIdentity
         digest = hash.GetHashAndReset();
     }
 
+    /// <summary>Return a defensive copy of the code identity digest.</summary>
     public byte[] ExportDigest() => digest.ToArray();
 
     private static void AppendName(IncrementalHash hash, string name)
@@ -50,6 +52,7 @@ public sealed class ConfidentialCodeIdentity
 /// trusted enclave, source extraction, or a guarantee of managed-memory erasure.</summary>
 public static class PortableConfidentialCodeObject
 {
+    /// <summary>Derive the protection context for the code identity and extension link.</summary>
     public static ConfidentialProtectionContext Context(ConfidentialCodeIdentity identity,
         ExtensionOpcodeLink link, ConfidentialProtectionProfile profile,
         ConfidentialRecipient device, ConfidentialRecipient authority)
@@ -63,6 +66,7 @@ public static class PortableConfidentialCodeObject
         return new(hash.GetHashAndReset(), profile, device, authority);
     }
 
+    /// <summary>Encode and seal relocatable code under the selected recipient policy.</summary>
     public static byte[] Seal(IReadOnlyList<IReadOnlyList<RelocatableInstruction>> functions,
         ConfidentialCodeIdentity identity, ExtensionOpcodeLink link,
         ConfidentialProtectionProfile profile, ConfidentialRecipient device, ConfidentialRecipient authority,

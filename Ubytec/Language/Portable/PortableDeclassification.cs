@@ -63,6 +63,7 @@ public sealed partial class PortableTemporalCoordinator
     // Host authorization between rounds. No raw scalar supplied by the
     // requestor: the capability selects one immutable observation, not an
     // arbitrary value with the same bits or a whole confidentiality domain.
+    /// <summary>Issue a context-bound capability for one committed secret observation, valid through the specified round.</summary>
     [CLSCompliant(false)]
     public PortableDeclassificationCapability GrantDeclassification(PortableRuntimeContextId context,
         PortableRuntimeEventId source, ulong validThroughRound)
@@ -97,6 +98,7 @@ public sealed partial class PortableTemporalCoordinator
         ContextVisibility(context.Ordinal) == PortableEventVisibility.Secret &&
         grant.Revoked is null && grant.Consumed is null && Round <= grant.Through;
 
+    /// <summary>Revoke the identified release capability at a coordinator boundary.</summary>
     public void RevokeDeclassification(PortableDeclassificationCapability capability)
     {
         RequireBoundary();

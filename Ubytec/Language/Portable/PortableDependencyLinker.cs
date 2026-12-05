@@ -3,7 +3,12 @@ namespace Ubytec.Language.Portable;
 /// <summary>Resolution status is not a runtime grant or a callable capability.</summary>
 public enum PortableImportResolutionKind
 {
-    External, LinkedProvider, Supervisor
+    /// <summary>Import remains externally mediated.</summary>
+    External,
+    /// <summary>Import matched an explicitly linked provider.</summary>
+    LinkedProvider,
+    /// <summary>Import targets the reserved supervisor namespace.</summary>
+    Supervisor
 }
 
 /// <summary>Identity of an import slot before and after linking.</summary>
@@ -30,6 +35,7 @@ public sealed record PortableDependencyLinkResult(PortableModuleLinkResult Link,
 [CLSCompliant(false)]
 public static class PortableDependencyLinker
 {
+    /// <summary>Reserved namespace for supervisor-mediated imports.</summary>
     public const string SupervisorModule = "ubytec.runtime";
 
     /// <summary>Resolve only against explicitly supplied, verified libraries. Missing modules may

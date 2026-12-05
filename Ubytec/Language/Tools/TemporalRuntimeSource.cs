@@ -4,6 +4,7 @@ namespace Ubytec.Language.Tools;
 /// This is build-time composition, not a portable module linker or an execution dependency.</summary>
 public static class TemporalRuntimeSource
 {
+    /// <summary>Compose the manifest-listed runtime and library fragments into one source module.</summary>
     public static string Compose(string directory)
     {
         string[] names = File.ReadAllLines(Path.Combine(directory, "sources.txt"))

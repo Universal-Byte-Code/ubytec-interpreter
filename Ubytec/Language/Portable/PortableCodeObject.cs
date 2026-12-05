@@ -11,7 +11,9 @@ namespace Ubytec.Language.Portable;
 /// Function and table indices are kept in one existing module coordinate space.</summary>
 public static class PortableCodeObject
 {
+    /// <summary>Maximum number of functions in a portable code object.</summary>
     public const int MaxFunctions = 65536;
+    /// <summary>Maximum number of instructions accepted in a portable code object.</summary>
     public const int MaxInstructions = 1000000;
     private static ReadOnlySpan<byte> Magic => "UBCO"u8;
 

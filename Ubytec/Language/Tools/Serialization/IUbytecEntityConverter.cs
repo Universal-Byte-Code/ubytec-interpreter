@@ -9,6 +9,7 @@ namespace Ubytec.Language.Tools.Serialization
     /// </summary>
     public class IUbytecEntityConverter : JsonConverter<IUbytecEntity>
     {
+        /// <summary>Resolve the entity discriminator and deserialize the matching entity type.</summary>
         public override IUbytecEntity? Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
         {
             using var document = JsonDocument.ParseValue(ref reader);
@@ -36,6 +37,7 @@ namespace Ubytec.Language.Tools.Serialization
             return (IUbytecEntity?)JsonSerializer.Deserialize(json, targetType, options);
         }
 
+        /// <summary>Serialize the concrete entity with its type discriminator.</summary>
         public override void Write(Utf8JsonWriter writer, IUbytecEntity value, JsonSerializerOptions options)
         {
             using var document = JsonDocument.Parse(JsonSerializer.Serialize(value, value.GetType(), options));

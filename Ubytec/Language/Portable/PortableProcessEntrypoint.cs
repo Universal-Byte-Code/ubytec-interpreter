@@ -14,8 +14,10 @@ public sealed record PortableProcessEntrypointInfo(uint? FunctionIndex);
 /// </summary>
 public static class PortableProcessEntrypoint
 {
+    /// <summary>Portable module section kind for process entry-point metadata.</summary>
     [CLSCompliant(false)]
     public const ushort SectionKind = 0x0017;
+    /// <summary>Wire sentinel representing the absence of a function index.</summary>
     [CLSCompliant(false)]
     public const uint NoIndex = uint.MaxValue;
 

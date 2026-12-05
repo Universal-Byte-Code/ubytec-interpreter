@@ -40,6 +40,7 @@ namespace Ubytec.Language.Syntax.Scopes
         private readonly FinalizersTracker _finalizersTracker = new();
         private readonly Dictionary<string, int> _labelCounters = new(StringComparer.Ordinal);
 
+        /// <summary>Return a snapshot of the current compilation scope sequence.</summary>
         public ScopeContext[] All => [.. _scopeTracker];
 
         /// <summary>Allocates a deterministic label within the nearest function/action frame.</summary>

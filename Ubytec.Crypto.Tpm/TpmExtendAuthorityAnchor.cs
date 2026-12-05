@@ -70,7 +70,9 @@ public interface ITpmAuthorityNvLease : IDisposable
 /// irreversible NV extend. Missing or corrupt mappings must fail closed.</summary>
 public interface ITpmAuthorityRecordStore
 {
+    /// <summary>Read the record selected by the authenticated NV root.</summary>
     byte[] Read(ReadOnlySpan<byte> root);
+    /// <summary>Stage a content-addressed record before extending the NV root.</summary>
     void Stage(ReadOnlySpan<byte> root, ReadOnlySpan<byte> record);
 }
 
@@ -149,6 +151,7 @@ public sealed class TpmExtendAuthorityAnchor : IConfidentialAuthorityAnchor
             throw new CryptographicException("TPM authority extension outcome mismatch.");
     }
 
+    /// <summary>Read the current artifact digest register through the enrolled TPM index.</summary>
     public byte[] ReadCurrent(ReadOnlySpan<byte> artifact)
     {
         RequireArtifact(artifact);
@@ -156,6 +159,7 @@ public sealed class TpmExtendAuthorityAnchor : IConfidentialAuthorityAnchor
         return Resolve(ReadRoot(lease));
     }
 
+    /// <summary>Initialize the register only from the enrolled baseline.</summary>
     public bool TryInitialize(ReadOnlySpan<byte> artifact, ReadOnlySpan<byte> genesis)
     {
         RequireArtifact(artifact);
@@ -173,6 +177,7 @@ public sealed class TpmExtendAuthorityAnchor : IConfidentialAuthorityAnchor
         return true;
     }
 
+    /// <summary>Publish a successor if the current record matches the expected digest under the authenticated lease.</summary>
     public bool TryCompareExchange(ReadOnlySpan<byte> artifact, ReadOnlySpan<byte> expected,
         ReadOnlySpan<byte> successor)
     {
@@ -207,6 +212,7 @@ public sealed class TpmAuthorityFileRecordStore : ITpmAuthorityRecordStore
         return Path.Combine(directory, Convert.ToHexString(root) + ".nvmap");
     }
 
+    /// <summary>Read the record associated with the supplied root from the trusted directory.</summary>
     public byte[] Read(ReadOnlySpan<byte> root)
     {
         using var stream = new FileStream(RecordPath(root), FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -216,6 +222,7 @@ public sealed class TpmAuthorityFileRecordStore : ITpmAuthorityRecordStore
         return record;
     }
 
+    /// <summary>Stage the record for the supplied root before publication.</summary>
     public void Stage(ReadOnlySpan<byte> root, ReadOnlySpan<byte> record)
     {
         if (record.Length != 64) throw new ArgumentException("Expected NV mapping record.");

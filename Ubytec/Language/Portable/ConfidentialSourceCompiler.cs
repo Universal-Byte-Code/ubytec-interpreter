@@ -9,7 +9,14 @@ using Action = Ubytec.Language.HighLevel.Action;
 
 namespace Ubytec.Language.Portable;
 
-public enum ConfidentialCallableKind : byte { Function = 1, Action = 2 }
+/// <summary>Public kind of a protected callable.</summary>
+public enum ConfidentialCallableKind : byte
+{
+    /// <summary>Function declaration.</summary>
+    Function = 1,
+    /// <summary>Void action declaration.</summary>
+    Action = 2
+}
 
 /// <summary>Public, scalar callable contract. No parameter names, frame layout,
 /// source, body digest, or private table content is published.</summary>

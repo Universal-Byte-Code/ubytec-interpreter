@@ -19,6 +19,7 @@ public static class PortableNativeActivationTrace
         internal RuntimeScopeStack ScopeStack { get; } = new();
     }
 
+    /// <summary>Consume native observation evidence against the supplied portable artifact, execution profile and resolved provenance.</summary>
     [CLSCompliant(false)]
     public static PortableNativeTraceResult Consume(ReadOnlySpan<byte> ubcm, PortableExecutionProfile profile,
         PortableElfProvenance map, ReadOnlySpan<byte> elf, string observations)

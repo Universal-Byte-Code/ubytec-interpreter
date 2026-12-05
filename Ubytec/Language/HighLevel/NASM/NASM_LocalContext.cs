@@ -6,8 +6,10 @@ using static Ubytec.Language.Tools.FormattingHelper;
 
 namespace Ubytec.Language.HighLevel.NASM
 {
+    /// <summary>Legacy NASM emission helper. Append the compiled local declaration context.</summary>
     public struct NASM_LocalContext<T> where T : IUbytecHighLevelEntity
     {
+        /// <summary>Append the compiled local declaration context.</summary>
         public NASM_LocalContext(CompilationScopes scopes, StringBuilder sb, T contextEntity, bool nullableLocalContext = false)
         {
             if (!contextEntity.HasProperty(nameof(Module.LocalContext))) throw new NotImplementedException($"Property {nameof(Module.LocalContext)} does not exists in type {typeof(T).Name}.");

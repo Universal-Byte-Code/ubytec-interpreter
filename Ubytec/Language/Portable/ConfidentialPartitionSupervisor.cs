@@ -37,6 +37,7 @@ public sealed class ConfidentialPartitionSupervisor
     private readonly Func<Guid, ConfidentialEntityOpenPolicy> entityPolicy;
     private readonly IConfidentialAuthorityStore? authorityStore;
 
+    /// <summary>Bind a partition source to its expected artifact digest and trusted opening policies.</summary>
     [CLSCompliant(false)]
     public ConfidentialPartitionSupervisor(ConfidentialPartitionSource package,
         ReadOnlySpan<byte> expectedDigest, ExtensionOpcodeLink link,
@@ -412,6 +413,7 @@ public sealed class ConfidentialPartitionSupervisor
         });
     }
 
+    /// <summary>Execute an invocation admitted by this supervisor within the configured resource bounds.</summary>
     [CLSCompliant(false)]
     public ConfidentialInvocationResult Invoke(ConfidentialPartitionInvocation capability,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,

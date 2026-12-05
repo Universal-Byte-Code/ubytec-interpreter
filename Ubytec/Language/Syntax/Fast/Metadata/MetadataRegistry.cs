@@ -70,8 +70,10 @@ public unsafe struct MetadataRegistry : IDisposable
         }
     }
 
+    /// <summary>Number of entries in the live owner; zero when no live owner remains.</summary>
     public readonly uint Count => owner is { IsClosed: false } value ? value.Count : 0;
 
+    /// <summary>Allocate a native metadata registry with the requested initial capacity.</summary>
     public MetadataRegistry(uint capacity) => owner = new Owner(capacity);
 
     private readonly Owner RequireOwner() => owner is { IsClosed: false } value
@@ -97,6 +99,7 @@ public unsafe struct MetadataRegistry : IDisposable
         finally { GC.KeepAlive(storage); }
     }
 
+    /// <summary>Decode the value of the first matching metadata key, if present.</summary>
     public readonly bool TryGetValue(string key, out string? value)
     {
         value = null;
@@ -148,5 +151,6 @@ public unsafe struct MetadataRegistry : IDisposable
         return storage.Entries + index;
     }
 
+    /// <summary>Release the shared native owner; aliases must no longer access the backing storage.</summary>
     public void Dispose() => owner?.Dispose();
 }

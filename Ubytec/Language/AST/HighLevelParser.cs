@@ -8,6 +8,7 @@ using Enum = Ubytec.Language.HighLevel.Enum;
 namespace Ubytec.Language.AST;
 using static Ubytec.Language.Tools.SyntaxTokenScopeHelper;
 
+/// <summary>Parse high-level Ubytec token sequences into declaration models.</summary>
 public static partial class HighLevelParser
 {
     // ──────────────────────────  private state  ──────────────────────────

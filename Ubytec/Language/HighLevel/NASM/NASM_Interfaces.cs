@@ -6,8 +6,10 @@ using static Ubytec.Language.Tools.FormattingHelper;
 
 namespace Ubytec.Language.HighLevel.NASM
 {
+    /// <summary>Legacy NASM emission helper. Append compiled interface declarations.</summary>
     public struct NASM_Interfaces<T> where T : IUbytecHighLevelEntity
     {
+        /// <summary>Append compiled interface declarations.</summary>
         public NASM_Interfaces(
             CompilationScopes scopes,
             StringBuilder sb,

@@ -9,7 +9,12 @@ namespace Ubytec.Language.Portable;
 /// Windows or Linux and do not silently downgrade. Not a TEE.</summary>
 public enum ConfidentialPlaintextMemory
 {
-    Managed = 0, Guarded = 1, GuardedLocked = 2
+    /// <summary>Managed plaintext staging buffer.</summary>
+    Managed = 0,
+    /// <summary>Native staging with guard pages.</summary>
+    Guarded = 1,
+    /// <summary>Guarded native staging requiring locked memory.</summary>
+    GuardedLocked = 2
 }
 
 /// <summary>Private owner of one authenticated payload. Spans are borrowed

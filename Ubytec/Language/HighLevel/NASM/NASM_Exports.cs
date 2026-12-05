@@ -7,8 +7,10 @@ using static Ubytec.Language.Tools.FormattingHelper;
 
 namespace Ubytec.Language.HighLevel.NASM
 {
+    /// <summary>Legacy NASM emission helper. Append global symbol directives for functions declared global.</summary>
     public struct NASM_Exports<T> where T : IUbytecHighLevelEntity
     {
+        /// <summary>Append global symbol directives for functions declared global.</summary>
         public NASM_Exports(
             CompilationScopes scopes,
             StringBuilder sb,
