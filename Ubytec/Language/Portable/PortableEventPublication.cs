@@ -292,36 +292,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     PortableEventDomain domain = PortableEventDomain.Diagnostic) : IDisposable
 {
     private readonly record struct Stored(PortableAdmittedOrder Order, PortableEncryptedEventPayload? Secret);
-    // Local event sequences are dense and start at one. Store a contiguous
-    // prefix implicitly and allocate only global offsets after interleaving.
-    // The session is checked before looking up any context ordinal.
-    private sealed class ContextIndex(int first)
-    {
-        private int prefix;
-        private List<int>? tail;
-        internal int Count => prefix + (tail?.Count ?? 0);
-        internal int Last => tail is { Count: > 0 } ? tail[^1] : first + prefix - 1;
-
-        internal void Append(int index)
-        {
-            if (tail is null && index == first + prefix) prefix++;
-            else (tail ??= []).Add(index);
-        }
-
-        internal bool TryResolve(ulong sequence, out int index)
-        {
-            if (sequence == 0 || sequence > (ulong)Count)
-            {
-                index = -1;
-                return false;
-            }
-            int offset = (int)(sequence - 1);
-            index = offset < prefix ? first + offset : tail![offset - prefix];
-            return true;
-        }
-    }
-
-    private readonly Dictionary<ulong, ContextIndex> _indices = new();
+    private readonly Dictionary<ulong, PortableContextEventIndex> _indices = new();
 
     private bool TryGetOrder(PortableRuntimeEventId id, out PortableAdmittedOrder order)
     {
@@ -541,7 +512,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 throw new InvalidDataException("Event identity domains disagree.");
         }
         ulong logical;
-        ContextIndex? index;
+        PortableContextEventIndex? index;
         PortableAdmittedOrder last;
         var causal = _causal;
         PortableAdmittedOrder latestDependency = default;
@@ -661,7 +632,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             int position = _events.Count;
             if (index is null)
             {
-                index = new ContextIndex(position);
+                index = new PortableContextEventIndex();
                 _indices.Add(id.Context.Ordinal, index);
             }
             index.Append(position);

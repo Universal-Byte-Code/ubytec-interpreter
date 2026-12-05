@@ -8,6 +8,116 @@ namespace Ubytec.Tests;
 public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper output)
 {
     [Fact]
+    public void AffineContextIndexHandlesStableAndIrregularTopologyWithoutLosingPositions()
+    {
+        var index = new PortableContextEventIndex();
+        var expected = new List<int>();
+        void Add(int position) { index.Append(position); expected.Add(position); }
+        for (int i = 0; i < 10_000; i++) Add(7 + i * 3);
+        Assert.Equal(10_000, index.AffinePrefixLength);
+        Assert.Equal(0, index.TailBlocks);
+        int next = expected[^1] + 8;
+        int block = PortableContextEventIndex.BlockSize;
+        for (int i = 0; i < block; i++) Add(next + i * 2);
+        Assert.Equal(1, index.TailBlocks);
+        Assert.Equal(0, index.ExplicitBlocks);
+        var random = new Random(1234);
+        for (int i = 0; i < block * 3 + 9; i++) Add(expected[^1] + random.Next(1, 25));
+        Assert.Equal(5, index.TailBlocks);
+        Assert.True(index.ExplicitBlocks > 0);
+        Assert.Equal(expected.Count, index.Count);
+        Assert.Equal(expected[^1], index.Last);
+        for (int i = 0; i < expected.Count; i++)
+        {
+            Assert.True(index.TryResolve((ulong)i + 1, out int position));
+            Assert.Equal(expected[i], position);
+        }
+        Assert.False(index.TryResolve(0, out _));
+        Assert.False(index.TryResolve((ulong)expected.Count + 1, out _));
+        Assert.False(index.TryResolve(ulong.MaxValue, out _));
+        Assert.Throws<InvalidDataException>(() => index.Append(index.Last));
+        Assert.Equal(expected.Count, index.Count);
+    }
+
+    [Fact]
+    public void AffineContextIndexDoesNotOverflowAtLargeGlobalPositions()
+    {
+        var index = new PortableContextEventIndex();
+        index.Append(0);
+        index.Append(int.MaxValue - 1);
+        index.Append(int.MaxValue);
+        Assert.True(index.TryResolve(2, out int second));
+        Assert.Equal(int.MaxValue - 1, second);
+        Assert.True(index.TryResolve(3, out int third));
+        Assert.Equal(int.MaxValue, third);
+        Assert.Equal(2, index.AffinePrefixLength);
+    }
+
+    [Fact]
+    public void InterleavedPublicationRetainsExactDependencyAndOrderAcrossTopologyChanges()
+    {
+        Guid session = Guid.NewGuid();
+        var contexts = Enumerable.Range(1, 3).Select(i => new PortableRuntimeContextId(session, (ulong)i)).ToArray();
+        var sequences = new ulong[contexts.Length];
+        using var ledger = new PortableEventPublication(session, 2048, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        var expected = new List<PortablePublishedEvent>();
+        var random = new Random(2026);
+        for (int i = 0; i < 1024; i++)
+        {
+            int participant = i < 384 ? i % 3 : random.Next(3);
+            var id = new PortableRuntimeEventId(contexts[participant], ++sequences[participant]);
+            PortableRuntimeEventId[] edges = i == 0 ? [] : [expected[random.Next(i)].Id];
+            var published = ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield,
+                (ulong)i, 0, edges.Length == 0 ? Array.Empty<PortableRuntimeEventId>() : edges));
+            expected.Add(published);
+            Assert.Equal((ulong)i + 1, published.CommitSequence);
+        }
+        foreach (var value in expected) Assert.Same(value, ledger.ReadCommitted(value.Id));
+        Assert.Equal(expected, ledger.Events);
+        Assert.Equal(1024, ledger.VerifiedCausalCount);
+        foreach (var value in expected.Skip(1))
+            Assert.Equal(CausalRelation.Before, ledger.CompareCausal(value.Effect!.Dependencies[0], value.Id));
+        Assert.Throws<UnauthorizedAccessException>(() =>
+            ledger.ReadCommitted(new(new(Guid.NewGuid(), contexts[0].Ordinal), 1)));
+    }
+
+    [Fact]
+    public void CompareAffineContextIndexAllocation()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        for (int sample = -2; sample < 7; sample++)
+            for (int turn = 0; turn < 2; turn++)
+            {
+                bool affine = ((sample + turn) & 1) != 0;
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                if (affine)
+                {
+                    var index = new PortableContextEventIndex();
+                    for (int i = 0; i < count; i++) index.Append(1 + i * 2);
+                    if (index.TailBlocks != 0 || !index.TryResolve(count, out int last) || last != 1 + (count - 1) * 2)
+                        throw new InvalidDataException("Affine index mismatch.");
+                    GC.KeepAlive(index);
+                }
+                else
+                {
+                    var index = new List<int>();
+                    for (int i = 0; i < count; i++) index.Add(1 + i * 2);
+                    if (index[^1] != 1 + (count - 1) * 2)
+                        throw new InvalidDataException("Explicit index mismatch.");
+                    GC.KeepAlive(index);
+                }
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"publication_context_index_{(affine ? "affine" : "explicit")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+            }
+    }
+
+    [Fact]
     public void PagedJournalPreservesExactPositionsAcrossGrowthAndReplacement()
     {
         var pages = new PortableJournalPages<object>();
