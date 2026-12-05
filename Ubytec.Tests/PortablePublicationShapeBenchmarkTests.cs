@@ -1411,16 +1411,22 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Theory]
-    [InlineData(false, false, true, true, false)]
-    [InlineData(true, false, true, true, false)]
-    [InlineData(false, true, true, true, false)]
-    [InlineData(true, true, true, true, false)]
-    [InlineData(false, false, false, false, false)]
-    [InlineData(true, false, false, false, false)]
-    [InlineData(false, false, true, true, true)]
-    [InlineData(true, true, true, true, true)]
+    [InlineData(false, false, true, true, false, false)]
+    [InlineData(true, false, true, true, false, false)]
+    [InlineData(false, true, true, true, false, false)]
+    [InlineData(true, true, true, true, false, false)]
+    [InlineData(false, false, false, false, false, false)]
+    [InlineData(true, false, false, false, false, false)]
+    [InlineData(false, false, true, true, true, false)]
+    [InlineData(true, true, true, true, true, false)]
+    [InlineData(false, false, true, true, false, true)]
+    [InlineData(true, false, true, true, false, true)]
+    [InlineData(false, true, false, false, false, true)]
+    [InlineData(true, true, true, true, true, true)]
+    [InlineData(false, false, true, true, true, true)]
+    [InlineData(true, false, false, false, false, true)]
     public void PrevalidatedLocalCommitPreservesWorkspaceAndReplay(bool parallel, bool exhaustFuel,
-        bool unchanged, bool suffix, bool inline)
+        bool unchanged, bool suffix, bool inline, bool combined)
     {
         var type = new PortableEntityTypeEntry(
             Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
@@ -1448,7 +1454,9 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         var candidate = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
             causalMode: PortableLiveCausalMode.Adaptive, unchangedLocalStack: unchanged,
             localStackSuffix: suffix, extendedStackSuffix: suffix, localStackRotation: suffix,
-            indexedStackEdits: suffix, inlineOperandStack: inline, prevalidatedLocalCommit: true);
+            indexedStackEdits: suffix, inlineOperandStack: inline, prevalidatedLocalCommit: true,
+            certifiedRegionAdmission: combined, certifiedRegionContinuation: combined,
+            directRegionEventIdentity: combined, directOrdinaryCommit: combined);
         using var actual = candidate.Snapshot;
         Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
         Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));

@@ -39,6 +39,14 @@ long? expected = workload switch
 int expectedContexts = workload is "scalar" or "long-loop" or "stack-shallow" or "stack-deep" ? 1 : 2;
 if (args[1] == "ablation")
 {
+    // Run the consolidation comparisons before the long diagnostic suite.
+    // These are independent paired measurements, not sums of prior deltas.
+    RunPairedFastCommit(workload, expected, expectedContexts, "adaptive",
+        "paired_region_bundle", "region-bundle", pairs: 24);
+    RunPairedFastCommit(workload, expected, expectedContexts, "adaptive",
+        "paired_region_binding_bundle", "region-binding-bundle", pairs: 24);
+    RunPairedFastCommit(workload, expected, expectedContexts, "direct-ordinary-commit",
+        "paired_region_increment", "region-binding-bundle", pairs: 24);
     if (workload is "stack-shallow" or "stack-deep")
     {
         // Keep these probes focused: isolate the two recent movement
@@ -189,10 +197,10 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         contextHeadCoordinates: options.Name != "no-context-head-coordinates",
         generalContextHead: options.Name == "general-context-head",
         structuralCommitQueries: options.Name == "structural-commit-queries",
-        certifiedRegionAdmission: options.Name == "certified-region-admission",
-        certifiedRegionContinuation: options.Name == "certified-region-continuation",
-        directRegionEventIdentity: options.Name == "direct-region-event-identity",
-        prevalidatedLocalCommit: options.Name == "prevalidated-local-commit",
+        certifiedRegionAdmission: options.Name is "certified-region-admission" or "region-bundle" or "region-binding-bundle",
+        certifiedRegionContinuation: options.Name is "certified-region-continuation" or "region-bundle" or "region-binding-bundle",
+        directRegionEventIdentity: options.Name is "direct-region-event-identity" or "region-bundle" or "region-binding-bundle",
+        prevalidatedLocalCommit: options.Name is "prevalidated-local-commit" or "region-bundle" or "region-binding-bundle",
         adaptivePreparationHistory: options.Name != "reset-adaptive-history",
         ordinaryTurnReceipts: options.Name != "no-ordinary-receipts",
         ordinaryLocalWorkspaces: options.Name != "no-ordinary-local-workspaces",
@@ -201,7 +209,7 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         primitiveTypeMemo: options.Name != "no-primitive-type-memo",
         fastLocalCommit: options.Name != "no-fast-local-commit",
         directLocalCommit: options.Name == "direct-local-commit",
-        directOrdinaryCommit: options.Name == "direct-ordinary-commit",
+        directOrdinaryCommit: options.Name is "direct-ordinary-commit" or "region-binding-bundle",
         adaptiveRecheckBackoff: options.Name != "no-adaptive-backoff",
         adaptiveGapSerial: options.Name != "no-adaptive-gap-serial",
         stableRoundDispatch: options.Name == "stable-round-dispatch",
@@ -460,8 +468,9 @@ static void RunAblation(string workload, long? expected, int contexts)
 // and report the median of within-pair ratios (not a ratio of two medians).
 static void RunPairedFastCommit(string workload, long? expected, int contexts,
     string baselineVariant = "no-fast-local-commit", string metric = "paired_commit",
-    string candidateVariant = "adaptive")
+    string candidateVariant = "adaptive", int pairs = 12)
 {
+    if (pairs < 2 || (pairs & 1) != 0) throw new ArgumentOutOfRangeException(nameof(pairs));
     var variants = new[] { Workload(workload, new ProfileOptions(baselineVariant)),
         Workload(workload, new ProfileOptions(candidateVariant)) };
     int events;
@@ -479,7 +488,6 @@ static void RunPairedFastCommit(string workload, long? expected, int contexts,
     // Repeat small sessions without changing their guest program or
     // including explicit collections in the measured interval.
     int sessions = Math.Clamp((32768 + events - 1) / events, 1, 16);
-    const int pairs = 12;
     var timeRatios = new double[pairs];
     var byteDeltas = new double[pairs];
     Console.WriteLine($"{metric},workload,pair,first,sessions,events_per_session,baseline_ns,candidate_ns,baseline_bytes,candidate_bytes,baseline_gen0,candidate_gen0,baseline_gen1,candidate_gen1,baseline_gen2,candidate_gen2,ratio");

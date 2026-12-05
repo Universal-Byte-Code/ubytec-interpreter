@@ -471,3 +471,19 @@ The coordinator allocates the exact primary instruction identity and publishes i
 VI.9b exact head `dcaa41d9b01375ca449856c35e61261f6d067eee`: focused regression passed; isolation and Bloom succeeded, .NET/performance/sampling cancelled after branch advancement. VI.9c corrected theory signature at `39db7c47a3e19728fd31ec866d353209875385c1`: Bloom passed, remaining workflows in progress at review. No completed paired evidence for either probe is claimed; retain both switches off by default.
 
 ApplyLocal fully validates the workspace before any primary instruction publication. The intervening closed coordinator and region metadata operations neither mutate nor expose the frame's private backing or scratch. Probe a protected post-publication commit that rechecks executable activation, exact owner, nonzero matching current and sealed generations, starting PC and live suffix count. Only the already-validated backing/scratch-shape predicates are omitted on this second check. Both paths share the same private consumption and stack mutation core; ordinary binding, generic and other adapters retain full validation. No public unchecked commit, no change to receipt lifetime or publication order. Eight differential cases exercise unchanged/suffix/full scratch, optional inline backing, serial/parallel and fuel exhaustion. Seven paired profiles isolate this probe; new-head CI required.
+
+### VI.9e — Consolidation: measure interactions, not summed microbenchmarks
+
+Exact head `d7d83071ca316ac5f33586f4040dc7b2cba2d950`: all five workflows passed (.NET 47553355729, sampling 47553355748, performance 47553355723, isolation 47553355715, Bloom 47553355701). The corrected VI.9c head also completed sampling 47552954283. Paired median latency deltas (%) in fixed workload order scalar / two-serial / two-parallel / stack-shallow / stack-deep / long-loop / pipes:
+
+| Switch | VI.9c head | VI.9d head |
+| --- | --- | --- |
+| Certified region admission | -0.251 / -0.461 / +1.090 / -0.677 / +0.860 / -0.709 / +0.205 | -1.709 / +1.104 / -1.584 / +0.170 / +0.467 / +0.093 / -0.552 |
+| Certified region continuation | -1.909 / +0.003 / -1.491 / -0.026 / +0.528 / +3.940 / +0.254 | -1.123 / -0.331 / +0.764 / +0.396 / +0.456 / +0.478 / -2.151 |
+| Direct region identity | -0.149 / -0.016 / -1.109 / +1.213 / +1.182 / +2.674 / +0.210 | +0.497 / +0.594 / +0.915 / +0.753 / +0.529 / -0.437 / -2.226 |
+| Prevalidated local commit | not present | -0.386 / -0.276 / +0.438 / -0.267 / +0.208 / -0.604 / +0.457 |
+| Direct ordinary commit | +0.697 / -1.677 / -2.339 / -0.942 / -0.807 / n/a / -0.291 | -2.094 / -1.495 / -1.700 / -1.082 / +0.139 / n/a / -0.255 |
+
+No individual VI.9 candidate has a sufficiently repeatable broad win to justify promotion. Median allocation changes are essentially neutral; direct ordinary binding commit remains the more repeatable candidate, especially on two-context scalar workloads. Do not sum separate latency ratios or infer steady-state throughput from whole-session measurements.
+
+Add three matched comparisons before the existing ablation suite: all four VI.9 switches vs adaptive default; all four plus direct ordinary commit vs adaptive default; the same combined route vs direct ordinary commit alone. Each uses 24 alternating-order measured pairs (two warmup pairs), exact replay checks outside timing, existing result/event checks within timing, and per-event allocation deltas. Keep individual 12-pair ablations unchanged. Add six combined cases to local workspace tests and six combined loan/store-result cases; retain all isolated tests. No production runtime change, no default promotion. Complete exact-head measurements before choosing a bundle or pruning experiments.

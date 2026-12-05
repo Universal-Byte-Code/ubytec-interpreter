@@ -202,13 +202,19 @@ public sealed class PortableTypedReferenceTests
     }
 
     [Theory]
-    [InlineData(false, 128, false, true)]
-    [InlineData(true, 128, true, true)]
-    [InlineData(false, 7, false, true)]
-    [InlineData(true, 7, false, true)]
-    [InlineData(false, 128, true, false)]
-    [InlineData(true, 128, false, false)]
-    public void DirectOrdinaryCommitPreservesReplayLoansAndStoreResult(bool parallel, int fuel, bool storeResult, bool single)
+    [InlineData(false, 128, false, true, false)]
+    [InlineData(true, 128, true, true, false)]
+    [InlineData(false, 7, false, true, false)]
+    [InlineData(true, 7, false, true, false)]
+    [InlineData(false, 128, true, false, false)]
+    [InlineData(true, 128, false, false, false)]
+    [InlineData(false, 128, false, true, true)]
+    [InlineData(true, 128, true, true, true)]
+    [InlineData(false, 7, false, true, true)]
+    [InlineData(true, 7, false, true, true)]
+    [InlineData(false, 128, true, false, true)]
+    [InlineData(true, 128, false, false, true)]
+    public void DirectOrdinaryCommitPreservesReplayLoansAndStoreResult(bool parallel, int fuel, bool storeResult, bool single, bool combined)
     {
         var root = new PortableTypedFunction([I(), I(1)], 0, I(),
             [Number(41), new(Op.Initialize, 0), new(Op.Designate, 0), new(Op.Call, 1),
@@ -225,7 +231,9 @@ public sealed class PortableTypedReferenceTests
             causalMode: PortableLiveCausalMode.Verify, singleBindingReceipts: single, directOrdinaryCommit: false);
         using var expected = baseline.Snapshot;
         var optimized = PortableTypedTemporal.Run([root, change], [0, 0], fuel: fuel, parallel: parallel,
-            causalMode: PortableLiveCausalMode.Verify, singleBindingReceipts: single, directOrdinaryCommit: true);
+            causalMode: PortableLiveCausalMode.Verify, singleBindingReceipts: single, directOrdinaryCommit: true,
+            certifiedRegionAdmission: combined, certifiedRegionContinuation: combined,
+            directRegionEventIdentity: combined, prevalidatedLocalCommit: combined);
         using var actual = optimized.Snapshot;
         Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
         Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
