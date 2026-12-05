@@ -65,7 +65,8 @@ internal static class PortableTypedTemporal
         IReadOnlyDictionary<string, PortableAggregateContract>? trustedAggregates = null,
         int maxMessages = 4096, int maxIndividuals = int.MaxValue, int maxLoans = int.MaxValue,
         PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled, bool specializeRegions = true,
-        bool recurrentRegions = true, bool causalPlanningFeedback = true, bool causalShapeMemo = true)
+        bool recurrentRegions = true, bool causalPlanningFeedback = true, bool causalShapeMemo = true,
+        bool causalFrontierReuse = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -89,6 +90,7 @@ internal static class PortableTypedTemporal
             maxMessages: maxMessages);
         if (causalMode != PortableLiveCausalMode.Disabled) coordinator.EnableCausalIndex(causalMode);
         if (!causalPlanningFeedback) coordinator.Publication.DisableCausalPlanningFeedback();
+        if (!causalFrontierReuse) coordinator.DisableCausalFrontierReuse();
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes,
             maxIndividuals: maxIndividuals, maxLoans: maxLoans, decodedPayload: decoded, specializeRegions: specializeRegions, recurrentRegions: recurrentRegions,
             causalShapeMemo: causalPlanningFeedback && causalShapeMemo &&

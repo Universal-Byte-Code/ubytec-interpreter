@@ -12,6 +12,7 @@ internal static class RuntimeExecutionSession
     {
         // Trusted diagnostic, not snapshot/replay state or guest authority.
         internal int IndexedCausalEvents { get; init; }
+        internal long CausalFrontierReuses { get; init; }
     }
 
     internal static Outcome<TResult> Run<TEntry, TState, TProposal, TResult>(
@@ -73,7 +74,8 @@ internal static class RuntimeExecutionSession
                 events = (snapshot.Trace as PortableSnapshotTrace)?.SharePublicEvents(coordinator.Events.Count)
                     ?? Array.AsReadOnly(coordinator.Events.ToArray());
             return new(results, snapshot, events)
-            { IndexedCausalEvents = coordinator.Publication.VerifiedCausalCount };
+            { IndexedCausalEvents = coordinator.Publication.VerifiedCausalCount,
+                CausalFrontierReuses = coordinator.CausalFrontierReuses };
         }
         catch
         {

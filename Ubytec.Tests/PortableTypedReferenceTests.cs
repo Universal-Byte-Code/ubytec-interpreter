@@ -253,8 +253,8 @@ public sealed class PortableTypedReferenceTests
         var leaf = new PortableTypedFunction([], 0, I(),
             Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
                 .Append(Number(42)).Append(new PortableTypedInstruction(Op.Return)).ToArray());
-        var root = new PortableTypedFunction([], 0, I(),
-            [new(Op.Call, 1), new(Op.Call, 1), new(Op.Scalar, Opcode: 0x25), new(Op.Return)]);
+        var root = new PortableTypedFunction([I()], 0, I(),
+            [new(Op.Call, 1), new(Op.Initialize, 0), new(Op.Call, 1), new(Op.Return)]);
         var baseline = PortableTypedTemporal.Run([root, leaf], [0], fuel: 512, parallel: parallel,
             causalMode: PortableLiveCausalMode.Verify, causalPlanningFeedback: false);
         using var expected = baseline.Snapshot;
@@ -311,8 +311,8 @@ public sealed class PortableTypedReferenceTests
         var leaf = new PortableTypedFunction([], 0, I(), body);
         var shifted = new PortableTypedFunction([I()], 0, I(),
             new[] { Number(1), new PortableTypedInstruction(Op.Initialize, 0) }.Concat(body).ToArray());
-        var root = new PortableTypedFunction([], 0, I(),
-            [new(Op.Call, 1), new(Op.Call, 2), new(Op.Scalar, Opcode: 0x25), new(Op.Return)]);
+        var root = new PortableTypedFunction([I()], 0, I(),
+            [new(Op.Call, 1), new(Op.Initialize, 0), new(Op.Call, 2), new(Op.Return)]);
         var baseline = PortableTypedTemporal.Run([root, leaf, shifted], [0], fuel: 512, parallel: parallel,
             causalMode: PortableLiveCausalMode.Verify, causalShapeMemo: false);
         using var expected = baseline.Snapshot;
@@ -328,6 +328,54 @@ public sealed class PortableTypedReferenceTests
         Assert.Equal(0L, baseline.Results[0].SharedCausalShapeHits);
         Assert.True(optimized.Results[0].SharedCausalShapeHits > 0);
         Assert.True(optimized.Results[0].CausalRegionMetadataHints > baseline.Results[0].CausalRegionMetadataHints);
+    }
+
+    [Theory]
+    [InlineData(false, 128)]
+    [InlineData(true, 128)]
+    [InlineData(false, 8)]
+    [InlineData(true, 8)]
+    public void CausalFrontierReusePreservesRoundOrderAcrossUnequalParticipants(bool parallel, int fuel)
+    {
+        PortableTypedFunction Body(int length, ulong result) => new([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), length)
+                .Append(Number(result)).Append(new PortableTypedInstruction(Op.Return)).ToArray());
+        var functions = new[] { Body(3, 11), Body(24, 22), Body(40, 33) };
+        var baseline = PortableTypedTemporal.Run(functions, [0, 1, 2], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, causalFrontierReuse: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run(functions, [0, 1, 2], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.Events.Count, optimized.Events.Count);
+        Assert.Equal(baseline.IndexedCausalEvents, optimized.IndexedCausalEvents);
+        Assert.Equal(0L, baseline.CausalFrontierReuses);
+        Assert.True(optimized.CausalFrontierReuses > 0);
+        for (int i = 0; i < baseline.Results.Count; ++i)
+        {
+            var a = baseline.Results[i];
+            var b = optimized.Results[i];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(a.Fault?.GetType(), b.Fault?.GetType());
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+        }
+    }
+
+    [Fact]
+    public void CausalFrontierReuseRequiresAdaptiveCausalEvidence()
+    {
+        var root = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 16)
+                .Append(Number(42)).Append(new PortableTypedInstruction(Op.Return)).ToArray());
+        foreach (var mode in new[] { PortableLiveCausalMode.Disabled, PortableLiveCausalMode.Sparse })
+        {
+            var run = PortableTypedTemporal.Run([root], [0, 0], causalMode: mode);
+            using var snapshot = run.Snapshot;
+            Assert.Equal(0L, run.CausalFrontierReuses);
+        }
     }
 
     [Fact]

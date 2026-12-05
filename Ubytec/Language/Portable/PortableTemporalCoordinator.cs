@@ -107,6 +107,31 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // Membership changes invalidate it before the next frontier is captured.
     private ulong[]? _liveTopology;
     private ulong[] LiveTopology() => _liveTopology ??= _live.ToArray();
+    // A round certificate is only an optimization hint. Its exact live
+    // participant identity, round and current readiness guards are checked
+    // by the serial coordinator before reuse.
+    private ulong[]? _stableRoundParticipants;
+    private ulong _stableRound;
+    private int _stableLocalCommits;
+    private bool _collectStableRound;
+    private bool _disableCausalFrontierReuse;
+    internal long CausalFrontierReuses { get; private set; }
+
+    internal void DisableCausalFrontierReuse()
+    {
+        RequireBoundary();
+        if (_started) throw new InvalidOperationException("Execution already started.");
+        _disableCausalFrontierReuse = true;
+    }
+
+    private bool NoParticipantWaits() =>
+        _timers.Count == 0 && _typedWaits.Count == 0 && _blocked.Count == 0;
+
+    private bool CanReuseStableRound(bool eligible) =>
+        eligible && !_disableCausalFrontierReuse &&
+        _stableRoundParticipants is { Length: > 1 } participants &&
+        ReferenceEquals(participants, _liveTopology) && _stableRound == Round &&
+        _admissions.PendingCount == 0 && NoParticipantWaits();
     private readonly Dictionary<ulong, Timer> _timers = new();
     private readonly Func<ulong>? _source;
     private readonly Queue<PortableClockObservation>? _replay;
@@ -665,8 +690,11 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign typed activation.");
         var typed = Identity.CurrentTypedInstructionEvent(activation, pc, hotRegion);
-        return Publication.PublishTypedInstruction(Identity.AllocateEffect(key.Context),
+        var evidence = Publication.PublishTypedInstruction(Identity.AllocateEffect(key.Context),
             key.Round, typed, NominalAdmissionDependencies());
+        if (_collectStableRound && evidence == PortableCausalContinuation.StableLocalBase)
+            _stableLocalCommits++;
+        return evidence;
     }
 
     internal void CommitCapabilitySurrender(PortableTurnKey key, PortableActivationId activation,
@@ -846,7 +874,9 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             if (_admissions.PendingCount != 0) throw new InvalidDataException("Unused journal after termination.");
             return PortableRoundState.Terminated;
         }
-        if (_admissions.PendingCount == 0 && !AnyProgress(plan is not null)) return PortableRoundState.Quiescent;
+        bool useStableRound = CanReuseStableRound(requirePrimary && plan is not null);
+        if (!useStableRound && _admissions.PendingCount == 0 && !AnyProgress(plan is not null))
+            return PortableRoundState.Quiescent;
         _started = true;
         try
         {
@@ -854,6 +884,9 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             if (_admissions.NextRound is ulong future && !AnyProgress(plan is not null)) next = future;
             Round = next;
             _inRound = true;
+            _stableRoundParticipants = null; // consume the preceding certificate
+            _stableLocalCommits = 0;
+            _collectStableRound = requirePrimary && plan is not null && !_disableCausalFrontierReuse && _live.Count > 1;
             while (_admissions.NextRound == Round)
             {
                 Admit(_admissions.ReadNext());
@@ -862,6 +895,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             PortableTurnKey[] frontier = [];
             int frontierCount = 0;
             PortableTurnKey? single = null;
+            ulong[]? capturedParticipants = null;
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Frontier))
             {
                 // Capture after admissions: a timer, cancellation or grant
@@ -883,11 +917,23 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                     else
                     {
                         var participants = LiveTopology();
+                        capturedParticipants = participants;
                         plan.Reserve(participants.Length);
                         frontier = plan.Frontier;
-                        foreach (ulong context in participants)
-                            if (!_timers.ContainsKey(context) && TypedCanProgress(context))
+                        if (useStableRound)
+                        {
+                            // The certificate and empty wait/admission sets
+                            // prove the existing readiness predicates true.
+                            // The owner still constructs fresh round keys in
+                            // the original sorted order; workers are unchanged.
+                            foreach (ulong context in participants)
                                 frontier[frontierCount++] = new PortableTurnKey(Round, Id(context));
+                            CausalFrontierReuses++;
+                        }
+                        else
+                            foreach (ulong context in participants)
+                                if (!_timers.ContainsKey(context) && TypedCanProgress(context))
+                                    frontier[frontierCount++] = new PortableTurnKey(Round, Id(context));
                     }
                     if (!parallel && frontierCount == 1) single = frontier[0];
                 }
@@ -936,6 +982,17 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                     if (plan is not null) Array.Clear(proposals, 0, frontierCount);
                 }
             }
+            // Publish only after every proposal was committed successfully.
+            // A skipped, terminated, blocked or externally ordered participant
+            // prevents the next round from acquiring the fast path.
+            if (_collectStableRound && capturedParticipants is { Length: > 1 } captured &&
+                ReferenceEquals(captured, _liveTopology) && frontierCount == captured.Length &&
+                _stableLocalCommits == frontierCount && NoParticipantWaits() &&
+                _admissions.PendingCount == 0)
+            {
+                _stableRoundParticipants = captured;
+                _stableRound = Round;
+            }
             if (_live.Count == 0)
             {
                 if (_admissions.PendingCount != 0) throw new InvalidDataException("Unused journal after termination.");
@@ -944,7 +1001,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             return PortableRoundState.Progressed;
         }
         catch { _failed = true; throw; }
-        finally { _inRound = false; }
+        finally { _inRound = false; _collectStableRound = false; }
     }
 
     /// <summary>Full trusted-host replay snapshot; not a public projection.</summary>
