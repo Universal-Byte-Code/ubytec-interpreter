@@ -879,6 +879,103 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void AffinePatternMemoReusesExactShapesAndKeepsEvictedPagesIndependent()
+    {
+        var session = Guid.NewGuid();
+        var memo = new PortableDeferredInstructionPage.PatternMemo();
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var site = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        var equalButDistinct = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        PortableDeferredInstructionPage Make(int start, ulong stride, PortableTypedEventData metadata)
+        {
+            var page = new PortableDeferredInstructionPage(session, start);
+            for (int i = 0; i < 32; ++i)
+            {
+                ulong sequence = (ulong)start + (ulong)i + 1;
+                page.Write(i, new(new(session, 1), sequence), sequence, (ulong)i * stride, metadata);
+                page.MarkCommitted(i);
+            }
+            Assert.True(page.Seal(memo));
+            return page;
+        }
+        var first = Make(0, 1, site);
+        var second = Make(32, 1, site);
+        Assert.Equal(1L, memo.Hits);
+        Assert.Equal(1L, memo.Misses);
+        var distinct = Make(64, 1, equalButDistinct);
+        Assert.Equal(2L, memo.Misses);
+        Assert.Same(equalButDistinct, distinct.Read(0).Effect!.Typed);
+        // More unique shapes than capacity force eviction regardless of hash distribution.
+        for (int i = 2; i < 40; ++i) Make((i + 2) * 32, (ulong)i, site);
+        Assert.InRange(memo.Occupied, 1, PortableDeferredInstructionPage.PatternMemo.Capacity);
+        Assert.Equal(40L, memo.Misses);
+        Assert.Equal(32UL, first.Read(31).Id.Sequence);
+        Assert.Equal(64UL, second.Read(31).Id.Sequence);
+        Assert.Same(site, first.Read(31).Effect!.Typed);
+        Assert.Same(site, second.Read(31).Effect!.Typed);
+        Assert.Equal(31UL, first.Read(31).Effect!.Round);
+        Assert.Same(equalButDistinct, distinct.Read(31).Effect!.Typed);
+    }
+
+    [Fact]
+    public void MemoizedInstructionPagesMatchIndependentPatternsAndReplay()
+    {
+        var session = Guid.NewGuid();
+        var ctx = new PortableRuntimeContextId(session, 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        using var baseline = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        using var memoized = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        baseline.DisableInstructionPatternMemo();
+        foreach (var ledger in new[] { baseline, memoized })
+        {
+            ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+            for (int i = 1; i <= 512; ++i)
+                ledger.PublishTypedInstruction(new(ctx, (ulong)i), (ulong)i, typed,
+                    Array.Empty<PortableRuntimeEventId>());
+            Assert.Equal(16, ledger.AffineInstructionPageCount);
+            Assert.False(ledger.IsEventMaterialized(511));
+        }
+        Assert.Equal(15L, memoized.InstructionPatternHits);
+        Assert.Equal(1L, memoized.InstructionPatternMisses);
+        Assert.Equal(0L, baseline.InstructionPatternHits);
+        using var expected = new PortableSnapshotTrace(baseline.Events);
+        using var actual = new PortableSnapshotTrace(memoized.Events);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        Assert.Equal(CausalRelation.Before, memoized.CompareCausal(new(ctx, 1), new(ctx, 512)));
+    }
+
+    [Fact]
+    public void CompareMemoizedInstructionPatternsAgainstIndependentPatterns()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        output.WriteLine("publication_pattern_memo,sample,events,elapsed_ns,thread_allocated_bytes");
+        for (int sample = -2; sample < 7; ++sample)
+            for (int turn = 0; turn < 2; ++turn)
+            {
+                bool memo = ((sample + turn) & 1) != 0;
+                using var ledger = new PortableEventPublication(ctx.Session, count, PortableEventDomain.Semantic);
+                if (!memo) ledger.DisableInstructionPatternMemo();
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                for (int i = 1; i <= count; ++i)
+                    ledger.PublishTypedInstruction(new(ctx, (ulong)i), (ulong)i, typed,
+                        Array.Empty<PortableRuntimeEventId>());
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                Assert.Equal(memo ? (long)(count / 32 - 1) : 0L, ledger.InstructionPatternHits);
+                Assert.Equal(count, ledger.EventCount);
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"publication_pattern_memo_{(memo ? "shared" : "independent")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+            }
+    }
+
+    [Fact]
     public void ComparePagedStorageWithGrowingList()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;

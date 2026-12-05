@@ -285,7 +285,7 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
     internal const int Shift = 5;
     internal const int Size = 1 << Shift;
     internal const int Mask = Size - 1;
-    private readonly record struct Coordinates(ulong Context, ulong Sequence, ulong Logical, ulong Round)
+    internal readonly record struct Coordinates(ulong Context, ulong Sequence, ulong Logical, ulong Round)
     {
         // Unsigned modular arithmetic reconstructs all 64 bits, including
         // decreasing coordinates. Every candidate is verified before use.
@@ -295,14 +295,71 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
             Context + stride.Context * n, Sequence + stride.Sequence * n,
             Logical + stride.Logical * n, Round + stride.Round * n));
     }
-    private readonly record struct Row(Coordinates Position, PortableTypedEventData Typed);
+    internal readonly record struct Row(Coordinates Position, PortableTypedEventData Typed);
 
-    private sealed class AffineRows(Coordinates[] basis, Coordinates[] strides, PortableTypedEventData[] sites)
+    internal sealed class AffinePattern(Coordinates[] strides, PortableTypedEventData[] sites)
+    {
+        internal Coordinates Stride(int lane) => strides[lane];
+        internal PortableTypedEventData Site(int slot) => sites[slot % sites.Length];
+        internal bool Matches(ReadOnlySpan<Coordinates> candidate, ReadOnlySpan<Row> rows, int sitePeriod)
+        {
+            if (!candidate.SequenceEqual(strides) || sites.Length != sitePeriod) return false;
+            for (int i = 0; i < sitePeriod; ++i)
+                if (!ReferenceEquals(sites[i], rows[i].Typed)) return false;
+            return true;
+        }
+
+        internal static AffinePattern Create(ReadOnlySpan<Coordinates> candidate,
+            ReadOnlySpan<Row> rows, int sitePeriod)
+        {
+            var sites = new PortableTypedEventData[sitePeriod];
+            for (int i = 0; i < sitePeriod; ++i) sites[i] = rows[i].Typed;
+            return new(candidate.ToArray(), sites);
+        }
+    }
+
+    // A session-local, bounded direct-mapped memo. A hash is only a lookup
+    // hint; exact strides and exact site references authorize reuse.
+    // Eviction never mutates patterns already owned by sealed pages.
+    internal sealed class PatternMemo
+    {
+        internal const int Capacity = 16;
+        private readonly AffinePattern?[] patterns = new AffinePattern?[Capacity];
+        internal long Hits { get; private set; }
+        internal long Misses { get; private set; }
+        internal int Occupied { get; private set; }
+
+        internal AffinePattern Intern(ReadOnlySpan<Coordinates> candidate,
+            ReadOnlySpan<Row> rows, int sitePeriod)
+        {
+            var hash = new HashCode();
+            hash.Add(candidate.Length);
+            hash.Add(sitePeriod);
+            foreach (var stride in candidate) hash.Add(stride);
+            for (int i = 0; i < sitePeriod; ++i)
+                hash.Add(System.Runtime.CompilerServices.RuntimeHelpers.GetHashCode(rows[i].Typed));
+            int slot = hash.ToHashCode() & (Capacity - 1);
+            var prior = patterns[slot];
+            if (prior is not null && prior.Matches(candidate, rows, sitePeriod))
+            {
+                Hits++;
+                return prior;
+            }
+            Misses++;
+            var pattern = AffinePattern.Create(candidate, rows, sitePeriod);
+            if (prior is null) Occupied++;
+            patterns[slot] = pattern;
+            return pattern;
+        }
+
+    }
+
+    private sealed class AffineRows(Coordinates[] basis, AffinePattern pattern)
     {
         internal Row Read(int slot)
         {
             int lane = slot % basis.Length;
-            return new(basis[lane].Advance(strides[lane], (ulong)(slot / basis.Length)), sites[slot % sites.Length]);
+            return new(basis[lane].Advance(pattern.Stride(lane), (ulong)(slot / basis.Length)), pattern.Site(slot));
         }
     }
 
@@ -333,7 +390,7 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
     // Serial writer only. Readers can continue using an old immutable
     // array or the new immutable representation; the export cache stays
     // on the owning page and is never replaced by compaction.
-    internal bool Seal()
+    internal bool Seal(PatternMemo? memo = null)
     {
         if (data is not Row[] rows) return false;
         int occupied = System.Numerics.BitOperations.PopCount(committed);
@@ -365,11 +422,11 @@ internal sealed class PortableDeferredInstructionPage(Guid session, int start)
                     if (exact) { sitePeriod = p; break; }
                 }
                 var basis = new Coordinates[period];
-                var strides = candidate[..period].ToArray();
-                var sites = new PortableTypedEventData[sitePeriod];
                 for (int i = 0; i < period; ++i) basis[i] = rows[i].Position;
-                for (int i = 0; i < sitePeriod; ++i) sites[i] = rows[i].Typed;
-                compressed = new AffineRows(basis, strides, sites);
+                var pattern = memo is null
+                    ? AffinePattern.Create(candidate[..period], rows, sitePeriod)
+                    : memo.Intern(candidate[..period], rows, sitePeriod);
+                compressed = new AffineRows(basis, pattern);
             }
         }
         else if (occupied > 0 && occupied <= Size - 4)
@@ -880,6 +937,17 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     internal int DeferredInstructionPageCount => _instructionPageCount;
     private bool _individualInstructionRows;
     private bool _uncompressedInstructionPages;
+    private bool _unmemoizedInstructionPatterns;
+    private PortableDeferredInstructionPage.PatternMemo? _instructionPatterns;
+    internal long InstructionPatternHits => _instructionPatterns?.Hits ?? 0;
+    internal long InstructionPatternMisses => _instructionPatterns?.Misses ?? 0;
+
+    internal void DisableInstructionPatternMemo()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _unmemoizedInstructionPatterns = true;
+    }
     internal int AffineInstructionPageCount { get; private set; }
     internal int CompactedInstructionPageCount { get; private set; }
 
@@ -893,7 +961,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private void SealInstructionPage()
     {
         if (_uncompressedInstructionPages || _instructionPage is null) return;
-        if (_instructionPage.Seal())
+        if (_instructionPage.Seal(_unmemoizedInstructionPatterns ? null : (_instructionPatterns ??= new())))
         {
             CompactedInstructionPageCount++;
             if (_instructionPage.IsAffine) AffineInstructionPageCount++;
