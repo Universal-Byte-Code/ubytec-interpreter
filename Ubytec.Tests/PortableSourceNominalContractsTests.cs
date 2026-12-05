@@ -826,9 +826,8 @@ public sealed class PortableSourceNominalContractsTests
             PortableLoanAccess limit)
         {
             var site = Assert.Single(functions.SelectMany((f, index) =>
-                f.Code.Select((ins, pc) => (ins, index, pc)))
-                .Where(s => s.ins.Operation == PortableTypedOperation.Call &&
-                    functions[s.index].Code.Any(i => i.Operation == PortableTypedOperation.SelectElement)));
+                f.Code.Select((ins, pc) => (ins, index, pc))), s => s.ins.Operation == PortableTypedOperation.Call &&
+                    functions[s.index].Code.Any(i => i.Operation == PortableTypedOperation.SelectElement));
             return [new(site.index, site.pc, 0, limit)];
         }
         Assert.Throws<InvalidDataException>(() => PortableTypedSourceContracts.CompileNominalOwned(source, "origin"));
@@ -1394,7 +1393,7 @@ public sealed class PortableSourceNominalContractsTests
         var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
             authorizeLoan: request => { requests.Add(request); return PortableLoanAccess.Read; });
         var twice = requests.Where(r => r.CallerName.EndsWith(":ReadTwice", StringComparison.Ordinal)).ToArray();
-        var once = Assert.Single(requests.Where(r => r.CallerName.EndsWith(":ReadOnce", StringComparison.Ordinal)));
+        var once = Assert.Single(requests, r => r.CallerName.EndsWith(":ReadOnce", StringComparison.Ordinal));
         Assert.Equal(2, twice.Length);
         var bank = compiled.Ownership.CreateRuntimeAuthority();
         var handle = bank.Resolve(twice[0].Function, "observeCapability");
@@ -1518,11 +1517,10 @@ public sealed class PortableSourceNominalContractsTests
         var uses = new List<PortableNominalLoanRequest>();
         var compiled = PortableTypedSourceContracts.CompileNominalOwned(source, "origin",
             authorizeLoan: request => { uses.Add(request); return PortableLoanAccess.Read; });
-        var parent = Assert.Single(uses.Where(x => x.CallerName == "Parent"));
-        var child = Assert.Single(uses.Where(x => x.CallerName == "Child"));
+        var parent = Assert.Single(uses, x => x.CallerName == "Parent");
+        var child = Assert.Single(uses, x => x.CallerName == "Child");
         var plan = PortableTypedBinary.DecodeModule(compiled.Image, compiled.Nominal.Trusted);
-        int pc = Assert.Single(plan.Functions[parent.Function].Code.Select((instruction, index) => (instruction, index))
-            .Where(x => x.instruction.Operation == PortableTypedOperation.Call && x.instruction.Argument == child.Function)).index;
+        int pc = Assert.Single(plan.Functions[parent.Function].Code.Select((instruction, index) => (instruction, index)), x => x.instruction.Operation == PortableTypedOperation.Call && x.instruction.Argument == child.Function).index;
         var edge = new PortableNominalCapabilityDelegation(parent.Function, pc, "original", child.Function, "borrowed");
         var bank = compiled.Ownership.CreateRuntimeAuthority([edge]);
         Assert.Equal(24L, PortableTypedBinary.RunOwnedModule(compiled.Image, compiled.Nominal,
@@ -1950,8 +1948,8 @@ public sealed class PortableSourceNominalContractsTests
             contexts: 2, revocations: [new(entryRound + 1, edge.Caller, "original")]);
         using var serialSnapshot = serial.Snapshot;
         Assert.All(serial.Results, result => Assert.NotNull(result.Fault));
-        var admission = Assert.Single(serial.Events.Where(e => e.Effect?.Kind ==
-            PortableTemporalEffectKind.NominalCapabilityRevokeAdmission));
+        var admission = Assert.Single(serial.Events, e => e.Effect?.Kind ==
+            PortableTemporalEffectKind.NominalCapabilityRevokeAdmission);
         Assert.Equal(entryRound + 1, admission.Effect!.Round);
         Assert.Equal(PortableAdmissionKind.RevokeNominalCapability, Assert.Single(serialSnapshot.Journal).Kind);
         Assert.All(serial.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.TypedFault),

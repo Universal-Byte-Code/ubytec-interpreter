@@ -19,7 +19,7 @@ public sealed class PortableCausalBoundaryArchiveTests
             var boundary = PortableCausalBoundary.Empty(session);
             for (ulong i = 0; i < 4096; ++i) boundary = boundary.Tick(i);
             var first = boundary.StoreClassifiedPublic(store);
-            Assert.Equal(1, Directory.GetFiles(directory, "*.block").Length);
+            Assert.Single(Directory.GetFiles(directory, "*.block"));
             var expanded = boundary.Tick(ulong.MaxValue);
             var second = expanded.StoreClassifiedPublic(store);
             Assert.Equal(3, Directory.GetFiles(directory, "*.block").Length);

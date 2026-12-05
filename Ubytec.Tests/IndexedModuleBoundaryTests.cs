@@ -65,7 +65,7 @@ public class IndexedModuleBoundaryTests
         Assert.Contains("Twice", strings);
         Assert.Contains("Execute", strings);
         Assert.DoesNotContain("Remote", strings);
-        Assert.False(strings.Any(value => value.StartsWith("ubytec_host_contract_", StringComparison.Ordinal)));
+        Assert.DoesNotContain(strings, value => value.StartsWith("ubytec_host_contract_", StringComparison.Ordinal));
 
         ReadOnlySpan<byte> imports = image
             .GetRequiredSection(PortableModuleSectionKind.IndexedImportTable)

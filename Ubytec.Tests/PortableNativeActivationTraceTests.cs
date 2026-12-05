@@ -89,7 +89,7 @@ public sealed class PortableNativeActivationTraceTests
             if (fault)
             {
                 Assert.Null(trace.ExitCode);
-                var observed = Assert.Single(events.Where(e => e.Fault is not null)).Fault!.Value;
+                var observed = Assert.Single(events, e => e.Fault is not null).Fault!.Value;
                 Assert.Equal(entries[2].Activation, observed.Activation);
                 Assert.Equal(PortableFaultCategory.IntentionalTrap, observed.Category);
                 Assert.Equal(PortableTrapKind.ExplicitTrap, observed.Attribution!.Value.TrapKind);
@@ -146,7 +146,7 @@ public sealed class PortableNativeActivationTraceTests
             includeIndexedExecutable: true, portableContracts: source.PortableContracts,
             executionProfile: PortableExecutionProfile.DirectOnly);
         var native = PortableX64Backend.CompileWithProvenance(bytes, traceActivations: true);
-        int region = Assert.Single(native.ScopeMarkers.Where(m => m.Reenter.HasValue)).Reenter!.Value;
+        int region = Assert.Single(native.ScopeMarkers, m => m.Reenter.HasValue).Reenter!.Value;
         string dir = Path.Combine(Path.GetTempPath(), "ubytec-scope-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(dir);
         try
@@ -204,8 +204,7 @@ public sealed class PortableNativeActivationTraceTests
             var module = PortableBinaryCodec.Decode(bytes);
             var executable = module.Executable!;
             var functions = executable.Functions.ToArray();
-            Assert.Single(functions[0].Instructions.OfType<PortableControlTransferInstruction>()
-                .Where(i => i.Operation == CONTINUE.OP));
+            Assert.Single(functions[0].Instructions.OfType<PortableControlTransferInstruction>(), i => i.Operation == CONTINUE.OP);
             functions[0] = functions[0] with
             {
                 Instructions = functions[0].Instructions.Select(i =>

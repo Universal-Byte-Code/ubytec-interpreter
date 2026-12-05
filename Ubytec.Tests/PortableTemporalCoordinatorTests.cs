@@ -1314,7 +1314,7 @@ public sealed class PortableTemporalCoordinatorTests
         Assert.Equal(new ulong[] { 2, 2 }, c.Observations.Select(o => o.Round));
         Assert.Equal(new ulong[] { 1, 2 }, c.Observations.Select(o => o.RequestOrdinal));
         Assert.Equal(0UL, PortableTemporalCoordinator.Elapsed(c.Instant(1), c.Instant(2)));
-        Assert.Single(c.Events.Where(e => e.Effect!.Kind == PortableTemporalEffectKind.TimerExpire));
+        Assert.Single(c.Events, e => e.Effect!.Kind == PortableTemporalEffectKind.TimerExpire);
     }
 
     [Fact]

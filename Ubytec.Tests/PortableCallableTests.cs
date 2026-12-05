@@ -127,8 +127,8 @@ public sealed class PortableCallableTests
             profile: PortableExecutionProfile.CallableLocal);
         Assert.Null(Assert.Single(result.Results));
         Assert.DoesNotContain(result.Trace, e => e.Kind == PortableScalarBoundaryKind.Call);
-        Assert.Single(result.Trace.Where(e => e.Kind == PortableScalarBoundaryKind.Trap));
-        Assert.Single(result.Trace.Where(e => e.Kind == PortableScalarBoundaryKind.Abort));
+        Assert.Single(result.Trace, e => e.Kind == PortableScalarBoundaryKind.Trap);
+        Assert.Single(result.Trace, e => e.Kind == PortableScalarBoundaryKind.Abort);
     }
 
     [Fact]

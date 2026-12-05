@@ -231,7 +231,7 @@ public sealed class PortableTemporalScalarReferenceTests
         Assert.Equal(issuer.PublicTimeline.Select(e => e.LogicalTime), projection.Select(e => e.Order.LogicalTime));
         Assert.All(projection.Where(e => e.Order.Visibility == PortableEventVisibility.Secret &&
             e.Order.Id != secret.Id), e => Assert.Null(e.Payload));
-        var disclosed = Assert.Single(projection.Where(e => e.Order.Id == secret.Id));
+        var disclosed = Assert.Single(projection, e => e.Order.Id == secret.Id);
         Assert.Null(disclosed.Order.PublicEvent);
         Assert.Equal(secret, disclosed.Payload);
         Assert.All(unprivileged.ProjectTimeline().Where(e => e.Order.Visibility == PortableEventVisibility.Secret),

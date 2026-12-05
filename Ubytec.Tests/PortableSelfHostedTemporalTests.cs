@@ -150,8 +150,8 @@ public sealed class PortableSelfHostedTemporalTests
         {
             var wire = PortableTemporalScalarReference.Run(image, [0], quantum: quantum);
             Assert.Null(Assert.Single(wire.Results));
-            Assert.Single(wire.Trace.Where(e => e.Kind == PortableScalarBoundaryKind.Trap));
-            Assert.Single(wire.Trace.Where(e => e.Kind == PortableScalarBoundaryKind.Abort));
+            Assert.Single(wire.Trace, e => e.Kind == PortableScalarBoundaryKind.Trap);
+            Assert.Single(wire.Trace, e => e.Kind == PortableScalarBoundaryKind.Abort);
             Assert.Equal(PortableScalarBoundaryKind.Terminate, wire.Trace[^1].Kind);
             AssertTemporalLedger(wire, RunNative(image, 1, quantum, 128, module: true), 1, 9);
         }
@@ -2630,16 +2630,16 @@ public sealed class PortableSelfHostedTemporalTests
             Assert.Equal(nonblocking ? 0L : 73L, Marshal.ReadInt64(batchStates, 14 * 8));
             if (nonblocking)
             {
-                Assert.Single(events.Where(e => e[5] == 11));
-                Assert.Single(events.Where(e => e[5] == 15));
+                Assert.Single(events, e => e[5] == 11);
+                Assert.Single(events, e => e[5] == 15);
                 Assert.DoesNotContain(events, e => e[5] is 9 or 12);
             }
             else
             {
-                var sendEvent = Assert.Single(events.Where(e => e[5] == 9));
+                var sendEvent = Assert.Single(events, e => e[5] == 9);
                 Assert.Equal(73L, sendEvent[14]);
-                var waitEvent = Assert.Single(events.Where(e => e[5] == 12));
-                var receiveEvent = Assert.Single(events.Where(e => e[5] == 10));
+                var waitEvent = Assert.Single(events, e => e[5] == 12);
+                var receiveEvent = Assert.Single(events, e => e[5] == 10);
                 Assert.Equal(waitEvent[9], receiveEvent[9]);
                 Assert.Equal(19L, waitEvent[9]);
                 Assert.Equal(waitEvent[4], receiveEvent[16]);

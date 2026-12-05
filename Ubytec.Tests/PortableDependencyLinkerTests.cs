@@ -66,7 +66,7 @@ public class PortableDependencyLinkerTests
     {
         byte[] client = Client();
         var result = PortableDependencyLinker.Link([new("client", client)]);
-        var unresolved = Assert.Single(result.Imports.Where(x => x.RequestedModule == "math"));
+        var unresolved = Assert.Single(result.Imports, x => x.RequestedModule == "math");
         Assert.Equal(PortableImportResolutionKind.External, unresolved.Kind);
         Assert.Null(unresolved.Provider);
         Assert.Throws<InvalidDataException>(() => PortableDependencyLinker.Link([new("client", client)], true));
