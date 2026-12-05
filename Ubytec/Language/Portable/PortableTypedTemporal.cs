@@ -70,7 +70,7 @@ internal static class PortableTypedTemporal
         bool causalFrontierReuse = true, bool causalAdaptivePreparation = true,
         bool jointRegionPlanning = true, bool operationalPeriodHints = true,
         bool longInstructionPeriods = true, bool instructionGeometrySharing = true,
-        bool localCausalAdvance = true)
+        bool localCausalAdvance = true, bool adaptivePreparationHistory = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -96,6 +96,7 @@ internal static class PortableTypedTemporal
         if (!causalPlanningFeedback) coordinator.Publication.DisableCausalPlanningFeedback();
         if (!causalFrontierReuse) coordinator.DisableCausalFrontierReuse();
         if (!causalAdaptivePreparation) coordinator.DisableCausalAdaptivePreparation();
+        if (!adaptivePreparationHistory) coordinator.DisableAdaptivePreparationHistory();
         if (!operationalPeriodHints) coordinator.Publication.DisableOperationalPeriodHints();
         if (!longInstructionPeriods) coordinator.Publication.DisableLongInstructionPeriods();
         if (!instructionGeometrySharing) coordinator.Publication.DisableInstructionGeometrySharing();

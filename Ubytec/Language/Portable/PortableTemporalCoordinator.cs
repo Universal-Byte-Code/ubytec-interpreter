@@ -117,6 +117,13 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     private bool _disableCausalFrontierReuse;
     internal long CausalFrontierReuses { get; private set; }
     private bool _disableCausalAdaptivePreparation;
+    private bool _resetAdaptivePreparationHistory;
+    internal void DisableAdaptivePreparationHistory()
+    {
+        RequireBoundary();
+        if (_started) throw new InvalidOperationException("Execution already started.");
+        _resetAdaptivePreparationHistory = true;
+    }
     internal long CausalSerialPreparationRounds { get; private set; }
     internal long CausalParallelPreparationRounds { get; private set; }
 
@@ -852,12 +859,29 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         private PortableRoundPairWorker<T>? pairWorker;
         private StablePreparationPolicy? adaptive;
         private ulong[]? adaptiveParticipants;
+        private int pausedRounds;
+        internal const int MaximumPreparationPause = 32;
+        internal long AdaptiveTrainingRounds { get; private set; }
+        internal long AdaptiveHistoryResumes { get; private set; }
         private bool disposed;
 
         internal void ResetAdaptivePreparation()
         {
             adaptiveParticipants = null;
+            pausedRounds = 0;
             adaptive?.Reset();
+        }
+
+        // Cost observations are not causal certificates. Retain the
+        // physical strategy's bounded history across short gaps only
+        // while the exact live membership is unchanged. No proposal or
+        // readiness decision can be reused by this mechanism.
+        internal void PauseAdaptivePreparation(ulong[]? participants)
+        {
+            if (adaptiveParticipants is null) return;
+            if (!ReferenceEquals(adaptiveParticipants, participants) ||
+                ++pausedRounds >= MaximumPreparationPause)
+                ResetAdaptivePreparation();
         }
 
         internal bool PrepareAdaptive(ulong[] participants, int count,
@@ -869,9 +893,12 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                 adaptiveParticipants = participants;
                 (adaptive ??= new()).Reset();
             }
+            else if (pausedRounds != 0) AdaptiveHistoryResumes++;
+            pausedRounds = 0;
             var policy = adaptive!;
             bool serial = policy.ChooseSerial;
-            long started = policy.IsTrial ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            bool training = policy.IsTrial;
+            long started = training ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
             if (serial)
             {
                 // All proposals must still be prepared before the first
@@ -885,7 +912,8 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             }
             else if (!TryPrepareParallel(count, prepare))
                 PrepareParallel(Frontier, Proposals, count, prepare);
-            policy.Complete(serial, policy.IsTrial ? System.Diagnostics.Stopwatch.GetTimestamp() - started : 0);
+            policy.Complete(serial, training ? System.Diagnostics.Stopwatch.GetTimestamp() - started : 0);
+            if (training) AdaptiveTrainingRounds++;
             return serial;
         }
 
@@ -957,7 +985,13 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         bool useStableRound = CanReuseStableRound(requirePrimary && plan is not null);
         bool adaptivePrepare = useStableRound && parallel && !_disableCausalAdaptivePreparation &&
             Environment.ProcessorCount > 1;
-        if (!adaptivePrepare) plan?.ResetAdaptivePreparation();
+        if (!adaptivePrepare && plan is not null)
+        {
+            if (!_resetAdaptivePreparationHistory && parallel && !_disableCausalAdaptivePreparation &&
+                requirePrimary && _admissions.PendingCount == 0 && NoParticipantWaits())
+                plan.PauseAdaptivePreparation(_liveTopology);
+            else plan.ResetAdaptivePreparation();
+        }
         if (!useStableRound && _admissions.PendingCount == 0 && !AnyProgress(plan is not null))
             return PortableRoundState.Quiescent;
         _started = true;

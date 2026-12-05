@@ -436,6 +436,75 @@ public sealed class PortableTypedReferenceTests
     }
 
     [Fact]
+    public void AdaptivePreparationKeepsCostHistoryOnlyAcrossShortSameMembershipGaps()
+    {
+        using var plan = new PortableTemporalCoordinator.RoundPlan<int>();
+        plan.Reserve(2);
+        var participants = new ulong[] { 1, 2 };
+        var session = Guid.NewGuid();
+        for (int i = 0; i < 2; ++i)
+            plan.Frontier[i] = new PortableTurnKey(1, new(session, participants[i]));
+        int preparations = 0;
+        int Prepare(PortableTurnKey key)
+        {
+            Interlocked.Increment(ref preparations);
+            return (int)key.Context.Ordinal;
+        }
+        int trials = PortableTemporalCoordinator.StablePreparationPolicy.TrialRounds;
+        for (int i = 0; i < trials; ++i)
+            plan.PrepareAdaptive(participants, 2, Prepare);
+        Assert.Equal((long)trials, plan.AdaptiveTrainingRounds);
+        for (int i = 0; i < 3; ++i)
+            plan.PauseAdaptivePreparation(participants);
+        plan.PrepareAdaptive(participants, 2, Prepare);
+        Assert.Equal((long)trials, plan.AdaptiveTrainingRounds);
+        Assert.Equal(1L, plan.AdaptiveHistoryResumes);
+        Assert.Equal(2 * (trials + 1), preparations);
+
+        // A new membership array, even with equal coordinates, cannot
+        // inherit an old policy. An extended gap also forces retraining.
+        var changed = participants.ToArray();
+        plan.PauseAdaptivePreparation(changed);
+        plan.PrepareAdaptive(changed, 2, Prepare);
+        Assert.Equal(trials + 1L, plan.AdaptiveTrainingRounds);
+        for (int i = 0; i < PortableTemporalCoordinator.RoundPlan<int>.MaximumPreparationPause; ++i)
+            plan.PauseAdaptivePreparation(changed);
+        plan.PrepareAdaptive(changed, 2, Prepare);
+        Assert.Equal(trials + 2L, plan.AdaptiveTrainingRounds);
+        Assert.Equal(1L, plan.AdaptiveHistoryResumes);
+        Assert.Equal(2 * (trials + 3), preparations);
+        Assert.Equal(new[] { 1, 2 }, plan.Proposals);
+    }
+
+    [Fact]
+    public void AdaptiveCostHistoryDoesNotAuthorizePreparationAcrossCausalBoundaries()
+    {
+        var leaf = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+                .Append(Number(42)).Append(new PortableTypedInstruction(Op.Return)).ToArray());
+        var root = new PortableTypedFunction([I()], 0, I(),
+            [new(Op.Call, 1), new(Op.Initialize, 0), new(Op.Call, 1), new(Op.Return)]);
+        var baseline = PortableTypedTemporal.Run([root, leaf], [0, 0], fuel: 512, parallel: true,
+            causalMode: PortableLiveCausalMode.Verify, adaptivePreparationHistory: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root, leaf], [0, 0], fuel: 512, parallel: true,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.CausalFrontierReuses, optimized.CausalFrontierReuses);
+        Assert.Equal(baseline.CausalSerialPreparationRounds + baseline.CausalParallelPreparationRounds,
+            optimized.CausalSerialPreparationRounds + optimized.CausalParallelPreparationRounds);
+        Assert.Equal(0L, baseline.AdaptiveHistoryResumes);
+        for (int i = 0; i < 2; ++i)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Null(optimized.Results[i].Fault);
+        }
+    }
+
+    [Fact]
     public void AdaptivePreparationAggregatesFailuresWithoutRepeatingProposals()
     {
         using var plan = new PortableTemporalCoordinator.RoundPlan<int>();
