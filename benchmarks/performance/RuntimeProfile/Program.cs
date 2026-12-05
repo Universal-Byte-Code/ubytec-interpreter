@@ -390,39 +390,113 @@ static void RunBinaryAblation(string workload, long? expected, int contexts)
     Console.WriteLine($"binary_image,{workload},{image.Length},{digest}");
     bool parallel = workload == "two-parallel";
     int fuel = 100_000;
-    foreach (var mode in new[] { PortableLiveCausalMode.Disabled, PortableLiveCausalMode.Adaptive })
-    {
-        Func<Outcome>[] variants =
-        [
-            () => PortableTypedTemporal.RunProcessModule(image, fuel: fuel, parallel: parallel, causalMode: mode,
-                closedReferenceOptimizations: false),
-            () => PortableTypedTemporal.RunProcessModule(image, fuel: fuel, parallel: parallel, causalMode: mode,
-                closedReferenceOptimizations: true)
-        ];
-        string metric = mode == PortableLiveCausalMode.Disabled ? "paired_binary_disabled" : "paired_binary_adaptive";
-        RunPairedWorkloads(workload, expected, contexts, metric, 24, variants, binary: true);
-        // Full collections are outside timing. This is approximate retained
-        // managed heap for a completed live result, not process RSS or peak memory.
-        for (int pair = 0; pair < 3; ++pair)
-        {
-            var retained = new long[2];
-            int events;
-            {
-                var run = variants[0]();
-                using var snapshot = run.Snapshot;
-                events = run.Events.Count;
-            }
-            for (int pass = 0; pass < 2; ++pass)
-            {
-                int index = (pair & 1) ^ pass;
-                long before = GC.GetTotalMemory(true);
-                retained[index] = MeasureRetained(variants[index], expected, contexts, events) - before;
-            }
-            Console.WriteLine($"binary_retained,{workload},{mode},{pair},{retained[0]},{retained[1]},{retained[1]-retained[0]}");
-        }
-    }
+    string[] names = ["disabled-conservative", "disabled-optimized", "adaptive-conservative", "adaptive-optimized"];
+    Func<Outcome>[] variants = Enumerable.Range(0, 4).Select(index => (Func<Outcome>)(() =>
+        PortableTypedTemporal.RunProcessModule(image, fuel: fuel, parallel: parallel,
+            causalMode: index < 2 ? PortableLiveCausalMode.Disabled : PortableLiveCausalMode.Adaptive,
+            closedReferenceOptimizations: (index & 1) != 0))).ToArray();
+    RunBinaryFactorial(workload, expected, contexts, names, variants);
     if (digest != Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)))
         throw new InvalidDataException("Profile binary image changed.");
+}
+
+// Four-treatment Williams design: every treatment appears once at each
+// position and every ordered adjacent treatment pair occurs once per cycle.
+// Do not compare sequential Disabled/Adaptive blocks or sum median deltas.
+static void RunBinaryFactorial(string workload, long? expected, int contexts,
+    string[] names, Func<Outcome>[] variants)
+{
+    const int blocks = 24;
+    int[][] orders = [[0, 1, 3, 2], [1, 2, 0, 3], [2, 3, 1, 0], [3, 0, 2, 1]];
+    int events;
+    {
+        var baseline = variants[0]();
+        using var a = baseline.Snapshot;
+        Check(baseline, expected, contexts);
+        events = baseline.Events.Count;
+        if (baseline.IndexedCausalEvents != 0 || baseline.Results.Any(r => r.OrdinaryTurnReceipts != 0))
+            throw new InvalidDataException("Unexpected conservative Disabled profile.");
+        for (int index = 1; index < variants.Length; ++index)
+        {
+            var candidate = variants[index]();
+            using var b = candidate.Snapshot;
+            Check(candidate, expected, contexts);
+            CheckReplay(baseline, candidate);
+            if (!PortableSnapshotResources.ReplayEquals(a.Resources, b.Resources) ||
+                !a.Journal.SequenceEqual(b.Journal) || !a.Pending.SequenceEqual(b.Pending) ||
+                !a.Observations.SequenceEqual(b.Observations) || a.Round != b.Round ||
+                candidate.IndexedCausalEvents != (index < 2 ? 0 : events) ||
+                candidate.Results.Any(r => r.OrdinaryTurnReceipts > 0) != ((index & 1) != 0))
+                throw new InvalidDataException("Binary factorial parity or policy activation mismatch.");
+            Console.WriteLine($"binary_factorial_receipts,{workload},{names[index]},{candidate.IndexedCausalEvents},{candidate.Results.Sum(r => r.OrdinaryTurnReceipts)},{candidate.Results.Sum(r => r.JointRegionReuses)},{candidate.CausalFrontierReuses},{candidate.CausalSerialPreparationRounds},{candidate.CausalParallelPreparationRounds}");
+        }
+    }
+    int sessions = Math.Clamp((32768 + events - 1) / events, 1, 16);
+    var ns = new double[blocks, 4];
+    var bytes = new long[blocks, 4];
+    Console.WriteLine("binary_factorial,workload,block,position,variant,sessions,events_per_session,elapsed_ns,allocated_bytes,gen0,gen1,gen2");
+    for (int block = -4; block < blocks; ++block)
+    {
+        int[] order = orders[(block + 4) % orders.Length];
+        for (int position = 0; position < order.Length; ++position)
+        {
+            int index = order[position];
+            long allocated = GC.GetTotalAllocatedBytes(true);
+            int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+            long start = Stopwatch.GetTimestamp();
+            for (int session = 0; session < sessions; ++session)
+                ExecuteAndDispose(variants[index], expected, contexts, events);
+            double elapsed = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+            long used = GC.GetTotalAllocatedBytes(true) - allocated;
+            if (block < 0) continue;
+            ns[block, index] = elapsed;
+            bytes[block, index] = used;
+            Console.WriteLine(FormattableString.Invariant(
+                $"binary_factorial,{workload},{block},{position},{names[index]},{sessions},{events},{elapsed:F0},{used},{GC.CollectionCount(0)-g0},{GC.CollectionCount(1)-g1},{GC.CollectionCount(2)-g2}"));
+        }
+    }
+    static double Median(IEnumerable<double> values)
+    {
+        var sorted = values.Order().ToArray();
+        return (sorted[(sorted.Length - 1) / 2] + sorted[sorted.Length / 2]) / 2;
+    }
+    Console.WriteLine("binary_factorial_absolute,workload,variant,blocks,median_ns_per_session,median_bytes_per_session");
+    for (int index = 0; index < variants.Length; ++index)
+    {
+        double latency = Median(Enumerable.Range(0, blocks).Select(b => ns[b, index] / sessions));
+        double allocation = Median(Enumerable.Range(0, blocks).Select(b => (double)bytes[b, index] / sessions));
+        Console.WriteLine(FormattableString.Invariant(
+            $"binary_factorial_absolute,{workload},{names[index]},{blocks},{latency:F0},{allocation:F0}"));
+    }
+    (string Metric, int Baseline, int Candidate)[] contrasts =
+    [
+        ("policy_disabled", 0, 1), ("policy_adaptive", 2, 3),
+        ("index_conservative", 0, 2), ("index_optimized", 1, 3),
+        ("joint_vs_conservative_disabled", 0, 3)
+    ];
+    Console.WriteLine("binary_factorial_contrast,workload,metric,blocks,median_ratio,median_delta_pct,candidate_wins,median_bytes_delta_per_event");
+    foreach (var (metric, baseline, candidate) in contrasts)
+    {
+        double[] ratios = Enumerable.Range(0, blocks).Select(b => ns[b, candidate] / ns[b, baseline]).ToArray();
+        double ratio = Median(ratios);
+        double allocation = Median(Enumerable.Range(0, blocks).Select(b =>
+            (double)(bytes[b, candidate] - bytes[b, baseline]) / (sessions * (long)events)));
+        Console.WriteLine(FormattableString.Invariant(
+            $"binary_factorial_contrast,{workload},{metric},{blocks},{ratio:F6},{(ratio-1)*100:F3},{ratios.Count(r => r < 1)},{allocation:F6}"));
+    }
+    double interaction = Median(Enumerable.Range(0, blocks).Select(b =>
+        (ns[b, 3] / ns[b, 2]) / (ns[b, 1] / ns[b, 0])));
+    Console.WriteLine(FormattableString.Invariant(
+        $"binary_factorial_interaction,{workload},{blocks},{interaction:F6},{(interaction-1)*100:F3}"));
+
+    // Approximate retained managed heap; collections outside all timings.
+    for (int block = 0; block < orders.Length; ++block)
+        foreach (int index in orders[block])
+        {
+            long before = GC.GetTotalMemory(true);
+            long retained = MeasureRetained(variants[index], expected, contexts, events) - before;
+            Console.WriteLine($"binary_factorial_retained,{workload},{block},{names[index]},{retained}");
+        }
 }
 
 static long ExpectedScalar()
@@ -558,7 +632,7 @@ static void RunPairedFastCommit(string workload, long? expected, int contexts,
 }
 
 static void RunPairedWorkloads(string workload, long? expected, int contexts, string metric,
-    int pairs, Func<Outcome>[] variants, bool binary = false)
+    int pairs, Func<Outcome>[] variants)
 {
     if (pairs < 2 || (pairs & 1) != 0) throw new ArgumentOutOfRangeException(nameof(pairs));
     int events;
@@ -570,17 +644,6 @@ static void RunPairedWorkloads(string workload, long? expected, int contexts, st
         Check(baseline, expected, contexts);
         Check(candidate, expected, contexts);
         CheckReplay(baseline, candidate);
-        if (binary)
-        {
-            if (!PortableSnapshotResources.ReplayEquals(a.Resources, b.Resources) ||
-                !a.Journal.SequenceEqual(b.Journal) || !a.Pending.SequenceEqual(b.Pending) ||
-                !a.Observations.SequenceEqual(b.Observations) || a.Round != b.Round ||
-                baseline.IndexedCausalEvents != candidate.IndexedCausalEvents ||
-                baseline.Results.Any(r => r.OrdinaryTurnReceipts != 0) ||
-                !candidate.Results.Any(r => r.OrdinaryTurnReceipts > 0))
-                throw new InvalidDataException("Binary policy parity or receipt activation mismatch.");
-            Console.WriteLine($"binary_receipts,{workload},{metric},{candidate.Results.Sum(r => r.OrdinaryTurnReceipts)},{candidate.Results.Sum(r => r.JointRegionReuses)}");
-        }
         events = baseline.Events.Count;
     }
 
