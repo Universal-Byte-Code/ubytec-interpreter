@@ -29,8 +29,8 @@ public sealed class PortableTypedMediumDesignationTests
         using var trace = result.Snapshot;
         Assert.Null(result.Results[0].Fault);
         Assert.Equal(73L, result.Results[0].Value!.Value.Bits);
-        var write = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.SharedWrite));
-        var read = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.SharedRead));
+        var write = Assert.Single(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedWrite);
+        var read = Assert.Single(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.SharedRead);
         Assert.Equal("51", write.Effect!.Typed!.Instruction!.Opcode);
         Assert.Equal("50", read.Effect!.Typed!.Instruction!.Opcode);
         Assert.Contains(write.Id, read.Effect.Dependencies);

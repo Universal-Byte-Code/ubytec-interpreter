@@ -41,8 +41,8 @@ public sealed class PortableTypedProcessSourceTests
         using var snapshot = run.Snapshot;
         Assert.All(run.Results, x => Assert.Null(x.Fault));
         Assert.Equal(73L, run.Results[1].Value!.Value.Bits);
-        var sent = Assert.Single(run.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend));
-        var received = Assert.Single(run.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive));
+        var sent = Assert.Single(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+        var received = Assert.Single(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
         Assert.Contains(sent.Id, received.Effect!.Dependencies);
         var decoded = PortableTypedBinary.DecodeModule(batch.Image);
         Assert.Equal(batch.Plan.Topology!.Processes.ToArray(), decoded.Topology!.Processes.ToArray());
@@ -75,8 +75,8 @@ public sealed class PortableTypedProcessSourceTests
             Assert.Equal(73L, run.Results[1].Value!.Value.Bits);
             Assert.Equal(baseline.Events.Count, run.IndexedCausalEvents);
             Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, snapshot.Trace));
-            var sent = Assert.Single(run.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend));
-            var received = Assert.Single(run.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive));
+            var sent = Assert.Single(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+            var received = Assert.Single(run.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
             Assert.Contains(sent.Id, received.Effect!.Dependencies);
         }
     }

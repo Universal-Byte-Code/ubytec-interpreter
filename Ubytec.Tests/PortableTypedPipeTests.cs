@@ -26,8 +26,8 @@ public sealed class PortableTypedPipeTests
         using var trace = result.Snapshot;
         Assert.All(result.Results, x => Assert.Null(x.Fault));
         Assert.Equal(73L, result.Results[1].Value!.Value.Bits);
-        var send = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend));
-        var receive = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive));
+        var send = Assert.Single(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+        var receive = Assert.Single(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
         Assert.Contains(send.Id, receive.Effect!.Dependencies);
         Assert.True(receive.LogicalTime > send.LogicalTime);
         Assert.Equal(73UL, receive.Effect.Message!.Payload);
@@ -50,9 +50,9 @@ public sealed class PortableTypedPipeTests
         using var trace = result.Snapshot;
         Assert.All(result.Results, item => Assert.Null(item.Fault));
         Assert.Equal(73L, result.Results[1].Value!.Value.Bits);
-        var wait = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceiveWait));
-        var send = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend));
-        var receive = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive));
+        var wait = Assert.Single(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceiveWait);
+        var send = Assert.Single(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+        var receive = Assert.Single(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
         Assert.True(wait.Effect!.Round < send.Effect!.Round);
         Assert.True(send.Effect.Round < receive.Effect!.Round);
         Assert.Contains(wait.Id, receive.Effect.Dependencies);

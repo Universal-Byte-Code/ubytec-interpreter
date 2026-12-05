@@ -25,7 +25,7 @@ public class ConfidentialAuthorityStoreTests
             Parallel.Invoke(
                 () => results[0] = first.TryRevoke(genesis, a, ConfidentialRevocationKind.NewActivations),
                 () => results[1] = Open().TryRevoke(genesis, b, ConfidentialRevocationKind.NewResidences));
-            Assert.Single(results.Where(x => x));
+            Assert.Single(results, x => x);
             var restarted = Open();
             var current = restarted.ReadCurrent();
             Assert.Equal(1ul, current.Revision);

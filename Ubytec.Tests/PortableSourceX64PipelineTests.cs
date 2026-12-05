@@ -132,8 +132,7 @@ public class PortableSourceX64PipelineTests
     {
         PortableSourceX64Result result = PortableSourceX64Pipeline.Compile(ProcessSource);
         PortableBinaryModule binary = PortableBinaryCodec.Decode(result.ModuleBytes);
-        PortableModuleSection entry = Assert.Single(binary.ContainerSections.Where(
-            section => section.Kind == PortableProcessEntrypoint.SectionKind));
+        PortableModuleSection entry = Assert.Single(binary.ContainerSections, section => section.Kind == PortableProcessEntrypoint.SectionKind);
         byte[] payload = entry.Payload.ToArray();
         BinaryPrimitives.WriteUInt32LittleEndian(payload, 123456u);
         PortableModuleSection replacement = entry with { Payload = payload };

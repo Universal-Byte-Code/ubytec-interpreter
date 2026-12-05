@@ -233,8 +233,7 @@ public sealed class TypedSourceLoweringTests
             }
             """);
         var functions = program.LowerTyped();
-        var summary = Assert.Single(PortableDesignationProvenance.InferModule(functions)
-            .Where(s => s.DerivedReturns.Count != 0));
+        var summary = Assert.Single(PortableDesignationProvenance.InferModule(functions), s => s.DerivedReturns.Count != 0);
         Assert.Empty(summary.ReturnArguments);
         Assert.Equal(0, Assert.Single(summary.DerivedReturns));
         Assert.Equal(42L, program.RunTyped().Value!.Value.Bits);

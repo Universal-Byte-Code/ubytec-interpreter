@@ -34,9 +34,9 @@ public sealed class PortableTypedDesignationPipeTests
         using var snapshot = result.Snapshot;
         Assert.All(result.Results, x => Assert.Null(x.Fault));
         Assert.Equal(73L, result.Results[1].Value!.Value.Bits);
-        var send = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend));
-        var receive = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive));
-        var wait = Assert.Single(result.Events.Where(e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceiveWait));
+        var send = Assert.Single(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageSend);
+        var receive = Assert.Single(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceive);
+        var wait = Assert.Single(result.Events, e => e.Effect?.Kind == PortableTemporalEffectKind.MessageReceiveWait);
         Assert.Null(send.Effect!.Message);
         Assert.Equal(send.Effect.DesignationMessage, receive.Effect!.DesignationMessage);
         Assert.Equal(A, send.Effect.DesignationMessage!.SourceBinder);
@@ -44,7 +44,7 @@ public sealed class PortableTypedDesignationPipeTests
         Assert.Contains(send.Id, receive.Effect.Dependencies);
         Assert.Contains(wait.Id, receive.Effect.Dependencies);
         Assert.Equal(receive.Effect.DesignationMessage.Location,
-            Assert.Single(result.Events.Where(e => e.Effect?.Shared is not null)).Effect!.Shared!.Location);
+            Assert.Single(result.Events, e => e.Effect?.Shared is not null).Effect!.Shared!.Location);
         var serial = PortableTypedTemporal.Run(plan.Functions, [0, 1],
             pipes: [new(0, 1, A, B)], medium: Medium(PortableSharedRights.Read));
         using var serialSnapshot = serial.Snapshot;
