@@ -20,12 +20,13 @@ if (args.Length == 2 && args[0] == "allocations")
 }
 if (args.Length is < 2 or > 3 || args[0] is not ("scalar" or "two-serial" or "two-parallel" or "pipes" or "long-loop" or "stack-shallow" or "stack-deep") ||
     args[1] is not ("measure" or "trace" or "ablation"))
-    throw new ArgumentException("Expected <scalar|two-serial|two-parallel|pipes|long-loop|stack-shallow|stack-deep> <measure|trace|ablation> [disabled|adaptive] or allocations <nettrace>.");
+    throw new ArgumentException("Expected <scalar|two-serial|two-parallel|pipes|long-loop|stack-shallow|stack-deep> <measure|trace|ablation> [disabled|adaptive|inline-operand-stack|inline-operand-stack-legacy] or allocations <nettrace>.");
 
 string workload = args[0];
 string mode = args.Length == 3 ? args[2] : "disabled";
-if (mode is not ("disabled" or "adaptive"))
-    throw new ArgumentException("Unknown causal mode.");
+if (mode is not ("disabled" or "adaptive" or "inline-operand-stack" or "inline-operand-stack-legacy") ||
+    (args[1] == "ablation" && mode is not ("disabled" or "adaptive")))
+    throw new ArgumentException("Unknown profile mode or unsupported ablation mode.");
 long? expected = workload switch
 {
     "long-loop" => null,

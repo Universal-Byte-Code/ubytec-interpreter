@@ -365,3 +365,22 @@ Exact-head 0acd5924: all four workflows passed. Managed 256-message actual execu
 ### Native admitted sparse projection fast path
 
 Begin transferring causal calculation improvements to the self-hosted UBC kernel, not just adaptive wire encoding. Validated sorted lanes permit binary lower-bound counter lookup and tick insertion search. Native medium projection borrows the first admitted evidence vector read-only, avoiding the empty-vector join and copy, while preserving the original work capacity check. Subsequent joins size and write using the existing canonical merge core after the complete evidence/disjointness validation pass, alternating only the two owned scratch buffers. Final checked tick retains physical extent and alias validation; failed projections leave output untouched. No changes to the evidence authority contract, scheduler, ABI, wire format, event order or native default. Differential fixture covers every combination of five evidence slots with 97+ sparse coordinates, including max u64 dimension, against managed Commit. Existing malformed/alias/capacity fixtures remain active. This is native algebra optimization, not yet a port of persistent topological surfaces or a measured speedup.
+
+
+### Managed inline operand backing — VI.6y evidence and diagnostic gate
+
+Exact head `52e77cebd9994e759333c0fcdd60c3783351404c`, [managed sampling workflow 47527937661](https://github.com/Universal-Byte-Code/ubytec-interpreter/actions/runs/47527937661): focused regressions and all seven sampling jobs passed. Paired end-to-end comparison uses adaptive reference backing vs inline backing, twelve alternating-order pairs per workload. Median latency change (positive is slower), median allocated bytes delta per event:
+
+| Workload | Latency delta | Allocated B/event delta | Inline wins / 12 |
+| --- | ---: | ---: | ---: |
+| scalar | +4.607% | -3.070476 | 0 |
+| two-serial | +5.782% | -3.070476 | 1 |
+| two-parallel | +5.650% | -3.070476 | 2 |
+| pipes | -0.298% | +0.607555 | 6 |
+| long-loop | +0.944% | +0.003905 | 1 |
+| stack-shallow | +13.473% | -1.463148 | 1 |
+| stack-deep | +4.708% | -1.252071 | 0 |
+
+Relative to legacy inline backing, VI.6y removes about 10.37–10.44 allocated B/event in the stack workloads, but changes median latency by +0.316%/+0.329% respectively. Do not equate allocation savings with retained heap reduction. Keep inline backing experimental and the reference default; the measured candidate does not justify promotion. Whole-process sampled stacks include startup, JIT, and verification; percentages are not pure steady-state opcode costs.
+
+VI.6z adds explicit diagnostic modes for the current and legacy inline variants and collects the current candidate's CPU and allocation samples alongside the adaptive reference on scalar and shallow-stack workloads (the largest clear latency regression). The trace path retains the warmup, result and replay checks; paired timing remains uninstrumented. Normalize allocation samples by completed event count, compare sampled stacks with caution and prioritize exclusive runtime costs before changing representations. Full .NET/isolation/performance validation was pending at review; no new candidate profiling results asserted.
