@@ -165,6 +165,49 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void ConfidentialColumnAllocatesOnlyOccupiedPagesAndPreservesExactReplay()
+    {
+        int pageSize = PortableJournalPages<PortableAdmittedOrder>.PageSize;
+        int count = 4 * pageSize + 1;
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        using var ledger = new PortableEventPublication(ctx.Session, count, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        var expected = new PortablePublishedEvent[count];
+        for (int i = 0; i < count; i++)
+        {
+            bool secret = i == pageSize || i == pageSize + 1 || i == 3 * pageSize - 1;
+            var id = new PortableRuntimeEventId(ctx, (ulong)i + 1);
+            expected[i] = ledger.Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.Yield,
+                (ulong)i, (ulong)i + 100, i == 0 ? Array.Empty<PortableRuntimeEventId>() : [expected[i - 1].Id]),
+                secret ? PortableEventVisibility.Secret : PortableEventVisibility.Public);
+            if (i < pageSize) Assert.Equal(0, ledger.SecretStoragePageCount);
+        }
+        Assert.Equal(2, ledger.SecretStoragePageCount);
+        var projected = ledger.ProjectPublicTimeline();
+        var repeated = ledger.ProjectPublicTimeline();
+        using var snapshot = new PortableSnapshotTrace(ledger.Events);
+        for (int i = 0; i < count; i++)
+        {
+            var value = ledger.ReadCommitted(expected[i].Id);
+            Assert.True(PortableSnapshotTrace.SamePublicEvent(expected[i], value));
+            Assert.Equal(expected[i].Id, value.Id);
+            Assert.Same(projected[i], repeated[i]);
+            if (expected[i].Visibility == PortableEventVisibility.Secret)
+            {
+                Assert.Null(projected[i].PublicEvent);
+                Assert.NotSame(expected[i], value);
+            }
+            else Assert.Same(expected[i], value);
+        }
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(expected[pageSize].Id, expected[^1].Id));
+        ledger.Dispose();
+        Assert.Equal(0, ledger.SecretStoragePageCount);
+        Assert.Throws<ObjectDisposedException>(() => ledger.ReadCommitted(expected[pageSize].Id));
+        Assert.True(PortableSnapshotTrace.SamePublicEvent(expected[pageSize], snapshot.ReadEvent(pageSize)));
+        Assert.Null(ledger.ProjectPublicTimeline()[pageSize].PublicEvent);
+    }
+
+    [Fact]
     public void ComparePagedStorageWithGrowingList()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;

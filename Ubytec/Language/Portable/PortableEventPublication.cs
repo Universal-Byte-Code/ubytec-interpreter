@@ -291,7 +291,6 @@ internal readonly struct PortableAdmittedOrder
 public sealed class PortableEventPublication(Guid session, int maxEvents = 100_000,
     PortableEventDomain domain = PortableEventDomain.Diagnostic) : IDisposable
 {
-    private readonly record struct Stored(PortableAdmittedOrder Order, PortableEncryptedEventPayload? Secret);
     private readonly Dictionary<ulong, PortableContextEventIndex> _indices = new();
 
     private bool TryGetOrder(PortableRuntimeEventId id, out PortableAdmittedOrder order)
@@ -299,13 +298,40 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         if (id.Context.Session == session && _indices.TryGetValue(id.Context.Ordinal, out var index) &&
             index.TryResolve(id.Sequence, out int position))
         {
-            order = _events[position].Order;
+            order = _events[position];
             return true;
         }
         order = default;
         return false;
     }
-    private readonly PortableJournalPages<Stored> _events = new();
+    // The hot journal stores one order reference per event. Ciphertext is
+    // an independent sparse column: public-only pages reserve no payload slots.
+    // Dense confidential pages retain ordinary indexed reference storage.
+    private readonly PortableJournalPages<PortableAdmittedOrder> _events = new();
+    private Dictionary<int, PortableEncryptedEventPayload?[]>? _secretPages;
+    internal int SecretStoragePageCount => _secretPages?.Count ?? 0;
+
+    private void StoreSecret(int position, PortableEncryptedEventPayload secret)
+    {
+        int page = position >> PortableJournalPages<PortableAdmittedOrder>.PageShift;
+        int slot = position & (PortableJournalPages<PortableAdmittedOrder>.PageSize - 1);
+        var pages = _secretPages ??= new();
+        if (!pages.TryGetValue(page, out var rows))
+        {
+            rows = new PortableEncryptedEventPayload?[PortableJournalPages<PortableAdmittedOrder>.PageSize];
+            pages.Add(page, rows);
+        }
+        rows[slot] = secret;
+    }
+
+    private PortableEncryptedEventPayload ReadSecret(int position)
+    {
+        int page = position >> PortableJournalPages<PortableAdmittedOrder>.PageShift;
+        int slot = position & (PortableJournalPages<PortableAdmittedOrder>.PageSize - 1);
+        if (_secretPages is not null && _secretPages.TryGetValue(page, out var rows) &&
+            rows[slot] is { } secret) return secret;
+        throw new InvalidDataException("Missing encrypted journal payload.");
+    }
     // Serial publication owns this scratch. Retain only small fan-in
     // capacity; larger admitted graphs use temporary scratch, not a quota.
     private HashSet<PortableRuntimeEventId>? _projectionSeen;
@@ -322,7 +348,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         _eagerOrderProjection = true;
     }
 
-    internal bool IsOrderMaterialized(int index) => _events[index].Order.IsMaterialized;
+    internal bool IsOrderMaterialized(int index) => _events[index].IsMaterialized;
 
     internal void EnableCausalVerification() => EnableCausalIndex(PortableLiveCausalMode.Verify);
 
@@ -392,15 +418,15 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private PortableOrderedEvent MaterializeOrderAt(int index)
     {
         var stored = _events[index];
-        var order = stored.Order.Materialize();
-        if (!stored.Order.IsMaterialized)
-            _events[index] = stored with { Order = PortableAdmittedOrder.FromProjection(order) };
+        var order = stored.Materialize();
+        if (!stored.IsMaterialized)
+            _events[index] = PortableAdmittedOrder.FromProjection(order);
         return order;
     }
 
     internal int EventCount => _events.Count;
     internal PortableOrderedEvent LastOrder => MaterializeOrderAt(_events.Count - 1);
-    internal PortableRuntimeEventId LastEventId => _events[_events.Count - 1].Order.Id;
+    internal PortableRuntimeEventId LastEventId => _events[_events.Count - 1].Id;
 
     // Resolve only an already committed event in this exact session.
     internal PortablePublishedEvent ReadCommitted(PortableRuntimeEventId id)
@@ -413,8 +439,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private PortablePublishedEvent Read(int index)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var stored = _events[index];
-        return stored.Order.PublicEvent ?? stored.Secret!.Open(_cipher!, stored.Order.Materialize());
+        var order = _events[index];
+        return order.PublicEvent ?? ReadSecret(index).Open(_cipher!, order.Materialize());
     }
 
     private sealed class EventView(PortableEventPublication owner) : IReadOnlyList<PortablePublishedEvent>
@@ -456,8 +482,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         _cipher?.Dispose();
         _cipher = null;
         // Keep the payload-free causal history available after key retirement.
-        for (int i = 0; i < _events.Count; i++)
-            if (_events[i].Secret is not null) _events[i] = _events[i] with { Secret = null };
+        _secretPages?.Clear();
+        _secretPages = null;
     }
 
     public PortablePublishedEvent Publish(PortableLifecycleEvent value, PortableRuntimeEventId? dependency = null) =>
@@ -522,7 +548,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationCausality))
         {
         _indices.TryGetValue(id.Context.Ordinal, out index);
-        last = index is null ? default : _events[index.Last].Order;
+        last = index is null ? default : _events[index.Last];
         if (id.Sequence != checked((last.IsPresent ? last.Id.Sequence : 0) + 1))
             throw new InvalidDataException("Event sequence is duplicated or has a gap.");
         logical = last.IsPresent ? last.LogicalTime : 0;
@@ -636,7 +662,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 _indices.Add(id.Context.Ordinal, index);
             }
             index.Append(position);
-            _events.Add(new Stored(order, secret));
+            if (secret is not null) StoreSecret(position, secret);
+            _events.Add(order);
             causal?.Append(causalRow, order, last);
             // Once the first event commits, the creation edge lives in the
             // immutable journal. Failed admission must retain the pending edge.
