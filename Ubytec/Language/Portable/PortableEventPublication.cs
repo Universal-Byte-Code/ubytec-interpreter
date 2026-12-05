@@ -1522,12 +1522,12 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // a page reference, or a duplicate row per event.
     private ulong _lastContextOrdinal, _lastSequence;
     private bool _disableLastEventIdentity;
-    private bool _contextHeadCoordinates;
-    internal void EnableContextHeadCoordinates()
+    private bool _contextHeadCoordinates = domain == PortableEventDomain.Semantic;
+    internal void DisableContextHeadCoordinates()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
-        _contextHeadCoordinates = true;
+        _contextHeadCoordinates = false;
     }
     internal void DisableLastEventIdentity()
     {

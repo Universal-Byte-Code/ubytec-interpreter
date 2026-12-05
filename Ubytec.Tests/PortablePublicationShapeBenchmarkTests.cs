@@ -853,7 +853,7 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
         using var baseline = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
         using var candidate = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
-        candidate.EnableContextHeadCoordinates();
+        baseline.DisableContextHeadCoordinates();
         foreach (var ledger in new[] { baseline, candidate })
         {
             if (mode != PortableLiveCausalMode.Disabled) ledger.EnableCausalIndex(mode);
