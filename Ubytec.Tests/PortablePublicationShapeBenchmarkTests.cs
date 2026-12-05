@@ -279,6 +279,82 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void SessionRelativeDependenciesAreExactAndIndependentOfLedgerLifetime()
+    {
+        var session = Guid.NewGuid();
+        var token = new PortableEventPublication.DependencySession(session);
+        var a = new PortableRuntimeEventId(new(session, 0), ulong.MaxValue);
+        var b = new PortableRuntimeEventId(new(session, ulong.MaxValue), ulong.MaxValue - 1);
+        var foreign = new PortableRuntimeEventId(new(Guid.NewGuid(), 0), ulong.MaxValue);
+        foreach (var source in new[]
+        {
+            new[] { a }, new[] { a, b }, new[] { a, b, a, b, a },
+            new[] { foreign }, new[] { a, foreign }, new[] { a, b, foreign, a }
+        })
+        {
+            var expected = source.ToArray();
+            var frozen = PortableEventPublication.FreezeDependencies(source, token);
+            Array.Clear(source);
+            Assert.Equal(expected, frozen);
+            for (int i = 0; i < expected.Length; ++i) Assert.Equal(expected[i], frozen[i]);
+            Assert.Throws<ArgumentOutOfRangeException>(() => frozen[-1]);
+            Assert.Throws<ArgumentOutOfRangeException>(() => frozen[frozen.Count]);
+        }
+
+        var ctx = new PortableRuntimeContextId(session, 1);
+        using var ledger = new PortableEventPublication(session, 8, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        var prior = Enumerable.Range(1, 4).Select(i => ledger.Publish(new PortableTemporalEffect(
+            new(ctx, (ulong)i), PortableTemporalEffectKind.Yield, (ulong)i, 0,
+            Array.Empty<PortableRuntimeEventId>()))).ToArray();
+        var edges = new[] { prior[2].Id, prior[0].Id, prior[1].Id, prior[2].Id, prior[3].Id };
+        var fifth = ledger.Publish(new PortableTemporalEffect(new(ctx, 5),
+            PortableTemporalEffectKind.Yield, 5, 0, edges));
+        Assert.Equal(edges, fifth.Effect!.Dependencies);
+        Assert.Equal(edges.Distinct(), ledger.ProjectPublicTimeline()[4].Dependencies);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(prior[0].Id, fifth.Id));
+        Assert.Throws<InvalidDataException>(() => ledger.Publish(new PortableTemporalEffect(new(ctx, 6),
+            PortableTemporalEffectKind.Yield, 6, 0, [prior[0].Id, prior[1].Id, foreign])));
+        Assert.Equal(5, ledger.EventCount);
+        using var snapshot = new PortableSnapshotTrace(ledger.Events);
+        ledger.Dispose();
+        Assert.Equal(edges, fifth.Effect.Dependencies);
+        Assert.True(PortableSnapshotTrace.SamePublicEvent(fifth, snapshot.ReadEvent(4)));
+    }
+
+    [Fact]
+    public void CompareSessionRelativeDependencyAllocation()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var session = Guid.NewGuid();
+        var token = new PortableEventPublication.DependencySession(session);
+        var rows = new IReadOnlyList<PortableRuntimeEventId>[count];
+        output.WriteLine("publication_session_edges,sample,events,elapsed_ns,thread_allocated_bytes");
+        foreach (int fanIn in new[] { 1, 2, 4, 16 })
+        {
+            var edges = Enumerable.Range(1, fanIn).Select(i =>
+                new PortableRuntimeEventId(new(session, (ulong)i), (ulong)i)).ToArray();
+            for (int sample = -2; sample < 7; sample++)
+                for (int turn = 0; turn < 2; turn++)
+                {
+                    bool packed = ((sample + turn) & 1) != 0;
+                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long start = Stopwatch.GetTimestamp();
+                    for (int i = 0; i < count; ++i)
+                        rows[i] = PortableEventPublication.FreezeDependencies(edges, packed ? token : null);
+                    long elapsed = Stopwatch.GetTimestamp() - start;
+                    long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                    Assert.Equal(edges, rows[^1]);
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"publication_session_edges_{fanIn}_{(packed ? "relative" : "full")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+                }
+        }
+        GC.KeepAlive(rows);
+    }
+
+    [Fact]
     public void ComparePagedStorageWithGrowingList()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;

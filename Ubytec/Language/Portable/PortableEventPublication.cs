@@ -321,29 +321,116 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
+    // The token owns only the session GUID, never the ledger, cipher or
+    // mutable state. Exported dependency collections can outlive the ledger.
+    internal sealed class DependencySession(Guid id)
+    {
+        internal Guid Id { get; } = id;
+    }
+
+    private readonly record struct LocalDependency(ulong Context, ulong Sequence)
+    {
+        internal LocalDependency(PortableRuntimeEventId id) : this(id.Context.Ordinal, id.Sequence) { }
+        internal PortableRuntimeEventId Expand(DependencySession session) =>
+            new(new PortableRuntimeContextId(session.Id, Context), Sequence);
+    }
+
+    private sealed class LocalSingleDependency(DependencySession session, LocalDependency value)
+        : IReadOnlyList<PortableRuntimeEventId>
+    {
+        public int Count => 1;
+        public PortableRuntimeEventId this[int index] => index == 0 ? value.Expand(session) :
+            throw new ArgumentOutOfRangeException(nameof(index));
+        public IEnumerator<PortableRuntimeEventId> GetEnumerator() { yield return value.Expand(session); }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private sealed class LocalPairDependencies(DependencySession session, LocalDependency first,
+        LocalDependency second) : IReadOnlyList<PortableRuntimeEventId>
+    {
+        public int Count => 2;
+        public PortableRuntimeEventId this[int index] => index switch
+        {
+            0 => first.Expand(session), 1 => second.Expand(session),
+            _ => throw new ArgumentOutOfRangeException(nameof(index))
+        };
+        public IEnumerator<PortableRuntimeEventId> GetEnumerator()
+        {
+            yield return first.Expand(session);
+            yield return second.Expand(session);
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private sealed class LocalManyDependencies(DependencySession session, LocalDependency[] owned)
+        : IReadOnlyList<PortableRuntimeEventId>
+    {
+        public int Count => owned.Length;
+        public PortableRuntimeEventId this[int index] => (uint)index < (uint)owned.Length
+            ? owned[index].Expand(session) : throw new ArgumentOutOfRangeException(nameof(index));
+        public IEnumerator<PortableRuntimeEventId> GetEnumerator()
+        {
+            for (int i = 0; i < owned.Length; ++i) yield return owned[i].Expand(session);
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private DependencySession? _dependencySession;
+    private DependencySession LocalSession => _dependencySession ??= new(session);
+
+    private static IReadOnlyList<PortableRuntimeEventId> FreezeSingle(PortableRuntimeEventId value,
+        DependencySession? token) => token is not null && value.Context.Session == token.Id
+            ? new LocalSingleDependency(token, new(value)) : new SingleDependency(value);
+
+    private static IReadOnlyList<PortableRuntimeEventId> FreezePair(PortableRuntimeEventId first,
+        PortableRuntimeEventId second, DependencySession? token) =>
+        token is not null && first.Context.Session == token.Id && second.Context.Session == token.Id
+            ? new LocalPairDependencies(token, new(first), new(second)) : new PairDependencies(first, second);
+
+    private static IReadOnlyList<PortableRuntimeEventId> FreezeMany(PortableRuntimeEventId[] source,
+        DependencySession? token, bool ownsSource)
+    {
+        if (token is not null)
+        {
+            var packed = new LocalDependency[source.Length];
+            for (int i = 0; i < source.Length; ++i)
+            {
+                var value = source[i];
+                // Never normalize a foreign identity into the current session.
+                // Keep full IDs for ordinary admission to reject as before.
+                if (value.Context.Session != token.Id)
+                    return Array.AsReadOnly(ownsSource ? source : source.ToArray());
+                packed[i] = new(value);
+            }
+            return new LocalManyDependencies(token, packed);
+        }
+        return Array.AsReadOnly(ownsSource ? source : source.ToArray());
+    }
+
     internal static IReadOnlyList<PortableRuntimeEventId> FreezeDependencies(
-        IReadOnlyList<PortableRuntimeEventId> source)
+        IReadOnlyList<PortableRuntimeEventId> source, DependencySession? token = null)
     {
         // Only these closed private representations are known immutable.
         // Never trust a caller's IReadOnlyList or its reported small Count.
-        if (source is SingleDependency or PairDependencies) return source;
+        if (source is SingleDependency or PairDependencies or LocalSingleDependency or
+            LocalPairDependencies or LocalManyDependencies) return source;
         if (source is PortableRuntimeEventId[] array)
         {
             return array.Length switch
             {
                 0 => Array.Empty<PortableRuntimeEventId>(),
-                1 => new SingleDependency(array[0]),
-                2 => new PairDependencies(array[0], array[1]),
-                _ => Array.AsReadOnly(array.ToArray())
+                1 => FreezeSingle(array[0], token),
+                2 => FreezePair(array[0], array[1], token),
+                _ => FreezeMany(array, token, false)
             };
         }
         var owned = source.ToArray();
         return owned.Length switch
         {
             0 => Array.Empty<PortableRuntimeEventId>(),
-            1 => new SingleDependency(owned[0]),
-            2 => new PairDependencies(owned[0], owned[1]),
-            _ => Array.AsReadOnly(owned)
+            1 => FreezeSingle(owned[0], token),
+            2 => FreezePair(owned[0], owned[1], token),
+            _ => FreezeMany(owned, token, true)
         };
     }
 
@@ -615,8 +702,8 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 // stable distinctness. Do not snapshot or hash it a second time.
                 var edges = effect.Dependencies;
                 var normalized = ReferenceEquals(edges, Array.Empty<PortableRuntimeEventId>())
-                    ? new SingleDependency(creation)
-                    : FreezeDependencies(edges.Append(creation).Distinct().ToArray());
+                    ? FreezeSingle(creation, LocalSession)
+                    : FreezeDependencies(edges.Append(creation).Distinct().ToArray(), LocalSession);
                 effect = effect with { Dependencies = normalized };
                 normalizedCreationEdges = true;
             }
@@ -639,7 +726,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         if (effect is not null && !normalizedCreationEdges &&
             !ReferenceEquals(effect.Dependencies, Array.Empty<PortableRuntimeEventId>()))
         {
-            var dependencies = FreezeDependencies(effect.Dependencies);
+            var dependencies = FreezeDependencies(effect.Dependencies, LocalSession);
             if (!ReferenceEquals(dependencies, effect.Dependencies))
                 effect = effect with { Dependencies = dependencies };
         }
