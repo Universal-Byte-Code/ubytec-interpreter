@@ -8,6 +8,7 @@ namespace Ubytec.Crypto.Software;
 /// <summary>Optional reference ML-KEM-768 public-key adapter. No private-key custody.</summary>
 public sealed class MlKem768Encapsulator : IConfidentialKemEncapsulator
 {
+    /// <summary>Encapsulate using the specified recipient's public key in software.</summary>
     public ConfidentialEncapsulation Encapsulate(ConfidentialRecipient recipient)
     {
         ArgumentNullException.ThrowIfNull(recipient);
@@ -35,6 +36,7 @@ public sealed class MlKem768SoftwareKey : IConfidentialKemDecapsulator, IDisposa
 {
     private readonly object gate = new();
     private MLKemPrivateKeyParameters? key;
+    /// <summary>Recipient identity associated with this software key.</summary>
     public ConfidentialRecipient Recipient { get; }
 
     private MlKem768SoftwareKey(MLKemPrivateKeyParameters key)
@@ -43,6 +45,7 @@ public sealed class MlKem768SoftwareKey : IConfidentialKemDecapsulator, IDisposa
         Recipient = new(key.GetPublicKeyEncoded());
     }
 
+    /// <summary>Generate a software ML-KEM-768 key pair.</summary>
     public static MlKem768SoftwareKey Generate()
     {
         byte[] seed = RandomNumberGenerator.GetBytes(64);
@@ -53,6 +56,7 @@ public sealed class MlKem768SoftwareKey : IConfidentialKemDecapsulator, IDisposa
         finally { CryptographicOperations.ZeroMemory(seed); }
     }
 
+    /// <summary>Decapsulate under the authorized software recipient policy.</summary>
     public byte[] Decapsulate(ConfidentialOpenAuthorization authorization, ReadOnlyMemory<byte> ciphertext)
     {
         ArgumentNullException.ThrowIfNull(authorization);
@@ -86,6 +90,7 @@ public sealed class MlKem768SoftwareKey : IConfidentialKemDecapsulator, IDisposa
         }
     }
 
+    /// <summary>Dispose the owned software key material.</summary>
     public void Dispose()
     {
         lock (gate) key = null;

@@ -33,7 +33,16 @@ public sealed record PortableX64Compilation(
 /// <summary>Semantic cause of an emitted intentional trap, not a host signal classification.</summary>
 public enum PortableTrapKind
 {
-    Unknown, ExplicitTrap, CheckedBlockInput, CheckedBlockResult, InvalidCallableSelector
+    /// <summary>Unclassified intentional trap.</summary>
+    Unknown,
+    /// <summary>Explicit TRAP instruction.</summary>
+    ExplicitTrap,
+    /// <summary>Checked block input conversion failure.</summary>
+    CheckedBlockInput,
+    /// <summary>Checked block result conversion failure.</summary>
+    CheckedBlockResult,
+    /// <summary>Invalid callable selector.</summary>
+    InvalidCallableSelector
 }
 
 /// <summary>One intentional trap marker and its optional checked input ordinal.</summary>
@@ -62,8 +71,10 @@ public sealed record PortableNativeScopeMarker(uint FunctionIndex, string Label,
 public sealed record PortableX64Provenance(PortableX64Compilation Compilation,
     string AssemblyDigest, IReadOnlyList<PortableNativeSite> Sites)
 {
+    /// <summary>Optional observer-only activation markers in emitted assembly.</summary>
     public IReadOnlyList<PortableNativeActivationMarker> ActivationMarkers { get; init; } =
         Array.Empty<PortableNativeActivationMarker>();
+    /// <summary>Optional lexical control-edge markers in emitted assembly.</summary>
     public IReadOnlyList<PortableNativeScopeMarker> ScopeMarkers { get; init; } =
         Array.Empty<PortableNativeScopeMarker>();
 }

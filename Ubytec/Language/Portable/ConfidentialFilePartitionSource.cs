@@ -122,11 +122,17 @@ public sealed class ConfidentialFilePartitionSource : ConfidentialPartitionSourc
         finally { ArrayPool<byte>.Shared.Return(buffer, clearArray: true); }
     }
 
+    /// <summary>Opaque protected slots indexed by the authenticated package.</summary>
     public override IReadOnlyList<uint> ProtectedSlots { get; }
+    /// <summary>Return a copy of the source artifact pin.</summary>
     public override byte[] ExportSourcePin() => Copy(sourcePin);
+    /// <summary>Return a copy of the public manifest.</summary>
     public override byte[] ExportManifest() => Copy(manifest);
+    /// <summary>Return a copy of the authenticated partition digest.</summary>
     public override byte[] ExportDigest() => Copy(digest);
+    /// <summary>Read the encrypted directory frame.</summary>
     public override byte[] ExportDirectory() => ReadFrame(directory);
+    /// <summary>Read the encrypted entity frame for the requested slot.</summary>
     public override byte[] ExportEntity(uint slot) => bodies.TryGetValue(slot, out var body)
         ? ReadFrame(body) : throw new InvalidDataException("Unknown protected slot.");
 
@@ -153,6 +159,7 @@ public sealed class ConfidentialFilePartitionSource : ConfidentialPartitionSourc
         }
     }
 
+    /// <summary>Release the file backing the partition source.</summary>
     public void Dispose()
     {
         lock (gate)

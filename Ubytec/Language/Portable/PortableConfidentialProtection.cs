@@ -3,10 +3,25 @@ using System.Security.Cryptography;
 
 namespace Ubytec.Language.Portable;
 
-public enum ConfidentialRecipientRole { Device = 1, Authority = 2 }
+/// <summary>Independent recipient roles in the dual-recipient policy.</summary>
+public enum ConfidentialRecipientRole
+{
+    /// <summary>Device recipient.</summary>
+    Device = 1,
+    /// <summary>Independent authority recipient.</summary>
+    Authority = 2
+}
 
 /// <summary>Required policy, not a claim made by a provider. No implicit downgrade.</summary>
-public enum ConfidentialProtectionProfile { SoftwareDual = 1, TpmDual = 2, AttestedTpmDual = 3 }
+public enum ConfidentialProtectionProfile
+{
+    /// <summary>Dual-recipient software protection profile.</summary>
+    SoftwareDual = 1,
+    /// <summary>Dual-recipient profile requiring the TPM device adapter.</summary>
+    TpmDual = 2,
+    /// <summary>Dual-recipient profile requiring attestation-bound TPM decapsulation.</summary>
+    AttestedTpmDual = 3
+}
 
 /// <summary>Exact raw ML-KEM-768 encapsulation key identity. The trusted host must
 /// authenticate the public key and validate its encoding through the KEM provider.</summary>

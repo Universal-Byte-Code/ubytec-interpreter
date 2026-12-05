@@ -1,11 +1,16 @@
 namespace Ubytec.Language.Portable;
 
+/// <summary>Monotonic revocation flags for protected declarations.</summary>
 [Flags]
 public enum ConfidentialRevocationKind : byte
 {
+    /// <summary>No revocation flags.</summary>
     None = 0,
+    /// <summary>Deny new activations.</summary>
     NewActivations = 1,
+    /// <summary>Deny new protected residences.</summary>
     NewResidences = 2,
+    /// <summary>Abort active protected execution according to the schedule.</summary>
     AbortActive = 4
 }
 

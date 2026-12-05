@@ -9,7 +9,19 @@ namespace Ubytec.Language.Syntax.TypeSystem;
 public sealed record NominalTypeIdentity(string Authority, string Module, string Version, Guid DeclarationId);
 
 /// <summary>Portable declaration categories, distinct from representation and usage qualifiers.</summary>
-public enum NominalDeclarationKind { Interface, Class, Struct, Record, Enum }
+public enum NominalDeclarationKind
+{
+    /// <summary>Interface declaration.</summary>
+    Interface,
+    /// <summary>Class declaration.</summary>
+    Class,
+    /// <summary>Structure declaration.</summary>
+    Struct,
+    /// <summary>Record declaration.</summary>
+    Record,
+    /// <summary>Enumeration declaration.</summary>
+    Enum
+}
 
 /// <summary>A trusted declaration claim and exact definition-contract digest.</summary>
 public sealed record NominalTypeDeclaration(NominalTypeIdentity Identity, NominalDeclarationKind Kind,
@@ -50,6 +62,7 @@ public sealed class NominalTypeCatalog
 {
     private readonly Dictionary<NominalTypeIdentity, NominalTypeDeclaration> declarations = new();
 
+    /// <summary>Build a catalog from trusted nominal declarations, validating their identities.</summary>
     public NominalTypeCatalog(IEnumerable<NominalTypeDeclaration> trustedDeclarations)
     {
         ArgumentNullException.ThrowIfNull(trustedDeclarations);
@@ -71,6 +84,7 @@ public sealed class NominalTypeCatalog
             .ThenBy(x => x.Identity.DeclarationId.ToString("N"), StringComparer.Ordinal).ToArray());
     }
 
+    /// <summary>Admitted nominal declarations.</summary>
     public IReadOnlyList<NominalTypeDeclaration> Declarations { get; }
 
     /// <summary>Resolve by complete identity and pinned definition digest, never by name.</summary>

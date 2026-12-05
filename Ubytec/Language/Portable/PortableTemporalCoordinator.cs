@@ -318,14 +318,18 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
 
     internal PortableRuntimeIdentity Identity { get; } = new();
     internal PortableEventPublication Publication { get; }
+    /// <summary>Identity of the coordinator's runtime session.</summary>
     public Guid Session => Identity.Session;
+    /// <summary>Clock domain and source policy associated with this session.</summary>
     [CLSCompliant(false)]
     public PortableClockDomain ClockDomain { get; }
+    /// <summary>Current logical coordinator round.</summary>
     [CLSCompliant(false)]
     public ulong Round { get; private set; }
     /// <summary>Trusted-host ledger, including secret payloads.</summary>
     [CLSCompliant(false)]
     public IReadOnlyList<PortablePublishedEvent> Events => Publication.Events;
+    /// <summary>Return the public causal timeline without secret payloads.</summary>
     [CLSCompliant(false)]
     public IReadOnlyList<PortableOrderedEvent> ProjectPublicTimeline() => Publication.ProjectPublicTimeline();
 
@@ -346,13 +350,18 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         RequireBoundary();
         return new PortableEventObservationAuthority(Events);
     }
+    /// <summary>Admitted clock observations in recorded order.</summary>
     [CLSCompliant(false)]
     public IReadOnlyList<PortableClockObservation> Observations => _observations.AsReadOnly();
+    /// <summary>Trusted-host view of committed admissions for replay.</summary>
     [CLSCompliant(false)]
     public IReadOnlyList<PortableJournalEntry> Journal => _admissions.Committed;
+    /// <summary>Number of live contexts.</summary>
     public int LiveCount => _live.Count;
+    /// <summary>Number of registered timer waits.</summary>
     public int SuspendedCount => _timers.Count;
 
+    /// <summary>Create a bounded coordinator with either a live clock source or recorded replay observations.</summary>
     [CLSCompliant(false)]
     public PortableTemporalCoordinator(int maxEvents = 100_000, int maxContexts = 128,
         Func<ulong>? source = null, IEnumerable<PortableClockObservation>? replay = null,
@@ -400,6 +409,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     [DllImport("libc", EntryPoint = "clock_getres", SetLastError = true)]
     private static extern int ClockGetResolution(int clockId, out Timespec resolution);
 
+    /// <summary>Create a coordinator using a monotonic clock on 64-bit Linux.</summary>
     public static PortableTemporalCoordinator LiveLinux(int maxEvents = 100_000, int maxContexts = 128)
     {
         if (!OperatingSystem.IsLinux() || IntPtr.Size != 8)
@@ -419,6 +429,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         }, clockPolicy: new(Guid.Empty, $"linux-stopwatch-{Stopwatch.Frequency}-ticks-per-second", ns, true));
     }
 
+    /// <summary>Resolve a previously admitted clock observation by request ordinal.</summary>
     [CLSCompliant(false)]
     public PortableClockInstant Instant(ulong requestOrdinal)
     {
@@ -428,6 +439,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         return new(Session, _observations[(int)requestOrdinal - 1].Nanoseconds);
     }
 
+    /// <summary>Compute elapsed nanoseconds between ordered readings in the same nonempty clock domain.</summary>
     [CLSCompliant(false)]
     public static ulong Elapsed(PortableClockInstant first, PortableClockInstant second)
     {
@@ -490,6 +502,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         return id;
     }
 
+    /// <summary>Admit an initial context with optional clock and timer grants, before execution starts.</summary>
     [CLSCompliant(false)]
     public PortableRuntimeContextId CreateContext(bool clock = false, bool timer = false)
     {
@@ -710,6 +723,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         }
     }
 
+    /// <summary>Prepare and commit one round; optional parallel preparation does not change coordinator-owned admission.</summary>
     [CLSCompliant(false)]
     public PortableRoundState RunRound(Func<PortableTurnKey, PortableTurnProposal> prepare, bool parallel = false)
     {
@@ -1422,6 +1436,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         }
     }
 
+    /// <summary>Require complete replay observation consumption and equivalence of the captured semantic state.</summary>
     [CLSCompliant(false)]
     public void VerifyReplayComplete(PortableTemporalSnapshot expected)
     {

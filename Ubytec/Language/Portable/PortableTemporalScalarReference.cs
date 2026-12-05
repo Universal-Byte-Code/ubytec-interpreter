@@ -7,10 +7,33 @@ using static Ubytec.Language.Operations.CoreOperations;
 
 namespace Ubytec.Language.Portable;
 
+/// <summary>Admitted boundaries in scalar reference execution.</summary>
 public enum PortableScalarBoundaryKind
 {
-    Enter, Budget, Return, Trap, Abort, Terminate, Call,
-    ScopeEnter = 9, ScopeLeave, ScopeTransfer, ReturnPending, Revoked
+    /// <summary>Activation entry.</summary>
+    Enter,
+    /// <summary>Execution budget boundary.</summary>
+    Budget,
+    /// <summary>Normal return boundary.</summary>
+    Return,
+    /// <summary>Execution trap.</summary>
+    Trap,
+    /// <summary>Aborted activation.</summary>
+    Abort,
+    /// <summary>Context termination.</summary>
+    Terminate,
+    /// <summary>Callable invocation boundary.</summary>
+    Call,
+    /// <summary>Lexical scope entry.</summary>
+    ScopeEnter = 9,
+    /// <summary>Lexical scope exit.</summary>
+    ScopeLeave,
+    /// <summary>Lexical control transfer.</summary>
+    ScopeTransfer,
+    /// <summary>Pending return boundary.</summary>
+    ReturnPending,
+    /// <summary>Revocation boundary.</summary>
+    Revoked
 }
 
 /// <summary>One admitted semantic boundary; fuel counts attempted verified instructions.</summary>
@@ -40,6 +63,7 @@ public sealed record PortableScalarOutcome(IReadOnlyList<PortableScalarBoundary>
     // are not safe to send to an observer without full ledger authority.
     internal PortableEventObservationAuthority? ObservationAuthority { get; init; }
 
+    /// <summary>Return the trusted observation authority owned by this admitted outcome.</summary>
     public PortableEventObservationAuthority CreateObservationAuthority() => ObservationAuthority ??
         throw new InvalidOperationException("Outcome was not produced by an admitted execution.");
 
@@ -53,6 +77,7 @@ public sealed record PortableScalarOutcome(IReadOnlyList<PortableScalarBoundary>
 
     // The returned observation authority belongs to this outcome. Dispose
     // only after all trusted trace and observation consumers have finished.
+    /// <summary>Dispose the owned trace, results, observation authority and untransferred semantic state.</summary>
     public void Dispose()
     {
         try { (Trace as IDisposable)?.Dispose(); }

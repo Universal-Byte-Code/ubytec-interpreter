@@ -74,15 +74,20 @@ public sealed record PortableBoundaryDescriptor(
 /// <summary>Portable CALL target classes.</summary>
 public enum PortableCallTargetKind : byte
 {
+    /// <summary>Target is a local function index.</summary>
     LocalFunction = 0,
+    /// <summary>Target is an import index.</summary>
     Import = 1
 }
 
 /// <summary>Portable raw/named memory addressing modes.</summary>
 public enum PortableMemoryAccessMode : byte
 {
+    /// <summary>Untyped address operand.</summary>
     Address = 0,
+    /// <summary>Explicitly typed raw memory access.</summary>
     RawTyped = 1,
+    /// <summary>Frame binding access.</summary>
     Binding = 2
 }
 
@@ -139,6 +144,7 @@ public sealed record PortableContractBlockInstruction(
     IReadOnlyList<uint> InputTypeIndices, uint ResultTypeIndex, bool Checked)
     : PortableInstruction(BLOCK.OP)
 {
+    /// <summary>Maximum number of inputs in a scalar block contract.</summary>
     public const int MaxInputs = 1024;
 }
 

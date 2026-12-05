@@ -7,10 +7,15 @@ namespace Ubytec.Language.Portable;
 /// publisher authentication, a KEM implementation, or a TPM provider.</summary>
 public static class PortableConfidentialEnvelope
 {
+    /// <summary>Digest length in bytes.</summary>
     public const int DigestBytes = 32;
+    /// <summary>Shared secret length in bytes.</summary>
     public const int SecretBytes = 32;
+    /// <summary>ML-KEM-768 encapsulation ciphertext length in bytes.</summary>
     public const int EncapsulationBytes = 1088; // ML-KEM-768
+    /// <summary>Maximum accepted protected payload size in bytes.</summary>
     public const int MaxPayloadBytes = 16 * 1024 * 1024;
+    /// <summary>Fixed envelope header length in bytes.</summary>
     public const int HeaderBytes = 4 + 4 + 4 + 32 + 32 + 32 + 2 * EncapsulationBytes + 12 + 12 + 4;
     private const int ContextOffset = 12;
     private const int DeviceIdOffset = ContextOffset + DigestBytes;

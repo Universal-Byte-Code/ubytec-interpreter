@@ -1627,6 +1627,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private ulong _nonceOrdinal;
     private bool _disposed;
     private readonly Dictionary<PortableRuntimeContextId, PortableRuntimeEventId> _creation = new();
+    /// <summary>Domain of this publication ledger.</summary>
     public PortableEventDomain Domain => domain;
     internal int PendingCreationCount => _creation.Count;
 
@@ -1641,7 +1642,9 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     // Full events are a trusted-host, decrypt-on-demand view. No secret
     // plaintext is retained by the publication ledger or its causal indices.
     private EventView? _eventView;
+    /// <summary>Trusted-host full event view, including on-demand secret payload access.</summary>
     public IReadOnlyList<PortablePublishedEvent> Events => _eventView ??= new EventView(this);
+    /// <summary>Materialize a public ordered projection with secret payloads omitted.</summary>
     public IReadOnlyList<PortableOrderedEvent> ProjectPublicTimeline()
     {
         var projected = new PortableOrderedEvent[_events.Count];
@@ -1767,6 +1770,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         return PortableEncryptedEventPayload.Seal(_cipher, entry, order, _nonceOrdinal);
     }
 
+    /// <summary>Retire the ledger key and secret payload backing while preserving public causal metadata.</summary>
     public void Dispose()
     {
         if (_disposed) return;
@@ -1781,10 +1785,13 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         _secretPages = null;
     }
 
+    /// <summary>Commit a lifecycle observation and optional causal dependency.</summary>
     public PortablePublishedEvent Publish(PortableLifecycleEvent value, PortableRuntimeEventId? dependency = null) =>
         Commit(value.Id, value, null, null, dependency);
+    /// <summary>Commit an instruction observation and optional causal dependency.</summary>
     public PortablePublishedEvent Publish(PortableRuntimeEvent value, PortableRuntimeEventId? dependency = null) =>
         Commit(value.Id, null, value, null, dependency);
+    /// <summary>Commit a fault observation and optional causal dependency.</summary>
     public PortablePublishedEvent Publish(PortableRuntimeFault value, PortableRuntimeEventId? dependency = null) =>
         Commit(value.Id, null, null, value, dependency);
 

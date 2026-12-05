@@ -9,12 +9,15 @@ namespace Ubytec.Language.Portable;
 /// admission. The expected artifact digest must come from trusted custody.</summary>
 public static class ConfidentialPartitionCodec
 {
+    /// <summary>Maximum serialized partition package size in bytes.</summary>
     public const int MaxPackageBytes = 64 * 1024 * 1024;
+    /// <summary>Maximum serialized manifest size in bytes.</summary>
     public const int MaxManifestBytes = 16 * 1024 * 1024;
     private const int MaxSlots = 4096;
     private const int EnvelopeOverhead = PortableConfidentialEnvelope.HeaderBytes + 64;
     internal const int MaxEnvelopeBytes = EnvelopeOverhead + PortableConfidentialEnvelope.MaxPayloadBytes;
 
+    /// <summary>Encode the partition package without decrypting its protected bodies.</summary>
     [CLSCompliant(false)]
     public static byte[] Encode(ConfidentialPartitionSource package)
     {
@@ -91,6 +94,7 @@ public static class ConfidentialPartitionCodec
         return result;
     }
 
+    /// <summary>Open a file-backed partition package against the expected artifact digest.</summary>
     [CLSCompliant(false)]
     public static ConfidentialFilePartitionSource OpenFile(string path, ReadOnlySpan<byte> expectedDigest) =>
         ConfidentialFilePartitionSource.Open(path, expectedDigest);

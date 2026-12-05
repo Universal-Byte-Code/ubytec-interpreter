@@ -17,6 +17,11 @@ public sealed record PortableElfSite(PortableInstructionOccurrence Occurrence,
 [CLSCompliant(false)]
 public readonly record struct PortableElfActivationMarker(uint FunctionIndex, bool Enter, ulong Offset);
 
+/// <summary>Resolved native marker for an observed lexical control edge.</summary>
+/// <param name="FunctionIndex">Portable function index.</param>
+/// <param name="Offset">Image-relative marker offset.</param>
+/// <param name="Regions">Lexical region path.</param>
+/// <param name="Reenter">Optional region reentry marker.</param>
 [CLSCompliant(false)]
 public sealed record PortableElfScopeMarker(uint FunctionIndex, ulong Offset,
     IReadOnlyList<int> Regions, int? Reenter);
@@ -46,8 +51,10 @@ public sealed class PortableElfProvenance
     /// <summary>Validated image-relative marker intervals.</summary>
     public IReadOnlyList<PortableElfSite> Sites { get; }
 
+    /// <summary>Resolved image-relative activation markers.</summary>
     public IReadOnlyList<PortableElfActivationMarker> ActivationMarkers { get; }
 
+    /// <summary>Resolved image-relative lexical scope markers.</summary>
     public IReadOnlyList<PortableElfScopeMarker> ScopeMarkers { get; }
 
     private PortableElfProvenance(string artifactDigest, string assemblyDigest, ulong imageBase,

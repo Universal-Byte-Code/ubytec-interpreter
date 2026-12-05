@@ -5,7 +5,16 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 
 namespace Ubytec.Language.Portable;
 
-public enum ConfidentialInvocationStatus { Completed, Trapped, Revoked }
+/// <summary>Outcome of supervised confidential execution.</summary>
+public enum ConfidentialInvocationStatus
+{
+    /// <summary>Invocation completed normally.</summary>
+    Completed,
+    /// <summary>Invocation trapped.</summary>
+    Trapped,
+    /// <summary>Invocation was revoked.</summary>
+    Revoked
+}
 /// <summary>Result of a supervised invocation.</summary>
 [CLSCompliant(false)]
 public sealed record ConfidentialInvocationResult(ConfidentialInvocationStatus Status, ulong? Value);
