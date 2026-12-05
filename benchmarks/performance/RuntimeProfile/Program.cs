@@ -49,6 +49,7 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_small_integer_memo", "public-small-integer-memo");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-suffix", "paired_all_suffix");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_local_commit", "direct-local-commit");
+        RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_ordinary_commit", "direct-ordinary-commit");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_inline_operand_stack", "inline-operand-stack");
         RunPairedFastCommit(workload, expected, expectedContexts, "inline-operand-stack-legacy", "paired_inline_elision", "inline-operand-stack");
         return;
@@ -57,6 +58,8 @@ if (args[1] == "ablation")
     RunPairedFastCommit(workload, expected, expectedContexts);
     if (workload is "scalar" or "long-loop" or "two-parallel")
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_local_commit", "direct-local-commit");
+    if (workload is "scalar" or "two-serial" or "two-parallel" or "pipes")
+        RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_ordinary_commit", "direct-ordinary-commit");
     if (workload == "two-parallel")
     {
         RunPairedFastCommit(workload, expected, expectedContexts, "no-adaptive-backoff", "paired_backoff");
@@ -168,6 +171,7 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         primitiveTypeMemo: options.Name != "no-primitive-type-memo",
         fastLocalCommit: options.Name != "no-fast-local-commit",
         directLocalCommit: options.Name == "direct-local-commit",
+        directOrdinaryCommit: options.Name == "direct-ordinary-commit",
         adaptiveRecheckBackoff: options.Name != "no-adaptive-backoff",
         adaptiveGapSerial: options.Name != "no-adaptive-gap-serial",
         stableRoundDispatch: options.Name == "stable-round-dispatch",
