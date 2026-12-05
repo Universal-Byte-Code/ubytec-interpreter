@@ -10,6 +10,10 @@ namespace Ubytec.Language.Operations
 {
     public static partial class CoreOperations
     {
+        /// <summary>Open a structured selector and branch scope.</summary>
+        /// <param name="TableIDx">Optional source table label.</param>
+        /// <param name="BlockType">Optional block type.</param>
+        /// <param name="Variables">Variables declared in the switch scope.</param>
         public readonly record struct SWITCH(int? TableIDx, UType? BlockType = null, SyntaxExpression? Variables = null) : IBlockOpCode, IOpVariableScope, IOpCodeFactory, IEquatable<SWITCH>
         {
             /// <summary>Source-only selector expression; bare numeric operands remain table labels.</summary>
@@ -17,8 +21,11 @@ namespace Ubytec.Language.Operations
             public ScalarExpressionFragment? Expression { get; init; }
             internal static bool HasSelector(IEnumerable<SyntaxToken> tokens) =>
                 ScalarExpressions.RequiresExpression(tokens);
+            /// <summary>Assigned core opcode byte.</summary>
             public const byte OP = 0x0B;
+            /// <summary>Core opcode byte of this instruction.</summary>
             public readonly byte OpCode => OP;
+            /// <summary>Construct the instruction from source operands, rejecting unsupported forms.</summary>
             public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
             {
                 if (HasSelector(tokens.Skip(1)))
@@ -36,6 +43,7 @@ namespace Ubytec.Language.Operations
                 if (operands.Length < 2 || operands[^1] is not byte flags || operands[..^1].Any(static operand => operand is not byte)) { blockType = default; return false; }
                 blockType = new UType(PrimitiveType.CustomType, (TypeModifiers)flags); return true;
             }
+            /// <summary>Emit this instruction through the native compilation path.</summary>
             public string Compile(CompilationScopes scopes) => ((IOpCode)this).Compile(scopes);
             string IUbytecEntity.Compile(CompilationScopes scopes)
             {

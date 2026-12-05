@@ -10,14 +10,21 @@ namespace Ubytec.Language.Operations
 {
     public static partial class CoreOperations
     {
+        /// <summary>Open a conditional block; the native path consumes a stack condition when no explicit expression is present.</summary>
         public readonly record struct IF() : IBlockOpCode, IOpVariableScope, IOpCodeFactory, IEquatable<IF>
         {
+            /// <summary>Optional conditional block type.</summary>
             public readonly UType? BlockType { get; init; } = null;
+            /// <summary>Optional source condition expression.</summary>
             public readonly SyntaxExpression? Condition { get; init; } = null;
+            /// <summary>Variables declared in the conditional scope.</summary>
             public readonly SyntaxExpression? Variables { get; init; } = null;
+            /// <summary>Assigned core opcode byte.</summary>
             public const byte OP = 0x04;
+            /// <summary>Core opcode byte of this instruction.</summary>
             public readonly byte OpCode => OP;
 
+            /// <summary>Construct the instruction from source operands, rejecting unsupported forms.</summary>
             public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
             {
                 if (TryTokenCondition(tokens, out var tokenCondition, out var tokenType))
@@ -42,6 +49,7 @@ namespace Ubytec.Language.Operations
                 throw new SyntaxException(0x04BADBEEF, $"IF opcode received unexpected number of operands: {operands.Length}");
             }
 
+            /// <summary>Emit this instruction through the native compilation path.</summary>
             public string Compile(CompilationScopes scopes) => ((IOpCode)this).Compile(scopes);
 
             string IUbytecEntity.Compile(CompilationScopes scopes)

@@ -16,8 +16,11 @@ public static class MemoryOperations
         /// <summary>Source-only computed designation operand.</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public ScalarExpressionFragment? TargetExpression { get; init; }
+        /// <summary>Assigned core opcode byte for LOAD.</summary>
         public const byte OP = 0x50;
+        /// <summary>Opcode byte of the instruction.</summary>
         public byte OpCode => OP;
+        /// <summary>Construct the instruction from the supported source operand forms.</summary>
         public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
         {
             var type = ParseType(nameof(LOAD), variables, operands);
@@ -25,6 +28,7 @@ public static class MemoryOperations
             var (name, expression) = Target(tokens);
             return new LOAD(name) { TargetExpression = expression };
         }
+        /// <summary>Emit the instruction through the native compilation path.</summary>
         public string Compile(CompilationScopes scopes)
         {
             if (TargetExpression is not null)
@@ -59,8 +63,11 @@ public static class MemoryOperations
         /// <summary>Source-only computed designation operand.</summary>
         [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
         public ScalarExpressionFragment? TargetExpression { get; init; }
+        /// <summary>Assigned core opcode byte for STORE.</summary>
         public const byte OP = 0x51;
+        /// <summary>Opcode byte of the instruction.</summary>
         public byte OpCode => OP;
+        /// <summary>Construct the instruction from the supported source operand forms.</summary>
         public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
         {
             var type = ParseType(nameof(STORE), variables, operands);
@@ -68,6 +75,7 @@ public static class MemoryOperations
             var (name, expression) = Target(tokens);
             return new STORE(name) { TargetExpression = expression };
         }
+        /// <summary>Emit the instruction through the native compilation path.</summary>
         public string Compile(CompilationScopes scopes)
         {
             if (TargetExpression is not null)

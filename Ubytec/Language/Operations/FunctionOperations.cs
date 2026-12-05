@@ -68,14 +68,18 @@ public static class FunctionOperations
     /// <summary>Pushes a local callable's address using the internal stack ABI.</summary>
     public readonly record struct FNADDR(string FunctionName) : IOpCode, IOpCodeFactory
     {
+        /// <summary>Assigned core opcode byte for FNADDR.</summary>
         public const byte OP = 0x61;
+        /// <summary>Opcode byte of the instruction.</summary>
         public byte OpCode => OP;
+        /// <summary>Construct the instruction from the supported source operand forms.</summary>
         public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
         {
             StackCode.Validate(nameof(FNADDR), variables, operands, 0);
             if (tokens.Length != 2) throw new SyntaxException(0xBAD0A0, "FNADDR requires exactly one callable name.");
             return new FNADDR(FunctionCode.Identifier(tokens[1].Source));
         }
+        /// <summary>Emit the instruction through the native compilation path.</summary>
         public string Compile(CompilationScopes scopes) =>
             $"lea rax, [rel {scopes.ResolveCallable(FunctionName).Label}]\n  push rax";
     }
@@ -83,7 +87,9 @@ public static class FunctionOperations
     /// <summary>Calls a raw internal-ABI address above ArgumentCount argument cells.</summary>
     public readonly record struct CALLI(int ArgumentCount, PrimitiveType ReturnType) : IOpCode, IOpCodeFactory
     {
+        /// <summary>Assigned core opcode byte for CALLI.</summary>
         public const byte OP = 0x62;
+        /// <summary>Opcode byte of the instruction.</summary>
         public byte OpCode => OP;
         internal void Validate()
         {
@@ -91,6 +97,7 @@ public static class FunctionOperations
                 (ReturnType != PrimitiveType.Void && !FunctionCode.IsCellType(new UType(ReturnType))))
                 throw new SyntaxException(0xBAD0A1, "CALLI supports 0..255 arguments and a scalar integer or void result.");
         }
+        /// <summary>Construct the instruction from the supported source operand forms.</summary>
         public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
         {
             if (variables.Length != 0 || (tokens.Length != 0 && (tokens.Length != 3 || !tokens[2].Source.StartsWith("t_", StringComparison.OrdinalIgnoreCase))) || operands.Length < 2)
@@ -109,6 +116,7 @@ public static class FunctionOperations
             instruction.Validate();
             return instruction;
         }
+        /// <summary>Emit the instruction through the native compilation path.</summary>
         public string Compile(CompilationScopes scopes)
         {
             Validate();

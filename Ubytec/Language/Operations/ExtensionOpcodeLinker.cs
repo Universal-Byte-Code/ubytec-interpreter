@@ -44,20 +44,29 @@ public sealed class ExtensionOpcodeLink
         }
     }
 
+    /// <summary>Authority of the trusted extension registry.</summary>
     public string RegistryAuthority { get; }
+    /// <summary>Version of the registry schema.</summary>
     public int RegistryVersion { get; }
+    /// <summary>Digest identifying the trusted registry input.</summary>
     public string RegistryDigest { get; }
+    /// <summary>Linked packages with their manifest identities.</summary>
     public IReadOnlyList<LinkedExtensionPackage> Packages { get; }
+    /// <summary>Linked opcode identities and their effective addresses.</summary>
     public IReadOnlyList<LinkedExtensionOpcode> Entries { get; }
 
+    /// <summary>Resolve a qualified symbolic opcode name.</summary>
     public LinkedExtensionOpcode Resolve(string opcodeNamespace, string mnemonic) =>
         LexicalLookup.TryResolveQualified(symbols, opcodeNamespace, mnemonic, out var entry)
             ? entry : throw new KeyNotFoundException($"Unknown extension symbol '{opcodeNamespace}::{mnemonic}'.");
 
+    /// <summary>Resolve a package-local opcode identifier.</summary>
     public LinkedExtensionOpcode ResolveLocal(ExtensionPackageKey package, OpcodeId id) => local[(package, id)];
 
+    /// <summary>Resolve an allocated effective opcode identifier.</summary>
     public LinkedExtensionOpcode ResolveEffective(OpcodeId id) => effective[id];
 
+    /// <summary>Resolve a mnemonic within the supplied visible namespaces.</summary>
     public LinkedExtensionOpcode ResolveVisible(string mnemonic, IEnumerable<string> visibleNamespaces)
     {
         return LexicalLookup.ResolveUnique(symbols, visibleNamespaces, mnemonic, out var entry) switch

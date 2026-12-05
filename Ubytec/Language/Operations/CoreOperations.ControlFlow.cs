@@ -9,6 +9,7 @@ using Ubytec.Language.Syntax.Scopes.Contexts;
 
 namespace Ubytec.Language.Operations;
 
+/// <summary>Core instruction definitions and shared control-flow compilation helpers.</summary>
 public static partial class CoreOperations
 {
     private static bool TryTokenCondition(Ubytec.Language.Syntax.Model.SyntaxToken[] tokens,

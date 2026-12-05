@@ -11,10 +11,18 @@ namespace Ubytec.Language.Operations
 {
     public static partial class CoreOperations
     {
+        /// <summary>Open a loop with a condition reevaluated on each iteration.</summary>
+        /// <param name="BlockType">Optional conditional block type.</param>
+        /// <param name="Condition">Source condition expression, when present.</param>
+        /// <param name="LabelIDxs">Optional label identifiers; native compilation accepts at most one.</param>
+        /// <param name="Variables">Variables declared in the loop.</param>
         public readonly record struct WHILE(UType? BlockType = null, SyntaxExpression? Condition = null, int[]? LabelIDxs = null, SyntaxExpression? Variables = null) : IBlockOpCode, IOpVariableScope, IOpCodeFactory, IEquatable<WHILE>
         {
+            /// <summary>Assigned core opcode byte.</summary>
             public const byte OP = 0x0C;
+            /// <summary>Core opcode byte of this instruction.</summary>
             public readonly byte OpCode => OP;
+            /// <summary>Construct the instruction from source operands, rejecting unsupported forms.</summary>
             public static IOpCode CreateInstruction(VariableExpressionFragment[] variables, SyntaxToken[] tokens, params ValueType[] operands)
             {
                 if (TryTokenCondition(tokens, out var tokenCondition, out var tokenType)) return new WHILE { Condition = tokenCondition, BlockType = tokenType, Variables = new([.. variables]) };
@@ -37,6 +45,7 @@ namespace Ubytec.Language.Operations
                 throw new SyntaxException(0x0CBADBEEF, $"WHILE opcode received unexpected number of operands: {operands.Length}");
             }
 
+            /// <summary>Emit this instruction through the native compilation path.</summary>
             public string Compile(CompilationScopes scopes) => ((IOpCode)this).Compile(scopes);
             string IUbytecEntity.Compile(CompilationScopes scopes)
             {
