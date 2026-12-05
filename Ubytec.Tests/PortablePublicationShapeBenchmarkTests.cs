@@ -420,6 +420,87 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         GC.KeepAlive(rows);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(4)]
+    [InlineData(0)]
+    public void DeltaDependenciesPreserveRandomAccessAndSignedBoundaries(int width)
+    {
+        var session = Guid.NewGuid();
+        var token = new PortableEventPublication.DependencySession(session);
+        var origin = new PortableRuntimeEventId(new(session, 40_000), 40_000);
+        var source = Enumerable.Repeat(origin, 16).ToArray();
+        long dc = width switch { 1 => 0, 2 => -128, 4 => -32768, _ => -32769 };
+        long ds = width switch { 1 => -128, 2 => 127, 4 => 32767, _ => 32768 };
+        source[1] = new(new(session, (ulong)(40_000 + dc)), (ulong)(40_000 + ds));
+        source[15] = new(new(session, 40_000), 39_999);
+        var expected = source.ToArray();
+        var compressed = PortableEventPublication.FreezeDependencies(source, token);
+        var baseline = PortableEventPublication.FreezeDependencies(source, token, deltas: false);
+        Assert.Equal(width, PortableEventPublication.DependencyResidualWidth(compressed));
+        Array.Clear(source);
+        Assert.Equal(expected, compressed);
+        Assert.Equal(expected, baseline);
+        for (int i = expected.Length - 1; i >= 0; --i) Assert.Equal(expected[i], compressed[i]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => compressed[-1]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => compressed[compressed.Count]);
+    }
+
+    [Fact]
+    public void DeltaDependenciesRemainExactInCommittedCausalHistory()
+    {
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        using var ledger = new PortableEventPublication(ctx.Session, 32, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        var prior = Enumerable.Range(1, 16).Select(i => ledger.Publish(new PortableTemporalEffect(
+            new(ctx, (ulong)i), PortableTemporalEffectKind.Yield, (ulong)i, 0,
+            Array.Empty<PortableRuntimeEventId>()))).ToArray();
+        var edges = prior.Reverse().Select(e => e.Id).Append(prior[7].Id).ToArray();
+        var entry = ledger.Publish(new PortableTemporalEffect(new(ctx, 17),
+            PortableTemporalEffectKind.Yield, 17, 0, edges));
+        Assert.Equal(1, PortableEventPublication.DependencyResidualWidth(entry.Effect!.Dependencies));
+        Assert.Equal(edges, entry.Effect.Dependencies);
+        Assert.Equal(edges.Distinct(), ledger.ProjectPublicTimeline()[16].Dependencies);
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(prior[0].Id, entry.Id));
+        using var snapshot = new PortableSnapshotTrace(ledger.Events);
+        ledger.Dispose();
+        Assert.Equal(edges, snapshot.ReadEvent(16).Effect!.Dependencies);
+    }
+
+    [Fact]
+    public void CompareDeltaDependenciesAgainstAbsoluteCoordinates()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var session = Guid.NewGuid();
+        var token = new PortableEventPublication.DependencySession(session);
+        var rows = new IReadOnlyList<PortableRuntimeEventId>[count];
+        output.WriteLine("publication_delta_edges,sample,events,elapsed_ns,thread_allocated_bytes");
+        foreach (int fanIn in new[] { 8, 16, 64, 128 })
+            foreach (int stride in new[] { 0, 1, 256, 65_536 })
+            {
+                var edges = Enumerable.Range(0, fanIn).Select(i =>
+                    new PortableRuntimeEventId(new(session, (ulong)(1 + stride * i)), (ulong)(1000 + i))).ToArray();
+                for (int sample = -2; sample < 7; sample++)
+                    for (int turn = 0; turn < 2; turn++)
+                    {
+                        bool delta = ((sample + turn) & 1) != 0;
+                        long bytes = GC.GetAllocatedBytesForCurrentThread();
+                        long start = Stopwatch.GetTimestamp();
+                        for (int i = 0; i < count; ++i)
+                            rows[i] = PortableEventPublication.FreezeDependencies(edges, token, deltas: delta);
+                        long elapsed = Stopwatch.GetTimestamp() - start;
+                        long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                        Assert.Equal(edges, rows[^1]);
+                        if (sample >= 0)
+                            output.WriteLine(FormattableString.Invariant(
+                                $"publication_delta_edges_{fanIn}_{stride}_{(delta ? "delta" : "absolute")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+                    }
+            }
+        GC.KeepAlive(rows);
+    }
+
     [Fact]
     public void ComparePagedStorageWithGrowingList()
     {

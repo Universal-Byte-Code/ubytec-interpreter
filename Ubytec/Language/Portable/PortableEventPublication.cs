@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections;
 using System.Security.Cryptography;
 
@@ -427,6 +428,85 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
+    // Random access stays O(1): each residual is relative to the first
+    // coordinate, not to the previous residual. No mutable ledger is retained.
+    private sealed class DeltaDependencies(DependencySession session, NarrowDependency origin,
+        byte[] residuals, int width) : IReadOnlyList<PortableRuntimeEventId>
+    {
+        internal int ResidualWidth => width;
+        public int Count => residuals.Length / width + 1;
+        public PortableRuntimeEventId this[int index]
+        {
+            get
+            {
+                if ((uint)index >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
+                if (index == 0) return origin.Expand(session);
+                var bytes = residuals.AsSpan((index - 1) * width, width);
+                long contextDelta = width switch
+                {
+                    1 => 0,
+                    2 => unchecked((sbyte)bytes[0]),
+                    _ => BinaryPrimitives.ReadInt16LittleEndian(bytes)
+                };
+                long sequenceDelta = width == 4 ? BinaryPrimitives.ReadInt16LittleEndian(bytes[2..]) :
+                    unchecked((sbyte)bytes[width - 1]);
+                var basis = origin.Widen();
+                return new LocalDependency(
+                    checked((ulong)((long)basis.Context + contextDelta)),
+                    checked((ulong)((long)basis.Sequence + sequenceDelta))).Expand(session);
+            }
+        }
+        public IEnumerator<PortableRuntimeEventId> GetEnumerator()
+        {
+            for (int i = 0; i < Count; ++i) yield return this[i];
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private static IReadOnlyList<PortableRuntimeEventId>? TryPackDeltas(
+        DependencySession session, ReadOnlySpan<NarrowDependency> source)
+    {
+        // Leave small fan-in alone: the extra base and width fields must
+        // amortize their own cost. Bound this optimization's scratch use.
+        if (source.Length < 8) return null;
+        var basis = source[0].Widen();
+        int width = 1;
+        for (int i = 1; i < source.Length; ++i)
+        {
+            var value = source[i].Widen();
+            long dc = (long)value.Context - (long)basis.Context;
+            long ds = (long)value.Sequence - (long)basis.Sequence;
+            if (dc < short.MinValue || dc > short.MaxValue ||
+                ds < short.MinValue || ds > short.MaxValue) return null;
+            if (dc < sbyte.MinValue || dc > sbyte.MaxValue ||
+                ds < sbyte.MinValue || ds > sbyte.MaxValue) width = 4;
+            else if (dc != 0 && width == 1) width = 2;
+        }
+        var residuals = new byte[checked((source.Length - 1) * width)];
+        for (int i = 1; i < source.Length; ++i)
+        {
+            var value = source[i].Widen();
+            long dc = (long)value.Context - (long)basis.Context;
+            long ds = (long)value.Sequence - (long)basis.Sequence;
+            var bytes = residuals.AsSpan((i - 1) * width, width);
+            if (width == 4)
+            {
+                BinaryPrimitives.WriteInt16LittleEndian(bytes, checked((short)dc));
+                BinaryPrimitives.WriteInt16LittleEndian(bytes[2..], checked((short)ds));
+            }
+            else
+            {
+                if (width == 2) bytes[0] = unchecked((byte)checked((sbyte)dc));
+                bytes[width - 1] = unchecked((byte)checked((sbyte)ds));
+            }
+        }
+        return new DeltaDependencies(session, source[0], residuals, width);
+    }
+
+    // Test/benchmark observation only, never a guest-visible format contract.
+    internal static int DependencyResidualWidth(IReadOnlyList<PortableRuntimeEventId> value) =>
+        value is DeltaDependencies delta ? delta.ResidualWidth : 0;
+
     private DependencySession? _dependencySession;
     private DependencySession LocalSession => _dependencySession ??= new(session);
 
@@ -449,13 +529,19 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     }
 
     private static IReadOnlyList<PortableRuntimeEventId> FreezeMany(PortableRuntimeEventId[] source,
-        DependencySession? token, bool ownsSource, bool narrow)
+        DependencySession? token, bool ownsSource, bool narrow, bool deltas)
     {
         if (token is not null)
         {
             if (narrow)
             {
-                var compact = new NarrowDependency[source.Length];
+                // Stack scratch avoids a transient full coordinate array on
+                // the compressed path. Larger fan-in keeps the previous
+                // allocation policy; no unbounded stack or extra array.
+                NarrowDependency[]? backing = deltas && source.Length is >= 8 and <= 128
+                    ? null : new NarrowDependency[source.Length];
+                Span<NarrowDependency> compact = backing is null
+                    ? stackalloc NarrowDependency[source.Length] : backing;
                 for (int i = 0; i < source.Length; ++i)
                 {
                     var value = source[i];
@@ -479,7 +565,9 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                     }
                     compact[i] = new(value);
                 }
-                return new NarrowManyDependencies(token, compact);
+                if (backing is null && TryPackDeltas(token, compact) is { } compressed)
+                    return compressed;
+                return new NarrowManyDependencies(token, backing ?? compact.ToArray());
             }
             var packed = new LocalDependency[source.Length];
             for (int i = 0; i < source.Length; ++i)
@@ -497,13 +585,14 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     }
 
     internal static IReadOnlyList<PortableRuntimeEventId> FreezeDependencies(
-        IReadOnlyList<PortableRuntimeEventId> source, DependencySession? token = null, bool narrow = true)
+        IReadOnlyList<PortableRuntimeEventId> source, DependencySession? token = null, bool narrow = true,
+        bool deltas = true)
     {
         // Only these closed private representations are known immutable.
         // Never trust a caller's IReadOnlyList or its reported small Count.
         if (source is SingleDependency or PairDependencies or LocalSingleDependency or
             LocalPairDependencies or LocalManyDependencies or NarrowSingleDependency or
-            NarrowPairDependencies or NarrowManyDependencies) return source;
+            NarrowPairDependencies or NarrowManyDependencies or DeltaDependencies) return source;
         if (source is PortableRuntimeEventId[] array)
         {
             return array.Length switch
@@ -511,7 +600,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 0 => Array.Empty<PortableRuntimeEventId>(),
                 1 => FreezeSingle(array[0], token, narrow),
                 2 => FreezePair(array[0], array[1], token, narrow),
-                _ => FreezeMany(array, token, false, narrow)
+                _ => FreezeMany(array, token, false, narrow, deltas)
             };
         }
         var owned = source.ToArray();
@@ -520,7 +609,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             0 => Array.Empty<PortableRuntimeEventId>(),
             1 => FreezeSingle(owned[0], token, narrow),
             2 => FreezePair(owned[0], owned[1], token, narrow),
-            _ => FreezeMany(owned, token, true, narrow)
+            _ => FreezeMany(owned, token, true, narrow, deltas)
         };
     }
 
