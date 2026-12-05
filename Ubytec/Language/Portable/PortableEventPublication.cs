@@ -763,8 +763,32 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         return order.PublicEvent ?? ReadSecret(index).Open(_cipher!, order.Materialize());
     }
 
+    // Only the exact ledger view can supply a certified public prefix.
+    // A caller-owned list (even an immutable-looking one) is copied normally.
+    internal static IReadOnlyList<PortablePublishedEvent>? CapturePublicPrefix(
+        IReadOnlyList<PortablePublishedEvent> source) =>
+        source is EventView view ? view.CapturePublicPrefix() : null;
+
+    private sealed class PublicPrefix(IReadOnlyList<PortableAdmittedOrder> rows)
+        : IReadOnlyList<PortablePublishedEvent>
+    {
+        public int Count => rows.Count;
+        public PortablePublishedEvent this[int index] => rows[index].PublicEvent ??
+            throw new InvalidDataException("Nonpublic event in public prefix.");
+        public IEnumerator<PortablePublishedEvent> GetEnumerator()
+        {
+            for (int i = 0; i < Count; ++i) yield return this[i];
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     private sealed class EventView(PortableEventPublication owner) : IReadOnlyList<PortablePublishedEvent>
     {
+        internal IReadOnlyList<PortablePublishedEvent>? CapturePublicPrefix()
+        {
+            ObjectDisposedException.ThrowIf(owner._disposed, owner);
+            return owner._secretPages is null ? new PublicPrefix(owner._events.CapturePrefix()) : null;
+        }
         public int Count => owner.EventCount;
         public PortablePublishedEvent this[int index] => owner.Read(index);
         public IEnumerator<PortablePublishedEvent> GetEnumerator()

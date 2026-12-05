@@ -502,6 +502,95 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void JournalPagePrefixesSurviveAppendReplacementAndMultipleCaptures()
+    {
+        var pages = new PortableJournalPages<int>();
+        int size = PortableJournalPages<int>.PageSize;
+        for (int i = 0; i < size * 2 + 3; ++i) pages.Add(i);
+        var first = pages.CapturePrefix();
+        pages[0] = -1;
+        pages[size + 1] = -2;
+        pages[size * 2] = -3;
+        for (int i = size * 2 + 3; i < size * 3; ++i) pages.Add(i);
+        var second = pages.CapturePrefix();
+        pages[0] = -4;
+        pages[size * 2] = -5;
+        pages.Add(size * 3);
+        Assert.Equal(Enumerable.Range(0, size * 2 + 3), first);
+        Assert.Equal(size * 3, second.Count);
+        Assert.Equal(-1, second[0]);
+        Assert.Equal(-2, second[size + 1]);
+        Assert.Equal(-3, second[size * 2]);
+        Assert.Equal(-4, pages[0]);
+        Assert.Equal(-5, pages[size * 2]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => first[first.Count]);
+        Assert.False(first is IList<int>);
+    }
+
+    [Fact]
+    public void SharedPublicSnapshotPagesRemainIndependentAcrossMaterializationAndSecrets()
+    {
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        int size = PortableJournalPages<PortableAdmittedOrder>.PageSize;
+        using var ledger = new PortableEventPublication(ctx.Session, size * 3, PortableEventDomain.Semantic);
+        for (int i = 1; i <= size * 2 + 1; ++i)
+            ledger.Publish(new PortableTemporalEffect(new(ctx, (ulong)i), PortableTemporalEffectKind.Yield,
+                (ulong)i, (ulong)i, Array.Empty<PortableRuntimeEventId>()));
+        var expected = ledger.Events.ToArray();
+        using var first = new PortableSnapshotTrace(ledger.Events);
+        Assert.True(first.UsesSharedPages);
+        var publicEvents = Assert.IsAssignableFrom<IReadOnlyList<PortablePublishedEvent>>(
+            first.SharePublicEvents(expected.Length));
+        var projected = ledger.ProjectPublicTimeline();
+        var secret = ledger.Publish(new PortableTemporalEffect(new(ctx, (ulong)expected.Length + 1),
+            PortableTemporalEffectKind.Yield, 0, 42, Array.Empty<PortableRuntimeEventId>()),
+            PortableEventVisibility.Secret);
+        using var mixed = new PortableSnapshotTrace(ledger.Events);
+        Assert.False(mixed.UsesSharedPages);
+        Assert.Null(mixed.SharePublicEvents(ledger.Events.Count));
+        ledger.Dispose();
+        for (int i = 0; i < expected.Length; ++i)
+        {
+            Assert.Same(expected[i], first.ReadEvent(i));
+            Assert.Same(expected[i], projected[i].PublicEvent);
+        }
+        first.Dispose();
+        Assert.Equal(expected, publicEvents);
+        Assert.Equal(42UL, mixed.ReadEvent(expected.Length).Effect!.Value);
+        Assert.True(PortableSnapshotTrace.SamePublicEvent(secret, mixed.ReadEvent(expected.Length)));
+    }
+
+    [Fact]
+    public void CompareSharedPageSnapshotAgainstFlatReferenceCopy()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        using var ledger = new PortableEventPublication(ctx.Session, count, PortableEventDomain.Semantic);
+        for (int i = 1; i <= count; ++i)
+            ledger.Publish(new PortableTemporalEffect(new(ctx, (ulong)i), PortableTemporalEffectKind.Yield,
+                (ulong)i, 0, Array.Empty<PortableRuntimeEventId>()));
+        var flat = ledger.Events.ToArray();
+        output.WriteLine("publication_snapshot_pages,sample,events,elapsed_ns,thread_allocated_bytes");
+        for (int sample = -2; sample < 7; ++sample)
+            for (int turn = 0; turn < 2; ++turn)
+            {
+                bool paged = ((sample + turn) & 1) != 0;
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                using var snapshot = new PortableSnapshotTrace(paged ? ledger.Events : flat);
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                Assert.Equal(count, snapshot.Count);
+                Assert.Same(flat[^1], snapshot.ReadEvent(count - 1));
+                Assert.Equal(paged, snapshot.UsesSharedPages);
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"publication_snapshot_pages_{(paged ? "shared" : "flat")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+            }
+    }
+
+    [Fact]
     public void ComparePagedStorageWithGrowingList()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;

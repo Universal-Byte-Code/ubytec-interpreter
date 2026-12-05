@@ -16,6 +16,8 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
     // encrypted payload and a payload-free order, never a plaintext event.
     private sealed record ProtectedEntry(PortableOrderedEvent Order, PortableEncryptedEventPayload Secret);
     private object[] entries;
+    private IReadOnlyList<PortablePublishedEvent>? publicPrefix;
+    internal bool UsesSharedPages => publicPrefix is not null;
     private readonly bool hasSecrets;
     private bool sharedPublicRows;
     private AesGcm? cipher;
@@ -25,6 +27,12 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
     internal PortableSnapshotTrace(IReadOnlyList<PortablePublishedEvent> committed)
     {
         ArgumentNullException.ThrowIfNull(committed);
+        publicPrefix = PortableEventPublication.CapturePublicPrefix(committed);
+        if (publicPrefix is not null)
+        {
+            entries = Array.Empty<object>();
+            return;
+        }
         entries = new object[committed.Count];
         try
         {
@@ -65,7 +73,7 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
             lock (gate)
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
-                return entries.Length;
+                return publicPrefix?.Count ?? entries.Length;
             }
         }
     }
@@ -77,8 +85,7 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
             lock (gate)
             {
                 ObjectDisposedException.ThrowIf(disposed, this);
-                var entry = entries[index];
-                return Format(Open(entry));
+                return Format(publicPrefix is not null ? publicPrefix[index] : Open(entries[index]));
             }
         }
     }
@@ -91,6 +98,8 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
+            if (publicPrefix is not null)
+                return publicPrefix.Count == expectedCount ? publicPrefix : null;
             if (hasSecrets || entries.Length != expectedCount) return null;
             sharedPublicRows = true;
             return new PublicEventView(entries);
@@ -177,7 +186,7 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
         lock (gate)
         {
             ObjectDisposedException.ThrowIf(disposed, this);
-            return Open(entries[index]);
+            return publicPrefix is not null ? publicPrefix[index] : Open(entries[index]);
         }
     }
 
@@ -212,6 +221,7 @@ internal sealed class PortableSnapshotTrace : IReadOnlyList<string>, IDisposable
             // prefix. Secret rows are never shared through this path.
             if (!sharedPublicRows) Array.Clear(entries);
             entries = Array.Empty<object>();
+            publicPrefix = null;
             cipher?.Dispose();
             cipher = null;
         }

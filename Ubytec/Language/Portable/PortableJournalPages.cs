@@ -1,3 +1,5 @@
+using System.Collections;
+
 namespace Ubytec.Language.Portable;
 
 // Serial, append-only logical positions with mutable internal projection
@@ -9,6 +11,7 @@ internal sealed class PortableJournalPages<T>
     internal const int PageSize = 1 << PageShift;
     private const int PageMask = PageSize - 1;
     private readonly List<T[]> pages = new();
+    private HashSet<T[]>? sharedFullPages;
     internal int Count { get; private set; }
 
     internal T this[int index]
@@ -21,8 +24,51 @@ internal sealed class PortableJournalPages<T>
         set
         {
             if ((uint)index >= (uint)Count) throw new ArgumentOutOfRangeException(nameof(index));
-            pages[index >> PageShift][index & PageMask] = value;
+            int page = index >> PageShift;
+            var rows = pages[page];
+            if (sharedFullPages?.Remove(rows) == true)
+            {
+                rows = (T[])rows.Clone();
+                pages[page] = rows;
+            }
+            rows[index & PageMask] = value;
         }
+    }
+
+    // A snapshot owns only its page directory and a copy of the partial
+    // tail. Full pages cannot grow and are copied before later replacement.
+    // The returned view owns no reference to the mutable journal.
+    internal IReadOnlyList<T> CapturePrefix()
+    {
+        int count = Count;
+        if (count == 0) return Array.Empty<T>();
+        int full = count >> PageShift;
+        int tail = count & PageMask;
+        var directory = new T[full + (tail == 0 ? 0 : 1)][];
+        if (full != 0)
+        {
+            var shared = sharedFullPages ??= new();
+            for (int i = 0; i < full; ++i)
+            {
+                directory[i] = pages[i];
+                shared.Add(directory[i]);
+            }
+        }
+        if (tail != 0) directory[full] = pages[full].AsSpan(0, tail).ToArray();
+        return new Prefix(directory, count);
+    }
+
+    private sealed class Prefix(T[][] directory, int count) : IReadOnlyList<T>
+    {
+        public int Count => count;
+        public T this[int index] => (uint)index < (uint)count
+            ? directory[index >> PageShift][index & PageMask]
+            : throw new ArgumentOutOfRangeException(nameof(index));
+        public IEnumerator<T> GetEnumerator()
+        {
+            for (int i = 0; i < count; ++i) yield return this[i];
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
     internal void Add(T value)
