@@ -8,6 +8,12 @@ using Op = Ubytec.Language.Portable.PortableTypedOperation;
 using Outcome = Ubytec.Language.Operations.RuntimeExecutionSession.Outcome<Ubytec.Language.Portable.PortableTypedTemporalResult>;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
+if (args is ["region-prefix"])
+{
+    RegionPrefixProbe.Run();
+    return;
+}
+
 if (args.Length == 1 && args[0] == "inline-stack-kernel")
 {
     RunInlineStackKernel();
