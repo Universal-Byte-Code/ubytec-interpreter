@@ -37,6 +37,7 @@ public sealed class ConfidentialPartitionSupervisor
     private readonly Func<Guid, ConfidentialEntityOpenPolicy> entityPolicy;
     private readonly IConfidentialAuthorityStore? authorityStore;
 
+    [CLSCompliant(false)]
     public ConfidentialPartitionSupervisor(ConfidentialPartitionSource package,
         ReadOnlySpan<byte> expectedDigest, ExtensionOpcodeLink link,
         ConfidentialEntityOpenPolicy directory, Func<Guid, ConfidentialEntityOpenPolicy> entityPolicy,
@@ -66,6 +67,7 @@ public sealed class ConfidentialPartitionSupervisor
     /// <summary>Only trusted host policy may call Issue. Grant targets and the
     /// explicitly protected root define the maximum set of bodies to open.
     /// Grants are validated against the authenticated graph before execution.</summary>
+    [CLSCompliant(false)]
     public ConfidentialPartitionInvocation Issue(Guid entry, IEnumerable<ConfidentialProtectedCallGrant> grants,
         bool allowProtectedEntry = false)
     {
@@ -119,6 +121,7 @@ public sealed class ConfidentialPartitionSupervisor
     /// <summary>Replay a recorded invocation under freshly issued authority.
     /// Reopens protected bodies with the current trusted providers and policy;
     /// no receipt, cached result or journal entry bypasses authorization.</summary>
+    [CLSCompliant(false)]
     public ConfidentialInvocationResult ReplayLazy(ConfidentialPartitionInvocation capability,
         ConfidentialReplayReceipt receipt, int quantum = 3, int maxEvents = 100_000,
         int maxInstructions = 1_000_000, int maxStackCells = 4096, int maxDepth = 128,
@@ -230,6 +233,7 @@ public sealed class ConfidentialPartitionSupervisor
     /// <summary>Reexecute under fresh independent capabilities. Preparation
     /// mode is intentionally not part of the semantic configuration: serial
     /// and parallel preparation must reproduce the same ordered outcome.</summary>
+    [CLSCompliant(false)]
     public IReadOnlyList<ConfidentialInvocationResult> ReplayBatchLazy(
         IEnumerable<ConfidentialPartitionInvocation> capabilities, ConfidentialBatchReplayReceipt receipt,
         bool parallel = true, int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
@@ -408,6 +412,7 @@ public sealed class ConfidentialPartitionSupervisor
         });
     }
 
+    [CLSCompliant(false)]
     public ConfidentialInvocationResult Invoke(ConfidentialPartitionInvocation capability,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000,
         int maxStackCells = 4096, int maxDepth = 128)

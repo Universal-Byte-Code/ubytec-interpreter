@@ -99,6 +99,7 @@ public sealed class ConfidentialPartitionedModule : ConfidentialPartitionSource
 public static class ConfidentialEntityPartitioner
 {
     /// <summary>Convert an authenticated mixed module into independently protected entity partitions.</summary>
+    [CLSCompliant(false)]
     public static ConfidentialPartitionedModule Partition(ConfidentialMixedModule source,
         ReadOnlySpan<byte> expectedSourceDigest, ExtensionOpcodeLink link,
         ConfidentialEntityOpenPolicy sourcePolicy, ConfidentialEntityPolicy directoryPolicy,
@@ -119,6 +120,7 @@ public static class ConfidentialEntityPartitioner
     /// <summary>Direct source authoring. Never produces or opens a grouped
     /// protection envelope. The source pin is a fresh randomized origin
     /// commitment, not a digest of plaintext or a prior UBCG artifact.</summary>
+    [CLSCompliant(false)]
     public static ConfidentialPartitionedModule Compile(string source, string authority,
         ExtensionOpcodeLink link, ConfidentialEntityPolicy directoryPolicy,
         Func<ConfidentialCallableInterface, ConfidentialEntityPolicy> selectEntityPolicy,

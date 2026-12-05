@@ -6,6 +6,7 @@ using static Ubytec.Language.Syntax.TypeSystem.Types;
 namespace Ubytec.Language.Portable;
 
 public enum ConfidentialInvocationStatus { Completed, Trapped, Revoked }
+/// <summary>Result of a supervised invocation.</summary>
 [CLSCompliant(false)]
 public sealed record ConfidentialInvocationResult(ConfidentialInvocationStatus Status, ulong? Value);
 
@@ -46,6 +47,7 @@ public sealed class ConfidentialInvocationSupervisor
     private readonly IConfidentialKemDecapsulator deviceProvider, authorityProvider;
     private readonly Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> authorizeOpen;
 
+    /// <summary>Bind the mixed artifact pin, extension link, recipient policy and trusted authorization adapters.</summary>
     public ConfidentialInvocationSupervisor(ConfidentialMixedModule module, ReadOnlySpan<byte> expectedArtifactDigest,
         ExtensionOpcodeLink link, ConfidentialProtectionProfile profile, ConfidentialRecipient device,
         ConfidentialRecipient authority, IConfidentialKemDecapsulator deviceProvider,

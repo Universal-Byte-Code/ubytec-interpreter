@@ -29,6 +29,8 @@ public sealed class ConfidentialReplayReceipt : IDisposable
     }
 }
 
+/// <summary>Recorded invocation result and private host replay evidence.</summary>
+[CLSCompliant(false)]
 public sealed record ConfidentialRecordedInvocation(ConfidentialInvocationResult Result, ConfidentialReplayReceipt Receipt);
 
 /// <summary>Opaque trusted-host receipt for an ordered batch. Not a grant,
@@ -59,5 +61,7 @@ public sealed class ConfidentialBatchReplayReceipt : IDisposable
     }
 }
 
+/// <summary>Ordered batch results and private host replay evidence.</summary>
+[CLSCompliant(false)]
 public sealed record ConfidentialRecordedBatch(IReadOnlyList<ConfidentialInvocationResult> Results,
     ConfidentialBatchReplayReceipt Receipt);

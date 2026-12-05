@@ -7,8 +7,11 @@ namespace Ubytec.Language.Portable;
 /// register. Strong freshness requires independent anti-rollback protection.</summary>
 public interface IConfidentialAuthorityAnchor
 {
+    /// <summary>Read the current anchored digest for the artifact.</summary>
     byte[] ReadCurrent(ReadOnlySpan<byte> artifact);
+    /// <summary>Initialize an absent register without resetting an existing one.</summary>
     bool TryInitialize(ReadOnlySpan<byte> artifact, ReadOnlySpan<byte> genesis);
+    /// <summary>Publish the successor only when the expected digest is still current.</summary>
     bool TryCompareExchange(ReadOnlySpan<byte> artifact, ReadOnlySpan<byte> expected,
         ReadOnlySpan<byte> successor);
 }
@@ -23,6 +26,7 @@ public sealed class ConfidentialFileAuthorityStore : IConfidentialAuthorityStore
     private readonly byte[] artifact;
     private readonly IConfidentialAuthorityAnchor anchor;
 
+    /// <summary>Bind the checkpoint directory to the exact artifact and trusted anchor.</summary>
     public ConfidentialFileAuthorityStore(string directory, ReadOnlySpan<byte> artifactDigest,
         IConfidentialAuthorityAnchor anchor)
     {
@@ -43,6 +47,7 @@ public sealed class ConfidentialFileAuthorityStore : IConfidentialAuthorityStore
         return anchor.TryInitialize(artifact, genesis.ExportDigest());
     }
 
+    /// <summary>Load and verify the checkpoint selected by the current anchor.</summary>
     public ConfidentialAuthorityCheckpoint ReadCurrent()
     {
         byte[] digest = anchor.ReadCurrent(artifact);
@@ -104,6 +109,7 @@ public sealed class ConfidentialLocalFileAuthorityAnchor : IConfidentialAuthorit
     private static readonly object ProcessGate = new();
     private readonly string root;
 
+    /// <summary>Bind the trusted local directory used by the cooperative reference anchor.</summary>
     public ConfidentialLocalFileAuthorityAnchor(string directory)
     {
         root = Path.GetFullPath(directory);
@@ -131,6 +137,7 @@ public sealed class ConfidentialLocalFileAuthorityAnchor : IConfidentialAuthorit
         return value;
     }
 
+    /// <summary>Read the current digest under the cooperative local locking protocol.</summary>
     public byte[] ReadCurrent(ReadOnlySpan<byte> artifact)
     {
         string path = RegisterPath(artifact);
@@ -141,6 +148,7 @@ public sealed class ConfidentialLocalFileAuthorityAnchor : IConfidentialAuthorit
         }
     }
 
+    /// <summary>Initialize the local register only if it does not exist.</summary>
     public bool TryInitialize(ReadOnlySpan<byte> artifact, ReadOnlySpan<byte> genesis)
     {
         RequireDigest(genesis);
@@ -154,6 +162,7 @@ public sealed class ConfidentialLocalFileAuthorityAnchor : IConfidentialAuthorit
         }
     }
 
+    /// <summary>Compare and exchange the local current digest under the cooperative lock.</summary>
     public bool TryCompareExchange(ReadOnlySpan<byte> artifact, ReadOnlySpan<byte> expected,
         ReadOnlySpan<byte> successor)
     {

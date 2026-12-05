@@ -15,6 +15,7 @@ public static class ConfidentialPartitionCodec
     private const int EnvelopeOverhead = PortableConfidentialEnvelope.HeaderBytes + 64;
     internal const int MaxEnvelopeBytes = EnvelopeOverhead + PortableConfidentialEnvelope.MaxPayloadBytes;
 
+    [CLSCompliant(false)]
     public static byte[] Encode(ConfidentialPartitionSource package)
     {
         ArgumentNullException.ThrowIfNull(package);
@@ -53,6 +54,7 @@ public static class ConfidentialPartitionCodec
     /// and distinct recipient IDs, and check the exact semantic artifact pin.
     /// No keys or provider callbacks are used. Ciphertext authenticity and
     /// private metadata consistency require later authorized verification.</summary>
+    [CLSCompliant(false)]
     public static ConfidentialPartitionedModule Decode(ReadOnlySpan<byte> encoded, ReadOnlySpan<byte> expectedDigest)
     {
         if (encoded.Length > MaxPackageBytes || expectedDigest.Length != 32)
@@ -89,6 +91,7 @@ public static class ConfidentialPartitionCodec
         return result;
     }
 
+    [CLSCompliant(false)]
     public static ConfidentialFilePartitionSource OpenFile(string path, ReadOnlySpan<byte> expectedDigest) =>
         ConfidentialFilePartitionSource.Open(path, expectedDigest);
 

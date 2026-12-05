@@ -9,6 +9,7 @@ namespace Ubytec.Language.Portable;
 /// A cached or guest-selected checkpoint is not a trusted implementation.</summary>
 public interface IConfidentialAuthorityStore
 {
+    /// <summary>Read the current authenticated checkpoint or fail closed.</summary>
     ConfidentialAuthorityCheckpoint ReadCurrent();
 }
 
@@ -20,6 +21,7 @@ public sealed class ConfidentialAuthorityCheckpoint
     private const int Header = 84, EntrySize = 17, MaxEntries = 4096;
     private readonly byte[] artifact, predecessor, canonical;
     private readonly SortedDictionary<Guid, ConfidentialRevocationKind> rules;
+    /// <summary>Monotonically increasing checkpoint revision.</summary>
     [CLSCompliant(false)]
     public ulong Revision { get; }
 
@@ -45,16 +47,22 @@ public sealed class ConfidentialAuthorityCheckpoint
         }
     }
 
+    /// <summary>Create the initial checkpoint for the exact artifact.</summary>
     public static ConfidentialAuthorityCheckpoint Create(ReadOnlySpan<byte> artifactDigest)
     {
         if (artifactDigest.Length != 32) throw new ArgumentException("Expected SHA-256 artifact identity.");
         return new(artifactDigest.ToArray(), 0, new byte[32], new());
     }
 
+    /// <summary>Return a copy of the bound artifact digest.</summary>
     public byte[] ExportArtifactDigest() => artifact.ToArray();
+    /// <summary>Return a copy of the predecessor checkpoint digest.</summary>
     public byte[] ExportPredecessorDigest() => predecessor.ToArray();
+    /// <summary>Return a copy of the canonical checkpoint encoding.</summary>
     public byte[] ExportCanonical() => canonical.ToArray();
+    /// <summary>Compute the SHA-256 digest of the canonical checkpoint.</summary>
     public byte[] ExportDigest() => SHA256.HashData(canonical);
+    /// <summary>Return the effective revocation rule for the declaration.</summary>
     public ConfidentialRevocationKind Get(Guid id) => rules.GetValueOrDefault(id);
     internal ConfidentialRevocation[] AtRoot() =>
         rules.Select(x => new ConfidentialRevocation(x.Key, 0, x.Value)).ToArray();
@@ -73,6 +81,7 @@ public sealed class ConfidentialAuthorityCheckpoint
         return new(artifact, checked(Revision + 1), ExportDigest(), next);
     }
 
+    /// <summary>Decode and authenticate a checkpoint against the supplied artifact and checkpoint pins.</summary>
     public static ConfidentialAuthorityCheckpoint Import(ReadOnlySpan<byte> encoded,
         ReadOnlySpan<byte> expectedArtifactDigest, ReadOnlySpan<byte> expectedCurrentDigest)
     {
