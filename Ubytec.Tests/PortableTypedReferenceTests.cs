@@ -159,6 +159,48 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(false, 128, false)]
+    [InlineData(true, 128, false)]
+    [InlineData(false, 7, false)]
+    [InlineData(true, 128, true)]
+    public void BindingStackSuffixPreservesReplayLoansAndStoreResult(bool parallel, int fuel, bool storeResult)
+    {
+        var root = new PortableTypedFunction([I(), I(1)], 0, I(),
+            [Number(41), new(Op.Initialize, 0), new(Op.Designate, 0), new(Op.Call, 1),
+             new(Op.Initialize, 1), new(Op.Designate, 1), new(Op.Evaluate), new(Op.Evaluate), new(Op.Return)]);
+        var code = new List<PortableTypedInstruction>
+        {
+            new(Op.Designate, 0), new(Op.Evaluate), Number(55),
+            new(storeResult ? Op.StoreResult : Op.Store)
+        };
+        if (storeResult) code.Add(new(Op.Stack, Opcode: 0x12));
+        code.AddRange([new(Op.Designate, 0), new(Op.Evaluate), new(Op.Return)]);
+        var change = new PortableTypedFunction([I(1)], 1, I(1), code.ToArray());
+        var baseline = PortableTypedTemporal.Run([root, change], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, bindingStackSuffix: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root, change], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.GetType(), optimized.Results[i].Fault?.GetType());
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+            Assert.Equal(baseline.Results[i].SingleBindingReceipts, optimized.Results[i].SingleBindingReceipts);
+            Assert.True(optimized.Results[i].SingleBindingReceipts > 0);
+            if (fuel == 128)
+            {
+                Assert.Null(optimized.Results[i].Fault);
+                Assert.Equal(55L, optimized.Results[i].Value!.Value.Bits);
+            }
+        }
+    }
+
     [Fact]
     public void DesignationMemoChecksDynamicIdentityAndRetiresOnlyMatchingSlots()
     {

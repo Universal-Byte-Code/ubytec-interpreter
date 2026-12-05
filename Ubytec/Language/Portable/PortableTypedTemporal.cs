@@ -81,7 +81,8 @@ internal static class PortableTypedTemporal
         bool fastLocalCommit = true, bool adaptiveRecheckBackoff = true,
         bool adaptiveGapSerial = true, bool stableRoundDispatch = false,
         bool publicBooleanMemo = true, bool swapLocalScratch = true,
-        bool unchangedLocalStack = true, bool localStackSuffix = true)
+        bool unchangedLocalStack = true, bool localStackSuffix = true,
+        bool bindingStackSuffix = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -125,7 +126,8 @@ internal static class PortableTypedTemporal
             singleBindingReceipts: singleBindingReceipts, designationMemo: designationMemo,
             primitiveTypeMemo: primitiveTypeMemo, fastLocalCommit: fastLocalCommit,
             publicBooleanMemo: publicBooleanMemo, swapLocalScratch: swapLocalScratch,
-            unchangedLocalStack: unchangedLocalStack, localStackSuffix: localStackSuffix);
+            unchangedLocalStack: unchangedLocalStack, localStackSuffix: localStackSuffix,
+            bindingStackSuffix: bindingStackSuffix);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -282,12 +284,13 @@ internal static class PortableTypedTemporal
         internal readonly bool SwapLocalScratch;
         internal readonly bool UnchangedLocalStack;
         internal readonly bool LocalStackSuffix;
+        internal readonly bool BindingStackSuffix;
 
         internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
             string? closedDigest, bool specializeRegions, bool recurrentRegions, bool causalShapeMemo,
             bool jointRegionPlanning, bool ordinaryTurnReceipts, bool ordinaryLocalWorkspaces, bool singleBindingReceipts,
-            bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit, bool publicBooleanMemo, bool swapLocalScratch, bool unchangedLocalStack, bool localStackSuffix)
+            bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit, bool publicBooleanMemo, bool swapLocalScratch, bool unchangedLocalStack, bool localStackSuffix, bool bindingStackSuffix)
         {
             JointRegionPlanning = specializeRegions && recurrentRegions && jointRegionPlanning;
             OrdinaryTurnReceipts = specializeRegions && ordinaryTurnReceipts;
@@ -299,6 +302,7 @@ internal static class PortableTypedTemporal
             SwapLocalScratch = specializeRegions && swapLocalScratch;
             UnchangedLocalStack = specializeRegions && unchangedLocalStack;
             LocalStackSuffix = specializeRegions && localStackSuffix;
+            BindingStackSuffix = LocalStackSuffix && SingleBindingReceipts && bindingStackSuffix;
             Modules = linked?.Modules ?? [new(new("", closedDigest ?? throw new InvalidDataException("Missing typed payload digest."),
                 Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
                 new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
@@ -384,7 +388,8 @@ internal static class PortableTypedTemporal
         bool recurrentRegions = true, bool causalShapeMemo = false, bool jointRegionPlanning = false,
         bool ordinaryTurnReceipts = false, bool ordinaryLocalWorkspaces = false, bool singleBindingReceipts = false,
         bool designationMemo = false, bool primitiveTypeMemo = false, bool fastLocalCommit = false,
-        bool publicBooleanMemo = false, bool swapLocalScratch = false, bool unchangedLocalStack = false, bool localStackSuffix = false)
+        bool publicBooleanMemo = false, bool swapLocalScratch = false, bool unchangedLocalStack = false, bool localStackSuffix = false,
+        bool bindingStackSuffix = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -442,7 +447,7 @@ internal static class PortableTypedTemporal
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
             specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts, ordinaryLocalWorkspaces, singleBindingReceipts,
-            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo, swapLocalScratch, unchangedLocalStack, localStackSuffix);
+            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo, swapLocalScratch, unchangedLocalStack, localStackSuffix, bindingStackSuffix);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
@@ -601,6 +606,46 @@ internal static class PortableTypedTemporal
                     if (stack.Count > state.Limit) throw new InvalidDataException("Typed temporal stack limit.");
                     return (frame.Pc + 1, true);
                 }).Receipt;
+
+        // The existing ordinary-binding guard excludes aggregate and
+        // subtree designations. Read the bounded suffix without mutation;
+        // the bank receipt still checks authority, type and version.
+        internal (LocalWorkspaceReceipt Receipt, SingleUpdate Result) PrepareSingleBindingSuffix(
+            PortableTypedInstruction instruction, EntityBindingStorage<Id, RuntimeCellValue> storage,
+            SingleUpdate update, int maxStack)
+        {
+            using var phase = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.OpcodeEvaluation);
+            int remove;
+            Operand? append = null;
+            switch (instruction.Operation)
+            {
+                case PortableTypedOperation.Designate:
+                    remove = 0;
+                    append = Designate(instruction.Argument);
+                    break;
+                case PortableTypedOperation.Initialize:
+                    remove = 1;
+                    update = storage.InitializeSingle(update, Owned[instruction.Argument],
+                        RuntimeCellOperand.CanonicalizeTyped(Stack[^1]));
+                    break;
+                case PortableTypedOperation.Evaluate:
+                    remove = 1;
+                    append = storage.ReadSingle(update, ((Operand.Designation)Stack[^1]).Identity, AccessBinding);
+                    break;
+                case PortableTypedOperation.Store:
+                case PortableTypedOperation.StoreResult:
+                    remove = 2;
+                    var value = RuntimeCellOperand.CanonicalizeTyped(Stack[^1]);
+                    update = storage.WriteSingle(update, ((Operand.Designation)Stack[^2]).Identity, value, AccessBinding);
+                    if (instruction.Operation == PortableTypedOperation.StoreResult) append = value;
+                    break;
+                default:
+                    throw new InvalidOperationException("Unsupported ordinary binding suffix.");
+            }
+            if (Stack.Count - remove + (append is null ? 0 : 1) > maxStack)
+                throw new InvalidDataException("Typed temporal stack limit.");
+            return (PrepareLocalSuffix(Pc + 1, remove, append), update);
+        }
 
         internal (LocalWorkspaceReceipt Receipt, SingleUpdate Result) PrepareSingleBinding(
             PortableTypedInstruction instruction, EntityBindingStorage<Id, RuntimeCellValue> storage,
@@ -886,7 +931,9 @@ internal static class PortableTypedTemporal
                         var storage = Storage;
                         var single = storage.PrepareSingleUpdate();
                         if (ins.Operation == PortableTypedOperation.Initialize) RequireLocalCapacity(1, 0);
-                        var preparedSingle = frame.PrepareSingleBinding(ins, storage, single, maxStack);
+                        var preparedSingle = dispatch.BindingStackSuffix
+                            ? frame.PrepareSingleBindingSuffix(ins, storage, single, maxStack)
+                            : frame.PrepareSingleBinding(ins, storage, single, maxStack);
                         var localReceipt = preparedSingle.Receipt;
                         ordinaryTurn = new(frame, localReceipt.StartPc, localReceipt.NextPc, null, null,
                             site.Topology.Reentry(localReceipt.StartPc, localReceipt.NextPc), localReceipt, preparedSingle.Result);
