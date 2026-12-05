@@ -378,6 +378,84 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void StablePreparationPolicyExploresThenChoosesLowerMeasuredCost(bool fasterSerial)
+    {
+        var policy = new PortableTemporalCoordinator.StablePreparationPolicy();
+        for (int i = 0; i < PortableTemporalCoordinator.StablePreparationPolicy.TrialRounds; ++i)
+        {
+            Assert.True(policy.IsTrial);
+            Assert.Equal((i & 1) == 0, policy.ChooseSerial);
+            bool serial = policy.ChooseSerial;
+            policy.Complete(serial, serial == fasterSerial ? 10 : 100);
+        }
+        Assert.False(policy.IsTrial);
+        for (int i = 0; i < PortableTemporalCoordinator.StablePreparationPolicy.RecheckRounds; ++i)
+        {
+            Assert.Equal(fasterSerial, policy.ChooseSerial);
+            policy.Complete(policy.ChooseSerial, 0);
+        }
+        Assert.True(policy.IsTrial);
+        Assert.True(policy.ChooseSerial);
+    }
+
+    [Theory]
+    [InlineData(2, 256)]
+    [InlineData(4, 256)]
+    [InlineData(4, 32)]
+    public void CausalAdaptivePreparationPreservesDeterministicReplayAndFuel(int participants, int fuel)
+    {
+        var root = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+                .Append(Number(42)).Append(new PortableTypedInstruction(Op.Return)).ToArray());
+        var entries = Enumerable.Repeat(0, participants).ToArray();
+        var baseline = PortableTypedTemporal.Run([root], entries, fuel: fuel, parallel: true,
+            causalMode: PortableLiveCausalMode.Verify, causalAdaptivePreparation: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root], entries, fuel: fuel, parallel: true,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.Events.Count, optimized.Events.Count);
+        Assert.Equal(baseline.CausalFrontierReuses, optimized.CausalFrontierReuses);
+        Assert.Equal(0L, baseline.CausalSerialPreparationRounds + baseline.CausalParallelPreparationRounds);
+        if (Environment.ProcessorCount > 1)
+        {
+            Assert.True(optimized.CausalSerialPreparationRounds > 0);
+            Assert.True(optimized.CausalParallelPreparationRounds > 0);
+        }
+        for (int i = 0; i < participants; ++i)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+        }
+    }
+
+    [Fact]
+    public void AdaptivePreparationAggregatesFailuresWithoutRepeatingProposals()
+    {
+        using var plan = new PortableTemporalCoordinator.RoundPlan<int>();
+        plan.Reserve(4);
+        var participants = new ulong[] { 1, 2, 3, 4 };
+        var session = Guid.NewGuid();
+        for (int i = 0; i < 4; ++i)
+            plan.Frontier[i] = new PortableTurnKey(1, new(session, participants[i]));
+        var seen = new List<ulong>();
+        var exception = Assert.Throws<AggregateException>(() =>
+            plan.PrepareAdaptive(participants, 4, key =>
+            {
+                seen.Add(key.Context.Ordinal);
+                if ((key.Context.Ordinal & 1) == 0) throw new InvalidDataException("test failure");
+                return (int)key.Context.Ordinal;
+            }));
+        Assert.Equal(2, exception.InnerExceptions.Count);
+        Assert.Equal(participants, seen);
+    }
+
     [Fact]
     public void RegionHeatNeverMistakesEvictedOrCollidingEntriesForRecurrence()
     {

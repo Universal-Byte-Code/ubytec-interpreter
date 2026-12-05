@@ -116,6 +116,16 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     private bool _collectStableRound;
     private bool _disableCausalFrontierReuse;
     internal long CausalFrontierReuses { get; private set; }
+    private bool _disableCausalAdaptivePreparation;
+    internal long CausalSerialPreparationRounds { get; private set; }
+    internal long CausalParallelPreparationRounds { get; private set; }
+
+    internal void DisableCausalAdaptivePreparation()
+    {
+        RequireBoundary();
+        if (_started) throw new InvalidOperationException("Execution already started.");
+        _disableCausalAdaptivePreparation = true;
+    }
 
     internal void DisableCausalFrontierReuse()
     {
@@ -802,12 +812,82 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // Session-local topology plan. Only capacity and participant ordering
     // are reused; every round constructs fresh dynamic keys and reevaluates
     // readiness after admissions. Proposals cannot survive the commit barrier.
+    // Host-only cost policy: alternate real preparations on successive
+    // stable rounds, never repeat a guest preparation to benchmark it.
+    // Time selects the physical execution strategy, not guest semantics.
+    internal sealed class StablePreparationPolicy
+    {
+        internal const int TrialRounds = 8;
+        internal const int RecheckRounds = 128;
+        private int trials, exploitation;
+        private long serialTicks, parallelTicks;
+        private bool preferSerial;
+        internal bool IsTrial => trials < TrialRounds;
+        internal bool ChooseSerial => IsTrial ? (trials & 1) == 0 : preferSerial;
+
+        internal void Complete(bool serial, long elapsed)
+        {
+            if (IsTrial)
+            {
+                if (serial) serialTicks += Math.Max(0, elapsed);
+                else parallelTicks += Math.Max(0, elapsed);
+                if (++trials == TrialRounds)
+                    preferSerial = serialTicks <= parallelTicks;
+            }
+            else if (++exploitation == RecheckRounds) Reset();
+        }
+
+        internal void Reset()
+        {
+            trials = exploitation = 0;
+            serialTicks = parallelTicks = 0;
+            preferSerial = false;
+        }
+    }
+
     internal sealed class RoundPlan<T>(bool persistentParallel = false) : IDisposable
     {
         internal PortableTurnKey[] Frontier = [];
         internal T[] Proposals = [];
         private PortableRoundPairWorker<T>? pairWorker;
+        private StablePreparationPolicy? adaptive;
+        private ulong[]? adaptiveParticipants;
         private bool disposed;
+
+        internal void ResetAdaptivePreparation()
+        {
+            adaptiveParticipants = null;
+            adaptive?.Reset();
+        }
+
+        internal bool PrepareAdaptive(ulong[] participants, int count,
+            Func<PortableTurnKey, T> prepare)
+        {
+            ObjectDisposedException.ThrowIf(disposed, this);
+            if (!ReferenceEquals(adaptiveParticipants, participants))
+            {
+                adaptiveParticipants = participants;
+                (adaptive ??= new()).Reset();
+            }
+            var policy = adaptive!;
+            bool serial = policy.ChooseSerial;
+            long started = policy.IsTrial ? System.Diagnostics.Stopwatch.GetTimestamp() : 0;
+            if (serial)
+            {
+                // All proposals must still be prepared before the first
+                // validation or commit. Keep the parallel-mode exception
+                // contract, including all independent preparation failures.
+                List<Exception>? errors = null;
+                for (int i = 0; i < count; ++i)
+                    try { Proposals[i] = prepare(Frontier[i]); }
+                    catch (Exception error) { (errors ??= []).Add(error); }
+                if (errors is not null) throw new AggregateException(errors);
+            }
+            else if (!TryPrepareParallel(count, prepare))
+                PrepareParallel(Frontier, Proposals, count, prepare);
+            policy.Complete(serial, policy.IsTrial ? System.Diagnostics.Stopwatch.GetTimestamp() - started : 0);
+            return serial;
+        }
 
         internal void Reserve(int count)
         {
@@ -875,6 +955,9 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             return PortableRoundState.Terminated;
         }
         bool useStableRound = CanReuseStableRound(requirePrimary && plan is not null);
+        bool adaptivePrepare = useStableRound && parallel && !_disableCausalAdaptivePreparation &&
+            Environment.ProcessorCount > 1;
+        if (!adaptivePrepare) plan?.ResetAdaptivePreparation();
         if (!useStableRound && _admissions.PendingCount == 0 && !AnyProgress(plan is not null))
             return PortableRoundState.Quiescent;
         _started = true;
@@ -961,7 +1044,13 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
                     {
                         if (parallel)
                         {
-                            if (plan?.TryPrepareParallel(frontierCount, prepare) != true)
+                            if (adaptivePrepare && capturedParticipants is not null)
+                            {
+                                if (plan!.PrepareAdaptive(capturedParticipants, frontierCount, prepare))
+                                    CausalSerialPreparationRounds++;
+                                else CausalParallelPreparationRounds++;
+                            }
+                            else if (plan?.TryPrepareParallel(frontierCount, prepare) != true)
                                 PrepareParallel(frontier, proposals, frontierCount, prepare);
                         }
                         else

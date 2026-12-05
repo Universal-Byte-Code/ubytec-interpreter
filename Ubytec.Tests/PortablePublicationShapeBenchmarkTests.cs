@@ -1238,6 +1238,36 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void CompareCausalAdaptivePreparationAgainstFixedParallel()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        var type = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var code = Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 1024)
+            .Append(new PortableTypedInstruction(PortableTypedOperation.Push, LiteralType: type, LiteralBits: 42))
+            .Append(new PortableTypedInstruction(PortableTypedOperation.Return)).ToArray();
+        var root = new PortableTypedFunction([], 0, type, code);
+        output.WriteLine("causal_adaptive_preparation,participants,sample,events,elapsed_ns,serial_rounds,parallel_rounds");
+        foreach (int count in new[] { 2, 4, 8, 16 })
+            for (int sample = -1; sample < 5; ++sample)
+                for (int turn = 0; turn < 2; ++turn)
+                {
+                    bool adaptive = ((sample + turn) & 1) == 0;
+                    long start = Stopwatch.GetTimestamp();
+                    var run = PortableTypedTemporal.Run([root], Enumerable.Repeat(0, count).ToArray(),
+                        fuel: 2048, parallel: true, causalMode: PortableLiveCausalMode.Adaptive,
+                        causalAdaptivePreparation: adaptive);
+                    long elapsed = Stopwatch.GetTimestamp() - start;
+                    using var snapshot = run.Snapshot;
+                    Assert.All(run.Results, r => Assert.Null(r.Fault));
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"causal_adaptive_preparation_{(adaptive ? "adaptive" : "fixed")},{count},{sample},{run.Events.Count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{run.CausalSerialPreparationRounds},{run.CausalParallelPreparationRounds}"));
+                }
+    }
+
+    [Fact]
     public void ComparePagedStorageWithGrowingList()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
