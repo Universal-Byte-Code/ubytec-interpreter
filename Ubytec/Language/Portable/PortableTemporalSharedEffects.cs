@@ -7,15 +7,21 @@ namespace Ubytec.Language.Portable;
 
 [Flags]
 public enum PortableSharedRights { Read = 1, Write = 2, Atomic = 4, Retire = 8 }
+[CLSCompliant(false)]
 public readonly record struct PortableSharedLocationId(Guid Session, ulong Ordinal);
+[CLSCompliant(false)]
 public readonly record struct PortableSharedRequest(PortableSharedLocationId Location, ulong Operand = 0, ulong Expected = 0);
+[CLSCompliant(false)]
 public readonly record struct PortableMessageRequest(PortableRuntimeContextId Peer, ulong Payload = 0);
+[CLSCompliant(false)]
 public sealed record PortableSharedEffectData(ulong Location, ulong Before, ulong After,
     ulong BeforeVersion, ulong AfterVersion, ulong Operand, ulong Expected, bool Written, PrimitiveType Primitive = PrimitiveType.UInt64);
+[CLSCompliant(false)]
 public sealed record PortableMessageEffectData(ulong Source, ulong Destination, ulong Payload,
     PrimitiveType? PayloadType = null);
 // Public-only designation transport metadata. Location is a replay-local
 // identity ordinal in the admitted batch medium, not a scalar payload.
+[CLSCompliant(false)]
 public sealed record PortableDesignationMessageEffectData(ulong Source, ulong Destination,
     Guid SourceBinder, Guid DestinationBinder, ulong? Location, PrimitiveType Primitive = PrimitiveType.UInt64);
 
@@ -74,6 +80,7 @@ public sealed partial class PortableTemporalCoordinator
     public int QueuedMessageCount => _messageCount;
 
     // Host admission only, before the first round. Names alone are not grants.
+    [CLSCompliant(false)]
     public PortableSharedLocationId CreateSharedLocation(ulong initial, PortableEventVisibility visibility = PortableEventVisibility.Public) =>
         CreateSharedLocationCore(initial, visibility, PrimitiveType.UInt64);
 

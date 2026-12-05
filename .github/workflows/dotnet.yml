@@ -21,9 +21,9 @@ jobs:
         os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-    - uses: actions/checkout@v4
+    - uses: actions/checkout@v5
     - name: Setup .NET
-      uses: actions/setup-dotnet@v4
+      uses: actions/setup-dotnet@v5
       with:
         dotnet-version: 9.0.x
     - name: Restore dependencies
@@ -32,7 +32,7 @@ jobs:
       run: dotnet build --configuration Release --no-restore -p:EnableDocFxOnBuild=false -p:EnableNETAnalyzers=true -p:RunAnalyzers=true -p:ErrorLog=analyzers.sarif
     - name: Upload SARIF Analysis Report
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: analyzers-sarif-${{ matrix.os }}
         path: '**/analyzers.sarif'
@@ -149,7 +149,7 @@ jobs:
         done
     - name: Preserve corpus evidence
       if: always()
-      uses: actions/upload-artifact@v4
+      uses: actions/upload-artifact@v6
       with:
         name: corpus-evidence-${{ matrix.os }}
         path: |

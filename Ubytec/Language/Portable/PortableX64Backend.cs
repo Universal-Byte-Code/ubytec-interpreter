@@ -48,9 +48,11 @@ public sealed record PortableNativeSite(PortableInstructionOccurrence Occurrence
 }
 
 /// <summary>Optional observer-only INT3 at the entry or normal exit of a portable function.</summary>
+[CLSCompliant(false)]
 public sealed record PortableNativeActivationMarker(uint FunctionIndex, bool Enter, string Label);
 
 /// <summary>Observed control edge admitting a lexical path, not a dynamic identity.</summary>
+[CLSCompliant(false)]
 public sealed record PortableNativeScopeMarker(uint FunctionIndex, string Label,
     IReadOnlyList<int> Regions, int? Reenter = null);
 

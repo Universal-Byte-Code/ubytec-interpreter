@@ -10,8 +10,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: "9.0.x"
       - name: Install native and ARM emulator tools
@@ -44,7 +44,7 @@ jobs:
         run: python3 prototypes/isolation/run_arena_stress.py --output artifacts/arena-stress
       - name: Preserve evidence
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: isolation-evidence
           path: |

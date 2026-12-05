@@ -14,15 +14,18 @@ public enum PortableScalarBoundaryKind
 }
 
 /// <summary>One admitted semantic boundary; fuel counts attempted verified instructions.</summary>
+[CLSCompliant(false)]
 public sealed record PortableScalarBoundary(ulong Round, PortableScalarBoundaryKind Kind,
     PortablePublishedEvent Event, ulong Fuel, PortableInstructionOccurrence? Occurrence, ulong? Result);
 
 /// <summary>Public result projection. A secret result is always redacted,
 /// including whether its underlying value is null.</summary>
+[CLSCompliant(false)]
 public sealed record PortableScalarResultProjection(PortableRuntimeContextId Context,
     PortableEventVisibility Visibility, ulong? Value);
 
 /// <summary>Null result denotes a void or trapped context; lifecycle events distinguish the cases.</summary>
+[CLSCompliant(false)]
 public sealed record PortableScalarOutcome(IReadOnlyList<PortableScalarBoundary> Trace, IReadOnlyList<ulong?> Results,
     PortableTemporalSnapshot SemanticState) : IDisposable
 {
@@ -761,6 +764,7 @@ public static class PortableTemporalScalarReference
     };
 
     /// <summary>Execute verified scalar code with mandatory dynamic lexical identities.</summary>
+    [CLSCompliant(false)]
     public static PortableScalarOutcome Run(ReadOnlySpan<byte> image, IReadOnlyList<uint> functions,
         int quantum = 3, int maxEvents = 100_000, int maxInstructions = 1_000_000, bool parallel = false,
         int maxStackCells = 4096, int maxDepth = 128,

@@ -23,8 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 9.0.x
       - name: Verify journal and TJIT integration
@@ -37,8 +37,8 @@ jobs:
       matrix:
         workload: [scalar, two-serial, two-parallel, pipes, long-loop, stack-shallow, stack-deep]
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 9.0.x
       - name: Build exact revision and install pinned profiler
@@ -98,7 +98,7 @@ jobs:
           "$trace" collect --profile gc-verbose --output artifacts/profile/inline-gc.nettrace --show-child-io -- dotnet exec "$app" "${{ matrix.workload }}" trace inline-operand-stack | tee artifacts/profile/inline-gc-run.txt
           grep -q '^trace_completed,' artifacts/profile/inline-gc-run.txt
           dotnet exec "$app" allocations artifacts/profile/inline-gc.nettrace | tee artifacts/profile/inline-allocated-types.csv
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: managed-profile-${{ matrix.workload }}

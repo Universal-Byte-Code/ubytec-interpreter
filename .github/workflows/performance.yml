@@ -22,8 +22,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 9.0.x
       - name: Install native tools
@@ -38,7 +38,7 @@ jobs:
       - name: Application text phase comparison
         if: always()
         run: python3 corpus/libft/run_text_benchmark.py --warmup 2 --samples 10 --case empty --case 4096-v64-uniform-b4096 --case 65536-v64-uniform-b4096 --output artifacts/text
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: native-performance
@@ -47,8 +47,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-dotnet@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-dotnet@v5
         with:
           dotnet-version: 9.0.x
       - run: sudo apt-get update && sudo apt-get install -y nasm gcc clang time
@@ -107,7 +107,7 @@ jobs:
       - name: Isolation invocation and phase profiling
         if: always()
         run: python3 prototypes/isolation/run_typed.py --output artifacts/isolation
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         if: always()
         with:
           name: runtime-performance

@@ -4,18 +4,25 @@ using System.Text.Json;
 
 namespace Ubytec.Language.Portable;
 
+[CLSCompliant(false)]
 public readonly record struct PortableTurnKey(ulong Round, PortableRuntimeContextId Context);
 public enum PortableTurnKind { Yield, SampleClock, SleepUntil, Spawn, Terminate, SharedRead, SharedWrite, SharedAdd, SharedCompareExchange, Send, Receive, Declassify }
+[CLSCompliant(false)]
 public readonly record struct PortableTurnProposal(PortableTurnKey Key, PortableTurnKind Kind,
     ulong Value = 0, bool ClockGrant = false, bool TimerGrant = false,
     PortableSharedRequest? Shared = null, PortableMessageRequest? Message = null,
     PortableDeclassificationCapability? Release = null, uint? ReleaseSlot = null);
 public enum PortableRoundState { Progressed, Quiescent, Terminated }
 public enum PortableAdmissionKind { TimerSample, CancelWait, CancelContext, RevokeClock, RevokeConfidential, RevokeNominalCapability }
+[CLSCompliant(false)]
 public readonly record struct PortableJournalEntry(ulong Ordinal, ulong Round, PortableAdmissionKind Kind, ulong Value);
+[CLSCompliant(false)]
 public readonly record struct PortableClockObservation(ulong Round, ulong ContextOrdinal, ulong Nanoseconds, ulong RequestOrdinal);
+[CLSCompliant(false)]
 public readonly record struct PortableClockInstant(Guid Domain, ulong Nanoseconds);
+[CLSCompliant(false)]
 public sealed record PortableClockDomain(Guid Id, string Source, ulong? ResolutionNanoseconds, bool? ExcludesSuspend);
+[CLSCompliant(false)]
 public readonly record struct PortableFixedSteps(ulong Steps, ulong Remainder)
 {
     public static PortableFixedSteps Advance(ulong accumulator, ulong elapsed, ulong duration, ulong cap)
@@ -32,6 +39,7 @@ internal readonly record struct PortableSnapshotClockPolicy(string Source, ulong
     internal string Project() => JsonSerializer.Serialize(new { Source, ResolutionNanoseconds, ExcludesSuspend });
 }
 
+[CLSCompliant(false)]
 public sealed record PortableTemporalSnapshot(ulong Round, IReadOnlyList<string> Trace,
     IReadOnlyList<string> Contexts, IReadOnlyList<PortableJournalEntry> Journal,
     IReadOnlyList<PortableClockObservation> Observations, IReadOnlyList<PortableJournalEntry> Pending,
@@ -215,6 +223,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     internal PortableEventPublication Publication { get; }
     public Guid Session => Identity.Session;
     public PortableClockDomain ClockDomain { get; }
+    [CLSCompliant(false)]
     public ulong Round { get; private set; }
     /// <summary>Trusted-host ledger, including secret payloads.</summary>
     public IReadOnlyList<PortablePublishedEvent> Events => Publication.Events;
@@ -242,6 +251,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     public int LiveCount => _live.Count;
     public int SuspendedCount => _timers.Count;
 
+    [CLSCompliant(false)]
     public PortableTemporalCoordinator(int maxEvents = 100_000, int maxContexts = 128,
         Func<ulong>? source = null, IEnumerable<PortableClockObservation>? replay = null,
         PortableClockDomain? clockPolicy = null, int maxLocations = 1024,
@@ -307,6 +317,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         }, clockPolicy: new(Guid.Empty, $"linux-stopwatch-{Stopwatch.Frequency}-ticks-per-second", ns, true));
     }
 
+    [CLSCompliant(false)]
     public PortableClockInstant Instant(ulong requestOrdinal)
     {
         RequireBoundary();
@@ -315,6 +326,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         return new(Session, _observations[(int)requestOrdinal - 1].Nanoseconds);
     }
 
+    [CLSCompliant(false)]
     public static ulong Elapsed(PortableClockInstant first, PortableClockInstant second)
     {
         if (first.Domain == Guid.Empty || first.Domain != second.Domain || second.Nanoseconds < first.Nanoseconds)

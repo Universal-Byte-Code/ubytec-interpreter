@@ -41,6 +41,7 @@ public sealed record NominalTypeDeclaration(NominalTypeIdentity Identity, Nomina
 
 /// <summary>One resolved use of a nominal declaration. Constructors/qualifiers are separate
 /// from the base declaration identity; neither implies structural compatibility.</summary>
+[CLSCompliant(false)]
 public sealed record NominalTypeUse(NominalTypeIdentity Identity, string DefinitionDigest,
     TypeModifiers Modifiers, ulong FixedArraySize, int DesignationDepth);
 
