@@ -355,6 +355,72 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void NarrowCoordinatesPromoteExactlyAtOrdinalBoundaries()
+    {
+        var session = Guid.NewGuid();
+        var token = new PortableEventPublication.DependencySession(session);
+        var zero = new PortableRuntimeEventId(new(session, 0), 0);
+        var limit = new PortableRuntimeEventId(new(session, uint.MaxValue), uint.MaxValue);
+        var wideContext = new PortableRuntimeEventId(new(session, (ulong)uint.MaxValue + 1), 1);
+        var wideSequence = new PortableRuntimeEventId(new(session, 1), (ulong)uint.MaxValue + 1);
+        var maximum = new PortableRuntimeEventId(new(session, ulong.MaxValue), ulong.MaxValue);
+        var foreign = new PortableRuntimeEventId(new(Guid.NewGuid(), 1), 1);
+        foreach (var source in new[]
+        {
+            new[] { zero }, new[] { limit }, new[] { wideContext }, new[] { wideSequence },
+            new[] { zero, limit }, new[] { limit, wideContext }, new[] { wideSequence, limit },
+            new[] { zero, limit, zero, limit }, new[] { wideContext, zero, limit },
+            new[] { limit, wideSequence, maximum, zero },
+            new[] { zero, limit, maximum }, new[] { limit, wideContext, foreign, zero },
+            new[] { zero, limit, foreign }, new[] { foreign, maximum, limit }
+        })
+        {
+            var expected = source.ToArray();
+            var compact = PortableEventPublication.FreezeDependencies(source, token);
+            var baseline = PortableEventPublication.FreezeDependencies(source, token, narrow: false);
+            Array.Clear(source);
+            Assert.Equal(expected, compact);
+            Assert.Equal(expected, baseline);
+            for (int i = 0; i < expected.Length; ++i)
+                Assert.Equal(baseline[i], compact[i]);
+            Assert.Throws<ArgumentOutOfRangeException>(() => compact[-1]);
+            Assert.Throws<ArgumentOutOfRangeException>(() => compact[compact.Count]);
+        }
+    }
+
+    [Fact]
+    public void CompareNarrowCoordinatesAgainstFullWidth()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var session = Guid.NewGuid();
+        var token = new PortableEventPublication.DependencySession(session);
+        var rows = new IReadOnlyList<PortableRuntimeEventId>[count];
+        output.WriteLine("publication_narrow_edges,sample,events,elapsed_ns,thread_allocated_bytes");
+        foreach (int fanIn in new[] { 1, 2, 4, 16 })
+        {
+            var edges = Enumerable.Range(1, fanIn).Select(i =>
+                new PortableRuntimeEventId(new(session, (ulong)i), uint.MaxValue - (ulong)i)).ToArray();
+            for (int sample = -2; sample < 7; sample++)
+                for (int turn = 0; turn < 2; turn++)
+                {
+                    bool narrow = ((sample + turn) & 1) != 0;
+                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long start = Stopwatch.GetTimestamp();
+                    for (int i = 0; i < count; ++i)
+                        rows[i] = PortableEventPublication.FreezeDependencies(edges, token, narrow);
+                    long elapsed = Stopwatch.GetTimestamp() - start;
+                    long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                    Assert.Equal(edges, rows[^1]);
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"publication_narrow_edges_{fanIn}_{(narrow ? "narrow" : "wide")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+                }
+        }
+        GC.KeepAlive(rows);
+    }
+
+    [Fact]
     public void ComparePagedStorageWithGrowingList()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;

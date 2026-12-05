@@ -375,23 +375,112 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
+    // A compact coordinate is lossless when both ordinals fit in 32 bits.
+    // Wide ordinals are never truncated; the full-width shape remains valid.
+    private readonly record struct NarrowDependency(ulong Bits)
+    {
+        internal static bool Fits(PortableRuntimeEventId id) =>
+            id.Context.Ordinal <= uint.MaxValue && id.Sequence <= uint.MaxValue;
+        internal NarrowDependency(PortableRuntimeEventId id) :
+            this(((ulong)checked((uint)id.Context.Ordinal) << 32) | checked((uint)id.Sequence)) { }
+        internal LocalDependency Widen() => new(Bits >> 32, Bits & uint.MaxValue);
+        internal PortableRuntimeEventId Expand(DependencySession session) => Widen().Expand(session);
+    }
+
+    private sealed class NarrowSingleDependency(DependencySession session, NarrowDependency value)
+        : IReadOnlyList<PortableRuntimeEventId>
+    {
+        public int Count => 1;
+        public PortableRuntimeEventId this[int index] => index == 0 ? value.Expand(session) :
+            throw new ArgumentOutOfRangeException(nameof(index));
+        public IEnumerator<PortableRuntimeEventId> GetEnumerator() { yield return value.Expand(session); }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private sealed class NarrowPairDependencies(DependencySession session, NarrowDependency first,
+        NarrowDependency second) : IReadOnlyList<PortableRuntimeEventId>
+    {
+        public int Count => 2;
+        public PortableRuntimeEventId this[int index] => index switch
+        {
+            0 => first.Expand(session), 1 => second.Expand(session),
+            _ => throw new ArgumentOutOfRangeException(nameof(index))
+        };
+        public IEnumerator<PortableRuntimeEventId> GetEnumerator()
+        {
+            yield return first.Expand(session);
+            yield return second.Expand(session);
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private sealed class NarrowManyDependencies(DependencySession session, NarrowDependency[] owned)
+        : IReadOnlyList<PortableRuntimeEventId>
+    {
+        public int Count => owned.Length;
+        public PortableRuntimeEventId this[int index] => (uint)index < (uint)owned.Length
+            ? owned[index].Expand(session) : throw new ArgumentOutOfRangeException(nameof(index));
+        public IEnumerator<PortableRuntimeEventId> GetEnumerator()
+        {
+            for (int i = 0; i < owned.Length; ++i) yield return owned[i].Expand(session);
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
     private DependencySession? _dependencySession;
     private DependencySession LocalSession => _dependencySession ??= new(session);
 
     private static IReadOnlyList<PortableRuntimeEventId> FreezeSingle(PortableRuntimeEventId value,
-        DependencySession? token) => token is not null && value.Context.Session == token.Id
-            ? new LocalSingleDependency(token, new(value)) : new SingleDependency(value);
+        DependencySession? token, bool narrow = true)
+    {
+        if (token is null || value.Context.Session != token.Id) return new SingleDependency(value);
+        return narrow && NarrowDependency.Fits(value)
+            ? new NarrowSingleDependency(token, new(value)) : new LocalSingleDependency(token, new(value));
+    }
 
     private static IReadOnlyList<PortableRuntimeEventId> FreezePair(PortableRuntimeEventId first,
-        PortableRuntimeEventId second, DependencySession? token) =>
-        token is not null && first.Context.Session == token.Id && second.Context.Session == token.Id
-            ? new LocalPairDependencies(token, new(first), new(second)) : new PairDependencies(first, second);
+        PortableRuntimeEventId second, DependencySession? token, bool narrow)
+    {
+        if (token is null || first.Context.Session != token.Id || second.Context.Session != token.Id)
+            return new PairDependencies(first, second);
+        return narrow && NarrowDependency.Fits(first) && NarrowDependency.Fits(second)
+            ? new NarrowPairDependencies(token, new(first), new(second))
+            : new LocalPairDependencies(token, new(first), new(second));
+    }
 
     private static IReadOnlyList<PortableRuntimeEventId> FreezeMany(PortableRuntimeEventId[] source,
-        DependencySession? token, bool ownsSource)
+        DependencySession? token, bool ownsSource, bool narrow)
     {
         if (token is not null)
         {
+            if (narrow)
+            {
+                var compact = new NarrowDependency[source.Length];
+                for (int i = 0; i < source.Length; ++i)
+                {
+                    var value = source[i];
+                    if (value.Context.Session != token.Id)
+                        return Array.AsReadOnly(ownsSource ? source : source.ToArray());
+                    if (!NarrowDependency.Fits(value))
+                    {
+                        // Promote only once; previously captured coordinates
+                        // are widened exactly, without reading them again.
+                        var wide = new LocalDependency[source.Length];
+                        for (int j = 0; j < i; ++j) wide[j] = compact[j].Widen();
+                        wide[i] = new(value);
+                        for (int j = i + 1; j < source.Length; ++j)
+                        {
+                            value = source[j];
+                            if (value.Context.Session != token.Id)
+                                return Array.AsReadOnly(ownsSource ? source : source.ToArray());
+                            wide[j] = new(value);
+                        }
+                        return new LocalManyDependencies(token, wide);
+                    }
+                    compact[i] = new(value);
+                }
+                return new NarrowManyDependencies(token, compact);
+            }
             var packed = new LocalDependency[source.Length];
             for (int i = 0; i < source.Length; ++i)
             {
@@ -408,29 +497,30 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     }
 
     internal static IReadOnlyList<PortableRuntimeEventId> FreezeDependencies(
-        IReadOnlyList<PortableRuntimeEventId> source, DependencySession? token = null)
+        IReadOnlyList<PortableRuntimeEventId> source, DependencySession? token = null, bool narrow = true)
     {
         // Only these closed private representations are known immutable.
         // Never trust a caller's IReadOnlyList or its reported small Count.
         if (source is SingleDependency or PairDependencies or LocalSingleDependency or
-            LocalPairDependencies or LocalManyDependencies) return source;
+            LocalPairDependencies or LocalManyDependencies or NarrowSingleDependency or
+            NarrowPairDependencies or NarrowManyDependencies) return source;
         if (source is PortableRuntimeEventId[] array)
         {
             return array.Length switch
             {
                 0 => Array.Empty<PortableRuntimeEventId>(),
-                1 => FreezeSingle(array[0], token),
-                2 => FreezePair(array[0], array[1], token),
-                _ => FreezeMany(array, token, false)
+                1 => FreezeSingle(array[0], token, narrow),
+                2 => FreezePair(array[0], array[1], token, narrow),
+                _ => FreezeMany(array, token, false, narrow)
             };
         }
         var owned = source.ToArray();
         return owned.Length switch
         {
             0 => Array.Empty<PortableRuntimeEventId>(),
-            1 => FreezeSingle(owned[0], token),
-            2 => FreezePair(owned[0], owned[1], token),
-            _ => FreezeMany(owned, token, true)
+            1 => FreezeSingle(owned[0], token, narrow),
+            2 => FreezePair(owned[0], owned[1], token, narrow),
+            _ => FreezeMany(owned, token, true, narrow)
         };
     }
 
