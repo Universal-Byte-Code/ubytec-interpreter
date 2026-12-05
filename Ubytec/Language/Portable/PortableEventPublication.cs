@@ -1429,6 +1429,14 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private bool _disableLocalCausalAdvance;
     private bool _disableFusedPredecessorRead;
     private bool _disableGeneralPredecessorReuse;
+    private bool _generalContextHead;
+
+    internal void EnableGeneralContextHead()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _generalContextHead = true;
+    }
 
     internal void DisableGeneralPredecessorReuse()
     {
@@ -1799,7 +1807,18 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         PortableRuntimeEventId previousId = default;
         ulong previousLogical = 0;
         bool reusePrevious = !_disableGeneralPredecessorReuse && last.IsPresent;
-        if (reusePrevious) last.ReadIdentityAndLogicalTime(out previousId, out previousLogical);
+        if (reusePrevious)
+        {
+            // The context index owns the exact dense sequence and committed
+            // logical coordinate. Retain the order handle for explicit edges
+            // and independent causal seed selection, not for decoding them.
+            if (_generalContextHead && _contextHeadCoordinates && index is not null)
+            {
+                previousId = new(id.Context, (ulong)index.Count);
+                previousLogical = index.CommittedLogicalTime;
+            }
+            else last.ReadIdentityAndLogicalTime(out previousId, out previousLogical);
+        }
         if (id.Sequence != checked((reusePrevious ? previousId.Sequence : last.IsPresent ? last.Id.Sequence : 0) + 1))
             throw new InvalidDataException("Event sequence is duplicated or has a gap.");
         logical = reusePrevious ? previousLogical : last.IsPresent ? last.LogicalTime : 0;

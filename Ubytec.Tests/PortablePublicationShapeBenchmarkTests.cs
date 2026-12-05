@@ -717,7 +717,19 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     [InlineData((int)PortableLiveCausalMode.Sparse)]
     [InlineData((int)PortableLiveCausalMode.Adaptive)]
     [InlineData((int)PortableLiveCausalMode.Verify)]
-    public void GeneralPredecessorReusePreservesExplicitEdgesAndLogicalClocks(int causalMode)
+    public void GeneralPredecessorReusePreservesExplicitEdgesAndLogicalClocks(int causalMode) =>
+        CompareGeneralPredecessorPaths(causalMode, false, false);
+
+    [Theory]
+    [InlineData((int)PortableLiveCausalMode.Disabled, false)]
+    [InlineData((int)PortableLiveCausalMode.Sparse, false)]
+    [InlineData((int)PortableLiveCausalMode.Adaptive, false)]
+    [InlineData((int)PortableLiveCausalMode.Verify, false)]
+    [InlineData((int)PortableLiveCausalMode.Adaptive, true)]
+    public void GeneralContextHeadPreservesExplicitEdgesAndLogicalClocks(int causalMode, bool disableHead) =>
+        CompareGeneralPredecessorPaths(causalMode, true, disableHead);
+
+    private static void CompareGeneralPredecessorPaths(int causalMode, bool generalHead, bool disableHead)
     {
         var mode = (PortableLiveCausalMode)causalMode;
         var session = Guid.NewGuid();
@@ -726,7 +738,13 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
         using var baseline = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
         using var candidate = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
-        baseline.DisableGeneralPredecessorReuse();
+        if (generalHead) candidate.EnableGeneralContextHead();
+        else baseline.DisableGeneralPredecessorReuse();
+        if (disableHead)
+        {
+            baseline.DisableContextHeadCoordinates();
+            candidate.DisableContextHeadCoordinates();
+        }
         foreach (var ledger in new[] { baseline, candidate })
         {
             if (mode != PortableLiveCausalMode.Disabled) ledger.EnableCausalIndex(mode);
