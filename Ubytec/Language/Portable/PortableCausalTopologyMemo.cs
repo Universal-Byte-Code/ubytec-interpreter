@@ -595,19 +595,22 @@ internal sealed class PortableCausalTopologyMemo
     internal sealed class DagNode
     {
         internal readonly record struct Edge(DagNode Node, Placement Placement);
-        internal Plan? Leaf { get; }
-        internal Edge Left { get; }
-        internal Edge Right { get; }
+        private readonly PortableTopologyDagShape<Plan, Edge> shape;
+        internal Plan? Leaf => shape.Leaf;
+        internal Edge Left => shape.Left;
+        internal Edge Right => shape.Right;
         internal int Count { get; }
-        internal ulong Extent { get; }
-        internal ulong Hash { get; }
+        internal ulong Extent => shape.Extent;
+        internal ulong Hash => shape.Hash;
         internal ulong OccupiedResidues { get; }
+
+        internal bool Matches(Plan? leaf, Edge left, Edge right, ulong extent, ulong hash) =>
+            shape.Matches(leaf, left, right, extent, hash);
 
         internal DagNode(Plan? leaf, Edge left, Edge right, ulong extent, ulong hash)
         {
-            Leaf = leaf; Left = left; Right = right;
+            shape = new(leaf, left, right, extent, hash);
             Count = leaf is not null ? leaf.Count : checked(left.Node.Count + right.Node.Count);
-            Extent = extent; Hash = hash;
             OccupiedResidues = leaf is not null ? leaf.OccupiedResidues :
                 TransformResidues(left) | TransformResidues(right);
         }
@@ -729,8 +732,7 @@ internal sealed class PortableCausalTopologyMemo
         var directory = PortableTopologyMemoTable<DagNode>.Ensure(ref dagSlots, slots.Capacity);
         ulong mixed = unchecked((hash ^ (hash >> 32)) * 0x9E3779B97F4A7C15UL);
         var existing = directory.Probe(mixed ^ (mixed >> 32), out int index);
-        if (existing is not null && existing.Hash == hash && existing.Extent == extent &&
-            ReferenceEquals(existing.Leaf, leaf) && existing.Left == left && existing.Right == right)
+        if (existing is not null && existing.Matches(leaf, left, right, extent, hash))
         {
             ++hits;
             return existing;

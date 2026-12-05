@@ -7,6 +7,53 @@ namespace Ubytec.Tests;
 public sealed class PortableCausalBoundaryTopologyMemoTests
 {
     [Fact]
+    public void SharedSequenceDagDeduplicatesFragmentsWithoutAliasingWholeShapes()
+    {
+        var memo = new PortableSequenceTopologyMemo<int>(rootCapacity: 1, fragmentCapacity: 1);
+        var block = Enumerable.Range(0, 16).ToArray();
+        var repeated = block.Concat(block).ToArray();
+        var root = memo.Record(repeated);
+        Assert.Same(root.Left, root.Right);
+        Assert.True(memo.FragmentHits > 0);
+        Assert.True(memo.Contains(repeated));
+        Assert.Same(root, memo.Record(repeated));
+
+        var changed = repeated.ToArray();
+        changed[31] = 100;
+        Assert.False(memo.Contains(changed));
+        var other = memo.Record(changed);
+        Assert.NotSame(root, other);
+        Assert.True(other.Matches(changed));
+        Assert.False(other.Matches(repeated));
+        Assert.False(memo.Contains(repeated));
+        Assert.True(root.Matches(repeated)); // old root owns evicted fragments
+        Assert.False(root.Matches(changed));
+    }
+
+    [Fact]
+    public void SharedSequenceDagMatchesExactOrderedSequencesAtEveryFragmentBoundary()
+    {
+        var memo = new PortableSequenceTopologyMemo<int>();
+        var random = new Random(217);
+        foreach (int length in new[] { 1, 15, 16, 17, 31, 32, 33, 65, 97, 255, 256 })
+        {
+            var input = Enumerable.Range(0, length).Select(_ => random.Next(4)).ToArray();
+            var root = memo.Record(input);
+            Assert.Equal(length, root.Count);
+            Assert.True(root.Matches(input));
+            Assert.True(memo.Contains(input));
+            for (int i = 0; i < length; i++)
+            {
+                var altered = input.ToArray();
+                altered[i] += 4;
+                Assert.False(root.Matches(altered));
+                Assert.False(memo.Contains(altered));
+            }
+        }
+        Assert.Throws<ArgumentException>(() => memo.Record(Array.Empty<int>()));
+    }
+
+    [Fact]
     public void SharedAffineMathSeparatesExactPlacementFromModularResiduals()
     {
         Assert.Equal(0UL, PortableAffineMath.Gcd(0, 0));
