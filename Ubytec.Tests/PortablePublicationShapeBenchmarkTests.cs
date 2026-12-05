@@ -1362,16 +1362,17 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Theory]
-    [InlineData(false, false, PortableLiveCausalMode.Adaptive, true)]
-    [InlineData(true, false, PortableLiveCausalMode.Adaptive, true)]
-    [InlineData(false, true, PortableLiveCausalMode.Adaptive, true)]
-    [InlineData(true, true, PortableLiveCausalMode.Adaptive, true)]
-    [InlineData(false, false, PortableLiveCausalMode.Verify, true)]
-    [InlineData(true, false, PortableLiveCausalMode.Disabled, true)]
-    [InlineData(false, false, PortableLiveCausalMode.Adaptive, false)]
+    [InlineData(false, false, (int)PortableLiveCausalMode.Adaptive, true)]
+    [InlineData(true, false, (int)PortableLiveCausalMode.Adaptive, true)]
+    [InlineData(false, true, (int)PortableLiveCausalMode.Adaptive, true)]
+    [InlineData(true, true, (int)PortableLiveCausalMode.Adaptive, true)]
+    [InlineData(false, false, (int)PortableLiveCausalMode.Verify, true)]
+    [InlineData(true, false, (int)PortableLiveCausalMode.Disabled, true)]
+    [InlineData(false, false, (int)PortableLiveCausalMode.Adaptive, false)]
     public void DirectRegionEventIdentityPreservesCausalObservation(bool parallel, bool exhaustFuel,
-        PortableLiveCausalMode mode, bool joint)
+        int causalMode, bool joint)
     {
+        var mode = (PortableLiveCausalMode)causalMode;
         var type = new PortableEntityTypeEntry(
             Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
             Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
