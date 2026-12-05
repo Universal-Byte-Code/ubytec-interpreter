@@ -115,6 +115,15 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     private int _stableLocalCommits;
     private bool _collectStableRound;
     private bool _disableCausalFrontierReuse;
+    private bool _disableStableRoundDispatch;
+    internal long StableRoundDispatches { get; private set; }
+
+    internal void DisableStableRoundDispatch()
+    {
+        RequireBoundary();
+        if (_started) throw new InvalidOperationException("Execution already started.");
+        _disableStableRoundDispatch = true;
+    }
     internal long CausalFrontierReuses { get; private set; }
     private bool _disableCausalAdaptivePreparation;
     private bool _resetAdaptivePreparationHistory;
@@ -1025,6 +1034,75 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         finally { _committing = null; }
     }
 
+    // Enter only after the general boundary check and the exact preceding
+    // frontier certificate have succeeded. No admissions, timers, waits,
+    // external validators or membership changes can be skipped. All keys
+    // are fresh and the preparation barrier remains in force.
+    private PortableRoundState RunStableTypedRound<T>(ulong[] participants, RoundPlan<T> plan,
+        Func<PortableTurnKey, T> prepare, Action<PortableTurnKey, T> commit,
+        bool parallel, bool adaptivePrepare)
+    {
+        Round = checked(Round + 1);
+        _inRound = true;
+        _stableRoundParticipants = null;
+        _stableLocalCommits = 0;
+        _collectStableRound = true;
+        int count = participants.Length;
+        using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Frontier))
+        {
+            plan.Reserve(count);
+            for (int i = 0; i < count; ++i)
+                plan.Frontier[i] = new PortableTurnKey(Round, Id(participants[i]));
+            CausalFrontierReuses++;
+            StableRoundDispatches++;
+        }
+
+        try
+        {
+            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Prepare))
+            {
+                if (parallel)
+                {
+                    if (adaptivePrepare)
+                    {
+                        if (plan.PrepareAdaptive(participants, count, prepare,
+                                recheckBackoff: !_disableAdaptiveRecheckBackoff))
+                            CausalSerialPreparationRounds++;
+                        else CausalParallelPreparationRounds++;
+                    }
+                    else if (!plan.TryPrepareParallel(count, prepare))
+                        PrepareParallel(plan.Frontier, plan.Proposals, count, prepare);
+                }
+                else
+                    for (int i = 0; i < count; ++i)
+                        plan.Proposals[i] = prepare(plan.Frontier[i]);
+            }
+            // No external validator is admitted on this route. The
+            // interpreter's own exact one-primary-event guard still runs.
+            using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Commit))
+                for (int i = 0; i < count; ++i)
+                    CommitTurn(plan.Frontier[i], plan.Proposals[i], commit, requirePrimary: true);
+        }
+        finally { Array.Clear(plan.Proposals, 0, count); }
+
+        CertifyStableRound(participants, count);
+        if (_live.Count != 0) return PortableRoundState.Progressed;
+        if (_admissions.PendingCount != 0) throw new InvalidDataException("Unused journal after termination.");
+        return PortableRoundState.Terminated;
+    }
+
+    private void CertifyStableRound(ulong[]? participants, int count)
+    {
+        if (_collectStableRound && participants is { Length: > 1 } captured &&
+            ReferenceEquals(captured, _liveTopology) && count == captured.Length &&
+            _stableLocalCommits == count && NoParticipantWaits() &&
+            _admissions.PendingCount == 0)
+        {
+            _stableRoundParticipants = captured;
+            _stableRound = Round;
+        }
+    }
+
     private PortableRoundState RunCore<T>(Func<PortableTurnKey, T> prepare, Action<PortableTurnKey, T> commit, bool parallel,
         Action<PortableTurnKey, T>? validate = null, bool requirePrimary = false, RoundPlan<T>? plan = null)
     {
@@ -1051,6 +1129,10 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         _started = true;
         try
         {
+            if (useStableRound && !_disableStableRoundDispatch && requirePrimary &&
+                validate is null && plan is not null && _stableRoundParticipants is { } certified)
+                return RunStableTypedRound(certified, plan, prepare, commit, parallel, adaptivePrepare);
+
             ulong next = checked(Round + 1);
             if (_admissions.NextRound is ulong future && !AnyProgress(plan is not null)) next = future;
             Round = next;
@@ -1168,14 +1250,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
             // Publish only after every proposal was committed successfully.
             // A skipped, terminated, blocked or externally ordered participant
             // prevents the next round from acquiring the fast path.
-            if (_collectStableRound && capturedParticipants is { Length: > 1 } captured &&
-                ReferenceEquals(captured, _liveTopology) && frontierCount == captured.Length &&
-                _stableLocalCommits == frontierCount && NoParticipantWaits() &&
-                _admissions.PendingCount == 0)
-            {
-                _stableRoundParticipants = captured;
-                _stableRound = Round;
-            }
+            CertifyStableRound(capturedParticipants, frontierCount);
             if (_live.Count == 0)
             {
                 if (_admissions.PendingCount != 0) throw new InvalidDataException("Unused journal after termination.");

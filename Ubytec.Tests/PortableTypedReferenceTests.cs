@@ -595,6 +595,41 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(false, 128, true)]
+    [InlineData(true, 128, true)]
+    [InlineData(false, 8, true)]
+    [InlineData(true, 8, true)]
+    [InlineData(true, 128, false)]
+    public void CertifiedStableRoundDispatchPreservesReplayAcrossRetirementAndFuel(
+        bool parallel, int fuel, bool adaptive)
+    {
+        PortableTypedFunction Body(int length, ulong result) => new([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), length)
+                .Append(Number(result)).Append(new PortableTypedInstruction(Op.Return)).ToArray());
+        var functions = new[] { Body(3, 11), Body(24, 22), Body(40, 33) };
+        var baseline = PortableTypedTemporal.Run(functions, [0, 1, 2], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, causalAdaptivePreparation: adaptive,
+            stableRoundDispatch: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run(functions, [0, 1, 2], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, causalAdaptivePreparation: adaptive);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.CausalFrontierReuses, optimized.CausalFrontierReuses);
+        Assert.Equal(0L, baseline.StableRoundDispatches);
+        Assert.True(optimized.StableRoundDispatches > 0);
+        Assert.Equal(optimized.CausalFrontierReuses, optimized.StableRoundDispatches);
+        for (int i = 0; i < baseline.Results.Count; ++i)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.GetType(), optimized.Results[i].Fault?.GetType());
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+        }
+    }
+
     [Fact]
     public void CausalFrontierReuseRequiresAdaptiveCausalEvidence()
     {

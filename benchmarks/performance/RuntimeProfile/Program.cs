@@ -31,6 +31,8 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-adaptive-backoff", "paired_backoff");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-adaptive-gap-serial", "paired_gap_serial");
     }
+    if (workload is "two-parallel" or "two-serial")
+        RunPairedFastCommit(workload, expected, expectedContexts, "no-stable-round-dispatch", "paired_stable_dispatch");
     return;
 }
 Func<Outcome> execute = Workload(workload, new ProfileOptions(mode));
@@ -119,7 +121,8 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         primitiveTypeMemo: options.Name != "no-primitive-type-memo",
         fastLocalCommit: options.Name != "no-fast-local-commit",
         adaptiveRecheckBackoff: options.Name != "no-adaptive-backoff",
-        adaptiveGapSerial: options.Name != "no-adaptive-gap-serial");
+        adaptiveGapSerial: options.Name != "no-adaptive-gap-serial",
+        stableRoundDispatch: options.Name != "no-stable-round-dispatch");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {
@@ -248,7 +251,7 @@ static void RunAblation(string workload, long? expected, int contexts)
 {
     string[] names = ["adaptive", "disabled", "sparse", "no-feedback", "no-shapes",
         "no-frontier", "fixed-parallel", "no-joint", "no-period-hints",
-        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial"];
+        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "no-stable-round-dispatch"];
     var variants = names.Select(name => Workload(workload, new ProfileOptions(name))).ToArray();
     int events;
     // Replay equivalence is checked outside the timed interval. All
@@ -269,7 +272,7 @@ static void RunAblation(string workload, long? expected, int contexts)
     const int samples = 7;
     var elapsed = new double[names.Length, samples];
     var bytes = new long[names.Length, samples];
-    Console.WriteLine("ablation,workload,variant,sample,events,elapsed_ns,allocated_bytes,gen0,gen1,gen2,causal_events,frontier_reuses,serial_rounds,parallel_rounds,joint_reuses,shape_hits,period_hints,period_hint_hits,predicted_pages,prediction_fallbacks,long_periods,longest_period,geometry_hits,local_causal_advances,adaptive_training_rounds,adaptive_history_resumes,ordinary_turn_receipts,ordinary_local_workspace_receipts,single_binding_receipts,designation_memo_hits,adaptive_serial_gap_rounds");
+    Console.WriteLine("ablation,workload,variant,sample,events,elapsed_ns,allocated_bytes,gen0,gen1,gen2,causal_events,frontier_reuses,serial_rounds,parallel_rounds,joint_reuses,shape_hits,period_hints,period_hint_hits,predicted_pages,prediction_fallbacks,long_periods,longest_period,geometry_hits,local_causal_advances,adaptive_training_rounds,adaptive_history_resumes,ordinary_turn_receipts,ordinary_local_workspace_receipts,single_binding_receipts,designation_memo_hits,adaptive_serial_gap_rounds,stable_round_dispatches");
     for (int sample = -2; sample < samples; ++sample)
         for (int pass = 0; pass < names.Length; ++pass)
         {
@@ -288,7 +291,7 @@ static void RunAblation(string workload, long? expected, int contexts)
             elapsed[index, sample] = ns;
             bytes[index, sample] = used;
             Console.WriteLine(FormattableString.Invariant(
-                $"ablation,{workload},{names[index]},{sample},{events},{ns:F0},{used},{GC.CollectionCount(0)-g0},{GC.CollectionCount(1)-g1},{GC.CollectionCount(2)-g2},{run.IndexedCausalEvents},{run.CausalFrontierReuses},{run.CausalSerialPreparationRounds},{run.CausalParallelPreparationRounds},{run.Results.Sum(r => r.JointRegionReuses)},{run.Results.Sum(r => r.SharedCausalShapeHits)},{run.OperationalPeriodHints},{run.OperationalPeriodHintHits},{run.PredictedInstructionPages},{run.InstructionPredictionFallbacks},{run.LearnedLongInstructionPeriods},{run.LongestLearnedInstructionPeriod},{run.InstructionGeometryHits},{run.LocalCausalAdvanceHits},{run.AdaptiveTrainingRounds},{run.AdaptiveHistoryResumes},{run.Results.Sum(r => r.OrdinaryTurnReceipts)},{run.Results.Sum(r => r.OrdinaryLocalWorkspaceReceipts)},{run.Results.Sum(r => r.SingleBindingReceipts)},{run.Results.Sum(r => r.DesignationMemoHits)},{run.AdaptiveSerialGapRounds}"));
+                $"ablation,{workload},{names[index]},{sample},{events},{ns:F0},{used},{GC.CollectionCount(0)-g0},{GC.CollectionCount(1)-g1},{GC.CollectionCount(2)-g2},{run.IndexedCausalEvents},{run.CausalFrontierReuses},{run.CausalSerialPreparationRounds},{run.CausalParallelPreparationRounds},{run.Results.Sum(r => r.JointRegionReuses)},{run.Results.Sum(r => r.SharedCausalShapeHits)},{run.OperationalPeriodHints},{run.OperationalPeriodHintHits},{run.PredictedInstructionPages},{run.InstructionPredictionFallbacks},{run.LearnedLongInstructionPeriods},{run.LongestLearnedInstructionPeriod},{run.InstructionGeometryHits},{run.LocalCausalAdvanceHits},{run.AdaptiveTrainingRounds},{run.AdaptiveHistoryResumes},{run.Results.Sum(r => r.OrdinaryTurnReceipts)},{run.Results.Sum(r => r.OrdinaryLocalWorkspaceReceipts)},{run.Results.Sum(r => r.SingleBindingReceipts)},{run.Results.Sum(r => r.DesignationMemoHits)},{run.AdaptiveSerialGapRounds},{run.StableRoundDispatches}"));
         }
     Console.WriteLine("ablation_median,workload,variant,events,median_ns,median_allocated_bytes,ns_per_event,bytes_per_event");
     for (int i = 0; i < names.Length; ++i)
