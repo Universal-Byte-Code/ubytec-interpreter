@@ -97,6 +97,71 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         Assert.Equal(9, final);
     }
 
+    [Theory]
+    [InlineData(1)]
+    [InlineData(31)]
+    [InlineData(32)]
+    [InlineData(33)]
+    [InlineData(256)]
+    public void VirtualNopSegmentMatchesScalarPublicationAtEveryOrdinal(int count)
+    {
+        Guid session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        using var ledger = new PortableEventPublication(session, 512, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        for (int i = 0; i < 29; i++)
+            ledger.Publish(new PortableTemporalEffect(new(context, (ulong)i + 1),
+                PortableTemporalEffectKind.Yield, (ulong)i + 1, 0, Array.Empty<PortableRuntimeEventId>()));
+        var activation = new PortableTypedActivationSite(1, 1, 0, "test-artifact");
+        var first = new PortableRuntimeEventId(context, 30);
+        var segment = new PortableDeferredNopSegment(29, count, first, 30, 40, activation, 100);
+        string opcode = Convert.ToHexString(PortableTypedOpcodeCatalog.Identity(PortableTypedOperation.Nop, 0).Encode());
+        for (int i = 0; i < count; i++)
+        {
+            var id = new PortableRuntimeEventId(context, (ulong)(30 + i));
+            var site = new PortableTypedInstructionSite(activation, 100 + i, opcode);
+            ledger.PublishTypedInstruction(id, (ulong)(40 + i), new(activation, site),
+                Array.Empty<PortableRuntimeEventId>());
+            var order = PortableAdmittedOrder.FromStorage(segment, 29 + i);
+            Assert.True(order.IsDeferredInstruction);
+            Assert.False(order.IsEventMaterialized);
+            Assert.Equal((ulong)(30 + i), order.CommitSequence);
+            order.ReadIdentityAndLogicalTime(out var actual, out ulong logical);
+            Assert.Equal(id, actual);
+            Assert.Equal((ulong)(30 + i), logical);
+            Assert.Empty(order.Dependencies);
+        }
+        // Querying structural coordinates must not force payload allocation.
+        for (int i = count - 1; i >= 0; i--)
+        {
+            var order = PortableAdmittedOrder.FromStorage(segment, 29 + i);
+            Assert.False(order.IsEventMaterialized);
+            var expected = ledger.Events[29 + i];
+            Assert.Equal(expected, order.PublicEvent);
+            Assert.True(order.IsEventMaterialized);
+            Assert.Same(order.PublicEvent, segment.Read(i));
+            Assert.Equal(PortableSnapshotTrace.Format(expected), PortableSnapshotTrace.Format(segment.Read(i)));
+        }
+        Assert.Throws<ArgumentOutOfRangeException>(() => PortableAdmittedOrder.FromStorage(segment, 28));
+        Assert.Throws<ArgumentOutOfRangeException>(() => segment.Read(count));
+        Assert.Throws<ArgumentOutOfRangeException>(() => segment.Read(-1));
+    }
+
+    [Fact]
+    public void VirtualNopSegmentRejectsInvalidExtentBeforeMaterialization()
+    {
+        var context = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var site = new PortableTypedActivationSite(1, 1, 0, "test-artifact");
+        Assert.Throws<InvalidDataException>(() => new PortableDeferredNopSegment(0, 0, new(context, 1), 1, 1, site, 0));
+        Assert.Throws<InvalidDataException>(() => new PortableDeferredNopSegment(0, 257, new(context, 1), 1, 1, site, 0));
+        Assert.Throws<InvalidDataException>(() => new PortableDeferredNopSegment(0, 1, new(context, 0), 1, 1, site, 0));
+        Assert.Throws<OverflowException>(() => new PortableDeferredNopSegment(int.MaxValue, 2, new(context, 1), 1, 1, site, 0));
+        Assert.Throws<OverflowException>(() => new PortableDeferredNopSegment(0, 2, new(context, ulong.MaxValue), 1, 1, site, 0));
+        Assert.Throws<OverflowException>(() => new PortableDeferredNopSegment(0, 2, new(context, 1), ulong.MaxValue, 1, site, 0));
+        Assert.Throws<OverflowException>(() => new PortableDeferredNopSegment(0, 2, new(context, 1), 1, ulong.MaxValue, site, 0));
+        Assert.Throws<OverflowException>(() => new PortableDeferredNopSegment(0, 2, new(context, 1), 1, 1, site, int.MaxValue));
+    }
+
     [Fact]
     public void AffineContextIndexDoesNotOverflowAtLargeGlobalPositions()
     {
