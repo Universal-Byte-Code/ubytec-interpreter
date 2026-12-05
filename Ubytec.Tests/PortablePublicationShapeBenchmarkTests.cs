@@ -40,6 +40,64 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void ContiguousContextIntervalsMatchScalarAppendAcrossIrregularHistories()
+    {
+        var scalar = new PortableContextEventIndex();
+        var bulk = new PortableContextEventIndex();
+        var random = new Random(55);
+        int start = 7;
+        for (int batch = 0; batch < 128; batch++)
+        {
+            int length = batch < 2 ? 1 : random.Next(0, 257);
+            if (batch > 20) start += random.Next(0, 4);
+            bulk.AppendContiguous(start, length);
+            for (int i = 0; i < length; i++) scalar.Append(start + i);
+            start += length;
+            Assert.Equal(scalar.Count, bulk.Count);
+            Assert.Equal(scalar.Last, bulk.Last);
+            Assert.Equal(scalar.AffinePrefixLength, bulk.AffinePrefixLength);
+            Assert.Equal(scalar.TailBlocks, bulk.TailBlocks);
+            Assert.Equal(scalar.ExplicitBlocks, bulk.ExplicitBlocks);
+        }
+        for (ulong sequence = 1; sequence <= (ulong)scalar.Count; sequence++)
+        {
+            Assert.True(scalar.TryResolve(sequence, out int expected));
+            Assert.True(bulk.TryResolve(sequence, out int actual));
+            Assert.Equal(expected, actual);
+        }
+        Assert.False(bulk.TryResolve(0, out _));
+        Assert.False(bulk.TryResolve((ulong)bulk.Count + 1, out _));
+    }
+
+    [Fact]
+    public void ContiguousContextIntervalsExtendAffineHeadAndPreflightOverflow()
+    {
+        var index = new PortableContextEventIndex();
+        index.Append(5);
+        index.AppendContiguous(6, 1_000_000);
+        Assert.Equal(1_000_001, index.Count);
+        Assert.Equal(index.Count, index.AffinePrefixLength);
+        Assert.Equal(0, index.TailBlocks);
+        Assert.True(index.TryResolve(999_999, out int position));
+        Assert.Equal(1_000_003, position);
+        Assert.Equal(1_000_005, index.Last);
+        Assert.Throws<OverflowException>(() => index.AppendContiguous(int.MaxValue, 2));
+        Assert.Throws<InvalidDataException>(() => index.AppendContiguous(index.Last, 1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => index.AppendContiguous(index.Last + 1, -1));
+        Assert.Equal(1_000_001, index.Count);
+        Assert.Equal(1_000_005, index.Last);
+        index.AppendContiguous(int.MaxValue, 0);
+        Assert.Equal(1_000_001, index.Count);
+
+        var gap = new PortableContextEventIndex();
+        gap.Append(1);
+        gap.AppendContiguous(7, 3);
+        Assert.Equal(2, gap.AffinePrefixLength);
+        Assert.True(gap.TryResolve(4, out int final));
+        Assert.Equal(9, final);
+    }
+
+    [Fact]
     public void AffineContextIndexDoesNotOverflowAtLargeGlobalPositions()
     {
         var index = new PortableContextEventIndex();
