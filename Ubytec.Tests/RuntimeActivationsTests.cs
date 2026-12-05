@@ -422,7 +422,7 @@ public sealed class RuntimeActivationsTests
         Assert.Equal(99, Assert.Single(stack));
     }
 
-    private sealed class TestFrame(bool reuse = false) : RuntimeFrame<string, string>("test", [], reuseManagedScratch: reuse)
+    private sealed class TestFrame(bool reuse = false, bool swap = false) : RuntimeFrame<string, string>("test", [], reuseManagedScratch: reuse, swapLocalScratch: swap)
     {
         internal LocalWorkspaceReceipt PrepareLocal(string value, int nextPc, bool fail = false) =>
             PrepareLocalWorkspace<(string Value, int NextPc, bool Fail), bool>(
@@ -646,12 +646,14 @@ public sealed class RuntimeActivationsTests
         Assert.Empty(frame.Stack);
     }
 
-    [Fact]
-    public void LocalWorkspacePreservesIsolationAndRevokesAllReceiptCopies()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LocalWorkspacePreservesIsolationAndRevokesAllReceiptCopies(bool swap)
     {
         TestFrame CreateFrame(bool reuse = true)
         {
-            var frame = new TestFrame(reuse);
+            var frame = new TestFrame(reuse, swap);
             var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
             var activation = new Ubytec.Language.Portable.PortableActivationId(context, 1);
             frame.Activation = activation;
@@ -674,8 +676,16 @@ public sealed class RuntimeActivationsTests
         Assert.Equal("live", Assert.Single(owner.Stack));
         var second = owner.PrepareLocal("second", 0);
         Assert.Throws<InvalidOperationException>(() => owner.CommitLocalWorkspace(first));
+        var formerLive = owner.Stack;
         owner.CommitLocalWorkspace(second);
         Assert.Equal(new[] { "live", "second" }, owner.Stack);
+        if (swap)
+        {
+            Assert.NotSame(formerLive, owner.Stack);
+            Assert.Empty(formerLive);
+        }
+        else Assert.Same(formerLive, owner.Stack);
+        Assert.Throws<InvalidOperationException>(() => oldLease.Clear());
         Assert.Throws<InvalidOperationException>(() => owner.CommitLocalWorkspace(second));
         var discarded = owner.PrepareLocal("discard", 0);
         owner.DiscardWorkspace();

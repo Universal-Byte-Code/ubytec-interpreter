@@ -20,12 +20,14 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     internal readonly TPlan Plan;
     private TOperand[]? ownedArguments;
     private readonly bool reuseManagedScratch;
+    private readonly bool swapLocalScratch;
 
     protected RuntimeFrame(TPlan plan, IReadOnlyList<TOperand> arguments, bool borrowArguments = false,
-        bool reuseManagedScratch = false)
+        bool reuseManagedScratch = false, bool swapLocalScratch = false)
     {
         Plan = plan;
         this.reuseManagedScratch = reuseManagedScratch;
+        this.swapLocalScratch = reuseManagedScratch && swapLocalScratch;
         Arguments = borrowArguments ? arguments : Array.AsReadOnly(ownedArguments = arguments.ToArray());
     }
 
@@ -99,9 +101,23 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         ValidateLocalWorkspace(receipt);
         workspaceGeneration = checked(workspaceGeneration + 1);
         sealedLocalGeneration = 0;
-        Stack.Clear();
-        Stack.AddRange(managedScratch!);
-        managedScratch!.Clear();
+        if (swapLocalScratch)
+        {
+            // Only the closed local adapter opts in. Its static callback
+            // never retains the raw list; older generic leases have already
+            // been revoked by generation. Exchange ownership, then erase
+            // the former live references before another turn can prepare.
+            var previous = Stack;
+            Stack = managedScratch!;
+            managedScratch = previous;
+            managedScratch.Clear();
+        }
+        else
+        {
+            Stack.Clear();
+            Stack.AddRange(managedScratch!);
+            managedScratch!.Clear();
+        }
         Pc = receipt.NextPc;
     }
 

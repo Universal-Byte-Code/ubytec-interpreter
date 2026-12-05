@@ -80,7 +80,7 @@ internal static class PortableTypedTemporal
         bool singleBindingReceipts = true, bool designationMemo = true, bool primitiveTypeMemo = true,
         bool fastLocalCommit = true, bool adaptiveRecheckBackoff = true,
         bool adaptiveGapSerial = true, bool stableRoundDispatch = false,
-        bool publicBooleanMemo = true)
+        bool publicBooleanMemo = true, bool swapLocalScratch = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -123,7 +123,7 @@ internal static class PortableTypedTemporal
             ordinaryTurnReceipts: ordinaryTurnReceipts, ordinaryLocalWorkspaces: ordinaryLocalWorkspaces,
             singleBindingReceipts: singleBindingReceipts, designationMemo: designationMemo,
             primitiveTypeMemo: primitiveTypeMemo, fastLocalCommit: fastLocalCommit,
-            publicBooleanMemo: publicBooleanMemo);
+            publicBooleanMemo: publicBooleanMemo, swapLocalScratch: swapLocalScratch);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -277,12 +277,13 @@ internal static class PortableTypedTemporal
         internal readonly bool DesignationMemo;
         internal readonly bool PrimitiveTypeMemo;
         internal readonly bool FastLocalCommit;
+        internal readonly bool SwapLocalScratch;
 
         internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
             string? closedDigest, bool specializeRegions, bool recurrentRegions, bool causalShapeMemo,
             bool jointRegionPlanning, bool ordinaryTurnReceipts, bool ordinaryLocalWorkspaces, bool singleBindingReceipts,
-            bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit, bool publicBooleanMemo)
+            bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit, bool publicBooleanMemo, bool swapLocalScratch)
         {
             JointRegionPlanning = specializeRegions && recurrentRegions && jointRegionPlanning;
             OrdinaryTurnReceipts = specializeRegions && ordinaryTurnReceipts;
@@ -291,6 +292,7 @@ internal static class PortableTypedTemporal
             DesignationMemo = specializeRegions && designationMemo;
             PrimitiveTypeMemo = specializeRegions && primitiveTypeMemo;
             FastLocalCommit = specializeRegions && fastLocalCommit;
+            SwapLocalScratch = specializeRegions && swapLocalScratch;
             Modules = linked?.Modules ?? [new(new("", closedDigest ?? throw new InvalidDataException("Missing typed payload digest."),
                 Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
                 new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
@@ -376,7 +378,7 @@ internal static class PortableTypedTemporal
         bool recurrentRegions = true, bool causalShapeMemo = false, bool jointRegionPlanning = false,
         bool ordinaryTurnReceipts = false, bool ordinaryLocalWorkspaces = false, bool singleBindingReceipts = false,
         bool designationMemo = false, bool primitiveTypeMemo = false, bool fastLocalCommit = false,
-        bool publicBooleanMemo = false)
+        bool publicBooleanMemo = false, bool swapLocalScratch = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -434,7 +436,7 @@ internal static class PortableTypedTemporal
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
             specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts, ordinaryLocalWorkspaces, singleBindingReceipts,
-            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo);
+            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo, swapLocalScratch);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
@@ -515,7 +517,7 @@ internal static class PortableTypedTemporal
             persistentParallel: !ownedAdmission && linked is null && persistent is null);
     }
 
-    private sealed class Frame(int function, IReadOnlyList<Operand> arguments, bool memoizeDesignations) : RuntimeFrame<int, Operand>(function, arguments, reuseManagedScratch: true)
+    private sealed class Frame(int function, IReadOnlyList<Operand> arguments, bool memoizeDesignations, bool swapLocalScratch) : RuntimeFrame<int, Operand>(function, arguments, reuseManagedScratch: true, swapLocalScratch: swapLocalScratch)
     {
         private RuntimeDesignationMemo<Id, RuntimeCellValue>? designations;
         internal long DesignationMemoHits => designations?.Hits ?? 0;
@@ -1847,7 +1849,7 @@ internal static class PortableTypedTemporal
             var authorityFrame = runtimeAuthority?.Enter(call.Target, callerCapability, callerPc ?? -1);
             var address = dispatch.Sites[call.Target].Address;
             var instance = dispatch.Residences[address.Module].Instance;
-            var frame = new Frame(call.Target, call.Arguments, dispatch.DesignationMemo)
+            var frame = new Frame(call.Target, call.Arguments, dispatch.DesignationMemo, dispatch.SwapLocalScratch)
             {
                 Activation = coordinator.EnterTyped(key, instance, checked((uint)address.Function), caller, callerPc),
                 CapabilityFrame = authorityFrame,
