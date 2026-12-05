@@ -1247,6 +1247,41 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         Assert.Equal(CausalRelation.Before, optimized.CompareCausal(new(context, 1), new(context, 512)));
     }
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public void StructuralCommitQueriesPreserveReplayAndFaultUnwind(bool parallel, bool exhaustFuel)
+    {
+        var type = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var code = Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 128)
+            .Append(new PortableTypedInstruction(PortableTypedOperation.Push, LiteralType: type, LiteralBits: 42))
+            .Append(new PortableTypedInstruction(PortableTypedOperation.Return)).ToArray();
+        var root = new PortableTypedFunction([], 0, type, code);
+        var baseline = PortableTypedTemporal.Run([root], [0, 0], fuel: exhaustFuel ? 64 : 256,
+            parallel: parallel, causalMode: PortableLiveCausalMode.Adaptive);
+        using var expected = baseline.Snapshot;
+        var candidate = PortableTypedTemporal.Run([root], [0, 0], fuel: exhaustFuel ? 64 : 256,
+            parallel: parallel, causalMode: PortableLiveCausalMode.Adaptive, structuralCommitQueries: true);
+        using var actual = candidate.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.Results.Count, candidate.Results.Count);
+        for (int i = 0; i < baseline.Results.Count; ++i)
+        {
+            var a = baseline.Results[i];
+            var b = candidate.Results[i];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(exhaustFuel, b.Fault is not null);
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            Assert.Equal(a.Activations.Count, b.Activations.Count);
+        }
+    }
+
     [Fact]
     public void CompareJointRegionContinuationAgainstIndependentPlanning()
     {

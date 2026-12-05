@@ -54,6 +54,7 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-last-event-identity", "paired_last_event_identity");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-context-head-coordinates", "paired_context_head_coordinates");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_general_context_head", "general-context-head");
+        RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_structural_commit_queries", "structural-commit-queries");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_inline_operand_stack", "inline-operand-stack");
         RunPairedFastCommit(workload, expected, expectedContexts, "inline-operand-stack-legacy", "paired_inline_elision", "inline-operand-stack");
         return;
@@ -64,6 +65,7 @@ if (args[1] == "ablation")
     RunPairedFastCommit(workload, expected, expectedContexts, "no-last-event-identity", "paired_last_event_identity");
     RunPairedFastCommit(workload, expected, expectedContexts, "no-context-head-coordinates", "paired_context_head_coordinates");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_general_context_head", "general-context-head");
+        RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_structural_commit_queries", "structural-commit-queries");
     if (workload is "scalar" or "two-serial" or "two-parallel" or "pipes")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-general-predecessor-reuse", "paired_general_predecessor_reuse");
     if (workload is "scalar" or "long-loop" or "two-parallel")
@@ -178,6 +180,7 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         lastEventIdentity: options.Name != "no-last-event-identity",
         contextHeadCoordinates: options.Name != "no-context-head-coordinates",
         generalContextHead: options.Name == "general-context-head",
+        structuralCommitQueries: options.Name == "structural-commit-queries",
         adaptivePreparationHistory: options.Name != "reset-adaptive-history",
         ordinaryTurnReceipts: options.Name != "no-ordinary-receipts",
         ordinaryLocalWorkspaces: options.Name != "no-ordinary-local-workspaces",
