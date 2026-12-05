@@ -77,7 +77,8 @@ internal static class PortableTypedTemporal
         bool longInstructionPeriods = true, bool instructionGeometrySharing = true,
         bool localCausalAdvance = true, bool adaptivePreparationHistory = true,
         bool ordinaryTurnReceipts = true, bool ordinaryLocalWorkspaces = true,
-        bool singleBindingReceipts = true, bool designationMemo = true, bool primitiveTypeMemo = true)
+        bool singleBindingReceipts = true, bool designationMemo = true, bool primitiveTypeMemo = true,
+        bool fastLocalCommit = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -116,7 +117,7 @@ internal static class PortableTypedTemporal
                 causalMode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify,
             ordinaryTurnReceipts: ordinaryTurnReceipts, ordinaryLocalWorkspaces: ordinaryLocalWorkspaces,
             singleBindingReceipts: singleBindingReceipts, designationMemo: designationMemo,
-            primitiveTypeMemo: primitiveTypeMemo);
+            primitiveTypeMemo: primitiveTypeMemo, fastLocalCommit: fastLocalCommit);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -269,12 +270,13 @@ internal static class PortableTypedTemporal
         internal readonly bool SingleBindingReceipts;
         internal readonly bool DesignationMemo;
         internal readonly bool PrimitiveTypeMemo;
+        internal readonly bool FastLocalCommit;
 
         internal Dispatch(PortableTemporalCoordinator coordinator, IReadOnlyList<PortableTypedFunction> functions,
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
             string? closedDigest, bool specializeRegions, bool recurrentRegions, bool causalShapeMemo,
             bool jointRegionPlanning, bool ordinaryTurnReceipts, bool ordinaryLocalWorkspaces, bool singleBindingReceipts,
-            bool designationMemo, bool primitiveTypeMemo)
+            bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit)
         {
             JointRegionPlanning = specializeRegions && recurrentRegions && jointRegionPlanning;
             OrdinaryTurnReceipts = specializeRegions && ordinaryTurnReceipts;
@@ -282,6 +284,7 @@ internal static class PortableTypedTemporal
             SingleBindingReceipts = OrdinaryLocalWorkspaces && singleBindingReceipts;
             DesignationMemo = specializeRegions && designationMemo;
             PrimitiveTypeMemo = specializeRegions && primitiveTypeMemo;
+            FastLocalCommit = specializeRegions && fastLocalCommit;
             Modules = linked?.Modules ?? [new(new("", closedDigest ?? throw new InvalidDataException("Missing typed payload digest."),
                 Array.AsReadOnly(Enumerable.Range(0, functions.Count).ToArray())), functions,
                 new System.Collections.ObjectModel.ReadOnlyDictionary<int, PortableTypedLocalFunction>(
@@ -366,7 +369,7 @@ internal static class PortableTypedTemporal
         PortableTypedBinary.DecodedPayload? decodedPayload = null, bool specializeRegions = true,
         bool recurrentRegions = true, bool causalShapeMemo = false, bool jointRegionPlanning = false,
         bool ordinaryTurnReceipts = false, bool ordinaryLocalWorkspaces = false, bool singleBindingReceipts = false,
-        bool designationMemo = false, bool primitiveTypeMemo = false)
+        bool designationMemo = false, bool primitiveTypeMemo = false, bool fastLocalCommit = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -424,7 +427,7 @@ internal static class PortableTypedTemporal
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
             specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts, ordinaryLocalWorkspaces, singleBindingReceipts,
-            designationMemo, primitiveTypeMemo);
+            designationMemo, primitiveTypeMemo, fastLocalCommit);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
@@ -1344,6 +1347,15 @@ internal static class PortableTypedTemporal
             hotPc = -1;
             causalContinuation = false;
             bool local = prepared.LocalWorkspace.IsPresent;
+            // Keep the recurrent local path out of the general boundary
+            // dispatcher. A receive charge, exhausted fuel, or non-running
+            // lifecycle always takes the original path.
+            if (local && dispatch.FastLocalCommit && fuel > 0 &&
+                pendingReceive is null && execution.Phase == RuntimeExecutionPhase.Running)
+            {
+                CommitRunningLocal(key, prepared);
+                return;
+            }
             bool ordinary = !local && prepared.Generic is null && prepared.Owner is not null;
             OrdinaryTurn? ordinaryReceipt = null;
             if (!local)
@@ -1420,6 +1432,32 @@ internal static class PortableTypedTemporal
                     CommitBoundary(key, proposal!);
             }
             catch (Exception error) when (!cleanup && (error is SyntaxException or InvalidDataException))
+            {
+                fault = error;
+                execution.RequestFault();
+                if (coordinator.Events.Count == before)
+                {
+                    coordinator.RecordTypedFault(key);
+                    execution.CommitFault();
+                }
+            }
+        }
+
+        private void CommitRunningLocal(PortableTurnKey key, Prepared prepared)
+        {
+            if (!ReferenceEquals(prepared.Owner, localTurns) || prepared.Generic is not null)
+                throw new InvalidOperationException("Foreign local turn.");
+            localTurns.Consume(prepared.Generation);
+            ordinaryTurn = null;
+            int before = coordinator.Events.Count;
+            try
+            {
+                fuel--;
+                execution.CommitExecuteTurn(new RuntimeTurnDecision(RuntimeTurnKind.Execute),
+                    (Context: this, Key: key, Prepared: prepared),
+                    static (state, frame) => state.Context.ApplyLocal(state.Key, frame, state.Prepared));
+            }
+            catch (Exception error) when (error is SyntaxException or InvalidDataException)
             {
                 fault = error;
                 execution.RequestFault();

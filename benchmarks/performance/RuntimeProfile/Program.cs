@@ -110,7 +110,8 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         ordinaryLocalWorkspaces: options.Name != "no-ordinary-local-workspaces",
         singleBindingReceipts: options.Name != "no-single-binding-receipts",
         designationMemo: options.Name != "no-designation-memo",
-        primitiveTypeMemo: options.Name != "no-primitive-type-memo");
+        primitiveTypeMemo: options.Name != "no-primitive-type-memo",
+        fastLocalCommit: options.Name != "no-fast-local-commit");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {
@@ -239,7 +240,7 @@ static void RunAblation(string workload, long? expected, int contexts)
 {
     string[] names = ["adaptive", "disabled", "sparse", "no-feedback", "no-shapes",
         "no-frontier", "fixed-parallel", "no-joint", "no-period-hints",
-        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo"];
+        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit"];
     var variants = names.Select(name => Workload(workload, new ProfileOptions(name))).ToArray();
     int events;
     // Replay equivalence is checked outside the timed interval. All
