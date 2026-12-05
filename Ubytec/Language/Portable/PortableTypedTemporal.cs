@@ -53,6 +53,8 @@ internal sealed record PortableTypedTemporalResult(RuntimeCellValue? Value, Exce
     internal long OrdinaryLocalWorkspaceReceipts { get; init; }
     internal long SingleBindingReceipts { get; init; }
     internal long DesignationMemoHits { get; init; }
+    internal long RegionalNopIntervals { get; init; }
+    internal long RegionalNopInstructions { get; init; }
     internal IReadOnlyList<PortableTypedResidence> Residences { get; init; } = [];
     internal IReadOnlyList<PortableLifecycleEvent> Activations { get; init; } = [];
 }
@@ -84,7 +86,7 @@ internal static class PortableTypedTemporal
         bool unchangedLocalStack = true, bool localStackSuffix = true,
         bool bindingStackSuffix = true, bool extendedStackSuffix = true, bool localStackRotation = true,
         bool indexedStackEdits = true, bool publicSmallIntegerMemo = false,
-        bool inlineOperandStack = false, bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = true, bool fusedPredecessorRead = true, bool generalPredecessorReuse = true, bool lastEventIdentity = true, bool contextHeadCoordinates = true, bool generalContextHead = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false)
+        bool inlineOperandStack = false, bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = true, bool fusedPredecessorRead = true, bool generalPredecessorReuse = true, bool lastEventIdentity = true, bool contextHeadCoordinates = true, bool generalContextHead = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -137,7 +139,8 @@ internal static class PortableTypedTemporal
             bindingStackSuffix: bindingStackSuffix, extendedStackSuffix: extendedStackSuffix,
             localStackRotation: localStackRotation, indexedStackEdits: indexedStackEdits,
             publicSmallIntegerMemo: publicSmallIntegerMemo, inlineOperandStack: inlineOperandStack,
-            inlineMaterializationElision: inlineMaterializationElision, directLocalCommit: directLocalCommit, directOrdinaryCommit: directOrdinaryCommit, structuralCommitQueries: structuralCommitQueries, certifiedRegionAdmission: certifiedRegionAdmission, certifiedRegionContinuation: certifiedRegionContinuation, directRegionEventIdentity: directRegionEventIdentity, prevalidatedLocalCommit: prevalidatedLocalCommit);
+            inlineMaterializationElision: inlineMaterializationElision, directLocalCommit: directLocalCommit, directOrdinaryCommit: directOrdinaryCommit, structuralCommitQueries: structuralCommitQueries, certifiedRegionAdmission: certifiedRegionAdmission, certifiedRegionContinuation: certifiedRegionContinuation, directRegionEventIdentity: directRegionEventIdentity, prevalidatedLocalCommit: prevalidatedLocalCommit,
+            regionalNopExecution: regionalNopExecution);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -443,7 +446,7 @@ internal static class PortableTypedTemporal
         bool publicBooleanMemo = false, bool swapLocalScratch = false, bool unchangedLocalStack = false, bool localStackSuffix = false,
         bool bindingStackSuffix = false, bool extendedStackSuffix = false, bool localStackRotation = false,
         bool indexedStackEdits = false, bool publicSmallIntegerMemo = false, bool inlineOperandStack = false,
-        bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false)
+        bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false, bool certifiedRegionContinuation = false, bool directRegionEventIdentity = false, bool prevalidatedLocalCommit = false, bool regionalNopExecution = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -579,7 +582,12 @@ internal static class PortableTypedTemporal
                     }
                 }
             }, resolveQuiescence: coordinator.ResolveTypedQuiescence,
-            persistentParallel: !ownedAdmission && linked is null && persistent is null);
+            persistentParallel: !ownedAdmission && linked is null && persistent is null,
+            tryExclusiveRegion: regionalNopExecution && !parallel && roots.Length == 1 &&
+                !ownedAdmission && linked is null && persistent is null && runtimeAuthority is null &&
+                grants.Length == 0 && admittedMedia.Length == 0 && aggregates.Length == 0 &&
+                valuePipes.Length == 0
+                ? static state => state.TryRunNopRegion() : null);
     }
 
     private sealed class Frame(int function, IReadOnlyList<Operand> arguments, bool memoizeDesignations, bool swapLocalScratch) : RuntimeFrame<int, Operand>(function, arguments, reuseManagedScratch: true, swapLocalScratch: swapLocalScratch)
@@ -827,6 +835,7 @@ internal static class PortableTypedTemporal
         private Frame? hotFrame;
         private int hotPc = -1;
         private long hotRegionContinuations;
+        private long regionalNopIntervals, regionalNopInstructions;
         private bool causalContinuation;
         private long causalRegionContinuations;
         private PortableCausalRegionObservation causalVisit;
@@ -928,6 +937,8 @@ internal static class PortableTypedTemporal
                 OrdinaryLocalWorkspaceReceipts = ordinaryLocalWorkspaceReceipts,
                 SingleBindingReceipts = singleBindingReceipts,
                 DesignationMemoHits = designationMemoHits,
+                RegionalNopIntervals = regionalNopIntervals,
+                RegionalNopInstructions = regionalNopInstructions,
                 Residences = dispatch.Residences,
                 Activations = Array.AsReadOnly(activations.ToArray())
             };
@@ -969,6 +980,33 @@ internal static class PortableTypedTemporal
             frame.Pc == hotPc && frame.Activation is not null && frame.Arguments is null &&
             !frame.Returning && !frame.ReturnContinuation.IsSuspended && frame.Reentry is null &&
             pendingReceive is null;
+
+        // R3c: the static plan and a fresh coordinator budget are separate
+        // prerequisites. Existing hot continuation proves the live frame,
+        // lexical path and execution phase; neither historical heat nor a
+        // region alone authorizes skipping a logical round.
+        internal bool TryRunNopRegion()
+        {
+            if (fuel < 2 || fault is not null || !dispatch.UnchangedLocalStack ||
+                !dispatch.FastLocalCommit || !TryHotContinuation() || hotFrame is not { } frame ||
+                dispatch.Sites[frame.Plan].Regions is not { } regions)
+                return false;
+            int startPc = frame.Pc;
+            var activation = frame.Live;
+            int budget = coordinator.GetExclusiveTypedRegionBudget(context, 256, fuel);
+            int length = regions.GetCanonicalNopPrefix(startPc, budget);
+            if (length < 2) return false;
+
+            int completed = coordinator.RunExclusiveTypedRegion<Prepared>(context, length, fuel,
+                offset => fuel > 0 && fault is null && TryHotContinuation() &&
+                    ReferenceEquals(hotFrame, frame) && frame.Live == activation &&
+                    frame.Pc == startPc + offset,
+                Prepare, Commit);
+            if (completed == 0) return false;
+            regionalNopIntervals++;
+            regionalNopInstructions += completed;
+            return true;
+        }
 
         internal Prepared Prepare()
         {
