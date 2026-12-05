@@ -1282,6 +1282,42 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         }
     }
 
+    [Theory]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, true, true)]
+    [InlineData(false, false, false)]
+    public void CertifiedRegionAdmissionPreservesExactReplay(bool parallel, bool exhaustFuel, bool joint)
+    {
+        var type = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var code = Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 256)
+            .Append(new PortableTypedInstruction(PortableTypedOperation.Push, LiteralType: type, LiteralBits: 42))
+            .Append(new PortableTypedInstruction(PortableTypedOperation.Return)).ToArray();
+        var root = new PortableTypedFunction([], 0, type, code);
+        int fuel = exhaustFuel ? 128 : 512;
+        var baseline = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Adaptive, jointRegionPlanning: joint);
+        using var expected = baseline.Snapshot;
+        var candidate = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Adaptive, jointRegionPlanning: joint, certifiedRegionAdmission: true);
+        using var actual = candidate.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(joint, candidate.Results.Sum(r => r.JointRegionReuses) > 0);
+        for (int i = 0; i < baseline.Results.Count; ++i)
+        {
+            var a = baseline.Results[i];
+            var b = candidate.Results[i];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            Assert.Equal(a.JointRegionReuses, b.JointRegionReuses);
+        }
+    }
+
     [Fact]
     public void CompareJointRegionContinuationAgainstIndependentPlanning()
     {

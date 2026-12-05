@@ -84,7 +84,7 @@ internal static class PortableTypedTemporal
         bool unchangedLocalStack = true, bool localStackSuffix = true,
         bool bindingStackSuffix = true, bool extendedStackSuffix = true, bool localStackRotation = true,
         bool indexedStackEdits = true, bool publicSmallIntegerMemo = false,
-        bool inlineOperandStack = false, bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool fusedPredecessorRead = true, bool generalPredecessorReuse = true, bool lastEventIdentity = true, bool contextHeadCoordinates = true, bool generalContextHead = false, bool structuralCommitQueries = false)
+        bool inlineOperandStack = false, bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool fusedPredecessorRead = true, bool generalPredecessorReuse = true, bool lastEventIdentity = true, bool contextHeadCoordinates = true, bool generalContextHead = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -137,7 +137,7 @@ internal static class PortableTypedTemporal
             bindingStackSuffix: bindingStackSuffix, extendedStackSuffix: extendedStackSuffix,
             localStackRotation: localStackRotation, indexedStackEdits: indexedStackEdits,
             publicSmallIntegerMemo: publicSmallIntegerMemo, inlineOperandStack: inlineOperandStack,
-            inlineMaterializationElision: inlineMaterializationElision, directLocalCommit: directLocalCommit, directOrdinaryCommit: directOrdinaryCommit, structuralCommitQueries: structuralCommitQueries);
+            inlineMaterializationElision: inlineMaterializationElision, directLocalCommit: directLocalCommit, directOrdinaryCommit: directOrdinaryCommit, structuralCommitQueries: structuralCommitQueries, certifiedRegionAdmission: certifiedRegionAdmission);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -294,6 +294,7 @@ internal static class PortableTypedTemporal
         internal readonly bool DirectLocalCommit;
         internal readonly bool DirectOrdinaryCommit;
         internal readonly bool StructuralCommitQueries;
+        internal readonly bool CertifiedRegionAdmission;
         internal readonly bool SwapLocalScratch;
         internal readonly bool UnchangedLocalStack;
         internal readonly bool LocalStackSuffix;
@@ -309,7 +310,7 @@ internal static class PortableTypedTemporal
             string? closedDigest, bool specializeRegions, bool recurrentRegions, bool causalShapeMemo,
             bool jointRegionPlanning, bool ordinaryTurnReceipts, bool ordinaryLocalWorkspaces, bool singleBindingReceipts,
             bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit, bool publicBooleanMemo, bool swapLocalScratch, bool unchangedLocalStack, bool localStackSuffix, bool bindingStackSuffix, bool extendedStackSuffix, bool localStackRotation, bool indexedStackEdits,
-            bool publicSmallIntegerMemo, bool inlineOperandStack, bool inlineMaterializationElision, bool directLocalCommit, bool directOrdinaryCommit, bool structuralCommitQueries)
+            bool publicSmallIntegerMemo, bool inlineOperandStack, bool inlineMaterializationElision, bool directLocalCommit, bool directOrdinaryCommit, bool structuralCommitQueries, bool certifiedRegionAdmission)
         {
             JointRegionPlanning = specializeRegions && recurrentRegions && jointRegionPlanning;
             OrdinaryTurnReceipts = specializeRegions && ordinaryTurnReceipts;
@@ -321,6 +322,7 @@ internal static class PortableTypedTemporal
             DirectLocalCommit = FastLocalCommit && directLocalCommit;
             DirectOrdinaryCommit = OrdinaryTurnReceipts && directOrdinaryCommit;
             StructuralCommitQueries = structuralCommitQueries;
+            CertifiedRegionAdmission = certifiedRegionAdmission;
             SwapLocalScratch = specializeRegions && swapLocalScratch;
             UnchangedLocalStack = specializeRegions && unchangedLocalStack;
             LocalStackSuffix = specializeRegions && localStackSuffix;
@@ -419,7 +421,7 @@ internal static class PortableTypedTemporal
         bool publicBooleanMemo = false, bool swapLocalScratch = false, bool unchangedLocalStack = false, bool localStackSuffix = false,
         bool bindingStackSuffix = false, bool extendedStackSuffix = false, bool localStackRotation = false,
         bool indexedStackEdits = false, bool publicSmallIntegerMemo = false, bool inlineOperandStack = false,
-        bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool structuralCommitQueries = false)
+        bool inlineMaterializationElision = true, bool directLocalCommit = false, bool directOrdinaryCommit = false, bool structuralCommitQueries = false, bool certifiedRegionAdmission = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -477,7 +479,7 @@ internal static class PortableTypedTemporal
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
             specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts, ordinaryLocalWorkspaces, singleBindingReceipts,
-            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo, swapLocalScratch, unchangedLocalStack, localStackSuffix, bindingStackSuffix, extendedStackSuffix, localStackRotation, indexedStackEdits, publicSmallIntegerMemo, inlineOperandStack, inlineMaterializationElision, directLocalCommit, directOrdinaryCommit, structuralCommitQueries);
+            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo, swapLocalScratch, unchangedLocalStack, localStackSuffix, bindingStackSuffix, extendedStackSuffix, localStackRotation, indexedStackEdits, publicSmallIntegerMemo, inlineOperandStack, inlineMaterializationElision, directLocalCommit, directOrdinaryCommit, structuralCommitQueries, certifiedRegionAdmission);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>
@@ -1650,15 +1652,21 @@ internal static class PortableTypedTemporal
             // The one-use receipt is consumed before publication. The
             // workspace still enforces frame, PC, generation and ownership.
             var regions = dispatch.Sites[frame.Plan].Regions;
-            if (regions?.Contains(frame.Pc) != true)
-                throw new InvalidOperationException("Local turn left its admitted region.");
-            frame.ValidateLocalWorkspace(prepared.LocalWorkspace);
-            int startPc = prepared.LocalWorkspace.StartPc;
+            // A joint continuation is constructed only from a region of
+            // this immutable plan. Its exact activation, frame, PC and
+            // interval guard can also prove membership in the local ISA.
+            // Every singleton, stale or absent certificate takes the
+            // original independent admission check.
+            int startPc = frame.Pc;
             var candidate = jointRegion;
-            jointRegion = null;
             bool reuse = candidate is { } cached && ReferenceEquals(cached.Frame, frame) &&
                 cached.Activation == frame.Live && ReferenceEquals(cached.Plan, regions) &&
                 cached.NextPc == startPc && cached.Region.Contains(startPc);
+            if ((!dispatch.CertifiedRegionAdmission || !reuse) && regions?.Contains(startPc) != true)
+                throw new InvalidOperationException("Local turn left its admitted region.");
+            frame.ValidateLocalWorkspace(prepared.LocalWorkspace);
+            // ValidateLocalWorkspace requires receipt.StartPc == frame.Pc.
+            jointRegion = null;
             PortableTypedRegionPlan.Region region;
             bool hasRegion, wasHot;
             if (reuse)
@@ -1670,7 +1678,7 @@ internal static class PortableTypedTemporal
             }
             else
             {
-                hasRegion = regions.TryGetRegion(startPc, out region);
+                hasRegion = regions!.TryGetRegion(startPc, out region);
                 wasHot = hasRegion && frame.IsHotRegion(region.Start);
             }
             // Historical causal visits may warm a new activation's site
