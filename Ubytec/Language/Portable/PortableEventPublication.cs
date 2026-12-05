@@ -325,7 +325,8 @@ internal sealed class PortableDeferredInstructionPage
     internal sealed class AffinePattern(Coordinates[] strides, PortableTypedEventData[] sites)
     {
         internal Coordinates Stride(int lane) => strides[lane];
-        internal PortableTypedEventData Site(int slot) => sites[slot % sites.Length];
+        internal int SitePeriod => sites.Length;
+        internal PortableTypedEventData Site(ulong offset) => sites[(int)(offset % (ulong)sites.Length)];
         private Coordinates[] Geometry => strides;
         internal bool SharesGeometryWith(AffinePattern other) => ReferenceEquals(Geometry, other.Geometry);
         internal bool Matches(ReadOnlySpan<Coordinates> candidate, ReadOnlySpan<Row> rows, int sitePeriod)
@@ -402,16 +403,15 @@ internal sealed class PortableDeferredInstructionPage
 
     // A region owns only its original basis and immutable pattern.
     // Every extending page points directly to this root, never to the
-    // preceding page. Page-local site phase is intentionally preserved.
+    // preceding page. Both lane and site phase are relative to the original
+    // region, independent of physical page boundaries.
     private sealed class AffineRows(int originStart, Coordinates[] basis, AffinePattern pattern)
     {
         internal Row Read(int pageStart, int slot)
         {
-            // The verified lane period divides Size, so relative region
-            // phase equals page-local phase. Metadata remains page-local.
-            ulong step = PortableAffineMath.SplitPeriod(
-                (ulong)(pageStart - originStart) + (ulong)slot, basis.Length, out int lane);
-            return new(basis[lane].Advance(pattern.Stride(lane), step), pattern.Site(slot));
+            ulong offset = (ulong)(pageStart - originStart) + (ulong)slot;
+            ulong step = PortableAffineMath.SplitPeriod(offset, basis.Length, out int lane);
+            return new(basis[lane].Advance(pattern.Stride(lane), step), pattern.Site(offset));
         }
 
         internal bool SharesGeometryWith(AffineRows other) => pattern.SharesGeometryWith(other.Pattern);
@@ -419,10 +419,26 @@ internal sealed class PortableDeferredInstructionPage
 
         internal bool CanExtend(int pageStart, AffinePattern candidate, ReadOnlySpan<Row> rows)
         {
-            if (!ReferenceEquals(pattern, candidate) || pageStart < originStart ||
-                (pageStart - originStart) % Size != 0) return false;
-            for (int lane = 0; lane < basis.Length; ++lane)
-                if (Read(pageStart, lane).Position != rows[lane].Position) return false;
+            if (pageStart < originStart || (pageStart - originStart) % Size != 0) return false;
+            ulong offset = (ulong)(pageStart - originStart);
+            // Preserve the cheap proof when both phases agree and the
+            // page-local pattern was already interned exactly.
+            if (ReferenceEquals(pattern, candidate) &&
+                offset % (ulong)basis.Length == 0 &&
+                offset % (ulong)pattern.SitePeriod == 0)
+            {
+                for (int lane = 0; lane < basis.Length; ++lane)
+                    if (Read(pageStart, lane).Position != rows[lane].Position) return false;
+                return true;
+            }
+            // Rotated patterns need not have the same intern identity.
+            // Compare every committed row, not just its hash or first lane.
+            for (int slot = 0; slot < Size; ++slot)
+            {
+                var expected = Read(pageStart, slot);
+                if (expected.Position != rows[slot].Position ||
+                    !ReferenceEquals(expected.Typed, rows[slot].Typed)) return false;
+            }
             return true;
         }
     }
@@ -508,7 +524,11 @@ internal sealed class PortableDeferredInstructionPage
         {
             int period = 0;
             Span<Coordinates> candidate = stackalloc Coordinates[8];
-            for (int p = 1; p <= 8 && period == 0; p *= 2)
+            // Retain the common power-of-two probes first, then test
+            // the remaining bounded lane periods. At least four cycles
+            // fit for every admitted lane period.
+            ReadOnlySpan<int> periods = [1, 2, 4, 8, 3, 5, 6, 7];
+            foreach (int p in periods)
             {
                 for (int lane = 0; lane < p; ++lane)
                     candidate[lane] = rows[lane + p].Position.Difference(rows[lane].Position);
@@ -518,7 +538,7 @@ internal sealed class PortableDeferredInstructionPage
                     int lane = slot % p;
                     exact = rows[slot].Position == rows[lane].Position.Advance(candidate[lane], (ulong)(slot / p));
                 }
-                if (exact) period = p;
+                if (exact) { period = p; break; }
             }
             if (period != 0)
             {

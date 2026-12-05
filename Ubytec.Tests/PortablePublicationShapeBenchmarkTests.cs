@@ -1119,7 +1119,7 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         var sites = Enumerable.Range(0, 3).Select(i =>
             new PortableTypedEventData(activation, new(activation, i, "00"))).ToArray();
         PortableDeferredInstructionPage Make(int start, ulong offset,
-            PortableDeferredInstructionPage? previous = null, Guid? otherSession = null)
+            PortableDeferredInstructionPage? previous = null, Guid? otherSession = null, bool resetPhase = false)
         {
             var ns = otherSession ?? session;
             var page = new PortableDeferredInstructionPage(ns, start);
@@ -1129,7 +1129,7 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
                 ulong step = (ulong)(start + i) / 2;
                 ulong sequence = step + 1 + offset;
                 page.Write(i, new(new(ns, (ulong)lane + 1), sequence),
-                    sequence, 100 + step * 3, sites[i % 3]);
+                    sequence, 100 + step * 3, sites[(resetPhase ? i : start + i) % 3]);
                 page.MarkCommitted(i);
             }
             Assert.True(page.Seal(memo, previous));
@@ -1141,6 +1141,7 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         Assert.True(second.ExtendsAffineRegion);
         Assert.True(third.ExtendsAffineRegion);
         Assert.True(first.SharesAffineRegionWith(third));
+        Assert.False(Make(32, 0, first, resetPhase: true).ExtendsAffineRegion);
         Assert.False(Make(96, 1, third).ExtendsAffineRegion);
         Assert.False(Make(128, 0, third).ExtendsAffineRegion);
         Assert.False(Make(96, 0, third, Guid.NewGuid()).ExtendsAffineRegion);
@@ -1150,8 +1151,104 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
             Assert.Equal(65UL + (ulong)i, e.CommitSequence);
             Assert.Equal(33UL + (ulong)(i / 2), e.Id.Sequence);
             Assert.Equal(100UL + 3UL * (32UL + (ulong)(i / 2)), e.Effect!.Round);
-            Assert.Same(sites[i % 3], e.Effect.Typed);
+            Assert.Same(sites[(64 + i) % 3], e.Effect.Typed);
         }
+    }
+
+    [Theory]
+    [InlineData(3, 5, false)]
+    [InlineData(5, 7, false)]
+    [InlineData(7, 13, false)]
+    [InlineData(6, 11, false)]
+    [InlineData(3, 5, true)]
+    [InlineData(5, 7, true)]
+    [InlineData(7, 13, true)]
+    [InlineData(6, 11, true)]
+    public void AffineRegionPhasesFollowOriginAcrossUnalignedPages(int lanes, int sitePeriod, bool predict)
+    {
+        var session = Guid.NewGuid();
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var sites = Enumerable.Range(0, sitePeriod).Select(i =>
+            new PortableTypedEventData(activation, new(activation, i, "00"))).ToArray();
+        var memo = new PortableDeferredInstructionPage.PatternMemo();
+        PortableDeferredInstructionPage? first = null, previous = null;
+        const int origin = 64;
+        for (int p = 0; p < 16; ++p)
+        {
+            int start = origin + p * 32;
+            var page = new PortableDeferredInstructionPage(session, start, predict ? previous : null);
+            for (int slot = 0; slot < 32; ++slot)
+            {
+                int offset = p * 32 + slot;
+                int lane = offset % lanes;
+                ulong step = (ulong)(offset / lanes);
+                page.Write(slot, new(new(session, (ulong)lane + 1), step + 1),
+                    step + 10, 100 + step * (ulong)(lane + 1), sites[offset % sitePeriod]);
+                page.MarkCommitted(slot);
+            }
+            Assert.True(page.Seal(memo, previous));
+            if (p == 0) first = page;
+            else
+            {
+                Assert.True(page.ExtendsAffineRegion);
+                Assert.True(page.SharesAffineRegionWith(first!));
+                Assert.Equal(predict, page.CompletedPrediction);
+                Assert.False(page.PredictionFallback);
+            }
+            for (int slot = 0; slot < 32; ++slot)
+            {
+                int offset = p * 32 + slot;
+                var e = page.Read(slot);
+                ulong step = (ulong)(offset / lanes);
+                Assert.Equal((ulong)(start + slot + 1), e.CommitSequence);
+                Assert.Equal((ulong)(offset % lanes) + 1, e.Id.Context.Ordinal);
+                Assert.Equal(step + 1, e.Id.Sequence);
+                Assert.Equal(step + 10, e.LogicalTime);
+                Assert.Equal(100 + step * (ulong)(offset % lanes + 1), e.Effect!.Round);
+                Assert.Same(sites[offset % sitePeriod], e.Effect.Typed);
+                Assert.Same(e, page.Read(slot));
+            }
+            previous = page;
+        }
+    }
+
+    [Theory]
+    [InlineData(3)]
+    [InlineData(7)]
+    [InlineData(13)]
+    [InlineData(16)]
+    public void PredictiveJournalPreservesNonAlignedSitePeriodsAndExactFallback(int period)
+    {
+        var session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var sites = Enumerable.Range(0, period).Select(i =>
+            new PortableTypedEventData(activation, new(activation, i, "00"))).ToArray();
+        using var baseline = new PortableEventPublication(session, 512, PortableEventDomain.Semantic);
+        using var optimized = new PortableEventPublication(session, 512, PortableEventDomain.Semantic);
+        baseline.DisableInstructionPagePrediction();
+        baseline.DisableInstructionRegionExtension();
+        foreach (var ledger in new[] { baseline, optimized })
+        {
+            ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+            for (int i = 0; i < 512; ++i)
+            {
+                // A phase shift at an interior position forces one exact
+                // prediction fallback; subsequent full pages can relearn.
+                var site = sites[(i + (i >= 201 ? 1 : 0)) % period];
+                ledger.PublishTypedInstruction(new(context, (ulong)i + 1), (ulong)i + 1,
+                    site, Array.Empty<PortableRuntimeEventId>());
+            }
+        }
+        Assert.Equal(0, baseline.PredictedInstructionPageCount);
+        Assert.True(optimized.PredictedInstructionPageCount >= 10);
+        Assert.True(optimized.InstructionPredictionFallbackCount >= 1);
+        using var expected = new PortableSnapshotTrace(baseline.Events);
+        using var actual = new PortableSnapshotTrace(optimized.Events);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        Assert.Equal(CausalRelation.Before, optimized.CompareCausal(new(context, 1), new(context, 512)));
+        for (int i = 0; i < 512; ++i)
+            Assert.Same(sites[(i + (i >= 201 ? 1 : 0)) % period], optimized.Events[i].Effect!.Typed);
     }
 
     [Fact]
