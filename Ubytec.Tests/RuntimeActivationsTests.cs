@@ -425,6 +425,8 @@ public sealed class RuntimeActivationsTests
     private sealed class TestFrame(bool reuse = false, bool swap = false) : RuntimeFrame<string, string>("test", [], reuseManagedScratch: reuse, swapLocalScratch: swap)
     {
         internal LocalWorkspaceReceipt PrepareUnchanged(int nextPc) => PrepareUnchangedLocalWorkspace(nextPc);
+        internal LocalWorkspaceReceipt PrepareSuffix(int nextPc, int remove, string? append) =>
+            PrepareLocalSuffix(nextPc, remove, append);
         internal LocalWorkspaceReceipt PrepareLocal(string value, int nextPc, bool fail = false) =>
             PrepareLocalWorkspace<(string Value, int NextPc, bool Fail), bool>(
                 (value, nextPc, fail), static (state, stack) =>
@@ -741,6 +743,44 @@ public sealed class RuntimeActivationsTests
         Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(previous));
         frame.CommitLocalWorkspace(changed);
         Assert.Equal(new[] { "live", "new" }, frame.Stack);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void LocalSuffixWorkspaceCommitsOnlyExactCurrentEdit(bool swap)
+    {
+        var frame = new TestFrame(reuse: true, swap: swap);
+        var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new Ubytec.Language.Portable.PortableActivationId(context, 1);
+        frame.Activation = activation;
+        frame.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1), _ => new(activation, 1), (_, _) => { });
+        frame.CompleteEntry();
+        frame.Stack.AddRange(["prefix", "a", "b"]);
+        var live = frame.Stack;
+        var lease = frame.OpenWorkspace().Stack;
+        lease.Add("speculative");
+        var replace = frame.PrepareSuffix(1, 2, "result");
+        Assert.Throws<InvalidOperationException>(() => lease.Clear());
+        Assert.Equal(new[] { "prefix", "a", "b" }, frame.Stack);
+        frame.CommitLocalWorkspace(replace);
+        Assert.Same(live, frame.Stack);
+        Assert.Equal(new[] { "prefix", "result" }, frame.Stack);
+        Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(replace));
+        var discarded = frame.PrepareSuffix(2, 1, null);
+        frame.DiscardWorkspace();
+        Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(discarded));
+        var superseded = frame.PrepareSuffix(2, 0, "stale");
+        var unchanged = frame.PrepareUnchanged(2);
+        Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(superseded));
+        frame.CommitLocalWorkspace(unchanged);
+        var append = frame.PrepareSuffix(3, 0, "next");
+        frame.CommitLocalWorkspace(append);
+        Assert.Equal(new[] { "prefix", "result", "next" }, frame.Stack);
+        var retired = frame.PrepareSuffix(4, 1, null);
+        frame.RetireManagedReferences();
+        Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(retired));
+        Assert.Empty(frame.Stack);
     }
 
     [Fact]

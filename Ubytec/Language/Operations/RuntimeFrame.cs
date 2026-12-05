@@ -44,6 +44,16 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     private List<TOperand>? managedScratch;
     private ulong sealedLocalGeneration;
     private bool sealedLocalUnchanged;
+    private bool sealedLocalSuffix;
+    private int suffixCount, suffixRemove;
+    private TOperand? suffixValue;
+
+    private void ClearLocalSuffix()
+    {
+        sealedLocalSuffix = false;
+        suffixCount = suffixRemove = 0;
+        suffixValue = null;
+    }
 
     internal readonly record struct LocalWorkspaceReceipt(
         RuntimeFrame<TPlan, TOperand>? Owner, ulong Generation, int StartPc, int NextPc)
@@ -67,6 +77,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
             generation = checked(++workspaceGeneration);
             sealedLocalGeneration = 0;
             sealedLocalUnchanged = false;
+            ClearLocalSuffix();
             pc = Pc;
             managedScratch ??= new List<TOperand>();
             managedScratch.Clear();
@@ -98,7 +109,32 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         ulong generation = checked(++workspaceGeneration);
         // Revoke any previously borrowed scratch before clearing it.
         managedScratch?.Clear();
+        ClearLocalSuffix();
         sealedLocalUnchanged = true;
+        sealedLocalGeneration = generation;
+        return new(this, generation, Pc, nextPc);
+    }
+
+    // Bounded suffix edit for the closed adapter. Computing the edit
+    // does not mutate live operands; reserve capacity before publication.
+    protected LocalWorkspaceReceipt PrepareLocalSuffix(int nextPc, int remove, TOperand? append)
+    {
+        using var phase = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.WorkspaceOpen);
+        RequireExecutable();
+        if (!reuseManagedScratch || stackBacking is not null || remove < 0 ||
+            remove > 2 || remove > Stack.Count)
+            throw new InvalidOperationException("Invalid local suffix workspace.");
+        ulong generation = checked(++workspaceGeneration);
+        sealedLocalGeneration = 0;
+        sealedLocalUnchanged = false;
+        ClearLocalSuffix();
+        managedScratch?.Clear();
+        int count = Stack.Count;
+        if (append is not null) Stack.EnsureCapacity(checked(count - remove + 1));
+        suffixCount = count;
+        suffixRemove = remove;
+        suffixValue = append;
+        sealedLocalSuffix = true;
         sealedLocalGeneration = generation;
         return new(this, generation, Pc, nextPc);
     }
@@ -106,7 +142,8 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     internal void ValidateLocalWorkspace(LocalWorkspaceReceipt receipt)
     {
         RequireExecutable();
-        if (!reuseManagedScratch || stackBacking is not null || (!sealedLocalUnchanged && managedScratch is null) ||
+        if (!reuseManagedScratch || stackBacking is not null || (!sealedLocalUnchanged && !sealedLocalSuffix && managedScratch is null) ||
+            (sealedLocalSuffix && Stack.Count != suffixCount) ||
             !ReferenceEquals(receipt.Owner, this) || receipt.Generation == 0 ||
             receipt.Generation != workspaceGeneration || receipt.Generation != sealedLocalGeneration ||
             receipt.StartPc != Pc)
@@ -123,6 +160,16 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         sealedLocalUnchanged = false;
         if (unchanged)
         {
+            Pc = receipt.NextPc;
+            return;
+        }
+        if (sealedLocalSuffix)
+        {
+            int remove = suffixRemove;
+            var append = suffixValue;
+            ClearLocalSuffix();
+            if (remove != 0) Stack.RemoveRange(Stack.Count - remove, remove);
+            if (append is not null) Stack.Add(append);
             Pc = receipt.NextPc;
             return;
         }
@@ -169,6 +216,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
             throw new InvalidOperationException("Migration requires independent empty storage.");
         ulong generation = checked(workspaceGeneration + 1);
         backing.Replace(Stack);
+        ClearLocalSuffix();
         managedScratch?.Clear();
         managedScratch = null;
         Stack.Clear();
@@ -254,6 +302,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.WorkspaceOpen);
         RequireExecutable();
         ulong generation = checked(++workspaceGeneration);
+        ClearLocalSuffix();
         managedScratch?.Clear();
         if (reuseManagedScratch && stackBacking is null)
         {
@@ -279,6 +328,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     internal void DiscardWorkspace()
     {
         workspaceGeneration = checked(workspaceGeneration + 1);
+        ClearLocalSuffix();
         stackScratch?.Clear();
         managedScratch?.Clear();
         if (!reuseManagedScratch || stackBacking is not null) managedScratch = null;
@@ -290,6 +340,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     internal void RetireManagedReferences()
     {
         workspaceGeneration = checked(workspaceGeneration + 1);
+        ClearLocalSuffix();
         managedScratch?.Clear();
         managedScratch = null;
         Stack.Clear();

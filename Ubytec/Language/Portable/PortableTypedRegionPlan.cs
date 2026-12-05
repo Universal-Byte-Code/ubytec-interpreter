@@ -172,6 +172,56 @@ internal sealed class PortableTypedRegionPlan
         return true;
     }
 
+    // Exact one-instruction suffix plans. No speculative state is
+    // published here, and all complex or unsupported stack shapes fall
+    // back to the original workspace evaluator.
+    internal bool TryPrepareSuffix(int pc, IReadOnlyList<Operand> stack, int maxStack,
+        out int next, out int? reentry, out int remove, out Operand? append)
+    {
+        var step = steps[pc];
+        next = pc + 1;
+        reentry = null;
+        remove = 0;
+        append = null;
+        switch (step.Kind)
+        {
+            case Kind.Push:
+                append = step.Literal!;
+                break;
+            case Kind.Stack when step.Opcode == 0x12 && stack.Count >= 1:
+                remove = 1;
+                break;
+            case Kind.Scalar:
+            {
+                bool unary = RuntimeCellOperand.IsUnary(step.Opcode);
+                remove = unary ? 1 : 2;
+                if (stack.Count < remove) return false;
+                var right = RuntimeCellOperand.Scalar(stack[^1]);
+                var left = unary ? right : RuntimeCellOperand.Scalar(stack[^2]);
+                var type = RuntimeOperandTypes.ScalarResult(step.Opcode, left.Type, right.Type);
+                RuntimeCellValue result;
+                if (unary) result = RuntimeCellOperand.UnaryValue(step.Opcode, right, type);
+                else if (!RuntimeCellOperand.TryBinaryValue(step.Opcode, left, right, type, out result))
+                    throw new InvalidDataException("Typed reference scalar trap.");
+                append = RuntimeCellOperand.MaterializeScalar(result, !unary && publicBooleanMemo);
+                break;
+            }
+            case Kind.BranchFalse when stack.Count >= 1:
+                remove = 1;
+                if (RuntimeCellOperand.Bits(stack[^1]) == 0)
+                {
+                    next = step.Argument;
+                    reentry = step.TakenReentry;
+                }
+                break;
+            default:
+                return false;
+        }
+        if (stack.Count - remove + (append is null ? 0 : 1) > maxStack)
+            throw new InvalidDataException("Typed temporal stack limit.");
+        return true;
+    }
+
     internal int Apply(int pc, IList<Operand> stack, int maxStack, out int? reenter)
     {
         var step = steps[pc];

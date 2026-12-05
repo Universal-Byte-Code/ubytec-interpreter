@@ -38,6 +38,8 @@ if (args[1] == "ablation")
     RunPairedFastCommit(workload, expected, expectedContexts, "no-local-scratch-swap", "paired_scratch_swap");
     if (workload is "long-loop" or "scalar" or "two-parallel")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-unchanged-local-stack", "paired_unchanged_stack");
+    if (workload is "scalar" or "two-parallel" or "two-serial" or "pipes")
+        RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-suffix", "paired_stack_suffix");
     return;
 }
 Func<Outcome> execute = Workload(workload, new ProfileOptions(mode));
@@ -130,7 +132,8 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         stableRoundDispatch: options.Name == "stable-round-dispatch",
         publicBooleanMemo: options.Name != "no-public-boolean-memo",
         swapLocalScratch: options.Name != "no-local-scratch-swap",
-        unchangedLocalStack: options.Name != "no-unchanged-local-stack");
+        unchangedLocalStack: options.Name != "no-unchanged-local-stack",
+        localStackSuffix: options.Name != "no-local-stack-suffix");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {
@@ -259,7 +262,7 @@ static void RunAblation(string workload, long? expected, int contexts)
 {
     string[] names = ["adaptive", "disabled", "sparse", "no-feedback", "no-shapes",
         "no-frontier", "fixed-parallel", "no-joint", "no-period-hints",
-        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "stable-round-dispatch", "no-public-boolean-memo", "no-local-scratch-swap", "no-unchanged-local-stack"];
+        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "stable-round-dispatch", "no-public-boolean-memo", "no-local-scratch-swap", "no-unchanged-local-stack", "no-local-stack-suffix"];
     var variants = names.Select(name => Workload(workload, new ProfileOptions(name))).ToArray();
     int events;
     // Replay equivalence is checked outside the timed interval. All

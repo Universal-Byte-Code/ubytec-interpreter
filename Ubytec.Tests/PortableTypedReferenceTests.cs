@@ -373,6 +373,35 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(false, 128, false)]
+    [InlineData(true, 128, false)]
+    [InlineData(false, 4, false)]
+    [InlineData(true, 128, true)]
+    public void LocalStackSuffixPreservesArithmeticBranchesTrapsAndFuel(bool parallel, int fuel, bool trap)
+    {
+        var root = new PortableTypedFunction([], 0, I(),
+            [Number(42), Number(2), Number(trap ? 0UL : 1UL),
+             new(Op.Scalar, Opcode: 0x23), new(Op.Stack, Opcode: 0x12),
+             Number(1), Number(1), new(Op.Scalar, Opcode: 0x40),
+             new(Op.BranchFalse, 10), new(Op.Jump, 10), new(Op.Return)]);
+        var baseline = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, localStackSuffix: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.GetType(), optimized.Results[i].Fault?.GetType());
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+        }
+    }
+
     [Fact]
     public void ReadonlyLoanAndIdentityOnlyForwardingWorkWithAttenuatedRights()
     {
