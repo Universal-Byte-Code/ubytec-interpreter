@@ -66,9 +66,10 @@ internal sealed class PortableLiveCausalIndex(Guid session, PortableLiveCausalMo
     // counters. Prefix length is derived from the admitted context identity.
     internal readonly record struct AffinePrefix(ulong First, ulong Step, ulong Length)
     {
-        internal ulong Last => checked(First + Step * (Length - 1));
+        internal ulong Last => PortableAffineMath.AdvanceChecked(First, Step, checked(Length - 1));
         internal ulong Counter(ulong dimension) =>
-            dimension >= First && dimension <= Last && (dimension - First) % Step == 0 ? 1UL : 0UL;
+            dimension >= First && dimension <= Last &&
+            PortableAffineMath.TryNormalize(First, Step, dimension, out _) ? 1UL : 0UL;
         internal AffinePrefix? Extend(ulong dimension)
         {
             ulong last = Last;

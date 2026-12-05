@@ -17,7 +17,8 @@ internal sealed class PortableTypedRegionPlan
     internal readonly record struct Region(int Start, int End)
     {
         internal bool HasInterior => End - Start > 1;
-        internal bool Continues(int pc, int next) => next == pc + 1 && next < End && pc >= Start;
+        internal bool Contains(int pc) => PortableAffineMath.ContainsUnitInterval(Start, End, pc);
+        internal bool Continues(int pc, int next) => next == pc + 1 && Contains(pc) && Contains(next);
     }
     private readonly int[]? regionByPc;
     private readonly Region[]? regions;
@@ -252,7 +253,7 @@ internal struct PortableCausalRegionObservation
     {
         if (evidence != PortableCausalContinuation.StableLocalBase ||
             occurrence.Context != owner.Context || occurrence.Sequence == 0 ||
-            !candidate.HasInterior || pc < candidate.Start || pc >= candidate.End)
+            !candidate.HasInterior || !candidate.Contains(pc))
         {
             Reset();
             return false;

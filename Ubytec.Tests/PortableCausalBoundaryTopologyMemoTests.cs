@@ -7,6 +7,52 @@ namespace Ubytec.Tests;
 public sealed class PortableCausalBoundaryTopologyMemoTests
 {
     [Fact]
+    public void SharedAffineMathSeparatesExactPlacementFromModularResiduals()
+    {
+        Assert.Equal(0UL, PortableAffineMath.Gcd(0, 0));
+        Assert.Equal(6UL, PortableAffineMath.Gcd(18, 30));
+        Assert.Equal(ulong.MaxValue, PortableAffineMath.Distance(0, ulong.MaxValue));
+        Assert.True(PortableAffineMath.IsFiniteProgression(ulong.MaxValue, ulong.MaxValue, 0));
+        Assert.True(PortableAffineMath.IsFiniteProgression(0, ulong.MaxValue, 1));
+        Assert.False(PortableAffineMath.IsFiniteProgression(1, 0, 1));
+        Assert.False(PortableAffineMath.IsFiniteProgression(0, 7, 2));
+        Assert.False(PortableAffineMath.IsFiniteProgression(0, 7, 0));
+
+        var p = new PortableCausalTopologyMemo.Placement(ulong.MaxValue - 12, 3);
+        Assert.True(p.TryNormalize(ulong.MaxValue, out var index));
+        Assert.Equal(4UL, index);
+        Assert.Equal(ulong.MaxValue, p.Expand(index));
+        Assert.False(p.TryNormalize(ulong.MaxValue - 1, out _));
+        Assert.False(p.TryNormalize(0, out _));
+        Assert.False(PortableAffineMath.TryNormalize(0, 0, 0, out _));
+        Assert.Throws<OverflowException>(() => p.Expand(5));
+
+        ulong residual = PortableAffineMath.ResidualModular(0, ulong.MaxValue);
+        Assert.Equal(1UL, residual);
+        Assert.Equal(0UL, PortableAffineMath.AdvanceModular(ulong.MaxValue, residual, 1));
+        Assert.Throws<OverflowException>(() => PortableAffineMath.AdvanceChecked(ulong.MaxValue, residual, 1));
+        Assert.Equal(ulong.MaxValue - 2, PortableAffineMath.AdvanceModular(3, unchecked(0UL - 2), 3));
+    }
+
+    [Fact]
+    public void SharedAffinePhaseReconstructsWideIndicesAndOperationalIntervals()
+    {
+        foreach (int period in new[] { 1, 2, 4, 8, 31, 32, 256 })
+            foreach (ulong index in new[] { 0UL, 1UL, 31UL, 32UL, 99UL, ulong.MaxValue })
+            {
+                ulong quotient = PortableAffineMath.SplitPeriod(index, period, out int phase);
+                Assert.InRange(phase, 0, period - 1);
+                Assert.Equal(index, checked(quotient * (ulong)period + (ulong)phase));
+            }
+        var region = new PortableTypedRegionPlan.Region(10, 13);
+        Assert.False(region.Contains(9));
+        Assert.True(region.Contains(10));
+        Assert.True(region.Continues(10, 11));
+        Assert.False(region.Continues(12, 13));
+        Assert.False(region.Contains(13));
+    }
+
+    [Fact]
     public void SharedTopologyMemoTableKeepsExactCollisionPolicyWithIndependentDomains()
     {
         Assert.Throws<ArgumentOutOfRangeException>(() => new PortableTopologyMemoTable<string>(0));

@@ -10,15 +10,13 @@ internal sealed class PortableCausalTopologyMemo
     internal readonly record struct Row(ulong First, ulong Last, ulong Step);
     internal readonly record struct Placement(ulong Anchor, ulong Scale)
     {
-        internal bool TryNormalize(ulong dimension, out ulong coordinate)
-        {
-            coordinate = 0;
-            if (dimension < Anchor) return false;
-            ulong delta = dimension - Anchor;
-            if (delta % Scale != 0) return false;
-            coordinate = delta / Scale;
-            return true;
-        }
+        internal bool TryNormalize(ulong dimension, out ulong coordinate) =>
+            PortableAffineMath.TryNormalize(Anchor, Scale, dimension, out coordinate);
+
+        internal ulong Expand(ulong coordinate) =>
+            PortableAffineMath.AdvanceChecked(Anchor, Scale, coordinate);
+
+        internal ulong ExpandStride(ulong stride) => checked(stride * Scale);
     }
 
     internal sealed class Plan
@@ -210,7 +208,7 @@ internal sealed class PortableCausalTopologyMemo
                 var right = Hull(source.AsSpan(split));
                 lower = Math.Max(left.Min, right.Min);
                 upper = Math.Min(left.Max, right.Max);
-                ulong divisor = Gcd(left.Modulus, right.Modulus);
+                ulong divisor = PortableAffineMath.Gcd(left.Modulus, right.Modulus);
                 ulong delta = left.Min >= right.Min ? left.Min - right.Min : right.Min - left.Min;
                 bool empty = split == 0 || split == source.Length || lower > upper ||
                     (divisor != 0 && delta % divisor != 0);
@@ -263,7 +261,7 @@ internal sealed class PortableCausalTopologyMemo
                     min = Math.Min(min, row.First);
                     max = Math.Max(max, row.Last);
                     ulong delta = row.First >= rows[0].First ? row.First - rows[0].First : rows[0].First - row.First;
-                    modulus = Gcd(Gcd(modulus, delta), row.Step);
+                    modulus = PortableAffineMath.Gcd(PortableAffineMath.Gcd(modulus, delta), row.Step);
                 }
                 return (min, max, modulus);
             }
@@ -371,7 +369,7 @@ internal sealed class PortableCausalTopologyMemo
                 if (lower == upper) return Contains(a, lower) && Contains(b, lower)
                     ? new Row(lower, lower, 0) : null;
 
-                ulong gcd = Gcd(a.Step, b.Step);
+                ulong gcd = PortableAffineMath.Gcd(a.Step, b.Step);
                 BigInteger delta = (BigInteger)b.First - a.First;
                 if (delta % gcd != 0) return null;
                 BigInteger modulus = b.Step / gcd;
@@ -429,12 +427,6 @@ internal sealed class PortableCausalTopologyMemo
         slots = new(capacity);
     }
 
-    private static ulong Gcd(ulong a, ulong b)
-    {
-        while (b != 0) (a, b) = (b, a % b);
-        return a;
-    }
-
     private static ulong Mix(ulong hash, ulong value) =>
         unchecked((hash ^ value) * 1099511628211UL);
 
@@ -446,15 +438,14 @@ internal sealed class PortableCausalTopologyMemo
         ulong anchor = input.IsEmpty ? 0 : ulong.MaxValue, scale = 0;
         foreach (var row in input)
         {
-            if (row.First > row.Last || (row.First != row.Last &&
-                (row.Step == 0 || (row.Last - row.First) % row.Step != 0)))
+            if (!PortableAffineMath.IsFiniteProgression(row.First, row.Last, row.Step))
                 throw new ArgumentException("Invalid finite progression.");
             anchor = Math.Min(anchor, row.First);
         }
         foreach (var row in input)
         {
-            scale = Gcd(scale, row.First - anchor);
-            if (row.First != row.Last) scale = Gcd(scale, row.Step);
+            scale = PortableAffineMath.Gcd(scale, row.First - anchor);
+            if (row.First != row.Last) scale = PortableAffineMath.Gcd(scale, row.Step);
         }
         if (scale == 0) scale = 1;
         placement = new(anchor, scale);
@@ -703,10 +694,10 @@ internal sealed class PortableCausalTopologyMemo
             ReusedNodes = hits; VisitedNodes = visited;
             if (left is null || right is null) { IsProvenEmpty = true; return; }
             lower = Math.Max(lp.Anchor, rp.Anchor);
-            upper = Math.Min(checked(lp.Anchor + left.Extent * lp.Scale),
-                checked(rp.Anchor + right.Extent * rp.Scale));
-            ulong divisor = Gcd(left.Extent == 0 ? 0 : lp.Scale, right.Extent == 0 ? 0 : rp.Scale);
-            ulong delta = lp.Anchor >= rp.Anchor ? lp.Anchor - rp.Anchor : rp.Anchor - lp.Anchor;
+            upper = Math.Min(lp.Expand(left.Extent),
+                rp.Expand(right.Extent));
+            ulong divisor = PortableAffineMath.Gcd(left.Extent == 0 ? 0 : lp.Scale, right.Extent == 0 ? 0 : rp.Scale);
+            ulong delta = PortableAffineMath.Distance(lp.Anchor, rp.Anchor);
             IsProvenEmpty = lower > upper || (divisor != 0 && delta % divisor != 0);
         }
 
@@ -774,9 +765,9 @@ internal sealed class PortableCausalTopologyMemo
     {
         ulong anchor = Math.Min(left.Placement.Anchor, right.Placement.Anchor);
         ulong maximum = Math.Max(left.Maximum, right.Maximum);
-        ulong scale = Gcd(left.Node.Extent == 0 ? 0 : left.Placement.Scale,
+        ulong scale = PortableAffineMath.Gcd(left.Node.Extent == 0 ? 0 : left.Placement.Scale,
             right.Node.Extent == 0 ? 0 : right.Placement.Scale);
-        scale = Gcd(scale, Math.Max(left.Placement.Anchor, right.Placement.Anchor) - anchor);
+        scale = PortableAffineMath.Gcd(scale, Math.Max(left.Placement.Anchor, right.Placement.Anchor) - anchor);
         if (scale == 0) scale = 1;
         var le = new DagNode.Edge(left.Node, new Placement((left.Placement.Anchor - anchor) / scale,
             left.Node.Extent == 0 ? 1 : left.Placement.Scale / scale));
@@ -805,12 +796,12 @@ internal sealed class PortableCausalTopologyMemo
 
 
     private static DagBinding AbsoluteBinding(DagNode node, Placement placement) =>
-        new(node, placement, checked(placement.Anchor + node.Extent * placement.Scale));
+        new(node, placement, placement.Expand(node.Extent));
 
     private static DagBinding ChildBinding(DagBinding parent, DagNode.Edge edge)
     {
-        ulong anchor = checked(parent.Placement.Anchor + edge.Placement.Anchor * parent.Placement.Scale);
-        ulong scale = edge.Node.Extent == 0 ? 1 : checked(edge.Placement.Scale * parent.Placement.Scale);
+        ulong anchor = parent.Placement.Expand(edge.Placement.Anchor);
+        ulong scale = edge.Node.Extent == 0 ? 1 : parent.Placement.ExpandStride(edge.Placement.Scale);
         return AbsoluteBinding(edge.Node, new Placement(anchor, scale));
     }
 
@@ -834,9 +825,9 @@ internal sealed class PortableCausalTopologyMemo
                 seen |= 1UL << slot;
                 var row = leaf.GeometryAt(i);
                 input[slot] = new Row(
-                    checked(binding.Placement.Anchor + row.First * binding.Placement.Scale),
-                    checked(binding.Placement.Anchor + row.Last * binding.Placement.Scale),
-                    checked(row.Step * binding.Placement.Scale));
+                    binding.Placement.Expand(row.First),
+                    binding.Placement.Expand(row.Last),
+                    binding.Placement.ExpandStride(row.Step));
             }
             input[inputSlot - offset] = replacement;
             var updated = BuildDag(input, nextMap, offset, length, useCache, ref hits, ref visited);
@@ -985,7 +976,7 @@ internal sealed class PortableCausalTopologyMemo
             var a = left.Binding; var b = right.Binding;
             lower = Math.Max(a.Placement.Anchor, b.Placement.Anchor);
             upper = Math.Min(a.Maximum, b.Maximum);
-            ulong divisor = Gcd(a.Node.Extent == 0 ? 0 : a.Placement.Scale, b.Node.Extent == 0 ? 0 : b.Placement.Scale);
+            ulong divisor = PortableAffineMath.Gcd(a.Node.Extent == 0 ? 0 : a.Placement.Scale, b.Node.Extent == 0 ? 0 : b.Placement.Scale);
             ulong delta = a.Placement.Anchor >= b.Placement.Anchor ? a.Placement.Anchor - b.Placement.Anchor : b.Placement.Anchor - a.Placement.Anchor;
             IsProvenEmpty = lower > upper || (divisor != 0 && delta % divisor != 0);
         }
@@ -1602,9 +1593,9 @@ internal sealed class PortableCausalTopologyMemo
         {
             var row = binding.Node.Leaf!.GeometryAt(canonicalSlot);
             return new Row(
-                checked(binding.Placement.Anchor + row.First * binding.Placement.Scale),
-                checked(binding.Placement.Anchor + row.Last * binding.Placement.Scale),
-                checked(row.Step * binding.Placement.Scale));
+                binding.Placement.Expand(row.First),
+                binding.Placement.Expand(row.Last),
+                binding.Placement.ExpandStride(row.Step));
         }
 
         internal void ReplaceRow(int slot, Row replacement, ulong? value = null, bool useCache = true, bool retainDispatch = true)

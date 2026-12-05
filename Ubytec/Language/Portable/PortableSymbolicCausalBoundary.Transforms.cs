@@ -4,13 +4,6 @@ using Interval = PortableCausalBoundary.UniformInterval;
 
 internal abstract partial class PortableSymbolicCausalBoundary
 {
-    private static ulong Gcd(ulong a, ulong b)
-    {
-        while (b != 0) (a, b) = (b, a % b);
-        return a;
-    }
-
-    private static ulong Difference(ulong a, ulong b) => a >= b ? a - b : b - a;
     private ulong First(Interval run) => checked((ulong)(run.Start * Stride + Residue));
     private ulong Last(Interval run) => checked((ulong)((run.End - 1) * Stride + Residue));
 
@@ -54,8 +47,8 @@ internal abstract partial class PortableSymbolicCausalBoundary
     {
         foreach (var run in Runs)
         {
-            step = Gcd(step, Difference(origin, First(run)));
-            if (run.End - run.Start > 1) step = Gcd(step, Stride);
+            step = PortableAffineMath.Gcd(step, PortableAffineMath.Distance(origin, First(run)));
+            if (run.End - run.Start > 1) step = PortableAffineMath.Gcd(step, Stride);
             if (step == 1) break;
         }
         return step;
@@ -80,7 +73,7 @@ internal abstract partial class PortableSymbolicCausalBoundary
             var a = Runs[0]; var b = other.Runs[0];
             ulong aFirst = First(a), aLast = Last(a);
             ulong bFirst = other.First(b), bLast = other.Last(b);
-            ulong divisor = Gcd(Stride, other.Stride);
+            ulong divisor = PortableAffineMath.Gcd(Stride, other.Stride);
             bool disjoint = aLast < bFirst || bLast < aFirst ||
                 aFirst % divisor != bFirst % divisor;
             if (disjoint && a.Counter == b.Counter)

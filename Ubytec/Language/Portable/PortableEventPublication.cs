@@ -309,11 +309,16 @@ internal sealed class PortableDeferredInstructionPage
     {
         // Unsigned modular arithmetic reconstructs all 64 bits, including
         // decreasing coordinates. Every candidate is verified before use.
-        internal Coordinates Difference(Coordinates basis) => unchecked(new Coordinates(
-            Context - basis.Context, Sequence - basis.Sequence, Logical - basis.Logical, Round - basis.Round));
-        internal Coordinates Advance(Coordinates stride, ulong n) => unchecked(new Coordinates(
-            Context + stride.Context * n, Sequence + stride.Sequence * n,
-            Logical + stride.Logical * n, Round + stride.Round * n));
+        internal Coordinates Difference(Coordinates basis) => new(
+            PortableAffineMath.ResidualModular(Context, basis.Context),
+            PortableAffineMath.ResidualModular(Sequence, basis.Sequence),
+            PortableAffineMath.ResidualModular(Logical, basis.Logical),
+            PortableAffineMath.ResidualModular(Round, basis.Round));
+        internal Coordinates Advance(Coordinates stride, ulong n) => new(
+            PortableAffineMath.AdvanceModular(Context, stride.Context, n),
+            PortableAffineMath.AdvanceModular(Sequence, stride.Sequence, n),
+            PortableAffineMath.AdvanceModular(Logical, stride.Logical, n),
+            PortableAffineMath.AdvanceModular(Round, stride.Round, n));
     }
     internal readonly record struct Row(Coordinates Position, PortableTypedEventData Typed);
 
@@ -380,8 +385,10 @@ internal sealed class PortableDeferredInstructionPage
     {
         internal Row Read(int pageStart, int slot)
         {
-            int lane = slot % basis.Length;
-            ulong step = ((ulong)(pageStart - originStart) + (ulong)slot) / (ulong)basis.Length;
+            // The verified lane period divides Size, so relative region
+            // phase equals page-local phase. Metadata remains page-local.
+            ulong step = PortableAffineMath.SplitPeriod(
+                (ulong)(pageStart - originStart) + (ulong)slot, basis.Length, out int lane);
             return new(basis[lane].Advance(pattern.Stride(lane), step), pattern.Site(slot));
         }
 
