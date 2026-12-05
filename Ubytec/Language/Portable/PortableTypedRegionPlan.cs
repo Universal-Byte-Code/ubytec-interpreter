@@ -24,6 +24,7 @@ internal sealed class PortableTypedRegionPlan
     private readonly Region[]? regions;
     private PortableCausalRegionHistory? causalHistory;
     private readonly ShapeMemo? sharedShapes;
+    private readonly bool publicBooleanMemo;
 
     // Only serial commit records observations. The shared memo owns
     // normalized immutable steps, not activation/PC or causal identities.
@@ -72,9 +73,10 @@ internal sealed class PortableTypedRegionPlan
     }
 
     internal PortableTypedRegionPlan(PortableTypedFunction function, PortableTypedLexicalTopology topology,
-        bool recurrentRegions = true, ShapeMemo? sharedShapes = null)
+        bool recurrentRegions = true, ShapeMemo? sharedShapes = null, bool publicBooleanMemo = false)
     {
         this.sharedShapes = sharedShapes;
+        this.publicBooleanMemo = publicBooleanMemo;
         // Binding indices are ordered exactly as in the admitted declaration.
         // Only static ownership is cached, never a dynamic scope or binding ID.
         bindingsByRegion = Enumerable.Range(0, function.Bindings.Count)
@@ -172,7 +174,7 @@ internal sealed class PortableTypedRegionPlan
                 var right = RuntimeCellOperand.Scalar(stack[^1]);
                 var left = RuntimeCellOperand.IsUnary(step.Opcode) ? right : RuntimeCellOperand.Scalar(stack[^2]);
                 var type = RuntimeOperandTypes.ScalarResult(step.Opcode, left.Type, right.Type);
-                if (!RuntimeCellOperand.TryApplyScalar(stack, step.Opcode, type))
+                if (!RuntimeCellOperand.TryApplyScalar(stack, step.Opcode, type, publicBooleanMemo))
                     throw new InvalidDataException("Typed reference scalar trap.");
                 break;
             }

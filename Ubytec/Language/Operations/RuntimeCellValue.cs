@@ -54,6 +54,14 @@ internal interface IRuntimeScalarStack
 
 internal static class RuntimeCellOperand
 {
+    // Finite immutable public constants, not a value-dependent cache.
+    private static readonly Operand PublicFalse = new Operand.Value(new(PrimitiveType.Bool, 0));
+    private static readonly Operand PublicTrue = new Operand.Value(new(PrimitiveType.Bool, 1));
+
+    internal static Operand MaterializeScalar(RuntimeCellValue value, bool publicBooleanMemo) =>
+        publicBooleanMemo && value.Type == PrimitiveType.Bool && value.Visibility == PortableEventVisibility.Public &&
+        value.Bits is 0 or 1 ? (value.Bits == 0 ? PublicFalse : PublicTrue) : new Operand.Value(value);
+
     internal static Operand Raw(ulong bits) => Typed(PrimitiveType.Default, bits);
     internal static Operand Typed(PrimitiveType type, ulong bits, PortableEventVisibility visibility = PortableEventVisibility.Public) =>
         new Operand.Value(Cell(type, bits, visibility));
@@ -143,7 +151,8 @@ internal static class RuntimeCellOperand
     internal static bool IsScalar(byte opcode) => opcode is >= 0x20 and <= 0x2A or >= 0x30 and <= 0x36 or >= 0x40 and <= 0x49;
     internal static bool IsUnary(byte opcode) => opcode is 0x25 or 0x26 or 0x27 or 0x28 or 0x33;
 
-    internal static bool TryApplyScalar(IList<Operand> stack, byte opcode, PrimitiveType resultType)
+    internal static bool TryApplyScalar(IList<Operand> stack, byte opcode, PrimitiveType resultType,
+        bool publicBooleanMemo = false)
     {
         if (stack.Count < (IsUnary(opcode) ? 1 : 2))
             throw new InvalidOperationException("Evaluation stack underflow.");
@@ -166,10 +175,10 @@ internal static class RuntimeCellOperand
             stack[^1] = Unary(opcode, stack[^1], resultType);
             return true;
         }
-        if (!TryBinary(opcode, stack[^2], stack[^1], resultType, out var result))
+        if (!TryBinaryValue(opcode, Scalar(stack[^2]), Scalar(stack[^1]), resultType, out var result))
             return false;
         stack.RemoveAt(stack.Count - 1);
-        stack[^1] = result;
+        stack[^1] = MaterializeScalar(result, publicBooleanMemo);
         return true;
     }
 

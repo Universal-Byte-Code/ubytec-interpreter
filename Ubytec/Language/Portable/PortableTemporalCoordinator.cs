@@ -115,14 +115,14 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     private int _stableLocalCommits;
     private bool _collectStableRound;
     private bool _disableCausalFrontierReuse;
-    private bool _disableStableRoundDispatch;
+    private bool _disableStableRoundDispatch = true;
     internal long StableRoundDispatches { get; private set; }
 
-    internal void DisableStableRoundDispatch()
+    internal void EnableStableRoundDispatch()
     {
         RequireBoundary();
         if (_started) throw new InvalidOperationException("Execution already started.");
-        _disableStableRoundDispatch = true;
+        _disableStableRoundDispatch = false;
     }
     internal long CausalFrontierReuses { get; private set; }
     private bool _disableCausalAdaptivePreparation;

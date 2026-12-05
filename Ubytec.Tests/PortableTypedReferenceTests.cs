@@ -266,6 +266,57 @@ public sealed class PortableTypedReferenceTests
     }
 
     [Fact]
+    public void PublicBooleanMemoPreservesExactTypeBitsAndVisibility()
+    {
+        foreach (long bits in new long[] { 0, 1 })
+        {
+            var value = new Ubytec.Language.Operations.RuntimeCellValue(PrimitiveType.Bool, bits);
+            var first = Ubytec.Language.Operations.RuntimeCellOperand.MaterializeScalar(value, true);
+            Assert.Same(first, Ubytec.Language.Operations.RuntimeCellOperand.MaterializeScalar(value, true));
+            Assert.Equal(value, Ubytec.Language.Operations.RuntimeCellOperand.Scalar(first));
+            Assert.NotSame(first, Ubytec.Language.Operations.RuntimeCellOperand.MaterializeScalar(value, false));
+            var secret = value with { Visibility = PortableEventVisibility.Secret };
+            var hidden = Ubytec.Language.Operations.RuntimeCellOperand.MaterializeScalar(secret, true);
+            Assert.NotSame(hidden, Ubytec.Language.Operations.RuntimeCellOperand.MaterializeScalar(secret, true));
+            Assert.Equal(secret, Ubytec.Language.Operations.RuntimeCellOperand.Scalar(hidden));
+        }
+        foreach (var value in new[] {
+            new Ubytec.Language.Operations.RuntimeCellValue(PrimitiveType.Bool, 2),
+            new Ubytec.Language.Operations.RuntimeCellValue(PrimitiveType.Int64, 1) })
+        {
+            var first = Ubytec.Language.Operations.RuntimeCellOperand.MaterializeScalar(value, true);
+            Assert.NotSame(first, Ubytec.Language.Operations.RuntimeCellOperand.MaterializeScalar(value, true));
+            Assert.Equal(value, Ubytec.Language.Operations.RuntimeCellOperand.Scalar(first));
+        }
+    }
+
+    [Theory]
+    [InlineData(false, 128)]
+    [InlineData(true, 128)]
+    [InlineData(false, 3)]
+    [InlineData(true, 3)]
+    public void PublicBooleanMemoPreservesComparisonReplayAndFuel(bool parallel, int fuel)
+    {
+        var root = new PortableTypedFunction([], 0, I(),
+            [Number(1), Number(1), new(Op.Scalar, Opcode: 0x40), new(Op.BranchFalse, 6),
+             Number(42), new(Op.Return), Number(0), new(Op.Return)]);
+        var baseline = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, publicBooleanMemo: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        for (int i = 0; i < 2; i++)
+        {
+            Assert.Equal(baseline.Results[i].Value, optimized.Results[i].Value);
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+        }
+    }
+
+    [Fact]
     public void ReadonlyLoanAndIdentityOnlyForwardingWorkWithAttenuatedRights()
     {
         var root = new PortableTypedFunction([I(0, TypeModifiers.ReadOnly)], 0, I(),
@@ -613,7 +664,8 @@ public sealed class PortableTypedReferenceTests
             stableRoundDispatch: false);
         using var expected = baseline.Snapshot;
         var optimized = PortableTypedTemporal.Run(functions, [0, 1, 2], fuel: fuel, parallel: parallel,
-            causalMode: PortableLiveCausalMode.Verify, causalAdaptivePreparation: adaptive);
+            causalMode: PortableLiveCausalMode.Verify, causalAdaptivePreparation: adaptive,
+            stableRoundDispatch: true);
         using var actual = optimized.Snapshot;
         Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
         Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));

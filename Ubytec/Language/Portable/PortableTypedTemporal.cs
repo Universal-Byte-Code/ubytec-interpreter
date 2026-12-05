@@ -79,7 +79,8 @@ internal static class PortableTypedTemporal
         bool ordinaryTurnReceipts = true, bool ordinaryLocalWorkspaces = true,
         bool singleBindingReceipts = true, bool designationMemo = true, bool primitiveTypeMemo = true,
         bool fastLocalCommit = true, bool adaptiveRecheckBackoff = true,
-        bool adaptiveGapSerial = true, bool stableRoundDispatch = true)
+        bool adaptiveGapSerial = true, bool stableRoundDispatch = false,
+        bool publicBooleanMemo = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -108,7 +109,7 @@ internal static class PortableTypedTemporal
         if (!adaptivePreparationHistory) coordinator.DisableAdaptivePreparationHistory();
         if (!adaptiveRecheckBackoff) coordinator.DisableAdaptiveRecheckBackoff();
         if (!adaptiveGapSerial) coordinator.DisableAdaptiveGapSerial();
-        if (!stableRoundDispatch) coordinator.DisableStableRoundDispatch();
+        if (stableRoundDispatch) coordinator.EnableStableRoundDispatch();
         if (!operationalPeriodHints) coordinator.Publication.DisableOperationalPeriodHints();
         if (!longInstructionPeriods) coordinator.Publication.DisableLongInstructionPeriods();
         if (!instructionGeometrySharing) coordinator.Publication.DisableInstructionGeometrySharing();
@@ -121,7 +122,8 @@ internal static class PortableTypedTemporal
                 causalMode is PortableLiveCausalMode.Adaptive or PortableLiveCausalMode.Verify,
             ordinaryTurnReceipts: ordinaryTurnReceipts, ordinaryLocalWorkspaces: ordinaryLocalWorkspaces,
             singleBindingReceipts: singleBindingReceipts, designationMemo: designationMemo,
-            primitiveTypeMemo: primitiveTypeMemo, fastLocalCommit: fastLocalCommit);
+            primitiveTypeMemo: primitiveTypeMemo, fastLocalCommit: fastLocalCommit,
+            publicBooleanMemo: publicBooleanMemo);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -280,7 +282,7 @@ internal static class PortableTypedTemporal
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
             string? closedDigest, bool specializeRegions, bool recurrentRegions, bool causalShapeMemo,
             bool jointRegionPlanning, bool ordinaryTurnReceipts, bool ordinaryLocalWorkspaces, bool singleBindingReceipts,
-            bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit)
+            bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit, bool publicBooleanMemo)
         {
             JointRegionPlanning = specializeRegions && recurrentRegions && jointRegionPlanning;
             OrdinaryTurnReceipts = specializeRegions && ordinaryTurnReceipts;
@@ -322,7 +324,7 @@ internal static class PortableTypedTemporal
                     }
                     var topology = new PortableTypedLexicalTopology(local);
                     Sites[index] = new(new(m, f), local, topology,
-                        specializeRegions ? new PortableTypedRegionPlan(local, topology, recurrentRegions, shapes) : null);
+                        specializeRegions ? new PortableTypedRegionPlan(local, topology, recurrentRegions, shapes, publicBooleanMemo) : null);
                 }
             }
             if (Sites.Any(s => s is null)) throw new InvalidDataException("Incomplete typed temporal partition.");
@@ -373,7 +375,8 @@ internal static class PortableTypedTemporal
         PortableTypedBinary.DecodedPayload? decodedPayload = null, bool specializeRegions = true,
         bool recurrentRegions = true, bool causalShapeMemo = false, bool jointRegionPlanning = false,
         bool ordinaryTurnReceipts = false, bool ordinaryLocalWorkspaces = false, bool singleBindingReceipts = false,
-        bool designationMemo = false, bool primitiveTypeMemo = false, bool fastLocalCommit = false)
+        bool designationMemo = false, bool primitiveTypeMemo = false, bool fastLocalCommit = false,
+        bool publicBooleanMemo = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -431,7 +434,7 @@ internal static class PortableTypedTemporal
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
             specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts, ordinaryLocalWorkspaces, singleBindingReceipts,
-            designationMemo, primitiveTypeMemo, fastLocalCommit);
+            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>

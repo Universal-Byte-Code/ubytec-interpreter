@@ -32,7 +32,9 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-adaptive-gap-serial", "paired_gap_serial");
     }
     if (workload is "two-parallel" or "two-serial")
-        RunPairedFastCommit(workload, expected, expectedContexts, "no-stable-round-dispatch", "paired_stable_dispatch");
+        RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_stable_dispatch", "stable-round-dispatch");
+    if (workload is "scalar" or "two-serial" or "two-parallel")
+        RunPairedFastCommit(workload, expected, expectedContexts, "no-public-boolean-memo", "paired_boolean_memo");
     return;
 }
 Func<Outcome> execute = Workload(workload, new ProfileOptions(mode));
@@ -122,7 +124,8 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         fastLocalCommit: options.Name != "no-fast-local-commit",
         adaptiveRecheckBackoff: options.Name != "no-adaptive-backoff",
         adaptiveGapSerial: options.Name != "no-adaptive-gap-serial",
-        stableRoundDispatch: options.Name != "no-stable-round-dispatch");
+        stableRoundDispatch: options.Name == "stable-round-dispatch",
+        publicBooleanMemo: options.Name != "no-public-boolean-memo");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {
@@ -251,7 +254,7 @@ static void RunAblation(string workload, long? expected, int contexts)
 {
     string[] names = ["adaptive", "disabled", "sparse", "no-feedback", "no-shapes",
         "no-frontier", "fixed-parallel", "no-joint", "no-period-hints",
-        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "no-stable-round-dispatch"];
+        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "stable-round-dispatch", "no-public-boolean-memo"];
     var variants = names.Select(name => Workload(workload, new ProfileOptions(name))).ToArray();
     int events;
     // Replay equivalence is checked outside the timed interval. All
@@ -308,10 +311,11 @@ static void RunAblation(string workload, long? expected, int contexts)
 // scheduling. Compare adjacent, order-balanced batches on the same runner,
 // and report the median of within-pair ratios (not a ratio of two medians).
 static void RunPairedFastCommit(string workload, long? expected, int contexts,
-    string baselineVariant = "no-fast-local-commit", string metric = "paired_commit")
+    string baselineVariant = "no-fast-local-commit", string metric = "paired_commit",
+    string candidateVariant = "adaptive")
 {
     var variants = new[] { Workload(workload, new ProfileOptions(baselineVariant)),
-        Workload(workload, new ProfileOptions("adaptive")) };
+        Workload(workload, new ProfileOptions(candidateVariant)) };
     int events;
     {
         var baseline = variants[0]();
