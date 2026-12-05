@@ -15,6 +15,8 @@ internal static class RuntimeExecutionSession
         internal long CausalFrontierReuses { get; init; }
         internal long CausalSerialPreparationRounds { get; init; }
         internal long CausalParallelPreparationRounds { get; init; }
+        internal int OperationalPeriodHints { get; init; }
+        internal int OperationalPeriodHintHits { get; init; }
     }
 
     internal static Outcome<TResult> Run<TEntry, TState, TProposal, TResult>(
@@ -79,7 +81,9 @@ internal static class RuntimeExecutionSession
             { IndexedCausalEvents = coordinator.Publication.VerifiedCausalCount,
                 CausalFrontierReuses = coordinator.CausalFrontierReuses,
                 CausalSerialPreparationRounds = coordinator.CausalSerialPreparationRounds,
-                CausalParallelPreparationRounds = coordinator.CausalParallelPreparationRounds };
+                CausalParallelPreparationRounds = coordinator.CausalParallelPreparationRounds,
+                OperationalPeriodHints = coordinator.Publication.OperationalPeriodHints,
+                OperationalPeriodHintHits = coordinator.Publication.OperationalPeriodHintHits };
         }
         catch
         {

@@ -68,7 +68,7 @@ internal static class PortableTypedTemporal
         PortableLiveCausalMode causalMode = PortableLiveCausalMode.Disabled, bool specializeRegions = true,
         bool recurrentRegions = true, bool causalPlanningFeedback = true, bool causalShapeMemo = true,
         bool causalFrontierReuse = true, bool causalAdaptivePreparation = true,
-        bool jointRegionPlanning = true)
+        bool jointRegionPlanning = true, bool operationalPeriodHints = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -94,6 +94,7 @@ internal static class PortableTypedTemporal
         if (!causalPlanningFeedback) coordinator.Publication.DisableCausalPlanningFeedback();
         if (!causalFrontierReuse) coordinator.DisableCausalFrontierReuse();
         if (!causalAdaptivePreparation) coordinator.DisableCausalAdaptivePreparation();
+        if (!operationalPeriodHints) coordinator.Publication.DisableOperationalPeriodHints();
         return RunAdmitted(coordinator, admitted, roots, fuel, maxDepth, maxStack, parallel, closedDigest: digest, pipes: pipes, medium: medium, media: media, aggregateMedium: aggregateMedium, aggregateMedia: aggregateMedia, aggregateValuePipes: aggregateValuePipes,
             maxIndividuals: maxIndividuals, maxLoans: maxLoans, decodedPayload: decoded, specializeRegions: specializeRegions, recurrentRegions: recurrentRegions,
             causalShapeMemo: causalPlanningFeedback && causalShapeMemo &&
@@ -557,6 +558,10 @@ internal static class PortableTypedTemporal
             bool Hot, bool Learned);
         private JointRegion? jointRegion;
         private long jointRegionReuses;
+        private PortableActivationId periodActivation;
+        private PortableTypedRegionPlan.Region periodRegion;
+        private int periodEntryPosition;
+        private bool hasPeriodEntry;
         private static readonly Boundary EmptyBoundary = new();
         private readonly Func<Frame, RuntimeFrameIntent> turnIntent = f =>
             new(dispatch.Sites[f.Plan].Topology.Path(f.Pc), Reenter: f.Reentry);
@@ -1322,6 +1327,16 @@ internal static class PortableTypedTemporal
                 // is moved across turns, resources, or causal boundaries.
                 bool stable = evidence == PortableCausalContinuation.StableLocalBase;
                 bool boundary = evidence == PortableCausalContinuation.Boundary;
+                if (stable && startPc == region.Start)
+                {
+                    int position = coordinator.Publication.EventCount;
+                    if (hasPeriodEntry && periodActivation == frame.Live && periodRegion == region)
+                        coordinator.Publication.SuggestOperationalPeriod(position - periodEntryPosition);
+                    periodActivation = frame.Live;
+                    periodRegion = region;
+                    periodEntryPosition = position;
+                    hasPeriodEntry = true;
+                }
                 if (!boundary && (hot || stable) && frame.Reentry is null && continues)
                 {
                     hotFrame = frame;

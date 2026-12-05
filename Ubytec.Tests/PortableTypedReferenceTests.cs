@@ -508,6 +508,33 @@ public sealed class PortableTypedReferenceTests
         }
     }
 
+    [Theory]
+    [InlineData(false, 1)]
+    [InlineData(true, 2)]
+    public void OperationalRegionRecurrenceSuggestsActualJournalPeriodWithoutChangingReplay(bool parallel, int participants)
+    {
+        var loop = new PortableTypedFunction([], 0, I(),
+            Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+                .Append(new PortableTypedInstruction(Op.Jump, 0)).ToArray());
+        var entries = Enumerable.Repeat(0, participants).ToArray();
+        var baseline = PortableTypedTemporal.Run([loop], entries, fuel: 2048, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify, operationalPeriodHints: false);
+        using var expected = baseline.Snapshot;
+        var optimized = PortableTypedTemporal.Run([loop], entries, fuel: 2048, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Verify);
+        using var actual = optimized.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.Events.Count, optimized.Events.Count);
+        Assert.Equal(0, baseline.OperationalPeriodHints);
+        Assert.True(optimized.OperationalPeriodHints > 0);
+        for (int i = 0; i < participants; ++i)
+        {
+            Assert.Equal(baseline.Results[i].RemainingFuel, optimized.Results[i].RemainingFuel);
+            Assert.Equal(baseline.Results[i].Fault?.Message, optimized.Results[i].Fault?.Message);
+        }
+    }
+
     [Fact]
     public void RegionHeatNeverMistakesEvictedOrCollidingEntriesForRecurrence()
     {

@@ -1292,6 +1292,49 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
             Assert.Same(sites[i % period], optimized.Events[i].Effect!.Typed);
     }
 
+    [Theory]
+    [InlineData(97)]
+    [InlineData(31)]
+    public void OperationalPeriodHintUsesVerifiedSuffixAndRejectsIncorrectSuggestions(int period)
+    {
+        const int count = 2048;
+        var session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var sites = Enumerable.Range(0, period).Select(i =>
+            new PortableTypedEventData(activation, new(activation, i, "00"))).ToArray();
+        using var baseline = new PortableEventPublication(session, count, PortableEventDomain.Semantic);
+        using var optimized = new PortableEventPublication(session, count, PortableEventDomain.Semantic);
+        baseline.DisableOperationalPeriodHints();
+        foreach (var ledger in new[] { baseline, optimized })
+        {
+            ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+            for (int i = 0; i < count; ++i)
+            {
+                // An initial unrelated prefix must not be folded into
+                // the later repeated pattern.
+                var site = i < 128 ? new PortableTypedEventData(activation,
+                    new(activation, i + period, "00")) : sites[(i - 128) % period];
+                ledger.PublishTypedInstruction(new(context, (ulong)i + 1), (ulong)i + 1,
+                    site, Array.Empty<PortableRuntimeEventId>());
+                if (i == 159) ledger.SuggestOperationalPeriod(period + 1);
+                if (i >= 256 && i % period == 0) ledger.SuggestOperationalPeriod(period);
+                if (i == 255) Assert.Equal(0, ledger.OperationalPeriodHintHits);
+            }
+        }
+        Assert.Equal(0, baseline.OperationalPeriodHints);
+        Assert.Equal(0, baseline.OperationalPeriodHintHits);
+        Assert.True(optimized.OperationalPeriodHints > 0);
+        Assert.Equal(1, optimized.OperationalPeriodHintHits);
+        Assert.Equal(period, optimized.LongestLearnedInstructionPeriod);
+        Assert.True(optimized.PredictedInstructionPageCount >= baseline.PredictedInstructionPageCount);
+        using var expected = new PortableSnapshotTrace(baseline.Events);
+        using var actual = new PortableSnapshotTrace(optimized.Events);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        for (int i = 128; i < count; ++i)
+            Assert.Same(sites[(i - 128) % period], optimized.Events[i].Effect!.Typed);
+    }
+
     [Fact]
     public void LongInstructionPeriodRejectsNonRepeatingReferencesAndRecoversAfterDeviation()
     {

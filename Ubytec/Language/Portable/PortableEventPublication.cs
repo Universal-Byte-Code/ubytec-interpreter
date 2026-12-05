@@ -601,7 +601,8 @@ internal sealed class PortableDeferredInstructionPage
     private static Row WindowRow(ReadOnlySpan<PortableDeferredInstructionPage?> pages, int offset) =>
         pages[offset >> Shift]!.ReadRow(offset & Mask);
 
-    internal int TryLearnLongPeriod(ReadOnlySpan<PortableDeferredInstructionPage?> pages)
+    internal int TryLearnLongPeriod(ReadOnlySpan<PortableDeferredInstructionPage?> pages,
+        int suggestedPeriod = 0)
     {
         if (!NeedsLongPeriodLearning || pages.Length is < 2 or > LearningPageBudget ||
             !ReferenceEquals(pages[^1], this)) return 0;
@@ -626,7 +627,9 @@ internal sealed class PortableDeferredInstructionPage
                 basis[i % lanes].Advance(strides[i % lanes], (ulong)(i / lanes))) return 0;
 
         int limit = Math.Min(MaximumLearnedSitePeriod, count / 2);
-        for (int period = Size / 2 + 1; period <= limit; ++period)
+        int firstPeriod = suggestedPeriod == 0 ? Size / 2 + 1 : suggestedPeriod;
+        if (suggestedPeriod != 0) limit = Math.Min(limit, suggestedPeriod);
+        for (int period = firstPeriod; period <= limit; ++period)
         {
             if (!ReferenceEquals(last, WindowRow(pages, count - 1 - period).Typed)) continue;
             bool exact = true;
@@ -1154,6 +1157,34 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private bool _independentInstructionRegions;
     private bool _nonpredictiveInstructionPages;
     private bool _disableLongInstructionPeriods;
+    private bool _disableOperationalPeriodHints;
+    private int _suggestedInstructionPeriod, _suggestedPeriodPosition;
+    internal int OperationalPeriodHints { get; private set; }
+    internal int OperationalPeriodHintHits { get; private set; }
+
+    internal void DisableOperationalPeriodHints()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _disableOperationalPeriodHints = true;
+    }
+
+    // Trusted serial commit observation only. The distance is expressed in
+    // actual global journal positions, not local PC or logical time.
+    // The suggestion cannot affect the ledger until every observed row
+    // and every subsequent prediction has been checked exactly.
+    internal void SuggestOperationalPeriod(int period)
+    {
+        if (_disableOperationalPeriodHints || _disableLongInstructionPeriods ||
+            _nonpredictiveInstructionPages || _independentInstructionRegions ||
+            _unmemoizedInstructionPatterns || _uncompressedInstructionPages ||
+            period is <= PortableDeferredInstructionPage.Size / 2 or
+                > PortableDeferredInstructionPage.MaximumLearnedSitePeriod) return;
+        _suggestedInstructionPeriod = period;
+        _suggestedPeriodPosition = _events.Count;
+        OperationalPeriodHints++;
+    }
+
     private PortableDeferredInstructionPage?[]? _longPeriodWindow;
     private PortableDeferredInstructionPage? _lastAffinePage;
     internal int LearnedLongInstructionPeriods { get; private set; }
@@ -1186,7 +1217,23 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         }
         try
         {
-            int period = page.TryLearnLongPeriod(window.AsSpan(first));
+            var observed = window.AsSpan(first);
+            int period = 0;
+            int hint = _suggestedInstructionPeriod;
+            if (hint > 0 && _events.Count - _suggestedPeriodPosition <=
+                2 * PortableDeferredInstructionPage.MaximumLearnedSitePeriod)
+            {
+                // Check the shortest page-aligned suffix covering two
+                // complete cycles. Old startup or phase-change rows do
+                // not unnecessarily delay a correctly hinted predictor.
+                int requiredPages = (2 * hint + size - 1) / size;
+                if (observed.Length >= requiredPages)
+                {
+                    period = page.TryLearnLongPeriod(observed[^requiredPages..], hint);
+                    if (period != 0) OperationalPeriodHintHits++;
+                }
+            }
+            if (period == 0) period = page.TryLearnLongPeriod(observed);
             if (period != 0)
             {
                 LearnedLongInstructionPeriods++;
