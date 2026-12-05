@@ -12,14 +12,22 @@ if (args.Length == 2 && args[0] == "allocations")
     ReportAllocations(args[1]);
     return;
 }
-if (args.Length != 2 || args[0] is not ("scalar" or "two-serial" or "two-parallel" or "pipes") ||
-    args[1] is not ("measure" or "trace"))
-    throw new ArgumentException("Expected <scalar|two-serial|two-parallel|pipes> <measure|trace> or allocations <nettrace>.");
+if (args.Length is < 2 or > 3 || args[0] is not ("scalar" or "two-serial" or "two-parallel" or "pipes" or "long-loop") ||
+    args[1] is not ("measure" or "trace" or "ablation"))
+    throw new ArgumentException("Expected <scalar|two-serial|two-parallel|pipes|long-loop> <measure|trace|ablation> [disabled|adaptive] or allocations <nettrace>.");
 
 string workload = args[0];
-Func<Outcome> execute = workload == "pipes" ? Pipes() : Scalar(workload);
-long expected = workload == "pipes" ? 256 : ExpectedScalar();
-int expectedContexts = workload == "scalar" ? 1 : 2;
+string mode = args.Length == 3 ? args[2] : "disabled";
+if (mode is not ("disabled" or "adaptive"))
+    throw new ArgumentException("Unknown causal mode.");
+long? expected = workload == "long-loop" ? null : workload == "pipes" ? 256 : ExpectedScalar();
+int expectedContexts = workload is "scalar" or "long-loop" ? 1 : 2;
+if (args[1] == "ablation")
+{
+    RunAblation(workload, expected, expectedContexts);
+    return;
+}
+Func<Outcome> execute = Workload(workload, new ProfileOptions(mode));
 int expectedEvents;
 {
     var warm = execute();
@@ -29,13 +37,12 @@ int expectedEvents;
     var check = execute();
     using var captured = check.Snapshot;
     Check(check, expected, expectedContexts);
-    if (!PortableSnapshotTrace.ReplayEquals(baseline.Trace, captured.Trace))
-        throw new InvalidDataException("Profile workload replay mismatch.");
+    CheckReplay(warm, check);
 }
 for (int i = 0; i < 3; i++)
     ExecuteAndDispose(execute, expected, expectedContexts, expectedEvents);
 
-Console.WriteLine($"profile,workload={workload},runtime={Environment.Version},processors={Environment.ProcessorCount},events_per_session={expectedEvents},causal_mode=disabled");
+Console.WriteLine($"profile,workload={workload},runtime={Environment.Version},processors={Environment.ProcessorCount},events_per_session={expectedEvents},causal_mode={mode}");
 if (args[1] == "trace")
 {
     var timer = Stopwatch.StartNew();
@@ -76,7 +83,41 @@ else
     }
 }
 
-static Func<Outcome> Scalar(string mode)
+static Func<Outcome> Workload(string workload, ProfileOptions options) =>
+    workload switch
+    {
+        "pipes" => Pipes(options),
+        "long-loop" => LongLoop(options),
+        _ => Scalar(workload, options)
+    };
+
+static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roots, int fuel,
+    bool parallel, ProfileOptions options, IReadOnlyList<PortableTypedPipeGrant>? pipes = null) =>
+    PortableTypedTemporal.Run(functions, roots, fuel: fuel, parallel: parallel, pipes: pipes,
+        causalMode: options.Name == "disabled" ? PortableLiveCausalMode.Disabled :
+            options.Name == "sparse" ? PortableLiveCausalMode.Sparse : PortableLiveCausalMode.Adaptive,
+        causalPlanningFeedback: options.Name != "no-feedback",
+        causalShapeMemo: options.Name != "no-shapes",
+        causalFrontierReuse: options.Name != "no-frontier",
+        causalAdaptivePreparation: options.Name != "fixed-parallel",
+        jointRegionPlanning: options.Name != "no-joint",
+        operationalPeriodHints: options.Name != "no-period-hints",
+        longInstructionPeriods: options.Name != "no-long-periods",
+        instructionGeometrySharing: options.Name != "no-geometry-sharing");
+
+static Func<Outcome> LongLoop(ProfileOptions options)
+{
+    var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0);
+    // Fuel exhaustion is intentional and checked. Repeated actual
+    // occurrences expose the 97-site journal pattern.
+    var code = Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 96)
+        .Append(new PortableTypedInstruction(Op.Jump, 0)).ToArray();
+    PortableTypedFunction[] functions = [new([], 0, type, code)];
+    int[] roots = [0];
+    return () => Execute(functions, roots, 32768, false, options);
+}
+
+static Func<Outcome> Scalar(string mode, ProfileOptions options)
 {
     const string source = """
         process A = Main
@@ -97,11 +138,11 @@ static Func<Outcome> Scalar(string mode)
     var batch = PortableTypedProcessSource.Compile(source);
     var plan = PortableTypedBinary.DecodeModule(batch.Image);
     int[] roots = Enumerable.Repeat(batch.Entries[0], mode == "scalar" ? 1 : 2).ToArray();
-    return () => PortableTypedTemporal.Run(plan.Functions, roots, fuel: 2048 * 48 + 256,
-        parallel: mode == "two-parallel");
+    return () => Execute(plan.Functions, roots, 2048 * 48 + 256,
+        mode == "two-parallel", options);
 }
 
-static Func<Outcome> Pipes()
+static Func<Outcome> Pipes(ProfileOptions options)
 {
     const int messages = 256;
     var type = new PortableEntityTypeEntry(PrimitiveType.UInt64, TypeModifiers.None, 0);
@@ -121,7 +162,7 @@ static Func<Outcome> Pipes()
     PortableTypedFunction[] functions = [new([], 0, type, sends.ToArray()), new([], 0, type, receives.ToArray())];
     int[] roots = [0, 1];
     PortableTypedPipeGrant[] pipes = [new(0, 1)];
-    return () => PortableTypedTemporal.Run(functions, roots, fuel: 4096, pipes: pipes);
+    return () => Execute(functions, roots, 4096, false, options, pipes);
 }
 
 static long ExpectedScalar()
@@ -131,20 +172,27 @@ static long ExpectedScalar()
     return (long)x;
 }
 
-static void Check(Outcome run, long expected, int contexts)
+static void Check(Outcome run, long? expected, int contexts)
 {
     if (run.Results.Count != contexts)
         throw new InvalidDataException("Profile result count mismatch.");
     for (int i = 0; i < contexts; i++)
     {
-        long value = expected == 256 && contexts == 2 && i == 0 ? 0 : expected;
+        if (expected is null)
+        {
+            if (run.Results[i].Fault is not InvalidDataException fault ||
+                fault.Message != "Typed temporal fuel exhausted." || run.Results[i].RemainingFuel != 0)
+                throw new InvalidDataException("Expected fuel exhaustion in recurrent profile.", run.Results[i].Fault);
+            continue;
+        }
+        long value = expected == 256 && contexts == 2 && i == 0 ? 0 : expected.Value;
         if (run.Results[i].Fault is not null || run.Results[i].Value?.Bits != value)
             throw new InvalidDataException("Profile result mismatch.", run.Results[i].Fault);
     }
 }
 
 [MethodImpl(MethodImplOptions.NoInlining)]
-static void ExecuteAndDispose(Func<Outcome> execute, long expected, int contexts, int events)
+static void ExecuteAndDispose(Func<Outcome> execute, long? expected, int contexts, int events)
 {
     var run = execute();
     using var snapshot = run.Snapshot;
@@ -153,7 +201,7 @@ static void ExecuteAndDispose(Func<Outcome> execute, long expected, int contexts
 }
 
 [MethodImpl(MethodImplOptions.NoInlining)]
-static long MeasureRetained(Func<Outcome> execute, long expected, int contexts, int events)
+static long MeasureRetained(Func<Outcome> execute, long? expected, int contexts, int events)
 {
     var run = execute();
     using var snapshot = run.Snapshot;
@@ -162,6 +210,79 @@ static long MeasureRetained(Func<Outcome> execute, long expected, int contexts, 
     long bytes = GC.GetTotalMemory(true);
     GC.KeepAlive(run);
     return bytes;
+}
+
+static void CheckReplay(Outcome baseline, Outcome candidate)
+{
+    if (!PortableSnapshotTrace.ReplayEquals(baseline.Snapshot.Trace, candidate.Snapshot.Trace) ||
+        !PortableSnapshotContexts.ReplayEquals(baseline.Snapshot.Contexts, candidate.Snapshot.Contexts) ||
+        baseline.Events.Count != candidate.Events.Count || baseline.Results.Count != candidate.Results.Count)
+        throw new InvalidDataException("Profile workload replay mismatch.");
+    for (int i = 0; i < baseline.Results.Count; i++)
+    {
+        var a = baseline.Results[i];
+        var b = candidate.Results[i];
+        if (!Equals(a.Value, b.Value) || a.RemainingFuel != b.RemainingFuel ||
+            a.Fault?.GetType() != b.Fault?.GetType() || a.Fault?.Message != b.Fault?.Message)
+            throw new InvalidDataException("Profile workload result mismatch.");
+    }
+}
+
+static void RunAblation(string workload, long? expected, int contexts)
+{
+    string[] names = ["adaptive", "disabled", "sparse", "no-feedback", "no-shapes",
+        "no-frontier", "fixed-parallel", "no-joint", "no-period-hints",
+        "no-long-periods", "no-geometry-sharing"];
+    var variants = names.Select(name => Workload(workload, new ProfileOptions(name))).ToArray();
+    int events;
+    // Replay equivalence is checked outside the timed interval. All
+    // variants execute the same admitted program on the same runner.
+    {
+        var reference = variants[0]();
+        using var snapshot = reference.Snapshot;
+        Check(reference, expected, contexts);
+        events = reference.Events.Count;
+        for (int i = 0; i < variants.Length; ++i)
+        {
+            var run = variants[i]();
+            using var trace = run.Snapshot;
+            Check(run, expected, contexts);
+            CheckReplay(reference, run);
+        }
+    }
+    const int samples = 7;
+    var elapsed = new double[names.Length, samples];
+    var bytes = new long[names.Length, samples];
+    Console.WriteLine("ablation,workload,variant,sample,events,elapsed_ns,allocated_bytes,gen0,gen1,gen2,causal_events,frontier_reuses,serial_rounds,parallel_rounds,joint_reuses,shape_hits,period_hints,period_hint_hits,predicted_pages,prediction_fallbacks,long_periods,longest_period,geometry_hits");
+    for (int sample = -2; sample < samples; ++sample)
+        for (int pass = 0; pass < names.Length; ++pass)
+        {
+            // Rotate and reverse order to reduce systematic warmup/drift bias.
+            int index = ((sample + 2) + (sample % 2 == 0 ? pass : names.Length - pass - 1)) % names.Length;
+            long allocated = GC.GetTotalAllocatedBytes(true);
+            int g0 = GC.CollectionCount(0), g1 = GC.CollectionCount(1), g2 = GC.CollectionCount(2);
+            long start = Stopwatch.GetTimestamp();
+            var run = variants[index]();
+            using var snapshot = run.Snapshot;
+            Check(run, expected, contexts);
+            if (run.Events.Count != events) throw new InvalidDataException("Event count changed.");
+            double ns = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
+            long used = GC.GetTotalAllocatedBytes(true) - allocated;
+            if (sample < 0) continue;
+            elapsed[index, sample] = ns;
+            bytes[index, sample] = used;
+            Console.WriteLine(FormattableString.Invariant(
+                $"ablation,{workload},{names[index]},{sample},{events},{ns:F0},{used},{GC.CollectionCount(0)-g0},{GC.CollectionCount(1)-g1},{GC.CollectionCount(2)-g2},{run.IndexedCausalEvents},{run.CausalFrontierReuses},{run.CausalSerialPreparationRounds},{run.CausalParallelPreparationRounds},{run.Results.Sum(r => r.JointRegionReuses)},{run.Results.Sum(r => r.SharedCausalShapeHits)},{run.OperationalPeriodHints},{run.OperationalPeriodHintHits},{run.PredictedInstructionPages},{run.InstructionPredictionFallbacks},{run.LearnedLongInstructionPeriods},{run.LongestLearnedInstructionPeriod},{run.InstructionGeometryHits}"));
+        }
+    Console.WriteLine("ablation_median,workload,variant,events,median_ns,median_allocated_bytes,ns_per_event,bytes_per_event");
+    for (int i = 0; i < names.Length; ++i)
+    {
+        int row = i;
+        double ns = Enumerable.Range(0, samples).Select(j => elapsed[row, j]).Order().ElementAt(samples / 2);
+        long used = Enumerable.Range(0, samples).Select(j => bytes[row, j]).Order().ElementAt(samples / 2);
+        Console.WriteLine(FormattableString.Invariant(
+            $"ablation_median,{workload},{names[i]},{events},{ns:F0},{used},{ns/events:F3},{(double)used/events:F3}"));
+    }
 }
 
 static void ReportAllocations(string path)
@@ -183,3 +304,5 @@ static void ReportAllocations(string path)
     foreach (var item in types.OrderByDescending(t => t.Value.Bytes).Take(40))
         Console.WriteLine($"{item.Value.Bytes},{item.Value.Samples},{item.Key}");
 }
+
+internal readonly record struct ProfileOptions(string Name);

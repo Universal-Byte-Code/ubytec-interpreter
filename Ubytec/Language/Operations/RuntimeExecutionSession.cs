@@ -17,6 +17,11 @@ internal static class RuntimeExecutionSession
         internal long CausalParallelPreparationRounds { get; init; }
         internal int OperationalPeriodHints { get; init; }
         internal int OperationalPeriodHintHits { get; init; }
+        internal int PredictedInstructionPages { get; init; }
+        internal int InstructionPredictionFallbacks { get; init; }
+        internal int LearnedLongInstructionPeriods { get; init; }
+        internal int LongestLearnedInstructionPeriod { get; init; }
+        internal long InstructionGeometryHits { get; init; }
     }
 
     internal static Outcome<TResult> Run<TEntry, TState, TProposal, TResult>(
@@ -83,7 +88,12 @@ internal static class RuntimeExecutionSession
                 CausalSerialPreparationRounds = coordinator.CausalSerialPreparationRounds,
                 CausalParallelPreparationRounds = coordinator.CausalParallelPreparationRounds,
                 OperationalPeriodHints = coordinator.Publication.OperationalPeriodHints,
-                OperationalPeriodHintHits = coordinator.Publication.OperationalPeriodHintHits };
+                OperationalPeriodHintHits = coordinator.Publication.OperationalPeriodHintHits,
+                PredictedInstructionPages = coordinator.Publication.PredictedInstructionPageCount,
+                InstructionPredictionFallbacks = coordinator.Publication.InstructionPredictionFallbackCount,
+                LearnedLongInstructionPeriods = coordinator.Publication.LearnedLongInstructionPeriods,
+                LongestLearnedInstructionPeriod = coordinator.Publication.LongestLearnedInstructionPeriod,
+                InstructionGeometryHits = coordinator.Publication.InstructionGeometryHits };
         }
         catch
         {

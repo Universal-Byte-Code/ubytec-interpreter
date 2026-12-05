@@ -34,7 +34,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        workload: [scalar, two-serial, two-parallel, pipes]
+        workload: [scalar, two-serial, two-parallel, pipes, long-loop]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
@@ -50,14 +50,20 @@ jobs:
           set -o pipefail
           mkdir -p artifacts/profile
           app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
-          dotnet exec "$app" "${{ matrix.workload }}" measure | tee artifacts/profile/measure.csv
+          dotnet exec "$app" "${{ matrix.workload }}" measure adaptive | tee artifacts/profile/measure.csv
+      - name: Matched-runner causal and journal ablation
+        shell: bash
+        run: |
+          set -o pipefail
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          dotnet exec "$app" "${{ matrix.workload }}" ablation adaptive | tee artifacts/profile/ablation.csv
       - name: Sample managed execution stacks
         shell: bash
         run: |
           set -o pipefail
           app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
           trace="$RUNNER_TEMP/trace-tools/dotnet-trace"
-          "$trace" collect --profile cpu-sampling --output artifacts/profile/cpu.nettrace --show-child-io -- dotnet exec "$app" "${{ matrix.workload }}" trace | tee artifacts/profile/cpu-run.txt
+          "$trace" collect --profile cpu-sampling --output artifacts/profile/cpu.nettrace --show-child-io -- dotnet exec "$app" "${{ matrix.workload }}" trace adaptive | tee artifacts/profile/cpu-run.txt
           grep -q '^trace_completed,' artifacts/profile/cpu-run.txt
           "$trace" report artifacts/profile/cpu.nettrace topN -n 40 | tee artifacts/profile/cpu-exclusive.txt
           "$trace" report artifacts/profile/cpu.nettrace topN -n 40 --inclusive | tee artifacts/profile/cpu-inclusive.txt
@@ -67,7 +73,7 @@ jobs:
           set -o pipefail
           app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
           trace="$RUNNER_TEMP/trace-tools/dotnet-trace"
-          "$trace" collect --profile gc-verbose --output artifacts/profile/gc.nettrace --show-child-io -- dotnet exec "$app" "${{ matrix.workload }}" trace | tee artifacts/profile/gc-run.txt
+          "$trace" collect --profile gc-verbose --output artifacts/profile/gc.nettrace --show-child-io -- dotnet exec "$app" "${{ matrix.workload }}" trace adaptive | tee artifacts/profile/gc-run.txt
           grep -q '^trace_completed,' artifacts/profile/gc-run.txt
           dotnet exec "$app" allocations artifacts/profile/gc.nettrace | tee artifacts/profile/allocated-types.csv
       - uses: actions/upload-artifact@v4
