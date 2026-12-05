@@ -293,6 +293,60 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
 {
     private readonly Dictionary<ulong, PortableContextEventIndex> _indices = new();
 
+    // Small fan-in is common. Keep the full exact identities inline in a
+    // single immutable collection, instead of an array plus a wrapper.
+    // These are private storage shapes, not a new identity or replay format.
+    private sealed class SingleDependency(PortableRuntimeEventId value) : IReadOnlyList<PortableRuntimeEventId>
+    {
+        public int Count => 1;
+        public PortableRuntimeEventId this[int index] => index == 0 ? value :
+            throw new ArgumentOutOfRangeException(nameof(index));
+        public IEnumerator<PortableRuntimeEventId> GetEnumerator() { yield return value; }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    private sealed class PairDependencies(PortableRuntimeEventId first, PortableRuntimeEventId second)
+        : IReadOnlyList<PortableRuntimeEventId>
+    {
+        public int Count => 2;
+        public PortableRuntimeEventId this[int index] => index switch
+        {
+            0 => first, 1 => second, _ => throw new ArgumentOutOfRangeException(nameof(index))
+        };
+        public IEnumerator<PortableRuntimeEventId> GetEnumerator()
+        {
+            yield return first;
+            yield return second;
+        }
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
+
+    internal static IReadOnlyList<PortableRuntimeEventId> FreezeDependencies(
+        IReadOnlyList<PortableRuntimeEventId> source)
+    {
+        // Only these closed private representations are known immutable.
+        // Never trust a caller's IReadOnlyList or its reported small Count.
+        if (source is SingleDependency or PairDependencies) return source;
+        if (source is PortableRuntimeEventId[] array)
+        {
+            return array.Length switch
+            {
+                0 => Array.Empty<PortableRuntimeEventId>(),
+                1 => new SingleDependency(array[0]),
+                2 => new PairDependencies(array[0], array[1]),
+                _ => Array.AsReadOnly(array.ToArray())
+            };
+        }
+        var owned = source.ToArray();
+        return owned.Length switch
+        {
+            0 => Array.Empty<PortableRuntimeEventId>(),
+            1 => new SingleDependency(owned[0]),
+            2 => new PairDependencies(owned[0], owned[1]),
+            _ => Array.AsReadOnly(owned)
+        };
+    }
+
     private bool TryGetOrder(PortableRuntimeEventId id, out PortableAdmittedOrder order)
     {
         if (id.Context.Session == session && _indices.TryGetValue(id.Context.Ordinal, out var index) &&
@@ -561,9 +615,9 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
                 // stable distinctness. Do not snapshot or hash it a second time.
                 var edges = effect.Dependencies;
                 var normalized = ReferenceEquals(edges, Array.Empty<PortableRuntimeEventId>())
-                    ? new[] { creation }
-                    : edges.Append(creation).Distinct().ToArray();
-                effect = effect with { Dependencies = Array.AsReadOnly(normalized) };
+                    ? new SingleDependency(creation)
+                    : FreezeDependencies(edges.Append(creation).Distinct().ToArray());
+                effect = effect with { Dependencies = normalized };
                 normalizedCreationEdges = true;
             }
             else if (dependency is null || dependency == creation) dependency = creation;
@@ -585,9 +639,9 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         if (effect is not null && !normalizedCreationEdges &&
             !ReferenceEquals(effect.Dependencies, Array.Empty<PortableRuntimeEventId>()))
         {
-            var dependencies = effect.Dependencies.ToArray();
-            effect = effect with { Dependencies = dependencies.Length == 0
-                ? Array.Empty<PortableRuntimeEventId>() : Array.AsReadOnly(dependencies) };
+            var dependencies = FreezeDependencies(effect.Dependencies);
+            if (!ReferenceEquals(dependencies, effect.Dependencies))
+                effect = effect with { Dependencies = dependencies };
         }
         if (effect is not null)
         {

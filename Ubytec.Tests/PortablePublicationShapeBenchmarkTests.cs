@@ -208,6 +208,77 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void SmallDependencyStoragePreservesIdentityMultiplicityAndOwnership()
+    {
+        var session = Guid.NewGuid();
+        var a = new PortableRuntimeContextId(session, 1);
+        var b = new PortableRuntimeContextId(session, 2);
+        using var ledger = new PortableEventPublication(session, 8, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        var first = ledger.Publish(new PortableTemporalEffect(new(a, 1),
+            PortableTemporalEffectKind.Yield, 1, 0, Array.Empty<PortableRuntimeEventId>()));
+        var mutable = new[] { first.Id };
+        var second = ledger.Publish(new PortableTemporalEffect(new(b, 1),
+            PortableTemporalEffectKind.Yield, 2, 0, mutable));
+        mutable[0] = second.Id;
+        Assert.Equal(first.Id, Assert.Single(second.Effect!.Dependencies));
+        Assert.False(second.Effect.Dependencies is IList<PortableRuntimeEventId>);
+        Assert.Throws<ArgumentOutOfRangeException>(() => second.Effect.Dependencies[1]);
+
+        var pair = new List<PortableRuntimeEventId> { second.Id, first.Id };
+        var third = ledger.Publish(new PortableTemporalEffect(new(a, 2),
+            PortableTemporalEffectKind.Yield, 3, 0, pair));
+        pair.Clear();
+        Assert.Equal(new[] { second.Id, first.Id }, third.Effect!.Dependencies);
+        Assert.Throws<ArgumentOutOfRangeException>(() => third.Effect.Dependencies[-1]);
+        Assert.Throws<ArgumentOutOfRangeException>(() => third.Effect.Dependencies[2]);
+
+        var fourth = ledger.Publish(new PortableTemporalEffect(new(a, 3),
+            PortableTemporalEffectKind.Yield, 4, 0, [third.Id, third.Id]));
+        Assert.Equal(new[] { third.Id, third.Id }, fourth.Effect!.Dependencies);
+        Assert.Equal(third.Id, Assert.Single(ledger.ProjectPublicTimeline()[3].Dependencies));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(second.Id, fourth.Id));
+        using var snapshot = new PortableSnapshotTrace(ledger.Events);
+        Assert.True(PortableSnapshotTrace.SamePublicEvent(fourth, snapshot.ReadEvent(3)));
+        var foreign = new PortableRuntimeEventId(new(Guid.NewGuid(), 1), 1);
+        Assert.Throws<InvalidDataException>(() => ledger.Publish(new PortableTemporalEffect(new(a, 4),
+            PortableTemporalEffectKind.Yield, 5, 0, [foreign])));
+        Assert.Equal(4, ledger.EventCount);
+    }
+
+    [Fact]
+    public void CompareSmallDependencyStorageAgainstArrayWrapper()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var source = new[] { new PortableRuntimeEventId(ctx, 1), new PortableRuntimeEventId(ctx, 2) };
+        var rows = new IReadOnlyList<PortableRuntimeEventId>[count];
+        output.WriteLine("publication_dependencies,sample,events,elapsed_ns,thread_allocated_bytes");
+        foreach (int fanIn in new[] { 1, 2 })
+        {
+            var edges = source.Take(fanIn).ToArray();
+            for (int sample = -2; sample < 7; sample++)
+                for (int turn = 0; turn < 2; turn++)
+                {
+                    bool compact = ((sample + turn) & 1) != 0;
+                    long bytes = GC.GetAllocatedBytesForCurrentThread();
+                    long start = Stopwatch.GetTimestamp();
+                    for (int i = 0; i < count; i++)
+                        rows[i] = compact ? PortableEventPublication.FreezeDependencies(edges) :
+                            Array.AsReadOnly(edges.ToArray());
+                    long elapsed = Stopwatch.GetTimestamp() - start;
+                    long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                    Assert.Equal(edges, rows[^1]);
+                    if (sample >= 0)
+                        output.WriteLine(FormattableString.Invariant(
+                            $"publication_dependencies_{fanIn}_{(compact ? "compact" : "array")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+                }
+        }
+        GC.KeepAlive(rows);
+    }
+
+    [Fact]
     public void ComparePagedStorageWithGrowingList()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
