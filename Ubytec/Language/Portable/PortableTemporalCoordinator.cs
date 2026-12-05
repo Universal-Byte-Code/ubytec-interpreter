@@ -135,7 +135,7 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // All turns after an admitted policy change are ordered after that
     // change. Context zero's event chain orders earlier revocations too.
     private PortableRuntimeEventId[] NominalAdmissionDependencies() =>
-        _lastNominalAdmission is { } admission ? [admission] : [];
+        _lastNominalAdmission is { } admission ? [admission] : Array.Empty<PortableRuntimeEventId>();
 
     internal void ConfigureConfidentialRevocations(ConfidentialRevocationSchedule schedule, IReadOnlySet<uint> slots)
     {
@@ -664,9 +664,8 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
         RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign typed activation.");
         var typed = Identity.CurrentTypedInstructionEvent(activation, pc);
-        Publication.Publish(new PortableTemporalEffect(Identity.AllocateEffect(key.Context),
-            PortableTemporalEffectKind.TypedInstruction, key.Round, (ulong)pc, NominalAdmissionDependencies(), activation.Ordinal,
-            Typed: typed));
+        Publication.PublishTypedInstruction(Identity.AllocateEffect(key.Context),
+            key.Round, typed, NominalAdmissionDependencies());
     }
 
     internal void CommitCapabilitySurrender(PortableTurnKey key, PortableActivationId activation,

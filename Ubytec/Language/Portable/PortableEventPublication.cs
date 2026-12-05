@@ -252,6 +252,31 @@ public sealed record PortableOrderedEvent(ulong CommitSequence, ulong LogicalTim
 // One reference, either a public event whose frozen dependencies already
 // equal its projection, or the independent structural record. No secret
 // plaintext is ever a valid backing for this view. The default is absence.
+// A hot, public, dependency-free instruction needs neither a published
+// event object nor an effect object during admission. This row owns only
+// immutable metadata and its optional thread-safe exported record cache.
+// No live coordinator, authority, mutable activation or key is retained.
+internal sealed class PortableDeferredInstruction(ulong commit, ulong logical,
+    PortableRuntimeEventId id, ulong round, PortableTypedEventData typed)
+{
+    internal ulong CommitSequence => commit;
+    internal ulong LogicalTime => logical;
+    internal PortableRuntimeEventId Id => id;
+    private PortablePublishedEvent? exported;
+    internal bool IsMaterialized => System.Threading.Volatile.Read(ref exported) is not null;
+    internal PortablePublishedEvent Read()
+    {
+        var current = System.Threading.Volatile.Read(ref exported);
+        if (current is not null) return current;
+        var effect = new PortableTemporalEffect(id, PortableTemporalEffectKind.TypedInstruction,
+            round, (ulong)typed.Instruction!.InstructionOrdinal, Array.Empty<PortableRuntimeEventId>(),
+            typed.Activation.ActivationOrdinal, Typed: typed);
+        var value = new PortablePublishedEvent(commit, logical, id, null, null, null, null,
+            effect, PortableEventDomain.Semantic);
+        return System.Threading.Interlocked.CompareExchange(ref exported, value, null) ?? value;
+    }
+}
+
 internal readonly struct PortableAdmittedOrder
 {
     private readonly object? backing;
@@ -264,19 +289,41 @@ internal readonly struct PortableAdmittedOrder
         return new(entry);
     }
     internal static PortableAdmittedOrder FromProjection(PortableOrderedEvent order) => new(order);
+    internal static PortableAdmittedOrder FromDeferredInstruction(PortableDeferredInstruction row) => new(row);
+    internal bool IsDeferredInstruction => backing is PortableDeferredInstruction;
+    internal bool IsEventMaterialized => backing is not PortableDeferredInstruction row || row.IsMaterialized;
     internal bool IsPresent => backing is not null;
     internal bool IsMaterialized => backing is PortableOrderedEvent;
-    internal ulong CommitSequence => backing is PortablePublishedEvent entry
-        ? entry.CommitSequence : ((PortableOrderedEvent)backing!).CommitSequence;
-    internal ulong LogicalTime => backing is PortablePublishedEvent entry
-        ? entry.LogicalTime : ((PortableOrderedEvent)backing!).LogicalTime;
-    internal PortableRuntimeEventId Id => backing is PortablePublishedEvent entry
-        ? entry.Id : ((PortableOrderedEvent)backing!).Id;
-    internal IReadOnlyList<PortableRuntimeEventId> Dependencies => backing is PortablePublishedEvent entry
-        ? entry.Effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>()
-        : ((PortableOrderedEvent)backing!).Dependencies;
-    internal PortablePublishedEvent? PublicEvent => backing is PortablePublishedEvent entry
-        ? entry : ((PortableOrderedEvent)backing!).PublicEvent;
+    internal ulong CommitSequence => backing switch
+    {
+        PortablePublishedEvent entry => entry.CommitSequence,
+        PortableDeferredInstruction row => row.CommitSequence,
+        _ => ((PortableOrderedEvent)backing!).CommitSequence
+    };
+    internal ulong LogicalTime => backing switch
+    {
+        PortablePublishedEvent entry => entry.LogicalTime,
+        PortableDeferredInstruction row => row.LogicalTime,
+        _ => ((PortableOrderedEvent)backing!).LogicalTime
+    };
+    internal PortableRuntimeEventId Id => backing switch
+    {
+        PortablePublishedEvent entry => entry.Id,
+        PortableDeferredInstruction row => row.Id,
+        _ => ((PortableOrderedEvent)backing!).Id
+    };
+    internal IReadOnlyList<PortableRuntimeEventId> Dependencies => backing switch
+    {
+        PortablePublishedEvent entry => entry.Effect?.Dependencies ?? Array.Empty<PortableRuntimeEventId>(),
+        PortableDeferredInstruction => Array.Empty<PortableRuntimeEventId>(),
+        _ => ((PortableOrderedEvent)backing!).Dependencies
+    };
+    internal PortablePublishedEvent? PublicEvent => backing switch
+    {
+        PortablePublishedEvent entry => entry,
+        PortableDeferredInstruction row => row.Read(),
+        _ => ((PortableOrderedEvent)backing!).PublicEvent
+    };
     internal PortableOrderedEvent Materialize() => backing is PortableOrderedEvent order
         ? order : new(CommitSequence, LogicalTime, Id, PortableEventVisibility.Public, Dependencies, PublicEvent);
 }
@@ -669,6 +716,15 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     }
 
     internal bool IsOrderMaterialized(int index) => _events[index].IsMaterialized;
+    internal bool IsDeferredInstruction(int index) => _events[index].IsDeferredInstruction;
+    internal bool IsEventMaterialized(int index) => _events[index].IsEventMaterialized;
+    private bool _eagerInstructionEvents;
+    internal void EnableEagerInstructionEvents()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _eagerInstructionEvents = true;
+    }
 
     internal void EnableCausalVerification() => EnableCausalIndex(PortableLiveCausalMode.Verify);
 
@@ -856,6 +912,59 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (count < 0 || maxEvents <= 0 || count > maxEvents - _events.Count)
             throw new InvalidOperationException("Publication resource limit reached.");
+    }
+
+    // Only the coordinator's already-admitted public instruction path may
+    // use this entrypoint. First-context creation, explicit policy edges
+    // and eager differential mode use the ordinary semantic admission path.
+    internal void PublishTypedInstruction(PortableRuntimeEventId id, ulong round,
+        PortableTypedEventData typed, IReadOnlyList<PortableRuntimeEventId> dependencies)
+    {
+        if (typed.Instruction is not { } site || site.InstructionOrdinal < 0 ||
+            site.Activation != typed.Activation || typed.Callee is not null)
+            throw new InvalidDataException("Invalid typed instruction metadata.");
+        if (_eagerOrderProjection || _eagerInstructionEvents ||
+            !ReferenceEquals(dependencies, Array.Empty<PortableRuntimeEventId>()) ||
+            _creation.ContainsKey(id.Context))
+        {
+            Publish(new PortableTemporalEffect(id, PortableTemporalEffectKind.TypedInstruction,
+                round, (ulong)site.InstructionOrdinal, dependencies, typed.Activation.ActivationOrdinal,
+                Typed: typed));
+            return;
+        }
+        using var publicationProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.Publish);
+        RequireCapacity();
+        if (domain != PortableEventDomain.Semantic || id.Context.Session != session || id.Context.Ordinal == 0)
+            throw new InvalidDataException("Invalid deferred instruction identity or domain.");
+        PortableContextEventIndex? index;
+        PortableAdmittedOrder last;
+        ulong logical;
+        using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationCausality))
+        {
+            _indices.TryGetValue(id.Context.Ordinal, out index);
+            last = index is null ? default : _events[index.Last];
+            if (id.Sequence != checked((last.IsPresent ? last.Id.Sequence : 0) + 1))
+                throw new InvalidDataException("Event sequence is duplicated or has a gap.");
+            logical = checked((last.IsPresent ? last.LogicalTime : 0) + 1);
+        }
+        PortableAdmittedOrder order;
+        using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationProjection))
+            order = PortableAdmittedOrder.FromDeferredInstruction(
+                new PortableDeferredInstruction((ulong)_events.Count + 1, logical, id, round, typed));
+        var causal = _causal;
+        var causalRow = causal is null ? default : causal.Prepare(order, last, default, _resolveCausalOrder!);
+        using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.PublicationStorage))
+        {
+            int position = _events.Count;
+            if (index is null)
+            {
+                index = new PortableContextEventIndex();
+                _indices.Add(id.Context.Ordinal, index);
+            }
+            index.Append(position);
+            _events.Add(order);
+            causal?.Append(causalRow, order, last);
+        }
     }
 
     private PortablePublishedEvent Commit(PortableRuntimeEventId id, PortableLifecycleEvent? lifecycle,

@@ -591,6 +591,102 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
     }
 
     [Fact]
+    public void DeferredInstructionsPreserveExactReplayIdentityAndCausalOrder()
+    {
+        var session = Guid.NewGuid();
+        var ctx = new PortableRuntimeContextId(session, 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        using var eager = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        using var deferred = new PortableEventPublication(session, 1024, PortableEventDomain.Semantic);
+        eager.EnableEagerInstructionEvents();
+        eager.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        deferred.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        for (int i = 1; i <= 513; ++i)
+        {
+            var id = new PortableRuntimeEventId(ctx, (ulong)i);
+            eager.PublishTypedInstruction(id, (ulong)i, typed, Array.Empty<PortableRuntimeEventId>());
+            deferred.PublishTypedInstruction(id, (ulong)i, typed, Array.Empty<PortableRuntimeEventId>());
+            Assert.True(deferred.IsDeferredInstruction(i - 1));
+            Assert.False(deferred.IsEventMaterialized(i - 1));
+        }
+        Assert.Equal(CausalRelation.Before, deferred.CompareCausal(new(ctx, 1), new(ctx, 513)));
+        using var actual = new PortableSnapshotTrace(deferred.Events);
+        using var expected = new PortableSnapshotTrace(eager.Events);
+        Assert.True(actual.UsesSharedPages);
+        Assert.False(deferred.IsEventMaterialized(0));
+        Assert.False(deferred.IsEventMaterialized(512));
+        var views = new PortablePublishedEvent[16];
+        System.Threading.Tasks.Parallel.For(0, views.Length, i => views[i] =
+            actual.SharePublicEvents(513)![0]);
+        Assert.All(views, value => Assert.Same(views[0], value));
+        Assert.Same(views[0], deferred.ReadCommitted(new(ctx, 1)));
+        Assert.True(deferred.IsEventMaterialized(0));
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        Assert.Equal(eager.ProjectPublicTimeline().Select(e => e.Id), deferred.ProjectPublicTimeline().Select(e => e.Id));
+        deferred.Dispose();
+        Assert.Same(views[0], actual.ReadEvent(0));
+    }
+
+    [Fact]
+    public void DeferredInstructionFallsBackForCreationAndExplicitDependencies()
+    {
+        var session = Guid.NewGuid();
+        var parent = new PortableRuntimeContextId(session, 1);
+        var child = new PortableRuntimeContextId(session, 2);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        using var ledger = new PortableEventPublication(session, 8, PortableEventDomain.Semantic);
+        ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+        var created = ledger.Publish(new PortableTemporalEffect(new(parent, 1),
+            PortableTemporalEffectKind.ContextCreated, 1, child.Ordinal, Array.Empty<PortableRuntimeEventId>()));
+        ledger.RegisterCreation(child, created.Id);
+        ledger.PublishTypedInstruction(new(child, 1), 2, typed, Array.Empty<PortableRuntimeEventId>());
+        Assert.False(ledger.IsDeferredInstruction(1));
+        Assert.Equal(created.Id, Assert.Single(ledger.Events[1].Effect!.Dependencies));
+        ledger.PublishTypedInstruction(new(child, 2), 3, typed, [created.Id]);
+        Assert.False(ledger.IsDeferredInstruction(2));
+        Assert.Equal(created.Id, Assert.Single(ledger.Events[2].Effect!.Dependencies));
+        ledger.PublishTypedInstruction(new(child, 3), 4, typed, Array.Empty<PortableRuntimeEventId>());
+        Assert.True(ledger.IsDeferredInstruction(3));
+        Assert.Equal(CausalRelation.Before, ledger.CompareCausal(created.Id, new(child, 3)));
+        Assert.Throws<InvalidDataException>(() => ledger.PublishTypedInstruction(new(child, 5), 5, typed,
+            Array.Empty<PortableRuntimeEventId>()));
+        Assert.Equal(4, ledger.EventCount);
+    }
+
+    [Fact]
+    public void CompareDeferredInstructionPublicationAgainstEager()
+    {
+        if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
+        const int count = 53_266;
+        var ctx = new PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var typed = new PortableTypedEventData(activation, new(activation, 3, "00"));
+        output.WriteLine("publication_deferred_instruction,sample,events,elapsed_ns,thread_allocated_bytes");
+        for (int sample = -2; sample < 7; ++sample)
+            for (int turn = 0; turn < 2; ++turn)
+            {
+                bool eager = ((sample + turn) & 1) != 0;
+                using var ledger = new PortableEventPublication(ctx.Session, count, PortableEventDomain.Semantic);
+                if (eager) ledger.EnableEagerInstructionEvents();
+                long bytes = GC.GetAllocatedBytesForCurrentThread();
+                long start = Stopwatch.GetTimestamp();
+                for (int i = 1; i <= count; ++i)
+                    ledger.PublishTypedInstruction(new(ctx, (ulong)i), (ulong)i, typed,
+                        Array.Empty<PortableRuntimeEventId>());
+                long elapsed = Stopwatch.GetTimestamp() - start;
+                long allocated = GC.GetAllocatedBytesForCurrentThread() - bytes;
+                Assert.Equal(count, ledger.EventCount);
+                Assert.Equal(eager, ledger.IsEventMaterialized(count - 1));
+                Assert.Equal(3UL, ledger.Events[count - 1].Effect!.Value);
+                if (sample >= 0)
+                    output.WriteLine(FormattableString.Invariant(
+                        $"publication_deferred_instruction_{(eager ? "eager" : "deferred")},{sample},{count},{elapsed * (1e9 / Stopwatch.Frequency):F0},{allocated}"));
+            }
+    }
+
+    [Fact]
     public void ComparePagedStorageWithGrowingList()
     {
         if (Environment.GetEnvironmentVariable("UBYTEC_PUBLICATION_SHAPE_BENCH") != "1") return;
