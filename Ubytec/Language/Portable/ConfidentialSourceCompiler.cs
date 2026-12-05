@@ -16,15 +16,24 @@ public enum ConfidentialCallableKind : byte { Function = 1, Action = 2 }
 public sealed class ConfidentialCallableInterface
 {
     private readonly byte[] canonical;
+    /// <summary>Authority component of the public callable identity.</summary>
     public string Authority { get; }
+    /// <summary>Module component of the public callable identity.</summary>
     public string Module { get; }
+    /// <summary>Version component of the public callable identity.</summary>
     public string Version { get; }
+    /// <summary>Stable semantic declaration identifier.</summary>
     public Guid DeclarationId { get; }
+    /// <summary>Public callable name.</summary>
     public string Name { get; }
+    /// <summary>Declared callable kind.</summary>
     public ConfidentialCallableKind Kind { get; }
+    /// <summary>Declared scalar result type, or void.</summary>
     public PrimitiveType ReturnType { get; }
+    /// <summary>Ordered scalar argument types.</summary>
     public IReadOnlyList<PrimitiveType> Arguments { get; }
 
+    /// <summary>Validate and encode the exact public callable contract.</summary>
     public ConfidentialCallableInterface(string authority, string module, string version,
         Guid declarationId, string name, ConfidentialCallableKind kind,
         PrimitiveType returnType, IEnumerable<PrimitiveType> arguments)
@@ -98,7 +107,9 @@ public sealed class ConfidentialCallableInterface
         }
     }
 
+    /// <summary>Return a defensive copy of the canonical interface encoding.</summary>
     public byte[] ExportCanonical() => canonical.ToArray();
+    /// <summary>Compute the digest of the canonical interface encoding.</summary>
     public byte[] ExportDigest() => SHA256.HashData(canonical);
 }
 
@@ -112,6 +123,7 @@ public static class ConfidentialSourceCompiler
 {
     private static readonly ushort[] TableKinds = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x18];
 
+    /// <summary>Compile supported protected callables into independently sealed artifacts.</summary>
     public static IReadOnlyList<ConfidentialCallableArtifact> Compile(string source, string authority,
         ExtensionOpcodeLink link, ConfidentialProtectionProfile profile, ConfidentialRecipient device,
         ConfidentialRecipient authorizer, IConfidentialKemEncapsulator sender)
@@ -168,6 +180,7 @@ public static class ConfidentialSourceCompiler
     private static bool Plain(UType type, bool allowVoid) => type.Modifiers == TypeModifiers.None &&
         type.FixedArraySize == 1 && type.DesignationDepth == 0 && ConfidentialCallableInterface.Allowed(type.Type, allowVoid);
 
+    /// <summary>Bind a callable interface and extension link to the required protection policy.</summary>
     public static ConfidentialProtectionContext Context(ConfidentialCallableInterface signature,
         ExtensionOpcodeLink link, ConfidentialProtectionProfile profile, ConfidentialRecipient device,
         ConfidentialRecipient authority)
@@ -216,6 +229,7 @@ public static class ConfidentialSourceCompiler
         }
     }
 
+    /// <summary>Authenticate and validate the protected callable against the supplied contract and policy.</summary>
     public static void Validate(ConfidentialCallableInterface signature, ReadOnlySpan<byte> envelope,
         ReadOnlySpan<byte> expectedDigest, ExtensionOpcodeLink link, ConfidentialProtectionProfile profile,
         ConfidentialRecipient device, ConfidentialRecipient authority,

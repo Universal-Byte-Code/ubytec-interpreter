@@ -10,6 +10,7 @@ public sealed class TpmQuotePolicy
 {
     private readonly byte[] akSpki, signer, selection, pcrDigest;
 
+    /// <summary>Validate and snapshot an independently enrolled attestation key and PCR policy.</summary>
     public TpmQuotePolicy(ReadOnlySpan<byte> attestationKeySpki, ReadOnlySpan<byte> qualifiedSigner,
         ReadOnlySpan<byte> pcrSelection, ReadOnlySpan<byte> expectedPcrDigest)
     {
@@ -88,6 +89,9 @@ public sealed class TpmQuotePolicy
     }
 }
 
+/// <summary>Exact TPM quote attestation and signature bytes.</summary>
+/// <param name="Attestation">TPMS_ATTEST bytes.</param>
+/// <param name="Signature">TPMT_SIGNATURE bytes.</param>
 public sealed record TpmQuoteEvidence(byte[] Attestation, byte[] Signature);
 
 /// <summary>Single-use trusted policy-session transport. Binding must be unique,
@@ -96,14 +100,19 @@ public sealed record TpmQuoteEvidence(byte[] Attestation, byte[] Signature);
 /// the transport must enforce the measurement policy at command execution too.</summary>
 public interface ITpmAttestedKemSession : IDisposable
 {
+    /// <summary>Export the unique binding of the authenticated policy session.</summary>
     byte[] ExportSessionBinding();
+    /// <summary>Obtain quote evidence for the supplied fresh challenge.</summary>
     TpmQuoteEvidence Quote(ReadOnlyMemory<byte> challenge);
+    /// <summary>Decapsulate using the same enrolled platform and authorized session.</summary>
     byte[] DecapsulatePinned(TpmKemEnrollment enrollment,
         ConfidentialOpenAuthorization authorization, ReadOnlyMemory<byte> ciphertext);
 }
 
+/// <summary>Trusted transport supporting attestation-bound KEM sessions.</summary>
 public interface ITpmAttestedKemTransport : ITpmKemTransport
 {
+    /// <summary>Open a single-use session bound to the enrollment, authorization and ciphertext.</summary>
     ITpmAttestedKemSession BeginAttestedSession(TpmKemEnrollment enrollment,
         ConfidentialOpenAuthorization authorization, ReadOnlyMemory<byte> ciphertext);
 }
@@ -118,6 +127,7 @@ public sealed class TpmAttestedMlKem768Device : IConfidentialKemDecapsulator
     private readonly TpmQuotePolicy policy;
     private readonly object gate = new();
 
+    /// <summary>Bind the attested transport, enrolled key and independent quote policy.</summary>
     public TpmAttestedMlKem768Device(ITpmAttestedKemTransport transport,
         TpmKemEnrollment enrollment, TpmQuotePolicy policy)
     {
@@ -130,6 +140,7 @@ public sealed class TpmAttestedMlKem768Device : IConfidentialKemDecapsulator
         CheckHardware();
     }
 
+    /// <summary>Require the attested profile and verify fresh session-bound evidence before returning a secret.</summary>
     public byte[] Decapsulate(ConfidentialOpenAuthorization authorization, ReadOnlyMemory<byte> ciphertext)
     {
         ArgumentNullException.ThrowIfNull(authorization);

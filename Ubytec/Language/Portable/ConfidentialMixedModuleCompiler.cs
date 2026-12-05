@@ -10,8 +10,15 @@ using Action = Ubytec.Language.HighLevel.Action;
 
 namespace Ubytec.Language.Portable;
 
+/// <summary>Public callable interface associated with an opaque module slot.</summary>
+/// <param name="Slot">Module slot ordinal.</param>
+/// <param name="Interface">Public callable contract.</param>
 [CLSCompliant(false)]
 public sealed record ConfidentialPublicEntry(uint Slot, ConfidentialCallableInterface Interface);
+/// <summary>Exact module-relative call site and target slot.</summary>
+/// <param name="CallerSlot">Calling module slot.</param>
+/// <param name="InstructionOrdinal">Instruction ordinal in the caller.</param>
+/// <param name="TargetSlot">Target module slot.</param>
 [CLSCompliant(false)]
 public readonly record struct ConfidentialCallSite(uint CallerSlot, uint InstructionOrdinal, uint TargetSlot);
 
@@ -42,16 +49,23 @@ public sealed class ConfidentialMixedModule
         BoundaryCalls = Array.AsReadOnly(sites.ToArray());
     }
 
+    /// <summary>Number of slots in the mixed module.</summary>
     public int SlotCount => clear.Length;
+    /// <summary>Public entry declarations; not invocation capabilities.</summary>
     [CLSCompliant(false)]
     public IReadOnlyList<ConfidentialPublicEntry> PublicEntries { get; }
+    /// <summary>Recorded module-relative boundary call sites.</summary>
     [CLSCompliant(false)]
     public IReadOnlyList<ConfidentialCallSite> BoundaryCalls { get; }
+    /// <summary>Determine whether a slot has no clear code body.</summary>
     [CLSCompliant(false)]
     public bool IsProtected(uint slot) => clear[checked((int)slot)].Length == 0;
+    /// <summary>Return a copy of the clear code representation for the selected slot.</summary>
     [CLSCompliant(false)]
     public byte[] ExportClearCode(uint slot) => clear[checked((int)slot)].ToArray();
+    /// <summary>Return a copy of the encrypted protection group.</summary>
     public byte[] ExportEnvelope() => envelope.ToArray();
+    /// <summary>Return a copy of the public mixed-module manifest.</summary>
     public byte[] ExportManifest() => manifest.ToArray();
     /// <summary>Exact artifact identity; authenticate independently before consuming.</summary>
     public byte[] ExportDigest()
@@ -64,11 +78,13 @@ public sealed class ConfidentialMixedModule
     }
 }
 
+/// <summary>Compiler and verifier for mixed clear and protected callable packages.</summary>
 public static class ConfidentialMixedModuleCompiler
 {
     private static readonly ushort[] Tables = [0x10, 0x11, 0x12, 0x13, 0x14, 0x15, 0x18];
     private const int MaxSlots = 4096;
 
+    /// <summary>Compile a mixed-module projection under the specified protection policy.</summary>
     public static ConfidentialMixedModule Compile(string source, string authority,
         ExtensionOpcodeLink link, ConfidentialProtectionProfile profile, ConfidentialRecipient device,
         ConfidentialRecipient authorizer, IConfidentialKemEncapsulator sender) =>

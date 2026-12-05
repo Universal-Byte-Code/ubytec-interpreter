@@ -12,10 +12,12 @@ public enum ConfidentialProtectionProfile { SoftwareDual = 1, TpmDual = 2, Attes
 /// authenticate the public key and validate its encoding through the KEM provider.</summary>
 public sealed class ConfidentialRecipient
 {
+    /// <summary>Raw ML-KEM-768 encapsulation key length in bytes.</summary>
     public const int PublicKeyBytes = 1184;
     private readonly byte[] publicKey;
     private readonly byte[] keyId;
 
+    /// <summary>Snapshot a raw encapsulation key and derive its domain-separated identity.</summary>
     public ConfidentialRecipient(ReadOnlySpan<byte> publicKey)
     {
         if (publicKey.Length != PublicKeyBytes)
@@ -27,8 +29,11 @@ public sealed class ConfidentialRecipient
         keyId = hash.GetHashAndReset();
     }
 
+    /// <summary>Return a defensive copy of the raw encapsulation key.</summary>
     public byte[] ExportPublicKey() => publicKey.ToArray();
+    /// <summary>Return the domain-separated key identifier bytes.</summary>
     public byte[] ExportKeyId() => keyId.ToArray();
+    /// <summary>Hexadecimal encoding of the key identity.</summary>
     public string KeyId => Convert.ToHexString(keyId);
 }
 
@@ -38,6 +43,7 @@ public sealed class ConfidentialProtectionContext
 {
     private readonly byte[] digest;
 
+    /// <summary>Bind the entity context to an exact profile and two distinct ordered recipients.</summary>
     public ConfidentialProtectionContext(ReadOnlySpan<byte> entityContextDigest,
         ConfidentialProtectionProfile profile, ConfidentialRecipient device, ConfidentialRecipient authority)
     {
@@ -60,10 +66,15 @@ public sealed class ConfidentialProtectionContext
         digest = hash.GetHashAndReset();
     }
 
+    /// <summary>Required protection profile, without implicit fallback.</summary>
     public ConfidentialProtectionProfile Profile { get; }
+    /// <summary>Recipient occupying the device role.</summary>
     public ConfidentialRecipient Device { get; }
+    /// <summary>Recipient occupying the independent authority role.</summary>
     public ConfidentialRecipient Authority { get; }
+    /// <summary>Hexadecimal policy digest.</summary>
     public string Digest => Convert.ToHexString(digest);
+    /// <summary>Return a defensive copy of the policy digest.</summary>
     public byte[] ExportDigest() => digest.ToArray();
 }
 
@@ -74,6 +85,7 @@ public sealed record ConfidentialEncapsulation(byte[] Ciphertext, byte[] SharedS
 /// <summary>Public-key operation only; sender need not hold decapsulation authority.</summary>
 public interface IConfidentialKemEncapsulator
 {
+    /// <summary>Encapsulate to the specified recipient using the configured KEM.</summary>
     ConfidentialEncapsulation Encapsulate(ConfidentialRecipient recipient);
 }
 
@@ -84,6 +96,7 @@ public sealed record ConfidentialOpenAuthorization(ConfidentialRecipientRole Rol
     ConfidentialProtectionProfile Profile, ConfidentialRecipient Recipient,
     string ContextDigest, string EnvelopeDigest);
 
+/// <summary>Trusted decapsulation adapter subject to the selected recipient and protection policy.</summary>
 public interface IConfidentialKemDecapsulator
 {
     /// <summary>Return a fresh owned 32-byte secret. The caller erases it.
@@ -95,6 +108,7 @@ public interface IConfidentialKemDecapsulator
 /// publisher trust implementation is supplied here. The low-level envelope is not admission.</summary>
 public static class PortableConfidentialProtection
 {
+    /// <summary>Protect the payload under the exact dual-recipient policy.</summary>
     public static byte[] Seal(ReadOnlySpan<byte> payload, ConfidentialProtectionContext context,
         IConfidentialKemEncapsulator encapsulator)
     {

@@ -11,6 +11,11 @@ namespace Ubytec.Language.Portable;
 public sealed record ConfidentialEntityPolicy(ConfidentialProtectionProfile Profile,
     ConfidentialRecipient Device, ConfidentialRecipient Authority);
 
+/// <summary>Trusted policy and adapters for opening a protected partition.</summary>
+/// <param name="Policy">Required recipient policy.</param>
+/// <param name="Device">Device decapsulation adapter.</param>
+/// <param name="Authority">Authority decapsulation adapter.</param>
+/// <param name="Authorize">Trusted authorization callback.</param>
 public sealed record ConfidentialEntityOpenPolicy(ConfidentialEntityPolicy Policy,
     IConfidentialKemDecapsulator Device, IConfidentialKemDecapsulator Authority,
     Func<ConfidentialOpenAuthorization, IConfidentialKemDecapsulator, bool> Authorize)
@@ -28,14 +33,21 @@ internal sealed record ConfidentialEntitySelection(uint Slot, Guid DeclarationId
 public abstract class ConfidentialPartitionSource
 {
     private protected ConfidentialPartitionSource() { }
+    /// <summary>Opaque protected slot positions in canonical order.</summary>
     public abstract IReadOnlyList<uint> ProtectedSlots { get; }
+    /// <summary>Return the pinned source artifact identity.</summary>
     public abstract byte[] ExportSourcePin();
+    /// <summary>Return the public partition manifest.</summary>
     public abstract byte[] ExportManifest();
+    /// <summary>Return the encrypted partition directory.</summary>
     public abstract byte[] ExportDirectory();
+    /// <summary>Return the encrypted body at the requested protected slot.</summary>
     public abstract byte[] ExportEntity(uint slot);
+    /// <summary>Return the partitioned artifact identity.</summary>
     public abstract byte[] ExportDigest();
 }
 
+/// <summary>In-memory immutable partition package backed by defensive copies.</summary>
 [CLSCompliant(false)]
 public sealed class ConfidentialPartitionedModule : ConfidentialPartitionSource
 {
@@ -50,12 +62,18 @@ public sealed class ConfidentialPartitionedModule : ConfidentialPartitionSource
         foreach (var body in bodies) this.bodies.Add(body.Key, body.Value.ToArray());
         ProtectedSlots = Array.AsReadOnly(this.bodies.Keys.ToArray());
     }
+    /// <summary>Opaque protected slot positions in canonical order.</summary>
     public override IReadOnlyList<uint> ProtectedSlots { get; }
+    /// <summary>Return a copy of the source artifact pin.</summary>
     public override byte[] ExportSourcePin() => sourcePin.ToArray();
+    /// <summary>Return a copy of the public manifest.</summary>
     public override byte[] ExportManifest() => manifest.ToArray();
+    /// <summary>Return a copy of the encrypted directory.</summary>
     public override byte[] ExportDirectory() => directory.ToArray();
+    /// <summary>Return a copy of an encrypted body or reject an unknown slot.</summary>
     public override byte[] ExportEntity(uint slot) => bodies.TryGetValue(slot, out var body)
         ? body.ToArray() : throw new InvalidDataException("Unknown protected slot.");
+    /// <summary>Compute the domain-separated partitioned artifact digest.</summary>
     public override byte[] ExportDigest()
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -80,6 +98,7 @@ public sealed class ConfidentialPartitionedModule : ConfidentialPartitionSource
 /// device recipients may be shared. No unselected body is opened during validation.</summary>
 public static class ConfidentialEntityPartitioner
 {
+    /// <summary>Convert an authenticated mixed module into independently protected entity partitions.</summary>
     public static ConfidentialPartitionedModule Partition(ConfidentialMixedModule source,
         ReadOnlySpan<byte> expectedSourceDigest, ExtensionOpcodeLink link,
         ConfidentialEntityOpenPolicy sourcePolicy, ConfidentialEntityPolicy directoryPolicy,

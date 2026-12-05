@@ -9,9 +9,11 @@ namespace Ubytec.Crypto.Tpm;
 public sealed record TpmAuthorityNvPublic(byte[] Name, byte[] Policy, bool Sha256Extend,
     bool Written, bool NonOrderly, bool PolicyWriteOnly, bool ResetProtected);
 
+/// <summary>Independent pins for an initialized TPM authority NV index and artifact.</summary>
 public sealed class TpmAuthorityEnrollment
 {
     private readonly byte[] artifact, name, policy, baseline;
+    /// <summary>Validate and snapshot the artifact, NV Name, policy and baseline pins.</summary>
     public TpmAuthorityEnrollment(ReadOnlySpan<byte> artifact, ReadOnlySpan<byte> name,
         ReadOnlySpan<byte> policy, ReadOnlySpan<byte> baseline)
     {
@@ -23,9 +25,13 @@ public sealed class TpmAuthorityEnrollment
         this.policy = policy.ToArray(); this.baseline = baseline.ToArray();
     }
 
+    /// <summary>Return the enrolled artifact digest.</summary>
     public byte[] ExportArtifact() => artifact.ToArray();
+    /// <summary>Return the enrolled initialized NV Name.</summary>
     public byte[] ExportName() => name.ToArray();
+    /// <summary>Return the enrolled authorization policy digest.</summary>
     public byte[] ExportPolicy() => policy.ToArray();
+    /// <summary>Return the enrolled initial root.</summary>
     public byte[] ExportBaseline() => baseline.ToArray();
 
     internal void RequireMatch(TpmAuthorityNvPublic area)
@@ -45,13 +51,18 @@ public sealed class TpmAuthorityEnrollment
 /// No production implementation may silently substitute software state.</summary>
 public interface ITpmAuthorityNvTransport
 {
+    /// <summary>Acquire an authenticated serialized lease for the enrolled index.</summary>
     ITpmAuthorityNvLease Acquire(TpmAuthorityEnrollment enrollment);
 }
 
+/// <summary>Serialized authenticated access to an enrolled NV index.</summary>
 public interface ITpmAuthorityNvLease : IDisposable
 {
+    /// <summary>Read authenticated NV public-area evidence.</summary>
     TpmAuthorityNvPublic ReadPublic();
+    /// <summary>Read the root through a command pinned to the enrolled index.</summary>
     byte[] ReadRootPinned();
+    /// <summary>Extend the enrolled index through an authorized pinned command.</summary>
     void ExtendPinned(ReadOnlyMemory<byte> input);
 }
 
@@ -72,6 +83,7 @@ public sealed class TpmExtendAuthorityAnchor : IConfidentialAuthorityAnchor
     private readonly TpmAuthorityEnrollment enrollment;
     private readonly ITpmAuthorityRecordStore records;
 
+    /// <summary>Bind the transport, enrollment and content-addressed record store.</summary>
     public TpmExtendAuthorityAnchor(ITpmAuthorityNvTransport transport,
         TpmAuthorityEnrollment enrollment, ITpmAuthorityRecordStore records)
     {
@@ -182,6 +194,7 @@ public sealed class TpmExtendAuthorityAnchor : IConfidentialAuthorityAnchor
 public sealed class TpmAuthorityFileRecordStore : ITpmAuthorityRecordStore
 {
     private readonly string directory;
+    /// <summary>Bind the filesystem directory used for content-addressed records.</summary>
     public TpmAuthorityFileRecordStore(string directory)
     {
         this.directory = Path.GetFullPath(directory);

@@ -21,6 +21,7 @@ public sealed class TpmKemEnrollment
 {
     private readonly byte[] name, qualifiedName, policy;
 
+    /// <summary>Validate and snapshot the recipient, TPM object identity and authorization policy.</summary>
     public TpmKemEnrollment(ConfidentialRecipient recipient, ReadOnlySpan<byte> name,
         ReadOnlySpan<byte> qualifiedName, ReadOnlySpan<byte> policy)
     {
@@ -34,9 +35,13 @@ public sealed class TpmKemEnrollment
         this.policy = policy.ToArray();
     }
 
+    /// <summary>Enrolled recipient identity.</summary>
     public ConfidentialRecipient Recipient { get; }
+    /// <summary>Return a copy of the enrolled TPM Name.</summary>
     public byte[] ExportName() => name.ToArray();
+    /// <summary>Return a copy of the enrolled TPM Qualified Name.</summary>
     public byte[] ExportQualifiedName() => qualifiedName.ToArray();
+    /// <summary>Return a copy of the authorization policy digest.</summary>
     public byte[] ExportPolicy() => policy.ToArray();
 
     private static bool ValidSha256Name(ReadOnlySpan<byte> value) =>
@@ -63,7 +68,9 @@ public sealed class TpmKemEnrollment
 /// simulation or fallback may implement a production hardware profile.</summary>
 public interface ITpmKemTransport
 {
+    /// <summary>Discover capabilities through the trusted hardware transport.</summary>
     TpmKemCapabilities DiscoverCapabilities();
+    /// <summary>Read authenticated public-area data for the provisioned key.</summary>
     TpmKemPublicArea ReadPublic();
 
     /// <summary>Atomically select/check the enrolled object identity and execute
@@ -85,6 +92,7 @@ public sealed class TpmMlKem768Device : IConfidentialKemDecapsulator
     private readonly ITpmKemTransport transport;
     private readonly TpmKemEnrollment enrollment;
 
+    /// <summary>Bind an enrolled recipient to a trusted hardware transport and verify capabilities.</summary>
     public TpmMlKem768Device(ITpmKemTransport transport, TpmKemEnrollment enrollment)
     {
         ArgumentNullException.ThrowIfNull(transport);
@@ -94,8 +102,10 @@ public sealed class TpmMlKem768Device : IConfidentialKemDecapsulator
         CheckHardware();
     }
 
+    /// <summary>Recipient pinned by the enrollment.</summary>
     public ConfidentialRecipient Recipient => enrollment.Recipient;
 
+    /// <summary>Decapsulate for the required device role and non-attested TPM profile without software fallback.</summary>
     public byte[] Decapsulate(ConfidentialOpenAuthorization authorization, ReadOnlyMemory<byte> ciphertext)
     {
         ArgumentNullException.ThrowIfNull(authorization);
