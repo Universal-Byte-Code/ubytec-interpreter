@@ -1251,6 +1251,75 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
             Assert.Same(sites[(i + (i >= 201 ? 1 : 0)) % period], optimized.Events[i].Effect!.Typed);
     }
 
+    [Theory]
+    [InlineData(17)]
+    [InlineData(31)]
+    [InlineData(97)]
+    [InlineData(256)]
+    public void LongInstructionPeriodLearnsFromCommittedPagesAndPreservesReplay(int period)
+    {
+        const int count = 2048;
+        var session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var sites = Enumerable.Range(0, period).Select(i =>
+            new PortableTypedEventData(activation, new(activation, i, "00"))).ToArray();
+        using var baseline = new PortableEventPublication(session, count, PortableEventDomain.Semantic);
+        using var optimized = new PortableEventPublication(session, count, PortableEventDomain.Semantic);
+        baseline.DisableLongInstructionPeriods();
+        PortablePublishedEvent? priorExport = null;
+        foreach (var ledger in new[] { baseline, optimized })
+        {
+            ledger.EnableCausalIndex(PortableLiveCausalMode.Verify);
+            for (int i = 0; i < count; ++i)
+            {
+                ledger.PublishTypedInstruction(new(context, (ulong)i + 1), (ulong)i + 1,
+                    sites[i % period], Array.Empty<PortableRuntimeEventId>());
+                if (ReferenceEquals(ledger, optimized) && i == 98) priorExport = ledger.Events[65];
+            }
+        }
+        Assert.Equal(0, baseline.LearnedLongInstructionPeriods);
+        Assert.Equal(1, optimized.LearnedLongInstructionPeriods);
+        Assert.Equal(period, optimized.LongestLearnedInstructionPeriod);
+        Assert.True(optimized.PredictedInstructionPageCount >= 48);
+        Assert.True(optimized.PredictedInstructionPageCount > baseline.PredictedInstructionPageCount);
+        Assert.Same(priorExport, optimized.Events[65]);
+        using var expected = new PortableSnapshotTrace(baseline.Events);
+        using var actual = new PortableSnapshotTrace(optimized.Events);
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected, actual));
+        Assert.Equal(CausalRelation.Before, optimized.CompareCausal(new(context, 1), new(context, count)));
+        for (int i = 0; i < count; ++i)
+            Assert.Same(sites[i % period], optimized.Events[i].Effect!.Typed);
+    }
+
+    [Fact]
+    public void LongInstructionPeriodRejectsNonRepeatingReferencesAndRecoversAfterDeviation()
+    {
+        const int count = 2048, period = 97;
+        var session = Guid.NewGuid();
+        var context = new PortableRuntimeContextId(session, 1);
+        var activation = new PortableTypedActivationSite(1, 2, 0, "test-digest");
+        var sites = Enumerable.Range(0, period).Select(i =>
+            new PortableTypedEventData(activation, new(activation, i, "00"))).ToArray();
+        using var ledger = new PortableEventPublication(session, count, PortableEventDomain.Semantic);
+        // Equal metadata values are not interchangeable occurrence references.
+        for (int i = 0; i < 512; ++i)
+            ledger.PublishTypedInstruction(new(context, (ulong)i + 1), (ulong)i + 1,
+                new(activation, new(activation, i % period, "00")), Array.Empty<PortableRuntimeEventId>());
+        Assert.Equal(0, ledger.LearnedLongInstructionPeriods);
+        for (int i = 512; i < count; ++i)
+        {
+            var site = sites[(i + (i >= 1153 ? 1 : 0)) % period];
+            ledger.PublishTypedInstruction(new(context, (ulong)i + 1), (ulong)i + 1,
+                site, Array.Empty<PortableRuntimeEventId>());
+        }
+        Assert.True(ledger.LearnedLongInstructionPeriods >= 1);
+        Assert.True(ledger.PredictedInstructionPageCount > 0);
+        Assert.True(ledger.InstructionPredictionFallbackCount > 0);
+        for (int i = 512; i < count; ++i)
+            Assert.Same(sites[(i + (i >= 1153 ? 1 : 0)) % period], ledger.Events[i].Effect!.Typed);
+    }
+
     [Fact]
     public void ExtendedInstructionRegionsMatchIndependentPagesAcrossPrefixAndGap()
     {

@@ -414,6 +414,8 @@ internal sealed class PortableDeferredInstructionPage
             return new(basis[lane].Advance(pattern.Stride(lane), step), pattern.Site(offset));
         }
 
+        internal int LanePeriod => basis.Length;
+        internal int SitePeriod => pattern.SitePeriod;
         internal bool SharesGeometryWith(AffineRows other) => pattern.SharesGeometryWith(other.Pattern);
         private AffinePattern Pattern => pattern;
 
@@ -580,6 +582,69 @@ internal sealed class PortableDeferredInstructionPage
         if (compressed is null) return false;
         System.Threading.Volatile.Write(ref data, compressed);
         return true;
+    }
+
+    // Learn longer metadata periods from already committed dense pages.
+    // Probe only cold, locally aperiodic pages, never the successful short
+    // predictor. The caller supplies an exact contiguous suffix, at most
+    // sixteen pages. No old page or exported event is rewritten.
+    internal const int MaximumLearnedSitePeriod = 256;
+    internal const int LearningPageBudget = 2 * MaximumLearnedSitePeriod / Size;
+    internal bool NeedsLongPeriodLearning =>
+        !CompletedPrediction && !ExtendsAffineRegion && committed == uint.MaxValue &&
+        System.Threading.Volatile.Read(ref data) is AffineRows region && region.SitePeriod == Size;
+
+    internal bool IsDenseCommittedPage(Guid expectedSession, int expectedStart) =>
+        session == expectedSession && start == expectedStart && committed == uint.MaxValue &&
+        !predicting && System.Threading.Volatile.Read(ref data) is AffineRows;
+
+    private static Row WindowRow(ReadOnlySpan<PortableDeferredInstructionPage?> pages, int offset) =>
+        pages[offset >> Shift]!.ReadRow(offset & Mask);
+
+    internal int TryLearnLongPeriod(ReadOnlySpan<PortableDeferredInstructionPage?> pages)
+    {
+        if (!NeedsLongPeriodLearning || pages.Length is < 2 or > LearningPageBudget ||
+            !ReferenceEquals(pages[^1], this)) return 0;
+        int origin = pages[0]!.Start;
+        for (int p = 0; p < pages.Length; ++p)
+            if (pages[p]?.IsDenseCommittedPage(session, origin + p * Size) != true) return 0;
+        int count = pages.Length * Size;
+        var last = WindowRow(pages, count - 1).Typed;
+        int lanes = ((AffineRows)data).LanePeriod;
+        Span<Coordinates> basis = stackalloc Coordinates[8];
+        Span<Coordinates> strides = stackalloc Coordinates[8];
+        // Coordinate period is still bounded to the already supported
+        // eight lanes. Derive from the oldest observed row, not from a
+        // predicted future row, and verify the entire observed suffix.
+        for (int i = 0; i < lanes; ++i)
+        {
+            basis[i] = WindowRow(pages, i).Position;
+            strides[i] = WindowRow(pages, i + lanes).Position.Difference(basis[i]);
+        }
+        for (int i = 0; i < count; ++i)
+            if (WindowRow(pages, i).Position !=
+                basis[i % lanes].Advance(strides[i % lanes], (ulong)(i / lanes))) return 0;
+
+        int limit = Math.Min(MaximumLearnedSitePeriod, count / 2);
+        for (int period = Size / 2 + 1; period <= limit; ++period)
+        {
+            if (!ReferenceEquals(last, WindowRow(pages, count - 1 - period).Typed)) continue;
+            bool exact = true;
+            for (int i = period; i < count && exact; ++i)
+                exact = ReferenceEquals(WindowRow(pages, i).Typed, WindowRow(pages, i % period).Typed);
+            if (!exact) continue;
+            // Allocate only on successful discovery. The region has a
+            // page-aligned historical origin and exact occurrence refs.
+            var sites = new PortableTypedEventData[period];
+            for (int i = 0; i < period; ++i) sites[i] = WindowRow(pages, i).Typed;
+            var pattern = new AffinePattern(strides[..lanes].ToArray(), sites);
+            var learned = new AffineRows(origin, basis[..lanes].ToArray(), pattern);
+            // Readers holding this page can use either exact immutable
+            // representation. The page's lazy export cache is unchanged.
+            System.Threading.Volatile.Write(ref data, learned);
+            return period;
+        }
+        return 0;
     }
 
     internal bool IsAffine => !predicting && System.Threading.Volatile.Read(ref data) is AffineRows;
@@ -1088,7 +1153,48 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
     private bool _independentInstructionGeometry;
     private bool _independentInstructionRegions;
     private bool _nonpredictiveInstructionPages;
+    private bool _disableLongInstructionPeriods;
+    private PortableDeferredInstructionPage?[]? _longPeriodWindow;
     private PortableDeferredInstructionPage? _lastAffinePage;
+    internal int LearnedLongInstructionPeriods { get; private set; }
+    internal int LongestLearnedInstructionPeriod { get; private set; }
+
+    internal void DisableLongInstructionPeriods()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_events.Count != 0) throw new InvalidOperationException("Publication already started.");
+        _disableLongInstructionPeriods = true;
+    }
+
+    private void LearnLongInstructionPeriod(PortableDeferredInstructionPage page)
+    {
+        if (_disableLongInstructionPeriods || _nonpredictiveInstructionPages ||
+            _independentInstructionRegions || _unmemoizedInstructionPatterns ||
+            !page.NeedsLongPeriodLearning) return;
+        const int size = PortableDeferredInstructionPage.Size;
+        // A bounded probe every four pages amortizes negative learning.
+        // No allocations or probes occur on the successful predictor.
+        if ((_instructionPageStart / size & 3) != 3) return;
+        var window = _longPeriodWindow ??= new PortableDeferredInstructionPage?[
+            PortableDeferredInstructionPage.LearningPageBudget];
+        int first = window.Length;
+        for (int start = _instructionPageStart; start >= 0 && first != 0; start -= size)
+        {
+            if (_events[start].Storage is not PortableDeferredInstructionPage prior ||
+                !prior.IsDenseCommittedPage(session, start)) break;
+            window[--first] = prior;
+        }
+        try
+        {
+            int period = page.TryLearnLongPeriod(window.AsSpan(first));
+            if (period != 0)
+            {
+                LearnedLongInstructionPeriods++;
+                LongestLearnedInstructionPeriod = Math.Max(LongestLearnedInstructionPeriod, period);
+            }
+        }
+        finally { Array.Clear(window, first, window.Length - first); }
+    }
     internal int PredictedInstructionPageCount { get; private set; }
     internal int InstructionPredictionFallbackCount { get; private set; }
 
@@ -1148,6 +1254,7 @@ public sealed class PortableEventPublication(Guid session, int maxEvents = 100_0
             {
                 AffineInstructionPageCount++;
                 if (_instructionPage.ExtendsAffineRegion) ExtendedInstructionPageCount++;
+                LearnLongInstructionPeriod(_instructionPage);
                 _lastAffinePage = _instructionPage;
             }
         }
