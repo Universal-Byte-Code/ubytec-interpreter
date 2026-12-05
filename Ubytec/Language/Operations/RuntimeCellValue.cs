@@ -62,6 +62,39 @@ internal static class RuntimeCellOperand
         publicBooleanMemo && value.Type == PrimitiveType.Bool && value.Visibility == PortableEventVisibility.Public &&
         value.Bits is 0 or 1 ? (value.Bits == 0 ? PublicFalse : PublicTrue) : new Operand.Value(value);
 
+    // Fixed, lazily initialized tables of immutable public constants.
+    // No guest-dependent insertion, no secret lookup, no canonicalization.
+    private const int SmallIntegerCount = 256;
+    private static Operand[] MakeSmallIntegers(PrimitiveType type)
+    {
+        var table = new Operand[SmallIntegerCount];
+        for (int i = 0; i < table.Length; ++i)
+            table[i] = new Operand.Value(new(type, i));
+        return table;
+    }
+
+    private static class PublicInt64Constants
+    {
+        internal static readonly Operand[] Values = MakeSmallIntegers(PrimitiveType.Int64);
+    }
+
+    private static class PublicUInt64Constants
+    {
+        internal static readonly Operand[] Values = MakeSmallIntegers(PrimitiveType.UInt64);
+    }
+
+    internal static Operand MaterializeArithmeticScalar(RuntimeCellValue value,
+        bool publicBooleanMemo, bool publicSmallIntegerMemo)
+    {
+        if (publicSmallIntegerMemo && value.Visibility == PortableEventVisibility.Public &&
+            (ulong)value.Bits < SmallIntegerCount)
+        {
+            if (value.Type == PrimitiveType.Int64) return PublicInt64Constants.Values[(int)value.Bits];
+            if (value.Type == PrimitiveType.UInt64) return PublicUInt64Constants.Values[(int)value.Bits];
+        }
+        return MaterializeScalar(value, publicBooleanMemo);
+    }
+
     internal static Operand Raw(ulong bits) => Typed(PrimitiveType.Default, bits);
     internal static Operand Typed(PrimitiveType type, ulong bits, PortableEventVisibility visibility = PortableEventVisibility.Public) =>
         new Operand.Value(Cell(type, bits, visibility));

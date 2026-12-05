@@ -83,7 +83,7 @@ internal static class PortableTypedTemporal
         bool publicBooleanMemo = true, bool swapLocalScratch = true,
         bool unchangedLocalStack = true, bool localStackSuffix = true,
         bool bindingStackSuffix = true, bool extendedStackSuffix = true, bool localStackRotation = true,
-        bool indexedStackEdits = true)
+        bool indexedStackEdits = true, bool publicSmallIntegerMemo = true)
     {
         if (maxMessages <= 0 || maxIndividuals <= 0 || maxLoans <= 0 || fuel is < 1 or > 1_000_000 || maxDepth is < 1 or > 128 ||
             entries.Count is < 1 or > 128 || functions.Count == 0 ||
@@ -129,7 +129,8 @@ internal static class PortableTypedTemporal
             publicBooleanMemo: publicBooleanMemo, swapLocalScratch: swapLocalScratch,
             unchangedLocalStack: unchangedLocalStack, localStackSuffix: localStackSuffix,
             bindingStackSuffix: bindingStackSuffix, extendedStackSuffix: extendedStackSuffix,
-            localStackRotation: localStackRotation, indexedStackEdits: indexedStackEdits);
+            localStackRotation: localStackRotation, indexedStackEdits: indexedStackEdits,
+            publicSmallIntegerMemo: publicSmallIntegerMemo);
     }
 
     internal static RuntimeExecutionSession.Outcome<PortableTypedTemporalResult> RunOwnedModule(
@@ -295,7 +296,8 @@ internal static class PortableTypedTemporal
             PortableTypedLinkResult? linked, IReadOnlyDictionary<string, PortableTypedResidence>? persistent,
             string? closedDigest, bool specializeRegions, bool recurrentRegions, bool causalShapeMemo,
             bool jointRegionPlanning, bool ordinaryTurnReceipts, bool ordinaryLocalWorkspaces, bool singleBindingReceipts,
-            bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit, bool publicBooleanMemo, bool swapLocalScratch, bool unchangedLocalStack, bool localStackSuffix, bool bindingStackSuffix, bool extendedStackSuffix, bool localStackRotation, bool indexedStackEdits)
+            bool designationMemo, bool primitiveTypeMemo, bool fastLocalCommit, bool publicBooleanMemo, bool swapLocalScratch, bool unchangedLocalStack, bool localStackSuffix, bool bindingStackSuffix, bool extendedStackSuffix, bool localStackRotation, bool indexedStackEdits,
+            bool publicSmallIntegerMemo)
         {
             JointRegionPlanning = specializeRegions && recurrentRegions && jointRegionPlanning;
             OrdinaryTurnReceipts = specializeRegions && ordinaryTurnReceipts;
@@ -344,7 +346,8 @@ internal static class PortableTypedTemporal
                     }
                     var topology = new PortableTypedLexicalTopology(local);
                     Sites[index] = new(new(m, f), local, topology,
-                        specializeRegions ? new PortableTypedRegionPlan(local, topology, recurrentRegions, shapes, publicBooleanMemo) : null);
+                        specializeRegions ? new PortableTypedRegionPlan(local, topology, recurrentRegions, shapes, publicBooleanMemo,
+                            publicSmallIntegerMemo) : null);
                 }
             }
             if (Sites.Any(s => s is null)) throw new InvalidDataException("Incomplete typed temporal partition.");
@@ -398,7 +401,7 @@ internal static class PortableTypedTemporal
         bool designationMemo = false, bool primitiveTypeMemo = false, bool fastLocalCommit = false,
         bool publicBooleanMemo = false, bool swapLocalScratch = false, bool unchangedLocalStack = false, bool localStackSuffix = false,
         bool bindingStackSuffix = false, bool extendedStackSuffix = false, bool localStackRotation = false,
-        bool indexedStackEdits = false)
+        bool indexedStackEdits = false, bool publicSmallIntegerMemo = false)
     {
         if (!ownedAdmission) PortableNominalExecutionGate.RequireUnowned(admitted);
         coordinator.RequireTypedBatchCapacity(roots.Length, EventBound(roots.Length, fuel, maxDepth, admitted));
@@ -456,7 +459,7 @@ internal static class PortableTypedTemporal
             ?? PortableDesignationProvenance.InferModule(admitted, maxStack);
         var dispatch = new Dispatch(coordinator, admitted, linked, persistent, closedDigest,
             specializeRegions && !ownedAdmission && linked is null && persistent is null, recurrentRegions, causalShapeMemo, jointRegionPlanning, ordinaryTurnReceipts, ordinaryLocalWorkspaces, singleBindingReceipts,
-            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo, swapLocalScratch, unchangedLocalStack, localStackSuffix, bindingStackSuffix, extendedStackSuffix, localStackRotation, indexedStackEdits);
+            designationMemo, primitiveTypeMemo, fastLocalCommit, publicBooleanMemo, swapLocalScratch, unchangedLocalStack, localStackSuffix, bindingStackSuffix, extendedStackSuffix, localStackRotation, indexedStackEdits, publicSmallIntegerMemo);
         return RuntimeExecutionSession.Run<int, Context, Prepared, PortableTypedTemporalResult>(
             coordinator, dispatch.Residences[0].Instance, roots,
             (id, root) =>

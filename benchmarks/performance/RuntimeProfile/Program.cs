@@ -38,6 +38,7 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-extended-stack-suffix", "paired_extended_suffix");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-rotation", "paired_rotation");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-indexed-stack-edits", "paired_indexed_edits");
+        RunPairedFastCommit(workload, expected, expectedContexts, "no-public-small-integer-memo", "paired_small_integer_memo");
         RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-suffix", "paired_all_suffix");
         return;
     }
@@ -59,6 +60,8 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-local-stack-suffix", "paired_stack_suffix");
     if (workload is "scalar" or "two-parallel" or "two-serial")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-binding-stack-suffix", "paired_binding_suffix");
+    if (workload is "scalar" or "two-parallel" or "two-serial")
+        RunPairedFastCommit(workload, expected, expectedContexts, "no-public-small-integer-memo", "paired_small_integer_memo");
     return;
 }
 Func<Outcome> execute = Workload(workload, new ProfileOptions(mode));
@@ -158,7 +161,8 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         bindingStackSuffix: options.Name != "no-binding-stack-suffix",
         extendedStackSuffix: options.Name != "no-extended-stack-suffix",
         localStackRotation: options.Name != "no-local-stack-rotation",
-        indexedStackEdits: options.Name != "no-indexed-stack-edits");
+        indexedStackEdits: options.Name != "no-indexed-stack-edits",
+        publicSmallIntegerMemo: options.Name != "no-public-small-integer-memo");
 
 static Func<Outcome> LongLoop(ProfileOptions options)
 {
@@ -345,7 +349,7 @@ static void RunAblation(string workload, long? expected, int contexts)
 {
     string[] names = ["adaptive", "disabled", "sparse", "no-feedback", "no-shapes",
         "no-frontier", "fixed-parallel", "no-joint", "no-period-hints",
-        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "stable-round-dispatch", "no-public-boolean-memo", "no-local-scratch-swap", "no-unchanged-local-stack", "no-local-stack-suffix", "no-binding-stack-suffix", "no-extended-stack-suffix", "no-local-stack-rotation", "no-indexed-stack-edits"];
+        "no-long-periods", "no-geometry-sharing", "no-local-advance", "reset-adaptive-history", "no-ordinary-receipts", "no-ordinary-local-workspaces", "no-single-binding-receipts", "no-designation-memo", "no-primitive-type-memo", "no-fast-local-commit", "no-adaptive-backoff", "no-adaptive-gap-serial", "stable-round-dispatch", "no-public-boolean-memo", "no-local-scratch-swap", "no-unchanged-local-stack", "no-local-stack-suffix", "no-binding-stack-suffix", "no-extended-stack-suffix", "no-local-stack-rotation", "no-indexed-stack-edits", "no-public-small-integer-memo"];
     var variants = names.Select(name => Workload(workload, new ProfileOptions(name))).ToArray();
     int events;
     // Replay equivalence is checked outside the timed interval. All

@@ -25,6 +25,7 @@ internal sealed class PortableTypedRegionPlan
     private PortableCausalRegionHistory? causalHistory;
     private readonly ShapeMemo? sharedShapes;
     private readonly bool publicBooleanMemo;
+    private readonly bool publicSmallIntegerMemo;
 
     // Only serial commit records observations. The shared memo owns
     // normalized immutable steps, not activation/PC or causal identities.
@@ -73,10 +74,12 @@ internal sealed class PortableTypedRegionPlan
     }
 
     internal PortableTypedRegionPlan(PortableTypedFunction function, PortableTypedLexicalTopology topology,
-        bool recurrentRegions = true, ShapeMemo? sharedShapes = null, bool publicBooleanMemo = false)
+        bool recurrentRegions = true, ShapeMemo? sharedShapes = null, bool publicBooleanMemo = false,
+        bool publicSmallIntegerMemo = false)
     {
         this.sharedShapes = sharedShapes;
         this.publicBooleanMemo = publicBooleanMemo;
+        this.publicSmallIntegerMemo = publicSmallIntegerMemo;
         // Binding indices are ordered exactly as in the admitted declaration.
         // Only static ownership is cached, never a dynamic scope or binding ID.
         bindingsByRegion = Enumerable.Range(0, function.Bindings.Count)
@@ -228,7 +231,8 @@ internal sealed class PortableTypedRegionPlan
                 if (unary) result = RuntimeCellOperand.UnaryValue(step.Opcode, right, type);
                 else if (!RuntimeCellOperand.TryBinaryValue(step.Opcode, left, right, type, out result))
                     throw new InvalidDataException("Typed reference scalar trap.");
-                append = RuntimeCellOperand.MaterializeScalar(result, !unary && publicBooleanMemo);
+                append = RuntimeCellOperand.MaterializeArithmeticScalar(result,
+                    !unary && publicBooleanMemo, publicSmallIntegerMemo);
                 break;
             }
             case Kind.BranchFalse when stack.Count >= 1:
