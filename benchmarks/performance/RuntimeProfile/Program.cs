@@ -58,6 +58,7 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_certified_region_admission", "certified-region-admission");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_certified_region_continuation", "certified-region-continuation");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_region_event_identity", "direct-region-event-identity");
+        RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_prevalidated_local_commit", "prevalidated-local-commit");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_inline_operand_stack", "inline-operand-stack");
         RunPairedFastCommit(workload, expected, expectedContexts, "inline-operand-stack-legacy", "paired_inline_elision", "inline-operand-stack");
         return;
@@ -72,6 +73,7 @@ if (args[1] == "ablation")
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_certified_region_admission", "certified-region-admission");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_certified_region_continuation", "certified-region-continuation");
         RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_direct_region_event_identity", "direct-region-event-identity");
+        RunPairedFastCommit(workload, expected, expectedContexts, "adaptive", "paired_prevalidated_local_commit", "prevalidated-local-commit");
     if (workload is "scalar" or "two-serial" or "two-parallel" or "pipes")
         RunPairedFastCommit(workload, expected, expectedContexts, "no-general-predecessor-reuse", "paired_general_predecessor_reuse");
     if (workload is "scalar" or "long-loop" or "two-parallel")
@@ -190,6 +192,7 @@ static Outcome Execute(IReadOnlyList<PortableTypedFunction> functions, int[] roo
         certifiedRegionAdmission: options.Name == "certified-region-admission",
         certifiedRegionContinuation: options.Name == "certified-region-continuation",
         directRegionEventIdentity: options.Name == "direct-region-event-identity",
+        prevalidatedLocalCommit: options.Name == "prevalidated-local-commit",
         adaptivePreparationHistory: options.Name != "reset-adaptive-history",
         ordinaryTurnReceipts: options.Name != "no-ordinary-receipts",
         ordinaryLocalWorkspaces: options.Name != "no-ordinary-local-workspaces",

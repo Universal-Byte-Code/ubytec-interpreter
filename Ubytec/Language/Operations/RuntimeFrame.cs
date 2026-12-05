@@ -250,6 +250,27 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     {
         using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.WorkspaceCommit);
         ValidateLocalWorkspace(receipt);
+        CommitLocalWorkspaceCore(receipt);
+    }
+
+    // Only the closed adapter may use this after complete validation and
+    // synchronous primary publication. Neither the coordinator nor region
+    // metadata operations can change the private frame's backing or scratch.
+    // Recheck the live activation, single-use generation, exact owner/PC
+    // and suffix size; no unchecked commit is exposed to other callers.
+    protected void CommitPrevalidatedLocalWorkspace(LocalWorkspaceReceipt receipt)
+    {
+        using var phaseProfile = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.WorkspaceCommit);
+        RequireExecutable();
+        if (!ReferenceEquals(receipt.Owner, this) || receipt.Generation == 0 ||
+            receipt.Generation != workspaceGeneration || receipt.Generation != sealedLocalGeneration ||
+            receipt.StartPc != Pc || (sealedLocalSuffix && LocalCount != suffixCount))
+            throw new InvalidOperationException("Stale, foreign or consumed local workspace.");
+        CommitLocalWorkspaceCore(receipt);
+    }
+
+    private void CommitLocalWorkspaceCore(LocalWorkspaceReceipt receipt)
+    {
         workspaceGeneration = checked(workspaceGeneration + 1);
         sealedLocalGeneration = 0;
         bool unchanged = sealedLocalUnchanged;

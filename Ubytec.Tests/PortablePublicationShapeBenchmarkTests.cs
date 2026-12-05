@@ -1410,6 +1410,62 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         }
     }
 
+    [Theory]
+    [InlineData(false, false, true, true, false)]
+    [InlineData(true, false, true, true, false)]
+    [InlineData(false, true, true, true, false)]
+    [InlineData(true, true, true, true, false)]
+    [InlineData(false, false, false, false, false)]
+    [InlineData(true, false, false, false, false)]
+    [InlineData(false, false, true, true, true)]
+    [InlineData(true, true, true, true, true)]
+    public void PrevalidatedLocalCommitPreservesWorkspaceAndReplay(bool parallel, bool exhaustFuel,
+        bool unchanged, bool suffix, bool inline)
+    {
+        var type = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        // Keep the live stack nonempty and exercise unchanged, suffix and
+        // full scratch receipts with distinct values and a final result.
+        var code = new List<PortableTypedInstruction>
+        {
+            new(PortableTypedOperation.Push, LiteralType: type, LiteralBits: 42)
+        };
+        for (int i = 0; i < 128; ++i)
+        {
+            code.Add(new(PortableTypedOperation.Nop));
+            code.Add(new(PortableTypedOperation.Push, LiteralType: type, LiteralBits: (ulong)i));
+            code.Add(new(PortableTypedOperation.Stack, Opcode: 0x12));
+        }
+        code.Add(new(PortableTypedOperation.Return));
+        var root = new PortableTypedFunction([], 0, type, code.ToArray());
+        int fuel = exhaustFuel ? 180 : 512;
+        var baseline = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Adaptive, unchangedLocalStack: unchanged,
+            localStackSuffix: suffix, extendedStackSuffix: suffix, localStackRotation: suffix,
+            indexedStackEdits: suffix, inlineOperandStack: inline);
+        using var expected = baseline.Snapshot;
+        var candidate = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: PortableLiveCausalMode.Adaptive, unchangedLocalStack: unchanged,
+            localStackSuffix: suffix, extendedStackSuffix: suffix, localStackRotation: suffix,
+            indexedStackEdits: suffix, inlineOperandStack: inline, prevalidatedLocalCommit: true);
+        using var actual = candidate.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.Results.Count, candidate.Results.Count);
+        for (int i = 0; i < baseline.Results.Count; ++i)
+        {
+            var a = baseline.Results[i];
+            var b = candidate.Results[i];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(exhaustFuel, b.Fault is not null);
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            Assert.Equal(a.JointRegionReuses, b.JointRegionReuses);
+            Assert.Equal(a.StableCausalRegionVisits, b.StableCausalRegionVisits);
+        }
+    }
+
     [Fact]
     public void CompareJointRegionContinuationAgainstIndependentPlanning()
     {
