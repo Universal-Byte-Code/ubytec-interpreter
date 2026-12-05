@@ -20,8 +20,8 @@ if (args.Length == 2 && args[0] == "allocations")
     return;
 }
 if (args.Length is < 2 or > 3 || args[0] is not ("scalar" or "two-serial" or "two-parallel" or "pipes" or "long-loop" or "stack-shallow" or "stack-deep") ||
-    args[1] is not ("measure" or "trace" or "ablation"))
-    throw new ArgumentException("Expected <scalar|two-serial|two-parallel|pipes|long-loop|stack-shallow|stack-deep> <measure|trace|ablation> [disabled|adaptive|inline-operand-stack|inline-operand-stack-legacy] or allocations <nettrace>.");
+    args[1] is not ("measure" or "trace" or "ablation" or "binary-ablation"))
+    throw new ArgumentException("Expected <scalar|two-serial|two-parallel|pipes|long-loop|stack-shallow|stack-deep> <measure|trace|ablation> [disabled|adaptive|inline-operand-stack|inline-operand-stack-legacy], <scalar|two-serial|two-parallel|pipes> binary-ablation or allocations <nettrace>.");
 
 string workload = args[0];
 string mode = args.Length == 3 ? args[2] : "disabled";
@@ -37,6 +37,13 @@ long? expected = workload switch
     _ => ExpectedScalar()
 };
 int expectedContexts = workload is "scalar" or "long-loop" or "stack-shallow" or "stack-deep" ? 1 : 2;
+if (args[1] == "binary-ablation")
+{
+    if (args.Length != 2 || workload is not ("scalar" or "two-serial" or "two-parallel" or "pipes"))
+        throw new ArgumentException("Binary ablation requires a supported source workload and no extra mode.");
+    RunBinaryAblation(workload, expected, expectedContexts);
+    return;
+}
 if (args[1] == "ablation")
 {
     // Run the consolidation comparisons before the long diagnostic suite.
@@ -294,9 +301,7 @@ static long ExpectedStack(int depth)
     return values[^1];
 }
 
-static Func<Outcome> Scalar(string mode, ProfileOptions options)
-{
-    const string source = """
+static string ScalarSource() => """
         process A = Main
         module (name:"profile",version:"0.1",author:"Ubytec")
         {
@@ -312,7 +317,10 @@ static Func<Outcome> Scalar(string mode, ProfileOptions options)
             }
         }
         """;
-    var batch = PortableTypedProcessSource.Compile(source);
+
+static Func<Outcome> Scalar(string mode, ProfileOptions options)
+{
+    var batch = PortableTypedProcessSource.Compile(ScalarSource());
     var plan = PortableTypedBinary.DecodeModule(batch.Image);
     int[] roots = Enumerable.Repeat(batch.Entries[0], mode == "scalar" ? 1 : 2).ToArray();
     return () => Execute(plan.Functions, roots, 2048 * 48 + 256,
@@ -340,6 +348,81 @@ static Func<Outcome> Pipes(ProfileOptions options)
     int[] roots = [0, 1];
     PortableTypedPipeGrant[] pipes = [new(0, 1)];
     return () => Execute(functions, roots, 4096, false, options, pipes);
+}
+
+// Both timed routes consume the same compiler-produced UBCM bytes. Source
+// compilation and fixture construction are outside the measured interval;
+// binary decoding, verification, loan inference and execution are inside.
+static void RunBinaryAblation(string workload, long? expected, int contexts)
+{
+    const string pipeSource = """
+        process A = Producer
+        process B = Consumer
+        A >-> B : t_uint64
+        module (name:"profile_pipes",version:"0.1",author:"Ubytec")
+        {
+            func Producer() -> t_uint64
+            {
+                t_uint64 i 1
+                while @i < 257UL
+                    call send_B(@i)
+                    ++i
+                end
+                return 0UL
+            }
+            func Consumer() -> t_uint64
+            {
+                t_uint64 i 0
+                t_uint64 value 0
+                while @i < 256UL
+                    value = receive_A()
+                    ++i
+                end
+                return @value
+            }
+        }
+        """;
+    string source = workload == "pipes" ? pipeSource : contexts == 2
+        ? ScalarSource().Replace("process A = Main", "process A = Main\nprocess B = Main", StringComparison.Ordinal)
+        : ScalarSource();
+    byte[] image = PortableTypedProcessSource.Compile(source).Image;
+    string digest = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image));
+    Console.WriteLine($"binary_image,{workload},{image.Length},{digest}");
+    bool parallel = workload == "two-parallel";
+    int fuel = 100_000;
+    foreach (var mode in new[] { PortableLiveCausalMode.Disabled, PortableLiveCausalMode.Adaptive })
+    {
+        Func<Outcome>[] variants =
+        [
+            () => PortableTypedTemporal.RunProcessModule(image, fuel: fuel, parallel: parallel, causalMode: mode,
+                closedReferenceOptimizations: false),
+            () => PortableTypedTemporal.RunProcessModule(image, fuel: fuel, parallel: parallel, causalMode: mode,
+                closedReferenceOptimizations: true)
+        ];
+        string metric = mode == PortableLiveCausalMode.Disabled ? "paired_binary_disabled" : "paired_binary_adaptive";
+        RunPairedWorkloads(workload, expected, contexts, metric, 24, variants, binary: true);
+        // Full collections are outside timing. This is approximate retained
+        // managed heap for a completed live result, not process RSS or peak memory.
+        for (int pair = 0; pair < 3; ++pair)
+        {
+            var retained = new long[2];
+            int events;
+            {
+                var run = variants[0]();
+                using var snapshot = run.Snapshot;
+                events = run.Events.Count;
+            }
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                int index = (pair & 1) ^ pass;
+                long before = GC.GetTotalMemory(true);
+                retained[index] = MeasureRetained(variants[index], expected, contexts, events) - before;
+            }
+            Console.WriteLine($"binary_retained,{workload},{mode},{pair},{retained[0]},{retained[1]},{retained[1]-retained[0]}");
+        }
+    }
+    if (digest != Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(image)))
+        throw new InvalidDataException("Profile binary image changed.");
 }
 
 static long ExpectedScalar()
@@ -469,9 +552,15 @@ static void RunPairedFastCommit(string workload, long? expected, int contexts,
     string baselineVariant = "no-fast-local-commit", string metric = "paired_commit",
     string candidateVariant = "adaptive", int pairs = 12)
 {
-    if (pairs < 2 || (pairs & 1) != 0) throw new ArgumentOutOfRangeException(nameof(pairs));
     var variants = new[] { Workload(workload, new ProfileOptions(baselineVariant)),
         Workload(workload, new ProfileOptions(candidateVariant)) };
+    RunPairedWorkloads(workload, expected, contexts, metric, pairs, variants);
+}
+
+static void RunPairedWorkloads(string workload, long? expected, int contexts, string metric,
+    int pairs, Func<Outcome>[] variants, bool binary = false)
+{
+    if (pairs < 2 || (pairs & 1) != 0) throw new ArgumentOutOfRangeException(nameof(pairs));
     int events;
     {
         var baseline = variants[0]();
@@ -481,6 +570,17 @@ static void RunPairedFastCommit(string workload, long? expected, int contexts,
         Check(baseline, expected, contexts);
         Check(candidate, expected, contexts);
         CheckReplay(baseline, candidate);
+        if (binary)
+        {
+            if (!PortableSnapshotResources.ReplayEquals(a.Resources, b.Resources) ||
+                !a.Journal.SequenceEqual(b.Journal) || !a.Pending.SequenceEqual(b.Pending) ||
+                !a.Observations.SequenceEqual(b.Observations) || a.Round != b.Round ||
+                baseline.IndexedCausalEvents != candidate.IndexedCausalEvents ||
+                baseline.Results.Any(r => r.OrdinaryTurnReceipts != 0) ||
+                !candidate.Results.Any(r => r.OrdinaryTurnReceipts > 0))
+                throw new InvalidDataException("Binary policy parity or receipt activation mismatch.");
+            Console.WriteLine($"binary_receipts,{workload},{metric},{candidate.Results.Sum(r => r.OrdinaryTurnReceipts)},{candidate.Results.Sum(r => r.JointRegionReuses)}");
+        }
         events = baseline.Events.Count;
     }
 

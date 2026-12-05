@@ -14,6 +14,7 @@ on:
       - 'Ubytec/Language/Operations/**'
       - 'Ubytec.Tests/PortablePublicationShapeBenchmarkTests.cs'
       - 'Ubytec.Tests/PortableTypedReferenceTests.cs'
+      - 'Ubytec.Tests/PortableTypedProcessSourceTests.cs'
       - 'Ubytec.Tests/PortableTypedFlowTests.cs'
       - 'Ubytec.Tests/PortableCausalBoundaryTopologyMemoTests.cs'
       - 'Ubytec.Tests/RuntimeActivationsTests.cs'
@@ -28,7 +29,7 @@ jobs:
         with:
           dotnet-version: 9.0.x
       - name: Verify journal and TJIT integration
-        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false --filter "FullyQualifiedName~PortablePublicationShapeBenchmarkTests|FullyQualifiedName~PortableTypedReferenceTests|FullyQualifiedName~PortableTypedFlowTests|FullyQualifiedName~PortableCausalBoundaryTopologyMemoTests|FullyQualifiedName~RuntimeActivationsTests" --logger "console;verbosity=normal"
+        run: dotnet test Ubytec.Tests/Ubytec.Tests.csproj -c Release -p:EnableDocFxOnBuild=false --filter "FullyQualifiedName~PortablePublicationShapeBenchmarkTests|FullyQualifiedName~PortableTypedReferenceTests|FullyQualifiedName~PortableTypedProcessSourceTests|FullyQualifiedName~PortableTypedFlowTests|FullyQualifiedName~PortableCausalBoundaryTopologyMemoTests|FullyQualifiedName~RuntimeActivationsTests" --logger "console;verbosity=normal"
   sample:
     runs-on: ubuntu-latest
     timeout-minutes: 25
@@ -59,6 +60,13 @@ jobs:
           set -o pipefail
           app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
           dotnet exec "$app" inline-stack-kernel | tee artifacts/profile/inline-stack.csv
+      - name: Matched binary admission and execution policies
+        if: matrix.workload == 'scalar' || matrix.workload == 'two-serial' || matrix.workload == 'two-parallel' || matrix.workload == 'pipes'
+        shell: bash
+        run: |
+          set -o pipefail
+          app=benchmarks/performance/RuntimeProfile/bin/Release/net9.0/Ubytec.RuntimeProfile.dll
+          dotnet exec "$app" "${{ matrix.workload }}" binary-ablation | tee artifacts/profile/binary-ablation.csv
       - name: Matched-runner causal and journal ablation
         shell: bash
         run: |
