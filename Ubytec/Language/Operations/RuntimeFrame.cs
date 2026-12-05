@@ -43,6 +43,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
     bool IRuntimeWorkspaceGeneration.IsCurrent(ulong generation) => workspaceGeneration == generation;
     private List<TOperand>? managedScratch;
     private ulong sealedLocalGeneration;
+    private bool sealedLocalUnchanged;
 
     internal readonly record struct LocalWorkspaceReceipt(
         RuntimeFrame<TPlan, TOperand>? Owner, ulong Generation, int StartPc, int NextPc)
@@ -65,6 +66,7 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
                 throw new InvalidOperationException("Local workspace requires managed reusable scratch.");
             generation = checked(++workspaceGeneration);
             sealedLocalGeneration = 0;
+            sealedLocalUnchanged = false;
             pc = Pc;
             managedScratch ??= new List<TOperand>();
             managedScratch.Clear();
@@ -85,10 +87,26 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         }
     }
 
+    // Only the closed adapter's admitted stack-invariant operations may
+    // use this receipt. No list or speculative operand escapes preparation.
+    protected LocalWorkspaceReceipt PrepareUnchangedLocalWorkspace(int nextPc)
+    {
+        using var phase = PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.WorkspaceOpen);
+        RequireExecutable();
+        if (!reuseManagedScratch || stackBacking is not null)
+            throw new InvalidOperationException("Local workspace requires managed reusable scratch.");
+        ulong generation = checked(++workspaceGeneration);
+        // Revoke any previously borrowed scratch before clearing it.
+        managedScratch?.Clear();
+        sealedLocalUnchanged = true;
+        sealedLocalGeneration = generation;
+        return new(this, generation, Pc, nextPc);
+    }
+
     internal void ValidateLocalWorkspace(LocalWorkspaceReceipt receipt)
     {
         RequireExecutable();
-        if (!reuseManagedScratch || stackBacking is not null || managedScratch is null ||
+        if (!reuseManagedScratch || stackBacking is not null || (!sealedLocalUnchanged && managedScratch is null) ||
             !ReferenceEquals(receipt.Owner, this) || receipt.Generation == 0 ||
             receipt.Generation != workspaceGeneration || receipt.Generation != sealedLocalGeneration ||
             receipt.StartPc != Pc)
@@ -101,6 +119,13 @@ internal abstract class RuntimeFrame<TPlan, TOperand> : IRuntimeWorkspaceGenerat
         ValidateLocalWorkspace(receipt);
         workspaceGeneration = checked(workspaceGeneration + 1);
         sealedLocalGeneration = 0;
+        bool unchanged = sealedLocalUnchanged;
+        sealedLocalUnchanged = false;
+        if (unchanged)
+        {
+            Pc = receipt.NextPc;
+            return;
+        }
         if (swapLocalScratch)
         {
             // Only the closed local adapter opts in. Its static callback

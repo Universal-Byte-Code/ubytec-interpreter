@@ -424,6 +424,7 @@ public sealed class RuntimeActivationsTests
 
     private sealed class TestFrame(bool reuse = false, bool swap = false) : RuntimeFrame<string, string>("test", [], reuseManagedScratch: reuse, swapLocalScratch: swap)
     {
+        internal LocalWorkspaceReceipt PrepareUnchanged(int nextPc) => PrepareUnchangedLocalWorkspace(nextPc);
         internal LocalWorkspaceReceipt PrepareLocal(string value, int nextPc, bool fail = false) =>
             PrepareLocalWorkspace<(string Value, int NextPc, bool Fail), bool>(
                 (value, nextPc, fail), static (state, stack) =>
@@ -701,6 +702,45 @@ public sealed class RuntimeActivationsTests
         var retired = owner.PrepareLocal("retired", 1);
         owner.RetireManagedReferences();
         Assert.Throws<InvalidOperationException>(() => owner.CommitLocalWorkspace(retired));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void UnchangedLocalWorkspaceRevokesPriorLeasesAndPreservesStack(bool swap)
+    {
+        var frame = new TestFrame(reuse: true, swap: swap);
+        var context = new Ubytec.Language.Portable.PortableRuntimeContextId(Guid.NewGuid(), 1);
+        var activation = new Ubytec.Language.Portable.PortableActivationId(context, 1);
+        frame.Activation = activation;
+        frame.ScopeStack.Commit(new(RuntimeScopeChange.Enter, -1), _ => new(activation, 1), (_, _) => { });
+        frame.CompleteEntry();
+        frame.Stack.Add("live");
+        var live = frame.Stack;
+        var initial = frame.PrepareUnchanged(1);
+        frame.CommitLocalWorkspace(initial);
+        Assert.Same(live, frame.Stack);
+        Assert.Equal("live", Assert.Single(frame.Stack));
+        Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(initial));
+        var leased = frame.OpenWorkspace();
+        var captured = leased.Stack;
+        captured.Add("speculative");
+        var obsolete = leased.Seal(2);
+        var unchanged = frame.PrepareUnchanged(2);
+        Assert.Throws<InvalidOperationException>(() => captured.Clear());
+        Assert.Throws<InvalidOperationException>(() => frame.CommitWorkspace(obsolete));
+        frame.CommitLocalWorkspace(unchanged);
+        Assert.Equal(2, frame.Pc);
+        Assert.Same(live, frame.Stack);
+        Assert.Equal("live", Assert.Single(frame.Stack));
+        var discarded = frame.PrepareUnchanged(3);
+        frame.DiscardWorkspace();
+        Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(discarded));
+        var previous = frame.PrepareUnchanged(3);
+        var changed = frame.PrepareLocal("new", 3);
+        Assert.Throws<InvalidOperationException>(() => frame.CommitLocalWorkspace(previous));
+        frame.CommitLocalWorkspace(changed);
+        Assert.Equal(new[] { "live", "new" }, frame.Stack);
     }
 
     [Fact]

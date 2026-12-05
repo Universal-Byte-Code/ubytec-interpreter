@@ -158,6 +158,20 @@ internal sealed class PortableTypedRegionPlan
     internal ReadOnlySpan<int> Bindings(int region) =>
         bindingsByRegion.TryGetValue(region, out var indices) ? indices : ReadOnlySpan<int>.Empty;
 
+    // Only NOP and non-BLOCK-completing JUMP are stack invariant.
+    // The predecoded lexical reentry is still applied by serial commit.
+    internal bool TryUnchangedStack(int pc, out int next, out int? reentry)
+    {
+        var step = steps[pc];
+        reentry = null;
+        next = pc + 1;
+        if (step.Kind == Kind.Nop) return true;
+        if (step.Kind != Kind.Jump) return false;
+        next = step.Argument;
+        reentry = step.TakenReentry;
+        return true;
+    }
+
     internal int Apply(int pc, IList<Operand> stack, int maxStack, out int? reenter)
     {
         var step = steps[pc];
