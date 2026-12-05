@@ -725,15 +725,20 @@ public sealed partial class PortableTemporalCoordinator : IDisposable
     // Admission, not evidence of successful completion: a failed instruction
     // may be followed by a separate fault boundary and ordered unwinding.
     internal PortableCausalContinuation AdmitTypedInstruction(PortableTurnKey key, PortableActivationId activation, int pc,
-        PortableTypedRegionPlan.Region? hotRegion = null)
+        PortableTypedRegionPlan.Region? hotRegion = null) =>
+        AdmitTypedInstruction(key, activation, pc, out _, hotRegion);
+
+    internal PortableCausalContinuation AdmitTypedInstruction(PortableTurnKey key, PortableActivationId activation, int pc,
+        out PortableRuntimeEventId occurrence, PortableTypedRegionPlan.Region? hotRegion = null)
     {
         RequirePublicInterpreterTurn(key);
         if (activation.Context != key.Context) throw new InvalidOperationException("Foreign typed activation.");
         var typed = Identity.CurrentTypedInstructionEvent(activation, pc, hotRegion);
-        var evidence = Publication.PublishTypedInstruction(Identity.AllocateEffect(key.Context),
-            key.Round, typed, NominalAdmissionDependencies());
+        var id = Identity.AllocateEffect(key.Context);
+        var evidence = Publication.PublishTypedInstruction(id, key.Round, typed, NominalAdmissionDependencies());
         if (_collectStableRound && evidence == PortableCausalContinuation.StableLocalBase)
             _stableLocalCommits++;
+        occurrence = id;
         return evidence;
     }
 

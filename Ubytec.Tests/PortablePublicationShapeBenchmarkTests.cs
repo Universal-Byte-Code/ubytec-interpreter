@@ -1361,6 +1361,54 @@ public sealed class PortablePublicationShapeBenchmarkTests(ITestOutputHelper out
         }
     }
 
+    [Theory]
+    [InlineData(false, false, PortableLiveCausalMode.Adaptive, true)]
+    [InlineData(true, false, PortableLiveCausalMode.Adaptive, true)]
+    [InlineData(false, true, PortableLiveCausalMode.Adaptive, true)]
+    [InlineData(true, true, PortableLiveCausalMode.Adaptive, true)]
+    [InlineData(false, false, PortableLiveCausalMode.Verify, true)]
+    [InlineData(true, false, PortableLiveCausalMode.Disabled, true)]
+    [InlineData(false, false, PortableLiveCausalMode.Adaptive, false)]
+    public void DirectRegionEventIdentityPreservesCausalObservation(bool parallel, bool exhaustFuel,
+        PortableLiveCausalMode mode, bool joint)
+    {
+        var type = new PortableEntityTypeEntry(
+            Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.Int64,
+            Ubytec.Language.Syntax.TypeSystem.Types.TypeModifiers.None, 0);
+        var code = Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 128)
+            .Append(new PortableTypedInstruction(PortableTypedOperation.Jump, Argument: 129))
+            .Concat(Enumerable.Repeat(new PortableTypedInstruction(PortableTypedOperation.Nop), 128))
+            .Append(new PortableTypedInstruction(PortableTypedOperation.Push, LiteralType: type, LiteralBits: 42))
+            .Append(new PortableTypedInstruction(PortableTypedOperation.Return)).ToArray();
+        var root = new PortableTypedFunction([], 0, type, code);
+        int fuel = exhaustFuel ? 180 : 512;
+        var baseline = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: mode, jointRegionPlanning: joint);
+        using var expected = baseline.Snapshot;
+        var candidate = PortableTypedTemporal.Run([root], [0, 0], fuel: fuel, parallel: parallel,
+            causalMode: mode, jointRegionPlanning: joint, directRegionEventIdentity: true);
+        using var actual = candidate.Snapshot;
+        Assert.True(PortableSnapshotTrace.ReplayEquals(expected.Trace, actual.Trace));
+        Assert.True(PortableSnapshotContexts.ReplayEquals(expected.Contexts, actual.Contexts));
+        Assert.Equal(baseline.Results.Count, candidate.Results.Count);
+        if (mode == PortableLiveCausalMode.Adaptive && !exhaustFuel)
+            Assert.True(baseline.Results.Sum(r => r.StableCausalRegionVisits) > 0);
+        for (int i = 0; i < baseline.Results.Count; ++i)
+        {
+            var a = baseline.Results[i];
+            var b = candidate.Results[i];
+            Assert.Equal(a.Value, b.Value);
+            Assert.Equal(a.RemainingFuel, b.RemainingFuel);
+            Assert.Equal(a.Fault?.Message, b.Fault?.Message);
+            Assert.Equal(a.StableCausalRegionVisits, b.StableCausalRegionVisits);
+            Assert.Equal(a.CausalRegionMetadataHints, b.CausalRegionMetadataHints);
+            Assert.Equal(a.SharedCausalShapeHits, b.SharedCausalShapeHits);
+            Assert.Equal(a.JointRegionReuses, b.JointRegionReuses);
+            Assert.Equal(a.CausalRegionContinuations, b.CausalRegionContinuations);
+            Assert.Equal(a.HotRegionContinuations, b.HotRegionContinuations);
+        }
+    }
+
     [Fact]
     public void CompareJointRegionContinuationAgainstIndependentPlanning()
     {
