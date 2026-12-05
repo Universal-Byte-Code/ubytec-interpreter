@@ -1197,18 +1197,22 @@ internal static class PortableTypedTemporal
         {
             // The one-use receipt is consumed before publication. The
             // workspace still enforces frame, PC, generation and ownership.
-            if (dispatch.Sites[frame.Plan].Regions?.Contains(frame.Pc) != true)
+            var regions = dispatch.Sites[frame.Plan].Regions;
+            if (regions?.Contains(frame.Pc) != true)
                 throw new InvalidOperationException("Local turn left its admitted region.");
             frame.ValidateLocalWorkspace(prepared.LocalWorkspace);
-            coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc);
+            int startPc = prepared.LocalWorkspace.StartPc;
+            bool hasRegion = regions.TryGetRegion(startPc, out var region);
+            // Reuse already committed region heat, never speculative
+            // preparation, to stabilize the exact journal site references.
+            bool wasHot = hasRegion && frame.IsHotRegion(region.Start);
+            coordinator.AdmitTypedInstruction(key, frame.Live, frame.Pc, wasHot ? region : null);
             using (PortableExecutionPhaseProfile.Enter(PortableExecutionPhaseProfile.Phase.ApplyState))
                 frame.CommitLocalWorkspace(prepared.LocalWorkspace);
             frame.Reentry = prepared.Reentry;
-            int startPc = prepared.LocalWorkspace.StartPc;
-            var regions = dispatch.Sites[frame.Plan].Regions!;
-            if (regions.TryGetRegion(startPc, out var region))
+            if (hasRegion)
             {
-                bool hot = startPc == region.Start ? frame.ObserveRegion(region.Start) : frame.IsHotRegion(region.Start);
+                bool hot = startPc == region.Start ? frame.ObserveRegion(region.Start) : wasHot;
                 if (hot && frame.Reentry is null && region.Continues(startPc, frame.Pc))
                 {
                     hotFrame = frame;

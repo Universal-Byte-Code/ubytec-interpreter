@@ -91,7 +91,19 @@ public sealed class PortableRuntimeIdentity
         // cached event descriptions grant authority to enter another activation.
         internal PortableTypedActivationSite? TypedSite;
         internal PortableTypedEventData?[]? TypedEvents;
+        internal HotRegionMetadata? HotMetadata;
     }
+    // An optimization of immutable occurrence metadata only. The activation
+    // and admitted artifact are still checked on every access. One bounded
+    // region per activation prevents unbounded retention of cold metadata.
+    private sealed class HotRegionMetadata(int start, int end)
+    {
+        internal readonly int Start = start;
+        internal readonly int End = end;
+        internal readonly PortableTypedEventData?[] Sites = new PortableTypedEventData?[end - start];
+        internal bool Contains(int pc) => pc >= Start && pc < End;
+    }
+
     private sealed class Context
     {
         internal ulong LastActivation;
@@ -210,7 +222,8 @@ public sealed class PortableRuntimeIdentity
         return TypedSite(active, Instance(active.Instance));
     }
 
-    internal PortableTypedEventData CurrentTypedInstructionEvent(PortableActivationId id, int pc)
+    internal PortableTypedEventData CurrentTypedInstructionEvent(PortableActivationId id, int pc,
+        PortableTypedRegionPlan.Region? hotRegion = null)
     {
         var active = RequireCurrentTyped(id);
         var loaded = Instance(active.Instance);
@@ -218,8 +231,33 @@ public sealed class PortableRuntimeIdentity
         var opcodes = loaded.TypedOpcodes![active.Function];
         if ((uint)pc >= (uint)opcodes.Length)
             throw new InvalidDataException("Typed instruction ordinal is outside the admitted function.");
-        // Small functions get exact indexing. Large functions use a bounded
-        // direct-mapped cache and validate the full PC on every hit.
+        // The region hint is not authority. Invalid, oversized or cold
+        // hints never change attribution or the admitted opcode lookup.
+        // A hot region wider than the direct-mapped cache can retain exact
+        // occurrence references for the journal's pattern comparisons.
+        if (hotRegion is { } region && region.Start >= 0 && region.End <= opcodes.Length &&
+            region.End > region.Start && region.End - region.Start is > 64 and <= 256 &&
+            pc >= region.Start && pc < region.End &&
+            (active.HotMetadata is not { } prior || prior.Start != region.Start || prior.End != region.End))
+        {
+            var promoted = new HotRegionMetadata(region.Start, region.End);
+            if (active.TypedEvents is { } existing)
+                foreach (var value in existing)
+                    if (value?.Instruction is { } instruction && promoted.Contains(instruction.InstructionOrdinal))
+                        promoted.Sites[instruction.InstructionOrdinal - promoted.Start] = value;
+            if (active.HotMetadata is { } old)
+                foreach (var value in old.Sites)
+                    if (value?.Instruction is { } instruction && promoted.Contains(instruction.InstructionOrdinal))
+                        promoted.Sites[instruction.InstructionOrdinal - promoted.Start] = value;
+            active.HotMetadata = promoted;
+        }
+        if (active.HotMetadata is { } hot && hot.Contains(pc))
+        {
+            int offset = pc - hot.Start;
+            return hot.Sites[offset] ??= new(site, new PortableTypedInstructionSite(site, pc, opcodes[pc]));
+        }
+        // Small functions get exact indexing. Other occurrences retain the
+        // bounded direct-mapped cache and exact full-PC guard.
         var cache = active.TypedEvents ??= new PortableTypedEventData?[Math.Min(opcodes.Length, 64)];
         int index = pc % cache.Length;
         var cached = cache[index];

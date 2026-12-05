@@ -15,6 +15,46 @@ public sealed class PortableTypedFlowTests
         PortableTypedFlow.Verify([Function(code)], 0);
 
     [Fact]
+    public void HotTypedRegionMetadataPreservesExactSitesAcrossDirectMapCollisions()
+    {
+        var runtime = new PortableRuntimeIdentity();
+        var code = Enumerable.Repeat(new PortableTypedInstruction(Op.Nop), 192)
+            .Append(new PortableTypedInstruction(Op.Return)).ToArray();
+        var loaded = runtime.RegisterManagedTyped([Function(code)], new string('A', 64));
+        var context = runtime.CreateContext();
+        var active = runtime.EnterObserved(context, loaded, 0).Activation;
+        var first = runtime.CurrentTypedInstructionEvent(active, 0);
+        runtime.CurrentTypedInstructionEvent(active, 64);
+        Assert.NotSame(first, runtime.CurrentTypedInstructionEvent(active, 0));
+
+        var region = new PortableTypedRegionPlan.Region(0, 192);
+        var sites = Enumerable.Range(0, 192)
+            .Select(pc => runtime.CurrentTypedInstructionEvent(active, pc, region)).ToArray();
+        for (int pass = 0; pass < 3; ++pass)
+            for (int pc = 191; pc >= 0; --pc)
+            {
+                var value = runtime.CurrentTypedInstructionEvent(active, pc, region);
+                Assert.Same(sites[pc], value);
+                Assert.Equal(pc, value.Instruction!.InstructionOrdinal);
+                Assert.Equal(active.Ordinal, value.Activation.ActivationOrdinal);
+            }
+        Assert.Same(sites[0], runtime.CurrentTypedInstructionEvent(active, 0));
+        Assert.Same(sites[0], runtime.CurrentTypedInstructionEvent(active, 0, new(-1, int.MaxValue)));
+        Assert.Throws<InvalidDataException>(() => runtime.CurrentTypedInstructionEvent(active, 999, region));
+
+        var nested = runtime.EnterObserved(context, loaded, 0).Activation;
+        var nestedSite = runtime.CurrentTypedInstructionEvent(nested, 0, region);
+        Assert.NotSame(sites[0], nestedSite);
+        Assert.Equal(nested.Ordinal, nestedSite.Activation.ActivationOrdinal);
+        Assert.Throws<InvalidOperationException>(() => runtime.CurrentTypedInstructionEvent(active, 0, region));
+        runtime.CloseObserved(nested);
+        Assert.Same(sites[0], runtime.CurrentTypedInstructionEvent(active, 0, region));
+        runtime.CloseObserved(active);
+        runtime.Unload(loaded);
+        runtime.RetireContext(context);
+    }
+
+    [Fact]
     public void DesignationDiamondJoinsBeforeRecursiveEvaluation()
     {
         var evidence = Verify(new(Op.Push, LiteralType: B()), new(Op.BranchFalse, 4),
