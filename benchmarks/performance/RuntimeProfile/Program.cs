@@ -491,16 +491,24 @@ static void RunInlineStackKernel()
             return stack;
         }
 
-        (double Ns, long Bytes) Measure(bool inline)
+        (double Ns, long Bytes) Measure(int variant)
         {
-            var stack = Create(inline);
+            var stack = Create(variant != 0);
             long allocated = GC.GetAllocatedBytesForCurrentThread();
             long start = Stopwatch.GetTimestamp();
-            for (int i = 0; i < iterations; ++i)
+            if (variant == 2)
             {
-                if (!RuntimeCellOperand.TryApplyScalar(stack, 0x25, type) ||
-                    !RuntimeCellOperand.TryApplyScalar(stack, 0x26, type))
-                    throw new InvalidDataException("Unexpected kernel trap.");
+                var concrete = (ManagedInlineOperandStack)stack;
+                for (int i = 0; i < iterations; ++i)
+                    if (!concrete.TryApplyScalar(0x25, type) || !concrete.TryApplyScalar(0x26, type))
+                        throw new InvalidDataException("Unexpected direct kernel trap.");
+            }
+            else
+            {
+                for (int i = 0; i < iterations; ++i)
+                    if (!RuntimeCellOperand.TryApplyScalar(stack, 0x25, type) ||
+                        !RuntimeCellOperand.TryApplyScalar(stack, 0x26, type))
+                        throw new InvalidDataException("Unexpected kernel trap.");
             }
             double ns = Stopwatch.GetElapsedTime(start).TotalNanoseconds;
             long bytes = GC.GetAllocatedBytesForCurrentThread() - allocated;
@@ -509,29 +517,33 @@ static void RunInlineStackKernel()
             return (ns, bytes);
         }
 
-        var ratios = new double[pairs];
-        var bytesDelta = new double[pairs];
-        Console.WriteLine("inline_stack_pair,depth,pair,operations,baseline_ns,inline_ns,baseline_bytes,inline_bytes,ratio");
-        for (int pair = -2; pair < pairs; ++pair)
+        foreach (int candidate in new[] { 1, 2 })
         {
-            (double Ns, long Bytes) a, b;
-            if ((pair & 1) == 0) { a = Measure(false); b = Measure(true); }
-            else { b = Measure(true); a = Measure(false); }
-            if (pair < 0) continue;
-            ratios[pair] = b.Ns / a.Ns;
-            bytesDelta[pair] = (double)(b.Bytes - a.Bytes) / operations;
+            var metric = candidate == 1 ? "inline_stack" : "inline_direct_stack";
+            var ratios = new double[pairs];
+            var bytesDelta = new double[pairs];
+            Console.WriteLine($"{metric}_pair,depth,pair,operations,baseline_ns,inline_ns,baseline_bytes,inline_bytes,ratio");
+            for (int pair = -2; pair < pairs; ++pair)
+            {
+                (double Ns, long Bytes) a, b;
+                if ((pair & 1) == 0) { a = Measure(0); b = Measure(candidate); }
+                else { b = Measure(candidate); a = Measure(0); }
+                if (pair < 0) continue;
+                ratios[pair] = b.Ns / a.Ns;
+                bytesDelta[pair] = (double)(b.Bytes - a.Bytes) / operations;
+                Console.WriteLine(FormattableString.Invariant(
+                    $"{metric}_pair,{depth},{pair},{operations},{a.Ns:F0},{b.Ns:F0},{a.Bytes},{b.Bytes},{ratios[pair]:F6}"));
+            }
+            static double Median(double[] values)
+            {
+                var sorted = values.Order().ToArray();
+                return (sorted[5] + sorted[6]) / 2;
+            }
+            Console.WriteLine($"{metric}_summary,depth,pairs,operations,median_ratio,median_delta_pct,candidate_wins,median_bytes_delta_per_operation");
+            double median = Median(ratios);
             Console.WriteLine(FormattableString.Invariant(
-                $"inline_stack_pair,{depth},{pair},{operations},{a.Ns:F0},{b.Ns:F0},{a.Bytes},{b.Bytes},{ratios[pair]:F6}"));
+                $"{metric}_summary,{depth},{pairs},{operations},{median:F6},{(median - 1) * 100:F3},{ratios.Count(r => r < 1)},{Median(bytesDelta):F6}"));
         }
-        static double Median(double[] values)
-        {
-            var sorted = values.Order().ToArray();
-            return (sorted[5] + sorted[6]) / 2;
-        }
-        Console.WriteLine("inline_stack_summary,depth,pairs,operations,median_ratio,median_delta_pct,candidate_wins,median_bytes_delta_per_operation");
-        double median = Median(ratios);
-        Console.WriteLine(FormattableString.Invariant(
-            $"inline_stack_summary,{depth},{pairs},{operations},{median:F6},{(median - 1) * 100:F3},{ratios.Count(r => r < 1)},{Median(bytesDelta):F6}"));
     }
 }
 

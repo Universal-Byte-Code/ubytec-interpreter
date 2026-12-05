@@ -65,6 +65,33 @@ public sealed class RuntimeActivationsTests
     }
 
     [Fact]
+    public void ManagedInlineDirectKernelMatchesInterfaceArithmeticAndFaults()
+    {
+        var type = Ubytec.Language.Syntax.TypeSystem.Types.PrimitiveType.UInt64;
+        var secret = RuntimeCellOperand.Typed(type, 12, Ubytec.Language.Portable.PortableEventVisibility.Secret);
+        var zero = RuntimeCellOperand.Typed(type, 0);
+        var one = RuntimeCellOperand.Typed(type, 1);
+        var baseline = new ManagedInlineOperandStack();
+        var direct = new ManagedInlineOperandStack();
+        baseline.Replace([secret, zero]);
+        direct.Replace([secret, zero]);
+        Assert.False(RuntimeCellOperand.TryApplyScalar(baseline, 0x23, type));
+        Assert.False(direct.TryApplyScalar(0x23, type));
+        Assert.Equal(baseline.Snapshot(), direct.Snapshot());
+        Assert.Same(secret, direct[0]);
+        Assert.True(RuntimeCellOperand.TryApplyScalar(baseline, 0x20, type));
+        Assert.True(direct.TryApplyScalar(0x20, type));
+        Assert.Equal(baseline.Snapshot(), direct.Snapshot());
+        Assert.Equal(Ubytec.Language.Portable.PortableEventVisibility.Secret, direct.ReadScalar(0).Visibility);
+        baseline.Add(one);
+        direct.Add(one);
+        Assert.True(RuntimeCellOperand.TryApplyScalar(baseline, 0x25, type));
+        Assert.True(direct.TryApplyScalar(0x25, type));
+        Assert.Equal(baseline.Snapshot(), direct.Snapshot());
+        Assert.Throws<InvalidOperationException>(() => new ManagedInlineOperandStack().TryApplyScalar(0x25, type));
+    }
+
+    [Fact]
     public void CanonicalFunctionPlanSharesLexicalOwnershipAndInstructionSites()
     {
         var lexical = new RuntimeLexicalPlan([[-1], [-1, 1], [-1, 1], [-1]],

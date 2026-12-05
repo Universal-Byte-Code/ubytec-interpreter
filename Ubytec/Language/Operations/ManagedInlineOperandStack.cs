@@ -1,4 +1,6 @@
 using System.Collections;
+using System.Runtime.InteropServices;
+using static Ubytec.Language.Syntax.TypeSystem.Types;
 using Ubytec.Language.Portable;
 using Operand = Ubytec.Language.Operations.EntityOperand<Ubytec.Language.Portable.PortableScopedBindingInstanceId, Ubytec.Language.Operations.RuntimeCellValue>;
 
@@ -49,6 +51,31 @@ internal sealed class ManagedInlineOperandStack : IRuntimeStackBacking<Operand>,
 
     public RuntimeCellValue ReadScalar(int index) => slots[index].ReadScalar();
     public void WriteScalar(int index, RuntimeCellValue value) => slots[index] = Slot.FromScalar(value);
+    // Concrete arithmetic entry point: one bounds check for the required
+    // extent, no IList/IRuntimeScalarStack dispatch and no intermediate
+    // copies of the hybrid slot. Never keep a span across a list resize.
+    internal bool TryApplyScalar(byte opcode, PrimitiveType resultType)
+    {
+        bool unary = RuntimeCellOperand.IsUnary(opcode);
+        int count = slots.Count;
+        if (count < (unary ? 1 : 2))
+            throw new InvalidOperationException("Evaluation stack underflow.");
+        var span = CollectionsMarshal.AsSpan(slots);
+        int top = count - 1;
+        if (unary)
+        {
+            span[top] = Slot.FromScalar(RuntimeCellOperand.UnaryValue(opcode,
+                span[top].ReadScalar(), resultType));
+            return true;
+        }
+        if (!RuntimeCellOperand.TryBinaryValue(opcode, span[top - 1].ReadScalar(),
+                span[top].ReadScalar(), resultType, out var value))
+            return false;
+        span[top - 1] = Slot.FromScalar(value);
+        slots.RemoveAt(top);
+        return true;
+    }
+
     public void Append(Operand value) => slots.Add(Slot.From(value));
     public void Add(Operand value) => Append(value);
     public void CopyCellToTop(int index) => slots.Add(slots[index]);
