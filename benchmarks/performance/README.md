@@ -534,3 +534,25 @@ C2b exact head `3c23d0fabc874faa6ba852af9525ede1a3dae228`: all six workflows pas
 All parity checks passed. The closed policy avoids approximately 142 allocated bytes/event for scalar workloads and 136 for pipes, with no measured retained heap difference within each mode. Adaptive policy gains won 24/24, 23/24, 18/24 and 23/24 pairs respectively. Disabled and Adaptive were measured in consecutive blocks, so cross-mode absolute differences are confounded by JIT/GC/runner drift. Do not select a causal default from these data.
 
 Replace the two sequential binary pair loops with a four-treatment Williams design on the same image: conservative/optimized x Disabled/Adaptive. Four warmup blocks, 24 measured blocks, four treatments per block; each treatment occupies each position six times and each ordered adjacent pair occurs six times within blocks. Compare all four against the same conservative Disabled trace, contexts, resources, observations, admission journal, pending state, round, results, fuel and faults; index counts are deliberately mode-specific (zero or all events). Require expected receipt activation. Report absolute median ns/bytes per session and within-block policy/index contrasts, plus the median ratio-of-ratios interaction (not a sum of independent medians). Record GC counts and causal scheduling/region counters outside timing, and retained heap with balanced order outside timings. Four workloads, 384 measured treatment batches; each batch may contain multiple identical sessions. No timing threshold and no runtime default change. This controls ordering bias but does not eliminate all host noise or isolate a single internal TJIT mechanism. The next policy decision requires these exact-head measurements and broader resource/authority parity before expanding eligibility.
+
+
+### Same-runner competitive baselines (R6c)
+
+`run_competitive.py` runs on the runtime job immediately after the native
+temporal measurements. GCC, Clang, Rust, .NET JIT (tiering disabled), and
+WebAssembly on Node/V8 execute the same recurrence `x'=33*x+y, y'=y+1`
+modulo 2^64, from varying seeds, both iteratively and with explicit affine
+exponentiation. The separate iterative Mix case is also retained. Five
+warmups and 21 timed batches per case; independent coefficient oracle checks
+every checksum. The JSON report records CPU, tool versions, raw samples,
+p50/p95/p99 per value-kernel call, and process peak RSS. For the pair cases
+eight UBC logical instructions correspond to one recurrence iteration.
+
+External timings exclude admission, journal, causal history, fuel, and
+persistence; they are lower-bound value-computation controls, not semantic
+parity or full-runtime speedup claims. WASM is V8, not Wasmtime. RSS includes
+each external process and startup; it cannot be compared directly to UBC
+live causal bytes or managed allocations. UBC's existing regional benchmark
+measures the prepared scheduler plus causal projection and acknowledgement,
+and its managed reference includes admission/snapshot. Persistent measurements
+remain a separate column. No threshold or cross-machine speedup claim.
